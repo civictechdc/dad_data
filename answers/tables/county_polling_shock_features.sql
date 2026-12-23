@@ -31,8 +31,8 @@ WITH offices AS (
   SELECT p.county_fips_2022, d."State_Abbr", n.* EXCEPT ("Year", county_fips_2022), o.active AS active_2020, o.sites AS sites_2020,
          100.0 * (n.active_per_site - o.active_per_site) / nullif(o.active_per_site, 0.0) AS eavs_jump,
          m.* EXCEPT (county_fips_2022), greatest(m.precincts_per_site_jump_pct, m.load_jump_pct) AS list_jump,
-         s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.rac_total_jobs, c.wac_total_jobs, c.jobs_to_resident_workers_ratio,
-         c.od_res_cross_county_commute_share, c.od_work_cross_county_inflow_share,
+         s.area_sqmi, s.e_totpop, share(s.e_totpop, s.area_sqmi) AS density, c.resident_workers, c.workers_at_jobs_in_county, c.jobs_to_resident_workers,
+         c.work_outside_county_share, c.commute_in_share,
          greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND o.sites >= 2 AND n.sites >= 1
            THEN greatest(0.0, sqrt(s.area_sqmi / (pi() * n.sites)) - sqrt(s.area_sqmi / (pi() * o.sites))) END) AS radius_jump
   FROM places p
@@ -54,16 +54,16 @@ SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_acti
        c.eavs_jump AS eavs_site_load_pct_change_2020_2024, c.elections AS publici_cycles_observed, c.latest_sites AS publici_latest_site_count,
        c.sites_closed_pct AS publici_max_site_drop_pct, c.precincts_per_site_jump_pct AS publici_max_precincts_per_site_spike_pct,
        c.precincts_moved_share AS publici_precinct_relocation_share, c.precincts_zip_changed_share AS publici_precinct_zip_change_share,
-       c.area_sqmi, c.e_totpop AS pop_total_2022, c.density AS pop_density_sqmi, c.rac_total_jobs AS lodes_rac_total_jobs, c.wac_total_jobs AS lodes_wac_total_jobs,
-       c.jobs_to_resident_workers_ratio AS lodes_jobs_to_res_ratio, c.od_res_cross_county_commute_share AS lodes_commute_outflow_share,
-       c.od_work_cross_county_inflow_share AS lodes_commute_inflow_share, c.radius_jump AS catchment_radius_jump_miles, greatest(c.eavs_jump, c.list_jump) AS site_load_spike_pct,
+       c.area_sqmi, c.e_totpop AS pop_total_2022, c.density AS pop_density_sqmi, c.resident_workers AS acs_resident_workers, c.workers_at_jobs_in_county AS acs_workers_at_jobs_in_county,
+       c.jobs_to_resident_workers AS acs_jobs_to_resident_workers, c.work_outside_county_share AS acs_work_outside_county_share,
+       c.commute_in_share AS acs_commute_in_share, c.radius_jump AS catchment_radius_jump_miles, greatest(c.eavs_jump, c.list_jump) AS site_load_spike_pct,
        greatest(c.eavs_jump, c.list_jump) > 100 AS consolidation_load_spike_gt100pct,
        CASE WHEN c.eavs_jump > 100 AND c.list_jump > 100 THEN 'both' WHEN c.eavs_jump > 100 THEN 'eavs_2020_2024' WHEN c.list_jump > 100 THEN 'publici_2012_2020'
             WHEN greatest(c.eavs_jump, c.list_jump) IS NOT NULL THEN 'no_spike' END AS consolidation_shock_source,
        CASE WHEN c.radius_jump IS NOT NULL OR (c.sites_closed_pct IS NOT NULL AND c.precincts_zip_changed_share IS NOT NULL)
             THEN (c.radius_jump > 0.25) IS TRUE OR (c.sites_closed_pct > 0 AND c.precincts_zip_changed_share >= 0.1) IS TRUE END AS distance_jump_gt025mi,
        -- Dense counties and those that many people commute into are busier than their voters per site show.
-       c.voters_per_site * (1.0 + 0.25 * ln(1.0 + c.density / 100.0)) * (1.0 + c.od_work_cross_county_inflow_share) AS density_calibrated_site_load,
+       c.voters_per_site * (1.0 + 0.25 * ln(1.0 + c.density / 100.0)) * (1.0 + c.commute_in_share) AS density_calibrated_site_load,
        w.ghcn_ed_prcp_mean_mm AS noaa_ed_prcp_mean_mm, CASE WHEN w.ghcn_ed_prcp_mean_mm IS NOT NULL THEN w.ed_rain_any_flag END AS noaa_ed_rain_any_flag,
        CASE WHEN w.ghcn_ed_prcp_mean_mm IS NOT NULL THEN w.ed_heavy_rain_flag END AS noaa_ed_heavy_rain_flag, w.ghcn_ed_snow_mean_mm AS noaa_ed_snow_mean_mm,
        w.ed_freeze_flag AS noaa_ed_freeze_flag, w.ghcn_ev_rainy_day_share AS noaa_ev_rainy_day_share,

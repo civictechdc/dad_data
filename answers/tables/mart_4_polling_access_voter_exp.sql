@@ -27,13 +27,10 @@ WITH rates AS (
          CASE WHEN ghcn_ed_tmin_mean_c IS NOT NULL AND (ghcn_ed_station_count <= 0) IS NOT TRUE THEN ed_freeze_flag END AS ghcn_ed_freeze_flag
   FROM noaa_weather
 ), commuting AS (
-  -- Residents and jobs from different years can't be compared.
-  SELECT county_fips_2022, unless(rac_year <> wac_year, rac_total_jobs) AS lodes_rac_total_jobs,
-         wac_total_jobs AS lodes_wac_total_jobs,
-         unless(rac_year <> wac_year, jobs_to_resident_workers_ratio) AS lodes_jobs_to_resident_workers_ratio,
-         od_res_cross_county_commute_share AS lodes_res_cross_county_commute_share,
-         od_res_out_of_state_commute_share AS lodes_res_out_of_state_commute_share,
-         od_work_cross_county_inflow_share AS lodes_work_cross_county_inflow_share, lodes_od_year
+  SELECT county_fips_2022, resident_workers AS acs_resident_workers, workers_at_jobs_in_county AS acs_workers_at_jobs_in_county,
+         jobs_to_resident_workers AS acs_jobs_to_resident_workers, work_outside_county_share AS acs_work_outside_county_share,
+         work_outside_state_share AS acs_work_outside_state_share, commute_in_share AS acs_commute_in_share,
+         acs_end_year AS acs_commuting_end_year
   FROM census_commuting
 ), modeled AS (
   -- Modeled waits are shown only when the model passed its own test.
