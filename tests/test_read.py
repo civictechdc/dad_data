@@ -200,3 +200,42 @@ def test_a_file_with_no_separators():
         {"id": "001", "dollars": "12"},
         {"id": "002", "dollars": "345"},
     ]
+
+
+def test_json_pages_are_read_until_there_is_no_next_one():
+    how = {"format": "json", "rows": "results", "next": "next", "columns": ["id"]}
+
+    def answer(asked):
+        last = "page" in asked.url.params
+        body = {"next": None if last else "https://a.test/?page=2", "results": [{"id": int(last)}]}
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        content = read.linked_rows(client, "https://a.test/", how)
+    assert read.raw_table("a", how, content).to_pylist() == [{"id": "0"}, {"id": "1"}]
+
+
+def test_sums_are_asked_of_the_publisher():
+    how = {"group": {"year": "year"}, "totals": {"dollars": "sum(amount)"}}
+    asked = read.socrata_query("a", how)["$select"]
+    assert asked == "year AS year, sum(amount) AS dollars, count(*) AS row_count"
+    with pytest.raises(ValueError, match="single voters"):
+        read.socrata_query("a", {**how, "totals": {"x": "max(date_of_birth)"}})
+
+
+def test_only_so_many_broken_rows_may_be_left_out():
+    content = b"a,b\n1,2\n3\n4,5\n"
+    how = {"format": "csv", "bad_rows": 1}
+    assert read.raw_table("a", how, content)["a"].to_pylist() == ["1", "4"]
+    with pytest.raises(ValueError, match="Expected 2 columns"):
+        read.raw_table("a", how, content + b"6\n")
+    with pytest.raises(ValueError, match="Expected 2 columns"):
+        read.raw_table("a", {"format": "csv"}, content)
+
+
+def test_donor_names_are_never_kept():
+    content = b"LastName,Amount\nx,1\n"
+    how = {"format": "csv", "not_personal": ["lastname"], "columns": ["Amount"]}
+    assert read.raw_table("a", how, content).column_names == ["amount"]
+    with pytest.raises(ValueError, match="single voters"):
+        read.raw_table("a", {**how, "columns": ["LastName"]}, content)

@@ -41,7 +41,9 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
 - **A csv file with no header** needs `"names"`, a list of its columns in order.
 - **A text file with no separators** uses the format `fixed`. Its `"columns"` give each column's first and last position in a line.
-- **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`.
+- **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`. Answers that come in pages need `"next"`, the part that holds the next page's address.
+- **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for.
+- **A csv file with a few broken rows** can say how many may be left out, in `"bad_rows"`.
 - **Two tables on one sheet** are read as two servers. `"last_row"` stops the first one.
 - **Federal grants** use the format `usaspending`, with `"filters"` in USAspending's own terms and the `"columns"` to ask for.
 - **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
