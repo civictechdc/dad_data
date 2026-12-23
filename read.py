@@ -100,7 +100,32 @@ def arcgis_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     return rows
 
 
-PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows}
+def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
+    """Every record of a JSON:API service. A column that names a related record holds its title.
+
+    The address must ask for those records with `include`.
+    """
+    refuse_private([column_name(name) for name in read["columns"]], address)
+    rows, page = [], address
+    while page:
+        answer = client.get(page).raise_for_status().json()
+        titles = {
+            (found["type"], found["id"]): found["attributes"].get("title")
+            or found["attributes"].get("name")
+            for found in answer.get("included", [])
+        }
+        for record in answer["data"]:
+            row = {name: record["attributes"].get(name) for name in read["columns"]}
+            for name in read["columns"]:
+                linked = record.get("relationships", {}).get(name, {}).get("data")
+                if linked:
+                    row[name] = titles[linked["type"], linked["id"]]
+            rows.append(row)
+        page = answer["links"].get("next", {}).get("href")
+    return rows
+
+
+PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": jsonapi_rows}
 
 
 def download(address: str, read: dict) -> bytes:
@@ -210,6 +235,7 @@ READERS = {
     "socrata": read_json,
     "usaspending": read_json,
     "arcgis": read_json,
+    "jsonapi": read_json,
     "parquet": read_parquet,
 }
 
