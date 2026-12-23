@@ -9,9 +9,9 @@
     "purpose": "The list that turns a county's name into its Census code. Other tables join to it.",
     "limitations": "Connecticut is listed by its nine planning regions, which replaced its counties in 2022."
   },
-  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/library/reference/code-lists/ansi.html"}],
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/rural-urban-continuum-codes"}],
   "servers": [
-    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/db9c633fca3229ba831abee0b22ba0422c4d9fdfe9065bc281be749013eb7fcc/dim_county_2022.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet"}}]}
+    {"server": "workbook", "type": "api", "location": "https://www.ers.usda.gov/media/5767/2023-rural-urban-continuum-codes.xlsx?v=81644", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Rural-urban Continuum Code 2023"}}]}
   ],
   "schema": [
     {
@@ -21,10 +21,10 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "properties": [
-        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.county_fips_2022"},
-        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true, "transformLogic": "raw.state_fips"},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
-        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}], "required": true, "transformLogic": "raw.county_name"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.fips"},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true, "transformLogic": "left(raw.fips, 2)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}], "required": true, "transformLogic": "upper(raw.county_name)"},
         {"name": "county_key", "logicalType": "string", "physicalType": "Utf8", "description": "The county's name with spelling differences removed, for matching names from other sources.", "required": true, "transformLogic": "county_key(raw.county_name)"}
       ]
     }

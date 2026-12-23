@@ -1,0 +1,34 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usda_rucc_2023",
+  "version": "1.0.0",
+  "name": "Rural and urban counties, 2023",
+  "status": "active",
+  "description": {
+    "purpose": "How urban each county is, on the Department of Agriculture's nine-step scale.",
+    "limitations": "The classes use 2023 metro areas, so they fit recent elections best. Connecticut is listed by its nine planning regions."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/rural-urban-continuum-codes"}],
+  "servers": [
+    {"server": "workbook", "type": "api", "location": "https://www.ers.usda.gov/media/5767/2023-rural-urban-continuum-codes.xlsx?v=81644", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Rural-urban Continuum Code 2023"}}]}
+  ],
+  "schema": [
+    {
+      "id": "usda_rucc_2023",
+      "name": "usda_rucc_2023",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "county_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code.", "required": true, "primaryKey": true, "transformLogic": "raw.fips"},
+        {"name": "ers_fips_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The same code, under the name that the Department of Agriculture uses.", "required": true, "transformLogic": "raw.fips"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county's name, in capital letters.", "required": true, "transformLogic": "upper(raw.county_name)"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "raw.state"},
+        {"name": "rural_urban_continuum_code_2023", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 9}, "physicalType": "Int64", "description": "From 1, a county in a metro area of a million people or more, to 9, the most rural.", "transformLogic": "whole(raw.rucc_2023)"},
+        {"name": "rural_urban_continuum_desc_2023", "logicalType": "string", "physicalType": "Utf8", "description": "What the code means.", "transformLogic": "raw.description"},
+        {"name": "is_in_metro_2023", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county is in a metro area. Empty when it has no code.", "transformLogic": "CASE WHEN raw.rucc_2023 IS NOT NULL THEN raw.description LIKE 'Metro%' END"}
+      ]
+    }
+  ]
+}
