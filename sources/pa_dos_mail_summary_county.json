@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:pa_dos_mail_summary_county",
+  "version": "1.0.0",
+  "name": "Pennsylvania mail ballots by county, 2026 primary",
+  "status": "active",
+  "description": {
+    "purpose": "Mail ballots sent, returned, counted and cancelled in each Pennsylvania county, from the Department of State's summary.",
+    "limitations": "A snapshot of the state's voter system, which counties fill in. Counties record cancelled ballots in different ways, so compare them with care."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.pa.gov/agencies/dos/resources/voting-and-elections-resources"}],
+  "servers": [
+    {"server": "primary-2026", "type": "api", "location": "https://www.pa.gov/content/dam/copapwp-pagov/en/dos/resources/voting-and-elections/bulk-data/2026-general-primary/mail-ballot-data-summary-2026-primary.xlsx", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"format": "excel", "sheet": "Mail ballot by county", "add": {"year": 2026, "election_type": "primary"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "pa_dos_mail_summary_county",
+      "name": "pa_dos_mail_summary_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "dad_data", "property": "rows", "value": {"county": {"state": "PA", "name": "county"}, "where": "county <> 'TOTAL'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of election: primary or general.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "cancelled_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots the county cancelled, for reasons such as a missing signature or a late return.", "transformLogic": "whole(total_cancelled_ballots)"},
+        {"name": "recorded_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Returned ballots the county recorded and did not cancel.", "transformLogic": "whole(total_recorded_ballots)"},
+        {"name": "returned_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots that came back, recorded or cancelled.", "transformLogic": "whole(total_returned_ballots)"},
+        {"name": "total_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots sent to voters.", "transformLogic": "whole(total_ballots)"},
+        {"name": "cancelled_rate_of_total", "logicalType": "number", "physicalType": "Float64", "description": "Share of ballots sent that were cancelled, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_cancelled_of_total_ballots) / 100"},
+        {"name": "returned_rate_of_total", "logicalType": "number", "physicalType": "Float64", "description": "Share of ballots sent that came back, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_returned_of_total_ballots) / 100"},
+        {"name": "recorded_rate_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "Share of returned ballots that were recorded, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_recorded_of_total_returned) / 100"}
+      ]
+    }
+  ]
+}

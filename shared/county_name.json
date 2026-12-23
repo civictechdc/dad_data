@@ -1,0 +1,7 @@
+{
+  "name": "county_name",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "The county's name in the 2022 Census list.",
+  "transformLogic": "county.county_name"
+}

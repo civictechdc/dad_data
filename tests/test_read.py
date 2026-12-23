@@ -1,0 +1,44 @@
+import json
+
+import pytest
+
+import read
+
+
+def test_headers_become_plain_names():
+    assert read.column_name("% Returned of total ballots") == "percent_returned_of_total_ballots"
+
+
+def test_missing_codes_become_empty_and_values_stay_as_written():
+    table = read.raw_table(
+        "a",
+        {"format": "csv", "missing": ["-999"], "add": {"year": 2022}},
+        b"FIPS,E_HU\n01001,-999\n",
+    )
+    assert table.to_pylist() == [{"fips": "01001", "e_hu": None, "year": "2022"}]
+
+
+@pytest.mark.parametrize("header", ["dateofbirth", "DOB", "Voter ID", "last_name"])
+def test_files_about_single_voters_are_refused(header):
+    with pytest.raises(ValueError, match="single voters"):
+        read.raw_table("a", {"format": "csv"}, f"county,{header}\nADAMS,x\n".encode())
+
+
+def test_socrata_never_asks_for_single_rows():
+    with pytest.raises(ValueError, match="group by"):
+        read.socrata_query("a", {})
+    with pytest.raises(ValueError, match="single voters"):
+        read.socrata_query("a", {"group": {"x": "dateofbirth"}})
+
+
+def test_uneven_rows_are_refused():
+    with pytest.raises(ValueError, match="longer or shorter"):
+        read.raw_table("a", {"format": "csv"}, b"a,b\n1\n")
+
+
+def test_socrata_rows_with_an_absent_value():
+    content = json.dumps([{"county": "ADAMS", "back": True, "row_count": "3"}]).encode()
+    how = {"format": "socrata", "group": {"county": "county", "party": "party", "back": "x"}}
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"county": "ADAMS", "party": None, "back": "true", "row_count": "3"}
+    ]

@@ -1,0 +1,35 @@
+{
+  "name": "yes",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Whether a written yes or no means yes. Empty for anything else.",
+  "expression": "CASE WHEN lower(trim(written)) IN ('true', 't', 'yes', 'y', '1') THEN true WHEN lower(trim(written)) IN ('false', 'f', 'no', 'n', '0') THEN false END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "Yes"
+        ],
+        [
+          "false"
+        ],
+        [
+          "maybe"
+        ]
+      ],
+      "expected": [
+        true,
+        false,
+        null
+      ]
+    }
+  ]
+}

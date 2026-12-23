@@ -1,0 +1,39 @@
+{
+  "name": "number",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A number written as text. Commas are ignored. Empty when the text isn't a number.",
+  "expression": "TRY_CAST(replace(written, ',', '') AS DOUBLE)",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "1,204.5"
+        ],
+        [
+          "-3"
+        ],
+        [
+          "n/a"
+        ],
+        [
+          null
+        ]
+      ],
+      "expected": [
+        1204.5,
+        -3,
+        null,
+        null
+      ]
+    }
+  ]
+}

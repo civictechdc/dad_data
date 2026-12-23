@@ -1,0 +1,7 @@
+{
+  "name": "county_fips_2022",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "The county's five-digit Census code, from the 2022 list of counties. Connecticut uses its nine planning regions.",
+  "transformLogic": "county.county_fips_2022"
+}
