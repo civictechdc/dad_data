@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nws_zone_counties",
+  "version": "1.0.0",
+  "name": "Weather forecast zones and their counties",
+  "status": "active",
+  "description": {
+    "purpose": "Which counties each National Weather Service forecast zone covers.",
+    "limitations": "Uses the zones of April 2026 for every year. Connecticut has its eight former counties."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.weather.gov/gis/ZoneCounty"}],
+  "servers": [
+    {"server": "zones", "type": "api", "location": "https://www.weather.gov/source/gis/Shapefiles/County/bp16ap26.dbx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "names": ["state", "zone", "office", "zone_name", "state_zone", "county", "fips", "time_zone", "area", "latitude", "longitude"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "nws_zone_counties",
+      "name": "nws_zone_counties",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"group": true}}],
+      "properties": [
+        {"name": "state_zone", "logicalType": "string", "physicalType": "Utf8", "description": "The state's postal code and the zone's three-digit code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit Census code of the county in 2020.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.fips"},
+        {"name": "zone_name", "logicalType": "string", "physicalType": "Utf8", "description": "The zone's name.", "transformLogic": "min(raw.zone_name)"}
+      ]
+    }
+  ]
+}

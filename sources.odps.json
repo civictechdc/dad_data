@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "nws_zone_counties", "contractId": "urn:dad-data:contract:nws_zone_counties", "version": "1.0.0"},
+    {"name": "noaa_storms_county", "contractId": "urn:dad-data:contract:noaa_storms_county", "version": "1.0.0"},
+    {"name": "noaa_storm_events", "contractId": "urn:dad-data:contract:noaa_storm_events", "version": "1.0.0"},
     {"name": "wa_ballot_reconciliation", "contractId": "urn:dad-data:contract:wa_ballot_reconciliation", "version": "1.0.0"},
     {"name": "sc_voters_by_race", "contractId": "urn:dad-data:contract:sc_voters_by_race", "version": "1.0.0"},
     {"name": "la_voters_by_race", "contractId": "urn:dad-data:contract:la_voters_by_race", "version": "1.0.0"},

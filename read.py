@@ -7,6 +7,7 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+import gzip
 import hashlib
 import io
 import json
@@ -27,6 +28,7 @@ PRIVATE = re.compile(
     r"birth|(^|[^a-z])(dob|ssn)([^a-z]|$)|voter_?(id|name)|(first|last)_?name", re.IGNORECASE
 )
 PAGE = 50_000
+GZIP = b"\x1f\x8b"
 
 
 def column_name(text: object) -> str:
@@ -83,8 +85,11 @@ def download(address: str, read: dict) -> bytes:
 
 
 def read_csv(content: bytes, read: dict) -> pa.Table:
-    """Every value stays text. `columns` keeps only some columns of a very wide file."""
-    options = pc.ReadOptions(encoding=read.get("encoding", "utf8"))
+    """Every value stays text. `columns` keeps only some columns of a very wide file.
+
+    `names` lists the columns, in order, of a file with no header.
+    """
+    options = pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=read.get("names"))
     parse = pc.ParseOptions(delimiter=read.get("delimiter", ","), newlines_in_values=True)
     header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
     checked = [column_name(name) for name in header]
@@ -161,6 +166,8 @@ READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata, "parqu
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
+    if content.startswith(GZIP):
+        content = gzip.decompress(content)
     if "member" in read:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             content = archive.read(read["member"])

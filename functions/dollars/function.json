@@ -1,0 +1,43 @@
+{
+  "name": "dollars",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Dollars written short, such as 5.00K or 1.2M. H is hundred, K thousand, M million and B billion. Empty when it is not a number.",
+  "expression": "CASE right(upper(trim(written)), 1) WHEN 'H' THEN 100 WHEN 'K' THEN 1000 WHEN 'M' THEN 1000000 WHEN 'B' THEN 1000000000 ELSE 1 END * number(regexp_replace(upper(trim(written)), '[HKMB]$', ''))",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "5.00K"
+        ],
+        [
+          "1.2M"
+        ],
+        [
+          "250"
+        ],
+        [
+          "K"
+        ],
+        [
+          "0"
+        ]
+      ],
+      "expected": [
+        5000,
+        1200000,
+        250,
+        null,
+        0
+      ]
+    }
+  ]
+}
