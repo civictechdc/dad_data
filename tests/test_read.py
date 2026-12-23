@@ -265,3 +265,19 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
         {"county": "Cape May", "votes": "5,558"},
         {"county": "Warren", "votes": None},
     ]
+
+
+def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:
+    waits, answers = [], [httpx.RemoteProtocolError("dropped"), b"a\n1\n"]
+
+    def download(address, how):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(read, "download", download)
+    monkeypatch.setattr(read.time, "sleep", waits.append)
+    raw, _ = read.fetch("https://example.org/a.csv", {"format": "csv"}, tmp_path)
+    assert raw.read_bytes() == b"a\n1\n"
+    assert waits == [5]

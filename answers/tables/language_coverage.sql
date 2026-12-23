@@ -1,13 +1,13 @@
 -- Which election offices must help voters in another language under Section 203 of the Voting
 -- Rights Act, one row per office and language. Each year uses the latest list made by then.
 WITH areas AS (
-  SELECT determination_year, upper("LEVEL") AS level, lpad("ST", 2, '0') AS state_fips, "NAMELSAD" AS name, "LANGUAGE" AS language,
-         lpad("ST", 2, '0') || lpad(coalesce("CNTY", ''), 3, '0') AS county, lpad(coalesce("MCD", ''), 5, '0') AS town,
-         regexp_replace(regexp_replace(upper("NAMELSAD"), '\s+', ' ', 'g'), ' TOWN CITY$', ' TOWN') AS town_name
-  FROM vra_sec203
-  WHERE "FLAG_COV" = 1 AND "LANGUAGE" IS NOT NULL
+  SELECT v.determination_year, upper(v.level) AS level, s.state_fips, v.place_name AS name, v.language,
+         v.county_fips_2020 AS county, v.town_code AS town,
+         regexp_replace(regexp_replace(upper(v.place_name), '\s+', ' ', 'g'), ' TOWN CITY$', ' TOWN') AS town_name
+  FROM vra_sec203 v
+  JOIN dim_state s ON s."State_Abbr" = v."State_Abbr"
 ), lists AS (
-  SELECT DISTINCT determination_year FROM vra_sec203 WHERE determination_year IS NOT NULL
+  SELECT DISTINCT determination_year FROM vra_sec203
 ), years AS (
   SELECT y."Year", max(l.determination_year) AS determination_year
   FROM (SELECT DISTINCT "Year" FROM jurisdictions) y

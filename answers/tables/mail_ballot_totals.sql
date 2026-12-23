@@ -52,11 +52,11 @@ SELECT "Year", concat("Year", '_fl_daily_', election_number), election_date, 'FL
        NULL, NULL, NULL, NULL, outstanding, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM florida
 UNION ALL
-SELECT c."Year", coalesce(e.election_id, c.election_label), coalesce(CAST(e.election_date AS VARCHAR), c.report_as_of_date), 'CA', c.county_fips_2022, upper(c.county_name),
-       'mail_combined_unsplit', 'universal_mail', 'county_admin_aggregate', concat('ca_votecal_15377_', c.election_label), reported(vbm_issued), reported(vbm_issued) AS issued,
+SELECT c."Year", concat(c."Year", '_', c.election), CAST(e.election_date AS VARCHAR), 'CA', c.county_fips_2022, upper(c.county_name),
+       'mail_combined_unsplit', 'universal_mail', 'county_admin_aggregate', concat('ca_votecal_15377_', e.label), reported(vbm_issued), reported(vbm_issued) AS issued,
        reported(vbm_issued) AS mailed, reported(vbm_returned), reported(vbm_rejected), NULL, NULL, reported(vbm_accepted), reported(vbm_rejected) AS rejected, NULL, NULL,
        greatest(0.0, reported(vbm_issued) - reported(vbm_returned)), NULL, NULL, coalesce(reported(rej_not_received_on_time), 0.0), coalesce(reported(rej_non_matching_signature), 0.0), coalesce(reported(rej_no_voter_signature), 0.0),
        coalesce(reported(rej_ballot_missing_from_envelope), 0.0) + coalesce(reported(rej_multiple_ballots_in_envelope), 0.0) + coalesce(reported(rej_missing_or_incorrect_address), 0.0) + coalesce(reported(rej_no_id_provided), 0.0),
        coalesce(reported(rej_voter_already_voted), 0.0) + coalesce(reported(rej_contact_county_other), 0.0), NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM california_mail_ballots c
-LEFT JOIN mail_elections e ON e."State_Abbr" = 'CA' AND e.label = c.election_label
+LEFT JOIN mail_elections e ON e."State_Abbr" = 'CA' AND e.election_id = concat(c."Year", '_', c.election)

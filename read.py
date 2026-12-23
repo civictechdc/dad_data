@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 import zipfile
 
 import httpx
@@ -29,6 +30,7 @@ PRIVATE = re.compile(
     r"birth|(^|[^a-z])(dob|ssn)([^a-z]|$)|voter_?(id|name)|(first|last)_?name", re.IGNORECASE
 )
 PAGE = 50_000
+RETRY_WAITS = (5, 30)  # seconds
 GZIP = b"\x1f\x8b"
 
 
@@ -349,13 +351,27 @@ def request(address: str, read: dict) -> str:
     return json.dumps(asked, sort_keys=True)
 
 
+def download_with_retries(address: str, read: dict) -> bytes:
+    """Try again, after a wait, when a publisher drops the connection or is too busy."""
+    for wait in RETRY_WAITS:
+        try:
+            return download(address, read)
+        except httpx.TransportError:
+            pass
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+        time.sleep(wait)
+    return download(address, read)
+
+
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
     """One address's file, and a record of the download. Kept until `refresh`."""
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
-        content = download(address, read)
+        content = download_with_retries(address, read)
         raw.write_bytes(content)
         record = {
             "address": address,

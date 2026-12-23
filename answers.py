@@ -4,7 +4,7 @@
 
 It writes one DocSpec job, runs it, and puts the tables in `out/answers`. Without a TABLE it
 builds every table in `outputs.json`. It reads the sources that `ddk run` built in `out/data` and,
-for the rest, today's published files. With --data it reads every source from that folder instead.
+for the rest, today's published files, or the files in the --data folder.
 
 `sources.json` lists the source files and the type of each column the SQL reads. Every source
 becomes one cleaned step. Rows without a year, state or county are dropped where the source has
@@ -25,7 +25,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 
@@ -240,7 +239,7 @@ def output(name: str, folder: Path) -> dict:
 
 
 def job(
-    data: Path,
+    data: Path | None,
     folder: Path,
     work: Path,
     names: list[str],
@@ -332,39 +331,27 @@ def published(name: Path) -> Path:
     return path
 
 
-def gather(names: list[str]) -> Path:
-    """A folder with each source's files: the ones `ddk run` built, or else the published ones."""
-    data = WORK / "data"
-    shutil.rmtree(data, ignore_errors=True)
-    built = sorted((OUT / "data").glob("*.parquet"))
-    for name in names:
-        source = SOURCES[name]
-        if "asset" in source:
-            continue
-        today = [p for p in published_files() if p.as_posix() == source.get("path")]
-        files = newest(source, built) if "files" in source else []
-        files = files or [published(p) for p in today or newest(source, published_files())]
-        for path in files:
-            home = data / source.get("path", f"external/{path.name}")
-            home.parent.mkdir(parents=True, exist_ok=True)
-            home.unlink(missing_ok=True)
-            home.symlink_to(path)
-    return data
+def find_files(name: str, folder: Path | None) -> list[Path]:
+    """The table that `ddk run` built, or else the source's file in `folder` or in the catalog."""
+    built = newest(SOURCES[name], sorted((OUT / "data").glob("*.parquet")))
+    if built or folder:
+        return built or source_files(name, folder)
+    path = Path(SOURCES[name].get("path", ""))
+    today = [path] if path in published_files() else newest(SOURCES[name], published_files())
+    return [published(found) for found in today]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("tables", nargs="*", help="every table, if left out")
-    parser.add_argument("--data", type=Path, help="a folder that has every source")
+    parser.add_argument(
+        "--data", type=Path, help="a folder with the sources that ddk run doesn't build"
+    )
     parser.add_argument("--allow-missing", action="store_true", help="leave out missing files")
     args = parser.parse_args()
     names, folder, scratch = args.tables or list(OUTPUTS), OUT / "answers", WORK / "answers"
-    data = args.data
-    if not data:
-        steps = job(WORK / "none", folder, scratch, names, allow_missing=True)["steps"]
-        data = gather([step["name"] for step in steps if step["name"] in SOURCES])
     spec = scratch / "job.json"
-    planned = job(data, folder, scratch, names, allow_missing=args.allow_missing)
+    planned = job(args.data, folder, scratch, names, find_files, args.allow_missing)
     spec.write_text(json.dumps(planned, indent=1))
     for name in names:
         (folder / f"{name}.parquet").unlink(missing_ok=True)

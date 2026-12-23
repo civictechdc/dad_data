@@ -490,16 +490,10 @@
   },
   "fedreg_documents": {
     "files": [
-      "fedreg_documents*.parquet"
+      "federal_register_notices.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "publication_year",
-          "Year"
-        ]
-      }
+      "Year": "year"
     }
   },
   "co_rla_contests": {
@@ -676,12 +670,6 @@
       "cvap_5yr_moe": "number"
     }
   },
-  "openfema_disasters": {
-    "path": "external/openfema_disasters.parquet",
-    "columns": {
-      "county_fips_2020": "county"
-    }
-  },
   "usda_rucc": {
     "files": [
       "rucc/2023.parquet",
@@ -780,25 +768,11 @@
   },
   "sdi_2_0": {
     "files": [
-      "sdi_2_0_scores*.parquet",
-      "sdi_2_0_panel*.parquet"
+      "sdi_scores.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "sdi_democracy_mcmc": {
         "rule": "number",
         "from": [
@@ -846,58 +820,6 @@
         "from": [
           "Year",
           "year"
-        ]
-      }
-    }
-  },
-  "jloffredo": {
-    "files": [
-      "jloffredo_state_year_summary*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "jloffredo_ncsl_bill_count": {
-        "rule": "number",
-        "from": [
-          "ncsl_bill_count"
-        ]
-      },
-      "jloffredo_ncsl_enacted_count": {
-        "rule": "number",
-        "from": [
-          "ncsl_enacted_count"
-        ]
-      },
-      "jloffredo_vrl_bill_count": {
-        "rule": "number",
-        "from": [
-          "vrl_bill_count"
-        ]
-      },
-      "jloffredo_vrl_expansive_count": {
-        "rule": "number",
-        "from": [
-          "vrl_expansive_count"
-        ]
-      },
-      "jloffredo_vrl_restrictive_count": {
-        "rule": "number",
-        "from": [
-          "vrl_restrictive_count"
         ]
       }
     }
@@ -1949,16 +1871,6 @@
           "county_fips_2020"
         ]
       },
-      "election": {
-        "rule": "words",
-        "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
-        ]
-      },
       "sent": {
         "rule": "number",
         "from": [
@@ -1972,33 +1884,7 @@
         ]
       },
       "as_of_date": "text",
-      "is_statewide_total": "flag"
-    },
-    "all": true,
-    "keys": [
-      "county_fips_2022"
-    ]
-  },
-  "wa_mail": {
-    "files": [
-      "wa_sos_reconciliation*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "is_statewide_total": "flag",
       "election": {
         "rule": "words",
         "from": [
@@ -2007,6 +1893,25 @@
           "election_code",
           "election_id",
           "election_name"
+        ]
+      }
+    },
+    "all": true,
+    "keys": [
+      "county_fips_2022"
+    ]
+  },
+  "wa_mail": {
+    "files": [
+      "wa_ballot_reconciliation.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "county_fips_2022": "county",
+      "election": {
+        "rule": "text",
+        "from": [
+          "election_type"
         ]
       },
       "returned": {
@@ -2269,24 +2174,11 @@
   },
   "hava_usaspending": {
     "files": [
-      "hava_usaspending_state_year*.parquet"
+      "hava_grants_state_year.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "award_count": "number",
       "total_award_amount": "number",
       "covid_cares_amount": "number"
@@ -2294,35 +2186,20 @@
   },
   "ca_sco": {
     "files": [
-      "ca_sco_county_elections_annual*.parquet"
+      "ca_county_election_spending.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "Year": "year",
+      "county_fips_2022": "county",
       "fiscal_year": {
         "rule": "year",
         "from": [
-          "fiscal_year",
           "Year"
         ]
       },
       "county_fips_2020": {
         "rule": "county",
         "from": [
-          "county_fips_2020",
           "county_fips_2022"
         ]
       },
@@ -2519,24 +2396,11 @@
   },
   "noaa_storms": {
     "files": [
-      "noaa_storm_shocks_county*.parquet"
+      "noaa_storms_county.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2020": {
-        "rule": "county",
-        "from": [
-          "county_fips_2020",
-          "county_fips_2022",
-          "county_fips"
-        ]
-      },
+      "Year": "year",
+      "county_fips_2020": "county",
       "storm_event_count": "number",
       "election_day_event_count": "number",
       "severe_storm_event_count": "number",
@@ -2595,111 +2459,68 @@
   },
   "co_contributions": {
     "files": [
-      "co_tracer_contributions_agg*.parquet"
+      "co_state_contributions.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ],
-        "missing": "'CO'"
-      },
-      "contrib_count": "number",
-      "contrib_net_dollars": "number",
-      "contrib_gross_positive_dollars": "number",
-      "small_donor_count_le200": "number",
-      "small_donor_dollars_le200": "number"
-    }
-  },
-  "ny_contributions": {
-    "files": [
-      "ny_socrata_disclosures_agg*.parquet",
-      "ny_socrata_contributions_agg*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ],
-        "missing": "'NY'"
-      },
-      "schedule": {
-        "rule": "text",
-        "from": [
-          "filing_sched_abbrev"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "txn": {
         "rule": "number",
         "from": [
-          "txn_count",
-          "contrib_count"
+          "contribution_count"
         ]
       },
       "dollars": {
         "rule": "number",
         "from": [
-          "total_org_amt",
-          "contrib_dollars"
+          "contribution_dollars"
         ]
       },
       "small_txn": {
         "rule": "number",
         "from": [
-          "small_txn_count_le200",
-          "small_donor_count_le200"
+          "small_count"
         ]
       },
-      "small_dollars": {
+      "small_dollars": "number"
+    }
+  },
+  "ny_contributions": {
+    "files": [
+      "ny_state_contributions.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "txn": {
         "rule": "number",
         "from": [
-          "small_txn_dollars_le200",
-          "small_donor_dollars_le200"
+          "contribution_count"
         ]
-      }
+      },
+      "dollars": {
+        "rule": "number",
+        "from": [
+          "contribution_dollars"
+        ]
+      },
+      "small_txn": {
+        "rule": "number",
+        "from": [
+          "small_count"
+        ]
+      },
+      "small_dollars": "number"
     }
   },
   "alfin_county_units": {
     "files": [
-      "alfin_county_units*.parquet"
+      "county_government_finances.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "alfin_survey_kind": "label",
+      "Year": "year",
+      "county_fips_2022": "county",
+      "is_full_count_year": "flag",
       "has_county_gov": "yes_no",
       "county_gov_code_89_total_usd": "number",
       "code_89_total_usd": "number",
@@ -3055,35 +2876,20 @@
   },
   "census_s1810": {
     "files": [
-      "census_s1810_county*.parquet"
+      "acs_difficulty_county_2024.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "adult_18plus_disability_share": "number",
+      "county_fips_2022": "county",
       "ambulatory_difficulty_18plus_share": "number",
       "vision_difficulty_18plus_share": "number"
     }
   },
   "census_mobility_bb": {
     "files": [
-      "census_mobility_bb_lep_county*.parquet"
+      "acs_moving_internet_language_county_2024.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "county_fips_2022": "county",
       "mobility_rate_1yr": "number",
       "broadband_any_share": "number",
       "no_internet_share": "number",
@@ -3239,87 +3045,75 @@
   },
   "tx_ssvr_county": {
     "files": [
-      "tx_ssvr_county*.parquet"
+      "tx_ssvr_county.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "election": {
-        "rule": "words",
-        "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
-        ]
-      },
+      "Year": "year",
+      "county_fips_2022": "county",
       "ssvr_share": "number",
       "ss_turnout_share_weighted": "number"
-    },
-    "all": true
+    }
   },
   "urban_education_county": {
     "files": [
-      "urban_education_county_summary*.parquet"
+      "school_districts_county_2023.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "county_fips_2022": "county",
       "year": {
         "rule": "year",
         "from": [
-          "year",
-          "Year"
+          "school_year"
         ]
       },
-      "n_leas": "number",
-      "number_of_schools": "number",
-      "ccd_total_enrollment": "number",
-      "saipe_child_poverty_rate": "number",
-      "enr_locale_rural_share": "number",
-      "enr_locale_city_share": "number"
+      "n_leas": {
+        "rule": "number",
+        "from": [
+          "district_count"
+        ]
+      },
+      "number_of_schools": {
+        "rule": "number",
+        "from": [
+          "school_count"
+        ]
+      },
+      "ccd_total_enrollment": {
+        "rule": "number",
+        "from": [
+          "student_count"
+        ]
+      },
+      "enr_locale_rural_share": {
+        "rule": "number",
+        "from": [
+          "rural_student_share"
+        ]
+      },
+      "enr_locale_city_share": {
+        "rule": "number",
+        "from": [
+          "city_student_share"
+        ]
+      }
     }
   },
   "vra_sec203": {
     "files": [
-      "vra_sec203*.parquet"
+      "vra_section_203.parquet"
     ],
     "columns": {
-      "LEVEL": "text",
-      "ST": "text",
-      "CNTY": "text",
-      "MCD": "text",
-      "NAMELSAD": "text",
-      "LANGUAGE": "text",
-      "FLAG_COV": {
-        "rule": "number",
-        "missing": "1"
-      },
-      "determination_year": {
-        "rule": "year",
-        "missing": "2021"
-      }
-    }
+      "determination_year": "year",
+      "level": "text",
+      "State_Abbr": "state",
+      "county_fips_2020": "county",
+      "town_code": "text",
+      "place_name": "text",
+      "language": "text"
+    },
+    "keys": [
+      "State_Abbr"
+    ]
   },
   "county_to_cd_vap_weights": {
     "files": [
@@ -4764,8 +4558,7 @@
   },
   "california_mail_ballots": {
     "files": [
-      "ca_votecal_vbm_rejections*.parquet",
-      "ca_votecal_rejections*.parquet"
+      "ca_votecal_vbm_rejections.parquet"
     ],
     "columns": {
       "Year": {
@@ -4784,8 +4577,6 @@
         ]
       },
       "county_name": "text",
-      "election_label": "text",
-      "report_as_of_date": "text",
       "vbm_issued": "number",
       "vbm_returned": "number",
       "vbm_accepted": "number",
@@ -4800,13 +4591,9 @@
       "rej_voter_already_voted": "number",
       "rej_contact_county_other": "number",
       "election": {
-        "rule": "words",
+        "rule": "text",
         "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
+          "election_type"
         ]
       }
     }
@@ -5071,6 +4858,38 @@
           "vendor_contract_usd"
         ]
       }
+    }
+  },
+  "ncsl_bills": {
+    "files": [
+      "state_election_bills.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "ncsl_bill_count": "number",
+      "ncsl_enacted_count": "number"
+    }
+  },
+  "vrl_bills": {
+    "files": [
+      "state_voting_rights_bills.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "vrl_bill_count": "number",
+      "vrl_expansive_count": "number",
+      "vrl_restrictive_count": "number"
+    }
+  },
+  "census_poverty": {
+    "files": [
+      "saipe_county_2024.parquet"
+    ],
+    "columns": {
+      "county_fips_2022": "county",
+      "school_age_poverty_share": "number"
     }
   }
 }

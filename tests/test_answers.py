@@ -74,14 +74,30 @@ def test_every_reference_list_is_found(tmp_path) -> None:
         assert pq.read_metadata(answers.asset_file(name, tmp_path)).num_rows > 0
 
 
-def test_a_source_that_was_built_here_is_used_before_the_published_one(
-    tmp_path, monkeypatch
-) -> None:
+def test_a_source_that_was_built_here_is_used_before_an_older_one(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(answers, "OUT", tmp_path / "out")
-    monkeypatch.setattr(answers, "WORK", tmp_path / "work")
-    (tmp_path / "out" / "data").mkdir(parents=True)
     built = tmp_path / "out" / "data" / "covi_values.parquet"
-    pq.write_table(pa.table({"Year": [2024]}), built)
-    monkeypatch.setattr(answers, "published_files", lambda: [Path("external/covi_scores.parquet")])
-    found = answers.source_files("covi", answers.gather(["covi"]))
-    assert [path.resolve() for path in found] == [built]
+    older = tmp_path / "old" / "external" / "covi_values.parquet"
+    for path in (built, older):
+        path.parent.mkdir(parents=True)
+        pq.write_table(pa.table({"Year": [2024]}), path)
+    assert answers.find_files("covi", tmp_path / "old") == [built]
+    built.unlink()
+    assert answers.find_files("covi", tmp_path / "old") == [older]
+
+
+def test_every_column_read_from_a_table_built_here_is_in_its_contract() -> None:
+    checked = 0
+    for contract in (answers.ROOT / "sources").glob("*.json"):
+        table = json.loads(contract.read_text())["schema"][0]
+        columns = {column["name"] for column in table["properties"]}
+        for name, source in answers.SOURCES.items():
+            if not answers.newest(source, [Path(f"{contract.stem}.parquet")]):
+                continue
+            for column, rule in source["columns"].items():
+                rule = {"rule": rule} if isinstance(rule, str) else rule
+                if "missing" not in rule and rule["rule"] not in ("words", "flag"):
+                    wanted = set(rule.get("from", [column]))
+                    assert wanted & columns, f"{name}.{column} is not in {contract.name}"
+            checked += 1
+    assert checked > 30
