@@ -3,5 +3,8 @@
   "logicalType": "string",
   "physicalType": "Utf8",
   "description": "The state's two-letter postal code. Includes DC and the territories.",
-  "transformLogic": "county.state"
+  "transformLogic": "county.state",
+  "logicalTypeOptions": {
+    "pattern": "^[A-Z]{2}$"
+  }
 }

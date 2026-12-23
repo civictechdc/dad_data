@@ -30,9 +30,9 @@
         {"name": "recorded_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Returned ballots the county recorded and did not cancel.", "transformLogic": "whole(total_recorded_ballots)"},
         {"name": "returned_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots that came back, recorded or cancelled.", "transformLogic": "whole(total_returned_ballots)"},
         {"name": "total_ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots sent to voters.", "transformLogic": "whole(total_ballots)"},
-        {"name": "cancelled_rate_of_total", "logicalType": "number", "physicalType": "Float64", "description": "Share of ballots sent that were cancelled, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_cancelled_of_total_ballots) / 100"},
-        {"name": "returned_rate_of_total", "logicalType": "number", "physicalType": "Float64", "description": "Share of ballots sent that came back, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_returned_of_total_ballots) / 100"},
-        {"name": "recorded_rate_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "Share of returned ballots that were recorded, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_recorded_of_total_returned) / 100"}
+        {"name": "cancelled_rate_of_total", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of ballots sent that were cancelled, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_cancelled_of_total_ballots) / 100"},
+        {"name": "returned_rate_of_total", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of ballots sent that came back, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_returned_of_total_ballots) / 100"},
+        {"name": "recorded_rate_of_returned", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of returned ballots that were recorded, from 0 to 1, as the state rounded it.", "transformLogic": "number(percent_recorded_of_total_returned) / 100"}
       ]
     }
   ]

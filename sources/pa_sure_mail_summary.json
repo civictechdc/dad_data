@@ -33,7 +33,7 @@
         {"name": "party", "logicalType": "string", "physicalType": "Utf8", "description": "The voter's party, as the state codes it that year, or UNKNOWN.", "transformLogic": "coalesce(party, 'UNKNOWN')", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
         {"name": "total_requests", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots requested.", "transformLogic": "sum(whole(row_count))"},
         {"name": "total_returned", "logicalType": "integer", "physicalType": "Int64", "description": "Requested ballots that came back.", "transformLogic": "sum(CASE WHEN yes(ballot_returned) THEN whole(row_count) ELSE 0 END)"},
-        {"name": "return_rate", "logicalType": "number", "physicalType": "Float64", "description": "Share of requested ballots that came back, from 0 to 1.", "transformLogic": "share(sum(CASE WHEN yes(ballot_returned) THEN whole(row_count) ELSE 0 END), sum(whole(row_count)))"}
+        {"name": "return_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of requested ballots that came back, from 0 to 1.", "transformLogic": "share(sum(CASE WHEN yes(ballot_returned) THEN whole(row_count) ELSE 0 END), sum(whole(row_count)))"}
       ]
     }
   ]
