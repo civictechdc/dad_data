@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_government_finances",
+  "version": "1.0.0",
+  "name": "Local government money by county",
+  "status": "active",
+  "description": {
+    "purpose": "What the county, city and town governments in each county raised and spent each year since 2012.",
+    "limitations": "Every government reports in 2012, 2017 and 2022. Other years are a sample, so the totals leave out many small places: compare full-count years only. All of New York City is counted under Manhattan. Leaves out school and special districts."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/gov-finances.html"}],
+  "schema": [
+    {
+      "id": "county_government_finances",
+      "name": "county_government_finances",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "county_government_finances.sql", "from": ["local_government_finances"]}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The survey year."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "is_full_count_year", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every government reported that year.", "required": true},
+        {"name": "has_county_gov", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a county government is in the data.", "required": true},
+        {"name": "city_and_town_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "City and town governments in the data."},
+        {"name": "total_general_revenue_usd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars raised by all of them."},
+        {"name": "total_general_expenditure_usd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent by all of them."},
+        {"name": "code_89_total_usd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars all of them spent on general government that fits no other category. Includes elections."},
+        {"name": "county_gov_general_expenditure_usd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars the county government spent. Empty when it is not in the data."},
+        {"name": "county_gov_code_89_total_usd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars the county government spent on general government that fits no other category. Includes elections."}
+      ]
+    }
+  ]
+}

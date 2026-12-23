@@ -13,7 +13,8 @@
       "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"},
       "county_code": {"table": "counties", "as": "county", "on": "county.county_fips_2022 = {code}"},
       "state": {"table": "states", "on": "upper(state.state_name) = upper(trim({name}))"},
-      "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"}
+      "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"},
+      "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"}
     }
   },
   "artifacts": {
@@ -73,6 +74,9 @@
     "eac-voting-systems": {"kind": "dataset", "path": "sources/eac_voting_systems.json", "object": "eac_voting_systems", "catalogId": "urn:dad-data:dataset:eac_voting_systems", "role": "source_record", "origin": "publisher"},
     "federal-register-notices": {"kind": "dataset", "path": "sources/federal_register_notices.json", "object": "federal_register_notices", "catalogId": "urn:dad-data:dataset:federal_register_notices", "role": "source_record", "origin": "publisher"},
     "vra-section-203": {"kind": "dataset", "path": "sources/vra_section_203.json", "object": "vra_section_203", "catalogId": "urn:dad-data:dataset:vra_section_203", "role": "source_record", "origin": "publisher"},
+    "county-government-finances": {"kind": "dataset", "path": "sources/county_government_finances.json", "object": "county_government_finances", "catalogId": "urn:dad-data:dataset:county_government_finances", "role": "source_record", "origin": "publisher"},
+    "ct-towns": {"kind": "dataset", "path": "sources/ct_towns.json", "object": "ct_towns", "catalogId": "urn:dad-data:dataset:ct_towns", "role": "source_record", "origin": "publisher"},
+    "local-government-finances": {"kind": "dataset", "path": "sources/local_government_finances.json", "object": "local_government_finances", "catalogId": "urn:dad-data:dataset:local_government_finances", "role": "source_record", "origin": "publisher"},
     "shared-registered-voters": {"kind": "definition", "path": "shared/registered_voters.json"},
     "shared-voters-white": {"kind": "definition", "path": "shared/voters_white.json"},
     "shared-voters-black": {"kind": "definition", "path": "shared/voters_black.json"},

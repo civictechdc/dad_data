@@ -162,6 +162,17 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     return pc.read_csv(io.BytesIO(content), options, parse, convert)
 
 
+def read_fixed(content: bytes, read: dict) -> pa.Table:
+    """A file with no separators. `columns` gives each column's first and last position in a line."""
+    lines = pa.array(content.decode(read.get("encoding", "utf8")).splitlines(), pa.string())
+    return pa.table(
+        {
+            name: pac.utf8_slice_codeunits(lines, first - 1, last)
+            for name, (first, last) in read["columns"].items()
+        }
+    )
+
+
 def rows_table(names: list, rows: list[list]) -> pa.Table:
     if any(len(row) != len(names) for row in rows):
         raise ValueError("a row is longer or shorter than the header")
@@ -231,6 +242,7 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
 READERS = {
     "csv": read_csv,
     "excel": read_excel,
+    "fixed": read_fixed,
     "json": read_json,
     "socrata": read_json,
     "usaspending": read_json,
