@@ -72,7 +72,7 @@ docspec --limits limits.json test-functions --catalog functions
 | `answers/outputs.json` | The tables to write, with their columns and sort order |
 | `answers/assets/` | Reference lists that no publisher has as a file |
 
-`answers.py` reads the sources that `ddk run` built and, for the rest, today's published files. Many sources are not public, so without `--allow-missing` the build stops and names them. On a computer that has all of them, use `--data FOLDER`.
+`answers.py` reads the sources that `ddk run` built and, for the rest, today's published files. Many sources are not public, so without `--allow-missing` the build stops and names them. On a computer that has them, name their folder with `--data FOLDER`. A table that `ddk run` built is always used before an older file.
 
 To add or change a table:
 

@@ -273,7 +273,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=329a9d8fc5551b095549d9e2b1277124f09549bd" },
-    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=cb0a1973ff31058f376d92f2b8bb12acb8ac0ded" },
+    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=70c5dd9a283b247bf463afb51e5e84ab6724766b" },
     { name = "httpx" },
     { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
@@ -301,7 +301,7 @@ dependencies = [
 [[package]]
 name = "eavs"
 version = "0.3.0"
-source = { git = "https://github.com/mikewolfd/eavs_clc?rev=cb0a1973ff31058f376d92f2b8bb12acb8ac0ded#cb0a1973ff31058f376d92f2b8bb12acb8ac0ded" }
+source = { git = "https://github.com/mikewolfd/eavs_clc?rev=70c5dd9a283b247bf463afb51e5e84ab6724766b#70c5dd9a283b247bf463afb51e5e84ab6724766b" }
 dependencies = [
     { name = "httpx" },
     { name = "loguru" },

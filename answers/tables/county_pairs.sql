@@ -8,7 +8,7 @@ WITH named AS (
   UNION SELECT county_fips_2022, false FROM usda_rucc
   UNION SELECT county_fips_2022, false FROM usda_uic
   UNION SELECT county_fips_2022, false FROM county_to_cd_vap_weights
-  UNION SELECT county_fips_2020, true FROM openfema_disasters
+  UNION SELECT county_fips_2020, true FROM fema_declarations
 ), renamed AS (
   SELECT DISTINCT county_fips_2020 AS code FROM historical_places WHERE county_fips_2020 <> county_fips_2022
 )

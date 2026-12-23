@@ -13,7 +13,7 @@ SELECT c.*,
        v.ep_disabl AS svi_ep_disabl, v.ep_limeng AS svi_ep_limeng, v.ep_noint AS svi_ep_noint, v.svi_year AS svi_vintage_year,
        b.adult_disability_rate AS acs_b18101_adult_disability_rate,
        b.senior_65plus_disability_rate AS acs_b18101_senior_65plus_disability_rate,
-       d.adult_18plus_disability_share AS acs_s1810_adult_disability_share,
+       b.adult_disability_rate AS acs_s1810_adult_disability_share,
        d.ambulatory_difficulty_18plus_share AS acs_s1810_ambulatory_18plus_share,
        d.vision_difficulty_18plus_share AS acs_s1810_vision_18plus_share,
        m.mobility_rate_1yr AS acs_mobility_rate_1yr, m.broadband_any_share AS acs_broadband_any_share,
@@ -37,7 +37,7 @@ SELECT c.*,
        l.vra_violation_found_count AS state_vra_violation_found_count, o.* EXCEPT ("Year", "State_Abbr"),
        x.* EXCEPT ("Year", county_fips_2022),
        e.n_leas AS urban_ed_n_leas, e.number_of_schools AS urban_ed_number_of_schools,
-       e.ccd_total_enrollment AS urban_ed_ccd_total_enrollment, e.saipe_child_poverty_rate AS urban_ed_saipe_child_poverty_rate,
+       e.ccd_total_enrollment AS urban_ed_ccd_total_enrollment, p.school_age_poverty_share AS urban_ed_saipe_child_poverty_rate,
        e.enr_locale_rural_share AS urban_ed_locale_rural_share, e.enr_locale_city_share AS urban_ed_locale_city_share,
        e.year AS urban_ed_data_year,
        f.black AS state_felony_disenfranchised_black, f.black_pct AS state_felony_disenfranchised_black_pct_vep,
@@ -61,6 +61,7 @@ LEFT JOIN (
   GROUP BY "Year", "State_Abbr"
 ) o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"
 LEFT JOIN texas_spanish_surnames x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022
+LEFT JOIN census_poverty p ON c."Year" >= 2020 AND p.county_fips_2022 = c.county_fips_2022
 LEFT JOIN urban_education_county e ON c."Year" >= 2020 AND e.county_fips_2022 = c.county_fips_2022
 LEFT JOIN felony_disenfranchisement f ON f."Year" = c."Year" AND f."State_Abbr" = c."State_Abbr"
 LEFT JOIN county_language_help h
