@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_corrections",
+  "version": "1.0.0",
+  "name": "Survey counts that must be left out",
+  "status": "active",
+  "description": {
+    "purpose": "Every count in the federal election survey that is known to be wrong, with its line in the list of known errors.",
+    "limitations": "Leaves out the lines about county and state totals, which only the website uses."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv"}],
+  "servers": [
+    {"server": "list", "type": "api", "location": "https://raw.githubusercontent.com/mikewolfd/eavs_clc/main/eavs/assets/corrections.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_corrections",
+      "name": "survey_corrections",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {"where": "raw.level = 'row' AND raw.canonical_geo_id IS NOT NULL", "group": true}
+        }
+      ],
+      "properties": [
+        {"name": "erratum_id", "logicalType": "string", "physicalType": "Utf8", "description": "The line in upstream_errata.csv that explains the error.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The place whose count is wrong.", "transformLogic": "raw.canonical_geo_id", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "registered_voters_wrong", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the registered voters are wrong.", "required": true, "transformLogic": "bool_or(raw.columns LIKE '%regist\\_*%')"},
+        {"name": "ballots_wrong", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballots are wrong.", "required": true, "transformLogic": "bool_or(raw.columns LIKE '%turnout\\_*%')"}
+      ]
+    }
+  ]
+}

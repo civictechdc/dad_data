@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_place_codes",
+  "version": "1.0.0",
+  "name": "The place each survey answer belongs to",
+  "status": "active",
+  "description": {
+    "purpose": "Gives each answer in the federal election survey the Census code of its county or town.",
+    "limitations": "Read from the table that eavs_clc publishes. An office with no Census code, such as a city election board, has a code of its own."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/cleaned/eavs_geo_bridge.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "canonical_geo_id", "county_fips_2022"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_place_codes",
+      "name": "survey_place_codes",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "Five digits for a county, ten for a town, or a code of its own for an office that is neither.", "transformLogic": "raw.canonical_geo_id"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"}
+      ]
+    }
+  ]
+}

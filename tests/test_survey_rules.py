@@ -1,0 +1,112 @@
+"""The survey rules find mistakes made on purpose, and leave real changes alone."""
+
+import json
+from pathlib import Path
+
+from ddk.odcs_sql_runner import evaluate_catalog_quality
+import duckdb
+import pytest
+
+HERE = Path(__file__).resolve().parents[1] / "sources"
+COUNTIES = ["01001", "01003", "01005", "01007", "01009"]
+NAMES = dict(zip(COUNTIES, ["AUTAUGA", "BALDWIN", "BARBOUR", "BIBB", "BLOUNT"], strict=True))
+
+
+def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) -> dict[str, int]:
+    """Build survey_places from five steady counties after `change`, and count what each rule finds."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO place_key(name) AS regexp_replace(upper(name), '[^A-Z]', '', 'g')")
+    con.execute(
+        "CREATE TABLE counties (county_fips_2022 VARCHAR, State_Abbr VARCHAR, county_name VARCHAR)"
+    )
+    con.executemany("INSERT INTO counties VALUES (?, 'AL', ?)", list(NAMES.items()))
+    con.execute("""
+        CREATE TABLE census_places AS SELECT county_fips_2022 AS place_id, State_Abbr,
+          county_name AS place_name, place_key(county_name) AS place_key FROM counties;
+        CREATE TABLE survey_counts AS SELECT county_fips_2022 || year AS eavs_row_id, year AS "Year",
+          State_Abbr, county_name AS office_name, 10000 AS registered_voters,
+          CASE WHEN year % 4 = 0 THEN 7000 ELSE 5000 END AS ballots
+          FROM counties, range(2004, 2026, 2) years(year);
+        CREATE TABLE survey_place_codes AS SELECT eavs_row_id, left(eavs_row_id, 5) AS place_id,
+          left(eavs_row_id, 5) AS county_fips_2022 FROM survey_counts;
+        CREATE TABLE presidential_votes AS SELECT year AS "Year", county_fips_2022, State_Abbr,
+          6900 AS votes FROM counties, (VALUES (2020), (2024)) years(year);
+        CREATE TABLE survey_corrections (erratum_id VARCHAR, "Year" INTEGER, place_id VARCHAR,
+          State_Abbr VARCHAR, registered_voters_wrong BOOLEAN, ballots_wrong BOOLEAN);
+        CREATE TABLE survey_answers (rule VARCHAR, State_Abbr VARCHAR, place_id VARCHAR,
+          years VARCHAR, place_name VARCHAR, reason VARCHAR);
+    """)
+    if answer:
+        con.execute(
+            "INSERT INTO survey_answers VALUES (?, 'AL', ?, ?, 'A place', 'Checked')", answer
+        )
+    con.execute(change)
+    con.execute(f"CREATE TABLE survey_places AS {(HERE / 'survey_places.sql').read_text()}")
+    datasets, files = [], {}
+    needed = ("survey_places", "presidential_votes", "census_places", "counties", "survey_answers")
+    for name in needed:
+        files[name] = folder / f"{name}.parquet"
+        con.execute(f"COPY {name} TO '{files[name]}' (FORMAT parquet)")
+        rules = []
+        if name in needed[:2]:
+            contract = json.loads((HERE / f"{name}.json").read_text())
+            rules = contract["schema"][0]["quality"]
+        datasets.append({"name": name, "alias": name, "properties": [], "quality": rules})
+    report = evaluate_catalog_quality(
+        {"datasets": datasets}, parquet_map=files, include_join_metrics=False
+    )
+    assert report["rules_checked"] == 7 and not report["unmapped_count"]
+    return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
+
+
+def test_steady_counties_break_no_rule(tmp_path):
+    assert broken_rules(tmp_path) == {}
+
+
+ONE = "WHERE eavs_row_id = '010032014'"
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        (f"UPDATE survey_counts SET registered_voters = 152 {ONE}", "registered_voters_fit"),
+        (f"UPDATE survey_counts SET registered_voters = 23129 {ONE}", "registered_voters_fit"),
+        (f"UPDATE survey_counts SET ballots = 49 {ONE}", "ballots_fit"),
+        (f"UPDATE survey_counts SET ballots = 407555 {ONE}", "ballots_fit"),
+        (
+            "UPDATE survey_counts SET ballots = 5900 WHERE eavs_row_id = '010032024'",
+            "ballots_match_president",
+        ),
+        (
+            "UPDATE survey_counts SET ballots = 10000 WHERE eavs_row_id = '010032016'",
+            "own_counts",
+        ),
+        (f"UPDATE survey_counts SET office_name = 'BIBB' {ONE}", "own_name"),
+        (f"DELETE FROM survey_counts {ONE}", "every_county"),
+    ],
+)
+def test_a_mistake_is_found(tmp_path, change, rule):
+    assert broken_rules(tmp_path, change) == {f"survey_places.{rule}": 1}
+
+
+def test_a_county_missing_from_the_vote_file_is_found(tmp_path):
+    change = "DELETE FROM presidential_votes WHERE county_fips_2022 = '01005' AND \"Year\" = 2024"
+    assert broken_rules(tmp_path, change) == {"presidential_votes.every_county": 1}
+
+
+def test_a_change_that_the_whole_state_shares_is_left_alone(tmp_path):
+    change = 'UPDATE survey_counts SET ballots = 1700 WHERE "Year" = 2014'
+    assert broken_rules(tmp_path, change) == {}
+
+
+@pytest.mark.parametrize("answer", [("01003", "2014"), ("all", "2014"), ("01003", "all")])
+def test_an_answer_settles_only_what_it_names(tmp_path, answer):
+    change = f"UPDATE survey_counts SET ballots = 49 {ONE}"
+    assert broken_rules(tmp_path, change, ("ballots_fit", *answer)) == {}
+    assert broken_rules(tmp_path, change, ("registered_voters_fit", *answer)) != {}
+
+
+def test_a_correction_settles_a_count(tmp_path):
+    change = f"""UPDATE survey_counts SET ballots = 49 {ONE};
+        INSERT INTO survey_corrections VALUES ('A', 2014, '01003', 'AL', false, true)"""
+    assert broken_rules(tmp_path, change) == {}

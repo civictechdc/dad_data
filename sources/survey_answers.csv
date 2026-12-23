@@ -1,0 +1,42 @@
+rule,year,state_abbr,place_id,place_name,reason
+own_name,all,ME,2301955225,OLD ORCHARD BEACH,Fixed in eavs_clc. The published tables show it until the next build.
+own_name,all,ME,2303155085,OLD TOWN,Fixed in eavs_clc. The published tables show it until the next build.
+own_name,all,SD,46102,SHANNON COUNTY,"Shannon County was renamed Oglala Lakota County in 2015, and its code changed."
+every_county,2004,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2006,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2004,NY,36047,KINGS COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2006,NY,36047,KINGS COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2004,NY,36061,NEW YORK COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2006,NY,36061,NEW YORK COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2004,NY,36081,QUEENS COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2006,NY,36081,QUEENS COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2004,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2006,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
+every_county,2008,OH,39119,MUSKINGUM COUNTY,The federal survey file has no row for the county in 2008.
+every_county,2020,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
+every_county,2024,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
+registered_voters_fit,2016,IL,17143,PEORIA COUNTY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
+registered_voters_fit,2016,IL,IL_BOARD_PEORIA,PEORIA CITY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
+registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_MENASHA_WINNEBAGO_COUNTY,TOWN OF MENASHA - WINNEBAGO COUNTY,Most of the town became the Village of Fox Crossing in 2016.
+registered_voters_fit,2024,WI,WI_08275,TOWN OF BLOOMFIELD - WALWORTH COUNTY,"Registered voters and ballots (63) fell together, which fits a town that lost most of its area."
+ballots_fit,2020,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merged with the Town of Williamstown in 2018. Registered voters grew with it.
+ballots_fit,2024,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merged with the Town of Williamstown in 2018. Registered voters grew with it.
+ballots_fit,2024,WI,WI_42450,VILLAGE OF LANNON - WAUKESHA COUNTY,"Ballots are 91% of registered voters, like nearby places, and the village is growing."
+ballots_fit,2020,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
+ballots_fit,2024,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
+registered_voters_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+ballots_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+ballots_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+ballots_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+ballots_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2012,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
+registered_voters_fit,2012,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
+registered_voters_fit,2014,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
+registered_voters_fit,2014,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
+registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
+registered_voters_fit,2016,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
+registered_voters_fit,2006,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
+registered_voters_fit,2010,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."

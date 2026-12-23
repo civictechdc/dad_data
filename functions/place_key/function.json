@@ -1,0 +1,51 @@
+{
+  "name": "place_key",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A county's, city's or town's name with only its letters, without words such as COUNTY, TOWN or OF, so that lists that write it differently still match. Two places in one state can share a key.",
+  "expression": "regexp_replace(regexp_replace(regexp_replace(regexp_replace(translate(upper(name), '\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', 'AEIOUUN'), '[.''`\u2019]', '', 'g'), '\\bSAINT(E?)\\b', 'ST${1}', 'g'), '\\b(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPIO|MUNICIPALITY|CITY|TOWN|TOWNSHIP|TWP|PLANTATION|PLT|VILLAGE|UNORGANIZED|GORE|GRANT|PURCHASE|LOCATION|OF|THE|AND)\\b', '', 'g'), '[^A-Z]', '', 'g')",
+  "arguments": [
+    {
+      "name": "name",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "matches",
+      "arguments": [
+        [
+          "OLD TOWN"
+        ],
+        [
+          "Old Orchard Beach town"
+        ],
+        [
+          "Town of Old Orchard Beach"
+        ],
+        [
+          "Ste. Genevieve County"
+        ],
+        [
+          "Sainte Genevieve"
+        ],
+        [
+          "St. Louis city"
+        ],
+        [
+          "Añasco Municipio"
+        ]
+      ],
+      "expected": [
+        "OLD",
+        "OLDORCHARDBEACH",
+        "OLDORCHARDBEACH",
+        "STEGENEVIEVE",
+        "STEGENEVIEVE",
+        "STLOUIS",
+        "ANASCO"
+      ]
+    }
+  ]
+}

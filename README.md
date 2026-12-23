@@ -50,7 +50,17 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
 - **A file inside a zip** needs `"member"`, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.
+- **A list kept in this repository** is a server with `"type": "local"` and a `path`, such as `survey_answers`.
 - **A new kind of file** needs one function in `read.py`.
+
+## Numbers that look wrong
+
+Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. `survey_places` does this for the federal election survey, every Monday. `quality` in its contract holds the rules.
+
+Each row it names needs an answer:
+
+- **The number is wrong.** Add it to [the list of corrections](https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv) in eavs_clc, with a line in `upstream_errata.csv`. The website then leaves it out.
+- **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
 ## Privacy
 
