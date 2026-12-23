@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "local_government_finances", "contractId": "urn:dad-data:contract:local_government_finances", "version": "1.0.0"},
+    {"name": "ct_towns", "contractId": "urn:dad-data:contract:ct_towns", "version": "1.0.0"},
+    {"name": "county_government_finances", "contractId": "urn:dad-data:contract:county_government_finances", "version": "1.0.0"},
     {"name": "vra_section_203", "contractId": "urn:dad-data:contract:vra_section_203", "version": "1.0.0"},
     {"name": "federal_register_notices", "contractId": "urn:dad-data:contract:federal_register_notices", "version": "1.0.0"},
     {"name": "eac_voting_systems", "contractId": "urn:dad-data:contract:eac_voting_systems", "version": "1.0.0"},

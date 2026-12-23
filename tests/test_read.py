@@ -191,3 +191,12 @@ def test_a_related_record_is_read_as_its_title():
     with httpx.Client(transport=httpx.MockTransport(answer)) as client:
         rows = read.jsonapi_rows(client, "https://a.test/", how)
     assert rows == [{"title": "A", "maker": "Acme"}, {"title": "B", "maker": None}]
+
+
+def test_a_file_with_no_separators():
+    how = {"format": "fixed", "columns": {"id": [1, 3], "dollars": [4, 8]}, "encoding": "latin1"}
+    content = "001   12\r\n002  345\r\n".encode("latin1")
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"id": "001", "dollars": "12"},
+        {"id": "002", "dollars": "345"},
+    ]

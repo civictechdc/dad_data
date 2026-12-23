@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ct_towns",
+  "version": "1.0.0",
+  "name": "Connecticut towns and their planning regions",
+  "status": "active",
+  "description": {
+    "purpose": "Which old county and which planning region each Connecticut town is in. Planning regions replaced the counties in Census data in 2022.",
+    "limitations": "Lists the 169 towns. Boroughs and cities inside a town are not listed."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/geography/technical-documentation/county-changes.html"}],
+  "servers": [
+    {"server": "crosswalk", "type": "api", "location": "https://www2.census.gov/geo/docs/reference/ct_change/ct_cou_to_cousub_crosswalk.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "CT (09) COU-COUSUB Crosswalk", "last_row": 175}}]}
+  ],
+  "schema": [
+    {
+      "id": "ct_towns",
+      "name": "ct_towns",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.cousubfp <> '00000'"}}],
+      "properties": [
+        {"name": "town_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^09[0-9]{8}$"}, "physicalType": "Utf8", "description": "The town's ten-digit Census code before 2022.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.old_cousub_geoid"},
+        {"name": "town_name", "logicalType": "string", "physicalType": "Utf8", "description": "The town, in capitals, without the word town.", "required": true, "unique": true, "transformLogic": "upper(regexp_replace(raw.cousub_namelsad, ' town$', ''))"},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^09[0-9]{3}$"}, "physicalType": "Utf8", "description": "The five-digit code of its old county.", "required": true, "transformLogic": "raw.statefp_incits38 || raw.old_countyfp_incits31"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "transformLogic": "raw.statefp_incits38 || raw.new_countyfp_incits31"},
+        {"name": "planning_region_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of its planning region.", "required": true, "transformLogic": "raw.new_county_namelsad"}
+      ]
+    }
+  ]
+}
