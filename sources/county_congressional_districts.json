@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_congressional_districts",
+  "version": "1.0.0",
+  "name": "Counties and the congressional districts they lie in",
+  "status": "active",
+  "description": {
+    "purpose": "Which congressional districts cover each county, and how much of the county's land lies in each, for the 118th and 119th Congress.",
+    "limitations": "Shares are of land, not people, so they do not show how many voters live in each part. Uses 2020 counties, including Connecticut's eight former counties. Does not include districts redrawn for 2026."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
+  "servers": [
+    {"server": "congress-118", "type": "api", "location": "https://www2.census.gov/geo/docs/maps-data/data/rel2020/cd-sld/tab20_cd11820_county20_natl.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["GEOID_CD118_20", "NAMELSAD_CD118_20", "AREALAND_CD118_20", "AREAWATER_CD118_20", "GEOID_COUNTY_20", "NAMELSAD_COUNTY_20", "AREALAND_COUNTY_20", "AREAWATER_COUNTY_20", "AREALAND_PART", "AREAWATER_PART"], "add": {"congress": 118}}}]},
+    {"server": "congress-119", "type": "api", "location": "https://www2.census.gov/geo/docs/maps-data/data/rel2020/cd-sld/tab20_cd11920_county20_natl.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["GEOID_CD119_20", "NAMELSAD_CD119_20", "AREALAND_CD119_20", "AREAWATER_CD119_20", "GEOID_COUNTY_20", "NAMELSAD_COUNTY_20", "AREALAND_COUNTY_20", "AREAWATER_COUNTY_20", "AREALAND_PART", "AREAWATER_PART"], "add": {"congress": 119}}}]}
+  ],
+  "schema": [
+    {
+      "id": "county_congressional_districts",
+      "name": "county_congressional_districts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state_code": {"code": "left(raw.geoid_county_20, 2)"}}}}],
+      "properties": [
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the Congress. The 118th met in 2023 and 2024 and the 119th in 2025 and 2026.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.congress)"},
+        {"name": "cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "The Census code of the district: two digits for the state and two for the district. Districts ending in ZZ are areas in no district.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "coalesce(raw.geoid_cd119_20, raw.geoid_cd118_20)"},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit Census code of the county in 2020.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.geoid_county_20"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "cd_name", "logicalType": "string", "physicalType": "Utf8", "description": "The district's name.", "transformLogic": "coalesce(raw.namelsad_cd119_20, raw.namelsad_cd118_20)"},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}], "transformLogic": "upper(raw.namelsad_county_20)"},
+        {"name": "arealand_part", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Square meters of land in both the county and the district.", "transformLogic": "whole(raw.arealand_part)"},
+        {"name": "areawater_part", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Square meters of water in both the county and the district.", "transformLogic": "whole(raw.areawater_part)"},
+        {"name": "county_land_share_in_cd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the county's land that lies in the district. For a county with no land, the share of its water, from 0 to 1.", "transformLogic": "CASE WHEN whole(raw.arealand_county_20) > 0 THEN share(whole(raw.arealand_part), whole(raw.arealand_county_20)) ELSE share(whole(raw.arealand_part) + whole(raw.areawater_part), whole(raw.arealand_county_20) + whole(raw.areawater_county_20)) END"},
+        {"name": "cd_land_share_from_county", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the district's land that lies in the county. For a district with no land, the share of its water, from 0 to 1.", "transformLogic": "CASE WHEN whole(coalesce(raw.arealand_cd119_20, raw.arealand_cd118_20)) > 0 THEN share(whole(raw.arealand_part), whole(coalesce(raw.arealand_cd119_20, raw.arealand_cd118_20))) ELSE share(whole(raw.arealand_part) + whole(raw.areawater_part), whole(coalesce(raw.arealand_cd119_20, raw.arealand_cd118_20)) + whole(coalesce(raw.areawater_cd119_20, raw.areawater_cd118_20))) END"},
+        {"name": "county_cd_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Districts that cover land in the county.", "transformLogic": "greatest(sum(CASE WHEN whole(raw.arealand_part) > 0 OR (whole(raw.arealand_county_20) = 0 AND whole(raw.areawater_part) > 0) THEN 1 ELSE 0 END) OVER (PARTITION BY raw.congress, raw.geoid_county_20), 1)"},
+        {"name": "is_split_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether more than one district covers land in the county.", "transformLogic": "greatest(sum(CASE WHEN whole(raw.arealand_part) > 0 OR (whole(raw.arealand_county_20) = 0 AND whole(raw.areawater_part) > 0) THEN 1 ELSE 0 END) OVER (PARTITION BY raw.congress, raw.geoid_county_20), 1) > 1"}
+      ]
+    }
+  ]
+}

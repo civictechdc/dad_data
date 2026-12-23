@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:fec_president_2024",
+  "version": "1.0.0",
+  "name": "Votes for president by state, 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Official votes for president in each state, from the Federal Election Commission.",
+    "limitations": "Donald Trump and Kamala Harris came first and second in every state and DC. Votes for other listed candidates are added together. Electoral votes follow the state, although Maine and Nebraska split theirs."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/"}],
+  "servers": [
+    {"server": "results", "type": "api", "location": "https://www.fec.gov/documents/5645/2024presgeresults.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "OFFICIAL 2024 PRES GE RESULTS", "columns": ["STATE", "ELECTORAL VOTES", "HARRIS", "TRUMP", "NONE OF THESE CANDIDATES", "WRITE-INS (SCATTERED)", "TOTAL VOTES"], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "fec_president_2024",
+      "name": "fec_president_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "trim(replace(raw.state, '*', ''))", "writein": "coalesce(whole(raw.write_ins_scattered), 0)", "neither": "coalesce(whole(raw.none_of_these_candidates), 0)"}, "where": "length(raw.place) = 2"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.place"},
+        {"name": "electoral_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Electoral votes the state has.", "transformLogic": "whole(raw.electoral_votes)"},
+        {"name": "fec_pres_total_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "All votes for president.", "required": true, "transformLogic": "whole(raw.total_votes)"},
+        {"name": "trump_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for Donald Trump.", "transformLogic": "whole(raw.trump)"},
+        {"name": "harris_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for Kamala Harris.", "transformLogic": "whole(raw.harris)"},
+        {"name": "other_candidate_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for other listed candidates.", "transformLogic": "whole(raw.total_votes) - whole(raw.trump) - whole(raw.harris) - raw.writein - raw.neither"},
+        {"name": "writein_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Write-in votes that the state did not list by candidate.", "transformLogic": "raw.writein"},
+        {"name": "none_of_these_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for \"None of these candidates\", which only Nevada offers.", "transformLogic": "raw.neither"},
+        {"name": "margin_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes between first and second place.", "transformLogic": "abs(whole(raw.trump) - whole(raw.harris))"},
+        {"name": "margin_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Votes between first and second place, as a share of all votes, from 0 to 1.", "transformLogic": "share(abs(whole(raw.trump) - whole(raw.harris)), whole(raw.total_votes))"}
+      ]
+    }
+  ]
+}
