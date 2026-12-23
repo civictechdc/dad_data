@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:co_rla_batch_comparison",
+  "version": "1.0.0",
+  "name": "Colorado ballot batches checked before the 2026 audit",
+  "status": "active",
+  "description": {
+    "purpose": "Whether each batch of paper ballots has as many ballots as the scanner recorded.",
+    "limitations": "Covers the November 2026 election only. It checks counts of ballots, not votes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.coloradosos.gov/pubs/elections/auditCenter.html"}],
+  "servers": [
+    {"server": "batches", "type": "api", "location": "https://www.coloradosos.gov/pubs/elections/RLA/2026/general/files/batchCountComparison.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "add": {"election_year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "co_rla_batch_comparison",
+      "name": "co_rla_batch_comparison",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "CO", "name": "raw.county_name"}}}}],
+      "properties": [
+        {"name": "election_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the election.", "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "scanner_id", "logicalType": "string", "physicalType": "Utf8", "description": "The scanner's number.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "batch_id", "logicalType": "string", "physicalType": "Utf8", "description": "The batch's number on that scanner.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "count_per_manifest", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots in the batch, from the county's written list.", "transformLogic": "whole(count_per_manifest)"},
+        {"name": "count_per_cvr_file", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots in the batch, from the scanner records.", "transformLogic": "whole(count_per_cvr_file)"},
+        {"name": "difference", "logicalType": "integer", "physicalType": "Int64", "description": "The gap between the two counts. 0 means they agree."}
+      ]
+    }
+  ]
+}

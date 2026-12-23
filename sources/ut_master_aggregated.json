@@ -1,0 +1,73 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ut_master_aggregated",
+  "version": "1.0.0",
+  "name": "Utah ballots by county, 2023 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How each Utah county counted, challenged and rejected ballots in eight elections.",
+    "limitations": "Counties report these numbers themselves. A county that held no primary is listed with no numbers. The state changed the form in 2025, so a few columns are empty before or after."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://vote.utah.gov/"}],
+  "servers": [
+    {"server": "p26", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "P26", "add": {"year": 2026, "election_code": "P26", "election_type": "primary"}}}]},
+    {"server": "g25", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "G25", "add": {"year": 2025, "election_code": "G25", "election_type": "general"}}}]},
+    {"server": "p25", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "P25", "add": {"year": 2025, "election_code": "P25", "election_type": "primary"}}}]},
+    {"server": "g24", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "G24", "add": {"year": 2024, "election_code": "G24", "election_type": "general"}}}]},
+    {"server": "p24", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "P24", "add": {"year": 2024, "election_code": "P24", "election_type": "primary"}}}]},
+    {"server": "pp24", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "PP24", "add": {"year": 2024, "election_code": "PP24", "election_type": "presidential_primary"}}}]},
+    {"server": "g23", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "G23", "add": {"year": 2023, "election_code": "G23", "election_type": "general"}}}]},
+    {"server": "p23", "type": "api", "location": "https://vote.utah.gov/wp-content/uploads/2025/12/Master-Aggregated-Numbers-2023-2026.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "P23", "add": {"year": 2023, "election_code": "P23", "election_type": "primary"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ut_master_aggregated",
+      "name": "ut_master_aggregated",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "UT", "name": "raw.county"}}, "where": "raw.county NOT LIKE 'Statewide%'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(PP|P|G)[0-9]{2}$"}, "physicalType": "Utf8", "description": "The sheet of the workbook, such as G24 for the 2024 general election.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "general, primary or presidential_primary.", "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "voter_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of active voters who voted, from 0 to 1.", "transformLogic": "portion(voter_turnout)"},
+        {"name": "active_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Active voters.", "transformLogic": "whole(active_voters)"},
+        {"name": "counted_mail_dropbox", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots counted that came by mail or drop box.", "transformLogic": "whole(counted_mail_drop_box)"},
+        {"name": "counted_in_person_early", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots counted from early voting in person. Listed apart from 2025 on.", "transformLogic": "whole(counted_in_person_early_voting)"},
+        {"name": "counted_in_person_ed", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots counted from voting in person. Includes early voting before 2025.", "transformLogic": "whole(coalesce(counted_in_person, counted_in_person_election_day))"},
+        {"name": "counted_electronic_disability", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots returned electronically by voters with a disability.", "transformLogic": "whole(disability_ballots_returned_electronically)"},
+        {"name": "counted_electronic_uocava", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots returned electronically by military and overseas voters.", "transformLogic": "whole(coalesce(returned_electronically_uocava, number_returned_electronically_uocava))"},
+        {"name": "counted_provisional", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots counted, as listed with the ballots counted.", "transformLogic": "whole(counted_provisional)"},
+        {"name": "counted_emergency", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Emergency ballots counted.", "transformLogic": "whole(emergency_ballots_counted)"},
+        {"name": "total_ballots_counted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "All ballots counted.", "transformLogic": "whole(total_ballots_counted)"},
+        {"name": "sig_not_match", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots whose signature did not match.", "transformLogic": "whole(total_signature_does_not_match)"},
+        {"name": "unsigned_ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots with no signature.", "transformLogic": "whole(total_unsigned)"},
+        {"name": "other_curable_challenges", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots challenged for another reason that the voter can fix.", "transformLogic": "whole(total_all_other_curable_reasons)"},
+        {"name": "total_challenged_ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots challenged for a reason that the voter can fix.", "transformLogic": "whole(total_challenged_ballots)"},
+        {"name": "total_not_cured", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Challenged ballots that were not fixed.", "transformLogic": "whole(total_not_cured)"},
+        {"name": "not_cured_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of challenged ballots that were not fixed, from 0 to 1.", "transformLogic": "portion(percentage_not_cured)"},
+        {"name": "disability_affidavit_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who signed a disability affidavit.", "transformLogic": "whole(total_disability_affidavit)"},
+        {"name": "rejected_late_deadline", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that came too late. The deadline was a postmark date until 2025, then a date of arrival.", "transformLogic": "whole(coalesce(total_returned_after_the_received_by_deadline, total_returned_after_the_postmark_deadline))"},
+        {"name": "rejected_other_non_curable", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots rejected for another reason that the voter cannot fix.", "transformLogic": "whole(total_rejected_for_other_non_curable_reasons)"},
+        {"name": "total_rejected_non_curable", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots rejected for any reason that the voter cannot fix.", "transformLogic": "whole(total_rejected_that_were_not_curable)"},
+        {"name": "undeliverable_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of mailed ballots that could not be delivered, from 0 to 1.", "transformLogic": "portion(percentage_undeliverable)"},
+        {"name": "provisional_issued", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots given out.", "transformLogic": "whole(total_provisional_ballots_issued)"},
+        {"name": "provisional_counted_detail", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots counted, as listed with the provisional ballots.", "transformLogic": "whole(total_provisional_ballots_counted)"},
+        {"name": "provisional_not_counted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots not counted.", "transformLogic": "whole(total_provisionals_not_counted)"},
+        {"name": "provisional_rej_already_voted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted because the voter had already voted.", "transformLogic": "whole(coalesce(already_voted, already_voted_4d))"},
+        {"name": "provisional_rej_insufficient_id", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted because of missing identification.", "transformLogic": "whole(coalesce(insufficient_id, insufficient_id_4e))"},
+        {"name": "provisional_rej_unsigned", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted because the form was not signed.", "transformLogic": "whole(coalesce(unsigned, unsigned_4f))"},
+        {"name": "provisional_rej_residency", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted because of where the voter lives.", "transformLogic": "whole(residency)"},
+        {"name": "provisional_rej_incomplete_form", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted because the form was not complete.", "transformLogic": "whole(coalesce(incomplete_form, incomplete_form_4g))"},
+        {"name": "provisional_rej_other", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Not counted for another reason.", "transformLogic": "whole(other)"},
+        {"name": "provisional_counted_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of provisional ballots that were counted, from 0 to 1.", "transformLogic": "portion(percentage_of_provisionals_counted)"},
+        {"name": "provisional_same_day_reg", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots from people who registered the same day.", "transformLogic": "whole(total_provisional_same_day_registration)"}
+      ]
+    }
+  ]
+}
