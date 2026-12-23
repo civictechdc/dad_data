@@ -55,7 +55,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == 6 and not report["unmapped_count"]
+    assert report["rules_checked"] == 7 and not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
@@ -76,6 +76,10 @@ ONE = "WHERE eavs_row_id = '010032014'"
         (
             "UPDATE survey_counts SET ballots = 5900 WHERE eavs_row_id = '010032024'",
             "ballots_match_president",
+        ),
+        (
+            "UPDATE survey_counts SET ballots = 10000 WHERE eavs_row_id = '010032016'",
+            "own_counts",
         ),
         (f"UPDATE survey_counts SET office_name = 'BIBB' {ONE}", "own_name"),
         (f"DELETE FROM survey_counts {ONE}", "every_county"),

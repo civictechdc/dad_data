@@ -48,6 +48,16 @@
           }
         },
         {
+          "id": "own_counts",
+          "description": "No place with 100 or more voters has exactly as many ballots as registered voters. That means one number was copied over the other.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT \"Year\", \"State_Abbr\", place_id, office_name, registered_voters, ballots FROM ${object} WHERE registered_voters = ballots AND ballots >= 100 AND NOT registered_voters_answered AND NOT ballots_answered",
+            "from": []
+          }
+        },
+        {
           "id": "ballots_match_president",
           "description": "A county's ballots are between 90% and 125% of its certified votes for president. A county is the sum of its towns.",
           "type": "custom",
