@@ -1,0 +1,43 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nj_turnout_county",
+  "version": "1.0.0",
+  "name": "New Jersey turnout and rejected ballots by county, 2020 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters, ballots cast and ballots rejected in each New Jersey county, for each November election since 2020.",
+    "limitations": "The state does not say why ballots were rejected, or how many of them came by mail."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.nj.gov/state/elections/election-information-ballots-cast.shtml"}],
+  "servers": [
+    {"server": "2020", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2020/2020-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2020}}}]},
+    {"server": "2021", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2021/2021-general-election-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2021}}}]},
+    {"server": "2022", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2022/2022-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2022}}}]},
+    {"server": "2023", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2023/2023-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2023}}}]},
+    {"server": "2024", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2024/2024-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2024}}}]},
+    {"server": "2025", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2025/2025-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2025}}}]},
+    {"server": "2026", "type": "api", "location": "https://www.nj.gov/state/elections/assets/pdf/election-results/2026/2026-official-general-voter-turnout.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "columns": {"county": [0, 230], "registered": [230, 330], "cast": [330, 420], "rejected": [420, 520], "districts": [620, 690]}, "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "nj_turnout_county",
+      "name": "nj_turnout_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "NJ", "name": "rtrim(raw.county, '*')"}}, "where": "county.county_fips_2022 IS NOT NULL"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "registered_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Registered voters.", "transformLogic": "whole(raw.registered)"},
+        {"name": "ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots cast.", "transformLogic": "whole(raw.cast)"},
+        {"name": "ballots_rejected", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots rejected.", "transformLogic": "whole(raw.rejected)"},
+        {"name": "turnout_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Ballots cast as a share of registered voters, from 0 to 1.", "transformLogic": "share(whole(raw.cast), whole(raw.registered))"},
+        {"name": "election_district_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voting districts, the smallest areas that votes are counted by.", "transformLogic": "whole(raw.districts)"}
+      ]
+    }
+  ]
+}
