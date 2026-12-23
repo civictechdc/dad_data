@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:wi_absentee_county",
+  "version": "1.0.0",
+  "name": "Wisconsin absentee ballots by county, 2026",
+  "status": "active",
+  "description": {
+    "purpose": "Absentee ballots asked for, sent out and returned in each Wisconsin county for the November 2026 election.",
+    "limitations": "Counts as of November 4, 2026, the day after the election. The state can still change them."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://elections.wi.gov/statistics-data/absentee-statistics"}],
+  "servers": [
+    {"server": "2026-general", "type": "api", "location": "https://elections.wi.gov/sites/default/files/documents/AbsenteeCounts_County_2026%20General%20Election_as-of_2026-11-04.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "add": {"year": 2026, "as_of": "2026-11-04"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "wi_absentee_county",
+      "name": "wi_absentee_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "WI", "name": "raw.jurisdiction"}}, "where": "raw.jurisdiction <> 'TOTAL'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "as_of_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day of the count, as year-month-day.", "required": true, "transformLogic": "raw.as_of"},
+        {"name": "absentee_applications", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Requests for an absentee ballot.", "transformLogic": "whole(raw.absenteeapplications)"},
+        {"name": "ballots_sent", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots sent out, plus ballots handed to people who voted early in person.", "transformLogic": "whole(raw.ballotssent)"},
+        {"name": "ballots_returned", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots returned.", "transformLogic": "whole(raw.ballotsreturned)"},
+        {"name": "in_person_absentee", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots cast early in person at a clerk's office. Part of the ballots returned.", "transformLogic": "whole(raw.inpersonabsentee)"}
+      ]
+    }
+  ]
+}

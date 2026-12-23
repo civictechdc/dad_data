@@ -71,8 +71,24 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
     return query
 
 
+def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
+    """Every federal award that `filters` picks, with the fields in `columns`."""
+    refuse_private([column_name(name) for name in read["columns"]], address)
+    rows, page = [], 1
+    while True:
+        ask = {"filters": read["filters"], "fields": read["columns"], "limit": 100, "page": page}
+        found = client.post(address, json={**ask, "sort": read["columns"][0], "order": "asc"})
+        answer = found.raise_for_status().json()
+        rows += answer["results"]
+        if not answer["page_metadata"]["hasNext"]:
+            return rows
+        page += 1
+
+
 def download(address: str, read: dict) -> bytes:
     with httpx.Client(follow_redirects=True, timeout=120) as client:
+        if read["format"] == "usaspending":
+            return json.dumps(usaspending_rows(client, address, read)).encode()
         if read["format"] != "socrata":
             return client.get(address).raise_for_status().content
         rows, query = [], socrata_query(address, read)
@@ -153,6 +169,11 @@ def read_socrata(content: bytes, read: dict) -> pa.Table:
     return rows_table(names, [[row.get(name) for name in names] for row in json.loads(content)])
 
 
+def read_usaspending(content: bytes, read: dict) -> pa.Table:
+    names = read["columns"]
+    return rows_table(names, [[row[name] for name in names] for row in json.loads(content)])
+
+
 def read_parquet(content: bytes, read: dict) -> pa.Table:
     refuse_private(
         [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], "the whole file"
@@ -161,7 +182,13 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
     return rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
 
 
-READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata, "parquet": read_parquet}
+READERS = {
+    "csv": read_csv,
+    "excel": read_excel,
+    "socrata": read_socrata,
+    "usaspending": read_usaspending,
+    "parquet": read_parquet,
+}
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
@@ -194,6 +221,8 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
 def request(address: str, read: dict) -> str:
     """What was asked of the publisher. Tables that ask the same thing share one download."""
     asked = [address, read.get("group")] + ([read["where"]] if "where" in read else [])
+    if "filters" in read:
+        asked += [read["filters"], read["columns"]]
     return json.dumps(asked, sort_keys=True)
 
 

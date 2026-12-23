@@ -40,6 +40,8 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
 - **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
 - **A csv file with no header** needs `"names"`, a list of its columns in order.
+- **Federal grants** use the format `usaspending`, with `"filters"` in USAspending's own terms and the `"columns"` to ask for.
+- **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
 - **A file inside a zip** needs `"member"`, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.
 - **A new kind of file** needs one function in `read.py`.

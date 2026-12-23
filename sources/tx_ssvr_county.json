@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:tx_ssvr_county",
+  "version": "1.0.0",
+  "name": "Texas voters with Spanish surnames by county, 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many registered voters in each Texas county have a Spanish surname, and their share of the votes, in the November 2024 election.",
+    "limitations": "The state counts surnames on a Census Bureau list. That is not the same as asking people whether they are Hispanic. Added up from voting districts."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.capitol.texas.gov/dataset/2024_general"}],
+  "servers": [
+    {"server": "2024-general", "type": "api", "location": "https://ted.capitol.texas.gov/api/Offices/510/1428/vtd", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "tx_ssvr_county",
+      "name": "tx_ssvr_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "'48' || left(raw.cntyvtd, 3)"}}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "vtd_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voting districts in the county.", "transformLogic": "count(*)"},
+        {"name": "registered_voters", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/registered_voters.json"}], "transformLogic": "sum(whole(raw.voter_registration))"},
+        {"name": "ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who voted.", "transformLogic": "sum(whole(raw.turnout))"},
+        {"name": "spanish_surname_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Registered voters with a Spanish surname.", "transformLogic": "sum(whole(raw.spanish_surname_voter_registration))"},
+        {"name": "ssvr_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of registered voters with a Spanish surname, from 0 to 1.", "transformLogic": "share(sum(whole(raw.spanish_surname_voter_registration)), sum(whole(raw.voter_registration)))"},
+        {"name": "ss_turnout_share_weighted", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people who voted who have a Spanish surname, from 0 to 1.", "transformLogic": "share(sum(number(raw.spanish_surname_turnout) * whole(raw.turnout)), sum(whole(raw.turnout)))"}
+      ]
+    }
+  ]
+}
