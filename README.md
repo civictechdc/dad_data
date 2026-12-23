@@ -9,7 +9,7 @@ Tables that use only the federal election survey (EAVS) are built in [eavs_clc](
 1. A **contract** in `sources/` describes one source: where its files are, how to open them, and each column's meaning and SQL. It is an [ODCS](https://github.com/bitol-io/open-data-contract-standard) file, so the documentation is the thing that runs.
 2. `read.py` downloads the files and reads them as text. It changes no values.
 3. [DocSpec](https://github.com/Formspec-Labs/docspec-rs) runs the SQL and writes one Parquet file per table.
-4. The build stops if a required column is empty or a key repeats.
+4. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. A table that breaks one is removed and the build stops.
 5. [Data Design Kit](https://github.com/mikewolfd/data-design-kit) checks the contracts and writes the catalog.
 
 The answer tables, such as mail ballots, still get their SQL from a fixed version of eavs_clc. That folder moves here once every table in it matches the published one.

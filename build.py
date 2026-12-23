@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 
+from ddk.odcs_sql_counters import compile_odcs_quality_counters
 import httpx
 
 import read
@@ -78,15 +79,28 @@ def select(name: str, contract: dict, files: int) -> str:
     return query
 
 
-def problems(name: str, contract: dict) -> str:
-    """Counts the rows that break the contract: an empty required column or a repeated key."""
-    required = [f'"{c["name"]}"' for c in columns(contract) if c.get("required")]
-    keys = [f'"{c["name"]}"' for c in columns(contract) if c.get("primaryKey")]
-    empty = " OR ".join(f"{column} IS NULL" for column in required)
-    return f"""SELECT '{name}' AS table_name, count(*) AS row_count,
-  count(*) FILTER (WHERE {empty}) AS missing_required,
-  count(*) - (SELECT count(*) FROM (SELECT DISTINCT {", ".join(keys)} FROM {name}) k) AS repeated_keys
-FROM {name}"""
+def checks(name: str, contract: dict) -> dict:
+    """The contract's own rules as queries that count the rows breaking them. DDK writes them."""
+    table = contract["schema"][0] | {"properties": columns(contract)}
+    found = compile_odcs_quality_counters(table, name, table_schema=None)
+    if found["unmapped"]:
+        sys.exit(f"{name}: DDK can't check {found['unmapped']}")
+    found["queries"].append({"name": f"rows_{name}", "sql": f"SELECT count(*) AS n FROM {name}"})
+    return found
+
+
+def broken_rules(name: str, rules: list[dict], results: dict[str, dict]) -> list[str]:
+    counts = [(rule, results[rule["query"]]) for rule in rules]
+    counts = [
+        (rule, row[rule["column"]] if rule["column"] else next(iter(row.values())))
+        for rule, row in counts
+    ]
+    broken = [
+        f"{name}: {n:,} rows break this rule: {rule['description']}"
+        for rule, n in counts
+        if n != rule["mustBe"]
+    ]
+    return broken if results[f"rows_{name}"]["n"] else [f"{name}: no rows"]
 
 
 def output(name: str, contract: dict) -> dict:
@@ -256,6 +270,7 @@ def build_sources(names: list[str], refresh: bool) -> None:
         )
         (DATA / f"{name}.downloads.json").write_text(json.dumps(records, indent=1) + "\n")
         (DATA / f"{name}.parquet").unlink(missing_ok=True)
+    tests = {name: checks(name, contract) for name, contract in contracts.items()}
     result = run_docspec(
         {
             "id": "urn:dad-data:job:sources",
@@ -264,21 +279,17 @@ def build_sources(names: list[str], refresh: bool) -> None:
             "inputs": inputs,
             "steps": steps,
             "outputs": [output(name, contract) for name, contract in contracts.items()],
-            "queries": [
-                {"name": f"check_{name}", "sql": problems(name, contract)}
-                for name, contract in contracts.items()
-            ],
+            "queries": [query for rules in tests.values() for query in rules["queries"]],
         },
         WORK / "sources",
     )
+    results = {query["name"]: query["data"][0] for query in result["queries"]}
     broken = []
-    for query in result["queries"]:
-        [found] = query["data"]
-        name = found.pop("table_name")
-        print(f"{name}: {found['row_count']:,} rows")
-        if found["missing_required"] or found["repeated_keys"] or not found["row_count"]:
+    for name, rules in tests.items():
+        print(f"{name}: {results[f'rows_{name}']['n']:,} rows, {len(rules['rules'])} rules checked")
+        if found := broken_rules(name, rules["rules"], results):
             (DATA / f"{name}.parquet").unlink()
-            broken.append(f"{name} breaks its contract and was removed: {found}")
+            broken += found
     if broken:
         sys.exit("\n".join(broken))
 
