@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:saipe_county_2024",
+  "version": "1.0.0",
+  "name": "Poverty and household income by county, 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many people and children in each county live below the poverty line, and the middle household income.",
+    "limitations": "A Census Bureau estimate for one year, from surveys, tax records and food assistance counts. Leaves out Puerto Rico and the other territories."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/saipe.html"}],
+  "servers": [
+    {"server": "counties", "type": "api", "location": "https://www2.census.gov/programs-surveys/saipe/datasets/2024/2024-state-and-county/est24all.xls", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "est24ALL", "header": [4], "columns": ["State FIPS Code", "County FIPS Code", "Poverty Estimate, All Ages", "Poverty Percent, All Ages", "Poverty Estimate, Age 0-17", "Poverty Percent, Age 0-17", "Poverty Estimate, Age 5-17 in Families", "Poverty Percent, Age 5-17 in Families", "Median Household Income"], "missing": ["."], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "saipe_county_2024",
+      "name": "saipe_county_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.state_fips_code || raw.county_fips_code"}}, "where": "raw.county_fips_code <> '000'"}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "estimate_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the estimate.", "required": true, "transformLogic": "raw.year"},
+        {"name": "people_in_poverty", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People below the poverty line.", "transformLogic": "whole(raw.poverty_estimate_all_ages)"},
+        {"name": "poverty_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people below the poverty line, from 0 to 1.", "transformLogic": "number(raw.poverty_percent_all_ages) / 100"},
+        {"name": "children_in_poverty", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 17 and under below the poverty line.", "transformLogic": "whole(raw.poverty_estimate_age_0_17)"},
+        {"name": "child_poverty_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 17 and under below the poverty line, from 0 to 1.", "transformLogic": "number(raw.poverty_percent_age_0_17) / 100"},
+        {"name": "school_age_children_in_poverty", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Children aged 5 to 17, living with family, below the poverty line.", "transformLogic": "whole(raw.poverty_estimate_age_5_17_in_families)"},
+        {"name": "school_age_poverty_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of those children below the poverty line, from 0 to 1.", "transformLogic": "number(raw.poverty_percent_age_5_17_in_families) / 100"},
+        {"name": "median_household_income", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The middle household income, in dollars. Half of households have less.", "transformLogic": "number(raw.median_household_income)"}
+      ]
+    }
+  ]
+}

@@ -48,7 +48,11 @@ def text(value: object) -> str | None:
 
 
 def refuse_private(names: list[str], address: str, not_personal: list[str] | None = None) -> None:
-    """`not_personal` names columns that a person checked, such as a flag for voter ID laws."""
+    """`not_personal` names columns that a person checked, such as a flag for voter ID laws.
+
+    It also lets a file of political donations through. Donors' names are public by law, and
+    `columns` must leave them out.
+    """
     found = [name for name in names if PRIVATE.search(name) and name not in (not_personal or [])]
     if found:
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
@@ -59,9 +63,10 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
     if not read.get("group"):
         raise ValueError(f"{address}: a Socrata source must say what to group by")
     named = [f"{sql} AS {name}" for name, sql in read["group"].items()]
+    totals = [f"{sql} AS {name}" for name, sql in read.get("totals", {}).items()]
     groups = ", ".join(read["group"].values())
     query = {
-        "$select": ", ".join([*named, "count(*) AS row_count"]),
+        "$select": ", ".join([*named, *totals, "count(*) AS row_count"]),
         "$group": groups,
         "$order": groups,
     }
@@ -125,6 +130,16 @@ def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     return rows
 
 
+def linked_rows(client: httpx.Client, address: str, read: dict) -> bytes:
+    """Every page of a JSON answer. `next` names the part that holds the next page's address."""
+    rows, page = [], address
+    while page:
+        answer = client.get(page).raise_for_status().json()
+        rows += answer[read["rows"]]
+        page = answer[read["next"]]
+    return json.dumps({read["rows"]: rows}).encode()
+
+
 PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": jsonapi_rows}
 
 
@@ -134,6 +149,8 @@ def download(address: str, read: dict) -> bytes:
             return json.dumps(PAGED[read["format"]](client, address, read)).encode()
         if "form" in read:
             return client.post(address, data=read["form"]).raise_for_status().content
+        if "next" in read:
+            return linked_rows(client, address, read)
         if read["format"] != "socrata":
             return client.get(address).raise_for_status().content
         rows, query = [], socrata_query(address, read)
@@ -148,11 +165,23 @@ def download(address: str, read: dict) -> bytes:
 def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
-    `names` lists the columns, in order, of a file with no header.
+    `names` lists the columns, in order, of a file with no header. `bad_rows` is how many rows with
+    too many or too few values may be left out. More than that stops the build.
     """
+    bad = []
+
+    def leave_out(row: pc.InvalidRow) -> str:
+        bad.append(row.number)
+        return "skip" if len(bad) <= read.get("bad_rows", 0) else "error"
+
     options = pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=read.get("names"))
-    parse = pc.ParseOptions(delimiter=read.get("delimiter", ","), newlines_in_values=True)
+    parse = pc.ParseOptions(
+        delimiter=read.get("delimiter", ","),
+        newlines_in_values=True,
+        invalid_row_handler=leave_out if "bad_rows" in read else None,
+    )
     header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
+    bad.clear()
     checked = [column_name(name) for name in header]
     refuse_private(checked, "the whole file", read.get("not_personal"))
     names = read.get("columns", header)
@@ -223,7 +252,7 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
 def read_json(content: bytes, read: dict) -> pa.Table:
     """A list of records. `rows` names the part of the answer that holds it."""
     found = json.loads(content)
-    names = read.get("columns") or [*read["group"], "row_count"]
+    names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
     records = [
         [";".join(map(str, v)) if isinstance(v := record.get(name), list) else v for name in names]
         for record in (found[read["rows"]] if "rows" in read else found)
@@ -284,8 +313,7 @@ def request(address: str, read: dict) -> str:
     asked = [address, read.get("group")] + ([read["where"]] if "where" in read else [])
     if read.get("format") in PAGED:
         asked += [read.get("filters"), read["columns"]]
-    if "form" in read:
-        asked.append(read["form"])
+    asked += [read[setting] for setting in ("form", "totals") if setting in read]
     return json.dumps(asked, sort_keys=True)
 
 

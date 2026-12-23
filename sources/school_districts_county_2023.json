@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:school_districts_county_2023",
+  "version": "1.0.0",
+  "name": "Public schools by county, 2023 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many public school districts, schools and students each county has, and how many students are in rural and city districts.",
+    "limitations": "A district counts in the county of its main office, even when it serves several counties. Charter schools that run themselves count as districts."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://educationdata.urban.org/documentation/school-districts.html"}],
+  "servers": [
+    {"server": "districts", "type": "api", "location": "https://educationdata.urban.org/api/v1/school-districts/ccd/directory/2023/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "results", "next": "next", "columns": ["year", "leaid", "county_code", "number_of_schools", "enrollment", "urban_centric_locale"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "school_districts_county_2023",
+      "name": "school_districts_county_2023",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"students": "CASE WHEN whole(raw.enrollment) >= 0 THEN whole(raw.enrollment) END", "schools": "CASE WHEN whole(raw.number_of_schools) >= 0 THEN whole(raw.number_of_schools) END"}, "join": {"county_code": {"code": "lpad(raw.county_code, 5, '0')"}}, "where": "county.county_fips_2022 IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "school_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year the school year started.", "required": true, "transformLogic": "raw.year"},
+        {"name": "district_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "School districts.", "transformLogic": "count(*)"},
+        {"name": "school_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Public schools.", "transformLogic": "sum(raw.schools)"},
+        {"name": "student_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Students in public schools.", "transformLogic": "sum(raw.students)"},
+        {"name": "rural_student_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of students in rural districts, from 0 to 1.", "transformLogic": "share(coalesce(sum(raw.students) FILTER (WHERE left(raw.urban_centric_locale, 1) = '4'), 0), sum(raw.students) FILTER (WHERE left(raw.urban_centric_locale, 1) IN ('1', '2', '3', '4')))"},
+        {"name": "city_student_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of students in city districts, from 0 to 1.", "transformLogic": "share(coalesce(sum(raw.students) FILTER (WHERE left(raw.urban_centric_locale, 1) = '1'), 0), sum(raw.students) FILTER (WHERE left(raw.urban_centric_locale, 1) IN ('1', '2', '3', '4')))"}
+      ]
+    }
+  ]
+}

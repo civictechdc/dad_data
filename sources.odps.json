@@ -8,6 +8,10 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "school_districts_county_2023", "contractId": "urn:dad-data:contract:school_districts_county_2023", "version": "1.0.0"},
+    {"name": "saipe_county_2024", "contractId": "urn:dad-data:contract:saipe_county_2024", "version": "1.0.0"},
+    {"name": "ny_state_contributions", "contractId": "urn:dad-data:contract:ny_state_contributions", "version": "1.0.0"},
+    {"name": "co_state_contributions", "contractId": "urn:dad-data:contract:co_state_contributions", "version": "1.0.0"},
     {"name": "local_government_finances", "contractId": "urn:dad-data:contract:local_government_finances", "version": "1.0.0"},
     {"name": "ct_towns", "contractId": "urn:dad-data:contract:ct_towns", "version": "1.0.0"},
     {"name": "county_government_finances", "contractId": "urn:dad-data:contract:county_government_finances", "version": "1.0.0"},
