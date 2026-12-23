@@ -2,8 +2,8 @@
   "name": "county_key",
   "version": "1",
   "kind": "scalar",
-  "description": "A county's name in one spelling, without words such as COUNTY, so that lists that write it differently still match. CITY stays, because some cities share a county's name.",
-  "expression": "trim(regexp_replace(regexp_replace(regexp_replace(upper(name), '[.''`\u2019]', '', 'g'), '[-_/\\s]+', ' ', 'g'), '\\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|MUNICIPIO)\\s*$', ''))",
+  "description": "A county's name in one spelling, without accents or words such as COUNTY, so that lists that write it differently still match. CITY stays, because some cities share a county's name.",
+  "expression": "trim(regexp_replace(regexp_replace(regexp_replace(translate(upper(name), 'ÁÉÍÓÚÜÑ', 'AEIOUUN'), '[.''`\u2019]', '', 'g'), '[-_/\\s]+', ' ', 'g'), '\\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|MUNICIPIO)\\s*$', ''))",
   "arguments": [
     {
       "name": "name",
@@ -32,6 +32,9 @@
         ],
         [
           "ST_CLAIR"
+        ],
+        [
+          "Añasco Municipio"
         ]
       ],
       "expected": [
@@ -40,7 +43,8 @@
         "ST MARYS",
         "MIAMI DADE",
         "FAIRFAX CITY",
-        "ST CLAIR"
+        "ST CLAIR",
+        "ANASCO"
       ]
     }
   ]

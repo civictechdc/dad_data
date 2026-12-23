@@ -1,3 +1,4 @@
+import gzip
 import io
 import json
 import zipfile
@@ -41,6 +42,14 @@ def test_only_a_checked_column_name_gets_past_the_privacy_check():
     assert read.raw_table("a", how, b"Year,VoterID_Law\n2024,1\n").num_rows == 1
     with pytest.raises(ValueError, match="single voters"):
         read.raw_table("a", how, b"Year,VoterID_Law,Voter ID\n2024,1,2\n")
+
+
+def test_a_compressed_file_with_no_header():
+    how = {"format": "csv", "delimiter": "|", "names": ["zone", "county"]}
+    table = read.raw_table("a", how, gzip.compress(b"201|McKinley\n"))
+    assert table.to_pylist() == [{"zone": "201", "county": "McKinley"}]
+    with pytest.raises(ValueError, match="single voters"):
+        read.raw_table("a", {**how, "names": ["zone", "date_of_birth"]}, b"1|2\n")
 
 
 def test_uneven_rows_are_refused():

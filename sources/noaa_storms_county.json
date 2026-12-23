@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:noaa_storms_county",
+  "version": "1.0.0",
+  "name": "Storms around Election Day by county, 2004 to 2025",
+  "status": "active",
+  "description": {
+    "purpose": "How many storms hit each county from 35 days before Election Day to 10 days after, and the harm they did.",
+    "limitations": "A storm recorded for a forecast zone counts once in every county of the zone, with its full damage, injuries and deaths, so do not add counties together. A county with no recorded storm has no row. Older records that name a region of Puerto Rico are left out. In Guam, American Samoa and the Virgin Islands, only storms recorded for a forecast zone count."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncei.noaa.gov/stormevents/"}],
+  "schema": [
+    {
+      "id": "noaa_storms_county",
+      "name": "noaa_storms_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "noaa_storms_county.sql", "from": ["noaa_storm_events", "nws_zone_counties", "states", "counties"]}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit Census code of the county in 2020.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "storm_event_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Storms."},
+        {"name": "zone_resolved_event_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Storms recorded for a forecast zone, not for the county itself."},
+        {"name": "election_day_event_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Storms under way on Election Day."},
+        {"name": "severe_storm_event_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Storms of a kind likely to disrupt voting, such as floods, high wind, hail, heavy rain or snow, hurricanes, tornadoes and wildfires."},
+        {"name": "injuries_direct", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People the storms themselves injured."},
+        {"name": "injuries_indirect", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People injured in accidents that the storms led to."},
+        {"name": "deaths_direct", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People the storms themselves killed."},
+        {"name": "deaths_indirect", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People killed in accidents that the storms led to."},
+        {"name": "damage_property_usd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Estimated property damage in dollars."},
+        {"name": "damage_crops_usd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Estimated crop damage in dollars."},
+        {"name": "distinct_event_types", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Different kinds of storm."},
+        {"name": "event_types", "logicalType": "string", "physicalType": "Utf8", "description": "The kinds of storm, in alphabetical order, separated by semicolons."}
+      ]
+    }
+  ]
+}
