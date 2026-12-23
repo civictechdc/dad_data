@@ -13,7 +13,7 @@ Tables that use only the federal election survey (EAVS) are built in [eavs_clc](
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The answer tables, such as mail ballots, still get their SQL from a fixed version of eavs_clc. That folder moves here once every table in it matches the published one.
+The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job.
 
 ## Run it
 
@@ -22,7 +22,7 @@ You need [uv](https://docs.astral.sh/uv/) and Rust.
 ```sh
 cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ff docspec
 uv run ddk run project.ddk.json --output out --docspec "$(which docspec)" --limits limits.json
-uv run python answers.py mart_2_mail_rejection_lost_votes
+uv run python answers.py --allow-missing
 ```
 
 Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept in `out/downloads/` and reused. Add `--refresh` to download them again, or name tables to build only those.
@@ -33,7 +33,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 - **Columns that many tables share**, such as the county code, are described once in `shared/`. Link to them.
 - **A column with no SQL** is read from the raw column of the same name. Raw names are lowercase with underscores, and `%` becomes `percent`.
-- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there and in `docspec/functions` in eavs_clc before writing SQL that repeats.
+- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
 - **County codes** join with `"join": {"county_code": {"code": "raw.COLUMN"}}`, which fills in the state and county columns.
 - **State names** become postal codes with `"join": {"state": {"name": "raw.COLUMN"}}`. State codes join with `"state_code": {"code": "raw.COLUMN"}`.
@@ -41,7 +41,10 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
 - **A csv file with no header** needs `"names"`, a list of its columns in order.
 - **A text file with no separators** uses the format `fixed`. Its `"columns"` give each column's first and last position in a line.
-- **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`.
+- **A table in a PDF** uses the format `pdf`, with the `"page"` and the left and right side of each of its `"columns"`, in points. Every line of text becomes a row, so the `"where"` has to pick the rows to keep.
+- **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`. Answers that come in pages need `"next"`, the part that holds the next page's address.
+- **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for.
+- **A csv file with a few broken rows** can say how many may be left out, in `"bad_rows"`.
 - **Two tables on one sheet** are read as two servers. `"last_row"` stops the first one.
 - **Federal grants** use the format `usaspending`, with `"filters"` in USAspending's own terms and the `"columns"` to ask for.
 - **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
@@ -69,3 +72,39 @@ Some public files list single voters. `read.py` refuses any file or query with a
 uv run pytest
 docspec --limits limits.json test-functions --catalog functions
 ```
+
+## Answer tables
+
+| Path | What it holds |
+| --- | --- |
+| `answers/sources.json` | Each source file: where to find it, and the type of every column the SQL reads |
+| `answers/tables/` | One SQL file per table. Its first lines say what the table is for |
+| `answers/outputs.json` | The tables to write, with their columns and sort order |
+| `answers/assets/` | Reference lists that no publisher has as a file |
+
+`answers.py` reads the sources that `ddk run` built and, for the rest, today's published files. Many sources are not public, so without `--allow-missing` the build stops and names them. On a computer that has all of them, use `--data FOLDER`.
+
+To add or change a table:
+
+1. Put new source files in `sources.json`. A column is a type (`year`, `state`, `county`, `number`, `text`, `label`, `flag`, `yes_no`, `date`), or a type with the names it goes by in the file.
+2. Write `tables/NAME.sql`. Read sources and other tables by name.
+3. For a table to publish, add its columns and sort order to `outputs.json`.
+4. Compare the result with the last one: `uv run ddk compare OLD NEW`.
+
+Keep the short list on the left of a join, since DocSpec holds that side in memory. When a join compares some columns with `IS NOT DISTINCT FROM`, use it for all of them, or the join is slow.
+
+## Known wrong survey numbers
+
+`eavs/assets/corrections.csv` in eavs_clc lists survey numbers that can't be right. To leave one out, add a line there and update the `eavs` version in `pyproject.toml`. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
+
+- `town_offices` for one office
+- `county_rows` for a county
+- `state_rows` for a state
+
+They differ because two towns' swapped numbers are wrong for each town but still add up for the county.
+
+One rule covers what no list could: zero ballots from a place with 30 or more registered voters is an unanswered question, so `jurisdictions` leaves it empty.
+
+## Where Maine's townships are
+
+Maine reports absentee ballots for hundreds of townships that no survey row names. `answers/assets/maine_places.csv` gives the county of each one. It comes from the state's own map of [towns and townships](https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Town_and_Townships_Boundary_Polygons/FeatureServer/0) (`METWP24P`), read on 2026-12-23, plus six names from the U.S. Geological Survey's place names (`GNIS`).
