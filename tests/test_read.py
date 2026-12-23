@@ -177,3 +177,35 @@ def test_a_list_kept_here_is_read_again_every_time(tmp_path, monkeypatch):
         (tmp_path / "answers.csv").write_bytes(text)
         raw, _ = read.fetch(read.place(server), {"format": "csv"}, tmp_path / "downloads")
         assert raw.read_bytes() == text
+
+
+def test_a_related_record_is_read_as_its_title():
+    how = {"format": "jsonapi", "columns": ["title", "maker"]}
+
+    def answer(asked):
+        last = "page" in asked.url.params
+        maker = {"type": "company", "id": "7"}
+        body = {
+            "data": [
+                {
+                    "attributes": {"title": "B" if last else "A"},
+                    "relationships": {"maker": {"data": None if last else maker}},
+                }
+            ],
+            "included": [{**maker, "attributes": {"title": "Acme"}}],
+            "links": {} if last else {"next": {"href": "https://a.test/?page=2"}},
+        }
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        rows = read.jsonapi_rows(client, "https://a.test/", how)
+    assert rows == [{"title": "A", "maker": "Acme"}, {"title": "B", "maker": None}]
+
+
+def test_a_file_with_no_separators():
+    how = {"format": "fixed", "columns": {"id": [1, 3], "dollars": [4, 8]}, "encoding": "latin1"}
+    content = "001   12\r\n002  345\r\n".encode("latin1")
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"id": "001", "dollars": "12"},
+        {"id": "002", "dollars": "345"},
+    ]

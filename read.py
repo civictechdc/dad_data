@@ -100,7 +100,32 @@ def arcgis_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     return rows
 
 
-PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows}
+def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
+    """Every record of a JSON:API service. A column that names a related record holds its title.
+
+    The address must ask for those records with `include`.
+    """
+    refuse_private([column_name(name) for name in read["columns"]], address)
+    rows, page = [], address
+    while page:
+        answer = client.get(page).raise_for_status().json()
+        titles = {
+            (found["type"], found["id"]): found["attributes"].get("title")
+            or found["attributes"].get("name")
+            for found in answer.get("included", [])
+        }
+        for record in answer["data"]:
+            row = {name: record["attributes"].get(name) for name in read["columns"]}
+            for name in read["columns"]:
+                linked = record.get("relationships", {}).get(name, {}).get("data")
+                if linked:
+                    row[name] = titles[linked["type"], linked["id"]]
+            rows.append(row)
+        page = answer["links"].get("next", {}).get("href")
+    return rows
+
+
+PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": jsonapi_rows}
 
 
 def download(address: str, read: dict) -> bytes:
@@ -137,6 +162,17 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
     )
     return pc.read_csv(io.BytesIO(content), options, parse, convert)
+
+
+def read_fixed(content: bytes, read: dict) -> pa.Table:
+    """A file with no separators. `columns` gives each column's first and last position in a line."""
+    lines = pa.array(content.decode(read.get("encoding", "utf8")).splitlines(), pa.string())
+    return pa.table(
+        {
+            name: pac.utf8_slice_codeunits(lines, first - 1, last)
+            for name, (first, last) in read["columns"].items()
+        }
+    )
 
 
 def rows_table(names: list, rows: list[list]) -> pa.Table:
@@ -208,10 +244,12 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
 READERS = {
     "csv": read_csv,
     "excel": read_excel,
+    "fixed": read_fixed,
     "json": read_json,
     "socrata": read_json,
     "usaspending": read_json,
     "arcgis": read_json,
+    "jsonapi": read_json,
     "parquet": read_parquet,
 }
 

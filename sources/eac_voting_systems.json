@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:eac_voting_systems",
+  "version": "1.0.0",
+  "name": "Voting systems tested by the federal government",
+  "status": "active",
+  "description": {
+    "purpose": "Every voting system sent to the Election Assistance Commission for testing, who makes it, which standard it was tested against and whether it is certified.",
+    "limitations": "Only systems in the federal program, which states can choose not to use. Some older systems have no dates: the site fills them with 1969, and they are empty here."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/voting-equipment/certified-voting-systems"}],
+  "servers": [
+    {"server": "voting-systems", "type": "api", "location": "https://www.eac.gov/jsonapi/node/voting_system?include=field_manufacturer,field_testing_lab,field_certification_status,field_testing_standard", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "jsonapi", "columns": ["drupal_internal__nid", "title", "field_version", "field_manufacturer", "field_testing_lab", "field_certification_status", "field_testing_standard", "field_testing_status", "field_application_accepted_date", "field_testing_application_date", "field_certification_date", "field_rescinded_date", "field_terminated_date", "field_withdrawn_decertified_date"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "eac_voting_systems",
+      "name": "eac_voting_systems",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "system_id", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the system's page on eac.gov.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.drupal_internal_nid)"},
+        {"name": "system_title", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the system.", "required": true, "transformLogic": "raw.title"},
+        {"name": "version", "logicalType": "string", "physicalType": "Utf8", "description": "The version tested.", "transformLogic": "raw.field_version"},
+        {"name": "manufacturer_name", "logicalType": "string", "physicalType": "Utf8", "description": "The company that makes it.", "required": true, "transformLogic": "raw.field_manufacturer"},
+        {"name": "testing_lab_name", "logicalType": "string", "physicalType": "Utf8", "description": "The lab that tested it.", "required": true, "transformLogic": "raw.field_testing_lab"},
+        {"name": "certification_status", "logicalType": "string", "physicalType": "Utf8", "description": "Certified, under test, or no longer certified, in the words of the commission.", "required": true, "transformLogic": "raw.field_certification_status"},
+        {"name": "testing_standard", "logicalType": "string", "physicalType": "Utf8", "description": "The standard it was tested against. VVSG is short for Voluntary Voting System Guidelines.", "required": true, "transformLogic": "raw.field_testing_standard"},
+        {"name": "testing_status", "logicalType": "string", "physicalType": "Utf8", "description": "How far testing has got.", "transformLogic": "raw.field_testing_status"},
+        {"name": "application_accepted_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day the commission accepted the application, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_application_accepted_date, 4) <> '1969' THEN left(raw.field_application_accepted_date, 10) END"},
+        {"name": "testing_application_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day the maker applied for testing, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_testing_application_date, 4) <> '1969' THEN left(raw.field_testing_application_date, 10) END"},
+        {"name": "certification_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it was certified, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_certification_date, 4) <> '1969' THEN left(raw.field_certification_date, 10) END"},
+        {"name": "rescinded_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day the certification was taken back, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_rescinded_date, 4) <> '1969' THEN left(raw.field_rescinded_date, 10) END"},
+        {"name": "terminated_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day testing was stopped, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_terminated_date, 4) <> '1969' THEN left(raw.field_terminated_date, 10) END"},
+        {"name": "withdrawn_decertified_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it was withdrawn or lost its certification, as year-month-day.", "transformLogic": "CASE WHEN left(raw.field_withdrawn_decertified_date, 4) <> '1969' THEN left(raw.field_withdrawn_decertified_date, 10) END"}
+      ]
+    }
+  ]
+}

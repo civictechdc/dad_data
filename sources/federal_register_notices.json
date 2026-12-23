@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:federal_register_notices",
+  "version": "1.0.0",
+  "name": "Federal notices about elections",
+  "status": "active",
+  "description": {
+    "purpose": "Notices, rules and meetings that the Election Assistance Commission published in the Federal Register, and the Census Bureau lists of places that must offer voting help in other languages.",
+    "limitations": "Starts in 2002, when the commission was created by law. Leaves out election notices from other agencies."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.federalregister.gov/agencies/election-assistance-commission"}],
+  "servers": [
+    {"server": "election-assistance-commission", "type": "api", "location": "https://www.federalregister.gov/api/v1/documents.csv?per_page=1000&order=oldest&fields%5B%5D=document_number&fields%5B%5D=title&fields%5B%5D=type&fields%5B%5D=publication_date&fields%5B%5D=citation&fields%5B%5D=abstract&fields%5B%5D=docket_ids&fields%5B%5D=html_url&fields%5B%5D=pdf_url&conditions%5Bagencies%5D%5B%5D=election-assistance-commission", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "add": {"topic": "Election Assistance Commission"}}}]},
+    {"server": "section-203", "type": "api", "location": "https://www.federalregister.gov/api/v1/documents.csv?per_page=1000&order=oldest&fields%5B%5D=document_number&fields%5B%5D=title&fields%5B%5D=type&fields%5B%5D=publication_date&fields%5B%5D=citation&fields%5B%5D=abstract&fields%5B%5D=docket_ids&fields%5B%5D=html_url&fields%5B%5D=pdf_url&conditions%5Bagencies%5D%5B%5D=census-bureau&conditions%5Bterm%5D=%22Voting+Rights+Act%22+%22Section+203%22", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "add": {"topic": "Voting help in other languages"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "federal_register_notices",
+      "name": "federal_register_notices",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "document_number", "logicalType": "string", "physicalType": "Utf8", "description": "The Federal Register number of the document.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "description": "The calendar year it was published.", "transformLogic": "whole(left(raw.publication_date, 4))"},
+        {"name": "publication_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it was published, as year-month-day.", "required": true},
+        {"name": "topic", "logicalType": "string", "physicalType": "Utf8", "description": "Election Assistance Commission, or voting help in other languages.", "required": true},
+        {"name": "title", "logicalType": "string", "physicalType": "Utf8", "description": "The title.", "required": true},
+        {"name": "document_type", "logicalType": "string", "physicalType": "Utf8", "description": "Notice, rule, proposed rule or another kind.", "required": true, "transformLogic": "raw.type"},
+        {"name": "citation", "logicalType": "string", "physicalType": "Utf8", "description": "Volume, FR for Federal Register, and page."},
+        {"name": "abstract", "logicalType": "string", "physicalType": "Utf8", "description": "The agency's summary."},
+        {"name": "docket_ids", "logicalType": "string", "physicalType": "Utf8", "description": "The agency's file numbers."},
+        {"name": "html_url", "logicalType": "string", "physicalType": "Utf8", "description": "The page on federalregister.gov.", "required": true},
+        {"name": "pdf_url", "logicalType": "string", "physicalType": "Utf8", "description": "The official PDF."}
+      ]
+    }
+  ]
+}
