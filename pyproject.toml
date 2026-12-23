@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Election data tables built from contracts, SQL and settings"
 requires-python = ">=3.12"
 dependencies = [
-    "data-design-kit @ git+https://github.com/mikewolfd/data-design-kit@52da55e41dcb2cf36da7295f2acb68536d5f7e98",
+    "data-design-kit @ git+https://github.com/mikewolfd/data-design-kit@23fe70de36f5681ca5280dc237c22745cecaa20e",
     "httpx",
     "pandas>=2.2,<3",
     "pyarrow",
