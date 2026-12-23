@@ -73,3 +73,19 @@ def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
 def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
     with pytest.raises(ValueError, match="date_of_birth"):
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
+
+
+def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
+    sheet = [["Title", "", ""], ["County", "Reasons", ""], ["", "Late", ""], ["Yolo", 3.0, "x"]]
+
+    class Book:
+        def get_sheet_by_name(self, _):
+            return self
+
+        def to_python(self):
+            return sheet
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(read.python_calamine.CalamineWorkbook, "from_filelike", lambda _: Book())
+        table = read.raw_table("a", {"format": "excel", "sheet": "s", "header": [2, 3]}, b"")
+    assert table.to_pylist() == [{"county": "Yolo", "late": "3"}]

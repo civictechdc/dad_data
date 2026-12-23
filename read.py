@@ -100,12 +100,20 @@ def rows_table(names: list, rows: list[list]) -> pa.Table:
 
 
 def read_excel(content: bytes, read: dict) -> pa.Table:
+    """`header` lists the rows, counted from 1, that name the columns. The lowest name wins.
+
+    Columns that no row names are left out.
+    """
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
-    header, *rows = book.get_sheet_by_name(read["sheet"]).to_python()
-    refuse_private([column_name(str(name)) for name in header], "the whole file")
-    names = read.get("columns", header)
+    rows = book.get_sheet_by_name(read["sheet"]).to_python()
+    lines = read.get("header", [1])
+    header = ["" for _ in rows[0]]
+    for line in lines:
+        header = [text(cell) or name for cell, name in zip(rows[line - 1], header, strict=True)]
+    refuse_private([column_name(name) for name in header], "the whole file")
+    names = read.get("columns", [name for name in header if name])
     keep = [header.index(name) for name in names]
-    return rows_table(names, [[row[i] for i in keep] for row in rows])
+    return rows_table(names, [[row[i] for i in keep] for row in rows[max(lines) :]])
 
 
 def read_socrata(content: bytes, read: dict) -> pa.Table:
