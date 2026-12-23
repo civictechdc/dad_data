@@ -1,0 +1,9 @@
+{
+  "name": "voters_hispanic",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters who are Hispanic.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

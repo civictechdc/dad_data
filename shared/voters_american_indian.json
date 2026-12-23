@@ -1,0 +1,9 @@
+{
+  "name": "voters_american_indian",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters who are American Indian or Alaska Native.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

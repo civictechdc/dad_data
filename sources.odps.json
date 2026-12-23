@@ -8,6 +8,11 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "wa_ballot_reconciliation", "contractId": "urn:dad-data:contract:wa_ballot_reconciliation", "version": "1.0.0"},
+    {"name": "sc_voters_by_race", "contractId": "urn:dad-data:contract:sc_voters_by_race", "version": "1.0.0"},
+    {"name": "la_voters_by_race", "contractId": "urn:dad-data:contract:la_voters_by_race", "version": "1.0.0"},
+    {"name": "al_voters_by_race", "contractId": "urn:dad-data:contract:al_voters_by_race", "version": "1.0.0"},
+    {"name": "al_turnout_by_race_2018", "contractId": "urn:dad-data:contract:al_turnout_by_race_2018", "version": "1.0.0"},
     {"name": "fec_president_2024", "contractId": "urn:dad-data:contract:fec_president_2024", "version": "1.0.0"},
     {"name": "fec_congress_2022", "contractId": "urn:dad-data:contract:fec_congress_2022", "version": "1.0.0"},
     {"name": "county_congressional_districts", "contractId": "urn:dad-data:contract:county_congressional_districts", "version": "1.0.0"},

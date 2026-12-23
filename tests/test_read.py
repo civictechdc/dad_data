@@ -84,17 +84,39 @@ def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
 
 
-def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
-    sheet = [["Title", "", ""], ["County", "Reasons", ""], ["", "Late", ""], ["Yolo", 3.0, "x"]]
+def workbook(sheet, **how):
+    """Read rows as if they came from a workbook."""
 
     class Book:
         def get_sheet_by_name(self, _):
             return self
 
-        def to_python(self):
+        def to_python(self, skip_empty_area):
+            assert not skip_empty_area
             return sheet
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(read.python_calamine.CalamineWorkbook, "from_filelike", lambda _: Book())
-        table = read.raw_table("a", {"format": "excel", "sheet": "s", "header": [2, 3]}, b"")
-    assert table.to_pylist() == [{"county": "Yolo", "late": "3"}]
+        return read.raw_table("a", {"format": "excel", "sheet": "s", **how}, b"").to_pylist()
+
+
+def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
+    sheet = [["Title", "", ""], ["County", "Reasons", ""], ["", "Late", ""], ["Yolo", 3.0, "x"]]
+    assert workbook(sheet, header=[2, 3]) == [{"county": "Yolo", "late": "3"}]
+
+
+def test_group_headings_can_be_part_of_a_column_name():
+    sheet = [["", "Active", "", "Inactive"], ["", "Black", "White", "Black"], ["Lee", 1, 2, 3]]
+    with pytest.raises(ValueError, match="more than one column is named Black"):
+        workbook(sheet, header=[1, 2])
+    how = {"header": [1, 2], "join_header": True}
+    assert workbook(sheet, **how, names={"1": "county"}) == [
+        {"county": "Lee", "active_black": "1", "active_white": "2", "inactive_black": "3"}
+    ]
+    with pytest.raises(ValueError, match="already named"):
+        workbook(sheet, **how, names={"2": "county"})
+
+
+def test_a_different_filter_is_a_different_download():
+    how = {"group": {"x": "x"}}
+    assert read.request("a", how) != read.request("a", {**how, "where": "y = 1"})

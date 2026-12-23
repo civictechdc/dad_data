@@ -1,0 +1,9 @@
+{
+  "name": "registered_voters",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Everyone registered to vote.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

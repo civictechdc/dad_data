@@ -38,6 +38,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **County codes** join with `"join": {"county_code": {"code": "raw.COLUMN"}}`, which fills in the state and county columns.
 - **State names** become postal codes with `"join": {"state": {"name": "raw.COLUMN"}}`. State codes join with `"state_code": {"code": "raw.COLUMN"}`.
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
+- **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
 - **A file inside a zip** needs `"member"`, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.
 - **A new kind of file** needs one function in `read.py`.
