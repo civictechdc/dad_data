@@ -1,0 +1,43 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:wi_list_maintenance_muni",
+  "version": "1.0.0",
+  "name": "Wisconsin voter list check by town and city, 2023",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters each Wisconsin town, village and city wrote to in 2023 because they had not voted in four years, and what happened.",
+    "limitations": "Some cities and villages cross county lines. They count in the county that the state lists them under."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://elections.wi.gov/statistics-data/voter-registration-statistics"}],
+  "servers": [
+    {"server": "2023", "type": "api", "location": "https://elections.wi.gov/sites/default/files/documents/2023%20Four%20Year%20Voter%20List%20Maintenance%20Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Muni", "add": {"year": 2023}}}]}
+  ],
+  "schema": [
+    {
+      "id": "wi_list_maintenance_muni",
+      "name": "wi_list_maintenance_muni",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"county_number": "whole(left(raw.hindi, 2))"}, "join": {"county_code": {"code": "'55' || lpad(CAST(CASE WHEN raw.county_number < 40 THEN raw.county_number * 2 - 1 WHEN raw.county_number = 40 THEN 78 ELSE raw.county_number * 2 - 3 END AS VARCHAR), 3, '0')"}}, "where": "raw.hindi IS NOT NULL"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "municipality_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The state's five-digit number for the town, village or city.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.hindi"},
+        {"name": "municipality_name", "logicalType": "string", "physicalType": "Utf8", "description": "The town, village or city.", "required": true, "transformLogic": "split_part(raw.municipality_name, ' - ', 1)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "is_multi_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether it crosses county lines.", "required": true, "transformLogic": "raw.municipality_name LIKE '%MULTIPLE COUNTIES'"},
+        {"name": "notices_mailed", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who were sent a notice.", "transformLogic": "whole(raw.total_notices_mailed)"},
+        {"name": "requested_continuation", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who asked to stay registered."},
+        {"name": "undeliverable", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters whose notice could not be delivered."},
+        {"name": "requested_deactivation", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who asked to be taken off."},
+        {"name": "deceased", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters found to have died."},
+        {"name": "deactivated_other", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters taken off for another reason.", "transformLogic": "whole(raw.deactivated_for_other_reason)"},
+        {"name": "duplicates_merged", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Repeat records joined into one."},
+        {"name": "no_response", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who did not answer."},
+        {"name": "total_deactivated", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters taken off the list."}
+      ]
+    }
+  ]
+}

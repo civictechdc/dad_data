@@ -8,6 +8,13 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "wi_list_maintenance_muni", "contractId": "urn:dad-data:contract:wi_list_maintenance_muni", "version": "1.0.0"},
+    {"name": "wi_absentee_county", "contractId": "urn:dad-data:contract:wi_absentee_county", "version": "1.0.0"},
+    {"name": "tx_ssvr_county", "contractId": "urn:dad-data:contract:tx_ssvr_county", "version": "1.0.0"},
+    {"name": "hava_grants_state_year", "contractId": "urn:dad-data:contract:hava_grants_state_year", "version": "1.0.0"},
+    {"name": "hava_awards", "contractId": "urn:dad-data:contract:hava_awards", "version": "1.0.0"},
+    {"name": "acs_moving_internet_language_county_2024", "contractId": "urn:dad-data:contract:acs_moving_internet_language_county_2024", "version": "1.0.0"},
+    {"name": "acs_difficulty_county_2024", "contractId": "urn:dad-data:contract:acs_difficulty_county_2024", "version": "1.0.0"},
     {"name": "nws_zone_counties", "contractId": "urn:dad-data:contract:nws_zone_counties", "version": "1.0.0"},
     {"name": "noaa_storms_county", "contractId": "urn:dad-data:contract:noaa_storms_county", "version": "1.0.0"},
     {"name": "noaa_storm_events", "contractId": "urn:dad-data:contract:noaa_storm_events", "version": "1.0.0"},

@@ -3,6 +3,7 @@ import io
 import json
 import zipfile
 
+import httpx
 import pyarrow.parquet as pq
 import pytest
 
@@ -129,3 +130,19 @@ def test_group_headings_can_be_part_of_a_column_name():
 def test_a_different_filter_is_a_different_download():
     how = {"group": {"x": "x"}}
     assert read.request("a", how) != read.request("a", {**how, "where": "y = 1"})
+
+
+def test_federal_awards_are_read_page_by_page():
+    how = {"format": "usaspending", "filters": {"program_numbers": ["90.401"]}, "columns": ["ID"]}
+    pages = {1: ("A1", True), 2: ("B2", False)}
+
+    def answer(asked):
+        name, more = pages[json.loads(asked.content)["page"]]
+        body = {"results": [{"ID": name, "other": 1}], "page_metadata": {"hasNext": more}}
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        rows = read.usaspending_rows(client, "https://a.test", how)
+    table = read.raw_table("a", how, json.dumps(rows).encode())
+    assert table.to_pylist() == [{"id": "A1"}, {"id": "B2"}]
+    assert read.request("a", how) != read.request("a", {**how, "columns": ["Amount"]})

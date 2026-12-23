@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:hava_awards",
+  "version": "1.0.0",
+  "name": "Federal election grants to states, from October 2007",
+  "status": "active",
+  "description": {
+    "purpose": "Grants from the Election Assistance Commission to states and territories for election standards, election security and the 2020 pandemic, under the Help America Vote Act.",
+    "limitations": "Leaves out grants made before October 2007, so the first payments under the 2002 law are missing. A grant with no start date has no year."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.usaspending.gov/"}],
+  "servers": [
+    {"server": "awards", "type": "api", "location": "https://api.usaspending.gov/api/v2/search/spending_by_award/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "usaspending", "filters": {"award_type_codes": ["02", "03", "04", "05"], "program_numbers": ["90.401", "90.404"]}, "columns": ["Award ID", "Recipient Name", "Award Amount", "Start Date", "End Date", "Place of Performance State Code", "CFDA Number", "Description"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "hava_awards",
+      "name": "hava_awards",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "award_id", "logicalType": "string", "physicalType": "Utf8", "description": "The government's number for the grant.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "description": "The calendar year the grant started.", "transformLogic": "whole(left(raw.start_date, 4))"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.place_of_performance_state_code"},
+        {"name": "recipient_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office that got the grant."},
+        {"name": "program_number", "logicalType": "string", "logicalTypeOptions": {"pattern": "^90\\.40[14]$"}, "physicalType": "Utf8", "description": "90.401 for payments to meet federal election standards. 90.404 for election security and pandemic grants.", "required": true, "transformLogic": "raw.cfda_number"},
+        {"name": "award_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars granted."},
+        {"name": "start_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day the grant started, as year-month-day."},
+        {"name": "end_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day it ends, as year-month-day. Empty when none was reported."},
+        {"name": "for_pandemic", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the grant was for holding the 2020 election during the pandemic.", "required": true, "transformLogic": "regexp_like(upper(raw.award_id || ' ' || coalesce(raw.description, '')), 'COVID|CARES|CORONAVIRUS')"},
+        {"name": "description", "logicalType": "string", "physicalType": "Utf8", "description": "The government's description of the grant."}
+      ]
+    }
+  ]
+}
