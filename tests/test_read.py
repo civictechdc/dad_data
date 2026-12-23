@@ -168,3 +168,26 @@ def test_json_records_inside_an_answer():
     assert read.raw_table("a", how, content).to_pylist() == [
         {"mcag": "0144", "countycodes": "23;24"}
     ]
+
+
+def test_a_related_record_is_read_as_its_title():
+    how = {"format": "jsonapi", "columns": ["title", "maker"]}
+
+    def answer(asked):
+        last = "page" in asked.url.params
+        maker = {"type": "company", "id": "7"}
+        body = {
+            "data": [
+                {
+                    "attributes": {"title": "B" if last else "A"},
+                    "relationships": {"maker": {"data": None if last else maker}},
+                }
+            ],
+            "included": [{**maker, "attributes": {"title": "Acme"}}],
+            "links": {} if last else {"next": {"href": "https://a.test/?page=2"}},
+        }
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        rows = read.jsonapi_rows(client, "https://a.test/", how)
+    assert rows == [{"title": "A", "maker": "Acme"}, {"title": "B", "maker": None}]

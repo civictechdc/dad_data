@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:acs_commuting_county_2024",
+  "version": "1.0.0",
+  "name": "Commuting across county lines, 2020 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many workers in each county have a job in another county or state, and how many people work in the county compared with how many workers live there. From American Community Survey tables B08007 and B08604.",
+    "limitations": "A survey estimate, so small counties have wide margins of error. Counts workers aged 16 and over by where they worked in the week before they answered. Working from home counts as working in the county."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/acs/data/summary-file.html"}],
+  "servers": [
+    {"server": "table-b08007", "type": "api", "location": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData/acsdt5y2024-b08007.dat", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["GEO_ID", "B08007_E001", "B08007_E003", "B08007_E004", "B08007_E005"], "missing": ["."], "add": {"acs_end_year": 2024}}}]},
+    {"server": "table-b08604", "type": "api", "location": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData/acsdt5y2024-b08604.dat", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["GEO_ID", "B08604_E001"], "missing": ["."], "add": {"acs_end_year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "acs_commuting_county_2024",
+      "name": "acs_commuting_county_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "substr(raw.geo_id, 10)"}}, "where": "raw.geo_id LIKE '0500000US%'", "group": true}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "acs_end_year", "logicalType": "integer", "physicalType": "Int64", "description": "The last year of the five years of survey answers."},
+        {"name": "resident_workers", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Workers who live in the county.", "transformLogic": "whole(max(raw.b08007_e001))"},
+        {"name": "work_in_county", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Of those, people who work in the county.", "transformLogic": "whole(max(raw.b08007_e003))"},
+        {"name": "work_in_other_county", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Of those, people who work in another county of the state.", "transformLogic": "whole(max(raw.b08007_e004))"},
+        {"name": "work_in_other_state", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Of those, people who work outside the state.", "transformLogic": "whole(max(raw.b08007_e005))"},
+        {"name": "workers_at_jobs_in_county", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who work in the county, wherever they live.", "transformLogic": "whole(max(raw.b08604_e001))"},
+        {"name": "work_outside_county_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of workers who live in the county and work outside it, from 0 to 1.", "transformLogic": "share(whole(max(raw.b08007_e004)) + whole(max(raw.b08007_e005)), whole(max(raw.b08007_e001)))"},
+        {"name": "work_outside_state_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of workers who live in the county and work outside the state, from 0 to 1.", "transformLogic": "share(whole(max(raw.b08007_e005)), whole(max(raw.b08007_e001)))"},
+        {"name": "commute_in_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people who work in the county and live outside it, from 0 to 1.", "transformLogic": "share(greatest(whole(max(raw.b08604_e001)) - (whole(max(raw.b08007_e003))), 0), whole(max(raw.b08604_e001)))"},
+        {"name": "jobs_to_resident_workers", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "People who work in the county for each worker who lives there. Above 1 means more people commute in than out.", "transformLogic": "CAST(whole(max(raw.b08604_e001)) AS DOUBLE) / nullif(whole(max(raw.b08007_e001)), 0)"}
+      ]
+    }
+  ]
+}

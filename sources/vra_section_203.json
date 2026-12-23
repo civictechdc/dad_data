@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:vra_section_203",
+  "version": "1.0.0",
+  "name": "Places that must offer voting help in other languages, 2021",
+  "status": "active",
+  "description": {
+    "purpose": "Which states, counties and towns must give voters materials and help in another language under Section 203 of the Voting Rights Act, one row per place and language.",
+    "limitations": "The list the Census Bureau made in December 2021. It makes a new list every five years. Uses the county codes of 2020, so Connecticut has its eight old counties. When a whole state is listed, every county must hand out the translated materials the state makes, but only counties listed here must translate their own."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/voting-rights/voting-rights-determination-file.html"}],
+  "servers": [
+    {"server": "2021", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/datasets/2021/2021_Section203-Determinations/Sec203_PUF_2021_12_01.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "sect203_Determined_Areas_Only.csv", "encoding": "latin1", "add": {"determination_year": 2021}}}]}
+  ],
+  "schema": [
+    {
+      "id": "vra_section_203",
+      "name": "vra_section_203",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state_code": {"code": "lpad(raw.st, 2, '0')"}}, "where": "raw.flag_cov = '1'"}}],
+      "properties": [
+        {"name": "determination_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year the Census Bureau made the list.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The Census Bureau's code for the place.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.s203_geoid"},
+        {"name": "language_code", "logicalType": "string", "physicalType": "Utf8", "description": "The Census Bureau's number for the language group.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.lancount"},
+        {"name": "level", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(State|County|MCD)$"}, "physicalType": "Utf8", "description": "State, county or town. A town is written MCD, for minor civil division.", "required": true, "transformLogic": "raw.level"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit code of the county in 2020. Empty for a whole state.", "transformLogic": "CASE WHEN raw.level <> 'State' THEN lpad(raw.st, 2, '0') || lpad(raw.cnty, 3, '0') END"},
+        {"name": "town_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The town's five-digit Census code. Empty for a state or county.", "transformLogic": "CASE WHEN raw.level = 'MCD' THEN lpad(raw.mcd, 5, '0') END"},
+        {"name": "place_name", "logicalType": "string", "physicalType": "Utf8", "description": "The state, county or town.", "required": true, "transformLogic": "raw.namelsad"},
+        {"name": "language", "logicalType": "string", "physicalType": "Utf8", "description": "The language group, as the Census Bureau names it. Hispanic means Spanish.", "required": true, "transformLogic": "raw.language"},
+        {"name": "over_10000_voters", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether over 10,000 citizens of voting age there speak the language and not enough English to vote. Empty for a state.", "transformLogic": "raw.flag10 = '1'"},
+        {"name": "over_5_percent_voters", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether that is over 5 percent of its citizens of voting age.", "transformLogic": "raw.flag5 = '1'"},
+        {"name": "for_tribal_land", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether it is covered because of tribal land or an Alaska Native region inside it.", "required": true, "transformLogic": "coalesce(raw.flag_aian, '0') = '1' OR coalesce(raw.flag_anrc, '0') = '1'"}
+      ]
+    }
+  ]
+}

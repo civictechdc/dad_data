@@ -8,6 +8,10 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "vra_section_203", "contractId": "urn:dad-data:contract:vra_section_203", "version": "1.0.0"},
+    {"name": "federal_register_notices", "contractId": "urn:dad-data:contract:federal_register_notices", "version": "1.0.0"},
+    {"name": "eac_voting_systems", "contractId": "urn:dad-data:contract:eac_voting_systems", "version": "1.0.0"},
+    {"name": "acs_commuting_county_2024", "contractId": "urn:dad-data:contract:acs_commuting_county_2024", "version": "1.0.0"},
     {"name": "wa_county_election_spending", "contractId": "urn:dad-data:contract:wa_county_election_spending", "version": "1.0.0"},
     {"name": "va_county_election_spending", "contractId": "urn:dad-data:contract:va_county_election_spending", "version": "1.0.0"},
     {"name": "ny_county_election_spending", "contractId": "urn:dad-data:contract:ny_county_election_spending", "version": "1.0.0"},
