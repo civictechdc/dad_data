@@ -36,7 +36,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **`number`, `whole`, `measure`, `percent`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there and in `docspec/functions` in eavs_clc before writing SQL that repeats.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
 - **County codes** join with `"join": {"county_code": {"code": "raw.COLUMN"}}`, which fills in the state and county columns.
-- **State names** become postal codes with `"join": {"state": {"name": "raw.COLUMN"}}`.
+- **State names** become postal codes with `"join": {"state": {"name": "raw.COLUMN"}}`. State codes join with `"state_code": {"code": "raw.COLUMN"}`.
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
 - **A file inside a zip** needs `"member"`, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.

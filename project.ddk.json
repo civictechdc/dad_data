@@ -12,7 +12,8 @@
     "joins": {
       "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"},
       "county_code": {"table": "counties", "as": "county", "on": "county.county_fips_2022 = {code}"},
-      "state": {"table": "states", "on": "upper(state.state_name) = upper(trim({name}))"}
+      "state": {"table": "states", "on": "upper(state.state_name) = upper(trim({name}))"},
+      "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"}
     }
   },
   "artifacts": {
@@ -45,6 +46,9 @@
     "state-election-bills": {"kind": "dataset", "path": "sources/state_election_bills.json", "object": "state_election_bills", "catalogId": "urn:dad-data:dataset:state_election_bills", "role": "source_record", "origin": "publisher"},
     "state-voting-rights-bills": {"kind": "dataset", "path": "sources/state_voting_rights_bills.json", "object": "state_voting_rights_bills", "catalogId": "urn:dad-data:dataset:state_voting_rights_bills", "role": "source_record", "origin": "publisher"},
     "voteview-state-delegation": {"kind": "dataset", "path": "sources/voteview_state_delegation.json", "object": "voteview_state_delegation", "catalogId": "urn:dad-data:dataset:voteview_state_delegation", "role": "source_record", "origin": "publisher"},
+    "county-congressional-districts": {"kind": "dataset", "path": "sources/county_congressional_districts.json", "object": "county_congressional_districts", "catalogId": "urn:dad-data:dataset:county_congressional_districts", "role": "source_record", "origin": "publisher"},
+    "fec-congress-2022": {"kind": "dataset", "path": "sources/fec_congress_2022.json", "object": "fec_congress_2022", "catalogId": "urn:dad-data:dataset:fec_congress_2022", "role": "source_record", "origin": "publisher"},
+    "fec-president-2024": {"kind": "dataset", "path": "sources/fec_president_2024.json", "object": "fec_president_2024", "catalogId": "urn:dad-data:dataset:fec_president_2024", "role": "source_record", "origin": "publisher"},
     "shared-state-abbr": {"kind": "definition", "path": "shared/State_Abbr.json"},
     "shared-year": {"kind": "definition", "path": "shared/Year.json"},
     "shared-county-fips-2022": {"kind": "definition", "path": "shared/county_fips_2022.json"},

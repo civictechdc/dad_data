@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "fec_president_2024", "contractId": "urn:dad-data:contract:fec_president_2024", "version": "1.0.0"},
+    {"name": "fec_congress_2022", "contractId": "urn:dad-data:contract:fec_congress_2022", "version": "1.0.0"},
+    {"name": "county_congressional_districts", "contractId": "urn:dad-data:contract:county_congressional_districts", "version": "1.0.0"},
     {"name": "voteview_state_delegation", "contractId": "urn:dad-data:contract:voteview_state_delegation", "version": "1.0.0"},
     {"name": "state_voting_rights_bills", "contractId": "urn:dad-data:contract:state_voting_rights_bills", "version": "1.0.0"},
     {"name": "state_election_bills", "contractId": "urn:dad-data:contract:state_election_bills", "version": "1.0.0"},
