@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:uf_vep_turnout",
+  "version": "1.0.0",
+  "name": "Voter turnout by state, 1980 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many people could vote and how many did in each general election, by state, from the University of Florida Election Lab.",
+    "limitations": "Eligible voters are estimates. Turnout is empty where a state did not report total ballots. The Election Lab can revise 2024."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://election.lab.ufl.edu/voter-turnout/"}],
+  "servers": [
+    {"server": "1980-2022", "type": "api", "location": "https://election.lab.ufl.edu/data-downloads/turnoutdata/Turnout_1980_2022_v1.2.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["YEAR", "STATE_ABV", "TOTAL_BALLOTS_COUNTED", "VOTE_FOR_HIGHEST_OFFICE", "VAP", "NONCITIZEN_PCT", "INELIGIBLE_PRISON", "INELIGIBLE_PROBATION", "INELIGIBLE_PAROLE", "INELIGIBLE_FELONS_TOTAL", "VEP", "VEP_TURNOUT_RATE", "VAP_TURNOUT_RATE"]}}]},
+    {"server": "2024", "type": "api", "location": "https://election.lab.ufl.edu/data-downloads/turnoutdata/Turnout_2024G_v0.4.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["STATE_ABV", "TOTAL_BALLOTS_COUNTED", "VAP", "NONCITIZEN_PCT", "INELIGIBLE_PRISON", "INELIGIBLE_PROBATION", "INELIGIBLE_PAROLE", "INELIGIBLE_FELONS_TOTAL", "VEP", "VEP_TURNOUT_RATE", "VAP_TURNOUT_RATE"], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "uf_vep_turnout",
+      "name": "uf_vep_turnout",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "length(raw.state_abv) = 2 AND raw.state_abv <> 'US'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abv"},
+        {"name": "total_ballots_counted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "All ballots counted. Empty when the state did not report it.", "transformLogic": "whole(raw.total_ballots_counted)"},
+        {"name": "highest_office_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for the top office on the ballot. Empty for 2024.", "transformLogic": "whole(raw.vote_for_highest_office)"},
+        {"name": "vap", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 and over (voting-age population).", "transformLogic": "whole(raw.vap)"},
+        {"name": "noncitizen_pct", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 18 and over who are not citizens, from 0 to 1.", "transformLogic": "percent(raw.noncitizen_pct)"},
+        {"name": "ineligible_prison", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "People who could not vote because they were in prison.", "transformLogic": "measure(raw.ineligible_prison)"},
+        {"name": "ineligible_probation", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "People who could not vote because they were on probation.", "transformLogic": "measure(raw.ineligible_probation)"},
+        {"name": "ineligible_parole", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "People who could not vote because they were on parole.", "transformLogic": "measure(raw.ineligible_parole)"},
+        {"name": "ineligible_felons_total", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "People who could not vote because of a felony conviction.", "transformLogic": "measure(raw.ineligible_felons_total)"},
+        {"name": "vep", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who could vote (voting-eligible population).", "transformLogic": "whole(raw.vep)"},
+        {"name": "vep_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people who could vote who did, from 0 to 1.", "transformLogic": "percent(raw.vep_turnout_rate)"},
+        {"name": "vap_turnout_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 18 and over who voted, from 0 to 1.", "transformLogic": "percent(raw.vap_turnout_rate)"}
+      ]
+    }
+  ]
+}

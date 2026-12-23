@@ -62,6 +62,8 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
         "$group": groups,
         "$order": groups,
     }
+    if read.get("where"):
+        query["$where"] = read["where"]
     refuse_private(list(query.values()), address)
     return query
 

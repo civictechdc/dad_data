@@ -32,6 +32,8 @@ def test_socrata_never_asks_for_single_rows():
         read.socrata_query("a", {})
     with pytest.raises(ValueError, match="single voters"):
         read.socrata_query("a", {"group": {"x": "dateofbirth"}})
+    with pytest.raises(ValueError, match="single voters"):
+        read.socrata_query("a", {"group": {"x": "county"}, "where": "dateofbirth > '2000'"})
 
 
 def test_uneven_rows_are_refused():
