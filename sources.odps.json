@@ -1,0 +1,16 @@
+{
+  "apiVersion": "v1.1.0",
+  "kind": "DataProduct",
+  "id": "urn:dad-data:product:sources",
+  "version": "1.0.0",
+  "name": "Election data sources",
+  "status": "draft",
+  "type": "sourceAligned",
+  "domain": "elections",
+  "outputPorts": [
+    {"name": "counties", "contractId": "urn:dad-data:contract:counties", "version": "1.0.0"},
+    {"name": "cdc_svi_2022_county", "contractId": "urn:dad-data:contract:cdc_svi_2022_county", "version": "1.0.0"},
+    {"name": "pa_dos_mail_summary_county", "contractId": "urn:dad-data:contract:pa_dos_mail_summary_county", "version": "1.0.0"},
+    {"name": "pa_sure_mail_summary", "contractId": "urn:dad-data:contract:pa_sure_mail_summary", "version": "1.0.0"}
+  ]
+}

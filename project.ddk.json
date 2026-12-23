@@ -1,0 +1,28 @@
+{
+  "specVersion": "0.1",
+  "kind": "project",
+  "id": "urn:dad-data:project",
+  "version": "1.0.0",
+  "requiredChecks": ["core.documents", "core.references", "core.datasets", "core.policies"],
+  "catalog": {"id": "urn:dad-data:catalog"},
+  "run": {
+    "reader": ["python", "read.py"],
+    "functions": ["functions"],
+    "columns": {"integer": "whole({column})", "number": "number({column})", "boolean": "yes({column})"},
+    "joins": {
+      "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"}
+    }
+  },
+  "artifacts": {
+    "counties": {"kind": "dataset", "path": "sources/counties.json", "object": "counties", "catalogId": "urn:dad-data:dataset:counties", "role": "source_record", "origin": "publisher"},
+    "cdc-svi-2022-county": {"kind": "dataset", "path": "sources/cdc_svi_2022_county.json", "object": "cdc_svi_2022_county", "catalogId": "urn:dad-data:dataset:cdc_svi_2022_county", "role": "source_record", "origin": "publisher"},
+    "pa-dos-mail-summary-county": {"kind": "dataset", "path": "sources/pa_dos_mail_summary_county.json", "object": "pa_dos_mail_summary_county", "catalogId": "urn:dad-data:dataset:pa_dos_mail_summary_county", "role": "source_record", "origin": "publisher"},
+    "pa-sure-mail-summary": {"kind": "dataset", "path": "sources/pa_sure_mail_summary.json", "object": "pa_sure_mail_summary", "catalogId": "urn:dad-data:dataset:pa_sure_mail_summary", "role": "source_record", "origin": "publisher"},
+    "shared-state-abbr": {"kind": "definition", "path": "shared/State_Abbr.json"},
+    "shared-year": {"kind": "definition", "path": "shared/Year.json"},
+    "shared-county-fips-2022": {"kind": "definition", "path": "shared/county_fips_2022.json"},
+    "shared-county-name": {"kind": "definition", "path": "shared/county_name.json"},
+    "shared-state-fips": {"kind": "definition", "path": "shared/state_fips.json"},
+    "sources": {"kind": "product", "path": "sources.odps.json"}
+  }
+}

@@ -1,10 +1,11 @@
 """Download a source's raw files and read them into plain text columns.
 
-Everything a source needs is in the `servers` part of its contract: an address and, under `read`,
-how to open the file. A new file type is one new function in READERS. This module changes no
-values. Cleaning is SQL, in the contract's columns.
+`ddk run` starts this program and sends it each address in the contracts' `servers`, with the `read`
+settings that say how to open the file. A new file type is one new function in READERS. This
+program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import UTC, datetime
 import hashlib
@@ -12,6 +13,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 
 import httpx
 import pyarrow as pa
@@ -90,7 +92,12 @@ def read_socrata(content: bytes, read: dict) -> list[list]:
     return [names, *([row.get(name) for name in names] for row in json.loads(content))]
 
 
-READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata}
+def read_parquet(content: bytes, read: dict) -> list[list]:
+    table = pq.read_table(io.BytesIO(content))
+    return [table.column_names, *(list(row.values()) for row in table.to_pylist())]
+
+
+READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata, "parquet": read_parquet}
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
@@ -134,3 +141,19 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     table = folder / f"{key}.parquet"
     pq.write_table(raw_table(address, read, content), table)
     return table, record
+
+
+def main() -> None:
+    asked = json.load(sys.stdin)
+
+    def one(file: dict) -> dict:
+        folder = Path(asked["downloads"]) / file["table"]
+        path, record = fetch(file["server"]["location"], file["read"], folder, asked["refresh"])
+        return {"path": str(path), "record": record}
+
+    with ThreadPoolExecutor(8) as pool:
+        json.dump({"files": list(pool.map(one, asked["files"]))}, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()
