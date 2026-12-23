@@ -1,0 +1,36 @@
+{
+  "name": "known_errors",
+  "version": "1",
+  "description": "The places and years that each known error in the published survey data affects.",
+  "kind": "table",
+  "root": "../..",
+  "command": [
+    "python3",
+    "functions/known_errors/run.py"
+  ],
+  "files": [
+    "functions/known_errors/run.py",
+    "functions/known_errors/rules.py",
+    "uv.lock"
+  ],
+  "inputs": {},
+  "returns": [
+    {
+      "name": "rule",
+      "type": "Utf8"
+    },
+    {
+      "name": "Year",
+      "type": "Int64"
+    },
+    {
+      "name": "State_Abbr",
+      "type": "Utf8"
+    },
+    {
+      "name": "place",
+      "type": "Utf8"
+    }
+  ],
+  "tests": []
+}
