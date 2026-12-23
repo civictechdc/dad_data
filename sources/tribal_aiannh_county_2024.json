@@ -1,0 +1,45 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:tribal_aiannh_county_2024",
+  "version": "1.0.0",
+  "name": "Tribal land and Native voters by county",
+  "status": "active",
+  "description": {
+    "purpose": "How much of each county is tribal land, and how many citizens of voting age live there.",
+    "limitations": "The land file is from 2020 and the counts are from 2020 to 2024. The number of people on tribal land is an estimate from land area."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
+  "schema": [
+    {
+      "id": "tribal_aiannh_county_2024",
+      "name": "tribal_aiannh_county_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "tribal_aiannh_county_2024.sql", "from": ["aiannh_tract_2020", "cvap_2020_2024_county", "cvap_2020_2024_tract", "counties"]}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "geoname", "logicalType": "string", "physicalType": "Utf8", "description": "The county and state, as the Census Bureau writes them."},
+        {"name": "has_rel2020_coverage", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the 2020 tribal land file covers the county. False for Connecticut's planning regions, which are newer than the file.", "required": true},
+        {"name": "has_aiannh_overlap", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when some of the county is tribal land. Empty when the land file does not cover the county."},
+        {"name": "aiannh_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many tribal areas overlap the county."},
+        {"name": "aiannh_codes", "logicalType": "string", "physicalType": "Utf8", "description": "The Census codes of those areas, separated by |."},
+        {"name": "aiannh_names", "logicalType": "string", "physicalType": "Utf8", "description": "Their names, separated by |."},
+        {"name": "county_land_area_sqm", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Land in the county, in square meters."},
+        {"name": "aiannh_land_area_sqm", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Tribal land in the county, in square meters. Never more than the land in a tract."},
+        {"name": "aiannh_land_area_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Tribal land as a share of the county's land, from 0 to 1."},
+        {"name": "total_tracts_2020", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Census tracts in the county."},
+        {"name": "aiannh_overlap_tracts_2020", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Tracts that overlap tribal land."},
+        {"name": "total_cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over."},
+        {"name": "aian_cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over who are American Indian or Alaska Native alone."},
+        {"name": "aian_alone_or_combo_cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over who are American Indian or Alaska Native, alone or with White or Black."},
+        {"name": "aian_cvap_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "aian_cvap_est as a share of citizens aged 18 and over, from 0 to 1."},
+        {"name": "aiannh_tract_cvap_est", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Estimated citizens aged 18 and over who live on tribal land. Assumes that people are spread evenly over each tract's land."},
+        {"name": "aiannh_tract_cvap_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "aiannh_tract_cvap_est as a share of citizens aged 18 and over, from 0 to 1."},
+        {"name": "race_schema_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "The federal standard for race and ethnic groups that the counts follow."}
+      ]
+    }
+  ]
+}

@@ -10,7 +10,8 @@
     "functions": ["functions"],
     "columns": {"integer": "whole({column})", "number": "number({column})", "boolean": "yes({column})"},
     "joins": {
-      "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"}
+      "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"},
+      "county_code": {"table": "counties", "as": "county", "on": "county.county_fips_2022 = {code}"}
     }
   },
   "artifacts": {
@@ -18,6 +19,12 @@
     "cdc-svi-2022-county": {"kind": "dataset", "path": "sources/cdc_svi_2022_county.json", "object": "cdc_svi_2022_county", "catalogId": "urn:dad-data:dataset:cdc_svi_2022_county", "role": "source_record", "origin": "publisher"},
     "pa-dos-mail-summary-county": {"kind": "dataset", "path": "sources/pa_dos_mail_summary_county.json", "object": "pa_dos_mail_summary_county", "catalogId": "urn:dad-data:dataset:pa_dos_mail_summary_county", "role": "source_record", "origin": "publisher"},
     "pa-sure-mail-summary": {"kind": "dataset", "path": "sources/pa_sure_mail_summary.json", "object": "pa_sure_mail_summary", "catalogId": "urn:dad-data:dataset:pa_sure_mail_summary", "role": "source_record", "origin": "publisher"},
+    "acs-b18101-county-2024": {"kind": "dataset", "path": "sources/acs_b18101_county_2024.json", "object": "acs_b18101_county_2024", "catalogId": "urn:dad-data:dataset:acs_b18101_county_2024", "role": "source_record", "origin": "publisher"},
+    "aiannh-tract-2020": {"kind": "dataset", "path": "sources/aiannh_tract_2020.json", "object": "aiannh_tract_2020", "catalogId": "urn:dad-data:dataset:aiannh_tract_2020", "role": "source_record", "origin": "publisher"},
+    "cvap-2020-2024-county": {"kind": "dataset", "path": "sources/cvap_2020_2024_county.json", "object": "cvap_2020_2024_county", "catalogId": "urn:dad-data:dataset:cvap_2020_2024_county", "role": "source_record", "origin": "publisher"},
+    "cvap-2020-2024-tract": {"kind": "dataset", "path": "sources/cvap_2020_2024_tract.json", "object": "cvap_2020_2024_tract", "catalogId": "urn:dad-data:dataset:cvap_2020_2024_tract", "role": "source_record", "origin": "publisher"},
+    "pdb-2026-county": {"kind": "dataset", "path": "sources/pdb_2026_county.json", "object": "pdb_2026_county", "catalogId": "urn:dad-data:dataset:pdb_2026_county", "role": "source_record", "origin": "publisher"},
+    "tribal-aiannh-county-2024": {"kind": "dataset", "path": "sources/tribal_aiannh_county_2024.json", "object": "tribal_aiannh_county_2024", "catalogId": "urn:dad-data:dataset:tribal_aiannh_county_2024", "role": "derived", "origin": "rule"},
     "shared-state-abbr": {"kind": "definition", "path": "shared/State_Abbr.json"},
     "shared-year": {"kind": "definition", "path": "shared/Year.json"},
     "shared-county-fips-2022": {"kind": "definition", "path": "shared/county_fips_2022.json"},
