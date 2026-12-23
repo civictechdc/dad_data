@@ -10,7 +10,9 @@ HERE = Path(__file__).resolve().parents[1]
 def test_every_source_is_in_the_project_and_becomes_one_job():
     inventory = load_project(HERE / "project.ddk.json")
     tables = plan_tables(inventory)
-    assert {table.name for table in tables} == {path.stem for path in (HERE / "sources").glob("*")}
+    assert {table.name for table in tables} == {
+        path.stem for path in (HERE / "sources").glob("*.json")
+    }
     raw = {table.name: [Path("raw.parquet") for _ in table.servers] for table in tables}
     job, declaration = write_job(inventory, tables, raw, Path("out"))
     checked = {rule["dataset"] for rule in declaration["qualityQueries"].values()}
@@ -20,4 +22,4 @@ def test_every_source_is_in_the_project_and_becomes_one_job():
 def test_products_list_every_source():
     product = json.loads((HERE / "sources.odps.json").read_text())
     ports = {port["name"] for port in product["outputPorts"]}
-    assert ports == {path.stem for path in (HERE / "sources").glob("*")}
+    assert ports == {path.stem for path in (HERE / "sources").glob("*.json")}

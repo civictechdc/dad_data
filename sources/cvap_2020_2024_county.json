@@ -1,0 +1,42 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:cvap_2020_2024_county",
+  "version": "1.0.0",
+  "name": "Citizens of voting age by county and race, 2020 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many citizens aged 18 and over live in each county, by race and ethnic group.",
+    "limitations": "A survey estimate. The Census Bureau rounds each number to the nearest 5, so groups may not add up to the total. Race and ethnic groups follow the federal standard of 1997."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/voting-rights/cvap.html"}],
+  "servers": [
+    {"server": "county", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/datasets/2024/2024-cvap/CVAP_2020-2024_ACS_csv_files.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "County.csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "cvap_2020_2024_county",
+      "name": "cvap_2020_2024_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "substr(raw.geoid, 10)"}}}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "geoname", "logicalType": "string", "physicalType": "Utf8", "description": "The county and state, as the Census Bureau writes them."},
+        {"name": "lnnumber", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 13}, "physicalType": "Int64", "description": "The number of the race or ethnic group. 1 is everyone.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "lntitle", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the race or ethnic group."},
+        {"name": "tot_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "All people in the group."},
+        {"name": "tot_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of tot_est, at 90 percent confidence."},
+        {"name": "adu_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 and over in the group."},
+        {"name": "adu_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of adu_est, at 90 percent confidence."},
+        {"name": "cit_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens of any age in the group."},
+        {"name": "cit_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of cit_est, at 90 percent confidence."},
+        {"name": "cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over in the group."},
+        {"name": "cvap_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of cvap_est, at 90 percent confidence."},
+        {"name": "cvap_share_of_total", "logicalType": "number", "physicalType": "Float64", "description": "The group's share of the county's citizens aged 18 and over, from 0 to 1.", "transformLogic": "share(whole(raw.cvap_est), max(CASE WHEN raw.lnnumber = '1' THEN whole(raw.cvap_est) END) OVER (PARTITION BY raw.geoid))"}
+      ]
+    }
+  ]
+}

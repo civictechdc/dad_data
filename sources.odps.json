@@ -8,6 +8,12 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "acs_b18101_county_2024", "contractId": "urn:dad-data:contract:acs_b18101_county_2024", "version": "1.0.0"},
+    {"name": "aiannh_tract_2020", "contractId": "urn:dad-data:contract:aiannh_tract_2020", "version": "1.0.0"},
+    {"name": "cvap_2020_2024_county", "contractId": "urn:dad-data:contract:cvap_2020_2024_county", "version": "1.0.0"},
+    {"name": "cvap_2020_2024_tract", "contractId": "urn:dad-data:contract:cvap_2020_2024_tract", "version": "1.0.0"},
+    {"name": "pdb_2026_county", "contractId": "urn:dad-data:contract:pdb_2026_county", "version": "1.0.0"},
+    {"name": "tribal_aiannh_county_2024", "contractId": "urn:dad-data:contract:tribal_aiannh_county_2024", "version": "1.0.0"},
     {"name": "counties", "contractId": "urn:dad-data:contract:counties", "version": "1.0.0"},
     {"name": "cdc_svi_2022_county", "contractId": "urn:dad-data:contract:cdc_svi_2022_county", "version": "1.0.0"},
     {"name": "pa_dos_mail_summary_county", "contractId": "urn:dad-data:contract:pa_dos_mail_summary_county", "version": "1.0.0"},

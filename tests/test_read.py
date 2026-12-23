@@ -1,5 +1,6 @@
 import io
 import json
+import zipfile
 
 import pyarrow.parquet as pq
 import pytest
@@ -34,7 +35,7 @@ def test_socrata_never_asks_for_single_rows():
 
 
 def test_uneven_rows_are_refused():
-    with pytest.raises(ValueError, match="longer or shorter"):
+    with pytest.raises(ValueError, match="Expected 2 columns"):
         read.raw_table("a", {"format": "csv"}, b"a,b\n1\n")
 
 
@@ -59,3 +60,16 @@ def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, c
         [{"a": "x"}],
         [{"a": "y"}],
     ]
+
+
+def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("in.csv", "a|b|c\n1| x |3\n")
+    how = {"format": "csv", "member": "in.csv", "delimiter": "|", "columns": ["b"]}
+    assert read.raw_table("a", how, packed.getvalue()).to_pylist() == [{"b": "x"}]
+
+
+def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
+    with pytest.raises(ValueError, match="date_of_birth"):
+        read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")

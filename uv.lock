@@ -154,7 +154,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=4ae9b2c86b28461219b7c19441f49b358ce1d90e" },
+    { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=52da55e41dcb2cf36da7295f2acb68536d5f7e98" },
     { name = "httpx" },
     { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pyarrow" },
@@ -170,7 +170,7 @@ dev = [
 [[package]]
 name = "data-design-kit"
 version = "0.3.4"
-source = { git = "https://github.com/mikewolfd/data-design-kit?rev=4ae9b2c86b28461219b7c19441f49b358ce1d90e#4ae9b2c86b28461219b7c19441f49b358ce1d90e" }
+source = { git = "https://github.com/mikewolfd/data-design-kit?rev=52da55e41dcb2cf36da7295f2acb68536d5f7e98#52da55e41dcb2cf36da7295f2acb68536d5f7e98" }
 dependencies = [
     { name = "blake3" },
     { name = "jsonschema" },

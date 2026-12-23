@@ -1,0 +1,39 @@
+{
+  "name": "margin",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A margin of error from the American Community Survey. The code -555555555 means the estimate is fixed to a known total, so its margin is 0. Other negative codes are empty.",
+  "expression": "CASE WHEN written = '-555555555' THEN 0 ELSE measure(written) END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "369"
+        ],
+        [
+          "-555555555"
+        ],
+        [
+          "-222222222"
+        ],
+        [
+          "."
+        ]
+      ],
+      "expected": [
+        369,
+        0,
+        null,
+        null
+      ]
+    }
+  ]
+}

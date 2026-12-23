@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:aiannh_tract_2020",
+  "version": "1.0.0",
+  "name": "Tribal land by Census tract, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "Which Census tracts overlap tribal land, and by how much. Lists every tract, with the code none where there is no overlap.",
+    "limitations": "Uses the 2020 county codes, so Connecticut has its eight old counties. Two tribal areas can share the same land."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
+  "servers": [
+    {"server": "national", "type": "api", "location": "https://www2.census.gov/geo/docs/maps-data/data/rel2020/aiannh/tab20_aiannh20_tract20_natl.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|"}}]}
+  ],
+  "schema": [
+    {
+      "id": "aiannh_tract_2020",
+      "name": "aiannh_tract_2020",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.geoid_tract_20 IS NOT NULL"}}],
+      "properties": [
+        {"name": "tract_geoid", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{11}$"}, "physicalType": "Utf8", "description": "The tract's 11-digit Census code. The first five digits are the county.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "geoid_tract_20"},
+        {"name": "aiannh_code", "logicalType": "string", "physicalType": "Utf8", "description": "The Census code of the American Indian, Alaska Native or Native Hawaiian area, or none.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "coalesce(geoid_aiannh_20, 'none')"},
+        {"name": "aiannh_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the area.", "transformLogic": "namelsad_aiannh_20"},
+        {"name": "tract_land_sqm", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Land in the tract, in square meters.", "transformLogic": "whole(arealand_tract_20)"},
+        {"name": "overlap_land_sqm", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Land in both the tract and the area, in square meters.", "transformLogic": "CASE WHEN geoid_aiannh_20 IS NOT NULL THEN whole(arealand_part) END"}
+      ]
+    }
+  ]
+}

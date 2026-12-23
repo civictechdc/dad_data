@@ -1,0 +1,39 @@
+{
+  "name": "measure",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A number of zero or more written as text, with or without $, commas or %. Empty when it is negative, because the Census Bureau writes missing values as negative codes.",
+  "expression": "CASE WHEN number(replace(replace(written, '$', ''), '%', '')) >= 0 THEN number(replace(replace(written, '$', ''), '%', '')) END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "$67,000"
+        ],
+        [
+          "12.5%"
+        ],
+        [
+          "-666666666"
+        ],
+        [
+          "n/a"
+        ]
+      ],
+      "expected": [
+        67000,
+        12.5,
+        null,
+        null
+      ]
+    }
+  ]
+}

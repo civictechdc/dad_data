@@ -1,0 +1,45 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:acs_b18101_county_2024",
+  "version": "1.0.0",
+  "name": "Adults with a disability by county, 2020 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many adults in each county have a disability, by age group. From American Community Survey table B18101.",
+    "limitations": "A survey estimate, so small counties have wide margins of error. Leaves out people in the armed forces and in institutions such as prisons and nursing homes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/acs/data/summary-file.html"}],
+  "servers": [
+    {"server": "table-b18101", "type": "api", "location": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData/acsdt5y2024-b18101.dat", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "missing": ["."], "add": {"acs_end_year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "acs_b18101_county_2024",
+      "name": "acs_b18101_county_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "substr(raw.geo_id, 10)"}}, "where": "raw.geo_id LIKE '0500000US%'"}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "acs_end_year", "logicalType": "integer", "physicalType": "Int64", "description": "The last year of the five years of survey answers."},
+        {"name": "total_noninst_pop_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who are not in the armed forces or in institutions such as prisons and nursing homes. Every count here covers only them.", "transformLogic": "whole(b18101_e001)"},
+        {"name": "total_noninst_pop_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of that count, at 90 percent confidence.", "transformLogic": "margin(b18101_m001)"},
+        {"name": "adult_pop_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 and over.", "transformLogic": "whole(b18101_e009) + whole(b18101_e012) + whole(b18101_e015) + whole(b18101_e018) + whole(b18101_e028) + whole(b18101_e031) + whole(b18101_e034) + whole(b18101_e037)"},
+        {"name": "adult_pop_moe", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Margin of error of adult_pop_est: the square root of the summed squares of its parts.", "transformLogic": "sqrt(power(margin(b18101_m009), 2) + power(margin(b18101_m012), 2) + power(margin(b18101_m015), 2) + power(margin(b18101_m018), 2) + power(margin(b18101_m028), 2) + power(margin(b18101_m031), 2) + power(margin(b18101_m034), 2) + power(margin(b18101_m037), 2))"},
+        {"name": "adult_disability_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 and over with a disability.", "transformLogic": "whole(b18101_e010) + whole(b18101_e013) + whole(b18101_e016) + whole(b18101_e019) + whole(b18101_e029) + whole(b18101_e032) + whole(b18101_e035) + whole(b18101_e038)"},
+        {"name": "adult_disability_moe", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Margin of error of adult_disability_est, worked out the same way.", "transformLogic": "sqrt(power(margin(b18101_m010), 2) + power(margin(b18101_m013), 2) + power(margin(b18101_m016), 2) + power(margin(b18101_m019), 2) + power(margin(b18101_m029), 2) + power(margin(b18101_m032), 2) + power(margin(b18101_m035), 2) + power(margin(b18101_m038), 2))"},
+        {"name": "adult_no_disability_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 and over with no disability.", "transformLogic": "whole(b18101_e011) + whole(b18101_e014) + whole(b18101_e017) + whole(b18101_e020) + whole(b18101_e030) + whole(b18101_e033) + whole(b18101_e036) + whole(b18101_e039)"},
+        {"name": "adult_disability_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 18 and over with a disability, from 0 to 1.", "transformLogic": "share(whole(b18101_e010) + whole(b18101_e013) + whole(b18101_e016) + whole(b18101_e019) + whole(b18101_e029) + whole(b18101_e032) + whole(b18101_e035) + whole(b18101_e038), whole(b18101_e009) + whole(b18101_e012) + whole(b18101_e015) + whole(b18101_e018) + whole(b18101_e028) + whole(b18101_e031) + whole(b18101_e034) + whole(b18101_e037))"},
+        {"name": "adult_18_64_pop_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 to 64.", "transformLogic": "whole(b18101_e009) + whole(b18101_e012) + whole(b18101_e028) + whole(b18101_e031)"},
+        {"name": "adult_18_64_disability_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 to 64 with a disability.", "transformLogic": "whole(b18101_e010) + whole(b18101_e013) + whole(b18101_e029) + whole(b18101_e032)"},
+        {"name": "adult_18_64_disability_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 18 to 64 with a disability, from 0 to 1.", "transformLogic": "share(whole(b18101_e010) + whole(b18101_e013) + whole(b18101_e029) + whole(b18101_e032), whole(b18101_e009) + whole(b18101_e012) + whole(b18101_e028) + whole(b18101_e031))"},
+        {"name": "senior_65plus_pop_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 65 and over.", "transformLogic": "whole(b18101_e015) + whole(b18101_e018) + whole(b18101_e034) + whole(b18101_e037)"},
+        {"name": "senior_65plus_disability_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 65 and over with a disability.", "transformLogic": "whole(b18101_e016) + whole(b18101_e019) + whole(b18101_e035) + whole(b18101_e038)"},
+        {"name": "senior_65plus_disability_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people aged 65 and over with a disability, from 0 to 1.", "transformLogic": "share(whole(b18101_e016) + whole(b18101_e019) + whole(b18101_e035) + whole(b18101_e038), whole(b18101_e015) + whole(b18101_e018) + whole(b18101_e034) + whole(b18101_e037))"}
+      ]
+    }
+  ]
+}

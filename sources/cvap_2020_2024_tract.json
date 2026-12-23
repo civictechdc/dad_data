@@ -1,0 +1,29 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:cvap_2020_2024_tract",
+  "version": "1.0.0",
+  "name": "Citizens of voting age by Census tract, 2020 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many citizens aged 18 and over live in each Census tract.",
+    "limitations": "A survey estimate. The Census Bureau rounds each number to the nearest 5, so groups may not add up to the total. Race and ethnic groups follow the federal standard of 1997."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/voting-rights/cvap.html"}],
+  "servers": [
+    {"server": "tract", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/datasets/2024/2024-cvap/CVAP_2020-2024_ACS_csv_files.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "Tract.csv", "columns": ["geoid", "lnnumber", "cvap_est"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "cvap_2020_2024_tract",
+      "name": "cvap_2020_2024_tract",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.lnnumber = '1'"}}],
+      "properties": [
+        {"name": "tract_geoid", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{11}$"}, "physicalType": "Utf8", "description": "The tract's 11-digit Census code. The first five digits are the county.", "required": true, "primaryKey": true, "transformLogic": "substr(raw.geoid, 10)"},
+        {"name": "cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over."}
+      ]
+    }
+  ]
+}

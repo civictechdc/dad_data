@@ -6,7 +6,6 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-import csv
 from datetime import UTC, datetime
 import hashlib
 import io
@@ -14,9 +13,12 @@ import json
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 import httpx
 import pyarrow as pa
+import pyarrow.compute as pac
+import pyarrow.csv as pc
 import pyarrow.parquet as pq
 import python_calamine
 
@@ -77,24 +79,40 @@ def download(address: str, read: dict) -> bytes:
                 return json.dumps(rows).encode()
 
 
-def read_csv(content: bytes, read: dict) -> list[list]:
-    lines = io.StringIO(content.decode(read.get("encoding", "utf-8-sig")), newline="")
-    return list(csv.reader(lines, delimiter=read.get("delimiter", ",")))
+def read_csv(content: bytes, read: dict) -> pa.Table:
+    """Every value stays text. `columns` keeps only some columns of a very wide file."""
+    options = pc.ReadOptions(encoding=read.get("encoding", "utf8"))
+    parse = pc.ParseOptions(delimiter=read.get("delimiter", ","), newlines_in_values=True)
+    header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
+    refuse_private([column_name(name) for name in header], "the whole file")
+    names = read.get("columns", header)
+    convert = pc.ConvertOptions(
+        column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
+    )
+    return pc.read_csv(io.BytesIO(content), options, parse, convert)
 
 
-def read_excel(content: bytes, read: dict) -> list[list]:
+def rows_table(names: list, rows: list[list]) -> pa.Table:
+    if any(len(row) != len(names) for row in rows):
+        raise ValueError("a row is longer or shorter than the header")
+    columns = [[text(row[i]) for row in rows] for i in range(len(names))]
+    return pa.table([pa.array(c, pa.string()) for c in columns], names=[str(n) for n in names])
+
+
+def read_excel(content: bytes, read: dict) -> pa.Table:
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
-    return book.get_sheet_by_name(read["sheet"]).to_python()
+    names, *rows = book.get_sheet_by_name(read["sheet"]).to_python()
+    return rows_table(names, rows)
 
 
-def read_socrata(content: bytes, read: dict) -> list[list]:
+def read_socrata(content: bytes, read: dict) -> pa.Table:
     names = [*read["group"], "row_count"]
-    return [names, *([row.get(name) for name in names] for row in json.loads(content))]
+    return rows_table(names, [[row.get(name) for name in names] for row in json.loads(content)])
 
 
-def read_parquet(content: bytes, read: dict) -> list[list]:
+def read_parquet(content: bytes, read: dict) -> pa.Table:
     table = pq.read_table(io.BytesIO(content))
-    return [table.column_names, *(list(row.values()) for row in table.to_pylist())]
+    return rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
 
 
 READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata, "parquet": read_parquet}
@@ -102,27 +120,33 @@ READERS = {"csv": read_csv, "excel": read_excel, "socrata": read_socrata, "parqu
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
-    header, *rows = READERS[read["format"]](content, read)
-    names = [column_name(name) for name in header]
+    if "member" in read:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            content = archive.read(read["member"])
+    try:
+        table = READERS[read["format"]](content, read)
+    except (pa.ArrowException, ValueError) as error:
+        raise ValueError(f"{address}: {error}") from error
+    names = [column_name(name) for name in table.column_names]
     refuse_private(names, address)
     if len(set(names)) < len(names):
         raise ValueError(f"{address}: two columns share a name")
-    if any(len(row) != len(names) for row in rows):
-        raise ValueError(f"{address}: a row is longer or shorter than the header")
-    missing = set(read.get("missing", []))
-    values = [[text(value) for value in row] for row in rows]
-    columns = {
-        name: [None if row[i] in missing else row[i] for row in values]
-        for i, name in enumerate(names)
-    }
+    empty = pa.array(["", *read.get("missing", [])])
+    columns = {}
+    for name, column in zip(names, table.columns, strict=True):
+        trimmed = pac.utf8_trim_whitespace(column)
+        columns[name] = pac.if_else(
+            pac.is_in(trimmed, empty), pa.scalar(None, pa.string()), trimmed
+        )
     for name, value in read.get("add", {}).items():
-        columns[name] = [text(value)] * len(rows)
-    return pa.table({name: pa.array(column, pa.string()) for name, column in columns.items()})
+        columns[name] = pa.repeat(pa.scalar(text(value), pa.string()), len(table))
+    return pa.table(columns)
 
 
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
-    """The text table for one address, and a record of the download. Kept until `refresh`."""
-    key = hashlib.sha256(json.dumps([address, read], sort_keys=True).encode()).hexdigest()[:16]
+    """One address's file, and a record of the download. Kept until `refresh`."""
+    asked = [address, read.get("group")]
+    key = hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -135,24 +159,33 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             "sha256": hashlib.sha256(content).hexdigest(),
         }
         record_file.write_text(json.dumps(record, indent=1) + "\n")
-    record, content = json.loads(record_file.read_text()), raw.read_bytes()
-    if hashlib.sha256(content).hexdigest() != record["sha256"]:
+    record = json.loads(record_file.read_text())
+    if hashlib.sha256(raw.read_bytes()).hexdigest() != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
-    table = folder / f"{key}.parquet"
-    pq.write_table(raw_table(address, read, content), table)
-    return table, record
+    return raw, record
 
 
 def main() -> None:
     asked = json.load(sys.stdin)
+    folder, files = Path(asked["downloads"]), asked["files"]
+    # Tables can share a file, so download each address once.
+    addresses = {
+        json.dumps([file["server"]["location"], file["read"].get("group")]): file for file in files
+    }
 
-    def one(file: dict) -> dict:
-        folder = Path(asked["downloads"]) / file["table"]
-        path, record = fetch(file["server"]["location"], file["read"], folder, asked["refresh"])
-        return {"path": str(path), "record": record}
+    def get(file: dict) -> tuple[Path, dict]:
+        return fetch(file["server"]["location"], file["read"], folder, asked["refresh"])
 
     with ThreadPoolExecutor(8) as pool:
-        json.dump({"files": list(pool.map(one, asked["files"]))}, sys.stdout)
+        found = dict(zip(addresses, pool.map(get, addresses.values()), strict=True))
+    answers = []
+    for i, file in enumerate(files):
+        address = file["server"]["location"]
+        raw, record = found[json.dumps([address, file["read"].get("group")])]
+        path = folder / f"{file['table']}_{i}.parquet"
+        pq.write_table(raw_table(address, file["read"], raw.read_bytes()), path)
+        answers.append({"path": str(path), "record": record})
+    json.dump({"files": answers}, sys.stdout)
 
 
 if __name__ == "__main__":
