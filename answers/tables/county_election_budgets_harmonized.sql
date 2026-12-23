@@ -47,17 +47,6 @@ WITH general AS (
          row_number() OVER (PARTITION BY "Year", county_fips_2022 ORDER BY total_election_expenditure DESC) AS choice
   FROM ca_sco
   WHERE total_election_expenditure >= 0
-), new_york AS (
-  -- A county that reports running costs and no equipment line bought no equipment.
-  SELECT *, coalesce(equipment, CASE WHEN running IS NOT NULL THEN 0.0 END) AS capital
-  FROM (
-    SELECT "Year", county_fips_2022, coalesce(min(county_fips_2020), county_fips_2022) AS county_fips_2020, min(jurisdiction_name) AS county_name,
-           sum(election_spend_operating_usd) FILTER (WHERE cost_class = 'operating') AS running,
-           sum(election_spend_capital_usd) FILTER (WHERE cost_class = 'capital') AS equipment
-    FROM state_comptroller_spending
-    WHERE source_portal = 'ny_osc_st3' AND county_fips_2022 IS NOT NULL
-    GROUP BY "Year", county_fips_2022
-  ) n
 ), general_administration AS (
   -- Wisconsin gives a row per county, Connecticut a row per town.
   SELECT "Year", source_portal, min(county_fips_2022) AS county_fips_2022, min(county_fips_2020) AS county_fips_2020,
@@ -89,11 +78,6 @@ WITH general AS (
          'unsplit', 'county_general', total_election_expenditure, NULL, NULL, CASE WHEN debt_service_expenditure > 0 THEN debt_service_expenditure END,
          (abs(parts - total_election_expenditure) <= 1.0) IS TRUE, NULL
   FROM california WHERE choice = 1
-  UNION ALL
-  SELECT "Year", "Year" AS fiscal_year, 'NY', county_fips_2022, county_fips_2020, county_name, 'ny_osc_st3', 'election_only', NULL, 'actual_expenditure',
-         CASE WHEN running IS NULL THEN 'capital' ELSE 'split_op_cap' END, 'county_general',
-         coalesce(running, 0.0) + capital, running, capital, NULL, running IS NOT NULL, NULL
-  FROM new_york WHERE capital IS NOT NULL
   UNION ALL
   SELECT "Year", "Year" AS fiscal_year, 'WI', county_fips_2022, county_fips_2020, county_name, source_portal, 'general_admin_proxy', NULL,
          'actual_expenditure', 'unsplit' AS cost_class, 'unsplit', spent, NULL, NULL, NULL, false, NULL

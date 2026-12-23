@@ -358,7 +358,9 @@ def main() -> None:
     command = [DOCSPEC, "--limits", str(ROOT / "limits.json"), "job", "--spec", str(spec)]
     done = subprocess.run(command, check=False, cwd=ROOT, capture_output=True, text=True)
     if done.returncode:
-        sys.exit(f"DocSpec failed on {spec}\n{done.stderr[-3000:]}{done.stdout[-3000:]}")
+        found = re.search(r'"message": (".*")', done.stdout)
+        reason = json.loads(found[1]) if found else done.stderr[-3000:] + done.stdout[-3000:]
+        sys.exit(f"DocSpec failed on {spec}\n{reason}")
     (scratch / "result.json").write_text(done.stdout)
     print(f"Built {len(names)} tables in {folder}.")
 
