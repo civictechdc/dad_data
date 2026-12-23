@@ -104,6 +104,8 @@ PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows}
 
 
 def download(address: str, read: dict) -> bytes:
+    if "://" not in address:
+        return Path(address).read_bytes()
     with httpx.Client(follow_redirects=True, timeout=120) as client:
         if read["format"] in PAGED:
             return json.dumps(PAGED[read["format"]](client, address, read)).encode()
@@ -255,7 +257,7 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     """One address's file, and a record of the download. Kept until `refresh`."""
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
-    if refresh or not record_file.exists():
+    if refresh or "://" not in address or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
         content = download(address, read)
         raw.write_bytes(content)
@@ -272,14 +274,19 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     return raw, record
 
 
+def place(server: dict) -> str:
+    """A web address, or for a list kept in this repository, its path."""
+    return server.get("location") or server["path"]
+
+
 def main() -> None:
     asked = json.load(sys.stdin)
     folder, files = Path(asked["downloads"]), asked["files"]
-    asks = [request(file["server"]["location"], file["read"]) for file in files]
+    asks = [request(place(file["server"]), file["read"]) for file in files]
     different = dict(zip(asks, files, strict=True))
 
     def get(file: dict) -> tuple[Path, dict]:
-        return fetch(file["server"]["location"], file["read"], folder, asked["refresh"])
+        return fetch(place(file["server"]), file["read"], folder, asked["refresh"])
 
     with ThreadPoolExecutor(8) as pool:
         found = dict(zip(different, pool.map(get, different.values()), strict=True))
@@ -287,7 +294,7 @@ def main() -> None:
     for i, file in enumerate(files):
         raw, record = found[asks[i]]
         path = folder / f"{file['table']}_{i}.parquet"
-        table = raw_table(file["server"]["location"], file["read"], raw.read_bytes())
+        table = raw_table(place(file["server"]), file["read"], raw.read_bytes())
         pq.write_table(table, path)
         answers.append({"path": str(path), "record": record})
     json.dump({"files": answers}, sys.stdout)

@@ -1,0 +1,34 @@
+name: Check the federal survey
+# Fails when a number, a name or a missing county has no answer. The README says how to give one.
+on:
+  schedule:
+    - cron: "17 12 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - sources/survey_*
+      - sources/census_places.json
+      - sources/presidential_votes.json
+      - .github/workflows/survey.yml
+permissions:
+  contents: read
+env:
+  DOCSPEC: da0b6ff
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - id: docspec
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/docspec
+          key: docspec-${{ env.DOCSPEC }}-${{ runner.os }}
+      - if: steps.docspec.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+          cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev "$DOCSPEC" docspec
+      - run: uv run ddk run project.ddk.json survey_places --output out --docspec ~/.cargo/bin/docspec --limits limits.json

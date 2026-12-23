@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:census_places",
+  "version": "1.0.0",
+  "name": "Counties and towns, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "The Census Bureau's own name for every county and town, to check names against codes.",
+    "limitations": "Connecticut is listed by its eight counties, as it was until 2022."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/library/reference/code-lists/ansi.html"}],
+  "servers": [
+    {"server": "counties", "type": "api", "location": "https://www2.census.gov/geo/docs/reference/codes2020/national_county2020.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["STATE", "STATEFP", "COUNTYFP", "COUNTYNAME"]}}]},
+    {"server": "towns", "type": "api", "location": "https://www2.census.gov/geo/docs/reference/codes2020/national_cousub2020.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["STATE", "STATEFP", "COUNTYFP", "COUSUBFP", "COUSUBNAME"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "census_places",
+      "name": "census_places",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "Five digits for a county, ten for a town.", "logicalTypeOptions": {"pattern": "^([0-9]{5}){1,2}$"}, "transformLogic": "raw.statefp || raw.countyfp || coalesce(raw.cousubfp, '')", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "place_name", "logicalType": "string", "physicalType": "Utf8", "description": "The Census Bureau's name.", "required": true, "transformLogic": "coalesce(raw.cousubname, raw.countyname)"},
+        {"name": "place_key", "logicalType": "string", "physicalType": "Utf8", "description": "The name with spelling differences removed, for matching.", "transformLogic": "place_key(coalesce(raw.cousubname, raw.countyname))"}
+      ]
+    }
+  ]
+}

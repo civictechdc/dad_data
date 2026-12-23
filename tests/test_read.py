@@ -168,3 +168,12 @@ def test_json_records_inside_an_answer():
     assert read.raw_table("a", how, content).to_pylist() == [
         {"mcag": "0144", "countycodes": "23;24"}
     ]
+
+
+def test_a_list_kept_here_is_read_again_every_time(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    server = {"type": "local", "path": "answers.csv", "format": "csv"}
+    for text in (b"a\n1\n", b"a\n2\n"):
+        (tmp_path / "answers.csv").write_bytes(text)
+        raw, _ = read.fetch(read.place(server), {"format": "csv"}, tmp_path / "downloads")
+        assert raw.read_bytes() == text

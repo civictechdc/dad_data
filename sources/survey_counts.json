@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_counts",
+  "version": "1.0.0",
+  "name": "Registered voters and ballots in the federal election survey",
+  "status": "active",
+  "description": {
+    "purpose": "What each local election office told the federal Election Administration and Voting Survey, as filed.",
+    "limitations": "Read from the table that eavs_clc publishes. Some counts are wrong at the source. The list of corrections says which."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/cleaned/timeseries.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "Year", "State_Abbr", "Jurisdiction_Name", "regist_tot", "turnout_tot"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "survey_counts",
+      "name": "survey_counts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name, as the survey spells it.", "transformLogic": "raw.jurisdiction_name"},
+        {"name": "registered_voters", "logicalType": "integer", "physicalType": "Int64", "description": "Registered voters. Empty when the office gave none or wrote 0, because no office that ran an election had no voters.", "logicalTypeOptions": {"minimum": 1}, "transformLogic": "nullif(whole(raw.regist_tot), 0)"},
+        {"name": "ballots", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots cast and counted. Empty when the office gave none or wrote 0.", "logicalTypeOptions": {"minimum": 1}, "transformLogic": "nullif(whole(raw.turnout_tot), 0)"}
+      ]
+    }
+  ]
+}

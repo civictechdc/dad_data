@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["duckdb", "pytest", "ruff"]
 
 [tool.uv]
 package = false
