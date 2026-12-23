@@ -33,7 +33,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 - **Columns that many tables share**, such as the county code, are described once in `shared/`. Link to them.
 - **A column with no SQL** is read from the raw column of the same name. Raw names are lowercase with underscores, and `%` becomes `percent`.
-- **`number`, `whole`, `measure`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there and in `docspec/functions` in eavs_clc before writing SQL that repeats.
+- **`number`, `whole`, `measure`, `percent`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there and in `docspec/functions` in eavs_clc before writing SQL that repeats.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
 - **County codes** join with `"join": {"county_code": {"code": "raw.COLUMN"}}`, which fills in the state and county columns.
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
@@ -43,7 +43,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 ## Privacy
 
-Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals.
+Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
 
 ## Test
 

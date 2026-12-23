@@ -1,0 +1,39 @@
+{
+  "name": "percent",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A percent written as text, such as 8.20%, as a share. Empty when it has no % sign.",
+  "expression": "CASE WHEN strpos(written, '%') > 0 THEN measure(written) / 100 END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "12.5%"
+        ],
+        [
+          "100%"
+        ],
+        [
+          "0.6"
+        ],
+        [
+          ""
+        ]
+      ],
+      "expected": [
+        0.125,
+        1,
+        null,
+        null
+      ]
+    }
+  ]
+}

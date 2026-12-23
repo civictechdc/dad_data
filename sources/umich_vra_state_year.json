@@ -1,0 +1,52 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:umich_vra_state_year",
+  "version": "1.0.0",
+  "name": "Voting Rights Act Section 2 cases by state, 1982 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many court decisions under Section 2 of the Voting Rights Act each state had each year, and how they ended.",
+    "limitations": "Counts the decisions in the University of Michigan database, not every lawsuit. A state and year with no decisions has no row. Every case names one state."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://voting.law.umich.edu/"}],
+  "servers": [
+    {"server": "decisions", "type": "api", "location": "https://voting.law.umich.edu/wp-content/uploads/2025/08/VRI-Database-August-2025.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["Court", "Circuit", "Year", "State", "Covered", "Case Type", "Practice Challenged", "Non-Dilution Case?", "Governing Body", "Suit Filed Subsequent to Shelby County", "Success", "Intent", "Violation"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "umich_vra_state_year",
+      "name": "umich_vra_state_year",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state"},
+        {"name": "vra_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions.", "transformLogic": "count(*)"},
+        {"name": "vra_liability_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions on whether the law was broken.", "transformLogic": "count(*) FILTER (WHERE lower(raw.case_type) = 'liability')"},
+        {"name": "vra_preliminary_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions on whether to act before the trial.", "transformLogic": "count(*) FILTER (WHERE lower(raw.case_type) = 'preliminary')"},
+        {"name": "vra_remedy_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions on how to fix it.", "transformLogic": "count(*) FILTER (WHERE lower(raw.case_type) = 'remedy')"},
+        {"name": "vra_fees_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions on lawyers' fees.", "transformLogic": "count(*) FILTER (WHERE lower(raw.case_type) = 'fees')"},
+        {"name": "vra_non_dilution_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about something other than the weakening of a group's votes.", "transformLogic": "count(*) FILTER (WHERE yes(raw.non_dilution_case))"},
+        {"name": "vra_election_procedure_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about election procedures.", "transformLogic": "count(*) FILTER (WHERE lower(raw.practice_challenged) LIKE '%election procedure%')"},
+        {"name": "vra_redistricting_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about district maps.", "transformLogic": "count(*) FILTER (WHERE lower(raw.practice_challenged) LIKE '%redistricting%')"},
+        {"name": "vra_at_large_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about at-large elections.", "transformLogic": "count(*) FILTER (WHERE lower(raw.practice_challenged) LIKE '%at-large%')"},
+        {"name": "vra_section5_covered_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about places that once needed federal approval to change election rules (Section 5).", "transformLogic": "count(*) FILTER (WHERE yes(raw.covered))"},
+        {"name": "vra_post_shelby_filed_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions in suits filed after Shelby County v. Holder (2013).", "transformLogic": "count(*) FILTER (WHERE yes(raw.suit_filed_subsequent_to_shelby_county))"},
+        {"name": "vra_plaintiff_success_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions the people suing won.", "transformLogic": "count(*) FILTER (WHERE yes(raw.success))"},
+        {"name": "vra_plaintiff_success_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of decisions the people suing won, from 0 to 1.", "transformLogic": "share(count(*) FILTER (WHERE yes(raw.success)), count(*))"},
+        {"name": "vra_violation_determined_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions that said whether Section 2 was broken.", "transformLogic": "count(yes(raw.violation))"},
+        {"name": "vra_violation_found_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions that found Section 2 was broken.", "transformLogic": "count(*) FILTER (WHERE yes(raw.violation))"},
+        {"name": "vra_violation_found_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the decisions that ruled on it that found Section 2 was broken, from 0 to 1.", "transformLogic": "share(count(*) FILTER (WHERE yes(raw.violation)), count(yes(raw.violation)))"},
+        {"name": "vra_intent_found_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions that found intentional discrimination.", "transformLogic": "count(*) FILTER (WHERE yes(raw.intent))"},
+        {"name": "vra_state_gov_target_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about a state government.", "transformLogic": "count(*) FILTER (WHERE lower(raw.governing_body) LIKE '%state%')"},
+        {"name": "vra_local_gov_target_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions about a county, city or school government.", "transformLogic": "count(*) FILTER (WHERE regexp_like(lower(raw.governing_body), 'county|city|school'))"},
+        {"name": "vra_scotus_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions of the U.S. Supreme Court.", "transformLogic": "count(*) FILTER (WHERE raw.court = 'U.S.')"},
+        {"name": "vra_appellate_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions of federal appeals courts.", "transformLogic": "count(*) FILTER (WHERE raw.court LIKE '% Cir%')"},
+        {"name": "vra_district_case_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Decisions of federal trial courts.", "transformLogic": "count(*) FILTER (WHERE raw.court <> 'U.S.' AND raw.court NOT LIKE '% Cir%' AND regexp_like(raw.court, '^([NSEWCM]\\. ?)?D\\.'))"},
+        {"name": "federal_circuits", "logicalType": "string", "physicalType": "Utf8", "description": "The federal circuits of the cases, separated by semicolons.", "transformLogic": "string_agg(DISTINCT replace(raw.circuit, '.', ''), ';' ORDER BY replace(raw.circuit, '.', ''))"}
+      ]
+    }
+  ]
+}

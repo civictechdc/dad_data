@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ca_county_election_spending",
+  "version": "1.0.0",
+  "name": "California county spending on elections, 2017 to 2025",
+  "status": "active",
+  "description": {
+    "purpose": "What each California county spent on elections each budget year.",
+    "limitations": "Counties report these numbers to the state. San Francisco is not in the county data. Plumas County reported small amounts below 0 for special revenue in 2022 and 2024. A budget year runs from July to June and is named for the year it ends."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://bythenumbers.sco.ca.gov/"}],
+  "servers": [
+    {"server": "expenditures", "type": "api", "location": "https://bythenumbers.sco.ca.gov/resource/uctr-c2j8.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "where": "form_table in ('GEN_ELECTIONS','SR_ELECTIONS','CAPPROJ_ELECTIONS','DEBT_ELECTIONS','PERM_ELECTIONS')", "group": {"fiscal_year": "fiscal_year", "entity_name": "entity_name", "form_table": "form_table", "amount": "values", "estimated_population": "estimated_population"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ca_county_election_spending",
+      "name": "ca_county_election_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "CA", "name": "raw.entity_name"}}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The budget year, named for the year it ends.", "transformLogic": "whole(raw.fiscal_year)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "total_election_expenditure", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on elections, from all funds.", "transformLogic": "sum(number(raw.amount))"},
+        {"name": "general_fund_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections from the general fund.", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.form_table = 'GEN_ELECTIONS'), 0)"},
+        {"name": "special_revenue_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections from special revenue funds.", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.form_table = 'SR_ELECTIONS'), 0)"},
+        {"name": "capital_projects_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections from capital project funds.", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.form_table = 'CAPPROJ_ELECTIONS'), 0)"},
+        {"name": "debt_service_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections from debt service funds.", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.form_table = 'DEBT_ELECTIONS'), 0)"},
+        {"name": "permanent_fund_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections from permanent funds.", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.form_table = 'PERM_ELECTIONS'), 0)"},
+        {"name": "estimated_population", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "The state's estimate of the county's population.", "transformLogic": "max(whole(raw.estimated_population))"},
+        {"name": "expenditure_per_capita", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on elections for each resident.", "transformLogic": "share(sum(number(raw.amount)), max(whole(raw.estimated_population)))"}
+      ]
+    }
+  ]
+}

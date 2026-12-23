@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:sdi_scores",
+  "version": "1.0.0",
+  "name": "State Democracy Index, 2000 to 2023",
+  "status": "active",
+  "description": {
+    "purpose": "How democratic each state is each year, from the State Democracy Index 2.0.",
+    "limitations": "Covers the 50 states, not DC. Scores are estimates, centered near 0."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://democracypolicylab.berkeley.edu/"}],
+  "servers": [
+    {"server": "scores", "type": "api", "location": "https://democracypolicylab.berkeley.edu/wp-content/uploads/2025/01/SDI_2.0.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "sdi_scores",
+      "name": "sdi_scores",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.st"},
+        {"name": "democracy_mcmc", "logicalType": "number", "physicalType": "Float64", "description": "The main score. Higher means more democratic."},
+        {"name": "democracy_mcmc_sd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "How uncertain the main score is, as a standard deviation."},
+        {"name": "democracy_mcmc_se", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The error from estimating the main score by simulation."},
+        {"name": "democracy_additive", "logicalType": "number", "physicalType": "Float64", "description": "A simpler score that weighs every item equally. Higher means more democratic."}
+      ]
+    }
+  ]
+}

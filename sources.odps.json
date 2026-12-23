@@ -8,6 +8,11 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "umich_vra_state_year", "contractId": "urn:dad-data:contract:umich_vra_state_year", "version": "1.0.0"},
+    {"name": "uf_vep_turnout", "contractId": "urn:dad-data:contract:uf_vep_turnout", "version": "1.0.0"},
+    {"name": "sdi_scores", "contractId": "urn:dad-data:contract:sdi_scores", "version": "1.0.0"},
+    {"name": "covi_values", "contractId": "urn:dad-data:contract:covi_values", "version": "1.0.0"},
+    {"name": "ca_county_election_spending", "contractId": "urn:dad-data:contract:ca_county_election_spending", "version": "1.0.0"},
     {"name": "ca_votecal_vbm_rejections", "contractId": "urn:dad-data:contract:ca_votecal_vbm_rejections", "version": "1.0.0"},
     {"name": "co_rla_batch_comparison", "contractId": "urn:dad-data:contract:co_rla_batch_comparison", "version": "1.0.0"},
     {"name": "co_rla_contest_list", "contractId": "urn:dad-data:contract:co_rla_contest_list", "version": "1.0.0"},

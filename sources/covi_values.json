@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:covi_values",
+  "version": "1.0.0",
+  "name": "Cost of Voting Index, 1996 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How hard each state makes it to register and vote, scored for every presidential and midterm election.",
+    "limitations": "Covers the 50 states, not DC. Scores compare states within one year. A state with a higher score makes voting harder."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://costofvotingindex.com/data"}],
+  "servers": [
+    {"server": "values", "type": "api", "location": "https://img1.wsimg.com/blobby/go/6390118f-6ee4-4460-a245-79d1f8be7ec6/downloads/b11df6a2-164a-422e-9823-98015a03d011/COVI%20Values%201996-2024%20website.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1"}}]}
+  ],
+  "schema": [
+    {
+      "id": "covi_values",
+      "name": "covi_values",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.year IS NOT NULL"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state"},
+        {"name": "initial_covi", "logicalType": "number", "physicalType": "Float64", "description": "The score as first published.", "transformLogic": "number(raw.initialcovi)"},
+        {"name": "initial_rank", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 50}, "physicalType": "Int64", "description": "Rank of the first published score. 1 is the easiest state to vote in.", "transformLogic": "whole(raw.initialrank)"},
+        {"name": "final_covi", "logicalType": "number", "physicalType": "Float64", "description": "The final score. Higher means voting is harder.", "transformLogic": "number(raw.finalcovi)"},
+        {"name": "final_rank", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 50}, "physicalType": "Int64", "description": "Rank of the final score. 1 is the easiest state to vote in.", "transformLogic": "whole(raw.finalrank)"},
+        {"name": "covid_covi", "logicalType": "number", "physicalType": "Float64", "description": "The 2020 score with the rules changed for the pandemic. Empty in other years.", "transformLogic": "number(raw.covidcovi)"},
+        {"name": "covid_rank", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 50}, "physicalType": "Int64", "description": "Rank of the pandemic score.", "transformLogic": "whole(raw.covidrank)"},
+        {"name": "covi_2022_irt", "logicalType": "number", "physicalType": "Float64", "description": "The 2022 score worked out with another statistical method (item response theory). Empty in other years.", "transformLogic": "number(raw.covi2022_irt)"},
+        {"name": "covi_2022_irt_rank", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 50}, "physicalType": "Int64", "description": "Rank of that 2022 score.", "transformLogic": "whole(raw.covi2022_irtrank)"}
+      ]
+    }
+  ]
+}
