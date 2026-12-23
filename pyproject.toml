@@ -7,6 +7,7 @@ dependencies = [
     "data-design-kit @ git+https://github.com/mikewolfd/data-design-kit@52da55e41dcb2cf36da7295f2acb68536d5f7e98",
     "httpx",
     "pandas>=2.2,<3",
+    "pdfplumber>=0.11.11",
     "pyarrow",
     "python-calamine",
 ]

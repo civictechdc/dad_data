@@ -8,6 +8,8 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "nj_turnout_county", "contractId": "urn:dad-data:contract:nj_turnout_county", "version": "1.0.0"},
+    {"name": "nj_mail_votes_county", "contractId": "urn:dad-data:contract:nj_mail_votes_county", "version": "1.0.0"},
     {"name": "school_districts_county_2023", "contractId": "urn:dad-data:contract:school_districts_county_2023", "version": "1.0.0"},
     {"name": "saipe_county_2024", "contractId": "urn:dad-data:contract:saipe_county_2024", "version": "1.0.0"},
     {"name": "ny_state_contributions", "contractId": "urn:dad-data:contract:ny_state_contributions", "version": "1.0.0"},
