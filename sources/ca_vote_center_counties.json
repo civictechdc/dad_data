@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ca_vote_center_counties",
+  "version": "1.0.0",
+  "name": "California counties with vote centers",
+  "status": "active",
+  "description": {
+    "purpose": "The first year each California county ran elections under the Voter's Choice Act, with mailed ballots and vote centers in place of polling places.",
+    "limitations": "Every California county has mailed ballots to all voters since 2020, so this shows when a county switched to vote centers. Researchers gathered the years from the state."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/andybhall/vbm-replication-extension"}],
+  "servers": [
+    {"server": "adoption", "type": "api", "location": "https://raw.githubusercontent.com/andybhall/vbm-replication-extension/main/data/extension/california_vbm_adoption.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "ca_vote_center_counties",
+      "name": "ca_vote_center_counties",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "CA", "name": "raw.county"}}}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "vca_first_year", "logicalType": "integer", "logicalTypeOptions": {"minimum": 2018}, "physicalType": "Int64", "description": "The first year with vote centers. Empty for counties that have not switched.", "transformLogic": "whole(raw.vca_first_year)"}
+      ]
+    }
+  ]
+}

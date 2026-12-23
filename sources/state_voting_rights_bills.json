@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:state_voting_rights_bills",
+  "version": "1.0.0",
+  "name": "State bills that expand or restrict voting",
+  "status": "active",
+  "description": {
+    "purpose": "How many bills in each state would make voting easier or harder each year, as rated by the Voting Rights Lab.",
+    "limitations": "Joseph Loffredo of MIT collected the list. A bill listed twice counts once, or once under each rating if the ratings differ. A bill with no year is counted in the year it was introduced, filed or last acted on. Leaves out seven DC bills that have no entry in the main list."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/jloffredo2/state-elect-law-db"}],
+  "servers": [
+    {"server": "tracker", "type": "api", "location": "https://raw.githubusercontent.com/jloffredo2/state-elect-law-db/main/output/vrl_bill_database.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["UUID", "YEAR", "STATE", "BILLNUM", "INTRODUCEDDATE", "PREFILEDATE", "LASTACTIONDATE", "VRLRATING"], "not_personal": ["general_voterid"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "state_voting_rights_bills",
+      "name": "state_voting_rights_bills",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"filed": "coalesce(whole(raw.year), whole(left(raw.introduceddate, 4)), whole(left(raw.prefiledate, 4)), whole(left(raw.lastactiondate, 4)))", "bill": "CASE WHEN whole(raw.year) IS NULL THEN raw.state || raw.billnum || raw.prefiledate || raw.lastactiondate ELSE raw.uuid END"}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.filed"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state"},
+        {"name": "vrl_bill_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills.", "transformLogic": "count(DISTINCT raw.bill)"},
+        {"name": "vrl_expansive_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills that would make voting easier.", "transformLogic": "count(DISTINCT raw.bill) FILTER (WHERE raw.vrlrating = 'E')"},
+        {"name": "vrl_restrictive_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills that would make voting harder.", "transformLogic": "count(DISTINCT raw.bill) FILTER (WHERE raw.vrlrating = 'R')"},
+        {"name": "vrl_mixed_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills that would do some of both.", "transformLogic": "count(DISTINCT raw.bill) FILTER (WHERE raw.vrlrating = 'M')"}
+      ]
+    }
+  ]
+}

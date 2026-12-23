@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:states",
+  "version": "1.0.0",
+  "name": "U.S. states and territories",
+  "status": "active",
+  "description": {
+    "purpose": "The list that turns a state's name into its postal code. Other tables join to it.",
+    "limitations": "Includes DC and the island territories."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/library/reference/code-lists/ansi.html"}],
+  "servers": [
+    {"server": "list", "type": "api", "location": "https://www2.census.gov/geo/docs/reference/state.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|"}}]}
+  ],
+  "schema": [
+    {
+      "id": "states",
+      "name": "states",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.stusab"},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "state_name", "logicalType": "string", "physicalType": "Utf8", "description": "The state's name.", "required": true}
+      ]
+    }
+  ]
+}

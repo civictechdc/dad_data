@@ -1,0 +1,42 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:voteview_state_delegation",
+  "version": "1.0.0",
+  "name": "Members of Congress by state, 1789 to today",
+  "status": "active",
+  "description": {
+    "purpose": "How many members each state had in each Congress, from which parties, and how liberal or conservative their votes were.",
+    "limitations": "Counts everyone who served during a Congress, so a seat that changed hands counts more than once. Leaves out presidents. Scores (DW-NOMINATE) run from about -1, most liberal, to 1, most conservative, and are estimated from roll-call votes."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://voteview.com/data"}],
+  "servers": [
+    {"server": "members", "type": "api", "location": "https://voteview.com/static/data/out/members/HSall_members.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["congress", "chamber", "state_abbrev", "party_code", "nominate_dim1", "nominate_dim2"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "voteview_state_delegation",
+      "name": "voteview_state_delegation",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.chamber IN ('House', 'Senate')", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.congress) * 2 + 1786", "description": "The year before the Congress began, which is its election year."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbrev"},
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the Congress.", "required": true, "transformLogic": "whole(raw.congress)"},
+        {"name": "delegation_size", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Members of the House and Senate.", "transformLogic": "count(*)"},
+        {"name": "house_member_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Members of the House.", "transformLogic": "count(*) FILTER (WHERE raw.chamber = 'House')"},
+        {"name": "senate_member_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Senators.", "transformLogic": "count(*) FILTER (WHERE raw.chamber = 'Senate')"},
+        {"name": "nominate_dim1_n", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Members with a score.", "transformLogic": "count(number(raw.nominate_dim1))"},
+        {"name": "mean_nominate_dim1", "logicalType": "number", "physicalType": "Float64", "description": "Average score, from liberal (-1) to conservative (1).", "transformLogic": "avg(number(raw.nominate_dim1))"},
+        {"name": "sd_nominate_dim1", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "How far apart the members' scores are, as a standard deviation.", "transformLogic": "stddev_samp(number(raw.nominate_dim1))"},
+        {"name": "mean_nominate_dim2", "logicalType": "number", "physicalType": "Float64", "description": "Average score on a second scale, which captured issues such as civil rights in some periods.", "transformLogic": "avg(number(raw.nominate_dim2))"},
+        {"name": "dem_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Democrats.", "transformLogic": "count(*) FILTER (WHERE whole(raw.party_code) = 100)"},
+        {"name": "rep_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Republicans.", "transformLogic": "count(*) FILTER (WHERE whole(raw.party_code) = 200)"},
+        {"name": "other_party_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Members of any other party.", "transformLogic": "count(*) FILTER (WHERE whole(raw.party_code) NOT IN (100, 200))"},
+        {"name": "dem_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share who were Democrats, from 0 to 1.", "transformLogic": "share(count(*) FILTER (WHERE whole(raw.party_code) = 100), count(*))"},
+        {"name": "rep_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share who were Republicans, from 0 to 1.", "transformLogic": "share(count(*) FILTER (WHERE whole(raw.party_code) = 200), count(*))"}
+      ]
+    }
+  ]
+}
