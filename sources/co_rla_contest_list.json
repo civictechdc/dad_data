@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:co_rla_contest_list",
+  "version": "1.0.0",
+  "name": "Contests in Colorado's 2026 audit",
+  "status": "active",
+  "description": {
+    "purpose": "The contests that Colorado chose for its risk-limiting audit, and how close each was.",
+    "limitations": "Covers the November 2026 election only. Lists the plan for the audit, not its findings."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.coloradosos.gov/pubs/elections/auditCenter.html"}],
+  "servers": [
+    {"server": "contests", "type": "api", "location": "https://www.coloradosos.gov/pubs/elections/RLA/2026/general/files/2026GeneralRLAContestList.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "columns": ["County", "Contest", "Vote For", "Lowest Winner", "Highest Loser", "Contest Margin", "Diluted Margin", "Risk Limit", "Estimated # of CVRs to audit", "# of CVRs"], "add": {"election_year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "co_rla_contest_list",
+      "name": "co_rla_contest_list",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "CO", "name": "raw.county"}}, "where": "raw.contest IS NOT NULL"}}],
+      "properties": [
+        {"name": "election_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the election.", "required": true},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county that chose the contest, or Colorado for a statewide contest.", "transformLogic": "raw.county", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "contest_name", "logicalType": "string", "physicalType": "Utf8", "description": "The contest's name.", "transformLogic": "raw.contest", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "is_statewide", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for a contest that the whole state audits.", "required": true, "transformLogic": "raw.county = 'Colorado'"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}]},
+        {"name": "State_Abbr", "logicalType": "string", "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "'CO'"},
+        {"name": "vote_for", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many choices each voter could pick.", "transformLogic": "whole(vote_for)"},
+        {"name": "lowest_winner_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for the winner with the fewest votes.", "transformLogic": "whole(lowest_winner)"},
+        {"name": "highest_loser_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for the loser with the most votes.", "transformLogic": "whole(highest_loser)"},
+        {"name": "contest_margin", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "The gap between those two.", "transformLogic": "whole(contest_margin)"},
+        {"name": "diluted_margin", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The gap as a share of all ballots in the audit, from 0 to 1."},
+        {"name": "risk_limit", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The largest chance the audit allows that a wrong result goes unnoticed, from 0 to 1."},
+        {"name": "estimated_cvrs_to_audit", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that the state expected to check.", "transformLogic": "whole(estimated_of_cvrs_to_audit)"},
+        {"name": "total_cvrs", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that could be checked.", "transformLogic": "whole(of_cvrs)"}
+      ]
+    }
+  ]
+}

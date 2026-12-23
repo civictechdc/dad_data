@@ -1,0 +1,43 @@
+{
+  "name": "portion",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A share from 0 to 1, whether it is written as 0.39, 39.4 or 39.4%. A number above 1 is read as a percent.",
+  "expression": "CASE WHEN written LIKE '%\\%%' OR number(written) > 1 THEN number(replace(written, '%', '')) / 100 ELSE number(written) END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "0.39"
+        ],
+        [
+          "39.4"
+        ],
+        [
+          "0.5%"
+        ],
+        [
+          "1"
+        ],
+        [
+          "n/a"
+        ]
+      ],
+      "expected": [
+        0.39,
+        0.394,
+        0.005,
+        1,
+        null
+      ]
+    }
+  ]
+}

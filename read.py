@@ -101,8 +101,11 @@ def rows_table(names: list, rows: list[list]) -> pa.Table:
 
 def read_excel(content: bytes, read: dict) -> pa.Table:
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
-    names, *rows = book.get_sheet_by_name(read["sheet"]).to_python()
-    return rows_table(names, rows)
+    header, *rows = book.get_sheet_by_name(read["sheet"]).to_python()
+    refuse_private([column_name(str(name)) for name in header], "the whole file")
+    names = read.get("columns", header)
+    keep = [header.index(name) for name in names]
+    return rows_table(names, [[row[i] for i in keep] for row in rows])
 
 
 def read_socrata(content: bytes, read: dict) -> pa.Table:
