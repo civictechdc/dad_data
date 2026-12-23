@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.atsdr.cdc.gov/place-health/php/svi/"}],
   "servers": [
-    {"server": "counties-2022", "type": "api", "location": "https://svi.cdc.gov/Documents/Data/2022/csv/states_counties/SVI_2022_US_county.csv", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"format": "csv", "missing": ["-999", "-999.0", "-555555555"], "add": {"svi_year": 2022}}}]}
+    {"server": "counties-2022", "type": "api", "location": "https://svi.cdc.gov/Documents/Data/2022/csv/states_counties/SVI_2022_US_county.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "missing": ["-999", "-999.0", "-555555555"], "add": {"svi_year": 2022}}}]}
   ],
   "schema": [
     {
@@ -19,7 +19,7 @@
       "name": "cdc_svi_2022_county",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "dad_data", "property": "rows", "value": {}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "fips"},
         {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "transformLogic": "left(fips, 2)"},

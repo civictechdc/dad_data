@@ -10,12 +10,12 @@
     "limitations": "The state publishes one row per voter. This table asks the state's server for totals only, so no voter's row is downloaded."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.pa.gov"}],
-  "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"format": "socrata", "group": {"countyname": "countyname", "mailapplicationtype": "mailapplicationtype", "party": "party", "ballot_returned": "ballotreturneddate IS NOT NULL"}}}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "group": {"countyname": "countyname", "mailapplicationtype": "mailapplicationtype", "party": "party", "ballot_returned": "ballotreturneddate IS NOT NULL"}}}],
   "servers": [
-    {"server": "general-2020", "type": "api", "location": "https://data.pa.gov/resource/mcba-yywm.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2020}}}]},
-    {"server": "general-2022", "type": "api", "location": "https://data.pa.gov/resource/uhfm-zhus.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2022}}}]},
-    {"server": "general-2024", "type": "api", "location": "https://data.pa.gov/resource/3q5t-ddp8.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2024}}}]},
-    {"server": "general-2026", "type": "api", "location": "https://data.pa.gov/resource/nbwd-pfn4.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2026}}}]}
+    {"server": "general-2020", "type": "api", "location": "https://data.pa.gov/resource/mcba-yywm.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"add": {"year": 2020}}}]},
+    {"server": "general-2022", "type": "api", "location": "https://data.pa.gov/resource/uhfm-zhus.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"add": {"year": 2022}}}]},
+    {"server": "general-2024", "type": "api", "location": "https://data.pa.gov/resource/3q5t-ddp8.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"add": {"year": 2024}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://data.pa.gov/resource/nbwd-pfn4.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"add": {"year": 2026}}}]}
   ],
   "schema": [
     {
@@ -23,7 +23,7 @@
       "name": "pa_sure_mail_summary",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "dad_data", "property": "rows", "value": {"county": {"state": "PA", "name": "countyname"}, "group": true}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "PA", "name": "raw.countyname"}}, "group": true}}],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},

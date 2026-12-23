@@ -1,5 +1,7 @@
+import io
 import json
 
+import pyarrow.parquet as pq
 import pytest
 
 import read
@@ -41,4 +43,19 @@ def test_socrata_rows_with_an_absent_value():
     how = {"format": "socrata", "group": {"county": "county", "party": "party", "back": "x"}}
     assert read.raw_table("a", how, content).to_pylist() == [
         {"county": "ADAMS", "party": None, "back": "true", "row_count": "3"}
+    ]
+
+
+def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(read, "download", lambda address, how: f"a\n{address}\n".encode())
+    files = [
+        {"table": "t", "server": {"location": name}, "read": {"format": "csv"}} for name in "xy"
+    ]
+    asked = {"downloads": str(tmp_path), "refresh": False, "files": files}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
+    read.main()
+    answers = json.loads(capsys.readouterr().out)["files"]
+    assert [pq.read_table(answer["path"]).to_pylist() for answer in answers] == [
+        [{"a": "x"}],
+        [{"a": "y"}],
     ]

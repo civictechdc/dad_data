@@ -14,4 +14,4 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check . && uv run ruff format --check .
       - run: uv run pytest
-      - run: uv run python build.py --check
+      - run: uv run ddk check project.ddk.json

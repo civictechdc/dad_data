@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.pa.gov/agencies/dos/resources/voting-and-elections-resources"}],
   "servers": [
-    {"server": "primary-2026", "type": "api", "location": "https://www.pa.gov/content/dam/copapwp-pagov/en/dos/resources/voting-and-elections/bulk-data/2026-general-primary/mail-ballot-data-summary-2026-primary.xlsx", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"format": "excel", "sheet": "Mail ballot by county", "add": {"year": 2026, "election_type": "primary"}}}]}
+    {"server": "primary-2026", "type": "api", "location": "https://www.pa.gov/content/dam/copapwp-pagov/en/dos/resources/voting-and-elections/bulk-data/2026-general-primary/mail-ballot-data-summary-2026-primary.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Mail ballot by county", "add": {"year": 2026, "election_type": "primary"}}}]}
   ],
   "schema": [
     {
@@ -19,7 +19,7 @@
       "name": "pa_dos_mail_summary_county",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "dad_data", "property": "rows", "value": {"county": {"state": "PA", "name": "county"}, "where": "county <> 'TOTAL'"}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "PA", "name": "raw.county"}}, "where": "county <> 'TOTAL'"}}],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of election: primary or general.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
