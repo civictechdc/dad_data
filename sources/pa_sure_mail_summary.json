@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:pa_sure_mail_summary",
+  "version": "1.0.0",
+  "name": "Pennsylvania mail ballot requests by county, type and party",
+  "status": "active",
+  "description": {
+    "purpose": "Mail ballots requested and returned in each Pennsylvania county, by type of application and party, since 2020.",
+    "limitations": "The state publishes one row per voter. This table asks the state's server for totals only, so no voter's row is downloaded."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.pa.gov"}],
+  "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"format": "socrata", "group": {"countyname": "countyname", "mailapplicationtype": "mailapplicationtype", "party": "party", "ballot_returned": "ballotreturneddate IS NOT NULL"}}}],
+  "servers": [
+    {"server": "general-2020", "type": "api", "location": "https://data.pa.gov/resource/mcba-yywm.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2020}}}]},
+    {"server": "general-2022", "type": "api", "location": "https://data.pa.gov/resource/uhfm-zhus.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2022}}}]},
+    {"server": "general-2024", "type": "api", "location": "https://data.pa.gov/resource/3q5t-ddp8.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2024}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://data.pa.gov/resource/nbwd-pfn4.json", "customProperties": [{"vendor": "dad_data", "property": "read", "value": {"add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "pa_sure_mail_summary",
+      "name": "pa_sure_mail_summary",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "dad_data", "property": "rows", "value": {"county": {"state": "PA", "name": "countyname"}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "mail_application_type", "logicalType": "string", "physicalType": "Utf8", "description": "The state's code for the type of application, or UNKNOWN.", "transformLogic": "coalesce(mailapplicationtype, 'UNKNOWN')", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "party", "logicalType": "string", "physicalType": "Utf8", "description": "The voter's party, as the state codes it that year, or UNKNOWN.", "transformLogic": "coalesce(party, 'UNKNOWN')", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "total_requests", "logicalType": "integer", "physicalType": "Int64", "description": "Ballots requested.", "transformLogic": "sum(whole(row_count))"},
+        {"name": "total_returned", "logicalType": "integer", "physicalType": "Int64", "description": "Requested ballots that came back.", "transformLogic": "sum(CASE WHEN yes(ballot_returned) THEN whole(row_count) ELSE 0 END)"},
+        {"name": "return_rate", "logicalType": "number", "physicalType": "Float64", "description": "Share of requested ballots that came back, from 0 to 1.", "transformLogic": "share(sum(CASE WHEN yes(ballot_returned) THEN whole(row_count) ELSE 0 END), sum(whole(row_count)))"}
+      ]
+    }
+  ]
+}

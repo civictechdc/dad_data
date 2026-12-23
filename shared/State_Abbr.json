@@ -1,0 +1,7 @@
+{
+  "name": "State_Abbr",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "The state's two-letter postal code. Includes DC and the territories.",
+  "transformLogic": "county.state"
+}

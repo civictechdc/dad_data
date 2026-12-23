@@ -1,0 +1,6 @@
+{
+  "name": "Year",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "The year of the election."
+}

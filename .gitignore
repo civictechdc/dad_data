@@ -1,0 +1,6 @@
+.venv/
+work/
+out/
+__pycache__/
+project.ddk.json
+sources.odps.json

@@ -1,0 +1,7 @@
+{
+  "name": "state_fips",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "The state's two-digit Census code.",
+  "transformLogic": "county.state_fips"
+}

@@ -1,0 +1,39 @@
+{
+  "name": "whole",
+  "version": "1",
+  "kind": "scalar",
+  "description": "A whole number written as text. Empty when the text isn't one.",
+  "expression": "CASE WHEN number(written) = round(number(written)) THEN CAST(number(written) AS BIGINT) END",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Int64",
+  "tests": [
+    {
+      "name": "reads",
+      "arguments": [
+        [
+          "1,204"
+        ],
+        [
+          "7.0"
+        ],
+        [
+          "7.5"
+        ],
+        [
+          "n/a"
+        ]
+      ],
+      "expected": [
+        1204,
+        7,
+        null,
+        null
+      ]
+    }
+  ]
+}
