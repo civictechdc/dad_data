@@ -1,0 +1,9 @@
+{
+  "name": "voters_unknown",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters whose race the state does not know.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

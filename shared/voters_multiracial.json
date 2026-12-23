@@ -1,0 +1,9 @@
+{
+  "name": "voters_multiracial",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters who gave more than one race.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

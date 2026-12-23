@@ -103,21 +103,44 @@ def rows_table(names: list, rows: list[list]) -> pa.Table:
     return pa.table([pa.array(c, pa.string()) for c in columns], names=[str(n) for n in names])
 
 
-def read_excel(content: bytes, read: dict) -> pa.Table:
+def excel_header(rows: list[list], read: dict) -> list[str]:
     """`header` lists the rows, counted from 1, that name the columns. The lowest name wins.
 
-    Columns that no row names are left out.
+    With `join_header`, a name is every row's text together, and a group heading such as "Active"
+    covers the columns to its right. `names` gives a name to a column, by position, that has none.
     """
-    book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
-    rows = book.get_sheet_by_name(read["sheet"]).to_python()
     lines = read.get("header", [1])
     header = ["" for _ in rows[0]]
     for line in lines:
-        header = [text(cell) or name for cell, name in zip(rows[line - 1], header, strict=True)]
+        cells = [text(cell) or "" for cell in rows[line - 1]]
+        if read.get("join_header"):
+            if line != lines[-1]:
+                for i in range(1, len(cells)):
+                    cells[i] = cells[i] or cells[i - 1]
+            pairs = zip(header, cells, strict=True)
+            header = [f"{name} {cell}".strip() if cell else "" for name, cell in pairs]
+        else:
+            header = [cell or name for cell, name in zip(cells, header, strict=True)]
+    for position, name in read.get("names", {}).items():
+        if header[int(position) - 1]:
+            raise ValueError(f"column {position} is already named {header[int(position) - 1]!r}")
+        header[int(position) - 1] = name
+    return header
+
+
+def read_excel(content: bytes, read: dict) -> pa.Table:
+    """Columns that nothing names are left out."""
+    book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
+    rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
+    header = excel_header(rows, read)
     refuse_private([column_name(name) for name in header], "the whole file")
     names = read.get("columns", [name for name in header if name])
+    twice = sorted({name for name in names if header.count(name) > 1})
+    if twice:
+        raise ValueError(f"more than one column is named {', '.join(twice)}")
     keep = [header.index(name) for name in names]
-    return rows_table(names, [[row[i] for i in keep] for row in rows[max(lines) :]])
+    first = max(read.get("header", [1]))
+    return rows_table(names, [[row[i] for i in keep] for row in rows[first:]])
 
 
 def read_socrata(content: bytes, read: dict) -> pa.Table:
@@ -161,10 +184,15 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     return pa.table(columns)
 
 
+def request(address: str, read: dict) -> str:
+    """What was asked of the publisher. Tables that ask the same thing share one download."""
+    asked = [address, read.get("group")] + ([read["where"]] if "where" in read else [])
+    return json.dumps(asked, sort_keys=True)
+
+
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
     """One address's file, and a record of the download. Kept until `refresh`."""
-    asked = [address, read.get("group")]
-    key = hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()[:16]
+    key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -186,22 +214,20 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
 def main() -> None:
     asked = json.load(sys.stdin)
     folder, files = Path(asked["downloads"]), asked["files"]
-    # Tables can share a file, so download each address once.
-    addresses = {
-        json.dumps([file["server"]["location"], file["read"].get("group")]): file for file in files
-    }
+    asks = [request(file["server"]["location"], file["read"]) for file in files]
+    different = dict(zip(asks, files, strict=True))
 
     def get(file: dict) -> tuple[Path, dict]:
         return fetch(file["server"]["location"], file["read"], folder, asked["refresh"])
 
     with ThreadPoolExecutor(8) as pool:
-        found = dict(zip(addresses, pool.map(get, addresses.values()), strict=True))
+        found = dict(zip(different, pool.map(get, different.values()), strict=True))
     answers = []
     for i, file in enumerate(files):
-        address = file["server"]["location"]
-        raw, record = found[json.dumps([address, file["read"].get("group")])]
+        raw, record = found[asks[i]]
         path = folder / f"{file['table']}_{i}.parquet"
-        pq.write_table(raw_table(address, file["read"], raw.read_bytes()), path)
+        table = raw_table(file["server"]["location"], file["read"], raw.read_bytes())
+        pq.write_table(table, path)
         answers.append({"path": str(path), "record": record})
     json.dump({"files": answers}, sys.stdout)
 

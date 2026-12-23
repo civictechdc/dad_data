@@ -1,0 +1,48 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:wa_ballot_reconciliation",
+  "version": "1.0.0",
+  "name": "Washington ballots by county and election, 2005 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots each Washington county sent, received, counted and rejected in every election, how they came back and why some were rejected.",
+    "limitations": "Counties report these numbers to the state. Rejected ballots are those still rejected after voters had a chance to fix them. Older elections lack many columns. A few old reports hold negative numbers, which are left empty."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sos.wa.gov/elections/data-research"}],
+  "servers": [
+    {"server": "all-years", "type": "api", "location": "https://www.sos.wa.gov/sites/default/files/2026-12/Reconciliation%20All%20Years.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Data"}}]}
+  ],
+  "schema": [
+    {
+      "id": "wa_ballot_reconciliation",
+      "name": "wa_ballot_reconciliation",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "WA", "name": "replace(raw.county, '*', '')"}}, "where": "raw.county <> 'z-Totals'"}}],
+      "properties": [
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day of the election, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "left(raw.election_date, 10)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "General, Primary, Presidential Primary, or February or April for special elections.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "registered_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Active registered voters.", "transformLogic": "CASE WHEN whole(raw.active_voters) >= 0 THEN whole(raw.active_voters) END"},
+        {"name": "ballots_issued", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots sent to voters.", "transformLogic": "CASE WHEN whole(raw.ballots_issued) >= 0 THEN whole(raw.ballots_issued) END"},
+        {"name": "ballots_received_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that came back.", "transformLogic": "CASE WHEN whole(raw.ballots_returned) >= 0 THEN whole(raw.ballots_returned) END"},
+        {"name": "ballots_received_mail", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that came back by mail.", "transformLogic": "CASE WHEN whole(raw.received_by_mail) >= 0 THEN whole(raw.received_by_mail) END"},
+        {"name": "ballots_received_dropbox", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots put in a drop box.", "transformLogic": "CASE WHEN whole(raw.received_by_dropbox) >= 0 THEN whole(raw.received_by_dropbox) END"},
+        {"name": "ballots_received_efax", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that came back by email or fax.", "transformLogic": "CASE WHEN whole(raw.received_by_email_or_fax) >= 0 THEN whole(raw.received_by_email_or_fax) END"},
+        {"name": "ballots_counted_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots counted.", "transformLogic": "CASE WHEN whole(raw.ballots_counted) >= 0 THEN whole(raw.ballots_counted) END"},
+        {"name": "ballots_rejected_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots rejected.", "transformLogic": "CASE WHEN whole(raw.ballots_rejected) >= 0 THEN whole(raw.ballots_rejected) END"},
+        {"name": "rejected_late", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Rejected because they were mailed too late.", "transformLogic": "CASE WHEN whole(raw.ballots_rejected_late_postmark) >= 0 THEN whole(raw.ballots_rejected_late_postmark) END"},
+        {"name": "rejected_no_signature", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Rejected because the voter did not sign.", "transformLogic": "CASE WHEN whole(raw.ballots_rejected_missing_signature) >= 0 THEN whole(raw.ballots_rejected_missing_signature) END"},
+        {"name": "rejected_signature_mismatch", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Rejected because the signature did not match.", "transformLogic": "CASE WHEN whole(raw.ballots_rejected_mismatched_signature) >= 0 THEN whole(raw.ballots_rejected_mismatched_signature) END"},
+        {"name": "rejected_other", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Rejected for another reason.", "transformLogic": "CASE WHEN whole(raw.ballots_rejected_other_reason) >= 0 THEN whole(raw.ballots_rejected_other_reason) END"},
+        {"name": "provisional_received", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots received.", "transformLogic": "CASE WHEN whole(raw.provisional_ballots_received) >= 0 THEN whole(raw.provisional_ballots_received) END"},
+        {"name": "provisional_counted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Provisional ballots counted.", "transformLogic": "CASE WHEN whole(raw.provisional_ballots_counted) >= 0 THEN whole(raw.provisional_ballots_counted) END"}
+      ]
+    }
+  ]
+}

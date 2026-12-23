@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:la_voters_by_race",
+  "version": "1.0.0",
+  "name": "Louisiana registered voters by parish and race",
+  "status": "active",
+  "description": {
+    "purpose": "How many registered voters of each race every Louisiana parish had on December 1, 2026.",
+    "limitations": "Voters say their race when they register. Louisiana reports only white, Black and other, so Hispanic, Asian and American Indian voters are inside other."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/"}],
+  "servers": [
+    {"server": "december-2026", "type": "api", "location": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/statewide/2026_1201_sta_comb.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "header": [8, 9], "join_header": true, "names": {"1": "parish"}, "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "la_voters_by_race",
+      "name": "la_voters_by_race",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "LA", "name": "split_part(raw.parish, ' - ', 1)"}}, "where": "raw.parish LIKE '% - __'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The year of the count."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "registered_voters", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/registered_voters.json"}], "required": true, "transformLogic": "whole(raw.registered_voters_total)"},
+        {"name": "voters_white", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_white.json"}], "transformLogic": "whole(raw.registered_voters_white)"},
+        {"name": "voters_black", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_black.json"}], "transformLogic": "whole(raw.registered_voters_black)"},
+        {"name": "voters_other", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_other.json"}], "transformLogic": "whole(raw.registered_voters_other)"}
+      ]
+    }
+  ]
+}

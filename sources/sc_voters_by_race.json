@@ -1,0 +1,49 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:sc_voters_by_race",
+  "version": "1.0.0",
+  "name": "South Carolina registered voters by county and race",
+  "status": "active",
+  "description": {
+    "purpose": "How many registered voters of each race every South Carolina county had on December 1, 2026.",
+    "limitations": "Voters must give their race when they register. A voter is counted once, so Hispanic voters are not in the other groups."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://scvotes.gov/elections-statistics/voter-participation/"}],
+  "servers": [
+    {"server": "all", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "header": [9, 10], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "all"}}}]},
+    {"server": "black", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet2", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "black"}}}]},
+    {"server": "white", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet3", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "white"}}}]},
+    {"server": "asian", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet4", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "asian"}}}]},
+    {"server": "hispanic", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet5", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "hispanic"}}}]},
+    {"server": "american-indian", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet6", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "american_indian"}}}]},
+    {"server": "multiracial", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet7", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "multiracial"}}}]},
+    {"server": "other", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet8", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "other"}}}]},
+    {"server": "unknown", "type": "api", "location": "https://scvotes.gov/wp-content/uploads/2026/12/VR-Totals-Race-County-Gender-Age-2026-12-1.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet9", "header": [8, 9], "join_header": true, "columns": ["County County Name", "County All Total"], "add": {"year": 2026, "race": "unknown"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "sc_voters_by_race",
+      "name": "sc_voters_by_race",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "SC", "name": "raw.county_county_name"}}, "where": "raw.county_county_name IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The year of the count."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "registered_voters", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/registered_voters.json"}], "required": true, "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'all')"},
+        {"name": "voters_white", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_white.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'white')"},
+        {"name": "voters_black", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_black.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'black')"},
+        {"name": "voters_hispanic", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_hispanic.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'hispanic')"},
+        {"name": "voters_asian", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_asian.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'asian')"},
+        {"name": "voters_american_indian", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_american_indian.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'american_indian')"},
+        {"name": "voters_multiracial", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_multiracial.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'multiracial')"},
+        {"name": "voters_other", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_other.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'other')"},
+        {"name": "voters_unknown", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/voters_unknown.json"}], "transformLogic": "sum(whole(raw.county_all_total)) FILTER (WHERE raw.race = 'unknown')"}
+      ]
+    }
+  ]
+}

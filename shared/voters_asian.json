@@ -1,0 +1,9 @@
+{
+  "name": "voters_asian",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters who are Asian or Pacific Islander.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}

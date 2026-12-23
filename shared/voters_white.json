@@ -1,0 +1,9 @@
+{
+  "name": "voters_white",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Registered voters who are white.",
+  "logicalTypeOptions": {
+    "minimum": 0
+  }
+}
