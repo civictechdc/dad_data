@@ -2555,55 +2555,6 @@
       "Year"
     ]
   },
-  "mi_wa_va_actuals": {
-    "files": [
-      "mi_wa_va_election_coa_actuals*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "county_fips_2022": "county",
-      "county_fips_2020": "county",
-      "name": {
-        "rule": "label",
-        "from": [
-          "Jurisdiction_Name",
-          "jurisdiction_name"
-        ]
-      },
-      "jurisdiction_id": "text",
-      "jurisdiction_type": "text",
-      "fiscal_year": {
-        "rule": "year",
-        "from": [
-          "fiscal_year",
-          "Year"
-        ]
-      },
-      "is_non_filer": "flag",
-      "filing_status": "label",
-      "reported_amount_usd": "number",
-      "election_spend_operating_usd": "number",
-      "election_spend_capital_usd": "number"
-    },
-    "keys": [
-      "State_Abbr",
-      "name"
-    ]
-  },
   "upstream_errata": {
     "asset": "upstream_errata.csv",
     "columns": {
@@ -4890,6 +4841,53 @@
     "columns": {
       "county_fips_2022": "county",
       "school_age_poverty_share": "number"
+    }
+  },
+  "mi_spending": {
+    "files": [
+      "mi_election_spending.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "county_fips_2022": "county",
+      "place_id": "text",
+      "place_name": "label",
+      "place_type": "text",
+      "amount": "number"
+    }
+  },
+  "wa_spending": {
+    "files": [
+      "wa_county_election_spending.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "county_fips_2022": "county",
+      "election_spending": "number"
+    }
+  },
+  "va_spending": {
+    "files": [
+      "va_county_election_spending.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "county_fips_2022": "county",
+      "election_spending": "number",
+      "general_government_spending": "number"
+    }
+  },
+  "ny_spending": {
+    "files": [
+      "ny_county_election_spending.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "county_fips_2022": "county",
+      "staff_pay": "number",
+      "staff_benefits": "number",
+      "contracts": "number",
+      "equipment": "number"
     }
   }
 }

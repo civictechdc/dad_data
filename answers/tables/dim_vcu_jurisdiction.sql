@@ -31,11 +31,11 @@ WITH offices AS (
     WHERE "State_Abbr" = 'CT' AND geo_resolution IN ('municipality_single_county', 'multi_county', 'municipal_board')
   )
   UNION ALL
-  SELECT 'MI_COA_' || jurisdiction_id, 'MI', max(name), NULL, max(county_fips_2022), max(county_fips_2020), 'municipality_single_county', NULL,
-         CASE max(code(jurisdiction_type)) WHEN 'charter_township' THEN 'township' ELSE max(code(jurisdiction_type)) END
-  FROM mi_wa_va_actuals
-  WHERE "State_Abbr" = 'MI' AND code(jurisdiction_type) IN ('city', 'township', 'charter_township', 'village')
-  GROUP BY jurisdiction_id
+  SELECT 'MI_COA_MI-' || place_id, 'MI', max(place_name), NULL, max(county_fips_2022), max(county_fips_2022), 'municipality_single_county', NULL,
+         max(place_type)
+  FROM mi_spending
+  WHERE place_type <> 'county'
+  GROUP BY place_id
 ), named AS (
   SELECT l.*, s.state_fips, trim(regexp_replace(upper(l.name), '\s+-\s+.*$', '')) AS office,
          l.geo_resolution IN ('municipality_single_county', 'multi_county', 'municipal_board') AS is_sub_county
