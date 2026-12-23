@@ -1,0 +1,83 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:verified_voting_dre_audit_2024_state",
+  "version": "1.0.0",
+  "name": "Voting machines without paper records, by state",
+  "status": "active",
+  "description": {
+    "purpose": "Compares two sources on where voters used machines with no paper record in 2024: the federal election survey and Verified Voting. Shows how often they agree in each state."
+  },
+  "schema": [
+    {
+      "id": "verified_voting_dre_audit_2024_state",
+      "name": "verified_voting_dre_audit_2024_state",
+      "physicalName": "verified_voting_dre_audit_2024_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "eavs_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Total EAVS jurisdictions in the state for the 2024 DRE audit.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "matched_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Jurisdictions matched to Verified Voting records.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "comparable_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Matched jurisdictions where both EAVS and Verified Voting observe paperless DRE status.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Jurisdictions reporting paperless DRE use in EAVS.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "verifier_standalone_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Jurisdictions with standalone paperless DREs in Verified Voting.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "verifier_hybrid_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Jurisdictions with hybrid paperless DREs in Verified Voting.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "agree_paperless_dre", "logicalType": "integer", "physicalType": "Int64", "description": "Comparable jurisdictions where both sources report paperless DRE.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "agree_no_paperless_dre", "logicalType": "integer", "physicalType": "Int64", "description": "Comparable jurisdictions where neither source reports paperless DRE.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "verifier_only_paperless_dre", "logicalType": "integer", "physicalType": "Int64", "description": "Comparable jurisdictions flagged paperless DRE by Verified Voting only.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_only_paperless_dre", "logicalType": "integer", "physicalType": "Int64", "description": "Comparable jurisdictions flagged paperless DRE by EAVS only.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_missing", "logicalType": "integer", "physicalType": "Int64", "description": "Matched jurisdictions where EAVS drenovvpat_use is missing.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "verifier_unmatched", "logicalType": "integer", "physicalType": "Int64", "description": "EAVS jurisdictions unmatched in Verified Voting.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "discrepancy_count", "logicalType": "integer", "physicalType": "Int64", "description": "Sum of verifier_only_paperless_dre + eavs_only_paperless_dre.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "overall_agreement_rate", "logicalType": "number", "physicalType": "Float64", "description": "Share of comparable jurisdictions where EAVS and Verified Voting agree on paperless DRE.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_positive_agreement_rate", "logicalType": "number", "physicalType": "Float64", "description": "Share of Verified Voting paperless-DRE jurisdictions also flagged by EAVS.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}}
+      ],
+      "quality": [
+        {
+          "id": "dre-audit-match-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_jurisdictions\" IS NULL OR \"eavs_jurisdictions\" IS DISTINCT FROM (\"matched_jurisdictions\" + \"verifier_unmatched\")",
+          "mustBe": 0,
+          "description": "eavs_jurisdictions must equal matched_jurisdictions + verifier_unmatched."
+        },
+        {
+          "id": "dre-audit-comp-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"matched_jurisdictions\" IS NULL OR \"matched_jurisdictions\" IS DISTINCT FROM (\"comparable_jurisdictions\" + \"eavs_missing\")",
+          "mustBe": 0,
+          "description": "matched_jurisdictions must equal comparable_jurisdictions + eavs_missing."
+        },
+        {
+          "id": "dre-audit-status-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"comparable_jurisdictions\" IS NULL OR \"comparable_jurisdictions\" IS DISTINCT FROM (\"agree_paperless_dre\" + \"agree_no_paperless_dre\" + \"verifier_only_paperless_dre\" + \"eavs_only_paperless_dre\")",
+          "mustBe": 0,
+          "description": "comparable_jurisdictions must equal the sum of the 4 agreement status counts."
+        },
+        {
+          "id": "dre-audit-discrepancy-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"discrepancy_count\" IS NULL OR \"discrepancy_count\" IS DISTINCT FROM (\"verifier_only_paperless_dre\" + \"eavs_only_paperless_dre\")",
+          "mustBe": 0,
+          "description": "discrepancy_count must equal verifier_only + eavs_only paperless DRE counts."
+        },
+        {
+          "id": "every_state_and_year",
+          "description": "Every state has every year the table covers.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_state"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

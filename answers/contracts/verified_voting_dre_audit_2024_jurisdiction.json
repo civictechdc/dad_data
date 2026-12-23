@@ -1,0 +1,47 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:verified_voting_dre_audit_2024_jurisdiction",
+  "version": "1.0.0",
+  "name": "Voting machines without paper records, by local office",
+  "status": "active",
+  "description": {
+    "purpose": "Compares two sources on where voters used machines with no paper record in 2024: the federal election survey and Verified Voting. Shows where they disagree."
+  },
+  "schema": [
+    {
+      "id": "verified_voting_dre_audit_2024_jurisdiction",
+      "name": "verified_voting_dre_audit_2024_jurisdiction",
+      "physicalName": "verified_voting_dre_audit_2024_jurisdiction.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One local election office.",
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "Deterministic row key (Year, State_Abbr, FIPSCode) in EAVS timeseries (unit/scale: identifier).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
+        {"name": "FIPSCode", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit zero-padded EAC EAVS reporting jurisdiction FIPSCode (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^([0-9]{2}|[0-9]{5}|[0-9]{10})$"}},
+        {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "EAC EAVS reporting jurisdiction name."},
+        {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit zero-padded EAC EAVS reporting jurisdiction FIPSCode (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^([0-9]{2}|[0-9]{5}|[0-9]{10})$"}},
+        {"name": "verifier_jurisdiction", "logicalType": "string", "physicalType": "Utf8", "description": "Jurisdiction name as published in Verified Voting Verifier 2024."},
+        {"name": "verifier_join_method", "logicalType": "string", "physicalType": "Utf8", "description": "Join strategy linking EAVS jurisdiction to Verified Voting (e.g., exact_fips, name)."},
+        {"name": "drenovvpat_use", "logicalType": "integer", "physicalType": "Int64", "description": "EAC EAVS 2024 indicator code for paperless DRE voting equipment without VVPAT (0=No, 1=Yes; missingness sentinels moved to timeseries_sentinels)."},
+        {"name": "verifier_has_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "Indicator for jurisdictions deploying paperless DRE voting equipment without VVPAT (unit/scale: boolean)."},
+        {"name": "verifier_has_standalone_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "True if Verified Voting lists standalone paperless DREs without VVPAT."},
+        {"name": "verifier_has_hybrid_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "True if Verified Voting lists hybrid/BMD-DRE paperless equipment without VVPAT."},
+        {"name": "verifier_dre_models", "logicalType": "string", "physicalType": "Utf8", "description": "Semicolon/comma-joined paperless DRE model names."},
+        {"name": "hybrid_only_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "Nullable indicator that a jurisdiction uses paperless DREs only in hybrid/accessible configuration rather than as primary voting equipment (boolean; NULL when unmatched)."},
+        {"name": "dre_agreement_status", "logicalType": "string", "physicalType": "Utf8", "description": "Cross-audit agreement status between EAVS drenovvpat_use and Verified Voting."}
+      ],
+      "quality": [
+        {
+          "id": "vv-dre-hybrid-only-null-honest",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ((\"verifier_has_paperless_dre\" IS NULL OR \"verifier_has_standalone_paperless_dre\" IS NULL) AND \"hybrid_only_paperless_dre\" IS NOT NULL) OR (\"verifier_has_paperless_dre\" IS NOT NULL AND \"verifier_has_standalone_paperless_dre\" IS NOT NULL AND (\"hybrid_only_paperless_dre\" IS NULL OR \"hybrid_only_paperless_dre\" <> (\"verifier_has_paperless_dre\" AND NOT \"verifier_has_standalone_paperless_dre\")))",
+          "mustBe": 0,
+          "description": "hybrid_only_paperless_dre must be NULL when Verifier equipment flags are NULL and match (verifier_has_paperless_dre AND NOT standalone) otherwise."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,247 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mart_2_mail_rejection_lost_votes",
+  "version": "1.0.0",
+  "name": "Mail ballots rejected and fixed, by county",
+  "status": "active",
+  "description": {
+    "purpose": "Mail ballots returned, rejected and corrected in each county, with mail delivery scores and storm risk. Ballots that were never returned aren't counted as rejected. Some risk figures are estimates.",
+    "limitations": "EAVS mail ballot rejection totals (mail_rej_tot) strictly understate total lost votes because they exclude unreturned, undelivered, and uncured ballots (Meredith et al. 2024). Mart 2 mail lifecycle funnel metrics filter strictly to general-election domestic mail channels (excluding UOCAVA and electronic returns) and attach W41-W44 USPS SPM delivery metrics plus postal/storm exposure tiers without conflating unreturned ballots with adjudicated rejections; predicted late rates remain NULL whenever the national late-risk LOSO KILL gate is tripped. USPS SPM Election Mail delivery metrics prefer HUD residential-weighted county rollups (W41-W44) before falling back to 3-digit ZCTA3 bridging. USPS post-RTO 50-mile hub exposure columns (usps_rto_*) are strictly gated to Year >= 2026 (NULL on Year <= 2024) to prevent 2026 post-RTO look-ahead on historical cycles. Law-in-Force mail rule indicators (lif_mail_*) join on (State_Abbr, Year) with strictly resolved election-day rules. State-year mail curing benchmarks (state_mail_cure_*, state_cured_share_of_returned_mail) are 80% matched-coverage state-cycle ratios (Year >= 2022; success/rejection Year >= 2024) repeated across counties for context. Upstream EAVS mail_count can exceed mail_ret in specific counties (e.g. FL 2024 Broward/Lake); mail_funnel_accepted_gt_returned_flag surfaces rows where mail_funnel_accepted_count > mail_funnel_returned_count, and mail_funnel_unreturned_rate / mail_funnel_late_rejection_rate are masked to NULL on those rows. Exact alias/pair notes: eavs_mail_cure_success_rate and eavs_mail_cure_rate carry identical county cure-success proportions; usps_spm_on_time_pct / usps_spm_election_mail_ontime_pct and usps_spm_avg_days_to_deliver / usps_spm_election_mail_days_mean report Election Mail series from the USPS SPM county rollup vs. late-risk table. usps_mod_has_sdc_or_mpfr uses Kleene three-valued OR (True if either SDC or MPFR flag is True; False only when both are False; NULL when one is NULL and the other is False/NULL). Strict EAVS Section C mail conservation enforces eavs_mail_count + eavs_mail_rej_tot <= eavs_mail_ret with no eavs_mail_cure_count bypass (cured ballots belong inside C1b/C8 totals; e.g., 2022|KS|20143, 2022|IL|17043, 2024|UT|49029, and 2024|VT|50007 report mail_count == mail_ret with mail_rej_tot > 0 and mask all derived mail rates). Counties where eavs_mail_count < eavs_mail_ret yet sub-1% cure/duplicate-ballot overlap causes mail_count + mail_rej_tot > mail_ret (e.g., 2022 OR) mask estimated_unreturned_plus_rejected_mail while retaining valid county eavs_mail_return_rate and eavs_mail_rejection_rate. state_admin_mail_channel distinguishes heterogeneous sources: ut_master uses counted_mail_dropbox, nj_periodic_pdf uses vbm_historical_chart / pl2023_c131_periodic (2020 accepted exceeds EAVS mail_ret by +104,836), nc_absentee MAIL includes UOCAVA (not domestic-only), and wa_sos all-mail reconciliation rows with accepted + rejected > returned (including 2010|WA|53053) set state_admin_mail_conservation_bad_flag=True and mask both state_admin_mail_rejection_rate and state_admin_mail_cure_success_rate. For RI 2020 where upstream EAVS reports mail_trans_tot == mail_count and mail_ret == mail_count + mail_rej_tot, eavs_mail_rejection_rate emits exact rej / ret while eavs_mail_return_rate, eavs_unreturned_mail_count, eavs_unreturned_mail_rate, and estimated_unreturned_plus_rejected_mail stay NULL. CT 2024 raw EAC mail_ret is NULL across all 9 Planning Regions and is left NULL rather than fabricated from mail_count + mail_rej_tot. County-year grain covers 50 states + DC county equivalents and excludes Alaska's statewide reporter (02000), all 5 U.S. territories (AS/GU/MP/PR/VI), Maine's UOCAVA-ME statewide unit, and multi-county Wisconsin towns, which are reported in statewide tables (state_rates, mart_1, mart_5), timeseries, and town/VCU tables rather than county-grain marts. New England (CT, MA, ME, NH, RI, VT) and Wisconsin administer and report EAVS at town/municipality grain rolled up into statistical counties (geo_reporting_grain='municipality', is_statistical_county_rollup=True; IL and MO counties with separate municipal boards use 'county_and_board'), while Michigan administers elections across ~1,520 cities/townships even though it reports EAVS rolled up to 83 counties. Vermont shifted S*-town FIPS cycles (VT_S_TOWN_FIPS_SHIFT: 2014, 2016, 2020, 2024) quarantine corrupted county-prefix EAVS metrics in mart_2/3/4/6/7 while preserving statewide totals in mart_1 and state_rates. Single-city polling feeds (Cambridge/Boston MA, Detroit MI, Milwaukee WI) cover only one municipality inside their statistical county, and Census ALFIN fiscal denominators distinguish county-government-only totals from all-local-units-combined totals where county governments were abolished (e.g., 9 of 14 MA counties, CT, and RI)."
+  },
+  "schema": [
+    {
+      "id": "mart_2_mail_rejection_lost_votes",
+      "name": "mart_2_mail_rejection_lost_votes",
+      "physicalName": "mart_2_mail_rejection_lost_votes.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county in one election year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},
+        {"name": "eavs_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of EAVS reporting jurisdictions aggregated into this row.", "logicalTypeOptions": {"minimum": 1}},
+        {"name": "is_partial_county_reporting", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a county row has incomplete within-county jurisdiction reporting or belongs to a state-year with dropped municipalities (dropped_muni_voter_share > 0)."},
+        {"name": "dropped_muni_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "State-year share of registered/turnout voter weight excluded from the county spine due to null county_fips_2022 (e.g., multi-county MCDs).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "county_rollup_completeness_tier", "logicalType": "string", "physicalType": "Utf8", "description": "County aggregation completeness tier: complete, partial_intra_county, partial_dropped_mcds_minor (< 5%), or partial_dropped_mcds_material (>= 5%)."},
+        {"name": "has_upstream_errata_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this county-year (or state-year) intersects a documented raw EAC workbook defect in eavs/assets/upstream_errata.csv; raw L1 counts stay retained while affected derived metrics are masked to NULL in owning marts."},
+        {"name": "geo_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Underlying EAVS jurisdiction reporting grain rolled into this county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide')."},
+        {"name": "is_statistical_county_rollup", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county row is a statistical Census rollup of municipal/town EAVS reporters rather than a single county election board (CT, MA, ME, NH, RI, VT, WI)."},
+        {"name": "excluded_errata_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of registered voters excluded before county aggregation due to single-municipality upstream EAVS errata (0.0 when no errata units were excluded).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_mail_trans_tot", "logicalType": "number", "physicalType": "Float64", "description": "Domestic mail/absentee ballots transmitted to voters (EAVS Section C).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_ret", "logicalType": "number", "physicalType": "Float64", "description": "Domestic mail/absentee ballots returned by voters (EAVS C1b).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_count", "logicalType": "number", "physicalType": "Float64", "description": "Domestic mail/absentee ballots counted (EAVS 2024 C8a).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_rej_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Count of rejected mail/absentee ballots (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_rej_late", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots rejected for missing the receipt deadline (EAVS 2024 C9b).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_rej_novotersign", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots rejected for missing voter signature (EAVS 2024 C9c).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_rej_nomatchsign", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots rejected for non-matching signature (EAVS 2024 C9e).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_cure_tot", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots flagged with a curable defect and offered cure (EAVS 2024 C7a).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_cure_count", "logicalType": "number", "physicalType": "Float64", "description": "Defective mail/absentee ballots successfully cured and counted (EAVS 2024 C7b).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_cure_rej", "logicalType": "number", "physicalType": "Float64", "description": "Defective mail/absentee ballots offered cure but ultimately rejected (EAVS 2024 C7c).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_return_rate", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise strict-binomial domestic mail return rate (mail_ret / mail_trans_tot).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_mail_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise strict-binomial mail rejection rate (mail_rej_tot / mail_ret; masked to NULL on mail-funnel conservation violations or registered mail-swap errata).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_mail_cure_success_rate", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise mail cure success rate (mail_cure_count / mail_cure_tot; exact alias of eavs_mail_cure_rate).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_mail_cure_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise mail cure rejection rate (mail_cure_rej / mail_cure_tot; Year >= 2024).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_mail_cure_rate", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise mail cure success rate (exact alias of eavs_mail_cure_success_rate).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_cured_share_of_returned_mail", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise cured mail ballots divided by returned mail ballots (Year >= 2022).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "state_mail_cure_success_rate", "logicalType": "number", "physicalType": "Float64", "description": "State-year matched-coverage mail cure success benchmark repeated on counties (2024+)."},
+        {"name": "state_mail_cure_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "State-year matched-coverage mail cure rejection benchmark repeated on counties (2024+)."},
+        {"name": "state_cured_share_of_returned_mail", "logicalType": "number", "physicalType": "Float64", "description": "State-year matched-coverage cured share of returned mail repeated on counties (2022+)."},
+        {"name": "state_mail_cure_share_sum_exceeds_one_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state-year cure success + rejection shares exceed 1.0."},
+        {"name": "eavs_unreturned_mail_count", "logicalType": "number", "physicalType": "Float64", "description": "Unreturned domestic mail ballots (eavs_mail_trans_tot - eavs_mail_ret; masked to NULL when mail-funnel conservation fails or on registered mail-swap errata).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_unreturned_mail_rate", "logicalType": "number", "physicalType": "Float64", "description": "Complement of county mail return rate (1 - eavs_mail_return_rate).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "state_admin_mail_sent", "logicalType": "number", "physicalType": "Float64", "description": "State administrative portal mail/absentee ballots sent/issued (NULL if unobserved).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_returned", "logicalType": "number", "physicalType": "Float64", "description": "State administrative portal mail/absentee ballots returned (NULL if unobserved).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_accepted", "logicalType": "number", "physicalType": "Float64", "description": "State administrative portal mail/absentee ballots accepted/counted.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_rejected", "logicalType": "number", "physicalType": "Float64", "description": "State administrative portal mail/absentee ballots rejected.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_cured", "logicalType": "number", "physicalType": "Float64", "description": "State administrative portal defective mail ballots cured.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "State administrative mail rejection rate (rejected / returned, fallback sent).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_cure_success_rate", "logicalType": "number", "physicalType": "Float64", "description": "State administrative cure success rate (cured / (cured + rejected)).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_admin_mail_source", "logicalType": "string", "physicalType": "Utf8", "description": "Source identifier for attached state administrative mail detail (e.g., ca_votecal)."},
+        {"name": "state_admin_mail_channel", "logicalType": "string", "physicalType": "Utf8", "description": "State administrative mail-ballot reporting channel/pipeline scope code."},
+        {"name": "state_admin_mail_conservation_bad_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state administrative mail-ballot funnel components violate conservation bounds."},
+        {"name": "has_state_admin_mail_detail", "logicalType": "boolean", "physicalType": "Boolean", "description": "True iff a state administrative mail source matched AND at least one numeric mail detail column is non-null."},
+        {"name": "usps_spm_on_time_pct", "logicalType": "number", "physicalType": "Float64", "description": "USPS Service Performance Measurement on-time delivery rate (percentage points [0, 100])."},
+        {"name": "usps_spm_on_time_plus1_pct", "logicalType": "number", "physicalType": "Float64", "description": "USPS Service Performance Measurement on-time + 1 day delivery rate (percentage points [0, 100])."},
+        {"name": "usps_spm_avg_days_to_deliver", "logicalType": "number", "physicalType": "Float64", "description": "USPS SPM county-rollup mean delivery transit time in calendar days (paired with usps_spm_election_mail_days_mean from late-risk table)."},
+        {"name": "usps_spm_zcta3_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of 3-digit ZCTA3 prefixes bridged into the county USPS SPM estimate.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "usps_spm_bridged_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when USPS SPM delivery metrics were attached via county rollup or ZCTA3 bridge."},
+        {"name": "estimated_unreturned_plus_rejected_mail", "logicalType": "number", "physicalType": "Float64", "description": "Sum of unreturned + rejected domestic mail ballots (requires non-null unreturned and eavs_mail_rej_tot, <= eavs_mail_trans_tot, and clean mail-funnel conservation).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "lost_votes_understate_caveat_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "Meredith et al. (2024) caveat flag: True when positive mail activity exists alongside non-null estimated_unreturned_plus_rejected_mail; NULL when that estimate is NULL."},
+        {"name": "mail_funnel_channel", "logicalType": "string", "physicalType": "Utf8", "description": "Selected 7-state mail lifecycle channel (preferring domestic_mail over combined)."},
+        {"name": "mail_funnel_requested_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel Stage 1 requested mail ballots.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_sent_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel Stage 2/3 mailed or issued ballots.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_returned_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel Stage 4 returned mail ballots.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_accepted_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel Stage 7 counted mail ballots.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_accepted_gt_returned_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when both mail_funnel_accepted_count and mail_funnel_returned_count are non-null and accepted > returned (upstream EAVS mail_count > mail_ret, e.g. FL 2024 Broward/Lake); False when accepted <= returned; NULL otherwise."},
+        {"name": "mail_funnel_rejected_late_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel mail ballots rejected as arriving after deadline.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_cured_count", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel Stage 6/6a cured or substituted mail ballots.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mail_funnel_unreturned_rate", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel unreturned mail rate (masked to NULL when mail_funnel_accepted_gt_returned_flag is True)."},
+        {"name": "mail_funnel_late_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "7-state funnel postal-late rejection share of returned ballots (masked to NULL when mail_funnel_accepted_gt_returned_flag is True)."},
+        {"name": "usps_spm_election_mail_ontime_pct", "logicalType": "number", "physicalType": "Float64", "description": "USPS Service Performance Measurement Election Mail on-time delivery rate (percentage points [0, 100])."},
+        {"name": "usps_spm_election_mail_days_mean", "logicalType": "number", "physicalType": "Float64", "description": "Late-risk model mean USPS SPM Election Mail transit time in days (paired with usps_spm_avg_days_to_deliver)."},
+        {"name": "usps_mod_has_sdc_or_mpfr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Kleene three-valued OR of usps_sdc_active_flag and usps_mpfr_lpc_affected_flag (True if either True; False only if both False; NULL if indeterminate)."},
+        {"name": "postal_delay_risk_tier", "logicalType": "string", "physicalType": "Utf8", "description": "Categorical postal-delay risk tier from mail lifecycle late-risk table."},
+        {"name": "usps_sdc_active_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a USPS Sorting and Delivery Center (SDC) affects the county in this cycle."},
+        {"name": "usps_mpfr_lpc_affected_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a USPS Mail Processing Facility Review (MPFR/LPC) affects the county."},
+        {"name": "usps_suspended_po_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of suspended or emergency-closed USPS post offices overlapping the county.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "noaa_ev_storm_exposure_tier", "logicalType": "string", "physicalType": "Utf8", "description": "Early-voting-window NOAA storm exposure tier from mail late-risk model."},
+        {"name": "mail_late_risk_kill_gate_passed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when LOSO cross-validation kill gate permits emitting mail_predicted_late_rate."},
+        {"name": "mail_predicted_late_rate", "logicalType": "number", "physicalType": "Float64", "description": "Model-predicted postal-late mail ballot rejection rate (NULL unless mail_late_risk_kill_gate_passed is True)."},
+        {"name": "usps_rto_gt50mi_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of county residences routed > 50 miles to a USPS hub post-RTO (Year >= 2026).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "usps_rto_majority_gt50mi_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when > 50% of county residences route > 50 miles post-RTO (Year >= 2026)."},
+        {"name": "usps_rto_mean_hub_distance_miles", "logicalType": "number", "physicalType": "Float64", "description": "Residential-weighted mean distance in miles to USPS hub post-RTO (Year >= 2026).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "usps_rto_imb_probe_stratum", "logicalType": "string", "physicalType": "Utf8", "description": "Intelligent Mail Barcode (IMb) probe sampling stratum (Year >= 2026)."},
+        {"name": "lif_mail_cure_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "State Law-in-Force indicator: statutory mail-ballot cure process on Election Day."},
+        {"name": "lif_mail_receipt_deadline_kind", "logicalType": "string", "physicalType": "Utf8", "description": "State Law-in-Force mail-ballot receipt deadline category (e.g., election_day/postmark)."},
+        {"name": "lif_all_mail_voting_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "State Law-in-Force indicator: universal all-mail general election."},
+        {"name": "lif_mail_excuse_required_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "State Law-in-Force indicator: excuse required to vote absentee by mail."}
+      ],
+      "quality": [
+        {
+          "id": "mart2-year-even",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
+          "mustBe": 0,
+          "description": "EAVS county mart Year must be a non-null even federal cycle."
+        },
+        {
+          "id": "mart2-ct-pr-2020-fips-null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Multi-legacy-county CT Planning Regions must keep county_fips_2020 NULL, and no row may place a 091xx Planning Region code into county_fips_2020."
+        },
+        {
+          "id": "mart2-completeness-tier-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_rollup_completeness_tier\" IS NULL OR \"dropped_muni_voter_share\" IS NULL OR \"is_partial_county_reporting\" IS NULL OR (\"dropped_muni_voter_share\" > 0.0 AND NOT \"is_partial_county_reporting\") OR (\"dropped_muni_voter_share\" >= 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_material') OR (\"dropped_muni_voter_share\" > 0.0 AND \"dropped_muni_voter_share\" < 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_minor') OR (\"dropped_muni_voter_share\" = 0.0 AND \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'partial_intra_county') OR (\"dropped_muni_voter_share\" = 0.0 AND NOT \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'complete')",
+          "mustBe": 0,
+          "description": "county_rollup_completeness_tier must match dropped_muni_voter_share and is_partial_county_reporting."
+        },
+        {
+          "id": "mart2-statistical-rollup-grain-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"geo_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"geo_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"geo_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
+          "mustBe": 0,
+          "description": "geo_reporting_grain and is_statistical_county_rollup must be non-null and agree (True iff geo_reporting_grain == 'municipality')."
+        },
+        {
+          "id": "mart2-excluded-errata-share-partial-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"excluded_errata_voter_share\" IS NULL OR \"excluded_errata_voter_share\" < 0.0 OR \"excluded_errata_voter_share\" > 1.0 OR (\"excluded_errata_voter_share\" > 0.0 AND NOT COALESCE(\"is_partial_county_reporting\", FALSE))",
+          "mustBe": 0,
+          "description": "excluded_errata_voter_share must be in [0, 1] and imply is_partial_county_reporting=True whenever positive."
+        },
+        {
+          "id": "mart2-vt-shift-quarantined",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (((\"Year\" = 2014 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2016 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'VT'))) AND (\"eavs_mail_trans_tot\" IS NOT NULL OR \"eavs_mail_ret\" IS NOT NULL OR \"eavs_mail_count\" IS NOT NULL OR \"eavs_mail_rej_tot\" IS NOT NULL OR \"eavs_mail_return_rate\" IS NOT NULL OR \"eavs_mail_rejection_rate\" IS NOT NULL OR \"estimated_unreturned_plus_rejected_mail\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "VT_S_TOWN_FIPS_SHIFT cycles (2014/2016/2020/2024 VT) must quarantine county-prefix EAVS mail counts and derived rates to NULL in mart_2."
+        },
+        {
+          "id": "mart2-mail-late-risk-kill-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (NOT COALESCE(\"mail_late_risk_kill_gate_passed\", FALSE)) AND \"mail_predicted_late_rate\" IS NOT NULL",
+          "mustBe": 0,
+          "description": "mail_predicted_late_rate must remain NULL unless mail_late_risk_kill_gate_passed."
+        },
+        {
+          "id": "mart2-usps-rto-temporal-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" < 2026 AND (\"usps_rto_gt50mi_share\" IS NOT NULL OR \"usps_rto_majority_gt50mi_flag\" IS NOT NULL OR \"usps_rto_mean_hub_distance_miles\" IS NOT NULL OR \"usps_rto_imb_probe_stratum\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "USPS post-RTO 2026 metrics must remain NULL on Year < 2026."
+        },
+        {
+          "id": "mart2-lost-votes-understate-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"estimated_unreturned_plus_rejected_mail\" IS NULL AND \"lost_votes_understate_caveat_flag\" IS NOT NULL) OR (\"estimated_unreturned_plus_rejected_mail\" IS NOT NULL AND (\"lost_votes_understate_caveat_flag\" IS NULL OR ((COALESCE(\"eavs_mail_trans_tot\", 0) > 0 OR COALESCE(\"eavs_mail_ret\", 0) > 0 OR COALESCE(\"eavs_mail_rej_tot\", 0) > 0) AND NOT \"lost_votes_understate_caveat_flag\") OR ((COALESCE(\"eavs_mail_trans_tot\", 0) <= 0 AND COALESCE(\"eavs_mail_ret\", 0) <= 0 AND COALESCE(\"eavs_mail_rej_tot\", 0) <= 0) AND \"lost_votes_understate_caveat_flag\")))",
+          "mustBe": 0,
+          "description": "lost_votes_understate_caveat_flag must be NULL when estimated_unreturned_plus_rejected_mail is NULL, else reflect positive EAVS mail."
+        },
+        {
+          "id": "mart2-est-lost-votes-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"estimated_unreturned_plus_rejected_mail\" IS NOT NULL AND (\"eavs_mail_rej_tot\" IS NULL OR \"eavs_mail_trans_tot\" IS NULL OR \"eavs_mail_ret\" IS NULL OR \"eavs_mail_ret\" > \"eavs_mail_trans_tot\" OR \"eavs_mail_rej_tot\" > \"eavs_mail_ret\" OR (\"eavs_mail_count\" IS NOT NULL AND (\"eavs_mail_count\" > \"eavs_mail_ret\" OR (\"eavs_mail_count\" + \"eavs_mail_rej_tot\") > \"eavs_mail_ret\")) OR ABS(\"estimated_unreturned_plus_rejected_mail\" - ((\"eavs_mail_trans_tot\" - \"eavs_mail_ret\") + \"eavs_mail_rej_tot\")) > 1e-6)",
+          "mustBe": 0,
+          "description": "estimated_unreturned_plus_rejected_mail requires non-null eavs_mail_rej_tot, eavs_mail_ret <= eavs_mail_trans_tot, eavs_mail_rej_tot <= eavs_mail_ret, strict (eavs_mail_count + eavs_mail_rej_tot) <= eavs_mail_ret, and exact conservation (trans - ret) + rej."
+        },
+        {
+          "id": "mart2-state-admin-mail-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"state_admin_mail_accepted\" IS NOT NULL AND \"state_admin_mail_rejected\" IS NOT NULL AND \"state_admin_mail_returned\" IS NOT NULL AND (\"state_admin_mail_accepted\" + \"state_admin_mail_rejected\" > \"state_admin_mail_returned\") AND (\"state_admin_mail_rejection_rate\" IS NOT NULL OR \"state_admin_mail_cure_success_rate\" IS NOT NULL OR COALESCE(\"state_admin_mail_conservation_bad_flag\", FALSE) = FALSE)",
+          "mustBe": 0,
+          "description": "When state_admin_mail_accepted + state_admin_mail_rejected > state_admin_mail_returned, state_admin_mail_conservation_bad_flag must be True and both rejection and cure success rates must be NULL."
+        },
+        {
+          "id": "mart2-mail-funnel-rates-masked-on-acc-gt-ret",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"mail_funnel_accepted_gt_returned_flag\" IS TRUE AND (\"mail_funnel_unreturned_rate\" IS NOT NULL OR \"mail_funnel_late_rejection_rate\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "mail_funnel_unreturned_rate and mail_funnel_late_rejection_rate must be NULL when mail_funnel_accepted_gt_returned_flag is True."
+        },
+        {
+          "id": "mart2-mail-funnel-accepted-gt-returned-consistent",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ((\"mail_funnel_accepted_count\" IS NULL OR \"mail_funnel_returned_count\" IS NULL) AND \"mail_funnel_accepted_gt_returned_flag\" IS NOT NULL) OR (\"mail_funnel_accepted_count\" IS NOT NULL AND \"mail_funnel_returned_count\" IS NOT NULL AND (\"mail_funnel_accepted_gt_returned_flag\" IS NULL OR (\"mail_funnel_accepted_count\" > \"mail_funnel_returned_count\" AND NOT \"mail_funnel_accepted_gt_returned_flag\") OR (\"mail_funnel_accepted_count\" <= \"mail_funnel_returned_count\" AND \"mail_funnel_accepted_gt_returned_flag\")))",
+          "mustBe": 0,
+          "description": "mail_funnel_accepted_gt_returned_flag must match accepted > returned with null parity."
+        },
+        {
+          "id": "every_state_and_year",
+          "description": "Every state has every year the table covers.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_state"
+            ]
+          }
+        },
+        {
+          "id": "every_county",
+          "description": "A state and year with any county has all of them.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", c.\"State_Abbr\", c.county_fips_2022, c.county_name FROM dim_county_2022 c JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) y ON y.\"State_Abbr\" = c.\"State_Abbr\" LEFT JOIN (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.county_fips_2022 = c.county_fips_2022 WHERE t.county_fips_2022 IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', c.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', c.county_fips_2022, ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_county_2022"
+            ]
+          }
+        },
+        {
+          "id": "state_total_fits",
+          "description": "A state's total is within 8 times its usual total in the elections up to eight years away.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "WITH totals AS (SELECT t.\"Year\", t.\"State_Abbr\", n.item, sum(CASE n.item WHEN 'eavs_mail_trans_tot' THEN CAST(t.eavs_mail_trans_tot AS DOUBLE) WHEN 'eavs_mail_ret' THEN CAST(t.eavs_mail_ret AS DOUBLE) WHEN 'eavs_mail_count' THEN CAST(t.eavs_mail_count AS DOUBLE) WHEN 'eavs_mail_rej_tot' THEN CAST(t.eavs_mail_rej_tot AS DOUBLE) END) AS total, count(CASE n.item WHEN 'eavs_mail_trans_tot' THEN CAST(t.eavs_mail_trans_tot AS DOUBLE) WHEN 'eavs_mail_ret' THEN CAST(t.eavs_mail_ret AS DOUBLE) WHEN 'eavs_mail_count' THEN CAST(t.eavs_mail_count AS DOUBLE) WHEN 'eavs_mail_rej_tot' THEN CAST(t.eavs_mail_rej_tot AS DOUBLE) END) AS counties FROM ${object} t CROSS JOIN (VALUES ('eavs_mail_trans_tot'), ('eavs_mail_ret'), ('eavs_mail_count'), ('eavs_mail_rej_tot')) n(item) GROUP BY 1, 2, 3), fits AS (SELECT t.\"Year\", t.\"State_Abbr\", t.item, t.total, median(o.total) AS would_fit FROM totals t JOIN totals o ON o.\"State_Abbr\" = t.\"State_Abbr\" AND o.item = t.item AND o.\"Year\" <> t.\"Year\" AND abs(o.\"Year\" - t.\"Year\") <= 8 AND o.total IS NOT NULL AND o.counties * 2 >= t.counties WHERE t.total IS NOT NULL GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2) SELECT f.\"Year\", f.\"State_Abbr\", f.item, f.total, f.would_fit FROM fits f WHERE greatest(f.total, f.would_fit) >= 1000 AND (f.total > 8 * f.would_fit OR f.total * 8 < f.would_fit) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'state_total_fits' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', f.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(f.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', f.item, ' %')))",
+            "from": [
+              "checked_answers"
+            ]
+          }
+        },
+        {
+          "id": "mail_rejections_fit",
+          "description": "Fewer than 3 in 10 returned mail ballots are rejected.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT t.\"Year\", t.\"State_Abbr\", t.county_fips_2022, t.eavs_mail_ret, t.eavs_mail_rej_tot, round(t.eavs_mail_rejection_rate, 3) AS share FROM ${object} t WHERE t.eavs_mail_rejection_rate >= 0.3 AND t.eavs_mail_ret >= 100 AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'mail_rejections_fit' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', t.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(t.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', t.county_fips_2022, ' %')))",
+            "from": [
+              "checked_answers"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

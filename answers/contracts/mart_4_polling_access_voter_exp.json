@@ -1,0 +1,296 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mart_4_polling_access_voter_exp",
+  "version": "1.0.0",
+  "name": "Polling places, drop boxes and waits by county",
+  "status": "active",
+  "description": {
+    "purpose": "Polling places, drop boxes, poll workers, distance and wait times in each county. Combines many sources. Some wait times are estimates.",
+    "limitations": "Continuous live polling wait telemetry strictly excludes right-censored coded interval feeds (such as LA County 06037 code 61 = >1 hour) and never mixes off-cycle canary ticks into prior election years; verified consolidation and catchment-distance shocks remain published even when synthetic county MRP point estimates are suppressed by the CV KILL gate. HUD ZIP-to-county SPAE estimates carry small-sample uncertainty; county point estimates (spae_county_wait_mean_minutes, spae_county_wait_over_30m_share, spae_county_polling_difficult_share, spae_county_equipment_problem_rate) are suppressed to NULL whenever spae_county_unweighted_n < 10 (preserving spae_county_unweighted_n for sample-size audits). eavs_voters_per_pollworker uses in-person turnout (turnout_ed + turnout_ev, requiring explicit -88/-77 sentinel when either sibling mode is NULL and strictly positive total > 0, never falling back to all-mail turnout_tot) and masks fractional pworker_tot < 1.0, Section D/F errata rows (2012 TX pollplace-copied-into-turnout swap, IL 2020, RI 2020, OH 2008), Election-Day-only statutory floors where pworker_tot == 4 * precinct_tot across >=95% of reporting units (e.g., MA 2022/2024, flagged via eavs_pworker_statutory_floor_flag=True), < 2% in-person turnout share counties (all-mail regimes where in-person denominator < 0.02 * eavs_turnout_tot), and extreme uncalibrated outliers (> 5,000 voters/pollworker when pworker_tot <= 5). Single-city polling registry feeds (ma_cambridge_ed, ma_boston_ed, mi_detroit_ed, wi_milwaukee_ed) set registry_is_partial_county_feed=True and record the covered municipality in registry_covered_jurisdiction_name. ces_county_vv_turnout_rate and ces_county_self_turnout_rate are suppressed to NULL whenever ces_county_unweighted_n < 10 (preserving ces_county_unweighted_n); exercise margin-of-error caution on small-sample counties with 10 <= n < 30. ces_county_self_turnout_rate exhibits substantial social-desirability over-reporting bias relative to validated ces_county_vv_turnout_rate (inspect distribution medians directly across cycles rather than fixed point values); prefer validated turnout for causal or cross-county comparisons. vote_center_indicator in county_polling_shock_features is a multi-precinct-site ratio proxy (precincts_per_ed_site_2024 >= 2.0), NOT statutory countywide vote-center authorization; states without statutory vote centers (e.g., NY) may show True, and 2024|NY|36097/36105 reflect anomalous EAVS 2024 polling-place drops to 1-2 sites. EAVS-derived consolidation_load_spike_gt100pct and site_load_spike_pct are masked to NULL when eavs_turnout_ed is missing or < 100 (e.g., all-mail/low-ED CA 06011, UT 49055, TX 48261); use caution on early-voting-heavy counties (e.g., GA 13011) where Election-Day site ratios amplify small denominators. nc_polling_site_exit_rate_next_cycle is a forward-looking t -> t+2 outcome (including 2024 -> 2026 pre-election registry exit) and must not be used as a contemporaneous predictor of cycle-t outcomes. consolidation_shock_source == 'publici_2012_2020' is vintage-gated strictly to Year <= 2020 and masked to NULL on later cycles. Connecticut CES legacy county rows (09001-09015) are bitemporally bridged onto 2022+ Planning Regions (09110-09190) using voter shares from bridge_county_2020_2022 and flagged via ces_geo_bridged_ct_flag=True. NOAA GHCN Election-Day boolean flags (ghcn_ed_rain_any_flag, ghcn_ed_heavy_rain_flag, ghcn_ed_freeze_flag) are masked to NULL whenever the underlying precipitation or temperature observation is missing (never coerced to False). Census LODES 8 commuting shares (lodes_*) are static latest-vintage cross-sectional county covariates repeated across election years; do not interpret as time-varying within-county panel shocks. Chen et al. (2016) smartphone wait times (chen_2016_wait_*) and has_chen_2016_wait_times are strictly scoped to non-CT-PR Year == 2016 via county_fips_2020 (masked to NULL / False on CT 2022+ Planning Regions); EB point estimates (chen_2016_wait_min_ebayes, chen_2016_wait_racial_gap_ebayes) are masked to NULL when chen_2016_wait_n < 30 while preserving chen_2016_wait_n, and racial-gap estimates can exhibit high variance in small minority samples. Tenex ElectionLink hourly check-in telemetry (tenex_*) is strictly matched on (county_fips_2022, Year) for Year in {2024, 2026}; tenex_ed_checkins_total sums election_day check-ins only and remains NULL for early-voting-only counties. State-year drop-box benchmarks (state_dropbox_mail_return_share, state_dropboxes_per_100k_registered) are 80% matched-coverage state-cycle ratios (Year >= 2022) repeated across counties for context; county-grain dropbox and new-pollworker shares (eavs_dropbox_*, eavs_new_pollworker_share) are gated to Year >= 2022. County-year grain covers 50 states + DC county equivalents and excludes Alaska's statewide reporter (02000), all 5 U.S. territories (AS/GU/MP/PR/VI), Maine's UOCAVA-ME statewide unit, and multi-county Wisconsin towns, which are reported in statewide tables (state_rates, mart_1, mart_5), timeseries, and town/VCU tables rather than county-grain marts. New England (CT, MA, ME, NH, RI, VT) and Wisconsin administer and report EAVS at town/municipality grain rolled up into statistical counties (geo_reporting_grain='municipality', is_statistical_county_rollup=True; IL and MO counties with separate municipal boards use 'county_and_board'), while Michigan administers elections across ~1,520 cities/townships even though it reports EAVS rolled up to 83 counties. Vermont shifted S*-town FIPS cycles (VT_S_TOWN_FIPS_SHIFT: 2014, 2016, 2020, 2024) quarantine corrupted county-prefix EAVS metrics in mart_2/3/4/6/7 while preserving statewide totals in mart_1 and state_rates. Single-city polling feeds (Cambridge/Boston MA, Detroit MI, Milwaukee WI) cover only one municipality inside their statistical county, and Census ALFIN fiscal denominators distinguish county-government-only totals from all-local-units-combined totals where county governments were abolished (e.g., 9 of 14 MA counties, CT, and RI)."
+  },
+  "schema": [
+    {
+      "id": "mart_4_polling_access_voter_exp",
+      "name": "mart_4_polling_access_voter_exp",
+      "physicalName": "mart_4_polling_access_voter_exp.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county in one election year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},
+        {"name": "eavs_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of EAVS reporting jurisdictions aggregated into this row.", "logicalTypeOptions": {"minimum": 1}},
+        {"name": "is_partial_county_reporting", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a county row has incomplete within-county jurisdiction reporting or belongs to a state-year with dropped municipalities (dropped_muni_voter_share > 0)."},
+        {"name": "dropped_muni_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "State-year share of registered/turnout voter weight excluded from the county spine due to null county_fips_2022 (e.g., multi-county MCDs).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "county_rollup_completeness_tier", "logicalType": "string", "physicalType": "Utf8", "description": "County aggregation completeness tier: complete, partial_intra_county, partial_dropped_mcds_minor (< 5%), or partial_dropped_mcds_material (>= 5%)."},
+        {"name": "has_upstream_errata_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this county-year (or state-year) intersects a documented raw EAC workbook defect in eavs/assets/upstream_errata.csv; raw L1 counts stay retained while affected derived metrics are masked to NULL in owning marts."},
+        {"name": "geo_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Underlying EAVS jurisdiction reporting grain rolled into this county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide')."},
+        {"name": "is_statistical_county_rollup", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county row is a statistical Census rollup of municipal/town EAVS reporters rather than a single county election board (CT, MA, ME, NH, RI, VT, WI)."},
+        {"name": "excluded_errata_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of registered voters excluded before county aggregation due to single-municipality upstream EAVS errata (0.0 when no errata units were excluded).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_ed", "logicalType": "number", "physicalType": "Float64", "description": "Election-Day in-person ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_ev", "logicalType": "number", "physicalType": "Float64", "description": "Early in-person ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_mail", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_dropbox_tot", "logicalType": "number", "physicalType": "Float64", "description": "Ballot drop boxes deployed (EAVS 2022+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_mail_ret_dropbox_tot", "logicalType": "number", "physicalType": "Float64", "description": "Mail/absentee ballots returned via ballot drop boxes (EAVS 2022+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_dropbox_mail_return_share", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise share of returned mail ballots deposited via drop boxes (2022+)."},
+        {"name": "eavs_dropboxes_per_100k_registered", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise drop boxes per 100,000 registered voters (2022+)."},
+        {"name": "state_dropbox_mail_return_share", "logicalType": "number", "physicalType": "Float64", "description": "State-year matched-coverage drop-box share of returned mail repeated on counties (2022+)."},
+        {"name": "state_dropboxes_per_100k_registered", "logicalType": "number", "physicalType": "Float64", "description": "State-year matched-coverage drop boxes per 100k registered repeated on counties (2022+)."},
+        {"name": "eavs_pworker_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total poll workers serving in EAVS Section D.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_new", "logicalType": "number", "physicalType": "Float64", "description": "Newly recruited first-time poll workers (EAVS 2022+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_new_pollworker_share", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise share of poll workers who are newly recruited (2022+).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_voters_per_pollworker", "logicalType": "number", "physicalType": "Float64", "description": "In-person ballots (turnout_ed + turnout_ev, requiring explicit -88/-77 sentinel when either sibling mode is NULL and strictly positive total > 0, never falling back to all-mail turnout_tot) divided by poll workers; masks pworker_tot < 1.0, TX 2012 pollplace-into-turnout swaps, statewide pworker_tot literal-zero cycles, all-mail/low in-person regimes (< 2% in-person share), Section D/F errata rows, and outliers > 5,000 when pworker_tot <= 5.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_statutory_floor_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when reported EAVS pollworker counts equal a 4x statutory Election Day precinct floor (e.g. MA 2022/2024), masking eavs_voters_per_pollworker (mart_4/mart_9) and eavs_in_person_voters_per_pollworker (mart_5) to NULL while retaining raw pworker_tot."},
+        {"name": "publici_state_site_count", "logicalType": "number", "physicalType": "Float64", "description": "State-year total polling places from PublicI 2012-2020 panel (repeated on counties).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "publici_state_precinct_count", "logicalType": "number", "physicalType": "Float64", "description": "State-year total precincts from PublicI 2012-2020 panel (repeated on counties).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "registry_polling_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "County count of polling sites in the 50-feed national registry (Year >= 2024).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "registry_dropbox_count", "logicalType": "integer", "physicalType": "Int64", "description": "County count of ballot drop-box sites in the 50-feed national registry (Year >= 2024).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "registry_early_vote_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "County count of early-voting/vote-center sites in the national registry (Year >= 2024).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "registry_ada_accessible_share", "logicalType": "number", "physicalType": "Float64", "description": "Mean share of county national-registry sites marked ADA accessible (Year >= 2024)."},
+        {"name": "registry_is_partial_county_feed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the attached live polling-place registry covers only a single municipality inside a multi-municipality county (e.g. Boston, Cambridge, Detroit, Milwaukee)."},
+        {"name": "registry_covered_jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the single municipality covered when registry_is_partial_county_feed is True; NULL for full-county polling registries."},
+        {"name": "pdf_dropbox_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "County count of drop-box locations extracted from FL/MD official PDFs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "pdf_ev_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "County count of early-voting sites extracted from FL official PDFs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_state_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE statewide mean reported polling-place wait time in minutes."},
+        {"name": "spae_state_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE statewide share of in-person voters waiting > 30 minutes."},
+        {"name": "spae_state_polling_difficult_share", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE statewide share reporting difficulty finding their polling place."},
+        {"name": "spae_state_reg_problem_rate", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE statewide share reporting voter-registration problems at the polls."},
+        {"name": "spae_state_confidence_own_share", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE statewide share confident their own ballot was counted accurately."},
+        {"name": "spae_county_unweighted_n", "logicalType": "integer", "physicalType": "Int64", "description": "Unweighted MIT SPAE respondent count mapped to county via HUD ZIP crosswalk (preserved even when < 10 while county point estimates are suppressed).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_county_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE county mean wait time in minutes (suppressed to NULL when spae_county_unweighted_n < 10)."},
+        {"name": "spae_county_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE county share waiting > 30 minutes (NULL when spae_county_unweighted_n < 10)."},
+        {"name": "spae_county_polling_difficult_share", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE county share reporting polling-place difficulty (NULL when spae_county_unweighted_n < 10)."},
+        {"name": "spae_county_equipment_problem_rate", "logicalType": "number", "physicalType": "Float64", "description": "MIT SPAE county share reporting voting-equipment problems (NULL when spae_county_unweighted_n < 10)."},
+        {"name": "ces_county_unweighted_n", "logicalType": "integer", "physicalType": "Int64", "description": "Unweighted Cumulative CES respondent count in the county-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "ces_county_vv_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Cumulative CES county voter-file-validated turnout rate."},
+        {"name": "ces_county_self_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Cumulative CES county self-reported turnout rate (WARNING: social-desirability over-reporting bias; median ~99.7% vs ~55.4% validated ces_county_vv_turnout_rate)."},
+        {"name": "ces_county_mode_mail_share", "logicalType": "number", "physicalType": "Float64", "description": "Cumulative CES county share of voters casting ballots by mail/absentee."},
+        {"name": "ces_state_vv_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "Cumulative CES statewide voter-file-validated turnout rate."},
+        {"name": "ces_state_mode_mail_share", "logicalType": "number", "physicalType": "Float64", "description": "Cumulative CES statewide share of voters casting ballots by mail/absentee."},
+        {"name": "ghcn_ed_station_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of NOAA GHCN weather stations reporting Election-Day observations in county.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "ghcn_ed_prcp_mean_mm", "logicalType": "number", "physicalType": "Float64", "description": "Mean Election-Day precipitation across county GHCN stations (millimeters).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "ghcn_ed_rain_any_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when mean Election-Day precipitation > 0 mm (NULL if observation/stations absent)."},
+        {"name": "ghcn_ed_heavy_rain_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when heavy Election-Day rain threshold is met (NULL if observation/stations absent)."},
+        {"name": "ghcn_ed_snow_mean_mm", "logicalType": "number", "physicalType": "Float64", "description": "Mean Election-Day snowfall across county GHCN stations (millimeters).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "ghcn_ed_tmax_mean_c", "logicalType": "number", "physicalType": "Float64", "description": "Mean Election-Day daily maximum temperature across county GHCN stations (deg C)."},
+        {"name": "ghcn_ed_tmin_mean_c", "logicalType": "number", "physicalType": "Float64", "description": "Mean Election-Day daily minimum temperature across county GHCN stations (deg C)."},
+        {"name": "ghcn_ed_freeze_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Election-Day minimum temperature <= 0 C (NULL if observation/stations absent)."},
+        {"name": "ghcn_ev_prcp_mean_daily_mm", "logicalType": "number", "physicalType": "Float64", "description": "Mean daily precipitation over the county early-voting window (millimeters).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "ghcn_ev_rainy_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of early-voting days with measurable precipitation in county."},
+        {"name": "ghcn_ev_snow_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of early-voting days with measurable snowfall in county."},
+        {"name": "lodes_rac_total_jobs", "logicalType": "number", "physicalType": "Float64", "description": "Census LODES 8 resident-area jobs (masked if rac_year != wac_year). Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "lodes_wac_total_jobs", "logicalType": "number", "physicalType": "Float64", "description": "Census LODES 8 workplace-area jobs. Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "lodes_jobs_to_resident_workers_ratio", "logicalType": "number", "physicalType": "Float64", "description": "Ratio of LODES workplace jobs to resident workers (masked if rac_year != wac_year). Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year)."},
+        {"name": "lodes_res_cross_county_commute_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of resident workers commuting to another county. Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year)."},
+        {"name": "lodes_res_out_of_state_commute_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of resident workers commuting out of state. Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year)."},
+        {"name": "lodes_work_cross_county_inflow_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of workplace jobs held by workers commuting from another county. Static latest-vintage cross-sectional covariate (look-ahead when lodes_od_year > Year)."},
+        {"name": "lodes_od_year", "logicalType": "integer", "physicalType": "Int64", "description": "Latest-vintage Census LODES 8 OD/WAC/RAC data year applied as a static cross-sectional county covariate (look-ahead when lodes_od_year > Year)."},
+        {"name": "polling_wait_minutes_live_mean", "logicalType": "number", "physicalType": "Float64", "description": "Mean continuous live polling-place wait time in minutes (NULL on non-continuous/coded telemetry).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "polling_wait_minutes_live_p90", "logicalType": "number", "physicalType": "Float64", "description": "90th-percentile continuous live polling-place wait time in minutes (NULL on non-continuous/coded telemetry).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "polling_wait_live_site_count", "logicalType": "integer", "physicalType": "Int32", "description": "Count of polling sites reporting live wait telemetry in the county-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "polling_wait_coded_gt60min_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of live telemetry reports falling in coded > 60-minute interval."},
+        {"name": "polling_wait_telemetry_scale_type", "logicalType": "string", "physicalType": "Utf8", "description": "Measurement scale of attached live wait telemetry (continuous, coded interval, or mixed)."},
+        {"name": "consolidation_load_spike_gt100pct", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when polling-site consolidation increased voter load per site by > 100%."},
+        {"name": "distance_jump_gt025mi", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when mean polling-site catchment radius jumped by > 0.25 miles."},
+        {"name": "catchment_radius_jump_miles", "logicalType": "number", "physicalType": "Float64", "description": "Inter-cycle change in estimated polling-site catchment radius (miles)."},
+        {"name": "site_load_spike_pct", "logicalType": "number", "physicalType": "Float64", "description": "Percent change in assigned voters or precincts per polling site across cycles (percent change (%, signed), unbounded above 100)."},
+        {"name": "consolidation_shock_source", "logicalType": "string", "physicalType": "Utf8", "description": "Data source backing polling-place consolidation shock metrics (publici_2012_2020 strictly gated to Year <= 2020)."},
+        {"name": "density_calibrated_site_load", "logicalType": "number", "physicalType": "Float64", "description": "Population-density-calibrated voters per polling site."},
+        {"name": "vote_center_indicator", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when county operates consolidated vote centers."},
+        {"name": "ces_geo_bridged_ct_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Connecticut legacy county CES/shock rows were bridged onto 2022+ PRs."},
+        {"name": "mrp_wait_minutes_mean", "logicalType": "number", "physicalType": "Float64", "description": "Multilevel regression and poststratification (MRP) modeled county polling-place wait time in minutes (NULL unless mrp_kill_gate_passed is True).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "mrp_kill_gate_passed", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when MRP wait-time model passed cross-validation kill gate."},
+        {"name": "wait_model_mode", "logicalType": "string", "physicalType": "Utf8", "description": "Wait-time reporting mode (mrp_validated, descriptive_shock_and_telemetry_only, or telemetry_only)."},
+        {"name": "chen_2016_wait_min_ebayes", "logicalType": "number", "physicalType": "Float64", "description": "Chen et al. (2016) empirical-Bayes mean Election-Day smartphone wait time in minutes (Year == 2016, non-CT-PR only; masked to NULL when chen_2016_wait_n < 30).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "chen_2016_wait_racial_gap_ebayes", "logicalType": "number", "physicalType": "Float64", "description": "Chen et al. (2016) empirical-Bayes Black minus White smartphone wait-time gap in minutes (Year == 2016, non-CT-PR only; masked to NULL when chen_2016_wait_n < 30; exercise caution for small minority subgroup samples)."},
+        {"name": "chen_2016_wait_n", "logicalType": "integer", "physicalType": "Int64", "description": "Chen et al. (2016) smartphone-ping sample size in county (Year == 2016, non-CT-PR only; preserved even when EB wait metrics are masked on chen_2016_wait_n < 30).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "tenex_hourly_telemetry_available_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Tenex ElectionLink hourly check-in telemetry exists (Year in {2024, 2026})."},
+        {"name": "tenex_ed_checkins_total", "logicalType": "integer", "physicalType": "Int64", "description": "Tenex ElectionLink Election-Day check-ins sum (early-vote-only counties remain NULL).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "nc_polling_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of deduplicated North Carolina polling sites in the county-cycle (2020-2026).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "nc_polling_site_exit_rate_next_cycle", "logicalType": "number", "physicalType": "Float64", "description": "Forward-looking t -> t+2 share of North Carolina polling sites absent in the next cycle (including 2024 -> 2026 pre-election registry exit; NOT contemporaneous)."},
+        {"name": "has_chen_2016_wait_times", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Chen et al. (2016) smartphone wait times attach (Year == 2016, non-CT-PR; chen_2016_wait_min_ebayes and chen_2016_wait_racial_gap_ebayes remain NULL when chen_2016_wait_n < 30)."},
+        {"name": "ers_rucc_2023", "logicalType": "integer", "physicalType": "Int64", "description": "USDA ERS 2023 Rural-Urban Continuum Code (1=most metro to 9=most rural; Year >= 2020).", "logicalTypeOptions": {"minimum": 1, "maximum": 9}},
+        {"name": "ers_uic_2024", "logicalType": "integer", "physicalType": "Int64", "description": "USDA ERS 2024 Urban Influence Code (1 to 12; Year >= 2020).", "logicalTypeOptions": {"minimum": 1, "maximum": 12}},
+        {"name": "ers_rural_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when ers_rucc_2023 >= 4 (non-metro county; NULL before Year=2020)."}
+      ],
+      "quality": [
+        {
+          "id": "mart4-year-even",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
+          "mustBe": 0,
+          "description": "EAVS county mart Year must be a non-null even federal cycle."
+        },
+        {
+          "id": "mart4-ct-pr-2020-fips-null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Multi-legacy-county CT Planning Regions must keep county_fips_2020 NULL, and no row may place a 091xx Planning Region code into county_fips_2020."
+        },
+        {
+          "id": "mart4-completeness-tier-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_rollup_completeness_tier\" IS NULL OR \"dropped_muni_voter_share\" IS NULL OR \"is_partial_county_reporting\" IS NULL OR (\"dropped_muni_voter_share\" > 0.0 AND NOT \"is_partial_county_reporting\") OR (\"dropped_muni_voter_share\" >= 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_material') OR (\"dropped_muni_voter_share\" > 0.0 AND \"dropped_muni_voter_share\" < 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_minor') OR (\"dropped_muni_voter_share\" = 0.0 AND \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'partial_intra_county') OR (\"dropped_muni_voter_share\" = 0.0 AND NOT \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'complete')",
+          "mustBe": 0,
+          "description": "county_rollup_completeness_tier must match dropped_muni_voter_share and is_partial_county_reporting."
+        },
+        {
+          "id": "mart4-statistical-rollup-grain-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"geo_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"geo_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"geo_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
+          "mustBe": 0,
+          "description": "geo_reporting_grain and is_statistical_county_rollup must be non-null and agree (True iff geo_reporting_grain == 'municipality')."
+        },
+        {
+          "id": "mart4-excluded-errata-share-partial-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"excluded_errata_voter_share\" IS NULL OR \"excluded_errata_voter_share\" < 0.0 OR \"excluded_errata_voter_share\" > 1.0 OR (\"excluded_errata_voter_share\" > 0.0 AND NOT COALESCE(\"is_partial_county_reporting\", FALSE))",
+          "mustBe": 0,
+          "description": "excluded_errata_voter_share must be in [0, 1] and imply is_partial_county_reporting=True whenever positive."
+        },
+        {
+          "id": "mart4-ers-rural-flag-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"ers_rucc_2023\" IS NULL) <> (\"ers_rural_flag\" IS NULL) OR (\"ers_rucc_2023\" IS NOT NULL AND ((\"ers_rucc_2023\" >= 4 AND NOT \"ers_rural_flag\") OR (\"ers_rucc_2023\" < 4 AND \"ers_rural_flag\"))) OR (\"Year\" < 2020 AND (\"ers_rucc_2023\" IS NOT NULL OR \"ers_uic_2024\" IS NOT NULL OR \"ers_rural_flag\" IS NOT NULL))",
+          "mustBe": 0,
+          "description": "ers_rural_flag must match ers_rucc_2023 >= 4 and stay NULL before 2020."
+        },
+        {
+          "id": "mart4-mrp-kill-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (NOT COALESCE(\"mrp_kill_gate_passed\", FALSE)) AND \"mrp_wait_minutes_mean\" IS NOT NULL",
+          "mustBe": 0,
+          "description": "mrp_wait_minutes_mean must remain NULL unless mrp_kill_gate_passed."
+        },
+        {
+          "id": "mart4-chen-2016-scope-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"Year\" <> 2016 OR \"county_fips_2022\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) AND (\"chen_2016_wait_min_ebayes\" IS NOT NULL OR \"chen_2016_wait_racial_gap_ebayes\" IS NOT NULL OR \"chen_2016_wait_n\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Chen 2016 wait times must remain NULL outside Year=2016 or in CT PRs."
+        },
+        {
+          "id": "mart4-has-chen-2016-cycle-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_chen_2016_wait_times\" IS NULL OR (\"has_chen_2016_wait_times\" AND (\"Year\" <> 2016 OR \"county_fips_2022\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')))",
+          "mustBe": 0,
+          "description": "has_chen_2016_wait_times must be non-null and False outside Year=2016 or in CT PRs."
+        },
+        {
+          "id": "mart4-voters-per-pollworker-positive",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_voters_per_pollworker\" IS NOT NULL AND \"eavs_voters_per_pollworker\" <= 0.0",
+          "mustBe": 0,
+          "description": "eavs_voters_per_pollworker must remain strictly positive or NULL."
+        },
+        {
+          "id": "mart4-voters-per-pollworker-in-person-regime",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_voters_per_pollworker\" IS NOT NULL AND (((\"Year\" = 2006 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2012 AND \"State_Abbr\" = 'TX') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2022 AND \"State_Abbr\" = 'MA') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'MA')) OR (\"eavs_turnout_tot\" IS NOT NULL AND \"eavs_turnout_tot\" > 0 AND (COALESCE(\"eavs_turnout_ed\", 0.0) + COALESCE(\"eavs_turnout_ev\", 0.0)) / \"eavs_turnout_tot\" < 0.02))",
+          "mustBe": 0,
+          "description": "eavs_voters_per_pollworker must remain NULL on statewide pollplace-turnout swap errata (2012 TX) and when in-person turnout is < 2% of total turnout."
+        },
+        {
+          "id": "mart4-tenex-cycle-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" NOT IN (2024, 2026) AND (\"tenex_hourly_telemetry_available_flag\" OR \"tenex_ed_checkins_total\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Tenex ElectionLink telemetry is gated strictly to 2024 and 2026 cycles."
+        },
+        {
+          "id": "mart4-ces-county-min-n",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"ces_county_unweighted_n\" IS NOT NULL AND \"ces_county_unweighted_n\" < 10 AND (\"ces_county_vv_turnout_rate\" IS NOT NULL OR \"ces_county_self_turnout_rate\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "County CES turnout rates must remain NULL when ces_county_unweighted_n < 10."
+        },
+        {
+          "id": "mart4-noncontinuous-telemetry-no-continuous-minutes",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"polling_wait_telemetry_scale_type\" IN ('categorical_text', 'coded_interval_right_censored') AND (\"polling_wait_minutes_live_mean\" IS NOT NULL OR \"polling_wait_minutes_live_p90\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Non-continuous wait telemetry must not populate continuous live-minute stats."
+        },
+        {
+          "id": "mart4-snapshot-vintage-gates",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"Year\" < 2020 AND (\"lodes_rac_total_jobs\" IS NOT NULL OR \"lodes_wac_total_jobs\" IS NOT NULL OR \"lodes_od_year\" IS NOT NULL)) OR (\"Year\" < 2024 AND (\"registry_polling_site_count\" IS NOT NULL OR \"registry_dropbox_count\" IS NOT NULL OR \"registry_early_vote_site_count\" IS NOT NULL)) OR (\"Year\" > 2020 AND \"consolidation_shock_source\" = 'publici_2012_2020')",
+          "mustBe": 0,
+          "description": "LODES 8 covariates require Year >= 2020, 2024 polling registry requires Year >= 2024, and publici_2012_2020 shocks must stay NULL on Year > 2020."
+        },
+        {
+          "id": "mart4-spae-county-min-n",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"spae_county_unweighted_n\" IS NOT NULL AND \"spae_county_unweighted_n\" < 10 AND (\"spae_county_wait_mean_minutes\" IS NOT NULL OR \"spae_county_wait_over_30m_share\" IS NOT NULL OR \"spae_county_polling_difficult_share\" IS NOT NULL OR \"spae_county_equipment_problem_rate\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "County SPAE point estimates must be NULL when spae_county_unweighted_n < 10."
+        },
+        {
+          "id": "mart4-vt-shift-quarantined",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (((\"Year\" = 2014 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2016 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'VT'))) AND (\"eavs_turnout_tot\" IS NOT NULL OR \"eavs_regist_actv\" IS NOT NULL OR \"eavs_pworker_tot\" IS NOT NULL OR \"eavs_voters_per_pollworker\" IS NOT NULL OR (\"consolidation_shock_source\" IN ('eavs_2020_2024', 'both') AND (\"site_load_spike_pct\" IS NOT NULL OR \"consolidation_load_spike_gt100pct\" IS NOT NULL)))",
+          "mustBe": 0,
+          "description": "VT_S_TOWN_FIPS_SHIFT cycles (2014/2016/2020/2024 VT) must quarantine county-prefix EAVS polling counts, pollworker ratios, and EAVS-sourced consolidation shocks to NULL in mart_4."
+        },
+        {
+          "id": "mart4-pworker-statutory-floor-masked",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_pworker_statutory_floor_flag\" IS NULL OR (\"eavs_pworker_statutory_floor_flag\" AND (\"eavs_voters_per_pollworker\" IS NOT NULL OR NOT COALESCE(\"has_upstream_errata_flag\", FALSE)))",
+          "mustBe": 0,
+          "description": "eavs_pworker_statutory_floor_flag must be non-null; when True, eavs_voters_per_pollworker must be NULL and has_upstream_errata_flag True."
+        },
+        {
+          "id": "mart4-registry-partial-feed-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"Year\" < 2024 AND (\"registry_is_partial_county_feed\" IS NOT NULL OR \"registry_covered_jurisdiction_name\" IS NOT NULL)) OR (\"registry_polling_site_count\" IS NULL AND (\"registry_is_partial_county_feed\" IS NOT NULL OR \"registry_covered_jurisdiction_name\" IS NOT NULL)) OR (\"registry_polling_site_count\" IS NOT NULL AND \"registry_is_partial_county_feed\" IS NULL) OR (COALESCE(\"registry_is_partial_county_feed\", FALSE) AND \"registry_covered_jurisdiction_name\" IS NULL) OR (NOT COALESCE(\"registry_is_partial_county_feed\", FALSE) AND \"registry_covered_jurisdiction_name\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "registry_is_partial_county_feed must populate iff registry_polling_site_count populates (Year >= 2024), and registry_covered_jurisdiction_name must populate iff registry_is_partial_county_feed is True."
+        },
+        {
+          "id": "every_state_and_year",
+          "description": "Every state has every year the table covers.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_state"
+            ]
+          }
+        },
+        {
+          "id": "every_county",
+          "description": "A state and year with any county has all of them.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", c.\"State_Abbr\", c.county_fips_2022, c.county_name FROM dim_county_2022 c JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) y ON y.\"State_Abbr\" = c.\"State_Abbr\" LEFT JOIN (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.county_fips_2022 = c.county_fips_2022 WHERE t.county_fips_2022 IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', c.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', c.county_fips_2022, ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_county_2022"
+            ]
+          }
+        },
+        {
+          "id": "state_total_fits",
+          "description": "A state's total is within 8 times its usual total in the elections up to eight years away.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "WITH totals AS (SELECT t.\"Year\", t.\"State_Abbr\", n.item, sum(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS total, count(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS counties FROM ${object} t CROSS JOIN (VALUES ('eavs_turnout_tot'), ('eavs_turnout_ed'), ('eavs_turnout_ev'), ('eavs_turnout_mail'), ('eavs_pworker_tot')) n(item) GROUP BY 1, 2, 3), fits AS (SELECT t.\"Year\", t.\"State_Abbr\", t.item, t.total, median(o.total) AS would_fit FROM totals t JOIN totals o ON o.\"State_Abbr\" = t.\"State_Abbr\" AND o.item = t.item AND o.\"Year\" <> t.\"Year\" AND abs(o.\"Year\" - t.\"Year\") <= 8 AND o.total IS NOT NULL AND o.counties * 2 >= t.counties WHERE t.total IS NOT NULL GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2) SELECT f.\"Year\", f.\"State_Abbr\", f.item, f.total, f.would_fit FROM fits f WHERE greatest(f.total, f.would_fit) >= 1000 AND (f.total > 8 * f.would_fit OR f.total * 8 < f.would_fit) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'state_total_fits' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', f.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(f.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', f.item, ' %')))",
+            "from": [
+              "checked_answers"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

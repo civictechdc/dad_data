@@ -80,6 +80,8 @@ docspec --limits limits.json test-functions --catalog functions
 | `answers/sources.json` | Each source file: where to find it, and the type of every column the SQL reads |
 | `answers/tables/` | One SQL file per table. Its first lines say what the table is for |
 | `answers/outputs.json` | The tables to write, with their columns and sort order |
+| `answers/contracts/` | One contract per table: what each column means, and the rules its rows must meet. `answers.ddk.json` lists them |
+| `answers/checked_answers.csv` | The reason for each row that a rule names and that is right, or that is known to be wrong |
 | `answers/assets/` | Reference lists that no publisher has as a file |
 
 `answers.py` reads the sources that `ddk run` built and, for the rest, today's published files. Many sources are not public, so without `--allow-missing` the build stops and names them. On a computer that has them, name their folder with `--data FOLDER`. A table that `ddk run` built is always used before an older file.
@@ -90,6 +92,18 @@ To add or change a table:
 2. Write `tables/NAME.sql`. Read sources and other tables by name.
 3. For a table to publish, add its columns and sort order to `outputs.json`.
 4. Compare the result with the last one: `uv run ddk compare OLD NEW`.
+
+The rules find what a comparison with the last release can't, since the mistake was there from the start:
+
+| Rule | What it finds |
+| --- | --- |
+| `every_state_and_year` | A state with no row in a year |
+| `every_county` | A county missing from a state that has others |
+| `state_total_fits` | A state's total that is 8 times too high or too low for its other years, or is 0 where the state gave no answer |
+| `mail_rejections_fit` | A county that rejected 3 in 10 mail ballots or more |
+| `removals_fit` | A county that removed half its voters or more |
+
+`years`, `state_abbr` and `item` in `checked_answers.csv` can each hold a list with spaces. Say "Not corrected yet" where the published number is still wrong.
 
 Keep the short list on the left of a join, since DocSpec holds that side in memory. When a join compares some columns with `IS NOT DISTINCT FROM`, use it for all of them, or the join is slow.
 

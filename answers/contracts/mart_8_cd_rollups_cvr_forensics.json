@@ -1,0 +1,169 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mart_8_cd_rollups_cvr_forensics",
+  "version": "1.0.0",
+  "name": "Election figures by congressional district",
+  "status": "active",
+  "description": {
+    "purpose": "County election figures shared out to congressional districts by population, with a low and high estimate, plus ballot records where available. These are estimates, because counties don't match district lines.",
+    "limitations": "County-to-Congressional-District rollups with exact_share < 0.50 report sharp no-assumption Manski [lower, upper] bounds instead of naive proportional point estimates. precinct_id_canonical is strictly bitemporal (always joined with election_year), non-geographic administrative vote buckets (absentee/early/central) are quarantined from geographic precincts, and das_small_area_risk_flag marks 2020 Census TopDown DAS small-area noise (VAP < 250); split-county CDs without direct block-to-CD weights mask county vote and VAP totals rather than misattributing them. Manski bounds on split counties are conditional on VAP/population-proportional denominator allocation (D_{c,d} = w_{c,d} * D_c) across split counties; whenever any crosswalk county in a CD is unobserved, exact_share is penalized by missing VAP weight, requires_manski_bounds is forced True, and cd_metric_point_safe is masked. Rows in the intermediate band 0.50 <= exact_share < 1.0 carry neither requires_manski_bounds=True nor non-null cd_metric_point_safe when all crosswalk counties are observed (unobserved crosswalk counties force requires_manski_bounds=True even when exact_share >= 0.50); cd_metric_weighted_est is masked to NULL whenever cd_denom_weighted_est < 10.0. Scope: covers 436 state + DC congressional districts across CD118/CD119/CD120 (5 territory non-voting delegate districts are excluded); state-fallback rows emit congress = 0 with is_retrojected_boundary = False and is_active_congress_boundary = False. Populating precinct_spine_* columns requires staging a certified precinct-spine bundle (unified 2024 spine or Wave 6 + QA-certified Wave 7-B partitions). Open CVR forensics reflect available ballot-level disclosures (AK, Clark NV, NV statewide, NYC ED & RCV, Kuriwaki 2020 incl. at-large DE, GA, Dane WI, Minneapolis RCV routed directly to MN-05) and are not a nationally representative sample. cvr_observed_vap_share records observed crosswalk coverage in [0, 1]; cvr_residual_vote_rate is masked to NULL whenever cvr_observed_vap_share < 0.50 or cvr_ballot_contest_evaluations < 100 (preserving raw evaluations/residual counts), and pre-2026 CVRs never map to CD120+. cvr_ballot_contest_evaluations sums ballot-contest evaluations across available contests (not unique voter turnout) and is attached strictly on dedicated metric_name='cvr_forensics_only' rows for the single active Congress per cycle so summing across rows never double-counts. cvr_rcv_ballots_cast scopes strictly to multi-round RCV contests (is_rcv=True and rcv_rounds>1, or dedicated RCV exhaustion files) as the sole denominator for cvr_rcv_exhaustion_rate. In overlapping NYC borough-years, nyc_ed supplies general-election residual votes while nyc_rcv supplies only RCV exhaustion. clark_nv_cvr reflects an all_contests multi-contest disclosure including local/municipal races alongside federal contests. Dominion Democracy Suite 4-row 0/1 tabular CSV exports (GA and 15 NV Dominion counties) fold overvotes into residual_votes (ballots_cast - valid_ballots); residual_votes is exact, while undervotes vs. overvotes decomposition is not separable without raw CvrExport.json. Allocation weight provenance is tracked per row in weight_basis (precinct_block_vap_nlcd_2020 for direct precinct-block VAP, vcu_block_vap_2020 for direct sub-county VCU/town block-VAP in CT/MA/ME/NH/RI/WI, block_vap_2020 for Census 2020 exact block-VAP, pop_2020_geocorr for MCDC Geocorr 2022, arealand_2020_fallback for Census rel2020 land-area fallback, statewide_at_large for single-CD statewide reporters, direct_cd_city_scoped for Minneapolis -> MN-05). cd_aggregation_grain tracks the native aggregation grain (precinct, vcu_town, county, statewide_at_large, state_fallback), vcu_unit_count counts contributing sub-county VCUs on vcu_town rows, and das_small_area_risk_flag surfaces Census DAS small-area noise risk on sub-county VCU splits. Unified 51-state precinct_crosswalk_2024 (with embedded qa_status) and precinct_block_weights_2024 join strictly where qa_status == PASS (cross-checked against internal precinct_crosswalk_2024_qa when present, pairing 45 PASS states incl. 67/67 FL with Census RDO 2027 CD120 BEF for direct block-to-CD120 weights); WARN_DRIFT (IN/MI/NY/SD/UT) and GATED (AK) states are masked via precinct_spine_qa_status and never treated as certified block-exact PASS."
+  },
+  "schema": [
+    {
+      "id": "mart_8_cd_rollups_cvr_forensics",
+      "name": "mart_8_cd_rollups_cvr_forensics",
+      "physicalName": "mart_8_cd_rollups_cvr_forensics.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One measure for one congressional district in one year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "Ordinal U.S. Congress session number (e.g., 118, 119) (unit/scale: identifier).", "logicalTypeOptions": {"minimum": 0}, "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "4-character congressional district GEOID (2-digit state FIPS + 2-digit CD; 00 at-large, 98 DC delegate; 5 territory delegate districts excluded).", "logicalTypeOptions": {"pattern": "^[0-9]{2}(?:[0-9]{2}|ZZ)$"}, "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
+        {"name": "metric_name", "logicalType": "string", "physicalType": "Utf8", "description": "Metric identifier carried by this long-format CD row (or cvr_forensics_only / cvr_state_summary for CVR rows).", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "aggregation_mode", "logicalType": "string", "physicalType": "Utf8", "description": "District aggregation mode (rate_from_counts, bounded_rate, statewide_at_large, cvr_only, or state_fallback)."},
+        {"name": "weight_basis", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic allocation weight basis for county-to-district rollups (precinct_block_vap_nlcd_2020, block_vap_2020, pop_2020_geocorr, arealand_2020_fallback, statewide_at_large, direct_cd_city_scoped) (unit/scale: text/code)."},
+        {"name": "n_counties_total", "logicalType": "integer", "physicalType": "Int64", "description": "Total counties overlapping this congressional district in the crosswalk.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "n_unsplit_counties", "logicalType": "integer", "physicalType": "Int64", "description": "Count of counties lying 100% inside this congressional district.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "n_split_counties", "logicalType": "integer", "physicalType": "Int64", "description": "Count of counties split across multiple congressional districts.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "exact_share", "logicalType": "number", "physicalType": "Float64", "description": "Observed unsplit-county weight share in [0, 1]; < 0.50 forces requires_manski_bounds=True; intermediate [0.50, 1.0) has split counties so neither flag nor point_safe is set.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "has_split_counties", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when one or more crosswalk counties cross this congressional district boundary."},
+        {"name": "requires_manski_bounds", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when exact_share < 0.50 or any crosswalk county is unobserved."},
+        {"name": "cd_metric_lower", "logicalType": "number", "physicalType": "Float64", "description": "Sharp Manski worst-case lower bound for metric_name on this congressional district (units depend on metric_name; non-additive across mixed metric_name rows)."},
+        {"name": "cd_metric_weighted_est", "logicalType": "number", "physicalType": "Float64", "description": "VAP/population-weighted point estimate for metric_name (masked to NULL whenever cd_denom_weighted_est < 10.0; units depend on metric_name and are non-additive across mixed metric_name rows)."},
+        {"name": "cd_metric_upper", "logicalType": "number", "physicalType": "Float64", "description": "Sharp Manski worst-case upper bound for metric_name on this congressional district (units depend on metric_name; non-additive across mixed metric_name rows)."},
+        {"name": "manski_bound_width", "logicalType": "number", "physicalType": "Float64", "description": "Width of the Manski identification interval (cd_metric_upper - cd_metric_lower; units depend on metric_name and are non-additive across mixed metric_name rows).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cd_denom_weighted_est", "logicalType": "number", "physicalType": "Float64", "description": "Estimated weighted denominator mass supporting cd_metric_weighted_est.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cd_metric_point_safe", "logicalType": "number", "physicalType": "Float64", "description": "Exact point estimate populated strictly when has_split_counties is False and all crosswalk counties are observed (NULL in [0.50, 1.0) split band; units depend on metric_name and are non-additive across mixed metric_name rows)."},
+        {"name": "cd_aggregation_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Source geographic grain aggregated to Congressional Districts ('vcu_town', 'precinct', 'county', or 'statewide_at_large')."},
+        {"name": "vcu_unit_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of sub-county Vote-Counting Units (VCUs/towns) aggregated into the Congressional District when cd_aggregation_grain is 'vcu_town'; NULL otherwise.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "das_small_area_risk_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when small-area Census Disclosure Avoidance System (DAS) noise risk applies (e.g. eavs_regist_tot < 100 or flagged block-weight split; Kenny et al. 2021)."},
+        {"name": "cvr_ballot_contest_evaluations", "logicalType": "number", "physicalType": "Float64", "description": "Total Cast Vote Record contest-level ballot evaluations aggregated across contests (apportioned count; NOT unique voter turnout; emitted once per canonical (Year, cd_geoid) on metric_name='cvr_forensics_only').", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_undervotes", "logicalType": "number", "physicalType": "Float64", "description": "Cast Vote Record contest-level undervote evaluations (apportioned count; NULL when source reports inseparable combined residual votes such as NYC/Dominion).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_overvotes", "logicalType": "number", "physicalType": "Float64", "description": "Cast Vote Record contest-level overvote evaluations (apportioned count; NULL when source reports inseparable combined residual votes such as NYC/Dominion).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_residual_votes", "logicalType": "number", "physicalType": "Float64", "description": "Exact Cast Vote Record residual votes across ALL contests (undervotes + overvotes; apportioned count; preserved even when non-separable under/overvotes are NULL).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "description": "CVR residual votes divided by cvr_ballot_contest_evaluations (across ALL contests for all-contest sources, or top federal contests only for kuriwaki_2020; masked to NULL when cvr_observed_vap_share < 0.50 or cvr_ballot_contest_evaluations < 100; NOT comparable to single benchmark-contest residual vote rates). Filter by cvr_contest_scope (top_federal_only vs. all_contests vs. mixed) before comparing across districts or jurisdictions."},
+        {"name": "cvr_observed_vap_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of congressional-district VAP/population/land crosswalk weight covered by observed CVR-reporting counties in [0, 1] (NULL on non-CVR Manski rows).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "cvr_rcv_ballots_cast", "logicalType": "number", "physicalType": "Float64", "description": "CVR ballot evaluations restricted strictly to multi-round ranked-choice contests (is_rcv=True and rcv_rounds>1; apportioned count).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_rcv_exhausted_ballots", "logicalType": "number", "physicalType": "Float64", "description": "CVR exhausted ballots in multi-round ranked-choice contests (apportioned count).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "cvr_rcv_exhaustion_rate", "logicalType": "number", "physicalType": "Float64", "description": "Multi-round RCV exhausted ballots divided by cvr_rcv_ballots_cast."},
+        {"name": "cvr_sources", "logicalType": "string", "physicalType": "Utf8", "description": "Semicolon-delimited sorted CVR source stream tokens contributing to this row."},
+        {"name": "cvr_contest_scope", "logicalType": "string", "physicalType": "Utf8", "description": "Contest coverage scope of attached CVR records: 'top_federal_only' (kuriwaki_2020), 'all_contests' (ak_cvr, ga_cvr, clark_nv_cvr, nv_2026g_cvr, nyc_*, wi_dane_*, minneapolis_*), 'mixed' if combined, or NULL on non-CVR rows."},
+        {"name": "has_cvr_forensics", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on the single canonical row per (Year, cd_geoid) carrying CVR forensics."},
+        {"name": "is_retrojected_boundary", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the election Year precedes the enactment cycle of this Congress map."},
+        {"name": "is_active_congress_boundary", "logicalType": "boolean", "physicalType": "Boolean", "description": "Indicates whether the election Year falls within the active biennial election cycle of this congressional district map (boolean)."},
+        {"name": "precinct_spine_join_level", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct-to-block spine attachment level (requires separate certified precinct-spine bundle; WARN_DRIFT/GATED rows are masked)."},
+        {"name": "precinct_spine_weight_basis", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic allocation weight basis for county-to-district rollups (precinct_block_vap_nlcd_2020, block_vap_2020, pop_2020_geocorr, arealand_2020_fallback, statewide_at_large, direct_cd_city_scoped) (unit/scale: text/code)."},
+        {"name": "precinct_spine_canonical_count", "logicalType": "integer", "physicalType": "Int32", "description": "Count of canonical precinct polygons linked to district (PASS spines only).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "precinct_spine_geographic_votes", "logicalType": "number", "physicalType": "Float64", "description": "Total geographic-precinct votes linked to district (PASS spines only).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "precinct_spine_nongeo_vote_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of votes in non-geographic/administrative precincts (PASS spines only)."},
+        {"name": "precinct_spine_block_vap_2020", "logicalType": "number", "physicalType": "Float64", "description": "Census 2020 block voting-age population matched on PASS precinct spines.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "precinct_spine_das_small_area_share", "logicalType": "number", "physicalType": "Float64", "description": "Small-area DAS-noise exposure share on PASS precinct spines."},
+        {"name": "precinct_spine_race_taxonomy_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "Controlled race and ethnicity taxonomy vintage (omb_1997, omb_2024_spd15, state_voter_file_legacy, bisg_2020_5cat) (unit/scale: category/code)."},
+        {"name": "precinct_spine_qa_status", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct-spine QA certification status (PASS, WARN_DRIFT, or GATED)."}
+      ],
+      "quality": [
+        {
+          "id": "mart8-manski-county-count-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"n_counties_total\" IS NOT NULL OR \"n_unsplit_counties\" IS NOT NULL OR \"n_split_counties\" IS NOT NULL) AND (\"n_counties_total\" IS NULL OR \"n_unsplit_counties\" IS NULL OR \"n_split_counties\" IS NULL OR \"n_counties_total\" IS DISTINCT FROM (\"n_unsplit_counties\" + \"n_split_counties\"))",
+          "mustBe": 0,
+          "description": "n_counties_total must equal n_unsplit_counties + n_split_counties."
+        },
+        {
+          "id": "mart8-manski-bounds-ordering",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"cd_metric_lower\" IS NOT NULL OR \"cd_metric_weighted_est\" IS NOT NULL OR \"cd_metric_upper\" IS NOT NULL) AND (\"cd_metric_lower\" IS NULL OR \"cd_metric_upper\" IS NULL OR (\"cd_metric_weighted_est\" IS NULL AND (\"cd_denom_weighted_est\" IS NULL OR \"cd_denom_weighted_est\" >= 10.0)) OR (\"cd_metric_weighted_est\" IS NOT NULL AND (\"cd_metric_lower\" > \"cd_metric_weighted_est\" + 1e-12 OR \"cd_metric_weighted_est\" > \"cd_metric_upper\" + 1e-12)) OR \"cd_metric_lower\" > \"cd_metric_upper\" + 1e-12)",
+          "mustBe": 0,
+          "description": "Manski bounds must satisfy lower <= weighted_est <= upper (allowing NULL cd_metric_weighted_est when cd_denom_weighted_est < 10.0)."
+        },
+        {
+          "id": "mart8-congress-valid",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"aggregation_mode\" = 'state_fallback' AND \"congress\" <> 0) OR (\"aggregation_mode\" <> 'state_fallback' AND \"congress\" NOT IN (118, 119, 120))",
+          "mustBe": 0,
+          "description": "state_fallback rows must use congress=0 while CD rows must use 118, 119, or 120."
+        },
+        {
+          "id": "mart8-manski-width-conservation",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_metric_lower\" IS NOT NULL AND \"cd_metric_upper\" IS NOT NULL AND (\"manski_bound_width\" IS NULL OR ABS(\"manski_bound_width\" - (\"cd_metric_upper\" - \"cd_metric_lower\")) > 1e-9)",
+          "mustBe": 0,
+          "description": "manski_bound_width must equal cd_metric_upper - cd_metric_lower."
+        },
+        {
+          "id": "mart8-point-safe-split-mask",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_split_counties\" AND \"cd_metric_point_safe\" IS NOT NULL",
+          "mustBe": 0,
+          "description": "cd_metric_point_safe must remain NULL whenever has_split_counties is True."
+        },
+        {
+          "id": "mart8-precinct-spine-qa-masking",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"precinct_spine_qa_status\" IN ('WARN_DRIFT', 'GATED') AND (\"precinct_spine_canonical_count\" IS NOT NULL OR \"precinct_spine_geographic_votes\" IS NOT NULL OR \"precinct_spine_nongeo_vote_share\" IS NOT NULL OR \"precinct_spine_block_vap_2020\" IS NOT NULL OR \"precinct_spine_das_small_area_share\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "WARN_DRIFT and GATED precinct spines must mask numeric diagnostics to NULL."
+        },
+        {
+          "id": "mart8-retrojected-boundary-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_retrojected_boundary\" IS NULL OR (((\"congress\" = 118 AND \"Year\" < 2022) OR (\"congress\" = 119 AND \"Year\" < 2024) OR (\"congress\" = 120 AND \"Year\" < 2026)) AND NOT \"is_retrojected_boundary\") OR (NOT ((\"congress\" = 118 AND \"Year\" < 2022) OR (\"congress\" = 119 AND \"Year\" < 2024) OR (\"congress\" = 120 AND \"Year\" < 2026)) AND \"is_retrojected_boundary\")",
+          "mustBe": 0,
+          "description": "is_retrojected_boundary must reflect (congress, Year) enactment cutoffs."
+        },
+        {
+          "id": "mart8-active-congress-boundary-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_active_congress_boundary\" IS NULL OR (((\"congress\" = 118 AND \"Year\" >= 2022 AND \"Year\" < 2024) OR (\"congress\" = 119 AND \"Year\" >= 2024 AND \"Year\" < 2026) OR (\"congress\" = 120 AND \"Year\" >= 2026 AND \"Year\" < 2028)) AND NOT \"is_active_congress_boundary\") OR (NOT ((\"congress\" = 118 AND \"Year\" >= 2022 AND \"Year\" < 2024) OR (\"congress\" = 119 AND \"Year\" >= 2024 AND \"Year\" < 2026) OR (\"congress\" = 120 AND \"Year\" >= 2026 AND \"Year\" < 2028)) AND \"is_active_congress_boundary\")",
+          "mustBe": 0,
+          "description": "is_active_congress_boundary must reflect both start and end bounds of each Congress cycle."
+        },
+        {
+          "id": "mart8-cvr-single-canonical-row",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"metric_name\" NOT IN ('cvr_forensics_only', 'cvr_state_summary') AND (\"has_cvr_forensics\" OR \"cvr_ballot_contest_evaluations\" IS NOT NULL OR \"cvr_residual_votes\" IS NOT NULL)) OR (\"has_cvr_forensics\" AND (\"Year\", \"cd_geoid\") IN (SELECT \"Year\", \"cd_geoid\" FROM ${object} WHERE \"has_cvr_forensics\" GROUP BY \"Year\", \"cd_geoid\" HAVING COUNT(*) > 1))",
+          "mustBe": 0,
+          "description": "CVR counts must attach strictly to one canonical cvr_forensics_only row per (Year, cd_geoid) with zero duplication across Manski metrics or Congresses."
+        },
+        {
+          "id": "mart8-cvr-inseparable-under-over-null",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"cvr_undervotes\" = 0 AND \"cvr_overvotes\" = 0 AND \"cvr_residual_votes\" > 0) OR ((\"cvr_undervotes\" IS NULL) <> (\"cvr_overvotes\" IS NULL)) OR (\"cvr_undervotes\" IS NOT NULL AND \"cvr_overvotes\" IS NOT NULL AND \"cvr_residual_votes\" IS NOT NULL AND ABS((\"cvr_undervotes\" + \"cvr_overvotes\") - \"cvr_residual_votes\") > 1e-4) OR (((';' || \"cvr_sources\" || ';') LIKE '%;ga_cvr;%' OR (';' || \"cvr_sources\" || ';') LIKE '%;clark_nv_cvr;%' OR (';' || \"cvr_sources\" || ';') LIKE '%;nyc_ed_cvr;%') AND \"cvr_residual_votes\" > 0 AND (\"cvr_undervotes\" IS NOT NULL OR \"cvr_overvotes\" IS NOT NULL))",
+          "mustBe": 0,
+          "description": "Inseparable or partially null CVR residual votes must emit NULL for both undervotes and overvotes and never violate under + over == residual (> 1e-4)."
+        },
+        {
+          "id": "mart8-cvr-contest-scope-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"has_cvr_forensics\" AND \"cvr_contest_scope\" IS NULL) OR (NOT \"has_cvr_forensics\" AND \"cvr_contest_scope\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "cvr_contest_scope must be populated iff has_cvr_forensics is True."
+        },
+        {
+          "id": "mart8-cvr-pre2026-no-cd120",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_cvr_forensics\" AND \"Year\" < 2026 AND \"congress\" >= 120",
+          "mustBe": 0,
+          "description": "Pre-2026 CVR forensics must never attach to enacted CD120+ maps."
+        },
+        {
+          "id": "mart8-cvr-rate-coverage-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cvr_residual_vote_rate\" IS NOT NULL AND (\"cvr_observed_vap_share\" IS NULL OR \"cvr_observed_vap_share\" < 0.50 - 1e-9 OR \"cvr_ballot_contest_evaluations\" IS NULL OR \"cvr_ballot_contest_evaluations\" < 100.0)",
+          "mustBe": 0,
+          "description": "cvr_residual_vote_rate must stay NULL when cvr_observed_vap_share < 0.50 or cvr_ballot_contest_evaluations < 100."
+        },
+        {
+          "id": "mart8-vcu-unit-count-grain-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_aggregation_grain\" IS NULL OR (\"cd_aggregation_grain\" = 'vcu_town' AND (\"vcu_unit_count\" IS NULL OR \"vcu_unit_count\" < 1)) OR (\"cd_aggregation_grain\" <> 'vcu_town' AND \"vcu_unit_count\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "cd_aggregation_grain must be non-null; vcu_unit_count must be >= 1 iff cd_aggregation_grain == 'vcu_town' and NULL otherwise."
+        }
+      ]
+    }
+  ]
+}
