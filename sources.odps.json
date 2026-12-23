@@ -8,6 +8,12 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "voteview_state_delegation", "contractId": "urn:dad-data:contract:voteview_state_delegation", "version": "1.0.0"},
+    {"name": "state_voting_rights_bills", "contractId": "urn:dad-data:contract:state_voting_rights_bills", "version": "1.0.0"},
+    {"name": "state_election_bills", "contractId": "urn:dad-data:contract:state_election_bills", "version": "1.0.0"},
+    {"name": "ca_vote_center_counties", "contractId": "urn:dad-data:contract:ca_vote_center_counties", "version": "1.0.0"},
+    {"name": "bpc_workforce_state_year", "contractId": "urn:dad-data:contract:bpc_workforce_state_year", "version": "1.0.0"},
+    {"name": "states", "contractId": "urn:dad-data:contract:states", "version": "1.0.0"},
     {"name": "umich_vra_state_year", "contractId": "urn:dad-data:contract:umich_vra_state_year", "version": "1.0.0"},
     {"name": "uf_vep_turnout", "contractId": "urn:dad-data:contract:uf_vep_turnout", "version": "1.0.0"},
     {"name": "sdi_scores", "contractId": "urn:dad-data:contract:sdi_scores", "version": "1.0.0"},

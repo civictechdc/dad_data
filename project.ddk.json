@@ -11,7 +11,8 @@
     "columns": {"integer": "whole({column})", "number": "number({column})", "boolean": "yes({column})"},
     "joins": {
       "county": {"table": "counties", "on": "county.\"State_Abbr\" = '{state}' AND county.county_key = county_key({name})"},
-      "county_code": {"table": "counties", "as": "county", "on": "county.county_fips_2022 = {code}"}
+      "county_code": {"table": "counties", "as": "county", "on": "county.county_fips_2022 = {code}"},
+      "state": {"table": "states", "on": "upper(state.state_name) = upper(trim({name}))"}
     }
   },
   "artifacts": {
@@ -38,6 +39,12 @@
     "sdi-scores": {"kind": "dataset", "path": "sources/sdi_scores.json", "object": "sdi_scores", "catalogId": "urn:dad-data:dataset:sdi_scores", "role": "source_record", "origin": "publisher"},
     "uf-vep-turnout": {"kind": "dataset", "path": "sources/uf_vep_turnout.json", "object": "uf_vep_turnout", "catalogId": "urn:dad-data:dataset:uf_vep_turnout", "role": "source_record", "origin": "publisher"},
     "umich-vra-state-year": {"kind": "dataset", "path": "sources/umich_vra_state_year.json", "object": "umich_vra_state_year", "catalogId": "urn:dad-data:dataset:umich_vra_state_year", "role": "source_record", "origin": "publisher"},
+    "states": {"kind": "dataset", "path": "sources/states.json", "object": "states", "catalogId": "urn:dad-data:dataset:states", "role": "source_record", "origin": "publisher"},
+    "bpc-workforce-state-year": {"kind": "dataset", "path": "sources/bpc_workforce_state_year.json", "object": "bpc_workforce_state_year", "catalogId": "urn:dad-data:dataset:bpc_workforce_state_year", "role": "source_record", "origin": "publisher"},
+    "ca-vote-center-counties": {"kind": "dataset", "path": "sources/ca_vote_center_counties.json", "object": "ca_vote_center_counties", "catalogId": "urn:dad-data:dataset:ca_vote_center_counties", "role": "source_record", "origin": "publisher"},
+    "state-election-bills": {"kind": "dataset", "path": "sources/state_election_bills.json", "object": "state_election_bills", "catalogId": "urn:dad-data:dataset:state_election_bills", "role": "source_record", "origin": "publisher"},
+    "state-voting-rights-bills": {"kind": "dataset", "path": "sources/state_voting_rights_bills.json", "object": "state_voting_rights_bills", "catalogId": "urn:dad-data:dataset:state_voting_rights_bills", "role": "source_record", "origin": "publisher"},
+    "voteview-state-delegation": {"kind": "dataset", "path": "sources/voteview_state_delegation.json", "object": "voteview_state_delegation", "catalogId": "urn:dad-data:dataset:voteview_state_delegation", "role": "source_record", "origin": "publisher"},
     "shared-state-abbr": {"kind": "definition", "path": "shared/State_Abbr.json"},
     "shared-year": {"kind": "definition", "path": "shared/Year.json"},
     "shared-county-fips-2022": {"kind": "definition", "path": "shared/county_fips_2022.json"},

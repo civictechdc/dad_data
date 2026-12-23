@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:bpc_workforce_state_year",
+  "version": "1.0.0",
+  "name": "Election job postings by state, 2011 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many election jobs were advertised in each state each year and what they paid, from the Bipartisan Policy Center.",
+    "limitations": "Covers only the postings the Center collected, not every opening. Leaves out repeated postings and those that name no single state. Salary averages leave out $0 and anything over $500,000, which are typing errors."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/Bipartisan-Policy-Center/election-official-job-descriptions"}],
+  "servers": [
+    {"server": "postings", "type": "api", "location": "https://raw.githubusercontent.com/Bipartisan-Policy-Center/election-official-job-descriptions/main/dataset.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["year", "state", "salary_mean", "classification_experimental", "is_duplicate_job"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "bpc_workforce_state_year",
+      "name": "bpc_workforce_state_year",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "CASE WHEN raw.state IN ('DC', 'Washington, DC', 'Washington, D.C.') THEN 'District of Columbia' ELSE raw.state END", "salary": "CASE WHEN number(raw.salary_mean) > 0 AND number(raw.salary_mean) <= 500000 THEN number(raw.salary_mean) END"}, "join": {"state": {"name": "raw.place"}}, "where": "state.\"State_Abbr\" IS NOT NULL AND NOT coalesce(yes(raw.is_duplicate_job), false)", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "job_posting_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Job postings.", "transformLogic": "count(*)"},
+        {"name": "election_official_posting_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Postings for jobs running elections.", "transformLogic": "count(*) FILTER (WHERE raw.classification_experimental IN ('election_official', 'top_election_official'))"},
+        {"name": "top_official_posting_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Postings for the top election job in an office.", "transformLogic": "count(*) FILTER (WHERE raw.classification_experimental = 'top_election_official')"},
+        {"name": "mean_salary_mean", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Average yearly pay in dollars. A posting that gives a range counts as its midpoint.", "transformLogic": "avg(raw.salary)"},
+        {"name": "median_salary_mean", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Middle yearly pay in dollars.", "transformLogic": "median(raw.salary)"},
+        {"name": "salary_reported_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Postings used for the pay figures.", "transformLogic": "count(raw.salary)"}
+      ]
+    }
+  ]
+}

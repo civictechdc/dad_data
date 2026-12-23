@@ -36,6 +36,13 @@ def test_socrata_never_asks_for_single_rows():
         read.socrata_query("a", {"group": {"x": "county"}, "where": "dateofbirth > '2000'"})
 
 
+def test_only_a_checked_column_name_gets_past_the_privacy_check():
+    how = {"format": "csv", "columns": ["Year"], "not_personal": ["voterid_law"]}
+    assert read.raw_table("a", how, b"Year,VoterID_Law\n2024,1\n").num_rows == 1
+    with pytest.raises(ValueError, match="single voters"):
+        read.raw_table("a", how, b"Year,VoterID_Law,Voter ID\n2024,1,2\n")
+
+
 def test_uneven_rows_are_refused():
     with pytest.raises(ValueError, match="Expected 2 columns"):
         read.raw_table("a", {"format": "csv"}, b"a,b\n1\n")

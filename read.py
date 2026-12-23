@@ -45,8 +45,9 @@ def text(value: object) -> str | None:
     return str(value).strip() or None
 
 
-def refuse_private(names: list[str], address: str) -> None:
-    found = [name for name in names if PRIVATE.search(name)]
+def refuse_private(names: list[str], address: str, not_personal: list[str] | None = None) -> None:
+    """`not_personal` names columns that a person checked, such as a flag for voter ID laws."""
+    found = [name for name in names if PRIVATE.search(name) and name not in (not_personal or [])]
     if found:
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
 
@@ -86,7 +87,8 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     options = pc.ReadOptions(encoding=read.get("encoding", "utf8"))
     parse = pc.ParseOptions(delimiter=read.get("delimiter", ","), newlines_in_values=True)
     header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
-    refuse_private([column_name(name) for name in header], "the whole file")
+    checked = [column_name(name) for name in header]
+    refuse_private(checked, "the whole file", read.get("not_personal"))
     names = read.get("columns", header)
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]

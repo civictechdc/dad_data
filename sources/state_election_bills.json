@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:state_election_bills",
+  "version": "1.0.0",
+  "name": "State election bills, 2001 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many bills about elections each state considered and passed each year, from the National Conference of State Legislatures.",
+    "limitations": "Joseph Loffredo of MIT collected the list. A bill listed twice counts once, and as enacted if either listing says so. Leaves out bills in Congress and five bills with no year. From 2011 on, enacted means signed or otherwise made law. Before 2011 it means passed."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/jloffredo2/state-elect-law-db"}],
+  "servers": [
+    {"server": "2001-2010", "type": "api", "location": "https://raw.githubusercontent.com/jloffredo2/state-elect-law-db/main/output/ncsl_2001_2010_sleg.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["UUID", "YEAR", "STATE", "BILLSTATUS"]}}]},
+    {"server": "2011-2024", "type": "api", "location": "https://raw.githubusercontent.com/jloffredo2/state-elect-law-db/main/output/ncsl_bill_database_2011_2024.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["UUID", "YEAR", "STATE", "BILLSTATUS"]}}]},
+    {"server": "2025-2026", "type": "api", "location": "https://raw.githubusercontent.com/jloffredo2/state-elect-law-db/main/output/ncsl_bill_database.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["UUID", "YEAR", "STATE", "BILLSTATUS"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "state_election_bills",
+      "name": "state_election_bills",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "whole(raw.year) IS NOT NULL AND trim(raw.state) NOT IN ('H', 'HR', 'S', 'SR', 'HJ', 'SJ', 'US')", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "trim(raw.state)"},
+        {"name": "ncsl_bill_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills.", "transformLogic": "count(DISTINCT raw.uuid)"},
+        {"name": "ncsl_enacted_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Bills enacted.", "transformLogic": "count(DISTINCT raw.uuid) FILTER (WHERE raw.billstatus IN ('Enacted', 'Passed'))"}
+      ]
+    }
+  ]
+}
