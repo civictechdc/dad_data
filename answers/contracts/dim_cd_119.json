@@ -1,0 +1,45 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:dim_cd_119",
+  "version": "1.0.0",
+  "name": "Congressional districts in the 119th Congress",
+  "status": "active",
+  "description": {
+    "purpose": "Codes for the 441 House districts in the 119th Congress (2025 to 2027), including nonvoting seats. Use it to connect other datasets."
+  },
+  "schema": [
+    {
+      "id": "dim_cd_119",
+      "name": "dim_cd_119",
+      "physicalName": "dim_cd_119.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One congressional district.",
+      "properties": [
+        {"name": "cd_geoid_119", "logicalType": "string", "physicalType": "Utf8", "description": "Four-character Census TIGER/Line 119th U.S. Congressional District GEOID (STATE + CD, e.g. 0102, 0200, 0902, 1198, 17ZZ) (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}(?:[0-9]{2}|ZZ)$"}, "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
+        {"name": "cd_code", "logicalType": "string", "physicalType": "Utf8", "description": "2-character congressional district code (e.g., '00' at-large, '01').", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
+        {"name": "cd_name", "logicalType": "string", "physicalType": "Utf8", "description": "Human-readable congressional district label."},
+        {"name": "hud_cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "HUD USPS crosswalk 4-character congressional district alias.", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}}
+      ],
+      "quality": [
+        {
+          "id": "dim-cd-119-statutory-no-zz",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_code\" = 'ZZ' OR \"cd_geoid_119\" LIKE '%ZZ'",
+          "mustBe": 0,
+          "description": "dim_cd_119 must exclude non-statutory Census ZZ water-sliver codes."
+        },
+        {
+          "id": "dim-cd-119-unique-cd-name",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_name\" IS NULL OR \"cd_name\" IN (SELECT \"cd_name\" FROM ${object} GROUP BY \"cd_name\" HAVING COUNT(*) > 1)",
+          "mustBe": 0,
+          "description": "Every statutory 119th Congress district must have a non-null unique cd_name."
+        }
+      ]
+    }
+  ]
+}

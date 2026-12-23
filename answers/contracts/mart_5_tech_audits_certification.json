@@ -1,0 +1,133 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mart_5_tech_audits_certification",
+  "version": "1.0.0",
+  "name": "Voting equipment and election audits by state",
+  "status": "active",
+  "description": {
+    "purpose": "Voting equipment, federal certification and post-election audit laws in each state, from Verified Voting, the Election Assistance Commission and others.",
+    "limitations": "Verified Voting paperless DRE counts distinguish standalone vs. hybrid equipment deployments; EAC VVSG/VSTL counts reflect national federal certification registries. EAVS equipment and poll-worker ratios (eavs_in_person_voters_per_pollworker, eavs_new_pollworker_share, eavs_paperless_dre_voter_share, eavs_epb_voter_share, eavs_pworker_recruit_*) are 80% matched-coverage state-cycle ratios computed in memory from Core EAVS timeseries + timeseries_sentinels (2020+; new_pollworker_share 2022+; epb_voter_share 2024+). eavs_epb_jurisdictions is NULL before 2024 and eavs_paperless_dre_jurisdictions is NULL before 2008 where those EAVS items were not collected. Statutory 4x Election-Day precinct pollworker floors (e.g. MA 2022/2024, flagged via eavs_pworker_statutory_floor_flag=True) mask eavs_in_person_voters_per_pollworker to NULL while keeping raw eavs_pworker_tot intact. eac_vvsg_2_0_systems_total = 0 across 2004-2024 is historically accurate: the first EAC VVSG 2.0 voting system certifications occurred in July 2025."
+  },
+  "schema": [
+    {
+      "id": "mart_5_tech_audits_certification",
+      "name": "mart_5_tech_audits_certification",
+      "physicalName": "mart_5_tech_audits_certification.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state in one year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "eavs_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of EAVS reporting jurisdictions aggregated into this row.", "logicalTypeOptions": {"minimum": 1}},
+        {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_in_person_turnout", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide in-person ballots cast (turnout_ed + turnout_ev; 2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total poll workers serving in EAVS Section D.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_new", "logicalType": "number", "physicalType": "Float64", "description": "Newly recruited first-time poll workers (EAVS 2022+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_in_person_voters_per_pollworker", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide in-person ballots divided by poll workers (2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_statutory_floor_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when reported EAVS pollworker counts equal a 4x statutory Election Day precinct floor (e.g. MA 2022/2024), masking eavs_voters_per_pollworker (mart_4/mart_9) and eavs_in_person_voters_per_pollworker (mart_5) to NULL while retaining raw pworker_tot."},
+        {"name": "eavs_new_pollworker_share", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise share of poll workers who are newly recruited (2022+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_paperless_dre_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "State-year count of EAVS jurisdictions reporting drenovvpat_use > 0 (NULL before 2008).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_paperless_dre_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated voter-weighted share in paperless DRE jurisdictions (2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_epb_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "State-year count of EAVS jurisdictions reporting epb_use > 0 (NULL before 2024).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_epb_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated voter-weighted share in electronic poll-book jurisdictions (2024+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_pworker_recruit_difficult_jurisdiction_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of responding jurisdictions reporting poll-worker recruitment difficulty (2020+)."},
+        {"name": "eavs_pworker_recruit_difficult_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Voter-weighted share reporting poll-worker recruitment difficulty (2020+)."},
+        {"name": "eavs_pworker_recruit_response_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of jurisdictions responding to EAVS poll-worker recruitment Likert item (2020+)."},
+        {"name": "vv_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions matched in state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions with any paperless DRE deployment.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_standalone_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions using standalone paperless DREs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_hybrid_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions using hybrid/accessible paperless DREs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_all_mail_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting all-mail jurisdictions in state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "vv_has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state statute mandates post-election audits."},
+        {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state statute authorizes or mandates risk-limiting audits."},
+        {"name": "vv_audit_is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit outcomes can affect official certification."},
+        {"name": "vv_all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit scope covers all ballots cast."},
+        {"name": "vv_audit_main_text", "logicalType": "string", "physicalType": "Utf8", "description": "Verified Voting summary description of the state's post-election audit statute."},
+        {"name": "eac_certified_systems_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of active EAC-certified voting systems in this cycle (non-additive).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eac_vvsg_2_0_systems_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of active EAC VVSG 2.0-certified systems (0 across 2004-2024 is historically accurate; first VVSG 2.0 certifications occurred July 2025).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eac_accredited_vstls_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of accredited EAC Voting System Test Laboratories (non-additive).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eac_state_vstls_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of accredited EAC VSTLs physically located in this state.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fedreg_eac_notice_count", "logicalType": "integer", "physicalType": "Int64", "description": "National count of Federal Register EAC notices published in this year (non-additive).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_rla_contests_audited", "logicalType": "integer", "physicalType": "Int64", "description": "Count of contests audited in state RLA/post-election audit logs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_rla_batches_or_precincts_audited", "logicalType": "integer", "physicalType": "Int64", "description": "Count of batches or precincts audited in state RLA/post-election audit logs.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_rla_total_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute ballot-count variance observed across audited batches/precincts.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "state_rla_source", "logicalType": "string", "physicalType": "Utf8", "description": "Source state audit portal identifier (e.g., co_rla, ri_rla, ga_rla, nc_rla, nm_rla)."},
+        {"name": "has_state_rla_audit_data", "logicalType": "boolean", "physicalType": "Boolean", "description": "True iff state_rla_source is populated for this state-year."},
+        {"name": "has_state_rates", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Core EAVS coverage-gated state_rates row exists for this (Year, State_Abbr)."}
+      ],
+      "quality": [
+        {
+          "id": "mart5-year-even",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
+          "mustBe": 0,
+          "description": "Mart 5 Year must be a non-null even EAVS cycle."
+        },
+        {
+          "id": "mart5-has-state-rates-cycle-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rates\" IS NULL OR (\"has_state_rates\" AND \"Year\" < 2020)",
+          "mustBe": 0,
+          "description": "has_state_rates must be non-null and False for Year < 2020 cycles."
+        },
+        {
+          "id": "mart5-eavs-dre-epb-le-jurisdictions",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_paperless_dre_jurisdictions\" > \"eavs_jurisdiction_count\" OR \"eavs_epb_jurisdictions\" > \"eavs_jurisdiction_count\"",
+          "mustBe": 0,
+          "description": "EAVS DRE and EPB jurisdiction counts cannot exceed eavs_jurisdiction_count."
+        },
+        {
+          "id": "mart5-vv-dre-bounds",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"vv_jurisdiction_count\" IS NOT NULL OR \"vv_paperless_dre_count\" IS NOT NULL OR \"vv_standalone_paperless_dre_count\" IS NOT NULL OR \"vv_hybrid_paperless_dre_count\" IS NOT NULL OR \"vv_all_mail_count\" IS NOT NULL) AND (\"vv_jurisdiction_count\" IS NULL OR \"vv_paperless_dre_count\" IS NULL OR \"vv_standalone_paperless_dre_count\" IS NULL OR \"vv_hybrid_paperless_dre_count\" IS NULL OR \"vv_all_mail_count\" IS NULL OR \"vv_paperless_dre_count\" > \"vv_jurisdiction_count\" OR \"vv_standalone_paperless_dre_count\" > \"vv_paperless_dre_count\" OR \"vv_hybrid_paperless_dre_count\" > \"vv_paperless_dre_count\" OR \"vv_paperless_dre_count\" > (\"vv_standalone_paperless_dre_count\" + \"vv_hybrid_paperless_dre_count\") OR \"vv_all_mail_count\" > \"vv_jurisdiction_count\")",
+          "mustBe": 0,
+          "description": "Verified Voting paperless DRE union and all-mail counts must respect bounds."
+        },
+        {
+          "id": "mart5-rla-flag-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rla_audit_data\" IS NULL OR (\"has_state_rla_audit_data\" AND \"state_rla_source\" IS NULL) OR (NOT \"has_state_rla_audit_data\" AND \"state_rla_source\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "has_state_rla_audit_data must be true iff state_rla_source is populated."
+        },
+        {
+          "id": "mart5-vvsg-2-0-post-2021-only",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" < 2022 AND \"eac_vvsg_2_0_systems_total\" > 0",
+          "mustBe": 0,
+          "description": "VVSG 2.0 was adopted in 2021; eac_vvsg_2_0_systems_total must be 0 or NULL before 2022."
+        },
+        {
+          "id": "mart5-dre-epb-cycle-null-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"Year\" < 2024 AND \"eavs_epb_jurisdictions\" IS NOT NULL) OR (\"Year\" < 2008 AND \"eavs_paperless_dre_jurisdictions\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "eavs_epb_jurisdictions must be NULL before 2024 and eavs_paperless_dre_jurisdictions must be NULL before 2008."
+        },
+        {
+          "id": "mart5-pworker-floor-masks-vpp",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_pworker_statutory_floor_flag\" IS NULL OR (\"eavs_pworker_statutory_floor_flag\" AND \"eavs_in_person_voters_per_pollworker\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "eavs_pworker_statutory_floor_flag must be non-null; when True, eavs_in_person_voters_per_pollworker must be masked to NULL."
+        },
+        {
+          "id": "every_state_and_year",
+          "description": "Every state has every year the table covers.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_state"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

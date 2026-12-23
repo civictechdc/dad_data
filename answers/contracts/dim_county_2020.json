@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:dim_county_2020",
+  "version": "1.0.0",
+  "name": "Counties as of the 2020 census",
+  "status": "active",
+  "description": {
+    "purpose": "Names and Census Bureau codes for U.S. counties and similar areas in 2020. Connecticut still had its eight counties. Use it to connect older county data."
+  },
+  "schema": [
+    {
+      "id": "dim_county_2020",
+      "name": "dim_county_2020",
+      "physicalName": "dim_county_2020.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county or similar area.",
+      "properties": [
+        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
+        {"name": "is_ct_legacy_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for retired pre-2022 Connecticut legacy counties (09001-09015)."},
+        {"name": "is_historical_override", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for counties carrying a historical FIPS succession override."}
+      ],
+      "quality": [
+        {
+          "id": "ct-legacy-county-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_ct_legacy_county\" IS NULL OR \"county_fips_2020\" IS NULL OR (\"is_ct_legacy_county\" AND \"county_fips_2020\" NOT LIKE '090%') OR (NOT \"is_ct_legacy_county\" AND \"county_fips_2020\" LIKE '090%')",
+          "mustBe": 0,
+          "description": "is_ct_legacy_county must be non-null TRUE iff county_fips_2020 starts with 090."
+        }
+      ]
+    }
+  ]
+}

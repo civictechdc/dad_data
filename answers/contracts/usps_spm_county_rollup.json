@@ -1,0 +1,50 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_spm_county_rollup",
+  "version": "1.0.0",
+  "name": "Mail delivery on time by county",
+  "status": "active",
+  "description": {
+    "purpose": "How often election mail and First-Class letters arrived on time around Election Day. County figures are estimates, worked out from scores for larger postal areas.",
+    "limitations": "County USPS SPM scores are weighted by HUD 2026 Q3 residential address share P(zcta3 | county) with tot_ratio fallback when res_ratio sums to 0. Check native_zcta3_weight_share to distinguish native 2026 ZCTA3 coverage from 2024 district-widened coverage; low_volume_weight_share is null for 2024 rows. HUD ^00 Pacific/FAS pseudo-counties (00060/00064/00068/00070) outside Census dim_county_2022 are stripped deterministically so 100% of county_fips_2022 values satisfy RefSpec county-fips-2022 and link cleanly to dim_county_2022."
+  },
+  "schema": [
+    {
+      "id": "usps_spm_county_rollup",
+      "name": "usps_spm_county_rollup",
+      "physicalName": "usps_spm_county_rollup.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county and type of mail in one week.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "week", "logicalType": "string", "physicalType": "Utf8", "description": "usps_spm_county_rollup column 'week' (week; unit/scale: text/code).", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "rptg_start_date", "logicalType": "string", "physicalType": "Utf8", "description": "usps_spm_county_rollup column 'rptg_start_date' (rptg start date; unit/scale: text/code)."},
+        {"name": "rptg_end_date", "logicalType": "string", "physicalType": "Utf8", "description": "usps_spm_county_rollup column 'rptg_end_date' (rptg end date; unit/scale: text/code)."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "mail_class", "logicalType": "string", "physicalType": "Utf8", "description": "usps_spm_county_rollup column 'mail_class' (mail class; unit/scale: text/code).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "zcta3_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'zcta3_count' (zcta3 count; unit/scale: count)."},
+        {"name": "native_zcta3_weight_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_spm_county_rollup column 'native_zcta3_weight_share' (native zcta3 weight share; unit/scale: proportion [0, 1])."},
+        {"name": "low_volume_weight_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_spm_county_rollup column 'low_volume_weight_share' (low volume weight share; unit/scale: proportion [0, 1])."},
+        {"name": "weighted_on_time_pct", "logicalType": "number", "physicalType": "Float64", "description": "County-weighted USPS SPM on-time delivery rate (percentage points [0, 100])."},
+        {"name": "weighted_on_time_plus1_pct", "logicalType": "number", "physicalType": "Float64", "description": "County-weighted USPS SPM on-time + 1 day delivery rate (percentage points [0, 100])."},
+        {"name": "weighted_avg_days_to_deliver", "logicalType": "number", "physicalType": "Float64", "description": "usps_spm_county_rollup column 'weighted_avg_days_to_deliver' (weighted avg days to deliver; unit/scale: days)."},
+        {"name": "usps_mod_suspended_po_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_suspended_po_count' (usps mod suspended po count; unit/scale: count)."},
+        {"name": "usps_mod_active_sdc_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_active_sdc_count' (usps mod active sdc count; unit/scale: count)."},
+        {"name": "usps_mod_active_scf_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_active_scf_count' (usps mod active scf count; unit/scale: count)."},
+        {"name": "usps_mod_mpfr_lpc_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_mpfr_lpc_count' (usps mod mpfr lpc count; unit/scale: count)."},
+        {"name": "usps_mod_has_sdc_or_mpfr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Kleene three-valued OR of usps_sdc_active_flag and usps_mpfr_lpc_affected_flag (True if either True; False only if both False; NULL if indeterminate)."}
+      ],
+      "quality": [
+        {
+          "id": "usps-spm-no-00xxx-pseudo-county",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_fips_2022\" IS NULL OR \"county_fips_2022\" LIKE '00%'",
+          "mustBe": 0,
+          "description": "usps_spm_county_rollup county_fips_2022 must be non-null and never a HUD 00xxx Pacific/FAS pseudo-county."
+        }
+      ]
+    }
+  ]
+}

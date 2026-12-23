@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:dim_state",
+  "version": "1.0.0",
+  "name": "States and territories",
+  "status": "active",
+  "description": {
+    "purpose": "Names and codes for the states, D.C. and U.S. territories in the federal election survey. Use it to connect other datasets."
+  },
+  "schema": [
+    {
+      "id": "dim_state",
+      "name": "dim_state",
+      "physicalName": "dim_state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state, D.C. or territory.",
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
+        {"name": "state_full", "logicalType": "string", "physicalType": "Utf8", "description": "Full U.S. state, District of Columbia, or territory name."},
+        {"name": "ocd_id", "logicalType": "string", "physicalType": "Utf8", "description": "Open Civic Data (OCD) Division Identifier encoding hierarchical political geography, e.g. ocd-division/country:us/state:al/cd:2 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^ocd-division/country:[a-z]{2}(?:/[a-z][a-z_-]*:[a-z0-9._~-]+)*$"}},
+        {"name": "is_territory", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for U.S. territories (AS, GU, MP, PR, VI)."},
+        {"name": "eavs_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Primary EAVS reporting-unit grain for the state or county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide')."},
+        {"name": "admin_authority_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Statutory local election administration authority grain ('county', 'municipality', 'municipality_and_county', 'mixed', 'statewide', or 'territory_statewide')."},
+        {"name": "has_county_election_admin", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when county governments participate in election administration (False for municipality-administered CT/MA/ME/NH/RI/VT/WI, statewide AK, and territories)."}
+      ],
+      "quality": [
+        {
+          "id": "dim-state-has-county-admin-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"admin_authority_grain\" IS NULL OR \"has_county_election_admin\" IS NULL OR (\"admin_authority_grain\" IN ('county', 'mixed', 'municipality_and_county') AND NOT \"has_county_election_admin\") OR (\"admin_authority_grain\" IN ('municipality', 'statewide', 'territory_statewide') AND \"has_county_election_admin\")",
+          "mustBe": 0,
+          "description": "has_county_election_admin must be non-null TRUE iff admin_authority_grain is county, mixed, or municipality_and_county."
+        }
+      ]
+    }
+  ]
+}

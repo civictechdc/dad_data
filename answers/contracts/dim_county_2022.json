@@ -1,0 +1,46 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:dim_county_2022",
+  "version": "1.0.0",
+  "name": "Counties since 2022",
+  "status": "active",
+  "description": {
+    "purpose": "Names and Census Bureau codes for U.S. counties and similar areas since 2022, when Connecticut's planning regions replaced its counties. Use it to connect newer county data."
+  },
+  "schema": [
+    {
+      "id": "dim_county_2022",
+      "name": "dim_county_2022",
+      "physicalName": "dim_county_2022.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county or similar area.",
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
+        {"name": "is_ct_planning_region", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for 2022+ Connecticut Planning Regions (09110-09190)."},
+        {"name": "is_statistical_county_rollup", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county row is a statistical Census rollup of municipal/town EAVS reporters rather than a single county election board (CT, MA, ME, NH, RI, VT, WI)."},
+        {"name": "eavs_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Primary EAVS reporting-unit grain for the state or county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide')."}
+      ],
+      "quality": [
+        {
+          "id": "ct-planning-region-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_ct_planning_region\" IS NULL OR \"county_fips_2022\" IS NULL OR (\"is_ct_planning_region\" AND \"county_fips_2022\" NOT LIKE '091%') OR (NOT \"is_ct_planning_region\" AND \"county_fips_2022\" LIKE '091%')",
+          "mustBe": 0,
+          "description": "is_ct_planning_region must be non-null TRUE iff county_fips_2022 starts with 091."
+        },
+        {
+          "id": "dim-county-2022-statistical-rollup-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"eavs_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"eavs_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
+          "mustBe": 0,
+          "description": "is_statistical_county_rollup must be non-null TRUE iff eavs_reporting_grain is 'municipality'."
+        }
+      ]
+    }
+  ]
+}

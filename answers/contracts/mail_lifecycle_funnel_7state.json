@@ -1,0 +1,87 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mail_lifecycle_funnel_7state",
+  "version": "1.0.0",
+  "name": "What happened to mail ballots in seven states",
+  "status": "active",
+  "description": {
+    "purpose": "How many mail ballots were requested, sent, returned, rejected, fixed and counted in North Carolina, Maine, Georgia, Pennsylvania, Florida, California and Washoe County, Nevada. States count some steps differently.",
+    "limitations": "Documented mail ballot rejections understate true lost votes by mail (Meredith et al. 2024 documented >=47% more lost votes than rejected envelopes in PA 2022 due to unreturned requested ballots, undeliverable mail, and uncounted late arrivals); median_send_to_return_days includes voter home holding time and is not pure USPS transit. Washoe NV terminal per-voter outcomes are partitioned into mutually exclusive channels: domestic_mail (strictly voting_method=='Mail' + non-UOCAVA in-person surrenders), uocava_mail (Mail_UOCAVA + EASE Military/Overseas + uocava_flag), and electronic_accessible_other (non-UOCAVA EASE ADA, EASE Tribal Member, and Email); Drop Box returns are excluded and counted explicitly in excluded_dropbox_returns, and returned UOCAVA ballots are counted explicitly in excluded_uocava_returns. Maine domestic_mail includes unreturned issued_type=='MV' ballots alongside rec_type=='MA' postal returns because unreturned MV ballots cannot distinguish intended postal vs. drop-box return; Drop Box (DB) returns are excluded explicitly. CA, PA, and FL EAVS county aggregates bundle mail and drop-box returns and are explicitly tagged mail_channel='mail_combined_unsplit'; upstream FL EAVS counties where mail_count + mail_rej_tot > mail_ret (C1b) are preserved verbatim and flagged via funnel_identity_ok=False. Postal-lateness rejections are strictly separated from signature-mismatch and objective envelope/witness/date/secrecy defects."
+  },
+  "schema": [
+    {
+      "id": "mail_lifecycle_funnel_7state",
+      "name": "mail_lifecycle_funnel_7state",
+      "physicalName": "mail_lifecycle_funnel_7state.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One way of returning a mail ballot, in one place and election.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "election_id", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'election_id' (election id; unit/scale: text/code).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'election_date' (election date; unit/scale: text/code)."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
+        {"name": "geo_scope", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'geo_scope' (geo scope; unit/scale: text/code)."},
+        {"name": "mail_channel", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'mail_channel' (mail channel; unit/scale: text/code).", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "issuance_regime", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'issuance_regime' (issuance regime; unit/scale: text/code)."},
+        {"name": "source_granularity", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'source_granularity' (source granularity; unit/scale: text/code)."},
+        {"name": "source_dataset_id", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'source_dataset_id' (source dataset id; unit/scale: text/code)."},
+        {"name": "stage_1_requested", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_1_requested' (stage 1 requested; unit/scale: count)."},
+        {"name": "stage_2_issued", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_2_issued' (stage 2 issued; unit/scale: count)."},
+        {"name": "stage_3_mailed", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_3_mailed' (stage 3 mailed; unit/scale: count)."},
+        {"name": "stage_4_returned", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_4_returned' (stage 4 returned; unit/scale: count)."},
+        {"name": "stage_5_flagged_defect", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_5_flagged_defect' (stage 5 flagged defect; unit/scale: count)."},
+        {"name": "stage_6_cured_or_substituted", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_6_cured_or_substituted' (stage 6 cured or substituted; unit/scale: count)."},
+        {"name": "stage_6a_cured_accepted", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_6a_cured_accepted' (stage 6a cured accepted; unit/scale: count)."},
+        {"name": "stage_6b_substituted_in_person", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_6b_substituted_in_person' (stage 6b substituted in person; unit/scale: count)."},
+        {"name": "stage_7_counted", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'stage_7_counted' (stage 7 counted; unit/scale: count)."},
+        {"name": "stage_8_rejected_total", "logicalType": "integer", "physicalType": "Int64", "description": "Count of rejected mail/absentee ballots (unit/scale: count)."},
+        {"name": "attrition_undeliverable", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'attrition_undeliverable' (attrition undeliverable; unit/scale: count)."},
+        {"name": "attrition_spoiled_or_cancelled", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'attrition_spoiled_or_cancelled' (attrition spoiled or cancelled; unit/scale: count)."},
+        {"name": "attrition_unreturned_outstanding", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'attrition_unreturned_outstanding' (attrition unreturned outstanding; unit/scale: count)."},
+        {"name": "excluded_dropbox_returns", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'excluded_dropbox_returns' (excluded dropbox returns; unit/scale: count)."},
+        {"name": "excluded_uocava_returns", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'excluded_uocava_returns' (excluded uocava returns; unit/scale: count)."},
+        {"name": "rej_postal_late", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'rej_postal_late' (rej postal late; unit/scale: count)."},
+        {"name": "rej_signature_mismatch", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'rej_signature_mismatch' (rej signature mismatch; unit/scale: count)."},
+        {"name": "rej_signature_missing", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'rej_signature_missing' (rej signature missing; unit/scale: count)."},
+        {"name": "rej_envelope_objective", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'rej_envelope_objective' (rej envelope objective; unit/scale: count)."},
+        {"name": "rej_other_admin", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'rej_other_admin' (rej other admin; unit/scale: count)."},
+        {"name": "return_rate", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'return_rate' (return rate; unit/scale: proportion [0, 1])."},
+        {"name": "counted_rate_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'counted_rate_of_returned' (counted rate of returned; unit/scale: proportion [0, 1])."},
+        {"name": "rejection_rate_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'rejection_rate_of_returned' (rejection rate of returned; unit/scale: proportion [0, 1])."},
+        {"name": "postal_late_share_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'postal_late_share_of_returned' (postal late share of returned; unit/scale: proportion [0, 1])."},
+        {"name": "signature_mismatch_share_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'signature_mismatch_share_of_returned' (signature mismatch share of returned; unit/scale: proportion [0, 1])."},
+        {"name": "envelope_objective_share_of_returned", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'envelope_objective_share_of_returned' (envelope objective share of returned; unit/scale: proportion [0, 1])."},
+        {"name": "cure_resolution_rate", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'cure_resolution_rate' (cure resolution rate; unit/scale: proportion [0, 1])."},
+        {"name": "arrival_curve_n", "logicalType": "integer", "physicalType": "Int64", "description": "mail_lifecycle_funnel_7state column 'arrival_curve_n' (arrival curve n; unit/scale: count)."},
+        {"name": "arrival_share_by_t7", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'arrival_share_by_t7' (arrival share by t7; unit/scale: proportion [0, 1])."},
+        {"name": "arrival_share_by_t3", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'arrival_share_by_t3' (arrival share by t3; unit/scale: proportion [0, 1])."},
+        {"name": "arrival_share_by_t1", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'arrival_share_by_t1' (arrival share by t1; unit/scale: proportion [0, 1])."},
+        {"name": "arrival_share_by_t0", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'arrival_share_by_t0' (arrival share by t0; unit/scale: proportion [0, 1])."},
+        {"name": "arrival_share_post_t0", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'arrival_share_post_t0' (arrival share post t0; unit/scale: proportion [0, 1])."},
+        {"name": "median_send_to_return_days", "logicalType": "number", "physicalType": "Float64", "description": "mail_lifecycle_funnel_7state column 'median_send_to_return_days' (median send to return days; unit/scale: days)."},
+        {"name": "funnel_identity_ok", "logicalType": "boolean", "physicalType": "Boolean", "description": "mail_lifecycle_funnel_7state column 'funnel_identity_ok' (funnel identity ok; unit/scale: boolean)."},
+        {"name": "lost_votes_understatement_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "mail_lifecycle_funnel_7state column 'lost_votes_understatement_flag' (lost votes understatement flag; unit/scale: boolean)."},
+        {"name": "lost_votes_understatement_note", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'lost_votes_understatement_note' (lost votes understatement note; unit/scale: text/code)."}
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "An election with any county in a state has all of them.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT e.election_id, c.\"State_Abbr\", c.county_fips_2022, c.county_name FROM dim_county_2022 c JOIN (SELECT DISTINCT election_id, \"Year\", \"State_Abbr\" FROM ${object}) e ON e.\"State_Abbr\" = c.\"State_Abbr\" LEFT JOIN (SELECT DISTINCT election_id, \"State_Abbr\", county_fips_2022 FROM ${object}) t ON t.election_id = e.election_id AND t.\"State_Abbr\" = e.\"State_Abbr\" AND t.county_fips_2022 = c.county_fips_2022 WHERE t.county_fips_2022 IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', c.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(e.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', c.county_fips_2022, ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_county_2022"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

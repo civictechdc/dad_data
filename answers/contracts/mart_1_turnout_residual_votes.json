@@ -1,0 +1,188 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mart_1_turnout_residual_votes",
+  "version": "1.0.0",
+  "name": "Voter turnout and uncounted votes by state",
+  "status": "active",
+  "description": {
+    "purpose": "Turnout and ballots with no valid vote for president, by state and year. Combines the federal election survey, election results and other sources, which may count voters differently.",
+    "limitations": "EAVS turnout denominators (CVAP vs. UF VEP) differ systematically by non-citizen, felony disenfranchisement, and overseas citizen adjustments. FVAP PEVS UOCAVA counts separate national voter-survey respondent totals (fvap_pevs_national_uocava_records, restricted strictly to survey_* scopes adm/ocps/vao) from state-level administrative LEO jurisdiction tallies (fvap_pevs_state_leo_jurisdictions). EAVS UOCAVA (eavs_uocava_*, eavs_fpca_*) and Same-Day Registration (eavs_sdr_*) ratios are computed in memory from Core EAVS timeseries + timeseries_sentinels on 2020+ cycles under the 80% matched-coverage gate, preserving Alabama 2024 UOCAVA structural quarantine and Maine UOCAVA-ME statewide unit exemption. EAC EAVS Time Series v2.0 encodes missing 2006 turnout_tot as literal 0 rather than NULL in MD, NY, and WI (and regist_tot as 0 in NY and NH); eavs_turnout_all_zero_flag and eavs_regist_all_zero_flag surface states where counts equal 0 despite eavs_jurisdiction_count > 0 so coverage_share == 1.0 never implies valid counts. Midterm fec_highest_office_votes (fec_highest_office_kind='house' when no U.S. Senate race is on the ballot) can undercount total ballots cast due to uncontested U.S. House districts or higher-turnout gubernatorial races; implied_eavs_fec_residual_rate is suppressed to NULL whenever eavs_turnout_rate_cvap_coverage_share < 0.95 or eavs_turnout_all_zero_flag is True. Victory margin columns (fec_pres_margin_pct, medsl_pres_margin_pct) use proportion [0, 1] scale (NOT [0, 100] percentage points). Pairwise EAVS SDR shares (eavs_sdr_election_day_share, eavs_sdr_non_election_day_share) use independent matched-coverage denominators and are NOT guaranteed to sum additively to 1.0. Confirmed state-year EAVS turnout omissions/duplications (upstream_errata.csv: 2014 AL where turnout_tot equals regist_tot across all 67 counties, and 2006 IA/MA/VT/MD/NY/WI partial or literal-zero turnout): raw L1 eavs_turnout_tot stays has_upstream_errata_flag=True while derived turnout ratios (eavs_vs_uf_ballots_ratio, eavs_vs_fec_highest_office_ratio, eavs_vs_medsl_county_ratio, eavs_turnout_rate_registered, eavs_turnout_rate_cvap, eavs_cvap_vs_uf_vep_turnout_gap, implied_eavs_fec_residual_rate) are masked to NULL. medsl_pres_residual_votes is sparse before 2016 and populates only where state MEDSL returns report total ballots cast alongside presidential totals. Upstream MEDSL countypres folds 2020 MA and ME blank/undervotes into OTHER; medsl_blanks_folded_into_other_flag surfaces those cycles and masks eavs_vs_medsl_county_ratio to NULL while retaining exact medsl_state_summary residual vote columns."
+  },
+  "schema": [
+    {
+      "id": "mart_1_turnout_residual_votes",
+      "name": "mart_1_turnout_residual_votes",
+      "physicalName": "mart_1_turnout_residual_votes.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One state in one year.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "eavs_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of EAVS reporting jurisdictions aggregated into this row.", "logicalTypeOptions": {"minimum": 1}},
+        {"name": "eavs_county_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of distinct 2022+ county/equivalent FIPS codes represented in this state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null regist_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_turnout_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null turnout_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_is_pre2020_ungated_sum", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for Year < 2020 cycles where state sums are ungated raw totals without state_rates."},
+        {"name": "eavs_turnout_all_zero_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when eavs_turnout_tot == 0 despite eavs_jurisdiction_count > 0 (catches EAC v2.0 literal-zero missingness in MD/NY/WI 2006 even when coverage_share == 1.0)."},
+        {"name": "eavs_regist_all_zero_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when eavs_regist_tot == 0 despite eavs_jurisdiction_count > 0 (catches EAC v2.0 literal-zero missing registration in NY/NH 2006 even when coverage_share == 1.0; note 2006|ND has no statutory voter registration, distinct from literal-zero missingness)."},
+        {"name": "has_upstream_errata_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when this county-year (or state-year) intersects a documented raw EAC workbook defect in eavs/assets/upstream_errata.csv; raw L1 counts stay retained while affected derived metrics are masked to NULL in owning marts."},
+        {"name": "eavs_cvap_est", "logicalType": "integer", "physicalType": "Int64", "description": "Total Citizen Voting Age Population (all adult U.S. citizens age 18+) (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_registration_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide registered voters divided by citizen voting-age population (ratio; may exceed 1.0 due to inactive rolls or CVAP estimation differences).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_rate_registered", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide turnout divided by registered voters (from state_rates; 2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_rate_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Voter-weighted matched-coverage share supporting eavs_turnout_rate_registered.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_turnout_rate_cvap", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide turnout divided by ACS 1-year CVAP (from state_rates; 2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_turnout_rate_cvap_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Voter-weighted matched-coverage share supporting eavs_turnout_rate_cvap.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
+        {"name": "eavs_active_registration_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide active registered voters divided by citizen voting-age population (ratio; may exceed 1.0; check eavs_active_registration_rate_exceeds_one_flag).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_active_registration_rate_exceeds_one_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "Nullable indicator that EAVS active registration rate exceeds 1.0 (boolean; NULL when active registration rate is NULL)."},
+        {"name": "uf_vep", "logicalType": "integer", "physicalType": "Int64", "description": "UF Election Lab Voting-Eligible Population (adjusts VAP for non-citizens, ineligible felons, and overseas citizens) (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_vap", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab voting-age population estimate for the state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_total_ballots_counted", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab total ballots counted in the federal general election.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_highest_office_votes", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab votes cast for the highest office on the ballot.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_vep_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab total-ballots turnout rate divided by voting-eligible population (VEP).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_vap_turnout_rate", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab total-ballots turnout rate divided by voting-age population (VAP).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "uf_ineligible_felons_total", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab estimate of citizens ineligible to vote due to felony convictions.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_vs_uf_ballots_ratio", "logicalType": "number", "physicalType": "Float64", "description": "Ratio of EAVS total ballots cast to UF Election Lab total ballots counted.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_cvap_vs_uf_vep_turnout_gap", "logicalType": "number", "physicalType": "Float64", "description": "Signed difference: eavs_turnout_rate_cvap minus uf_vep_turnout_rate."},
+        {"name": "mit_epi_index", "logicalType": "number", "physicalType": "Float64", "description": "MIT Elections Performance Index (EPI) composite state election-administration score."},
+        {"name": "mit_epi_release_year", "logicalType": "integer", "physicalType": "Int64", "description": "Publication/release year of the MIT EPI indicator snapshot."},
+        {"name": "fec_pres_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC certified statewide presidential general-election votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fec_senate_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC certified statewide U.S. Senate general-election votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fec_house_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC certified statewide U.S. House general-election votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fec_highest_office_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC highest-office statewide vote total (Presidential, Senate, or House; midterm House totals may undercount ballots when districts are uncontested or governor races lead).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fec_highest_office_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Highest federal office supplying fec_highest_office_votes ('pres', 'sen', or 'house'; NULL when FEC highest-office total is absent)."},
+        {"name": "fec_pres_margin_pct", "logicalType": "number", "physicalType": "Float64", "description": "Presidential victory margin from FEC official totals (proportion [0, 1]: margin_votes / state_total)."},
+        {"name": "eavs_vs_fec_highest_office_ratio", "logicalType": "number", "physicalType": "Float64", "description": "Ratio of EAVS total ballots cast to FEC highest-office statewide votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "implied_eavs_fec_residual_rate", "logicalType": "number", "physicalType": "Float64", "description": "Implied residual vote rate comparing EAVS total ballots to FEC highest-office votes (signed rate, unbounded; negative when FEC exceeds EAVS turnout)."},
+        {"name": "medsl_pres_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide general-election presidential votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "medsl_pres_residual_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide presidential residual votes (turnout minus presidential votes; sparse before 2016, populated only where state MEDSL returns include total ballots cast)."},
+        {"name": "medsl_pres_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL county-matched presidential residual vote rate (signed proportion; raw unbounded, matching residual_vote_rate)."},
+        {"name": "medsl_pres_margin_pct", "logicalType": "number", "physicalType": "Float64", "description": "Presidential victory margin from MEDSL returns (proportion [0, 1]: margin_votes / candidate_sum)."},
+        {"name": "medsl_senate_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide general-election U.S. Senate votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "medsl_senate_residual_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide U.S. Senate residual votes."},
+        {"name": "medsl_senate_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide U.S. Senate residual vote rate (signed proportion)."},
+        {"name": "medsl_county_matched_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Count of EAVS jurisdictions matched to MEDSL county presidential returns in state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "medsl_county_pres_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "Sum of MEDSL county presidential votes across matched jurisdictions.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_vs_medsl_county_ratio", "logicalType": "number", "physicalType": "Float64", "description": "Ratio of EAVS statewide turnout to summed MEDSL county presidential votes.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "medsl_blanks_folded_into_other_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when upstream MIT MEDSL countypres folded blank/undervotes into OTHER/OTHER (e.g. 2020 MA and ME), masking spurious exact-zero residual votes and ratios."},
+        {"name": "felony_disenfranchised_total", "logicalType": "number", "physicalType": "Float64", "description": "Sentencing Project estimate of total citizens disenfranchised due to felony convictions.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "felony_disenfranchised_pct_vep", "logicalType": "number", "physicalType": "Float64", "description": "Sentencing Project share of voting-eligible population disenfranchised due to felony convictions (percentage points [0, 100]).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "felony_disenfranchisement_category", "logicalType": "string", "physicalType": "Utf8", "description": "Sentencing Project statutory felony disenfranchisement restriction tier."},
+        {"name": "felony_disenfranchised_black", "logicalType": "number", "physicalType": "Float64", "description": "Sentencing Project estimate of Black citizens disenfranchised by felony laws.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "felony_disenfranchised_latino", "logicalType": "number", "physicalType": "Float64", "description": "Sentencing Project estimate of Latino citizens disenfranchised by felony laws.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fvap_pevs_national_uocava_records", "logicalType": "integer", "physicalType": "Int64", "description": "National FVAP PEVS voter-survey respondent record total (survey_* scopes only; non-additive across states).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fvap_pevs_series_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of distinct FVAP PEVS national survey series present for the cycle (non-additive across states).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "fvap_pevs_state_leo_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "State-level count of administrative LEO jurisdictions reported in FVAP PEVS.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_trans_tot", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide UOCAVA ballots transmitted (NULL on AL 2024 quarantine).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_retrn_tot", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide UOCAVA ballots returned (NULL on AL 2024 quarantine).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_count_tot", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide UOCAVA ballots counted (NULL on AL 2024 quarantine).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_rej_tot", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide UOCAVA ballots rejected (NULL on AL 2024 quarantine).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_return_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched UOCAVA ballots returned divided by transmitted (ratio, raw; may exceed 1.0 - see eavs_uocava_rate_exceeds_one_flag).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_count_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched UOCAVA ballots counted divided by returned (ratio, raw; may exceed 1.0 - see eavs_uocava_rate_exceeds_one_flag).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched UOCAVA ballots rejected divided by returned.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_late_rejection_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of rejected UOCAVA ballots rejected for late receipt.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_signature_rejection_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of rejected UOCAVA ballots rejected for signature issues.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_fpca_rejection_rate", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched Federal Post Card Application (FPCA) rejection rate.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_uocava_structural_quarantine_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when statewide UOCAVA records are quarantined (e.g., AL 2024 domestic mail dup)."},
+        {"name": "eavs_uocava_rate_exceeds_one_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when any raw state-year UOCAVA return/count ratio exceeds 1.0 (NULL if all NA)."},
+        {"name": "eavs_uocava_cross_item_anomaly_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of jurisdiction-level UOCAVA cross-item anomalies detected in the state-year.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_sdr_tot", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide same-day voter registrations (EAVS 2020+).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_sdr_share_of_turnout", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched same-day registrations divided by total turnout.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_sdr_election_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched Election-Day SDR registrations divided by total SDR (ratio, raw; may exceed 1.0 - see eavs_sdr_rate_exceeds_one_flag).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_sdr_non_election_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched early-voting/non-Election-Day SDR divided by total SDR (independent denominator; may not sum with eavs_sdr_election_day_share to 1.0).", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_sdr_rate_exceeds_one_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when any state-year SDR share exceeds 1.0 (NULL when all SDR shares are NULL)."},
+        {"name": "has_state_rates", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Core EAVS coverage-gated state_rates row exists for this (Year, State_Abbr)."},
+        {"name": "sources_attached_count", "logicalType": "integer", "physicalType": "Int64", "description": "Per-row count (0 to 7) of external source families (UF VEP, MIT EPI, FEC, MEDSL state, MEDSL county, Sentencing Project, FVAP PEVS) with non-null data attached to this row.", "logicalTypeOptions": {"minimum": 0}}
+      ],
+      "quality": [
+        {
+          "id": "mart1-year-even",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
+          "mustBe": 0,
+          "description": "Mart 1 Year must be a non-null even EAVS cycle."
+        },
+        {
+          "id": "mart1-has-state-rates-cycle-gate",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rates\" IS NULL OR (\"has_state_rates\" AND \"Year\" < 2020)",
+          "mustBe": 0,
+          "description": "has_state_rates must be non-null and False for Year < 2020 cycles."
+        },
+        {
+          "id": "mart1-pre2020-ungated-flag",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_is_pre2020_ungated_sum\" IS NULL OR (\"Year\" < 2020 AND NOT \"eavs_is_pre2020_ungated_sum\") OR (\"Year\" >= 2020 AND \"eavs_is_pre2020_ungated_sum\")",
+          "mustBe": 0,
+          "description": "eavs_is_pre2020_ungated_sum must be non-null and True iff Year < 2020."
+        },
+        {
+          "id": "mart1-turnout-all-zero-flag-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_turnout_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_turnout_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_turnout_all_zero_flag\") OR (NOT (COALESCE(\"eavs_turnout_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_turnout_all_zero_flag\")",
+          "mustBe": 0,
+          "description": "eavs_turnout_all_zero_flag must be non-null and True iff eavs_turnout_tot == 0 with eavs_jurisdiction_count > 0."
+        },
+        {
+          "id": "mart1-regist-all-zero-flag-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_regist_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_regist_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_regist_all_zero_flag\") OR (NOT (COALESCE(\"eavs_regist_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_regist_all_zero_flag\")",
+          "mustBe": 0,
+          "description": "eavs_regist_all_zero_flag must be non-null and True iff eavs_regist_tot == 0 with eavs_jurisdiction_count > 0."
+        },
+        {
+          "id": "mart1-active-rate-flag-consistency",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"eavs_active_registration_rate\" IS NULL) <> (\"eavs_active_registration_rate_exceeds_one_flag\" IS NULL) OR (\"eavs_active_registration_rate\" IS NOT NULL AND ((\"eavs_active_registration_rate\" > 1.0 AND NOT \"eavs_active_registration_rate_exceeds_one_flag\") OR (\"eavs_active_registration_rate\" <= 1.0 AND \"eavs_active_registration_rate_exceeds_one_flag\")))",
+          "mustBe": 0,
+          "description": "eavs_active_registration_rate_exceeds_one_flag must match > 1.0 with null parity."
+        },
+        {
+          "id": "mart1-uocava-sdr-flags-null-honest",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ((\"eavs_uocava_return_rate\" IS NULL AND \"eavs_uocava_count_rate\" IS NULL AND \"eavs_uocava_rejection_rate\" IS NULL AND \"eavs_uocava_late_rejection_share\" IS NULL AND \"eavs_uocava_signature_rejection_share\" IS NULL AND \"eavs_fpca_rejection_rate\" IS NULL) AND \"eavs_uocava_rate_exceeds_one_flag\" IS NOT NULL) OR ((\"eavs_sdr_share_of_turnout\" IS NULL AND \"eavs_sdr_election_day_share\" IS NULL AND \"eavs_sdr_non_election_day_share\" IS NULL) AND \"eavs_sdr_rate_exceeds_one_flag\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "UOCAVA and SDR exceeds-one flags must stay NULL when component rates are NULL."
+        },
+        {
+          "id": "mart1-cvap-vep-gap-identity",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ((\"eavs_turnout_rate_cvap\" IS NULL OR \"uf_vep_turnout_rate\" IS NULL) AND \"eavs_cvap_vs_uf_vep_turnout_gap\" IS NOT NULL) OR (\"eavs_turnout_rate_cvap\" IS NOT NULL AND \"uf_vep_turnout_rate\" IS NOT NULL AND (\"eavs_cvap_vs_uf_vep_turnout_gap\" IS NULL OR ABS(\"eavs_cvap_vs_uf_vep_turnout_gap\" - (\"eavs_turnout_rate_cvap\" - \"uf_vep_turnout_rate\")) > 1e-9))",
+          "mustBe": 0,
+          "description": "eavs_cvap_vs_uf_vep_turnout_gap must equal CVAP turnout minus UF VEP turnout."
+        },
+        {
+          "id": "mart1-turnout-errata-ratios-masked",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (((\"Year\" = 2006 AND \"State_Abbr\" = 'IA') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'MA') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'MD') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'NY') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2014 AND \"State_Abbr\" = 'AL'))) AND (\"eavs_vs_uf_ballots_ratio\" IS NOT NULL OR \"eavs_vs_fec_highest_office_ratio\" IS NOT NULL OR \"eavs_vs_medsl_county_ratio\" IS NOT NULL OR \"eavs_turnout_rate_registered\" IS NOT NULL OR \"eavs_turnout_rate_cvap\" IS NOT NULL OR \"eavs_cvap_vs_uf_vep_turnout_gap\" IS NOT NULL OR \"implied_eavs_fec_residual_rate\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Turnout-dependent benchmark ratios must remain NULL on documented state-year turnout errata cycles (2014 AL, 2006 IA/MA/VT/MD/NY/WI)."
+        },
+        {
+          "id": "mart1-medsl-blanks-folded-ratio-masked",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"medsl_blanks_folded_into_other_flag\" IS NULL OR (\"medsl_blanks_folded_into_other_flag\" AND \"eavs_vs_medsl_county_ratio\" IS NOT NULL)",
+          "mustBe": 0,
+          "description": "medsl_blanks_folded_into_other_flag must be non-null and mask eavs_vs_medsl_county_ratio to NULL when upstream MEDSL folds blanks into OTHER."
+        },
+        {
+          "id": "every_state_and_year",
+          "description": "Every state has every year the table covers.",
+          "type": "custom",
+          "engine": "ddk",
+          "implementation": {
+            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
+            "from": [
+              "checked_answers",
+              "dim_state"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
