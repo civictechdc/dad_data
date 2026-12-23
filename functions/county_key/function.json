@@ -2,8 +2,8 @@
   "name": "county_key",
   "version": "1",
   "kind": "scalar",
-  "description": "A county's name in one spelling, without accents or words such as COUNTY, so that lists that write it differently still match. CITY stays, because some cities share a county's name.",
-  "expression": "trim(regexp_replace(regexp_replace(regexp_replace(translate(upper(name), 'ÁÉÍÓÚÜÑ', 'AEIOUUN'), '[.''`\u2019]', '', 'g'), '[-_/\\s]+', ' ', 'g'), '\\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|MUNICIPIO)\\s*$', ''))",
+  "description": "A county's name in one spelling, with AND for & and without accents or words such as COUNTY, so that lists that write it differently still match. CITY stays, because some cities share a county's name.",
+  "expression": "trim(regexp_replace(regexp_replace(regexp_replace(translate(replace(upper(name), '&', 'AND'), 'ÁÉÍÓÚÜÑ', 'AEIOUUN'), '[.''`\u2019]', '', 'g'), '[-_/\\s]+', ' ', 'g'), '\\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|MUNICIPIO)\\s*$', ''))",
   "arguments": [
     {
       "name": "name",
@@ -35,6 +35,9 @@
         ],
         [
           "Añasco Municipio"
+        ],
+        [
+          "King & Queen County"
         ]
       ],
       "expected": [
@@ -44,7 +47,8 @@
         "MIAMI DADE",
         "FAIRFAX CITY",
         "ST CLAIR",
-        "ANASCO"
+        "ANASCO",
+        "KING AND QUEEN"
       ]
     }
   ]

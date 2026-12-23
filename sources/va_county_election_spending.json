@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:va_county_election_spending",
+  "version": "1.0.0",
+  "name": "Virginia election spending by county and city, 2023 to 2025",
+  "status": "active",
+  "description": {
+    "purpose": "What each Virginia county and independent city spent on its board of elections each budget year.",
+    "limitations": "Empty where a place did not finish its audit in time or reported nothing for elections. A budget year runs from July to June and is named for the year it ends."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.apa.virginia.gov/local-government"}],
+  "servers": [
+    {"server": "2023-cities", "type": "api", "location": "https://data.virginia.gov/dataset/f3e4e41d-8f88-40ab-86a2-b677f99f7e28/resource/102f7b9e-4e65-467f-b38c-75edd78dbbe9/download/fy2023-comparative-report.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [6], "last_row": 44, "columns": ["No.", "Locality \nCity of:", "Board of Elections", "Total"], "add": {"year": 2023}}}]},
+    {"server": "2023-counties", "type": "api", "location": "https://data.virginia.gov/dataset/f3e4e41d-8f88-40ab-86a2-b677f99f7e28/resource/102f7b9e-4e65-467f-b38c-75edd78dbbe9/download/fy2023-comparative-report.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [53], "last_row": 148, "columns": ["No.", "Locality \nCounty of:", "Board of Elections", "Total"], "add": {"year": 2023}}}]},
+    {"server": "2024-cities", "type": "api", "location": "https://data.virginia.gov/dataset/da68d6ad-7101-47d7-8ae7-32b79d72e345/resource/742912c5-6a71-4d85-8820-1105128510b1/download/amended-fy2024-comparative-report.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [6], "last_row": 44, "columns": ["No.", "Locality \nCity of:", "Board of Elections", "Total"], "add": {"year": 2024}}}]},
+    {"server": "2024-counties", "type": "api", "location": "https://data.virginia.gov/dataset/da68d6ad-7101-47d7-8ae7-32b79d72e345/resource/742912c5-6a71-4d85-8820-1105128510b1/download/amended-fy2024-comparative-report.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [53], "last_row": 148, "columns": ["No.", "Locality \nCounty of:", "Board of Elections", "Total"], "add": {"year": 2024}}}]},
+    {"server": "2025-cities", "type": "api", "location": "https://dlasprodpublic.blob.core.windows.net/apa/3FDB06B1-AEB7-448C-B864-FDD71478C622.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [6], "last_row": 44, "columns": ["No.", "Locality \nCity of:", "Board of Elections", "Total"], "add": {"year": 2025}}}]},
+    {"server": "2025-counties", "type": "api", "location": "https://dlasprodpublic.blob.core.windows.net/apa/3FDB06B1-AEB7-448C-B864-FDD71478C622.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Exhibit C1", "header": [53], "last_row": 148, "columns": ["No.", "Locality \nCounty of:", "Board of Elections", "Total"], "add": {"year": 2025}}}]}
+  ],
+  "schema": [
+    {
+      "id": "va_county_election_spending",
+      "name": "va_county_election_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "VA", "name": "coalesce(raw.locality_city_of || ' City', raw.locality_county_of || ' County')"}}, "where": "raw.no IS NOT NULL"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The budget year, named for the year it ends."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "election_spending", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on elections. Empty when not reported.", "transformLogic": "nullif(number(raw.board_of_elections), 0)"},
+        {"name": "general_government_spending", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on all general government, elections included. Empty when not reported.", "transformLogic": "nullif(number(raw.total), 0)"}
+      ]
+    }
+  ]
+}

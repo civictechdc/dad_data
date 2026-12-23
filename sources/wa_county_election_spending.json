@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:wa_county_election_spending",
+  "version": "1.0.0",
+  "name": "Washington county election spending, 2015 to 2025",
+  "status": "active",
+  "description": {
+    "purpose": "What each Washington county spent on elections and on voter registration each year.",
+    "limitations": "From the reports counties had filed by September 30, 2026. Some had not filed for 2025. Leaves out what cities and districts paid back to counties, and equipment that counties report apart."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://portal.sao.wa.gov/FIT/"}],
+  "servers": [
+    {"server": "filed-2026-09-30", "type": "api", "location": "https://portal.sao.wa.gov/FIT/api/Snapshots(34)/schedule1Summaries?$filter=govTypeCode%20eq%20'06'%20and%20elementId%20in%20(6112,6371)", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "value", "columns": ["mcag", "countyCodes", "year", "elementId", "expenditureObjectId", "amount"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "wa_county_election_spending",
+      "name": "wa_county_election_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "'53' || lpad(CAST(whole(raw.countycodes) * 2 - 1 AS VARCHAR), 3, '0')"}}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "election_spending", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on elections and voter registration.", "transformLogic": "sum(number(raw.amount))"},
+        {"name": "running_elections", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on running elections (account 514.40).", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.elementid = '6371'), 0)"},
+        {"name": "voter_registration", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent on voter registration (account 514.90).", "transformLogic": "coalesce(sum(number(raw.amount)) FILTER (WHERE raw.elementid = '6112'), 0)"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mi_election_spending",
+  "version": "1.0.0",
+  "name": "Michigan election spending by local government, 2010 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "What each Michigan county, city, township and village spent on elections each budget year, from its yearly report to the state (Form F-65, account 262).",
+    "limitations": "From 2016 on, the state lists only lines with money in them, so a place with no row spent nothing or did not report. The 2026 reports are still coming in. Budget years end in different months."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.michigan.gov/treasury/local/share/f65"}],
+  "servers": [
+    {"server": "elections", "type": "api", "location": "https://gisago-qa.mcgi.state.mi.us/arcgis/rest/services/CSS/TreasuryFinancialDashboard/FeatureServer/0", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "arcgis", "where": "Account='262'", "columns": ["UniqueID", "LocalUnitID", "Name", "CountyCd", "Type", "FiscalYear", "Fund", "Amount"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "mi_election_spending",
+      "name": "mi_election_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "'26' || lpad(CAST(whole(raw.countycd) * 2 - 1 AS VARCHAR), 3, '0')"}}, "where": "number(replace(raw.amount, ',', '')) IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "line_id", "logicalType": "string", "physicalType": "Utf8", "description": "The state's id for the line. The state lists some lines twice. They count once.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.uniqueid"},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "description": "The budget year.", "transformLogic": "whole(raw.fiscalyear)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The state's id for the local government.", "required": true, "transformLogic": "raw.localunitid"},
+        {"name": "place_name", "logicalType": "string", "physicalType": "Utf8", "description": "The local government.", "transformLogic": "raw.name"},
+        {"name": "place_type", "logicalType": "string", "physicalType": "Utf8", "description": "county, city, township or village.", "required": true, "transformLogic": "lower(raw.type)"},
+        {"name": "fund", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of fund that paid.", "transformLogic": "raw.fund"},
+        {"name": "amount", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections. A few are below 0, for corrections.", "required": true, "transformLogic": "number(replace(raw.amount, ',', ''))"}
+      ]
+    }
+  ]
+}

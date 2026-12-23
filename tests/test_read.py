@@ -146,3 +146,25 @@ def test_federal_awards_are_read_page_by_page():
     table = read.raw_table("a", how, json.dumps(rows).encode())
     assert table.to_pylist() == [{"id": "A1"}, {"id": "B2"}]
     assert read.request("a", how) != read.request("a", {**how, "columns": ["Amount"]})
+
+
+def test_a_map_table_is_read_until_the_server_says_it_is_done():
+    how = {"format": "arcgis", "where": "Account='262'", "columns": ["ID", "Amount"]}
+
+    def answer(asked):
+        start = int(asked.url.params["resultOffset"])
+        found = [{"attributes": {"ID": start + i, "Amount": "5.00"}} for i in range(2)]
+        return httpx.Response(200, json={"features": found, "exceededTransferLimit": start < 2})
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as client:
+        rows = read.arcgis_rows(client, "https://a.test/0", how)
+    table = read.raw_table("a", how, json.dumps(rows).encode())
+    assert table["id"].to_pylist() == ["0", "1", "2", "3"]
+
+
+def test_json_records_inside_an_answer():
+    how = {"format": "json", "rows": "value", "columns": ["mcag", "countyCodes"]}
+    content = json.dumps({"value": [{"mcag": "0144", "countyCodes": [23, 24], "x": 1}]}).encode()
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"mcag": "0144", "countycodes": "23;24"}
+    ]

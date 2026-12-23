@@ -85,10 +85,30 @@ def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dic
         page += 1
 
 
+def arcgis_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
+    """Every row of a map server's table that `where` picks, with the fields in `columns`."""
+    refuse_private([column_name(name) for name in read["columns"]], address)
+    fields = ",".join(read["columns"])
+    ask = {"where": read["where"], "outFields": fields, "orderByFields": read["columns"][0]}
+    ask |= {"returnGeometry": "false", "f": "json"}
+    rows, more = [], True
+    while more:
+        found = client.get(f"{address}/query", params={**ask, "resultOffset": str(len(rows))})
+        answer = found.raise_for_status().json()
+        rows += [feature["attributes"] for feature in answer["features"]]
+        more = answer.get("exceededTransferLimit", False)
+    return rows
+
+
+PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows}
+
+
 def download(address: str, read: dict) -> bytes:
     with httpx.Client(follow_redirects=True, timeout=120) as client:
-        if read["format"] == "usaspending":
-            return json.dumps(usaspending_rows(client, address, read)).encode()
+        if read["format"] in PAGED:
+            return json.dumps(PAGED[read["format"]](client, address, read)).encode()
+        if "form" in read:
+            return client.post(address, data=read["form"]).raise_for_status().content
         if read["format"] != "socrata":
             return client.get(address).raise_for_status().content
         rows, query = [], socrata_query(address, read)
@@ -150,7 +170,7 @@ def excel_header(rows: list[list], read: dict) -> list[str]:
 
 
 def read_excel(content: bytes, read: dict) -> pa.Table:
-    """Columns that nothing names are left out."""
+    """Columns that nothing names are left out. `last_row` stops above a second table."""
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
@@ -161,17 +181,18 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
         raise ValueError(f"more than one column is named {', '.join(twice)}")
     keep = [header.index(name) for name in names]
     first = max(read.get("header", [1]))
-    return rows_table(names, [[row[i] for i in keep] for row in rows[first:]])
+    return rows_table(names, [[row[i] for i in keep] for row in rows[first : read.get("last_row")]])
 
 
-def read_socrata(content: bytes, read: dict) -> pa.Table:
-    names = [*read["group"], "row_count"]
-    return rows_table(names, [[row.get(name) for name in names] for row in json.loads(content)])
-
-
-def read_usaspending(content: bytes, read: dict) -> pa.Table:
-    names = read["columns"]
-    return rows_table(names, [[row[name] for name in names] for row in json.loads(content)])
+def read_json(content: bytes, read: dict) -> pa.Table:
+    """A list of records. `rows` names the part of the answer that holds it."""
+    found = json.loads(content)
+    names = read.get("columns") or [*read["group"], "row_count"]
+    records = [
+        [";".join(map(str, v)) if isinstance(v := record.get(name), list) else v for name in names]
+        for record in (found[read["rows"]] if "rows" in read else found)
+    ]
+    return rows_table(names, records)
 
 
 def read_parquet(content: bytes, read: dict) -> pa.Table:
@@ -185,8 +206,10 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
 READERS = {
     "csv": read_csv,
     "excel": read_excel,
-    "socrata": read_socrata,
-    "usaspending": read_usaspending,
+    "json": read_json,
+    "socrata": read_json,
+    "usaspending": read_json,
+    "arcgis": read_json,
     "parquet": read_parquet,
 }
 
@@ -221,8 +244,10 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
 def request(address: str, read: dict) -> str:
     """What was asked of the publisher. Tables that ask the same thing share one download."""
     asked = [address, read.get("group")] + ([read["where"]] if "where" in read else [])
-    if "filters" in read:
-        asked += [read["filters"], read["columns"]]
+    if read.get("format") in PAGED:
+        asked += [read.get("filters"), read["columns"]]
+    if "form" in read:
+        asked.append(read["form"])
     return json.dumps(asked, sort_keys=True)
 
 
