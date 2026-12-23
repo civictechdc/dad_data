@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "What each California county spent on elections each budget year.",
-    "limitations": "Counties report these numbers to the state. San Francisco is not in the county data. Plumas County reported small amounts below 0 for special revenue in 2022 and 2024. A budget year runs from July to June and is named for the year it ends."
+    "limitations": "Counties report these numbers to the state. San Francisco is not in the county data. Plumas County reported small amounts below 0 for special revenue in 2022 and 2024. Fresno County reported 0 for elections in most years, and a few other counties in some years. A budget year runs from July to June and is named for the year it ends."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://bythenumbers.sco.ca.gov/"}],
   "servers": [

@@ -8,6 +8,11 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "wa_county_election_spending", "contractId": "urn:dad-data:contract:wa_county_election_spending", "version": "1.0.0"},
+    {"name": "va_county_election_spending", "contractId": "urn:dad-data:contract:va_county_election_spending", "version": "1.0.0"},
+    {"name": "ny_county_election_spending", "contractId": "urn:dad-data:contract:ny_county_election_spending", "version": "1.0.0"},
+    {"name": "mi_election_spending", "contractId": "urn:dad-data:contract:mi_election_spending", "version": "1.0.0"},
+    {"name": "county_election_spending", "contractId": "urn:dad-data:contract:county_election_spending", "version": "1.0.0"},
     {"name": "wi_list_maintenance_muni", "contractId": "urn:dad-data:contract:wi_list_maintenance_muni", "version": "1.0.0"},
     {"name": "wi_absentee_county", "contractId": "urn:dad-data:contract:wi_absentee_county", "version": "1.0.0"},
     {"name": "tx_ssvr_county", "contractId": "urn:dad-data:contract:tx_ssvr_county", "version": "1.0.0"},

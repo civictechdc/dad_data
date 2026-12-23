@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_election_spending",
+  "version": "1.0.0",
+  "name": "County election spending in five states",
+  "status": "active",
+  "description": {
+    "purpose": "What counties spent on elections each budget year in California, Michigan, New York, Virginia and Washington, side by side.",
+    "limitations": "States count different things, so compare counties within one state. Michigan adds up the county and its cities, townships and villages, because they share the work there. A county that reported 0 is left out, because every county runs elections. Other states count the county government, or the independent city in Virginia. California and Virginia budget years run from July to June. The dollars are not adjusted for inflation."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data"}],
+  "schema": [
+    {
+      "id": "county_election_spending",
+      "name": "county_election_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "county_election_spending.sql", "from": ["ca_county_election_spending", "mi_election_spending", "ny_county_election_spending", "va_county_election_spending", "wa_county_election_spending"]}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "election_spending", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections.", "required": true},
+        {"name": "places_reporting", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Local governments added up. 1 outside Michigan.", "required": true},
+        {"name": "is_complete", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every kind of local government that runs elections there reported. False only in Michigan, when the county or all of its cities and townships are missing.", "required": true}
+      ]
+    }
+  ]
+}
