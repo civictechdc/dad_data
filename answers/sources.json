@@ -1498,34 +1498,17 @@
   },
   "census_commuting": {
     "files": [
-      "census_lodes8_county_commuting*.parquet"
+      "acs_commuting_county_2024.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "rac_total_jobs": "number",
-      "wac_total_jobs": "number",
-      "jobs_to_resident_workers_ratio": "number",
-      "od_res_cross_county_commute_share": "number",
-      "od_res_out_of_state_commute_share": "number",
-      "od_work_cross_county_inflow_share": "number",
-      "rac_year": "year",
-      "wac_year": "year",
-      "lodes_od_year": {
-        "rule": "year",
-        "from": [
-          "od_year",
-          "wac_year",
-          "rac_year",
-          "Year"
-        ]
-      }
+      "county_fips_2022": "county",
+      "acs_end_year": "year",
+      "resident_workers": "number",
+      "workers_at_jobs_in_county": "number",
+      "jobs_to_resident_workers": "number",
+      "work_outside_county_share": "number",
+      "work_outside_state_share": "number",
+      "commute_in_share": "number"
     }
   },
   "polling_wait_times_telemetry": {
@@ -1936,55 +1919,17 @@
   },
   "nj_mail": {
     "files": [
-      "nj_periodic_nvra_county*.parquet"
+      "nj_mail_votes_county.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "election": {
-        "rule": "words",
-        "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
-        ]
-      },
-      "sent": {
-        "rule": "number",
-        "from": [
-          "vbm_ballots_issued"
-        ]
-      },
-      "returned": {
-        "rule": "number",
-        "from": [
-          "vbm_received_svrs"
-        ]
-      },
+      "Year": "year",
+      "county_fips_2022": "county",
+      "election": "text",
       "accepted": {
         "rule": "number",
         "from": [
-          "vbm_ballots_tallied"
+          "mail_votes"
         ]
-      },
-      "report_type": {
-        "rule": "text",
-        "missing": "'nj_periodic_pdf'"
       }
     }
   },
@@ -2565,86 +2510,18 @@
       "affected_columns": "text"
     }
   },
-  "al_race_turnout": {
-    "files": [
-      "al_race_turnout_county*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "election": {
-        "rule": "words",
-        "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
-        ]
-      },
-      "report_type": {
-        "rule": "text",
-        "missing": "'participation_by_race'"
-      },
-      "total_ballots_cast": "number",
-      "registered_voters": "number",
-      "race_black": "number",
-      "race_hispanic": "number",
-      "race_white": "number",
-      "race_asian": "number",
-      "race_american_indian": "number",
-      "race_federal_only": "number",
-      "race_korean": "number",
-      "race_other": "number",
-      "race_not_identified": "number"
-    }
-  },
   "al_voters_by_race": {
     "files": [
-      "al_vr_race_monthly*.parquet"
+      "al_voters_by_race.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "registration_status": {
-        "rule": "text",
-        "missing": "'total'"
-      },
-      "race_group": "text",
-      "voters": {
-        "rule": "number",
-        "from": [
-          "voter_count"
-        ]
-      },
-      "report_month": "text",
-      "sheet_name": "text"
+      "Year": "year",
+      "county_fips_2022": "county",
+      "registered_voters": "number",
+      "voters_white": "number",
+      "voters_black": "number",
+      "voters_hispanic": "number",
+      "voters_asian": "number"
     }
   },
   "fl_voters_by_race": {
@@ -2689,62 +2566,28 @@
   },
   "la_voters_by_race": {
     "files": [
-      "la_vr_race_party*.parquet"
+      "la_voters_by_race.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "race_group": "text",
-      "voters": {
-        "rule": "number",
-        "from": [
-          "voter_count"
-        ]
-      },
-      "snapshot_date": "text"
+      "Year": "year",
+      "county_fips_2022": "county",
+      "registered_voters": "number",
+      "voters_white": "number",
+      "voters_black": "number"
     }
   },
   "sc_voters_by_race": {
     "files": [
-      "sc_vr_race_demographics*.parquet"
+      "sc_voters_by_race.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "race_group": "text",
-      "voters": {
-        "rule": "number",
-        "from": [
-          "registered_voters"
-        ]
-      },
-      "snapshot_date": "text"
+      "Year": "year",
+      "county_fips_2022": "county",
+      "registered_voters": "number",
+      "voters_white": "number",
+      "voters_black": "number",
+      "voters_hispanic": "number",
+      "voters_asian": "number"
     }
   },
   "nc_voters_by_race": {

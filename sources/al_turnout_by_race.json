@@ -1,0 +1,46 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:al_turnout_by_race",
+  "version": "1.0.0",
+  "name": "Alabama ballots cast by county and race, 2018 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many people of each race voted in each Alabama county in the November elections of 2018, 2020 and 2024.",
+    "limitations": "Voters say their race when they register. Alabama lists Korean voters apart, and they count here as Asian. Voters who used the federal form can be of any race and count here as unknown. Alabama has not published these counts for 2022."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sos.alabama.gov/alabama-votes/voter/election-data"}],
+  "servers": [
+    {"server": "2018", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2019-01/2018GeneralTotalsByRace.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Race", "add": {"year": 2018}}}]},
+    {"server": "2020-page-1", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2021-06/2020%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 1, "columns": {"county": [0, 110], "total_ballots_cast": [110, 162], "total_asian": [162, 205], "total_american_indian": [250, 295], "total_black": [300, 345], "total_federally_registered_may_be_of_any_race": [445, 485], "total_hispanic": [495, 534], "total_korean": [555, 578], "total_other": [580, 620], "total_not_identified": [670, 706], "total_white": [708, 760]}, "add": {"year": 2020}}}]},
+    {"server": "2020-page-2", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2021-06/2020%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 2, "columns": {"county": [0, 110], "total_ballots_cast": [110, 162], "total_asian": [162, 205], "total_american_indian": [250, 295], "total_black": [300, 345], "total_federally_registered_may_be_of_any_race": [445, 485], "total_hispanic": [495, 534], "total_korean": [555, 578], "total_other": [580, 620], "total_not_identified": [670, 706], "total_white": [708, 760]}, "add": {"year": 2020}}}]},
+    {"server": "2020-page-3", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2021-06/2020%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 3, "columns": {"county": [0, 110], "total_ballots_cast": [110, 162], "total_asian": [162, 205], "total_american_indian": [250, 295], "total_black": [300, 345], "total_federally_registered_may_be_of_any_race": [445, 485], "total_hispanic": [495, 534], "total_korean": [555, 578], "total_other": [580, 620], "total_not_identified": [670, 706], "total_white": [708, 760]}, "add": {"year": 2020}}}]},
+    {"server": "2024-page-1", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2025-10/2024%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 1, "columns": {"county": [0, 105], "total_ballots_cast": [105, 157], "total_asian": [165, 205], "total_american_indian": [250, 285], "total_black": [288, 333], "total_federally_registered_may_be_of_any_race": [445, 475], "total_hispanic": [486, 526], "total_korean": [552, 572], "total_other": [588, 628], "total_white": [640, 693], "total_not_identified": [728, 762]}, "add": {"year": 2024}}}]},
+    {"server": "2024-page-2", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2025-10/2024%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 2, "columns": {"county": [0, 105], "total_ballots_cast": [105, 157], "total_asian": [165, 205], "total_american_indian": [250, 285], "total_black": [288, 333], "total_federally_registered_may_be_of_any_race": [445, 475], "total_hispanic": [486, 526], "total_korean": [552, 572], "total_other": [588, 628], "total_white": [640, 693], "total_not_identified": [728, 762]}, "add": {"year": 2024}}}]},
+    {"server": "2024-page-3", "type": "api", "location": "https://www.sos.alabama.gov/sites/default/files/election-data/2025-10/2024%20General%20Election%20Participation%20by%20Race.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 3, "columns": {"county": [0, 105], "total_ballots_cast": [105, 157], "total_asian": [165, 205], "total_american_indian": [250, 285], "total_black": [288, 333], "total_federally_registered_may_be_of_any_race": [445, 475], "total_hispanic": [486, 526], "total_korean": [552, 572], "total_other": [588, 628], "total_white": [640, 693], "total_not_identified": [728, 762]}, "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "al_turnout_by_race",
+      "name": "al_turnout_by_race",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "AL", "name": "raw.county"}}, "where": "raw.county IS NOT NULL AND upper(raw.county) <> 'TOTALS' AND regexp_like(raw.total_ballots_cast, '^[0-9, ]+$')"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The year of the count."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots cast.", "required": true, "transformLogic": "whole(replace(raw.total_ballots_cast, ' ', ''))"},
+        {"name": "ballots_white", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from white voters.", "transformLogic": "whole(replace(raw.total_white, ' ', ''))"},
+        {"name": "ballots_black", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from Black voters.", "transformLogic": "whole(replace(raw.total_black, ' ', ''))"},
+        {"name": "ballots_hispanic", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from Hispanic voters.", "transformLogic": "whole(replace(raw.total_hispanic, ' ', ''))"},
+        {"name": "ballots_asian", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from Asian voters.", "transformLogic": "whole(replace(raw.total_asian, ' ', '')) + coalesce(whole(replace(raw.total_korean, ' ', '')), 0)"},
+        {"name": "ballots_american_indian", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from American Indian voters.", "transformLogic": "whole(replace(raw.total_american_indian, ' ', ''))"},
+        {"name": "ballots_other", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from voters who gave another race.", "transformLogic": "whole(replace(raw.total_other, ' ', ''))"},
+        {"name": "ballots_unknown", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots from voters whose race the state does not know.", "transformLogic": "whole(replace(raw.total_not_identified, ' ', '')) + coalesce(whole(replace(raw.total_federally_registered_may_be_of_any_race, ' ', '')), 0)"}
+      ]
+    }
+  ]
+}

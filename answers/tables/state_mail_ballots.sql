@@ -57,14 +57,11 @@ WITH north_carolina AS (
   FROM maine_ballots_by_county WHERE county_fips_2022 IS NOT NULL
   UNION ALL SELECT 'wa_sos', 'wa_sos_all_mail_reconciliation', "Year", county_fips_2022, election, NULL, returned, accepted, rejected, NULL
   FROM wa_mail
+  -- New Jersey says how many votes came by mail, not how many ballots it sent or rejected.
+  UNION ALL SELECT 'nj_vote_by_mail', 'vbm_historical_chart', "Year", county_fips_2022, election, NULL, NULL, accepted, NULL, NULL
+  FROM nj_mail WHERE accepted IS NOT NULL
 ), ranked AS (
   SELECT *, election_kind(election) AS kind, min(election_kind(election)) OVER (PARTITION BY source, "Year") AS best FROM files
-), new_jersey AS (
-  -- Two reports overlap, so take each number from the monthly report first.
-  SELECT *, CASE code(report_type) WHEN 'vbm_historical_chart' THEN 1 ELSE 0 END AS choice FROM (
-    SELECT *, election_kind(election) AS kind, min(election_kind(election)) OVER (PARTITION BY "Year") AS best FROM nj_mail
-  ) n
-  WHERE kind = best AND code(report_type) IN ('pl2023_c131_periodic', 'vbm_historical_chart', 'nj_periodic_pdf')
 )
 SELECT "Year", county_fips_2022, source AS state_admin_mail_source, channel AS state_admin_mail_channel,
        sum(sent) AS state_admin_mail_sent, sum(returned) AS state_admin_mail_returned, sum(accepted) AS state_admin_mail_accepted,
@@ -72,11 +69,3 @@ SELECT "Year", county_fips_2022, source AS state_admin_mail_source, channel AS s
 FROM ranked
 WHERE kind = best
 GROUP BY "Year", county_fips_2022, source, channel
-UNION ALL
-SELECT "Year", county_fips_2022, 'nj_periodic_pdf', first_value(code(report_type) ORDER BY choice),
-       first_value(sent ORDER BY choice) FILTER (WHERE sent IS NOT NULL),
-       first_value(returned ORDER BY choice) FILTER (WHERE returned IS NOT NULL),
-       first_value(accepted ORDER BY choice) FILTER (WHERE accepted IS NOT NULL),
-       NULL, NULL
-FROM new_jersey
-GROUP BY "Year", county_fips_2022
