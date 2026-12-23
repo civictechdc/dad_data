@@ -111,7 +111,10 @@ def read_socrata(content: bytes, read: dict) -> pa.Table:
 
 
 def read_parquet(content: bytes, read: dict) -> pa.Table:
-    table = pq.read_table(io.BytesIO(content))
+    refuse_private(
+        [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], "the whole file"
+    )
+    table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
     return rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
 
 

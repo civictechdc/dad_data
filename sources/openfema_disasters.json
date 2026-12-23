@@ -1,0 +1,45 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:openfema_disasters",
+  "version": "1.0.0",
+  "name": "Major disasters before elections, 2004 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "Major disaster declarations whose incident began in the 95 days before a November general election, one row per place.",
+    "limitations": "Only major disaster declarations, not emergencies or fire aid. Connecticut keeps its eight old counties. A tribal or statewide declaration has no county code."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fema.gov/openfema-data-page/disaster-declarations-summaries-v2"}],
+  "servers": [
+    {"server": "bulk", "type": "api", "location": "https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["disasterNumber", "femaDeclarationString", "state", "fipsStateCode", "fipsCountyCode", "placeCode", "declarationType", "incidentType", "incidentBeginDate", "incidentEndDate", "declarationDate", "designatedArea"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "openfema_disasters",
+      "name": "openfema_disasters",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"year": "whole(left(raw.incidentbegindate, 4))", "days_before": "CAST(election_day(whole(left(raw.incidentbegindate, 4))) AS INT) - CAST(CAST(raw.incidentbegindate AS DATE) AS INT)"}, "where": "raw.declarationtype = 'DR' AND raw.year % 2 = 0 AND raw.year BETWEEN 2004 AND 2026 AND raw.days_before BETWEEN 0 AND 95"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.year"},
+        {"name": "election_year", "logicalType": "integer", "physicalType": "Int64", "description": "The same year, under the name that the older table used.", "required": true, "transformLogic": "raw.year"},
+        {"name": "disaster_number", "logicalType": "integer", "physicalType": "Int64", "description": "The number that FEMA gives the disaster.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "whole(raw.disasternumber)"},
+        {"name": "fips_state_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "physicalType": "Utf8", "description": "The state's two-digit Census code.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.fipsstatecode"},
+        {"name": "place_code", "logicalType": "string", "physicalType": "Utf8", "description": "FEMA's code for the place. It tells apart tribal lands, which share the county code 000.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.placecode"},
+        {"name": "fips_county_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}$"}, "physicalType": "Utf8", "description": "The three-digit county part of the code. 000 means the whole state or tribal land.", "required": true, "transformLogic": "raw.fipscountycode"},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code, from the 2020 list.", "transformLogic": "CASE WHEN raw.fipscountycode <> '000' THEN raw.fipsstatecode || raw.fipscountycode END"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "raw.state"},
+        {"name": "designated_area", "logicalType": "string", "physicalType": "Utf8", "description": "The place, as FEMA writes it.", "transformLogic": "raw.designatedarea"},
+        {"name": "is_statewide_declaration", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the declaration covers the whole state.", "required": true, "transformLogic": "raw.fipscountycode = '000' AND coalesce(lower(raw.designatedarea), '') = 'statewide'"},
+        {"name": "is_tribal_noncounty_declaration", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when it covers tribal land or another place that is not a county.", "required": true, "transformLogic": "raw.fipscountycode = '000' AND coalesce(lower(raw.designatedarea), '') <> 'statewide'"},
+        {"name": "fema_declaration_string", "logicalType": "string", "physicalType": "Utf8", "description": "FEMA's label for the declaration, such as DR-1539-FL.", "transformLogic": "raw.femadeclarationstring"},
+        {"name": "declaration_type", "logicalType": "string", "physicalType": "Utf8", "description": "DR, a major disaster.", "transformLogic": "raw.declarationtype"},
+        {"name": "incident_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of disaster, such as Hurricane.", "transformLogic": "raw.incidenttype"},
+        {"name": "incident_begin_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day it began, as year-month-day.", "required": true, "transformLogic": "raw.incidentbegindate"},
+        {"name": "incident_end_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day it ended.", "transformLogic": "raw.incidentenddate"},
+        {"name": "declaration_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day it was declared.", "transformLogic": "raw.declarationdate"},
+        {"name": "days_before_election", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0, "maximum": 95}, "physicalType": "Int64", "description": "Days from the start of the disaster to election day.", "required": true, "transformLogic": "raw.days_before"}
+      ]
+    }
+  ]
+}

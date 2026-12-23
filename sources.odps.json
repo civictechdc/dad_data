@@ -8,6 +8,10 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "county_cvap_5yr", "contractId": "urn:dad-data:contract:county_cvap_5yr", "version": "1.0.0"},
+    {"name": "openfema_disasters", "contractId": "urn:dad-data:contract:openfema_disasters", "version": "1.0.0"},
+    {"name": "usda_rucc_2023", "contractId": "urn:dad-data:contract:usda_rucc_2023", "version": "1.0.0"},
+    {"name": "usda_uic_2024", "contractId": "urn:dad-data:contract:usda_uic_2024", "version": "1.0.0"},
     {"name": "acs_b18101_county_2024", "contractId": "urn:dad-data:contract:acs_b18101_county_2024", "version": "1.0.0"},
     {"name": "aiannh_tract_2020", "contractId": "urn:dad-data:contract:aiannh_tract_2020", "version": "1.0.0"},
     {"name": "cvap_2020_2024_county", "contractId": "urn:dad-data:contract:cvap_2020_2024_county", "version": "1.0.0"},

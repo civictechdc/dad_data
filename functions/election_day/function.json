@@ -1,0 +1,39 @@
+{
+  "name": "election_day",
+  "version": "1",
+  "kind": "scalar",
+  "description": "The day of the November general election: the Tuesday after the first Monday.",
+  "expression": "CAST(CAST(make_date(year, 11, 2) AS INT) + CAST(9 - date_part('dow', make_date(year, 11, 2)) AS INT) % 7 AS DATE)",
+  "arguments": [
+    {
+      "name": "year",
+      "type": "Int64"
+    }
+  ],
+  "returns": "Date32",
+  "tests": [
+    {
+      "name": "known elections",
+      "arguments": [
+        [
+          2004
+        ],
+        [
+          2016
+        ],
+        [
+          2022
+        ],
+        [
+          2024
+        ]
+      ],
+      "expected": [
+        "2004-11-02",
+        "2016-11-08",
+        "2022-11-08",
+        "2024-11-05"
+      ]
+    }
+  ]
+}

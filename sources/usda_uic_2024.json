@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usda_uic_2024",
+  "version": "1.0.0",
+  "name": "Urban influence on counties, 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How close each county is to a large city, on the Department of Agriculture's nine-step scale.",
+    "limitations": "The classes use 2023 metro areas, so they fit recent elections best. Connecticut is listed by its nine planning regions."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ers.usda.gov/data-products/urban-influence-codes"}],
+  "servers": [
+    {"server": "workbook", "type": "api", "location": "https://www.ers.usda.gov/media/6181/2024-urban-influence-codes.xlsx?v=61411", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Urban Influence Codes 2024"}}]}
+  ],
+  "schema": [
+    {
+      "id": "usda_uic_2024",
+      "name": "usda_uic_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "county_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code.", "required": true, "primaryKey": true, "transformLogic": "raw.fips"},
+        {"name": "ers_fips_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The same code, under the name that the Department of Agriculture uses.", "required": true, "transformLogic": "raw.fips"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county's name, in capital letters.", "required": true, "transformLogic": "upper(raw.county_name)"},
+        {"name": "state_abbr", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true, "transformLogic": "raw.state"},
+        {"name": "urban_influence_code_2024", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 9}, "physicalType": "Int64", "description": "The class from 1 to 9. urban_influence_desc_2024 says what each means.", "transformLogic": "whole(raw.uic_2024)"},
+        {"name": "urban_influence_desc_2024", "logicalType": "string", "physicalType": "Utf8", "description": "What the code means.", "transformLogic": "raw.description"}
+      ]
+    }
+  ]
+}

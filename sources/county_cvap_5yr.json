@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_cvap_5yr",
+  "version": "1.0.0",
+  "name": "Citizens of voting age by county, 2020 to 2024, unrounded",
+  "status": "active",
+  "description": {
+    "purpose": "How many citizens aged 18 and over live in each county. From American Community Survey table B29001.",
+    "limitations": "A survey estimate, so small counties have wide margins of error. It counts citizens who cannot vote because of a felony, and leaves out citizens who live abroad."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/acs/data/summary-file.html"}],
+  "servers": [
+    {"server": "table-b29001", "type": "api", "location": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData/acsdt5y2024-b29001.dat", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "columns": ["GEO_ID", "B29001_E001", "B29001_M001"], "add": {"acs_end_year": 2024, "cvap_5yr_vintage": "2020-2024"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "county_cvap_5yr",
+      "name": "county_cvap_5yr",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "substr(raw.geo_id, 10)"}}, "where": "raw.geo_id LIKE '0500000US%'"}}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "cvap_5yr_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over.", "transformLogic": "measure(b29001_e001)"},
+        {"name": "cvap_5yr_moe", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Margin of error of that count, at 90 percent confidence.", "transformLogic": "measure(b29001_m001)"},
+        {"name": "cvap_5yr_rel_moe", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The margin of error as a share of the count. Above 0.2 means the count is rough.", "transformLogic": "share(measure(b29001_m001), measure(b29001_e001))"},
+        {"name": "cvap_5yr_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "The five years of survey answers."},
+        {"name": "acs_end_year", "logicalType": "integer", "physicalType": "Int64", "description": "The last of those years."}
+      ]
+    }
+  ]
+}
