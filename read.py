@@ -22,6 +22,7 @@ import re
 import sys
 import time
 from typing import BinaryIO
+from xml.etree import ElementTree
 import zipfile
 
 import httpx
@@ -475,8 +476,25 @@ def inside(record: object, path: str) -> object:
 def read_json(content: bytes, read: dict) -> pa.Table:
     """A list of records. `rows` leads to the part of the answer that holds it."""
     found = json.loads(content)
-    names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
     found = inside(found, read["rows"]) if "rows" in read else found
+    return records_table(found, read)
+
+
+def read_xml(content: bytes, read: dict) -> pa.Table:
+    """Each part of the file that has the name in `rows` is a record."""
+
+    def record(part: ElementTree.Element) -> object:
+        names = [column.tag.rpartition("}")[2] for column in part]
+        if len(set(names)) < len(names):
+            raise ValueError(f"{part.tag} holds two parts with one name")
+        return dict(zip(names, map(record, part), strict=True)) if names else part.text
+
+    root = ElementTree.fromstring(content)
+    return records_table([record(part) for part in root.iterfind(f".//{{*}}{read['rows']}")], read)
+
+
+def records_table(found: list, read: dict) -> pa.Table:
+    names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
     records, seen = [], set()
     for record in found:
         values = []
@@ -597,6 +615,7 @@ READERS = {
     "parquet": read_parquet,
     "pdf": read_pdf,
     "ranked_votes": read_ranked_votes,
+    "xml": read_xml,
 }
 # These readers unzip a big file a piece at a time.
 STREAMED = ("csv", "cast_votes", "fixed")

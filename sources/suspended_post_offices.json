@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:suspended_post_offices",
+  "version": "1.0.0",
+  "name": "Post offices closed for now",
+  "status": "active",
+  "description": {
+    "purpose": "Each post office that the Postal Service has closed without a final decision, and why.",
+    "limitations": "As of the end of September 2026. The Postal Service can reopen an office or close it for good."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://prc.gov/"}],
+  "servers": [
+    {"server": "file", "type": "api", "location": "https://prc.gov/sites/default/files/FY26Q4_suspendedPOs.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Q4_suspendedPOs", "columns": ["uniqueID", "OFFICE NAME", "CITY", "ST", "ZIP5", "DATE", "REASON", "FACILITY TYPE"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "suspended_post_offices",
+      "name": "suspended_post_offices",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 506}
+      ],
+      "properties": [
+        {"name": "office_id", "logicalType": "string", "physicalType": "Utf8", "description": "The list's own code for the office.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.uniqueid"},
+        {"name": "office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name.", "required": true, "transformLogic": "raw.office_name"},
+        {"name": "city", "logicalType": "string", "physicalType": "Utf8", "description": "The city in its address.", "required": true, "transformLogic": "raw.city"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.st"},
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code in its address.", "required": true, "transformLogic": "lpad(raw.zip5, 5, '0')"},
+        {"name": "closed_on", "logicalType": "date", "physicalType": "Date32", "description": "The day it closed.", "required": true, "transformLogic": "CAST(left(raw.date, 10) AS DATE)"},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "The Postal Service's reason.", "transformLogic": "raw.reason"},
+        {"name": "office_type", "logicalType": "string", "physicalType": "Utf8", "description": "Whether it is a post office of its own, or a station or branch of another.", "required": true, "transformLogic": "raw.facility_type"}
+      ]
+    }
+  ]
+}

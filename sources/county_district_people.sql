@@ -3,7 +3,7 @@ WITH parts AS (
   SELECT d.congress, d.cd_geoid, b.town_fips_2020, sum(b.people) AS people, sum(b.adults) AS adults
   FROM census_blocks_2020 b
   JOIN census_block_districts d ON d.block_geoid_2020 = b.block_geoid_2020
-  WHERE b.people > 0
+  WHERE b.people > 0 AND left(d.cd_geoid, 2) <> '72'
   GROUP BY d.congress, d.cd_geoid, b.town_fips_2020
 ), counties AS (
   SELECT p.congress, p.cd_geoid, coalesce(t.county_fips_2022, left(p.town_fips_2020, 5)) AS county_fips_2022,

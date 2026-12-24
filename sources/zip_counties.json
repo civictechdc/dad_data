@@ -1,0 +1,34 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:zip_counties",
+  "version": "1.0.0",
+  "name": "The counties in each ZIP code",
+  "status": "active",
+  "description": {
+    "purpose": "Which counties each ZIP code lies in, and how many of its people live in each. A ZIP code with only PO boxes, or for one building, gets the counties of the ZIP code that its post office stands in.",
+    "limitations": "Counted in 2020, block by block. In American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands the census file has no count for a block, so the number of people is empty and the shares count blocks."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
+  "schema": [
+    {
+      "id": "zip_counties",
+      "name": "zip_counties",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "zip_counties.sql", "from": ["census_blocks_2020", "census_block_zips", "ct_towns", "states", "usps_zip_offices_2026"]}}],
+      "quality": [
+        {"id": "shares_add_up", "description": "The shares of a ZIP code add up to 1.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5 FROM ${object} GROUP BY zip5 HAVING abs(sum(share_of_zip) - 1) > 0.000001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Everyone counted in this part of the ZIP code. 0 for a ZIP code with no area of its own."},
+        {"name": "share_of_zip", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the ZIP code's people who live in this county, or of its blocks where nobody was counted.", "required": true},
+        {"name": "has_area", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the Census Bureau draws an area for the ZIP code.", "required": true},
+        {"name": "is_main_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether this county has the largest share of the ZIP code.", "required": true}
+      ]
+    }
+  ]
+}
