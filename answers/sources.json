@@ -547,7 +547,7 @@
       "variance": {
         "rule": "number",
         "from": [
-          "change_in_results"
+          "change_in_margin"
         ]
       },
       "municipality": {
@@ -556,6 +556,8 @@
           "municipality_name"
         ]
       },
+      "batch_name": "text",
+      "combined_batch": "text",
       "ballots_in_batch": "number"
     }
   },
@@ -594,6 +596,8 @@
           "year"
         ]
       },
+      "county_fips_2022": "county",
+      "precinct_or_site": "text",
       "contest_name": "text",
       "variance": {
         "rule": "number",
@@ -3761,6 +3765,7 @@
       },
       "town_name": "text",
       "ballots_cast": "number",
+      "mail_ballots_cast": "number",
       "mail_ballots_mailed": "number",
       "mail_ballots_returned": "number",
       "mail_ballots_accepted": "number",

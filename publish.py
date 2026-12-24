@@ -13,7 +13,7 @@ in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from hashlib import sha256
 import json
 import os
@@ -191,6 +191,36 @@ def update_record(record: dict, old_contract: dict, settings: dict) -> None:
         )
 
 
+def replace_file(table: dict, file: Path) -> dict[str, Path]:
+    """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
+    digest = sha256(file.read_bytes()).hexdigest()
+    if digest == table["members"][0]["sha256"]:
+        return {}
+    key = f"data/objects/{digest}/{file.name}"
+    table["members"] = [
+        {
+            "remote_key": key,
+            "url": f"{SITE}/{key}",
+            "sha256": digest,
+            "size": file.stat().st_size,
+            "rows": pq.read_metadata(file).num_rows,
+        }
+    ]
+    return {key: file}
+
+
+def replace_carried(descriptor: dict, files: Iterable[Path]) -> dict[str, Path]:
+    """Correct tables made elsewhere. Each file is named after its table and keeps its columns."""
+    tables = {table["contract_object"]: table for table in descriptor["tables"]}
+    new = {}
+    for file in files:
+        table = tables[file.stem]
+        if file.stem in CONTRACTS or len(table["members"]) != 1:
+            raise ValueError(f"{file.stem} can't be replaced by one file")
+        new |= replace_file(table, file)
+    return new
+
+
 def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     """Put the tables in `folder` in the descriptor. Returns the new files by address."""
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
@@ -213,25 +243,13 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
         contract["tags"] = table["contract"].get("tags", [])
         schema["businessName"] = contract["name"]
         update_record(records[table["catalog_id"]], table["contract"], SETTINGS)
-        digest = sha256(file.read_bytes()).hexdigest()
         table |= {
             "contract": contract,
             "title": contract["name"],
             "description": contract["description"]["purpose"],
             "row_meaning": schema["dataGranularityDescription"],
         }
-        if digest != table["members"][0]["sha256"]:
-            key = f"data/objects/{digest}/{file.name}"
-            new[key] = file
-            table["members"] = [
-                {
-                    "remote_key": key,
-                    "url": f"{SITE}/{key}",
-                    "sha256": digest,
-                    "size": file.stat().st_size,
-                    "rows": pq.read_metadata(file).num_rows,
-                }
-            ]
+        new |= replace_file(table, file)
     return new
 
 
@@ -294,13 +312,13 @@ def put_once(storage: Any, key: str, data: bytes, content_type: str) -> None:
             raise
 
 
-def publish(storage: Any, folder: Path, output: Path) -> str:
-    """Make a release from the live one and the tables in `folder`, and make it live."""
+def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = ()) -> str:
+    """Make a release from the live one, the tables in `folder` and the corrected files `carried`."""
     pointer = storage.get_bytes(POINTER)
     live = json.loads(pointer)
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
-    new = replace_tables(descriptor, folder)
+    new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
     with_concepts(descriptor["tables"], catalog["concepts"])
     add_wording(descriptor["tables"], json.loads((ROOT / "wording.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
@@ -346,6 +364,14 @@ def restore(storage: Any, release_id: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--folder", type=Path, default=ROOT / "out" / "answers")
+    parser.add_argument(
+        "--replace",
+        type=Path,
+        nargs="+",
+        default=[],
+        metavar="FILE",
+        help="corrected files of tables made elsewhere, each named after its table",
+    )
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--publish", action="store_true")
     action.add_argument("--restore", metavar="RELEASE")
@@ -353,12 +379,12 @@ def main() -> None:
     if args.restore:
         restore(live_storage(), args.restore)
     elif args.publish:
-        publish(live_storage(), args.folder, ROOT / "out" / "release")
+        publish(live_storage(), args.folder, ROOT / "out" / "release", args.replace)
     else:
         rehearsal = ROOT / "out" / "rehearsal"
         shutil.rmtree(rehearsal, ignore_errors=True)
         storage = Rehearsal(rehearsal)
-        before = publish(storage, args.folder, ROOT / "out" / "release")
+        before = publish(storage, args.folder, ROOT / "out" / "release", args.replace)
         new = storage.get_bytes(POINTER)
         restore(storage, before)
         storage._resolve(POINTER).write_bytes(new)

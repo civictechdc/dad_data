@@ -17,7 +17,7 @@ WITH florida AS (
          sum(CASE WHEN regexp_like(race, 'black|african') THEN voters ELSE 0.0 END),
          sum(CASE WHEN regexp_like(race, 'hisp|latin') THEN voters ELSE 0.0 END),
          sum(CASE WHEN regexp_like(race, 'white|cauc') THEN voters ELSE 0.0 END),
-         sum(CASE WHEN race LIKE '%asian%' THEN voters ELSE 0.0 END)
+         sum(CASE WHEN regexp_like(race, 'asian|^api$') THEN voters ELSE 0.0 END)
   FROM florida
   WHERE is_latest AND voters >= 0
     AND NOT (coalesce(race, '') IN ('county total', 'statewide total', 'subtotal')

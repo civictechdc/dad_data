@@ -115,6 +115,7 @@ The [Data & Democracy catalog](https://dad.spicygov.ai/ddk-catalogs/eavs-clc/cur
 ```bash
 uv run python publish.py                # rehearse: publish, then go back, with nothing online changed
 uv run python publish.py --publish      # make it live
+uv run python publish.py --replace timeseries.parquet   # also correct a table made elsewhere
 uv run python publish.py --restore ID   # make an earlier release live again
 ```
 

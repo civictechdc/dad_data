@@ -35,9 +35,10 @@ WITH maine AS (
   UNION ALL
   SELECT "Year", 'MA', NULL, NULL, town_name, NULL, make_array(
     named_struct('measure', 'ma_sec_ballots_cast', 'value', ballots_cast),
-    named_struct('measure', 'ma_sec_mail_ballots_mailed', 'value', mail_ballots_mailed),
-    named_struct('measure', 'ma_sec_mail_ballots_returned', 'value', mail_ballots_returned),
-    named_struct('measure', 'ma_sec_mail_ballots_accepted', 'value', mail_ballots_accepted),
+    -- The 2020 file counts people who voted early in person as mailed, returned and accepted.
+    named_struct('measure', 'ma_sec_mail_ballots_mailed', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_mailed END),
+    named_struct('measure', 'ma_sec_mail_ballots_returned', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_returned END),
+    named_struct('measure', 'ma_sec_mail_ballots_accepted', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_accepted ELSE mail_ballots_cast END),
     named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', mail_ballots_rejected))
   FROM ma_turnout
   UNION ALL
@@ -50,7 +51,7 @@ WITH maine AS (
   SELECT "Year", 'RI', NULL, NULL, municipality, NULL, make_array(
     named_struct('measure', 'ri_rla_batches_audited', 'value', 1.0),
     named_struct('measure', 'ri_rla_ballots_audited', 'value', ballots_in_batch))
-  FROM ri_rla_batches
+  FROM rhode_island_audits WHERE NOT is_sum
   UNION ALL
   SELECT "Year", 'ME', NULL, NULL, municipality, NULL, make_array(
     named_struct('measure', 'me_absentee_ballots_accepted', 'value', CASE WHEN status IN ('ACT', 'ACU', 'ACH') THEN coalesce(ballots, 0.0) ELSE 0.0 END),
