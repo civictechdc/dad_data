@@ -3256,7 +3256,6 @@
     }
   },
   "clark_nv_ballots": {
-    "made_by": "companions/cvr/stream_clark_nv.py",
     "files": [
       "clark_nv_cvr_forensics*.parquet"
     ],
@@ -3293,7 +3292,8 @@
           "undervotes",
           "explicit_undervotes",
           "undervote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "over": {
         "rule": "number",
@@ -3301,7 +3301,8 @@
           "overvotes",
           "explicit_overvotes",
           "overvote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "residual": {
         "rule": "number",
