@@ -2208,7 +2208,6 @@
     }
   },
   "ferrer_leo": {
-    "made_by": "companions/governance/ferrer.py",
     "files": [
       "ferrer_elec_did*.parquet",
       "ferrer_did_election_analysis*.parquet"
