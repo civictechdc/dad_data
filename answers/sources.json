@@ -284,7 +284,6 @@
     }
   },
   "medsl_state_summary": {
-    "made_by": "companions/benchmarks/turnout_medsl_state.py",
     "files": [
       "medsl_state_summary*.parquet"
     ],
