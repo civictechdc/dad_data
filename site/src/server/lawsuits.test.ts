@@ -48,6 +48,25 @@ test('different lawsuits filed on one day stay apart', () => {
   assert.equal(oncePerLawsuit(cases).length, 2);
 });
 
+test('one lawsuit is found when the office changed hands, or when an appeal turned the names around', () => {
+  const pair = (court: string, tracker: string) =>
+    oncePerLawsuit([row('fjc_idb_441:1:1:2000001:2020-08-26:1', 'fjc_idb_nos_441', court), row('democracy_docket:1', 'democracy_docket', tracker)]).length;
+  assert.equal(pair('GOLDMAN v. NORTHAM, ET AL', 'Goldman v. Brink'), 1);
+  assert.equal(pair('ROBINSON, ET AL v. ARDOIN, ET AL', 'Ardoin v. Robinson'), 1);
+  assert.equal(pair('THE CONCERNED BLACK CLE, ET AL v. RAFFENSPERGER, ET AL', 'Concerned Black Clergy v. Raffensperger'), 1);
+  assert.equal(pair('USA v. PAWTUCKET, ET AL', 'United States v. City of Pawtucket'), 1);
+  assert.equal(pair('KENNEDY v. BENSON', 'Republican National Committee v. Benson'), 2);
+  assert.equal(pair('UNITED STATES OF AMERICA v. STATE OF OREGON, ET AL', 'United States of America v. Weber'), 2);
+});
+
+test('one person suing two counties on one day has two lawsuits', () => {
+  const cases = [
+    row('democracy_docket:1', 'democracy_docket', 'Ziccarelli v. Allegheny County Board of Elections'),
+    row('healthy_elections_2020:1:1', 'healthy_elections_2020', 'Ziccarelli v. Westmoreland County Board of Elections, No. 4152 (Penn. Ct. Common Pleas)'),
+  ];
+  assert.equal(oncePerLawsuit(cases).length, 2);
+});
+
 test("the Justice Department's suit against Delaware is listed once", async () => {
   const suits = (await getCoreStore()).purcellCases.filter((c) => c.State_Abbr === 'DE' && String(c.date_filed).startsWith('2025-12-02'));
   assert.equal(suits.length, 1);

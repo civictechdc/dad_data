@@ -14,21 +14,39 @@ const OPEN_IN_2020 = /^open when last checked/i;
 /** The court, office and docket number in a federal court row's id, such as "11:1:2501453". */
 const federalDocket = (c: Case) => /^fjc_idb_441:(.+?:.+?:\d+):/.exec(str(c.case_uid))?.[1];
 
-const letters = (s: string) => s.toUpperCase().replace(/\bET AL\b.*/, '').replace(/[^A-Z]/g, '');
+const letters = (s: string) => s.replace(/^(THE|STATE OF)\s+/, '').replace(/^USA\b/, 'UNITED STATES OF AMERICA').replace(/[^A-Z]/g, '');
 
-/** Both sides of "Yazzie et al v. Hobbs, 3:20-cv-08222 (D. Ariz.)" as plain letters: YAZZIE and HOBBS. */
+/** Words that many parties share, so that they don't tell two lawsuits apart. */
+const COMMON = new Set(
+  ('STATE STATES UNITED AMERICA COUNTY COUNTIES COUNTYS BOARD ELECTION ELECTIONS SECRETARY COMMISSION COMMISSIONERS DEMOCRATIC ' +
+    'REPUBLICAN PARTY LEAGUE WOMEN VOTERS VOTER OFFICE REGISTRATION SUPERVISORS').split(' '),
+);
+const tellingWords = (s: string) => (s.match(/[A-Z]{4,}/g) ?? []).filter((w) => !COMMON.has(w));
+
+/** Both sides of "Yazzie et al v. Hobbs, 3:20-cv-08222 (D. Ariz.)": YAZZIE and HOBBS. */
 function sides(c: Case): [string, string] | null {
-  const m = /^(.+?)\s+vs?\.?\s+(.+?)(?:,|\(|$)/i.exec(str(c.case_parties) || str(c.case_name));
-  const pair = m ? ([letters(m[1]!), letters(m[2]!)] as [string, string]) : null;
-  return pair && pair[0] && pair[1] ? pair : null;
+  const m = /^(.+?)\s+VS?\.?\s+(.+?)(?:,? NO\.|, \d|\(|$)/.exec((str(c.case_parties) || str(c.case_name)).toUpperCase());
+  const [suing, sued] = m ? [m[1]!, m[2]!].map((x) => x.replace(/,?\s*\bET AL\b.*/, '').trim()) : [];
+  return suing && sued ? [suing, sued] : null;
 }
 
 /** The federal courts cut long names short, so the shorter one has to begin the longer one. */
-const sameName = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+function sameName(a: string, b: string): boolean {
+  const [x, y] = [letters(a), letters(b)];
+  return Boolean(x && y) && (x.startsWith(y) || y.startsWith(x));
+}
 
+const alike = (a: string, b: string) => sameName(a, b) || tellingWords(a).some((w) => tellingWords(b).includes(w));
+
+/** Whether two trackers mean one lawsuit, for cases filed in one state on one day. */
 function sameParties(a: Case, b: Case): boolean {
   const [x, y] = [sides(a), sides(b)];
-  return !!x && !!y && sameName(x[0], y[0]) && sameName(x[1], y[1]);
+  if (!x || !y) return false;
+  if (sameName(x[0], y[0]) && alike(x[1], y[1])) return true;
+  // An appeal can turn the names around: "Robinson v. Ardoin" becomes "Ardoin v. Robinson".
+  if (sameName(x[0], y[1]) && sameName(x[1], y[0])) return true;
+  // The person sued changes when the office does, and the federal courts keep the first one.
+  return Boolean(federalDocket(a) || federalDocket(b)) && sameName(x[0], y[0]) && tellingWords(x[0]).length > 0;
 }
 
 const filed = (c: Case) => str(c.date_filed).slice(0, 10);
