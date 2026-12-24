@@ -94,3 +94,59 @@ def test_publishing_stops_when_a_table_is_not_built(tmp_path):
         publish.replace_tables(
             {"tables": [], "extensions": {"urn:ddk:publisher:discovery": {"records": []}}}, tmp_path
         )
+
+
+def test_plain_wording_replaces_the_technical_name_once():
+    contract = {"description": {"purpose": "Technical."}, "schema": [{"name": "t"}]}
+    table = {"contract_object": "t", "title": "t", "contract": contract}
+    words = {"title": "Plain name", "description": "Plain text.", "row_meaning": "One place."}
+    publish.add_wording([table], {"t": words | {"description": "First try."}})
+    publish.add_wording([table], {"t": words})  # a later release starts from the plain wording
+    assert table["title"] == contract["schema"][0]["businessName"] == "Plain name"
+    assert contract["description"] == {"purpose": "Plain text.", "usage": "Technical."}
+
+
+def test_every_table_made_elsewhere_has_its_own_name():
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    built = {json.loads(path.read_text())["name"] for path in publish.CONTRACTS.values()}
+    titles = [entry["title"] for entry in words.values()]
+    assert not words.keys() & publish.CONTRACTS.keys()
+    assert len(set(titles) | built) == len(titles) + len(built)
+
+
+def test_a_published_table_can_be_published_again():
+    """Newer releases keep the layer, the description and the row meaning in new places."""
+    dataset = {
+        "alias": "t",
+        "id": "urn:x:t",
+        "status": "active",
+        "title": "Plain name",
+        "rowMeaning": "One place.",
+        "role": "derived",
+        "origin": "rule",
+        "layer": "linked",
+        "definition": {"contractId": "c", "version": "1.0.0", "object": "t"},
+        "contract": {"description": {"purpose": "Plain text."}},
+    }
+    extension = {
+        "projectExtensions": [{"extensions": {}}],
+        "datasetDefinitions": {"t": {"name": "t"}},
+    }
+    catalog = {
+        "id": "urn:x",
+        "project": {"id": "urn:x:p", "version": "1.0.0"},
+        "audience": "public",
+        "currentSelection": {},
+        "datasets": [dataset],
+        "identities": [],
+        "relationships": [],
+        "extensions": {publish.ASSEMBLY: extension},
+    }
+    file = {"remote_key": "k", "url": "u", "sha256": "0", "size": 1, "rows": 1}  # no etag
+    manifest = {
+        "dataset": "d",
+        "logical_tables": [{"table_name": "t", "partition_keys": [], "members": [file]}],
+    }
+    [table] = publish.live_descriptor(manifest, catalog)["tables"]
+    kept = [table[key] for key in ("title", "description", "row_meaning", "layer", "members")]
+    assert kept == ["Plain name", "Plain text.", "One place.", "linked", [file]]
