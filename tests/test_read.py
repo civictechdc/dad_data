@@ -288,6 +288,19 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     ]
 
 
+def test_a_web_page_is_read_by_its_headings():
+    page = b"""<style>h2 {}</style><h1>Ohio</h1><h2><b>Who</b> can ask</h2><p>Candidate<br/>
+        A &amp; B</p><script>x</script><p>Notes.</p><h2>Cost</h2><p>None</p>"""
+    how = {"format": "html", "columns": {"who": "Who can ask", "cost": "Cost"}}
+    assert read.raw_table("a", how, page).to_pylist() == [
+        {"who": "Candidate\nA & B\nNotes.", "cost": "None"}
+    ]
+    with pytest.raises(ValueError, match="0 headings say 'Costs'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Costs"}}, page)
+    with pytest.raises(ValueError, match="2 headings say 'Cost'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Cost"}}, page + b"<h2>Cost</h2>")
+
+
 def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:
     waits, answers = [], [httpx.RemoteProtocolError("dropped"), b"a\n1\n"]
 
