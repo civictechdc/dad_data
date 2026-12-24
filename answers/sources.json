@@ -3505,34 +3505,61 @@
       "is_purcell_citation": "flag"
     }
   },
-  "zip_county_people": {
+  "zip_counties": {
     "files": [
-      "zip_county_people.parquet"
+      "zip_counties.parquet"
     ],
     "columns": {
       "zip5": "text",
       "county_fips_2022": "county",
       "State_Abbr": "state",
       "people": "number",
-      "share_of_zip": "number"
+      "share_of_zip": "number",
+      "is_main_county": "flag"
     },
     "keys": [
       "zip5",
       "county_fips_2022"
     ]
   },
-  "usps_modernization_facilities": {
-    "made_by": "not recorded",
+  "suspended_post_offices": {
     "files": [
-      "usps_modernization_facilities_*.parquet"
+      "suspended_post_offices.parquet"
     ],
     "columns": {
-      "county_fips_2022": "county",
-      "facility_type": "text",
-      "status": "text"
+      "office_id": "text",
+      "zip5": "text"
     },
     "keys": [
-      "county_fips_2022"
+      "office_id"
+    ]
+  },
+  "usps_facilities": {
+    "files": [
+      "usps_facilities.parquet"
+    ],
+    "columns": {
+      "locale_key": "text",
+      "facility_subtype": "text",
+      "facility_zip5": "text"
+    },
+    "keys": [
+      "locale_key"
+    ]
+  },
+  "usps_letter_routes": {
+    "files": [
+      "usps_letter_routes.parquet"
+    ],
+    "columns": {
+      "discount": "text",
+      "zip": "text",
+      "locale_key": "text"
+    },
+    "keys": [
+      "discount",
+      "zip",
+      "locale_key"
     ]
   },
   "usps_spm_zcta3": {

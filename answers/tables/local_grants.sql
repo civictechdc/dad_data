@@ -43,4 +43,4 @@ FROM grants g
 LEFT JOIN county_names c ON c.id = g.id AND c.place = 1
 LEFT JOIN kinds k ON k."State_Abbr" = g."State_Abbr" AND k.town = town_key(g.town_name) AND k.kind = town_kind(g.town_name)
 LEFT JOIN towns t ON t."State_Abbr" = g."State_Abbr" AND t.town = town_key(g.town_name)
-LEFT JOIN zip_county_people z ON z.zip5 = g.recipient_zip5 AND z.share_of_zip >= 0.9 AND z."State_Abbr" = g."State_Abbr"
+LEFT JOIN zip_counties z ON z.zip5 = g.recipient_zip5 AND z.share_of_zip >= 0.9 AND z."State_Abbr" = g."State_Abbr"

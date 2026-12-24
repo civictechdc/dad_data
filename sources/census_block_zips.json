@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Which ZIP code area each 2020 census block lies in.",
-    "limitations": "The Census Bureau gives each block the ZIP code of most of its addresses. ZIP codes with only PO boxes, or for one building, have no area of their own, and blocks with no addresses are often left out."
+    "limitations": "The Census Bureau gives each block the ZIP code of most of its addresses. ZIP codes with only PO boxes, or for one building, often have no area of their own. About 145,000 blocks are in none."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
   "servers": [

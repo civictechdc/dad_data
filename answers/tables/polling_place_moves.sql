@@ -6,9 +6,6 @@ WITH names AS (
   WHERE "Year" = 2024 AND county_fips_2020 IS NOT NULL AND county_fips_2022 IS NOT NULL
   GROUP BY "State_Abbr", county_key("Jurisdiction_Name")
   HAVING count(DISTINCT county_fips_2022) = 1
-), zips AS (
-  SELECT zip5, "State_Abbr", county_fips_2022, row_number() OVER (PARTITION BY zip5 ORDER BY people DESC, county_fips_2022) AS place
-  FROM zip_county_people
 ), listed AS (
   SELECT *, lpad(nullif(regexp_replace(regexp_replace(facility_zip, '\.0$', ''), '\D', '', 'g'), ''), greatest(5, length(regexp_replace(regexp_replace(facility_zip, '\.0$', ''), '\D', '', 'g'))), '0') AS digits,
          lower(coalesce(facility_name, '')) AS site, lower(coalesce(facility_street_address, '')) AS street, lower(precinct_id) AS precinct
@@ -19,7 +16,7 @@ WITH names AS (
          concat(site, '|', street, '|', l.zip5) AS site_key, concat(CASE WHEN street <> '' THEN street ELSE site END, '|', l.zip5) AS address
   FROM (SELECT *, CASE WHEN length(digits) = 5 THEN digits END AS zip5 FROM listed) l
   LEFT JOIN names n ON n."State_Abbr" = l."State_Abbr" AND n.name = county_key(coalesce(l.county_name, l.jurisdiction_name))
-  LEFT JOIN zips z ON z.zip5 = l.zip5 AND z.place = 1 AND z."State_Abbr" = l."State_Abbr"
+  LEFT JOIN zip_counties z ON z.zip5 = l.zip5 AND z.is_main_county AND z."State_Abbr" = l."State_Abbr"
   WHERE coalesce(n.county_fips_2022, z.county_fips_2022) IS NOT NULL
 ), counts AS (
   SELECT "Year", county_fips_2022, CAST(count(DISTINCT site_key) AS DOUBLE) AS sites,

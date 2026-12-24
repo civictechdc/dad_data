@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_zip_offices_2026",
+  "version": "1.0.0",
+  "name": "The post offices behind each ZIP code",
+  "status": "active",
+  "description": {
+    "purpose": "The ZIP code of the building that each ZIP code's mail goes out from. For a ZIP code with only PO boxes, that is where the boxes are.",
+    "limitations": "Made by the Postal Service for people who mail in bulk. It replaces the file each month."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://postalpro.usps.com/"}],
+  "servers": [
+    {"server": "zip_locale", "type": "api", "location": "https://postalpro.usps.com/mnt/glusterfs/2026-10/Zip_Locale_Detail.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "ZIP_Locale", "columns": ["DELIVERY ZIPCODE", "PHYSICAL ZIP"]}}]},
+    {"server": "unique", "type": "api", "location": "https://postalpro.usps.com/mnt/glusterfs/2026-10/Zip_Locale_Detail.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Unique", "header": [2, 3], "join_header": true, "columns": ["DELIVERY ZIPCODE", "PHYSICAL ZIP"]}}]},
+    {"server": "other", "type": "api", "location": "https://postalpro.usps.com/mnt/glusterfs/2026-10/Zip_Locale_Detail.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Other", "header": [2, 3], "join_header": true, "columns": ["DELIVERY ZIPCODE", "PHYSICAL ZIP"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "usps_zip_offices_2026",
+      "name": "usps_zip_offices_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"group": true, "where": "raw.delivery_zipcode IS NOT NULL AND raw.physical_zip IS NOT NULL"}}],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "lpad(raw.delivery_zipcode, 5, '0')"},
+        {"name": "office_zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code of the building's street address.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "lpad(raw.physical_zip, 5, '0')"},
+        {"name": "offices", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "How many buildings.", "required": true, "transformLogic": "count(*)"}
+      ]
+    }
+  ]
+}
