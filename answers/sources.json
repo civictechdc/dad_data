@@ -1143,32 +1143,6 @@
       "wait_minutes": "number"
     }
   },
-  "polling_wait_times_mrp_county": {
-    "made_by": "scripts/dreams/wait_times_mrp/fit_spae_mrp.py",
-    "files": [
-      "polling_wait_times_mrp_county*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "mrp_point_estimates_killed": "flag",
-      "mrp_kill_gate_passed": "yes_no",
-      "mrp_wait_mean_minutes": "number"
-    }
-  },
   "smartphone_wait_times_2016": {
     "files": [
       "smartphone_wait_times_2016.parquet"

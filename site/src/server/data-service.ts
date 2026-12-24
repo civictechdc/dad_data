@@ -283,7 +283,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_dropbox_mail_return_share',
     'eavs_voters_per_pollworker',
     'spae_county_wait_mean_minutes',
-    'mrp_wait_minutes_mean',
     'site_load_spike_pct',
   ],
   'mart-5-tech-audits-certification': [
@@ -983,7 +982,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
     // Preserve kill-gate-resolved wait baselines (direct SPAE n>=10 or state MRP) instead of overwriting with un-gated n=1 SPAE
     if (rec.waitMinutes === null) {
-      const w = cleanNumeric(r.mrp_wait_minutes_mean ?? r.spae_county_wait_mean_minutes);
+      const w = cleanNumeric(r.spae_county_wait_mean_minutes);
       if (w !== null) rec.waitMinutes = w;
     }
   }

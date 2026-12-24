@@ -255,9 +255,6 @@
   "mart_4_polling_access_voter_exp.mart4-has-chen-2016-cycle-gate": [
     {"row": {"Year": 2016, "county_fips_2022": "01001", "has_chen_2016_wait_times": true}, "wrong": {"Year": -1, "county_fips_2022": "09110", "has_chen_2016_wait_times": null}}
   ],
-  "mart_4_polling_access_voter_exp.mart4-mrp-kill-gate": [
-    {"row": {"mrp_wait_minutes_mean": null, "mrp_kill_gate_passed": false}, "wrong": {"mrp_wait_minutes_mean": 0.0}}
-  ],
   "mart_4_polling_access_voter_exp.mart4-pworker-statutory-floor-masked": [
     {"row": {"has_upstream_errata_flag": true, "eavs_voters_per_pollworker": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"has_upstream_errata_flag": false, "eavs_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
   ],
