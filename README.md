@@ -13,7 +13,7 @@ Tables that use only the federal election survey (EAVS) are built in [eavs_clc](
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job.
+The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
 
 ## Run it
 
@@ -25,7 +25,7 @@ uv run ddk run project.ddk.json --output out --docspec "$(which docspec)" --limi
 uv run python answers.py --allow-missing
 ```
 
-`limits.json` gives DocSpec one thread, so rows are always added up in the same order and two builds give the same bytes. Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept in `out/downloads/` and reused. Add `--refresh` to download them again, or name tables to build only those.
+Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept in `out/downloads/` and reused. Add `--refresh` to download them again, or name tables to build only those.
 
 ## Add a source
 

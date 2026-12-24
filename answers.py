@@ -505,7 +505,7 @@ def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]])
 
 def wrong_rows(folder: Path) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each."""
-    # With more threads, sums and row order differ from build to build. `limits.json` has one too.
+    # With more threads, sums and row order differ from build to build. DocSpec has one too.
     con = duckdb.connect(config={"threads": 1})
     for name in CONTRACTS:
         con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
@@ -561,7 +561,7 @@ def main() -> None:
     spec.write_text(json.dumps(planned, indent=1))
     for name in names:
         (folder / f"{name}.parquet").unlink(missing_ok=True)
-    command = [DOCSPEC, "--limits", str(ROOT / "limits.json"), "job", "--spec", str(spec)]
+    command = [DOCSPEC, "--limits", str(HERE / "limits.json"), "job", "--spec", str(spec)]
     try:
         done = subprocess.run(
             command, check=False, cwd=ROOT, capture_output=True, text=True, timeout=TIME_LIMIT
