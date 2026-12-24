@@ -246,6 +246,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     )
     parse = pc.ParseOptions(
         delimiter=read.get("delimiter", ","),
+        quote_char=read.get("quote", '"'),
         newlines_in_values=True,
         invalid_row_handler=leave_out if "bad_rows" in read else None,
     )

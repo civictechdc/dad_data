@@ -12,13 +12,15 @@ WITH rates AS (
          sum(distinct_precinct_count) AS publici_state_precinct_count
   FROM listed_polling_places
   GROUP BY "Year", "State_Abbr"
+), spae_places AS (
+  SELECT "Year", "State_Abbr", wait_mean_minutes AS spae_state_wait_mean_minutes, wait_over_30m_share AS spae_state_wait_over_30m_share,
+         polling_place_difficult_share AS spae_state_polling_difficult_share, reg_problem_rate AS spae_state_reg_problem_rate,
+         confidence_own_share AS spae_state_confidence_own_share
+  FROM spae_state
 ), spae AS (
-  -- Fewer than 10 people is too few to show a rate.
-  SELECT "Year", county_fips_2022, unweighted_n AS spae_county_unweighted_n,
-         unless(unweighted_n < 10, wait_mean_minutes) AS spae_county_wait_mean_minutes,
-         unless(unweighted_n < 10, wait_over_30m_share) AS spae_county_wait_over_30m_share,
-         unless(unweighted_n < 10, polling_place_difficult_share) AS spae_county_polling_difficult_share,
-         unless(unweighted_n < 10, equipment_problem_rate) AS spae_county_equipment_problem_rate
+  SELECT "Year", county_fips_2022, unweighted_n AS spae_county_unweighted_n, wait_mean_minutes AS spae_county_wait_mean_minutes,
+         wait_over_30m_share AS spae_county_wait_over_30m_share, polling_place_difficult_share AS spae_county_polling_difficult_share,
+         equipment_problem_rate AS spae_county_equipment_problem_rate
   FROM spae_county
 ), weather AS (
   SELECT "Year", county_fips_2022, rain_mm AS ghcn_ed_prcp_mean_mm, rainy AS ghcn_ed_rain_any_flag, heavy_rain AS ghcn_ed_heavy_rain_flag,
@@ -75,7 +77,7 @@ WITH rates AS (
   LEFT JOIN publici p ON p."Year" = c."Year" AND p."State_Abbr" = c."State_Abbr"
   LEFT JOIN registry_sites g ON c."Year" >= 2024 AND g.county_fips_2022 = c.county_fips_2022
   LEFT JOIN polling_place_lists f ON f."Year" = c."Year" AND f.county_fips_2022 = c.county_fips_2022
-  LEFT JOIN spae_state a ON a."Year" = c."Year" AND a."State_Abbr" = c."State_Abbr"
+  LEFT JOIN spae_places a ON a."Year" = c."Year" AND a."State_Abbr" = c."State_Abbr"
   LEFT JOIN spae b ON b."Year" = c."Year" AND b.county_fips_2022 = c.county_fips_2022
   LEFT JOIN ces_county_rates h ON h."Year" = c."Year" AND h.county_fips_2022 = c.county_fips_2022
   LEFT JOIN ces_state i ON i."Year" = c."Year" AND i."State_Abbr" = c."State_Abbr"

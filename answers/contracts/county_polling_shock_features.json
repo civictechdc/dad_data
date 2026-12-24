@@ -72,7 +72,7 @@
         {"name": "registry_live_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "Places to vote in person on Election Day, vote centers included, on the county's 2026 list. Empty where no list gives them."},
         {"name": "spae_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "county_polling_shock_features column 'spae_wait_valid_n' (spae wait valid n; unit/scale: count)."},
         {"name": "spae_effective_n", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'spae_effective_n' (spae effective n; unit/scale: count)."},
-        {"name": "spae_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'spae_wait_over_30m_share' (spae wait over 30m share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}}
+        {"name": "spae_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'spae_wait_over_30m_share' (spae wait over 30m share; unit/scale: proportion [0, 1]; NULL when fewer than 10 people said how long they waited).", "logicalTypeOptions": {"maximum": 1}}
       ],
       "quality": [
         {

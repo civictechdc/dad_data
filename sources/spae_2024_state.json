@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:spae_2024_state",
+  "version": "1.0.0",
+  "name": "How voting went in each state, 2024 survey",
+  "status": "active",
+  "description": {
+    "purpose": "How long people waited to vote, and whether they had trouble, from a survey of 200 people in each state.",
+    "limitations": "What people said, not what records show. Dataverse asks for a name and an email before it gives the file, so it has to be downloaded in a browser. The file has a row for each person. Only totals are kept, and the birth year in it is never read."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/GWBAP5"}],
+  "servers": [
+    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputstate", "q5", "q9", "q12", "q39"], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "spae_2024_state",
+      "name": "spae_2024_state",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state_code": {"code": "lpad(raw.inputstate, 2, '0')"}}, "group": true}}],
+      "quality": [
+        {"id": "every_place", "description": "50 states and DC.", "type": "library", "metric": "rowCount", "mustBe": 51},
+        {"id": "every_person", "description": "The survey asked 200 people in each state.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE unweighted_n <> 200"}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "unweighted_n", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who answered the survey.", "transformLogic": "count(*)", "required": true},
+        {"name": "wait_mean_minutes", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Average minutes waited to vote in person. Each answer counts as 0, 5, 20, 45 or 75 minutes, for the five spans of time the survey offers.", "transformLogic": "share(sum(number(raw.weight_stacked) * CASE raw.q12 WHEN '1' THEN 0 WHEN '2' THEN 5 WHEN '3' THEN 20 WHEN '4' THEN 45 WHEN '5' THEN 75 END), sum(number(raw.weight_stacked)) FILTER (WHERE raw.q12 IN ('1', '2', '3', '4', '5')))"},
+        {"name": "wait_over_30m_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of people who voted in person who waited more than 30 minutes, from 0 to 1.", "transformLogic": "share(coalesce(sum(number(raw.weight_stacked)) FILTER (WHERE raw.q12 IN ('4', '5')), 0), sum(number(raw.weight_stacked)) FILTER (WHERE raw.q12 IN ('1', '2', '3', '4', '5')))"},
+        {"name": "polling_place_difficult_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share who found it somewhat or very hard to find their polling place, from 0 to 1.", "transformLogic": "share(coalesce(sum(number(raw.weight_stacked)) FILTER (WHERE raw.q5 IN ('1', '2')), 0), sum(number(raw.weight_stacked)) FILTER (WHERE raw.q5 IN ('1', '2', '3', '4')))"},
+        {"name": "reg_problem_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share who had a problem with their voter registration when they tried to vote, from 0 to 1.", "transformLogic": "share(coalesce(sum(number(raw.weight_stacked)) FILTER (WHERE raw.q9 IN ('1')), 0), sum(number(raw.weight_stacked)) FILTER (WHERE raw.q9 IN ('1', '2')))"},
+        {"name": "confidence_own_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share somewhat or very confident that their own ballot was counted as they meant, from 0 to 1.", "transformLogic": "share(coalesce(sum(number(raw.weight_stacked)) FILTER (WHERE raw.q39 IN ('1', '2')), 0), sum(number(raw.weight_stacked)) FILTER (WHERE raw.q39 IN ('1', '2', '3', '4')))"}
+      ]
+    }
+  ]
+}
