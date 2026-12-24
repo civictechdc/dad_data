@@ -2141,7 +2141,6 @@
     }
   },
   "ctcl_grants": {
-    "made_by": "companions/finance/ctcl.py",
     "files": [
       "ctcl_grants_with_small_counties*.parquet",
       "ctcl_grants_panel*.parquet"
