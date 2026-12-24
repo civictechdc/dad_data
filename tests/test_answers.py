@@ -101,3 +101,11 @@ def test_every_column_read_from_a_table_built_here_is_in_its_contract() -> None:
                     assert wanted & columns, f"{name}.{column} is not in {contract.name}"
             checked += 1
     assert checked > 30
+
+
+def test_a_republished_file_is_found_under_its_new_folder(monkeypatch, tmp_path):
+    moved = Path("objects/1a2b/timeseries.parquet")
+    monkeypatch.setattr(answers, "OUT", tmp_path)
+    monkeypatch.setattr(answers, "published_files", lambda: [Path("cleaned/other.parquet"), moved])
+    monkeypatch.setattr(answers, "published", lambda path: path)
+    assert answers.find_files("timeseries", None) == [moved]
