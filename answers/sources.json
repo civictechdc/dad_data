@@ -232,7 +232,6 @@
     }
   },
   "mit_epi": {
-    "made_by": "companions/benchmarks/turnout_mit_epi.py",
     "files": [
       "mit_epi_indicators*.parquet"
     ],
