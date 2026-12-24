@@ -8001,7 +8001,6 @@ IN_2010_PARTS_ABOVE_TOTALS,2010,IN,state_total,,,IN,size,blank,mail_rej_novoters
 KS_2012_PARTS_ABOVE_TOTALS,2012,KS,row,2019700000,WABAUNSEE COUNTY,20197,size,blank,confnotc_tot,
 KS_2012_PARTS_ABOVE_TOTALS,2012,KS,state_total,,,KS,size,blank,confnotc_tot,
 MD_2014_PARTS_ABOVE_TOTALS,2014,MD,row,2403900000,SOMERSET COUNTY,24039,size,blank,regist_actv,
-MD_2014_PARTS_ABOVE_TOTALS,2014,MD,state_total,,,MD,size,blank,regist_actv,
 IN_2016_PARTS_ABOVE_TOTALS,2016,IN,row,1803300000,DEKALB COUNTY,18033,size,blank,pollplace_ev_tot,
 IN_2016_PARTS_ABOVE_TOTALS,2016,IN,row,1808500000,KOSCIUSKO COUNTY,18085,size,blank,pollplace_ev_tot,
 IN_2016_PARTS_ABOVE_TOTALS,2016,IN,state_total,,,IN,size,blank,pollplace_ev_tot,
