@@ -19,31 +19,14 @@
     {
       "name": "a tenth may be missing",
       "arguments": [
-        [
-          89,
-          90,
-          100,
-          null,
-          0,
-          null
-        ],
-        [
-          100,
-          100,
-          100,
-          100,
-          0,
-          null
-        ]
+        [89, 100],
+        [90, 100],
+        [100, 100],
+        [null, 100],
+        [0, 0],
+        [null, null]
       ],
-      "expected": [
-        true,
-        false,
-        false,
-        true,
-        false,
-        false
-      ]
+      "expected": [true, false, false, true, false, false]
     }
   ]
 }
