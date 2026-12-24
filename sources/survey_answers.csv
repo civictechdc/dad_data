@@ -13,8 +13,6 @@ every_county,2006,NY,36085,RICHMOND COUNTY,The federal survey file has no row fo
 every_county,2008,OH,39119,MUSKINGUM COUNTY,The federal survey file has no row for the county in 2008.
 every_county,2020,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
 every_county,2024,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
-registered_voters_fit,2016,IL,17143,PEORIA COUNTY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
-registered_voters_fit,2016,IL,IL_BOARD_PEORIA,PEORIA CITY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
 registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_MENASHA_WINNEBAGO_COUNTY,TOWN OF MENASHA - WINNEBAGO COUNTY,Most of the town became the Village of Fox Crossing in 2016.
 registered_voters_fit,2024,WI,WI_08275,TOWN OF BLOOMFIELD - WALWORTH COUNTY,"Registered voters and ballots (63) fell together, which fits a town that lost most of its area."
 ballots_fit,2020,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merged with the Town of Williamstown in 2018. Registered voters grew with it.

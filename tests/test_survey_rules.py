@@ -485,6 +485,42 @@ def test_answers_that_contradict_each_other_are_found(change, column, reading):
         assert [row[3] for row in wrong_rows(con, "survey_contradictions")] == found
 
 
+COPIES = (HERE / "survey_copied_answers.sql").read_text()
+NUMBERS = {"registered_voters": 1_000, "regist_actv": 900, "regist_inctv": 100}
+
+
+SHORT = {"registered_voters": 60, "regist_actv": 40, "regist_inctv": 20}
+TWICE = {"registered_voters": 5_000, "regist_actv": 5_000, "mail_ret": 900, "mail_count": 900}
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "lines", "found"),
+    [
+        (NUMBERS, NUMBERS, [], 1),
+        # Two numbers can be the same by chance, and so can three short ones.
+        (NUMBERS, NUMBERS | {"regist_inctv": 101}, [], 0),
+        (SHORT, SHORT, [], 0),
+        # A number that answers two questions is one number.
+        (TWICE, TWICE, [], 0),
+        (NUMBERS, NUMBERS, [("2024|AL|01003|OFFICE", "row", "01003", "^(regist_.*)$")], 0),
+    ],
+)
+def test_a_row_with_another_countys_numbers_is_found(one, other, lines, found):
+    con = survey([{"place": "01001", **one}, {"place": "01003", **other}], lines)
+    con.execute(f"CREATE TABLE survey_copied_answers AS {COPIES}")
+    assert len(wrong_rows(con, "survey_copied_answers")) == found
+
+
+def test_a_row_that_was_filed_again_is_found():
+    con = survey([{"place": "0100100100", **NUMBERS}, {"place": "0100100200", **NUMBERS}], [])
+    con.execute(f"CREATE TABLE survey_copied_answers AS {COPIES}")
+    assert wrong_rows(con, "survey_copied_answers") == []  # Two towns.
+    con.execute("""UPDATE survey_counts SET "Year" = 2022 WHERE eavs_row_id LIKE '%0100100200%';
+        UPDATE survey_place_codes SET place_id = '0100100100'""")
+    con.execute(f"CREATE OR REPLACE TABLE survey_copied_answers AS {COPIES}")
+    assert [row[4] for row in wrong_rows(con, "survey_copied_answers")] == [2022]
+
+
 def test_an_answer_about_one_contradiction_leaves_the_others():
     for reading, found in (("ways_of_voting", []), ("mail_voters", ["ways_of_voting"])):
         con = survey([STEADY | {"turnout_ed": 3_000}], [])

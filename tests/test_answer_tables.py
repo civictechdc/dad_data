@@ -38,7 +38,8 @@ def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
         for office in offices:
             place, year = office["place"], 2022 + 2 * number
             counts = {count: value for count, value in office.items() if count != "place"}
-            row = {"eavs_row_id": f"{year}|{place}", "Year": year, "State_Abbr": "AL", **counts}
+            row = {"eavs_row_id": f"{year}|{place}", "Year": year, "State_Abbr": "AL"}
+            row |= {"Jurisdiction_Name": place, **counts}
             names = ", ".join(f'"{name}"' for name in row)
             con.execute(
                 f"INSERT INTO timeseries ({names}) VALUES ({', '.join('?' * len(row))})",
@@ -81,7 +82,7 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     names += ("pworker_tot", "removed_most", "regist_actv", "mail_count", "mail_rej_tot")
     names += ("turnout_ed", "turnout_ev", "turnout_mail", "turnout_allmail", "rejected_most")
     names += ("mail_rej_late", "mail_rej_novotersign", "mail_rej_nomatchsign", "pworker_ed")
-    names += ("prov_tot", "prov_rej", "provisional_most")
+    names += ("prov_tot", "prov_rej", "provisional_most", "pollplace_ed_tot")
     con = duckdb.connect()
     con.execute("CREATE MACRO unless(wrong, value) AS CASE WHEN wrong THEN NULL ELSE value END")
     # Alabama's six counties all say 0. Two in Alaska don't. Arizona has too few to tell. Oregon mails
@@ -126,6 +127,37 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     ]
 
 
+def test_a_zero_next_to_ballots_of_the_same_kind_is_no_answer():
+    con = answer_tables(
+        [
+            {"place": "01001", "turnout_tot": 100, "turnout_ed": 0},
+            {"place": "01003", "turnout_tot": 100, "turnout_ed": 0, "turnout_mail": 100},
+            {"place": "01005", "turnout_mail": 0, "mail_count": 100},
+            {"place": "01007", "turnout_mail": 0, "mail_count": 100, "turnout_allmail": 100},
+            {"place": "01009", "mail_ret": 10_001, "mail_rej_tot": 0},
+            {"place": "01011", "mail_ret": 10_000, "mail_rej_tot": 0},
+            {"place": "01013", "turnout_ed": 300, "pollplace_ed_tot": 0},
+            {"place": "01015", "turnout_ed": 299, "pollplace_ed_tot": 0},
+        ]
+    )
+    found = con.sql("""SELECT canonical_geo_id[4:], turnout_ed, turnout_mail, mail_rej_tot, pollplace_ed_tot
+        FROM jurisdictions WHERE 0 IN (turnout_ed, turnout_mail, mail_rej_tot, pollplace_ed_tot) ORDER BY 1""")
+    assert found.fetchall() == [
+        ("03", 0, 100, None, None),
+        ("07", None, 0, None, None),
+        ("11", None, None, 0, None),
+        ("15", 299, None, None, 0),
+    ]
+
+
+def test_notices_from_one_place_in_twenty_are_no_answer_elsewhere():
+    places = [{"place": f"01{n:03}", "confnotc_tot": 9 if n == 1 else 0} for n in range(1, 21)]
+    con = answer_tables([*places, {"place": "01021", "confnotc_tot": 9}])
+    assert con.sql("SELECT count(confnotc_tot) FROM jurisdictions").fetchall() == [(2,)]
+    con = answer_tables([*places, *({"place": f"01{n:03}", "confnotc_tot": 9} for n in (21, 22))])
+    assert con.sql("SELECT count(confnotc_tot) FROM jurisdictions").fetchall() == [(22,)]
+
+
 def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
     con = answer_tables(
         [
@@ -165,6 +197,23 @@ def test_an_office_that_answers_nothing_counts_as_much_as_in_its_last_survey():
     ]
     totals = con.sql('SELECT "Year", regist_tot, turnout_tot FROM state_totals ORDER BY 1')
     assert totals.fetchall() == [(2022, 1_000, 350), (2024, None, None)]
+
+
+def test_an_office_that_is_gone_counts_for_nothing():
+    """The survey still lists a place in the year that another took over, without a number."""
+    town = {"Jurisdiction_Name": "TOWN OF LISBON - WAUKESHA COUNTY"}
+    village = {"Jurisdiction_Name": "VILLAGE OF LISBON - WAUKESHA COUNTY"}
+    con = answer_tables(
+        [*SMALL_AND_LARGE, {"place": "01007", "regist_tot": 500, **town}],
+        [
+            {"place": "01003"},
+            {"place": "01007", **town},
+            {"place": "01009", "regist_tot": 500, **village},
+        ],
+    )
+    silent = """SELECT canonical_geo_id, voters FROM jurisdictions
+      WHERE "Year" = 2024 AND regist_tot IS NULL ORDER BY 1"""
+    assert con.sql(silent).fetchall() == [("01003", 900), ("01007", None)]
 
 
 def test_state_rates_come_from_the_totals_shown():

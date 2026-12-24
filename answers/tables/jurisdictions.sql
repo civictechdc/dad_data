@@ -7,7 +7,10 @@
 -- can be a real 0 everywhere, as in a state that a court told to stop, so a 0 there is unanswered only
 -- when the state gave no reasons at all, and the same goes for mail ballots turned away. Nobody dying
 -- is never real, and neither is nobody taken off a list of more than 20,000 voters, no mail ballot counted
--- where 100 came back and weren't all turned away, or no poll worker for 300 voters in person.
+-- where 100 came back and weren't all turned away, none turned away out of more than 10,000, or no poll
+-- worker or polling place for 300 voters in person. When ballots were cast in no way at all, or 100 mail
+-- ballots were counted and nobody voted by mail, the 0 is unanswered too. Notices are sent everywhere or
+-- nowhere, so a 0 is unanswered where at most one place in twenty has more.
 -- Nor are poll workers when 94% of a state's places file the same multiple of their precincts or
 -- polling places, such as 4 each: that is the legal minimum, not a count. Reasons for removals that add up
 -- to more than the removals can't be right either.
@@ -16,7 +19,9 @@
 -- `wrong_*` matches the names of the columns that can't be right: on the row itself, or when added
 -- up for its county or state. Numbers on each other's rows still add up.
 -- `voters` is how much an office counts in its county or state: its registered voters, or else its
--- ballots. An office that gave neither has its last survey's number, or its next one's.
+-- ballots. An office that gave neither has its last survey's number, or its next one's. It has none if
+-- it's gone: it never gave a number again, or in the newest survey a place of the same name did, as when
+-- a town becomes a village.
 WITH worker_ratios AS (
   SELECT "Year", "State_Abbr", nullif(pworker_tot, 0) / nullif(precinct_tot, 0) AS per_precinct,
          nullif(pworker_tot, 0) / nullif(coalesce(pollplace_ed_tot, pollplace_tot), 0) AS per_place
@@ -51,23 +56,26 @@ WITH worker_ratios AS (
            unless(reasons_above_total OR remov_convic = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_convic) AS remov_convic,
            unless(reasons_above_total OR remov_death = 0 AND (regist_tot > 20000 OR count(remov_death) OVER state > 5 AND count(nullif(remov_death, 0)) OVER state <= 1), remov_death) AS remov_death,
            unless(reasons_above_total OR remov_novote = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_novote) AS remov_novote,
-           unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1, confnotc_tot) AS confnotc_tot,
+           unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1 + 0.05 * count(confnotc_tot) OVER state, confnotc_tot) AS confnotc_tot,
            unless(mail_trans_tot = 0 AND count(mail_trans_tot) OVER state > 5 AND count(nullif(mail_trans_tot, 0)) OVER state <= 1, mail_trans_tot) AS mail_trans_tot,
            unless(mail_ret = 0 AND count(mail_ret) OVER state > 5 AND count(nullif(mail_ret, 0)) OVER state <= 1, mail_ret) AS mail_ret,
            unless(regist_actv = 0 AND ("State_Abbr" <> 'NH' OR regist_tot > 0 OR count(nullif(regist_tot, 0)) OVER state = 0), regist_actv) AS regist_actv,
            unless(mail_count = 0 AND (mail_ret >= 100 AND mail_ret > coalesce(mail_rej_tot, 0) OR count(mail_count) OVER state > 5 AND count(nullif(mail_count, 0)) OVER state <= 1), mail_count) AS mail_count,
-           unless(mail_rej_tot = 0 AND count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1, mail_rej_tot) AS mail_rej_tot,
+           unless(mail_rej_tot = 0 AND (mail_ret > 10000 OR count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1), mail_rej_tot) AS mail_rej_tot,
            unless(mail_rej_late = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_late) AS mail_rej_late,
            unless(mail_rej_novotersign = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_novotersign) AS mail_rej_novotersign,
            unless(mail_rej_nomatchsign = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_nomatchsign) AS mail_rej_nomatchsign,
-           unless(turnout_ed = 0 AND count(turnout_ed) OVER state > 5 AND count(nullif(turnout_ed, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_ed) AS turnout_ed,
-           unless(turnout_mail = 0 AND count(turnout_mail) OVER state > 5 AND count(nullif(turnout_mail, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_mail) AS turnout_mail,
+           unless(turnout_ed = 0 AND (turnout_tot >= 100 AND coalesce(greatest(turnout_ev, turnout_mail, turnout_allmail), 0) = 0
+             OR count(turnout_ed) OVER state > 5 AND count(nullif(turnout_ed, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0), turnout_ed) AS turnout_ed,
+           unless(turnout_mail = 0 AND (mail_count >= 100 AND coalesce(turnout_allmail, 0) = 0
+             OR count(turnout_mail) OVER state > 5 AND count(nullif(turnout_mail, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0), turnout_mail) AS turnout_mail,
            unless(turnout_ev = 0 AND count(turnout_ev) OVER state > 5 AND count(nullif(turnout_ev, 0)) OVER state <= 1 AND "State_Abbr" IN ('IN', 'SD'), turnout_ev) AS turnout_ev,
            -- Everyone may vote a regular ballot in these three states, so there no provisional ballots is a count.
            unless(prov_tot = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_tot) AS prov_tot,
            unless(prov_rej = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_rej) AS prov_rej,
            unless(workers_are_minimum OR pworker_tot = 0 AND (coalesce(turnout_ed, 0) + coalesce(turnout_ev, 0) >= 300 OR count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1), pworker_tot) AS pworker_tot,
-           unless(workers_are_minimum, pworker_ed) AS pworker_ed),
+           unless(workers_are_minimum, pworker_ed) AS pworker_ed,
+           unless(pollplace_ed_tot = 0 AND turnout_ed >= 300, pollplace_ed_tot) AS pollplace_ed_tot),
          (regist_tot = 0) IS TRUE AS filed_no_voters,
          (turnout_tot = 0) IS TRUE AS filed_no_ballots
   FROM placed
@@ -90,13 +98,18 @@ WITH worker_ratios AS (
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters FROM answered
+  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters,
+         regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
+  FROM answered
 ), weighed AS (
-  SELECT * EXCEPT (own_voters),
-         coalesce(own_voters, last_value(own_voters) IGNORE NULLS OVER place, first_value(own_voters) IGNORE NULLS OVER later) AS voters
+  SELECT * EXCEPT (own_voters, bare_name),
+         coalesce(own_voters, unless(
+           count(own_voters) OVER later = 0 AND ("Year" < max("Year") OVER () OR count(own_voters) OVER namesakes > 0),
+           coalesce(last_value(own_voters) IGNORE NULLS OVER place, first_value(own_voters) IGNORE NULLS OVER later))) AS voters
   FROM sized
   WINDOW place AS (PARTITION BY "State_Abbr", coalesce(canonical_geo_id, eavs_row_id) ORDER BY "Year" ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
-         later AS (PARTITION BY "State_Abbr", coalesce(canonical_geo_id, eavs_row_id) ORDER BY "Year" ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+         later AS (PARTITION BY "State_Abbr", coalesce(canonical_geo_id, eavs_row_id) ORDER BY "Year" ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING),
+         namesakes AS (PARTITION BY "Year", "State_Abbr", bare_name)
 ), wrong AS (
   -- `regist_*;turnout_tot` becomes a pattern for every name that starts with regist_, and for turnout_tot.
   SELECT *, '^(' || replace(replace(columns, '*', '.*'), ';', '|') || ')$' AS names FROM corrections WHERE action = 'blank'

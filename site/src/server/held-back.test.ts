@@ -203,11 +203,11 @@ test('A state rate needs enough voters behind it, counting the counties whose ba
   assert.ok(metric.coverage < 0.5);
 });
 
-test('A city without a survey code still loses the numbers that its county also counts', async () => {
+test('A city without a survey code still loses the numbers that are its whole county\'s', async () => {
   const offices = (await getCoreStore()).officesByStateYear.get('2016:IL')!;
   const [county, city] = offices.filter((o) => o.countyFips === '17143').sort((a, b) => b.code.length - a.code.length);
-  assert.ok(city!.held.has('registered') && city!.held.has('ballots'));
-  assert.equal(county!.held.has('registered'), false);
+  assert.ok(city!.held.has('registered') && city!.held.has('ballots') && !city!.held.has('removed'));
+  assert.ok(county!.held.has('removed'));
 });
 
 test('A district rate that its county totals contradict is not shown', async () => {

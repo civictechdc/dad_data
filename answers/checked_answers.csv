@@ -39,10 +39,9 @@ state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As al
 state_total_fits,mart_4_polling_access_voter_exp,2006,DC,eavs_turnout_ev,There was no early voting yet. It began in 2010.
 state_total_fits,mart_4_polling_access_voter_exp,2006,GA,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
-state_total_fits,mart_3_list_maintenance_policy,2006,IN,eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,IN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,LA,eavs_turnout_mail,As 63 of the 64 parishes filed it. The survey has no other count to check it against.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MN,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_4_polling_access_voter_exp,2006,MN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only four counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only two counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2006,OR,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
@@ -62,7 +61,7 @@ state_total_fits,mart_3_list_maintenance_policy,2014,NY,eavs_remov_tot,"Only 49 
 state_total_fits,mart_4_polling_access_voter_exp,2014,NY,eavs_turnout_ev,There was no early voting yet. It began in 2019.
 state_total_fits,mart_3_list_maintenance_policy,2016,DC,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_2_mail_rejection_lost_votes,2016,WI,eavs_mail_rej_tot,"Only 145 of 1,854 towns report any rejected ballots."
-state_total_fits,mart_3_list_maintenance_policy,2016 2018 2022,ME,eavs_confnotc_tot,"As filed. Towns report almost no notices from 2016 to 2020 and 231,650 in 2022, so years can't be compared."
+state_total_fits,mart_3_list_maintenance_policy,2022,ME,eavs_confnotc_tot,"As filed. Towns report almost no notices from 2016 to 2020 and 231,650 in 2022, so years can't be compared."
 state_total_fits,mart_3_list_maintenance_policy,2018,HI,eavs_confnotc_tot,"As filed: 795,026 notices, 794,700 of them never answered. That is as many as the state's voters, so it looks like a mailing to all of them."
 state_total_fits,mart_4_polling_access_voter_exp,2018,RI,eavs_turnout_ev,Towns first counted early voters that year. A wider early voting law followed in 2020.
 state_total_fits,mart_3_list_maintenance_policy,2018,VT,eavs_confnotc_tot,"As filed: 625 notices, with no detail. Too low to trust. Not corrected yet."
@@ -120,7 +119,7 @@ removals_fit,mart_3_list_maintenance_policy,2006,MO,29155,The number of register
 removals_fit,mart_3_list_maintenance_policy,2006,MS,28035,As filed. The county's 2004 numbers are too low to check it against.
 removals_fit,mart_3_list_maintenance_policy,2016,IL,17055 17153,The number of registered voters fell by about as much.
 numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
-numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
+numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
 numbers_still_there,mart_9_vcu_jurisdictions,2024,CT,eavs_mail_rejection_rate eavs_mail_ret eavs_mail_return_rate eavs_turnout_ed,The federal survey file has no answer on returned mail ballots or Election Day voters for any town.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
@@ -136,7 +135,7 @@ place_fits_its_past,mart_1_turnout_residual_votes mart_5_tech_audits_certificati
 place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,CT,09110 09120,"Left out on purpose: some towns in the region filed numbers that do not fit them, and they move the total."
 place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,TX,48141,Left out on purpose: El Paso County's ballots in the survey are far from its certified votes.
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_4_polling_access_voter_exp,2024,IN,eavs_mail_count eavs_turnout_mail,Left out on purpose: the state's mail counts for 2024 also hold the people who voted early in person.
-numbers_still_there,mart_1_turnout_residual_votes,2024,OH,eavs_regist_actv,"Left out on purpose: 14 counties, such as Lucas, report fewer active voters than ballots cast."
+numbers_still_there,mart_1_turnout_residual_votes,2024,OH,eavs_active_registration_rate eavs_active_registration_rate_exceeds_one_flag eavs_regist_actv,"Left out on purpose: 14 counties, such as Lucas, report fewer active voters than ballots cast."
 numbers_still_there,mart_1_turnout_residual_votes,2024,SD,eavs_uocava_count_tot eavs_uocava_rate_exceeds_one_flag eavs_uocava_rej_tot eavs_uocava_retrn_tot eavs_uocava_return_rate eavs_uocava_trans_tot,"Left out on purpose: many counties report far more ballots sent overseas than came back or than in 2020, such as 529 sent and 16 back in Beadle County."
 place_fits_its_past,mart_1_turnout_residual_votes,2024,OH,OH,"Left out on purpose: 14 counties, such as Lucas, report fewer active voters than ballots cast."
 place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_7_equity_disability_tribal_litigation,2024,OH,39095 39133,Left out on purpose: the county reports fewer active voters than ballots cast.

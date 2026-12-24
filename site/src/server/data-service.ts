@@ -505,7 +505,7 @@ export interface CoreStoreTableInputs {
 
 /** Reads the survey's rows, and marks each office's numbers that are known to be wrong. */
 function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string, string>): Office[] {
-  const sizes = new Map<string, Array<[year: number, size: number]>>();
+  const sameOffice = new Map<string, Office[]>();
   const offices = rows.flatMap((r): Office[] => {
     const year = cleanNumeric(r.Year);
     const stateAbbr = str(r.State_Abbr).toUpperCase();
@@ -515,23 +515,36 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
     const counts = { ...readCounts(r), ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
-    const size = counts.registered ?? counts.ballots ?? 0;
-    if (size && code) sizes.set(`${stateAbbr}:${code}`, [...(sizes.get(`${stateAbbr}:${code}`) ?? []), [year, size]]);
-    return [{
+    const office: Office = {
       ...counts,
       year,
       stateAbbr,
       code,
+      name: formatVcuDisplayName(name, { stateAbbr }).replace(/ - .* County$/, ''),
       countyFips: townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty,
       statewide: !inCounty && /^\d\d0*$/.test(code),
       ...wrong,
       official: new Set(Object.keys(official) as HeldCount[]),
       rejected: new Set(),
-      size,
-    }];
+      size: counts.registered ?? counts.ballots ?? 0,
+    };
+    // Offices without a code of their own have their county's in `code`, so those go by name.
+    const id = `${stateAbbr}:${str(r.FIPSCode) || name}`;
+    sameOffice.set(id, [...(sameOffice.get(id) ?? []), office]);
+    return [office];
   });
-  // An office that left its voters blank is as big as in the closest year it gave them.
-  for (const o of offices) o.size ||= nearest(sizes.get(`${o.stateAbbr}:${o.code}`) ?? [], o.year) ?? 0;
+  // An office that left its voters blank is as big as in the closest year it gave them. It has no size if it's gone:
+  // it never gave them again, or in the newest survey a place of the same name did, as when a town becomes a village.
+  const newest = offices.reduce((year, o) => Math.max(year, o.year), 0);
+  const namesake = (o: Office) => `${o.year}:${o.stateAbbr}:${o.countyFips}:${o.name.replace(/^(Town|Village|City) of /, '')}`;
+  const answered = new Set(offices.filter((o) => o.size).map(namesake));
+  for (const years of sameOffice.values()) {
+    const sizes = years.filter((o) => o.size).map((o): [number, number] => [o.year, o.size]);
+    for (const o of years) {
+      const isGone = !sizes.some(([year]) => year > o.year) && (o.year < newest || answered.has(namesake(o)));
+      if (!isGone) o.size ||= nearest(sizes, o.year) ?? 0;
+    }
+  }
   return offices;
 }
 
@@ -589,7 +602,8 @@ function holdBackCounty(c: CountyYearRecord): void {
   if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.confNotcTot = null;
   if (held.has('removed_not_voting')) c.removA12e = null;
   for (const key of Object.keys(RATES) as RateKey[]) {
-    if (isChecked(key, c.year) && RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('left_out');
+    if (!isChecked(key, c.year) || c.rates[key]?.missing === 'not_reported') continue;
+    if (RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('left_out');
   }
   if (held.has('ballots')) {
     c.turnoutTot = c.heldBack?.official?.ballots ?? null;
@@ -2081,7 +2095,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   if (rec.townsMovedNote) unknowns.push(rec.townsMovedNote);
   if (rec.pworkerStatutoryFloorFlag) {
     unknowns.push(
-      `In ${rec.year}, Massachusetts reported exactly four Election Day poll workers per precinct (the state legal floor) and left out early-voting staff. Voters per poll worker is masked or flagged so it is not read as full staffing.`,
+      `Voters per poll worker is left out. In ${rec.year}, ${st?.name ?? rec.stateAbbr} reported the legal minimum number of poll workers, not how many really worked.`,
     );
   }
   if (rec.registryIsPartialCountyFeed) {
@@ -2119,20 +2133,13 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   }
 
   const offices = (store.officesByStateYear.get(`${rec.year}:${rec.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips);
-  for (const [what, count, townCount, total] of [
-    ['registered voters', 'registered', 'registeredVoters', rec.registTot],
-    ['ballots cast', 'ballots', 'turnoutTotal', rec.turnoutTot],
+  for (const [what, count, total] of [
+    ['registered voters', 'registered', rec.registTot],
+    ['ballots cast', 'ballots', rec.turnoutTot],
   ] as const) {
-    const blank = offices.filter((o) => o[count] === null && o.size > 0).length;
-    if (total === null || blank === 0) continue;
-    const names = constituentVcus
-      .filter((v) => v[townCount] === null && (v.registeredVoters ?? v.turnoutTotal) !== null && !v.isMultiCountyVcu)
-      .map((v) => v.jurisdictionName.replace(/ - .* County$/, ''));
-    unknowns.push(
-      names.length === blank
-        ? `The county's total of ${what} leaves out ${joinWithLimit(names, 3)}, which sent no usable number.`
-        : `The county's total of ${what} leaves out ${blank} of the ${offices.length} election offices here, which sent no usable number.`,
-    );
+    const blank = offices.filter((o) => o[count] === null && o.size > 0).map((o) => o.name);
+    if (total === null || blank.length === 0) continue;
+    unknowns.push(`The county's total of ${what} leaves out ${joinWithLimit(blank, 3)}, which sent no usable number.`);
   }
 
   if (rec.turnoutTot !== null && rec.registTot !== null && rec.turnoutTot > rec.registTot) {

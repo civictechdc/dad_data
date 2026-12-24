@@ -114,6 +114,7 @@
     "survey-places": {"kind": "dataset", "path": "sources/survey_places.json", "object": "survey_places", "catalogId": "urn:dad-data:dataset:survey_places", "role": "derived", "origin": "rule"},
     "survey-parts": {"kind": "dataset", "path": "sources/survey_parts.json", "object": "survey_parts", "catalogId": "urn:dad-data:dataset:survey_parts", "role": "derived", "origin": "rule"},
     "survey-contradictions": {"kind": "dataset", "path": "sources/survey_contradictions.json", "object": "survey_contradictions", "catalogId": "urn:dad-data:dataset:survey_contradictions", "role": "derived", "origin": "rule"},
+    "survey-copied-answers": {"kind": "dataset", "path": "sources/survey_copied_answers.json", "object": "survey_copied_answers", "catalogId": "urn:dad-data:dataset:survey_copied_answers", "role": "derived", "origin": "rule"},
     "survey-two-answers": {"kind": "dataset", "path": "sources/survey_two_answers.json", "object": "survey_two_answers", "catalogId": "urn:dad-data:dataset:survey_two_answers", "role": "derived", "origin": "rule"},
     "survey-totals": {"kind": "dataset", "path": "sources/survey_totals.json", "object": "survey_totals", "catalogId": "urn:dad-data:dataset:survey_totals", "role": "derived", "origin": "rule"},
     "survey-differences": {"kind": "dataset", "path": "sources/survey_differences.json", "object": "survey_differences", "catalogId": "urn:dad-data:dataset:survey_differences", "role": "derived", "origin": "rule"},
