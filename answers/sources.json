@@ -3973,7 +3973,6 @@
     }
   },
   "covi_raw_statutory": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "covi_raw_statutory_1996_2024.parquet"
     ],
