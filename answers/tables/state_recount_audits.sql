@@ -2,7 +2,7 @@
 WITH checks AS (
   SELECT "Year", 'CO' AS state, 'co_rla' AS source, contest_name, 0 AS batch, CAST(NULL AS DOUBLE) AS variance FROM co_rla_contests
   UNION ALL SELECT "Year", 'CO', 'co_rla', NULL, 1, variance FROM co_rla_batches
-  UNION ALL SELECT "Year", 'RI', 'ri_rla', contest_name, 1, variance FROM ri_rla_batches
+  UNION ALL SELECT "Year", 'RI', 'ri_rla', contest_name, CASE WHEN is_sum THEN 0 ELSE 1 END, variance FROM rhode_island_audits
   UNION ALL SELECT "Year", 'GA', 'ga_rla', contest_name, 1, variance FROM ga_rla_audits
   UNION ALL SELECT "Year", 'NC', 'nc_sample_audit', contest_name, 1, variance FROM nc_sample_audit
 )
