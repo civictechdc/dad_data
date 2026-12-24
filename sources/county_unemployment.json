@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_unemployment",
+  "version": "1.0.0",
+  "name": "Unemployment in each county",
+  "status": "active",
+  "description": {
+    "purpose": "The unemployment rate and the size of the labor force in each county, for every year with a federal election since 2004.",
+    "limitations": "Estimates from the Bureau of Labor Statistics, not adjusted for the season. The average for the year where there is one, or else October, as for 2026 and for seven Louisiana parishes in 2006. Leaves out four Alaska areas that were split up before 2022: three until 2008, and Valdez-Cordova until 2018. The Bureau revises its numbers every year. Its site refuses programs that don't give a contact address, so the file has to be downloaded in a browser."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.bls.gov/lau/"}],
+  "servers": [
+    {"server": "counties", "type": "api", "location": "https://download.bls.gov/pub/time.series/la/la.data.64.County", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "delimiter": "\t"}}]}
+  ],
+  "schema": [
+    {
+      "id": "county_unemployment",
+      "name": "county_unemployment",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "substr(raw.series_id, 6, 5)"}}, "where": "raw.period IN ('M10', 'M13') AND whole(raw.year) >= 2004 AND whole(raw.year) % 2 = 0 AND county.county_fips_2022 IS NOT NULL", "group": true}}],
+      "quality": [{"id": "every_place", "description": "Every county in every election year since 2004. The newest year adds about 3,200.", "type": "library", "metric": "rowCount", "mustBeGreaterThan": 38620}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "bls_unemployment_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 100}, "physicalType": "Float64", "description": "People in the labor force who had no job and were looking for one, as a percent from 0 to 100.", "required": true, "transformLogic": "coalesce(max(CASE WHEN raw.series_id LIKE '%03' AND raw.period = 'M13' THEN number(raw.value) END), max(CASE WHEN raw.series_id LIKE '%03' AND raw.period = 'M10' THEN number(raw.value) END))"},
+        {"name": "bls_labor_force_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "People who had a job or were looking for one.", "required": true, "transformLogic": "coalesce(max(CASE WHEN raw.series_id LIKE '%06' AND raw.period = 'M13' THEN whole(raw.value) END), max(CASE WHEN raw.series_id LIKE '%06' AND raw.period = 'M10' THEN whole(raw.value) END))"}
+      ]
+    }
+  ]
+}
