@@ -5,14 +5,17 @@ settings that say how to open the file. A new file type is one new function in R
 program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
+from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import UTC, datetime
-from fnmatch import fnmatchcase
+import fnmatch
 import gzip
 import hashlib
 from html.parser import HTMLParser
 import io
+import itertools
 import json
 from pathlib import Path
 import re
@@ -55,15 +58,22 @@ def text(value: object) -> str | None:
     return str(value).strip() or None
 
 
-def refuse_private(names: list[str], address: str, not_personal: list[str] | None = None) -> None:
-    """`not_personal` names columns that a person checked, such as a flag for voter ID laws.
-
-    It also lets a file of political donations through. Donors' names are public by law, and
-    `columns` must leave them out.
-    """
-    found = [name for name in names if PRIVATE.search(name) and name not in (not_personal or [])]
+def refuse_private(names: list[str], address: str, checked: Iterable[str] = ()) -> None:
+    """Stop at a column whose name says that it is about single voters, unless a person checked it."""
+    found = [name for name in names if PRIVATE.search(name) and name not in checked]
     if found:
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
+
+
+def refuse_private_file(names: list[str], read: dict) -> None:
+    """Refuse a whole file, even when only its other columns are kept.
+
+    `not_personal` names columns that a person checked and that `columns` leaves out, such as a flag
+    for voter ID laws. It also lets a file of political donations through, since donors' names are
+    public by law. `only_values` names those to keep, with every value they may hold.
+    """
+    checked = [*read.get("not_personal", []), *read.get("only_values", {})]
+    refuse_private(names, "the whole file", checked)
 
 
 def search_words(read: dict) -> list[str]:
@@ -197,7 +207,7 @@ def files_inside(content: bytes, read: dict) -> list[dict]:
     if "*" not in read.get("member", ""):
         return [read]
     names = zipfile.ZipFile(io.BytesIO(content)).namelist()
-    found = sorted(name for name in names if fnmatchcase(name, read["member"]))
+    found = sorted(name for name in names if fnmatch.fnmatchcase(name, read["member"]))
     if not found:
         raise ValueError(f"no file inside it is named {read['member']}")
     return [{**read, "member": name} for name in found]
@@ -206,8 +216,9 @@ def files_inside(content: bytes, read: dict) -> list[dict]:
 def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
-    `names` lists the columns, in order, of a file with no header. `bad_rows` is how many rows with
-    too many or too few values may be left out. More than that stops the build.
+    `names` lists the columns, in order, of a file with no header, or of one whose `header` they
+    replace. `bad_rows` is how many rows with too many or too few values may be left out. More than
+    that stops the build.
     """
     bad = []
 
@@ -215,7 +226,11 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         bad.append(row.number)
         return "skip" if len(bad) <= read.get("bad_rows", 0) else "error"
 
-    options = pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=read.get("names"))
+    options = pc.ReadOptions(
+        encoding=read.get("encoding", "utf8"),
+        column_names=read.get("names"),
+        skip_rows=max(read.get("header", [0])),
+    )
     parse = pc.ParseOptions(
         delimiter=read.get("delimiter", ","),
         newlines_in_values=True,
@@ -224,7 +239,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
     checked = [column_name(name) for name in header]
-    refuse_private(checked, "the whole file", read.get("not_personal"))
+    refuse_private_file(checked, read)
     names = read.get("columns", header)
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
@@ -242,7 +257,7 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     """
     lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
     _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
-    refuse_private(own, "the whole file", read.get("not_personal"))
+    refuse_private_file(own, read)
     by = read.get("columns", [])
     choices: dict[str, list[int]] = {}
     for i, contest in enumerate(contests):
@@ -280,6 +295,54 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     total = pa.concat_tables(counts).group_by(keys).aggregate([("count_all", "sum")])
     total = total.rename_columns([*keys, "ballots"])
     return total.cast(pa.schema([(name, pa.string()) for name in total.column_names]))
+
+
+def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
+    """The same system's list of ballots as JSON, counted by the names marked in each contest.
+
+    A row says how many `ballots` hold the same choices in a `contest`. `choice_1` is the first, and
+    `ranks` is how many a voter could rank. A rank left blank is empty. One with several marks is
+    `overvote`. A contest that has no ranks has only a `choice_1`.
+    """
+    files = zipfile.ZipFile(io.BytesIO(content))
+
+    def listed(name: str) -> dict:
+        return {item["Id"]: item for item in json.loads(files.read(f"{name}Manifest.json"))["List"]}
+
+    contests, people = listed("Contest"), listed("Candidate")
+    if several := [c["Description"] for c in contests.values() if c["VoteFor"] > 1]:
+        raise ValueError(f"a voter could choose several people for {', '.join(several)}")
+    counts = Counter()
+    for name in fnmatch.filter(files.namelist(), "CvrExport_*.json"):
+        for ballot in json.loads(files.read(name))["Sessions"]:
+            changed = ballot.get("Modified", {})
+            version = changed if changed.get("IsCurrent") else ballot["Original"]
+            for card in version["Cards"]:
+                for contest in card["Contests"]:
+                    marks = {}
+                    for mark in contest["Marks"]:
+                        marks.setdefault(mark["Rank"], []).append(mark)
+                    choices = []
+                    for rank in range(1, max(contests[contest["Id"]]["NumOfRanks"], 1) + 1):
+                        votes = {m["CandidateId"] for m in marks.get(rank, []) if m["IsVote"]}
+                        clear = {
+                            m["CandidateId"] for m in marks.get(rank, []) if not m["IsAmbiguous"]
+                        }
+                        if len(votes) == 1:
+                            choices.append(votes.pop())
+                        else:
+                            several = votes or (len(clear) > 1 and contest["Overvotes"])
+                            choices.append("overvote" if several else None)
+                    counts[contest["Id"], *choices] += 1
+    most = max(contest["NumOfRanks"] for contest in contests.values())
+    rows = []
+    for (contest, *choices), ballots in counts.items():
+        names = [people[c]["Description"] if c in people else c for c in choices]
+        blank = [None] * (most - len(names))
+        rows.append([contests[contest]["Description"], len(names), *names, *blank, ballots])
+    return rows_table(
+        ["contest", "ranks", *(f"choice_{i}" for i in range(1, most + 1)), "ballots"], rows
+    )
 
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
@@ -347,7 +410,10 @@ def excel_header(rows: list[list], read: dict) -> list[str]:
 
     With `join_header`, a name is every row's text together, and a group heading such as "Active"
     covers the columns to its right. `names` gives a name to a column, by position, that has none.
+    A list of `names` replaces them all.
     """
+    if isinstance(read.get("names"), list):
+        return read["names"] + [""] * (len(rows[0]) - len(read["names"]))
     lines = read.get("header", [1])
     header = ["" for _ in rows[0]]
     for line in lines:
@@ -373,7 +439,7 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
     checked = [column_name(name) for name in header]
-    refuse_private(checked, "the whole file", read.get("not_personal"))
+    refuse_private_file(checked, read)
     names = read.get("columns", [name for name in header if name])
     twice = sorted({name for name in names if header.count(name) > 1})
     if twice:
@@ -441,11 +507,51 @@ class Sections(HTMLParser):
             self.found[-1][self.within == "text"] += re.sub(r"\s+", " ", data)
 
 
+class Tables(HTMLParser):
+    """The rows of each table on a web page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[list[list[str]]] = []
+        self.open: list[list[list[str]]] = []  # a table can hold another
+        self.within = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "table":
+            self.open.append([])
+            self.found.append(self.open[-1])
+            self.within = False
+        elif self.open and tag == "tr":
+            self.open[-1].append([])
+        elif self.open and self.open[-1] and tag in ("td", "th"):
+            self.open[-1][-1].append("")
+            self.within = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "table" and self.open:
+            self.open.pop()
+        if tag in ("td", "th", "table"):
+            self.within = False
+
+    def handle_data(self, data: str) -> None:
+        if self.within:
+            self.open[-1][-1][-1] += data
+
+
 def read_html(content: bytes, read: dict) -> pa.Table:
-    """A web page as one row. `columns` names the heading that each column's text is under."""
-    page = Sections()
+    """A web page as one row. `columns` names the heading that each column's text is under.
+
+    With `table`, the rows of the table whose first column has that name.
+    """
+    page = Tables() if "table" in read else Sections()
     page.feed(content.decode(read.get("encoding", "utf8")))
     page.close()
+    if "table" in read:
+        tables = [[[" ".join(cell.split()) for cell in row] for row in rows] for rows in page.found]
+        tables = [rows for rows in tables if rows and rows[0][:1] == [read["table"]]]
+        if len(tables) != 1:
+            raise ValueError(f"{len(tables)} tables start with {read['table']!r}, not 1")
+        return rows_table(excel_header(tables[0], read), tables[0][1:])
     sections = [[part.strip() for part in found] for found in page.found]
     row = []
     for heading in read["columns"].values():
@@ -477,6 +583,7 @@ READERS = {
     "jsonapi": read_json,
     "parquet": read_parquet,
     "pdf": read_pdf,
+    "ranked_votes": read_ranked_votes,
 }
 # These readers unzip a big file a piece at a time.
 STREAMED = ("csv", "cast_votes", "fixed")
@@ -496,7 +603,8 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     except (pa.ArrowException, ValueError) as error:
         raise ValueError(f"{address}: {error}") from error
     names = [column_name(name) for name in table.column_names]
-    refuse_private(names, address)
+    listed = read.get("only_values", {})
+    refuse_private(names, address, listed)
     if len(set(names)) < len(names):
         raise ValueError(f"{address}: two columns share a name")
     empty = pa.array(["", *read.get("missing", [])])
@@ -506,6 +614,10 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
         columns[name] = pac.if_else(
             pac.is_in(trimmed, empty), pa.scalar(None, pa.string()), trimmed
         )
+    for name, values in listed.items():
+        other = pac.invert(pac.is_in(columns[name], pa.array([*values, None], pa.string())))
+        if pac.any(other).as_py():
+            raise ValueError(f"{address}: {name} holds a value that `only_values` doesn't list")
     if read.get("line"):
         columns["line"] = pa.array(map(str, range(1, len(table) + 1)))
     for name, value in read.get("add", {}).items():
@@ -543,11 +655,18 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or "://" not in address or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
-        content = download_with_retries(address, read)
-        raw.write_bytes(content)
+        if not read.get("by_hand"):
+            raw.write_bytes(download_with_retries(address, read))
+        elif not raw.exists():
+            raise FileNotFoundError(
+                f"The publisher refuses programs. Download {address} in a browser and save it as {raw}"
+            )
+        content = raw.read_bytes()
         record = {
             "address": address,
-            "downloaded": datetime.now(UTC).isoformat(timespec="seconds"),
+            "downloaded": datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            ),
             "bytes": len(content),
             "sha256": hashlib.sha256(content).hexdigest(),
         }
@@ -586,25 +705,65 @@ def refuse_absent(contract: dict, files: list[tuple[dict, list[str]]]) -> None:
             )
 
 
+def filled(setting: object, values: dict) -> object:
+    """A setting with `{name}` replaced by its value, in every text it holds."""
+    if isinstance(setting, dict):
+        return {key: filled(part, values) for key, part in setting.items()}
+    if isinstance(setting, list):
+        return [filled(part, values) for part in setting]
+    if isinstance(setting, str):
+        for name, value in values.items():
+            setting = setting.replace(f"{{{name}}}", str(value))
+    return setting
+
+
+def every_file(file: dict) -> list[tuple[str, dict]]:
+    """The address and settings of each file that one server stands for.
+
+    `file` is the rest of the address, and `each` lists the values of a name that it or another
+    setting holds in braces, such as `{year}`. There is a file for every value, or for every
+    combination of the values of two names. The value is a column too.
+    """
+    address, read = place(file["server"]), dict(file["read"])
+    lists, rest = read.pop("each", {}), read.pop("file", "")
+    files = []
+    for combination in itertools.product(*lists.values()):
+        values = dict(zip(lists, combination, strict=True))
+        one = filled(read, values)
+        files.append((address + filled(rest, values), {**one, "add": values | one.get("add", {})}))
+    return files
+
+
 def main() -> None:
     asked = json.load(sys.stdin)
-    folder, files = Path(asked["downloads"]), asked["files"]
-    asks = [request(place(file["server"]), file["read"]) for file in files]
-    different = dict(zip(asks, files, strict=True))
+    folder = Path(asked["downloads"])
+    servers = [every_file(file) for file in asked["files"]]
+    different = {request(*file): file for files in servers for file in files}
 
-    def get(file: dict) -> tuple[Path, dict]:
-        return fetch(place(file["server"]), file["read"], folder, asked["refresh"])
+    def get(file: tuple[str, dict]) -> tuple[Path, dict]:
+        return fetch(*file, folder, asked["refresh"])
 
     with ThreadPoolExecutor(8) as pool:
         found = dict(zip(different, pool.map(get, different.values()), strict=True))
     answers, tables = [], {}
-    for i, file in enumerate(files):
-        raw, record = found[asks[i]]
+    for i, (file, files) in enumerate(zip(asked["files"], servers, strict=True)):
         path = folder / f"{file['table']}_{i}.parquet"
-        table = raw_table(place(file["server"]), file["read"], raw.read_bytes())
-        pq.write_table(table, path)
-        tables.setdefault(file["table"], []).append((file["read"], table.column_names))
-        answers.append({"path": str(path), "record": record})
+        writer, records = None, []
+        for address, read in files:
+            raw, record = found[request(address, read)]
+            table = raw_table(address, read, raw.read_bytes())
+            records.append(record)
+            tables.setdefault(file["table"], []).append((read, table.column_names))
+            writer = writer or pq.ParquetWriter(path, table.schema)
+            if table.schema != writer.schema:
+                raise ValueError(
+                    f"{address}: the other files have {', '.join(writer.schema.names)}"
+                )
+            writer.write_table(table)
+        writer.close()
+        answers.append(
+            {"path": str(path), "record": records[0] if len(records) == 1 else {"files": records}}
+        )
     for name, read in tables.items():
         if len(read) > 1:
             contract = json.loads((CONTRACTS / f"{name}.json").read_text())

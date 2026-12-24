@@ -11,9 +11,14 @@ WITH county_lookup AS (
   GROUP BY "State_Abbr", name
   HAVING count(DISTINCT county) = 1
 ), records AS (
-  SELECT 'ak_cvr' AS source, 'state' AS kind, "Year", "State_Abbr", CAST(NULL AS VARCHAR) AS county, ballots, under, over, residual,
-         CASE WHEN is_rcv AND rcv_rounds > 1 THEN exhausted END AS exhausted, false AS is_only_ranked
-  FROM ak_ballots
+  -- Minneapolis lies inside one district, the 5th. New York City's ranked contest was a primary, so
+  -- where a general election is on file it adds only ranked ballots.
+  SELECT CASE b."State_Abbr" WHEN 'AK' THEN 'ak_cvr' WHEN 'MN' THEN 'minneapolis_rcv_cvr' ELSE 'nyc_rcv_cvr' END AS source,
+         CASE b."State_Abbr" WHEN 'AK' THEN 'state' WHEN 'MN' THEN 'district' ELSE 'county' END AS kind, b."Year", b."State_Abbr",
+         CASE b."State_Abbr" WHEN 'MN' THEN '2705' ELSE b.county END AS county, b.ballots, b.under, b.over, CAST(NULL AS DOUBLE) AS residual, b.exhausted,
+         g.county IS NOT NULL AS is_only_ranked
+  FROM ballots_by_contest b
+  LEFT JOIN (SELECT DISTINCT "Year", county FROM nyc_ballots) g ON g."Year" = b."Year" AND g.county = b.county
   UNION ALL SELECT 'clark_nv_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM clark_nv_ballots
   UNION ALL
   -- The state file repeats Clark County, sometimes with its mail ballots alone.
@@ -25,13 +30,7 @@ WITH county_lookup AS (
   ) n
   LEFT ANTI JOIN (SELECT DISTINCT "Year", county FROM clark_nv_ballots) c ON c."Year" = n."Year" AND c.county = n.county
   WHERE NOT (n.county = '32003' AND is_mail_only)
-  UNION ALL SELECT 'nyc_ed_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM nyc_ballots
-  UNION ALL
-  -- The ranked-choice file covers primaries, so where a general election is on file it adds only ranked ballots.
-  SELECT 'nyc_rcv_cvr', 'county', r."Year", r."State_Abbr", r.county, r.ballots, r.under, r.over, r.residual,
-         CASE WHEN r.rcv_rounds > 1 THEN r.exhausted END, g.county IS NOT NULL
-  FROM nyc_ranked_ballots r
-  LEFT JOIN (SELECT DISTINCT "Year", county FROM nyc_ballots) g ON g."Year" = r."Year" AND g.county = r.county
+  UNION ALL SELECT 'nyc_ed_cvr', 'county', "Year", "State_Abbr", county, ballots, NULL, NULL, residual, NULL, false FROM nyc_ballots
   UNION ALL
   SELECT 'kuriwaki_2020', CASE WHEN k.county IS NULL AND code(k.county_name) = 'statewide' THEN 'state' ELSE 'county' END, k."Year", k."State_Abbr",
          coalesce(k.county, n.county), ballots, under, over, residual, NULL, false
@@ -41,10 +40,6 @@ WITH county_lookup AS (
    AND n.name = trim(regexp_replace(regexp_replace(upper(trim(k.county_name)), '\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|CITY AND BOROUGH|PLANNING REGION)$', ''), '[^A-Z0-9]+', ' ', 'g'))
   UNION ALL SELECT 'ga_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM ga_ballots
   UNION ALL SELECT 'wi_dane_2026g_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM dane_wi_ballots
-  UNION ALL
-  -- Minneapolis lies inside one district, the 5th.
-  SELECT 'minneapolis_rcv_cvr', 'district', "Year", 'MN', '2705', ballots, under, over, NULL, NULL, false
-  FROM minneapolis_ballots
 ), totals AS (
   SELECT source, kind, "Year", coalesce(r."State_Abbr", s."State_Abbr") AS "State_Abbr", CASE kind WHEN 'state' THEN coalesce(r."State_Abbr", s."State_Abbr") ELSE county END AS place,
          ballots, under, over, is_only_ranked, exhausted,

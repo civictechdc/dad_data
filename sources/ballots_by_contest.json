@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ballots_by_contest",
+  "version": "1.0.0",
+  "name": "Ballots that lost their vote, by contest",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots in each contest were left blank or marked twice, and how many ran out of choices when votes for ranked people were counted.",
+    "limitations": "Covers the places in ballots_by_ranking. Counting follows the law for each place: with no majority at first, the last person drops out until two are left. A ballot stops counting at a rank with several marks, and in Alaska also at a second blank rank in a row. Officials can drop several people at once, so their number of rounds can be lower. Minneapolis has contests with several winners, so its last two columns are empty."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://law.justia.com/codes/alaska/title-15/chapter-15/section-15-15-350/"}],
+  "schema": [
+    {
+      "id": "ballots_by_contest",
+      "name": "ballots_by_contest",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "ballots_by_contest.sql", "from": ["ballots_by_ranking"]}}],
+      "quality": [
+        {"id": "no_more_than_all", "description": "A contest can't lose more ballots than it had.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", contest FROM ${object} WHERE blank_ballots + overvoted_ballots + coalesce(exhausted_ballots, 0) > ballots) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}]},
+        {"name": "contest", "logicalType": "string", "physicalType": "Utf8", "description": "The office or question voted on.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "ranks", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 8}, "physicalType": "Int64", "description": "How many people a voter could rank. 1 is an ordinary contest.", "required": true},
+        {"name": "ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Ballots with this contest on them.", "required": true},
+        {"name": "blank_ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots with no choice that counts.", "required": true},
+        {"name": "overvoted_ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots with several marks where only one is allowed, before any choice that counts.", "required": true},
+        {"name": "rounds", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Rounds of counting, 1 where someone had a majority at first. Empty for an ordinary contest."},
+        {"name": "exhausted_ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that counted at first but ranked neither of the last two people. Empty where there was one round."}
+      ]
+    }
+  ]
+}

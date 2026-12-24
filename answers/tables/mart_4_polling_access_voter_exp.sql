@@ -46,15 +46,9 @@ WITH rates AS (
          sum(checkins_count) FILTER (WHERE code(voting_phase) = 'election_day') AS tenex_ed_checkins_total
   FROM tenex_checkins
   GROUP BY 1, 2
-), nc_sites AS (
-  SELECT "Year", county_fips_2022, coalesce(site_key_norm, polling_place_id) AS site,
-         1.0 - max(CAST(site_present_next_cycle AS INT)) AS closed
-  FROM nc_polling_places
-  WHERE coalesce(site_key_norm, polling_place_id) IS NOT NULL
-  GROUP BY 1, 2, 3
 ), nc AS (
-  SELECT "Year", county_fips_2022, count(*) AS nc_polling_site_count, avg(closed) AS nc_polling_site_exit_rate_next_cycle
-  FROM nc_sites
+  SELECT "Year", county_fips_2022, count(*) AS nc_polling_site_count, avg(CASE WHEN is_used_next_time THEN 0.0 WHEN NOT is_used_next_time THEN 1.0 END) AS nc_polling_site_exit_rate_next_cycle
+  FROM (SELECT DISTINCT "Year", county_fips_2022, place, is_used_next_time FROM nc_polling_places) p
   GROUP BY "Year", county_fips_2022
 ), joined AS (
   SELECT c.*, r.* EXCEPT ("Year", "State_Abbr", county_fips_2022),

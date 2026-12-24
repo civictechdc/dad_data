@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nc_hand_counts_2024",
+  "version": "1.0.0",
+  "name": "North Carolina hand counts",
+  "status": "active",
+  "description": {
+    "purpose": "Compares machine counts with counts by hand and eye in the precincts, early voting sites and mail ballots that North Carolina picked at random after the November 2024 election.",
+    "limitations": "Covers one contest, the vote for president."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncsbe.gov/results-data/post-election-procedures-and-audits"}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://s3.amazonaws.com/dl.ncsbe.gov/State_Board_Meeting_Docs/2024-11-26/Canvass/Sample%20Audit%20Results_2024_General_Election.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Export"}}]}
+  ],
+  "schema": [
+    {
+      "id": "nc_hand_counts_2024",
+      "name": "nc_hand_counts_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "NC", "name": "raw.county"}}}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "transformLogic": "2024"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "sample", "logicalType": "string", "physicalType": "Utf8", "description": "The precinct, early voting site or group of mail ballots.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.sample_name"},
+        {"name": "contest", "logicalType": "string", "physicalType": "Utf8", "description": "The office voted on.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.contest"},
+        {"name": "candidate", "logicalType": "string", "physicalType": "Utf8", "description": "The candidate, or a kind of vote such as a write-in.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.candidate"},
+        {"name": "machine_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes counted by machine.", "transformLogic": "whole(raw.machine_count)"},
+        {"name": "hand_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes counted by hand and eye.", "transformLogic": "whole(raw.hand_to_eye_count)"},
+        {"name": "difference", "logicalType": "integer", "physicalType": "Int64", "description": "Hand count minus machine count.", "transformLogic": "whole(raw.hand_to_eye_count) - whole(raw.machine_count)"}
+      ]
+    }
+  ]
+}

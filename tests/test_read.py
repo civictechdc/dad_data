@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+from pathlib import Path
 import tracemalloc
 import zipfile
 
@@ -67,17 +68,26 @@ def test_socrata_rows_with_an_absent_value():
     ]
 
 
-def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(read, "download", lambda address, how: f"a\n{address}\n".encode())
-    files = [
-        {"table": "t", "server": {"location": name}, "read": {"format": "csv"}} for name in "xy"
-    ]
-    asked = {"downloads": str(tmp_path), "refresh": False, "files": files}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
-    (tmp_path / "t.json").write_text('{"schema": [{"properties": [{"name": "a"}]}]}')
-    monkeypatch.setattr(read, "CONTRACTS", tmp_path)
-    read.main()
-    answers = json.loads(capsys.readouterr().out)["files"]
+@pytest.fixture
+def run(tmp_path, monkeypatch, capsys):
+    """Ask the program for a table's files, with each address standing for its own text."""
+
+    def answer(locations: list[str], how: dict, columns: list[str]) -> list[dict]:
+        files = [{"table": "t", "server": {"location": name}, "read": how} for name in locations]
+        asked = {"downloads": str(tmp_path), "refresh": False, "files": files}
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
+        properties = [{"name": name} for name in columns]
+        (tmp_path / "t.json").write_text(json.dumps({"schema": [{"properties": properties}]}))
+        monkeypatch.setattr(read, "CONTRACTS", tmp_path)
+        monkeypatch.setattr(read, "download", lambda address, how: f"a\n{address}\n".encode())
+        read.main()
+        return json.loads(capsys.readouterr().out)["files"]
+
+    return answer
+
+
+def test_answers_come_back_in_the_order_they_were_asked(run):
+    answers = run(["x", "y"], {"format": "csv"}, ["a"])
     assert [pq.read_table(answer["path"]).to_pylist() for answer in answers] == [
         [{"a": "x"}],
         [{"a": "y"}],
@@ -205,6 +215,15 @@ def test_group_headings_can_be_part_of_a_column_name():
 def test_a_different_filter_is_a_different_download():
     how = {"group": {"x": "x"}}
     assert read.request("a", how) != read.request("a", {**how, "where": "y = 1"})
+
+
+def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
+    how = {"by_hand": True}
+    with pytest.raises(FileNotFoundError, match="in a browser") as stopped:
+        read.fetch("https://a.test/x.zip", how, tmp_path)
+    Path(str(stopped.value).split("save it as ")[1]).write_bytes(b"1")
+    raw, record = read.fetch("https://a.test/x.zip", how, tmp_path)
+    assert (raw.read_bytes(), record["bytes"]) == (b"1", 1)
 
 
 def test_federal_awards_are_read_page_by_page():
@@ -447,3 +466,100 @@ def test_a_note_about_an_absent_column_goes_once_the_column_is_back():
     names = ["year", "mail", "early"]
     with pytest.raises(ValueError, match="no column"):
         read.refuse_absent(CONTRACT, [({}, names), ({"absent": ["early"]}, names)])
+
+
+def test_names_replace_a_header():
+    how = {"format": "csv", "header": [2], "names": ["contest", "votes"]}
+    assert read.raw_table("a", how, b"Results\nName,Name\nMayor,5\n").to_pylist() == [
+        {"contest": "Mayor", "votes": "5"}
+    ]
+    sheet = [["Name", "Name"], ["Mayor", 5]]
+    assert workbook(sheet, names=["contest", "votes"]) == [{"contest": "Mayor", "votes": "5"}]
+
+
+def test_one_server_can_stand_for_many_files():
+    how = {
+        "format": "csv",
+        "file": "{year}/{type}.csv",
+        "each": {"year": [2022, 2024], "type": ["mail", "early"]},
+        "member": "{type}*",
+        "add": {"state": "PA"},
+    }
+    files = read.every_file({"server": {"location": "https://example.org/"}, "read": how})
+    assert [address for address, _ in files] == [
+        "https://example.org/2022/mail.csv",
+        "https://example.org/2022/early.csv",
+        "https://example.org/2024/mail.csv",
+        "https://example.org/2024/early.csv",
+    ]
+    assert files[1][1] == {
+        "format": "csv",
+        "member": "early*",
+        "add": {"year": 2022, "type": "early", "state": "PA"},
+    }
+
+
+def test_many_files_of_one_server_become_one_table(run):
+    how = {"format": "csv", "file": "{year}.csv", "each": {"year": [2022, 2024]}}
+    [answer] = run(["x/"], how, ["a", "year"])
+    assert pq.read_table(answer["path"]).to_pylist() == [
+        {"a": "x/2022.csv", "year": "2022"},
+        {"a": "x/2024.csv", "year": "2024"},
+    ]
+    assert len(answer["record"]["files"]) == 2
+
+
+def test_ranked_ballots_are_counted_by_their_choices():
+    def mark(person, rank, vote=True):
+        return {"CandidateId": person, "Rank": rank, "IsVote": vote, "IsAmbiguous": False}
+
+    def ballot(*marks, over=0):
+        contest = {"Id": 1, "Marks": list(marks), "Overvotes": over}
+        return {"Original": {"Cards": [{"Contests": [contest]}]}}
+
+    first = ballot(mark(7, 1), mark(8, 2))
+    corrected = {**ballot(), "Modified": {"IsCurrent": True, **first["Original"]}}
+    several = ballot(mark(7, 1, vote=False), mark(8, 1, vote=False), over=1)
+    lists = {
+        "ContestManifest.json": [{"Id": 1, "Description": "Mayor", "VoteFor": 1, "NumOfRanks": 2}],
+        "CandidateManifest.json": [
+            {"Id": 7, "Description": "Ann"},
+            {"Id": 8, "Description": "Bo"},
+        ],
+    }
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w") as held:
+        for name, items in lists.items():
+            held.writestr(name, json.dumps({"List": items}))
+        held.writestr("CvrExport_1.json", json.dumps({"Sessions": [first, corrected]}))
+        held.writestr("CvrExport_2.json", json.dumps({"Sessions": [several, ballot(mark(8, 2))]}))
+    blank = {"contest": "Mayor", "ranks": "2", "choice_1": None, "choice_2": None, "ballots": "1"}
+    assert read.raw_table("a", {"format": "ranked_votes"}, file.getvalue()).to_pylist() == [
+        {**blank, "choice_1": "Ann", "choice_2": "Bo", "ballots": "2"},
+        {**blank, "choice_1": "overvote"},
+        {**blank, "choice_2": "Bo"},
+    ]
+
+
+def test_a_checked_column_can_be_kept_only_with_the_values_listed():
+    how = {"format": "csv", "only_values": {"voter_id": ["none", "strict_photo"]}}
+    rules = b"state,voter_id\nAL,strict_photo\nCA,none\nND,\n"
+    assert read.raw_table("a", how, rules)["voter_id"].to_pylist() == ["strict_photo", "none", None]
+    with pytest.raises(ValueError, match="voter_id holds a value") as stop:
+        read.raw_table("a", how, b"state,voter_id\nAL,strict_photo\nCA,8675309\n")
+    assert "8675309" not in str(stop.value)
+    with pytest.raises(ValueError, match="single voters: birth_date"):
+        read.raw_table("a", how, b"voter_id,birth_date\nnone,x\n")
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        read.raw_table("a", {"format": "csv", "not_personal": ["voter_id"]}, rules)
+
+
+def test_a_table_on_a_web_page_is_found_by_its_first_column():
+    page = b"""<table><tr><th>Year</th></tr></table><p>State</p>
+        <table><thead><tr><th> State </th><th>Score</th></tr></thead>
+        <tr><td><a href="/ny">New
+        York</a></td><td>3/5</td></tr></table>"""
+    how = {"format": "html", "table": "State"}
+    assert read.raw_table("a", how, page).to_pylist() == [{"state": "New York", "score": "3/5"}]
+    with pytest.raises(ValueError, match="0 tables start with 'City'"):
+        read.raw_table("a", {**how, "table": "City"}, page)

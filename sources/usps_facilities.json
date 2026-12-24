@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "The name, kind and place of each post office and plant that takes in business mail.",
-    "limitations": "The Postal Service replaces the file every day and keeps no old ones."
+    "limitations": "The Postal Service replaces the file every day and keeps no old ones. Its site refuses programs, so the file has to be downloaded in a browser."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://fast.usps.com/fast/fastApp/resources/dropShipFiles.action"}],
   "servers": [
-    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=FACILITY.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "FACILITY"}}]}
+    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=FACILITY.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "member": "FACILITY"}}]}
   ],
   "schema": [
     {
