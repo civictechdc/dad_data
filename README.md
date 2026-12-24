@@ -57,6 +57,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
 - **A file inside a zip** needs `"member"`. A `*` in it reads every file that fits as one table, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.
+- **A publisher that refuses programs** needs `"by_hand": true`. The build then stops and says which file to download in a browser and where to save it.
 - **A list kept in this repository** is a server with `"type": "local"` and a `path`, such as `survey_answers`.
 - **A new kind of file** needs one function in `read.py`.
 

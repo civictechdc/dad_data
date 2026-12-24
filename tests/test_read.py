@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+from pathlib import Path
 import tracemalloc
 import zipfile
 
@@ -214,6 +215,15 @@ def test_group_headings_can_be_part_of_a_column_name():
 def test_a_different_filter_is_a_different_download():
     how = {"group": {"x": "x"}}
     assert read.request("a", how) != read.request("a", {**how, "where": "y = 1"})
+
+
+def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
+    how = {"by_hand": True}
+    with pytest.raises(FileNotFoundError, match="in a browser") as stopped:
+        read.fetch("https://a.test/x.zip", how, tmp_path)
+    Path(str(stopped.value).split("save it as ")[1]).write_bytes(b"1")
+    raw, record = read.fetch("https://a.test/x.zip", how, tmp_path)
+    assert (raw.read_bytes(), record["bytes"]) == (b"1", 1)
 
 
 def test_federal_awards_are_read_page_by_page():

@@ -655,11 +655,18 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or "://" not in address or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
-        content = download_with_retries(address, read)
-        raw.write_bytes(content)
+        if not read.get("by_hand"):
+            raw.write_bytes(download_with_retries(address, read))
+        elif not raw.exists():
+            raise FileNotFoundError(
+                f"The publisher refuses programs. Download {address} in a browser and save it as {raw}"
+            )
+        content = raw.read_bytes()
         record = {
             "address": address,
-            "downloaded": datetime.now(UTC).isoformat(timespec="seconds"),
+            "downloaded": datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            ),
             "bytes": len(content),
             "sha256": hashlib.sha256(content).hexdigest(),
         }
