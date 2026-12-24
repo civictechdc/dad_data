@@ -25,7 +25,12 @@ def test_missing_codes_become_empty_and_values_stay_as_written():
     assert table.to_pylist() == [{"fips": "01001", "e_hu": None, "year": "2022"}]
 
 
-@pytest.mark.parametrize("header", ["dateofbirth", "DOB", "Voter ID", "last_name"])
+def test_counts_of_births_in_a_year_are_not_about_voters():
+    table = read.raw_table("a", {"format": "csv"}, b"births2020,rbirth2020\n5,1.2\n")
+    assert table.column_names == ["births2020", "rbirth2020"]
+
+
+@pytest.mark.parametrize("header", ["dateofbirth", "DOB", "Voter ID", "last_name", "birthstate"])
 def test_files_about_single_voters_are_refused(header):
     with pytest.raises(ValueError, match="single voters"):
         read.raw_table("a", {"format": "csv"}, f"county,{header}\nADAMS,x\n".encode())

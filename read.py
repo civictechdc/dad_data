@@ -32,9 +32,11 @@ import pyarrow.csv as pc
 import pyarrow.parquet as pq
 import python_calamine
 
-# Some public files list single voters. A name like these stops the build.
+# Some public files list single voters. A name like these stops the build. A count of a place's births
+# in a year, such as `births2020`, is not about a person.
 PRIVATE = re.compile(
-    r"birth|(^|[^a-z])(dob|ssn)([^a-z]|$)|voter_?(id|name)|(first|last)_?name", re.IGNORECASE
+    r"birth(?!s?\d{4}$)|(^|[^a-z])(dob|ssn)([^a-z]|$)|voter_?(id|name)|(first|last)_?name",
+    re.IGNORECASE,
 )
 CONTRACTS = Path(__file__).parent / "sources"
 PAGE = 50_000

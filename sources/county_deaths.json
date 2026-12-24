@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_deaths",
+  "version": "1.0.0",
+  "name": "Deaths in each county",
+  "status": "active",
+  "description": {
+    "purpose": "How many people died in each county in the 12 months to June 30 of each year with a federal election since 2018.",
+    "limitations": "The Census Bureau's estimates, for people of all ages. About 1 in 100 is a child. Each year comes from the newest list that covers it."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/popest/data/data-sets.html"}],
+  "servers": [
+    {"server": "2018-and-2020", "type": "api", "location": "https://www2.census.gov/programs-surveys/popest/datasets/2010-2020/counties/totals/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "encoding": "latin1", "columns": ["SUMLEV", "STATE", "COUNTY", "DEATHS2018", "DEATHS2020"], "file": "co-est2020-alldata.csv", "each": {"year": [2018, 2020]}}}]},
+    {"server": "2022-and-2024", "type": "api", "location": "https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/totals/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "encoding": "latin1", "columns": ["SUMLEV", "STATE", "COUNTY", "DEATHS2022", "DEATHS2024"], "file": "co-est2025-alldata.csv", "each": {"year": [2022, 2024]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "county_deaths",
+      "name": "county_deaths",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.sumlev = '050'"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code in that year's list of counties.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "lpad(raw.state, 2, '0') || lpad(raw.county, 3, '0')"},
+        {"name": "deaths", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who died.", "required": true, "transformLogic": "whole(CASE raw.year WHEN 2018 THEN raw.deaths2018 WHEN 2020 THEN raw.deaths2020 WHEN 2022 THEN raw.deaths2022 WHEN 2024 THEN raw.deaths2024 END)"}
+      ]
+    }
+  ]
+}
