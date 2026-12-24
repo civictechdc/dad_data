@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+from pathlib import Path
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import LocalFilesystemStorageAdapter
@@ -10,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+import answers
 import publish
 
 
@@ -108,11 +110,49 @@ def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path, monkeyp
         publish.replace_carried(descriptor, [tmp_path / "dim_state.parquet"])
 
 
-def test_publishing_stops_when_a_table_is_not_built(tmp_path):
-    with pytest.raises(FileNotFoundError, match="not built yet"):
-        publish.replace_tables(
-            {"tables": [], "extensions": {"urn:ddk:publisher:discovery": {"records": []}}}, tmp_path
-        )
+@pytest.fixture
+def built(tmp_path, monkeypatch) -> Path:
+    """A finished build of one table."""
+    contracts = {"dim_state": answers.CONTRACTS["dim_state"]}
+    monkeypatch.setattr(answers, "CONTRACTS", contracts)
+    monkeypatch.setattr(publish, "CONTRACTS", contracts)
+    folder = tmp_path / "built"
+    folder.mkdir()
+    (folder / "dim_state.parquet").write_bytes(b"rows")
+    (folder / answers.FINISHED).write_text(json.dumps(answers.finished(folder)))
+    return folder
+
+
+def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
+    seen = []
+
+    def upload(storage, folder, output, carried):
+        (built / "dim_state.parquet").write_bytes(b"a build that runs meanwhile")
+        seen.append((folder / "dim_state.parquet").read_bytes())
+        return "id"
+
+    monkeypatch.setattr(publish, "publish_copies", upload)
+    assert publish.publish(None, built, tmp_path / "release") == "id"
+    assert seen == [b"rows"]
+    with pytest.raises(SystemExit, match="finished build"):
+        publish.publish(None, built, tmp_path / "release")
+    (built / answers.FINISHED).unlink()
+    with pytest.raises(SystemExit, match="finished build"):
+        publish.publish(None, built, tmp_path / "release")
+    (built / "dim_state.parquet").unlink()
+    with pytest.raises(FileNotFoundError, match="not built yet: dim_state"):
+        publish.publish(None, built, tmp_path / "release")
+
+
+def test_going_back_keeps_a_way_to_return(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path)
+    live, earlier = b'{"release_id": "live"}', b'{"release_id": "earlier"}'
+    storage.put_bytes(publish.POINTER, live)
+    storage.put_bytes(publish.saved_pointer("earlier"), earlier)
+    monkeypatch.setattr(publish, "verify_http_consumer_readback", lambda *args, **kwargs: None)
+    publish.restore(storage, "earlier")
+    assert storage.get_bytes(publish.POINTER) == earlier
+    assert storage.get_bytes(publish.saved_pointer("live")) == live
 
 
 def test_plain_wording_replaces_the_technical_name_once():
@@ -191,8 +231,23 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
     assert found({"t": {"base": table_sha256(old), "accept": [reason | {"group": {"Year": 2022}}]}})
 
 
+def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    new, old = tmp_path / "dim_state.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    key = [c["name"] for c in publish.contract_columns("dim_state") if c.get("primaryKey")]
+    for path, number in ((old, 100), (new, 101)):
+        rows = {name: [f"{i}" for i in range(50)] for name in key} | {
+            "places": [number] + [100] * 49
+        }
+        pq.write_table(pa.table(rows), path)
+    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new])
+    assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
+
+
 @pytest.mark.parametrize("gate", ["wrong_rows", "unexpected_changes"])
-def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, monkeypatch, gate):
+def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
@@ -207,5 +262,5 @@ def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, monkeypatch,
     for name, fake in fakes.items():
         monkeypatch.setattr(publish, name, fake)
     with pytest.raises(SystemExit, match="Ohio is wrong"):
-        publish.publish(storage, tmp_path, tmp_path / "release")
+        publish.publish(storage, built, tmp_path / "release")
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online

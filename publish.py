@@ -43,7 +43,7 @@ from ddk.publication import (
 from ddk.table_compare import compare_tables, comparison_diagnostics
 import pyarrow.parquet as pq
 
-from answers import CONTRACTS, ROOT, contract_columns, wrong_rows
+from answers import CONTRACTS, FINISHED, ROOT, contract_columns, finished, wrong_rows
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
@@ -54,7 +54,7 @@ RELEASES = DESTINATION["release_prefix"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
-GROUPS = ("State_Abbr", "Year")  # every value of these must survive, where a table has them
+GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
 ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
 
 
@@ -234,8 +234,6 @@ def replace_carried(descriptor: dict, files: Iterable[Path]) -> dict[str, Path]:
 def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     """Put the tables in `folder` in the descriptor. Returns the new files by address."""
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    if absent := [name for name in CONTRACTS if not (folder / f"{name}.parquet").exists()]:
-        raise FileNotFoundError(f"not built yet: {', '.join(absent)}")
     discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
     records = {record["target"]["datasetId"]: record for record in discovery["records"]}
     new = {}
@@ -271,11 +269,19 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
         for file in files:
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            names = set(pq.read_schema(old).names) & set(pq.read_schema(file).names)
+            # Tables made elsewhere don't say what identifies a row, so they get only the group checks.
+            built_here = file.stem in CONTRACTS
+            keys = (
+                [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
+                if built_here
+                else []
+            )
+            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
             found = compare_tables(
                 old,
                 file,
-                groups=[name for name in GROUPS if name in names],
+                groups=[name for name in names if name.lower() in GROUPS],
+                keys=keys,
                 acceptances=expected.get(file.stem),
             )
             if found.findings:
@@ -347,7 +353,29 @@ def put_once(storage: Any, key: str, data: bytes, content_type: str) -> None:
 
 
 def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = ()) -> str:
-    """Make a release from the live one, the tables in `folder` and the corrected files `carried`."""
+    """Make a release from the live one, the tables in `folder` and the corrected files `carried`.
+
+    It checks and uploads its own copy of the files, so a build that runs meanwhile changes nothing.
+    """
+    if absent := [name for name in CONTRACTS if not (folder / f"{name}.parquet").exists()]:
+        raise FileNotFoundError(f"not built yet: {', '.join(absent)}")
+    with tempfile.TemporaryDirectory() as copies:
+        tables, others = Path(copies) / "tables", Path(copies) / "others"
+        tables.mkdir()
+        others.mkdir()
+        for name in CONTRACTS:
+            shutil.copy(folder / f"{name}.parquet", tables)
+        record = folder / FINISHED
+        if not record.exists() or json.loads(record.read_text()) != finished(tables):
+            sys.exit(
+                "Nothing was published. These tables aren't from a finished build of this version. "
+                "Run answers.py without --allow-missing."
+            )
+        files = [Path(shutil.copy(file, others)) for file in carried]
+        return publish_copies(storage, tables, output, files)
+
+
+def publish_copies(storage: Any, folder: Path, output: Path, carried: Iterable[Path]) -> str:
     pointer = storage.get_bytes(POINTER)
     live = json.loads(pointer)
     manifest, catalog = release(storage, live["release_id"])
@@ -393,11 +421,14 @@ def saved_pointer(release_id: str) -> str:
 def restore(storage: Any, release_id: str) -> None:
     """Make an earlier release live again, after checking that all its files are still online."""
     pointer = storage.get_bytes(saved_pointer(release_id))
+    live = storage.head_object(POINTER)["etag"]
+    replaced = storage.get_bytes(POINTER)
     fetch = reader(storage)
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
     verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
-    live = storage.head_object(POINTER)["etag"]
+    name = saved_pointer(json.loads(replaced)["release_id"])
+    put_once(storage, name, replaced, "application/json")
     storage.put_bytes(POINTER, pointer, content_type="application/json", if_match=live)
     verify_http_consumer_readback(fetch, destination, **checks)
     print(f"Release {release_id} is live again.")

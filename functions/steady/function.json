@@ -1,0 +1,30 @@
+{
+  "name": "steady",
+  "version": "1",
+  "description": "The number to 12 significant digits. Sums can differ after that, depending on the order they were added in, so without this two builds of the same data are never the same file.",
+  "kind": "scalar",
+  "expression": "CASE WHEN abs(value) < 0.000000000001 THEN 0.0 ELSE round(value, CAST(11 - floor(log10(abs(value))) AS INT)) END",
+  "arguments": [
+    {
+      "name": "value",
+      "type": "Float64"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "drops what the order of a sum changes",
+      "arguments": [
+        [0.30000000000000004],
+        [4.4e-16],
+        [-0.1234567890123],
+        [1234567890.125],
+        [98765432109876],
+        [9e-8],
+        [0],
+        [null]
+      ],
+      "expected": [0.3, 0, -0.123456789012, 1234567890.13, 98765432109900, 9e-8, 0, null]
+    }
+  ]
+}
