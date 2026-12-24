@@ -232,6 +232,7 @@
     }
   },
   "mit_epi": {
+    "made_by": "companions/benchmarks/turnout_mit_epi.py",
     "files": [
       "mit_epi_indicators*.parquet"
     ],
@@ -256,6 +257,7 @@
     }
   },
   "fec_state_summary": {
+    "made_by": "companions/benchmarks/turnout_fec.py",
     "files": [
       "fec_state_summary*.parquet"
     ],
@@ -283,6 +285,7 @@
     }
   },
   "medsl_state_summary": {
+    "made_by": "companions/benchmarks/turnout_medsl_state.py",
     "files": [
       "medsl_state_summary*.parquet"
     ],
@@ -312,6 +315,7 @@
     }
   },
   "eavs_medsl_presidential": {
+    "made_by": "medsl/clean.py",
     "files": [
       "eavs_medsl_presidential.parquet"
     ],
@@ -348,6 +352,7 @@
     }
   },
   "sentencing_project_locked_out": {
+    "made_by": "not recorded",
     "files": [
       "sentencing_project_locked_out*.parquet"
     ],
@@ -375,6 +380,7 @@
     }
   },
   "fvap_pevs_uocava": {
+    "made_by": "not recorded",
     "files": [
       "fvap_pevs_uocava*.parquet"
     ],
@@ -395,6 +401,7 @@
     }
   },
   "verified_voting_equipment": {
+    "made_by": "verified_voting/clean.py",
     "files": [
       "verified_voting_panel.parquet",
       "verified_voting_2*.parquet",
@@ -431,6 +438,7 @@
     }
   },
   "verified_voting_audit_laws": {
+    "made_by": "verified_voting/audit_laws.py",
     "files": [
       "*audit_laws*.parquet"
     ],
@@ -472,6 +480,7 @@
     }
   },
   "eac_testing_labs": {
+    "made_by": "companions/federal/eac_jsonapi.py",
     "files": [
       "eac_testing_labs*.parquet"
     ],
@@ -532,6 +541,7 @@
     }
   },
   "ri_rla_batches": {
+    "made_by": "companions/state_admin/admin_ri.py",
     "files": [
       "ri_rla_sampled_batches*.parquet"
     ],
@@ -562,6 +572,7 @@
     }
   },
   "ga_rla_audits": {
+    "made_by": "companions/state_admin/direct_sw_ga_local.py",
     "files": [
       "ga_rla_audit_comparisons*.parquet",
       "ga_05_discrepancy_report*.parquet"
@@ -585,6 +596,7 @@
     }
   },
   "nc_sample_audit": {
+    "made_by": "companions/state_admin/race_nc.py",
     "files": [
       "nc_sample_audit*.parquet"
     ],
@@ -608,6 +620,7 @@
     }
   },
   "nm_vr_audits": {
+    "made_by": "scripts/pdf_extract/nm_realfile_vr_audits.py",
     "files": [
       "nm_vr_audits_county*.parquet"
     ],
@@ -792,6 +805,7 @@
     }
   },
   "map_scores": {
+    "made_by": "companions/policy/map_scores.py",
     "files": [
       "map_scores_2*.parquet"
     ],
@@ -829,6 +843,7 @@
     }
   },
   "legiscan": {
+    "made_by": "companions/policy/legiscan.py",
     "optional": "LegiScan needs an account key, so this file is often left out.",
     "files": [
       "legiscan_session_summary*.parquet"
@@ -867,6 +882,7 @@
     }
   },
   "openstates": {
+    "made_by": "companions/policy/openstates.py",
     "files": [
       "openstates_bills*.parquet"
     ],
@@ -889,6 +905,7 @@
     }
   },
   "ky_removals_monthly": {
+    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
@@ -947,6 +964,7 @@
     ]
   },
   "ut_nvra_monthly": {
+    "made_by": "companions/state_admin/mail_ut.py",
     "files": [
       "ut_nvra_monthly_county*.parquet"
     ],
@@ -975,6 +993,7 @@
     }
   },
   "tn_sixmonth_purge": {
+    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
@@ -999,6 +1018,7 @@
     }
   },
   "expected_churn_file": {
+    "made_by": "companions/equity_public/expected_churn.py",
     "files": [
       "expected_churn_county_year*.parquet"
     ],
@@ -1028,6 +1048,7 @@
     }
   },
   "sentinel_scores": {
+    "made_by": "scripts/dreams/voter_panel/sentinel_churn_monitor.py",
     "files": [
       "sentinel_churn_anomaly_scores*.parquet"
     ],
@@ -1071,6 +1092,7 @@
     }
   },
   "sentinel_transitions": {
+    "made_by": "scripts/dreams/voter_panel/fetch_tier1_sentinels.py",
     "files": [
       "sentinel_voter_churn_k11*.parquet",
       "county_status_transitions*.parquet"
@@ -1115,6 +1137,7 @@
     }
   },
   "jansa_dori": {
+    "made_by": "scripts/dreams/mail_eric_birdie/build_eric_exit_panel.py",
     "files": [
       "jansa_dori_2004_2024*.parquet",
       "jansa_dori*.parquet"
@@ -1146,6 +1169,7 @@
     }
   },
   "eric_panel": {
+    "made_by": "scripts/dreams/mail_eric_birdie/build_eric_exit_panel.py",
     "files": [
       "eric_exit_multistate_panel*.parquet"
     ],
@@ -1180,6 +1204,7 @@
     }
   },
   "publici_polling": {
+    "made_by": "companions/shocks_polls/publici_polling.py",
     "files": [
       "publici_polling_jurisdiction_panel*.parquet"
     ],
@@ -1205,6 +1230,7 @@
     }
   },
   "polling_registry": {
+    "made_by": "companions/shocks_polls/polling_registry_30.py",
     "files": [
       "polling_places_national_registry*.parquet"
     ],
@@ -1229,6 +1255,7 @@
     }
   },
   "fl_ev_dropbox_pdf": {
+    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
@@ -1262,6 +1289,7 @@
     }
   },
   "md_dropbox_pdf": {
+    "made_by": "scripts/pdf_extract/md_dropbox.py",
     "files": [
       "md_dropbox_locations*.parquet"
     ],
@@ -1284,6 +1312,7 @@
     }
   },
   "spae_state": {
+    "made_by": "companions/benchmarks/survey_spae_hud.py",
     "files": [
       "spae_*_state.parquet"
     ],
@@ -1337,6 +1366,7 @@
     }
   },
   "spae_county": {
+    "made_by": "companions/benchmarks/survey_spae_hud.py",
     "files": [
       "spae_*_county_hud.parquet"
     ],
@@ -1367,6 +1397,7 @@
     }
   },
   "ces_county": {
+    "made_by": "companions/benchmarks/survey_ces_stream.py",
     "files": [
       "ces_county_year*.parquet"
     ],
@@ -1395,6 +1426,7 @@
     }
   },
   "ces_state": {
+    "made_by": "companions/benchmarks/survey_ces_stream.py",
     "files": [
       "ces_state_year*.parquet"
     ],
@@ -1429,6 +1461,7 @@
     }
   },
   "noaa_weather": {
+    "made_by": "not recorded",
     "files": [
       "noaa_ghcn_election_day_county*.parquet"
     ],
@@ -1517,6 +1550,7 @@
     }
   },
   "polling_wait_times_telemetry": {
+    "made_by": "scripts/dreams/wait_times_mrp/snapshot_10_feeds.py",
     "files": [
       "polling_wait_times_telemetry*.parquet",
       "live_10_feeds_canary_snapshot*.parquet"
@@ -1531,6 +1565,7 @@
     }
   },
   "polling_wait_times_mrp_county": {
+    "made_by": "scripts/dreams/wait_times_mrp/fit_spae_mrp.py",
     "files": [
       "polling_wait_times_mrp_county*.parquet"
     ],
@@ -1556,6 +1591,7 @@
     }
   },
   "chen_wait_times": {
+    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "chen_2016_county_wait_times*.parquet"
     ],
@@ -1598,6 +1634,7 @@
     }
   },
   "tenex_checkins": {
+    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "tenex_hourly_checkins_2024_2026*.parquet"
     ],
@@ -1612,6 +1649,7 @@
     }
   },
   "nc_polling_places": {
+    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "nc_2020_2026_polling_places*.parquet"
     ],
@@ -1630,6 +1668,7 @@
     }
   },
   "nv_mail": {
+    "made_by": "companions/state_admin/mail_nv.py",
     "files": [
       "nv_vivid_mail_cure*.parquet"
     ],
@@ -1738,6 +1777,7 @@
     }
   },
   "or_mail": {
+    "made_by": "companions/state_admin/mail_or.py",
     "files": [
       "or_multnomah_return_sources*.parquet"
     ],
@@ -1766,6 +1806,7 @@
     }
   },
   "nc_mail": {
+    "made_by": "companions/state_admin/race_nc.py",
     "files": [
       "nc_absentee_agg*.parquet"
     ],
@@ -1807,6 +1848,7 @@
     }
   },
   "oh_mail": {
+    "made_by": "companions/state_admin/direct_em_ny_oh.py",
     "files": [
       "oh_absentee_summary*.parquet"
     ],
@@ -1939,6 +1981,7 @@
     }
   },
   "usps_spm": {
+    "made_by": "scripts/dreams/mail_lifecycle/fetch_usps_spm_zcta3.py",
     "files": [
       "usps_spm_election_mail*.parquet",
       "usps_spm_zcta3*.parquet"
@@ -1959,6 +2002,7 @@
     }
   },
   "mail_lifecycle_late_risk": {
+    "made_by": "scripts/dreams/mail_lifecycle/calibrate_late_risk.py",
     "files": [
       "mail_lifecycle_late_risk*.parquet"
     ],
@@ -2000,6 +2044,7 @@
     }
   },
   "mohr_general_finance": {
+    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_general_finance*.parquet"
     ],
@@ -2043,6 +2088,7 @@
     ]
   },
   "mohr_mit_opcap": {
+    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_mit_opcap_finance*.parquet"
     ],
@@ -2097,6 +2143,7 @@
     }
   },
   "ctcl_grants": {
+    "made_by": "companions/finance/ctcl.py",
     "files": [
       "ctcl_grants_with_small_counties*.parquet",
       "ctcl_grants_panel*.parquet"
@@ -2164,6 +2211,7 @@
     }
   },
   "ferrer_leo": {
+    "made_by": "companions/governance/ferrer.py",
     "files": [
       "ferrer_elec_did*.parquet",
       "ferrer_did_election_analysis*.parquet"
@@ -2191,6 +2239,7 @@
     }
   },
   "lde_competitiveness": {
+    "made_by": "companions/governance/lde.py",
     "files": [
       "lde_competitiveness_turnover*.parquet"
     ],
@@ -2240,6 +2289,7 @@
     }
   },
   "bpc_job_descriptions": {
+    "made_by": "companions/governance/bpc.py",
     "files": [
       "bpc_job_descriptions*.parquet"
     ],
@@ -2264,6 +2314,7 @@
     }
   },
   "hall_vbm": {
+    "made_by": "companions/governance/hall_vbm.py",
     "files": [
       "hall_ca_vbm_adoption*.parquet",
       "hall_vbm_panel*.parquet"
@@ -2362,6 +2413,7 @@
     ]
   },
   "evic_leo_survey": {
+    "made_by": "not recorded",
     "files": [
       "evic_leo_survey*.parquet"
     ],
@@ -2384,6 +2436,7 @@
     }
   },
   "alarm_simulations": {
+    "made_by": "not recorded",
     "files": [
       "alarm_50states_cd2020_sim_benchmarks*.parquet"
     ],
@@ -2479,6 +2532,7 @@
     }
   },
   "irs_990_grants": {
+    "made_by": "companions/finance/irs_990_grants.py",
     "files": [
       "irs_990_election_grants_*.parquet"
     ],
@@ -2532,6 +2586,7 @@
     }
   },
   "fl_voters_by_race": {
+    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_bookclosing_race_party*.parquet"
     ],
@@ -2598,6 +2653,7 @@
     }
   },
   "nc_voters_by_race": {
+    "made_by": "not recorded",
     "files": [
       "nc_voter_roll_county_demo_agg*.parquet"
     ],
@@ -2698,6 +2754,7 @@
     }
   },
   "cps_disability_state": {
+    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
@@ -2763,6 +2820,7 @@
     }
   },
   "bls_laus": {
+    "made_by": "companions/equity_public/bls_laus.py",
     "files": [
       "bls_laus_county*.parquet"
     ],
@@ -2813,6 +2871,7 @@
     }
   },
   "courtlistener": {
+    "made_by": "companions/litigation/courtlistener.py",
     "files": [
       "courtlistener_state_year*.parquet",
       "courtlistener_court_state_year*.parquet",
@@ -2917,6 +2976,7 @@
     ]
   },
   "county_to_cd_vap_weights": {
+    "made_by": "not recorded",
     "files": [
       "county_to_cd_vap_weights*.parquet"
     ],
@@ -2964,6 +3024,7 @@
     }
   },
   "mcdc_geocorr2022_county_to_cd": {
+    "made_by": "not recorded",
     "files": [
       "mcdc_geocorr2022_county_to_cd*.parquet"
     ],
@@ -3008,6 +3069,7 @@
     }
   },
   "precinct_crosswalk_2024": {
+    "made_by": "companions/crosswalks/_precinct_2024_unify.py",
     "optional": "The combined precinct release is not published yet. The two releases before it are used until then.",
     "files": [
       "precinct_crosswalk_2024/state=*.parquet"
@@ -3051,6 +3113,7 @@
     }
   },
   "precinct_crosswalk_2024_qa": {
+    "made_by": "companions/crosswalks/_precinct_2024_unify.py",
     "optional": "The combined precinct release is not published yet. The two releases before it are used until then.",
     "files": [
       "precinct_crosswalk_2024_qa*.parquet"
@@ -3071,6 +3134,7 @@
     }
   },
   "precinct_block_weights_2024": {
+    "made_by": "companions/crosswalks/_precinct_2024_unify.py",
     "optional": "The combined precinct release is not published yet. The two releases before it are used until then.",
     "files": [
       "precinct_block_weights_2024/state=*.parquet"
@@ -3111,6 +3175,7 @@
     }
   },
   "census_block_districts_2027": {
+    "made_by": "companions/crosswalks/das_bluedown_crosswalk.py",
     "files": [
       "census_rdo_2027_bef_cd120_sld26*.parquet"
     ],
@@ -3120,6 +3185,7 @@
     }
   },
   "ak_ballots": {
+    "made_by": "companions/cvr/stream_ak.py",
     "files": [
       "ak_cvr_rcv_summary*.parquet"
     ],
@@ -3190,6 +3256,7 @@
     }
   },
   "clark_nv_ballots": {
+    "made_by": "companions/cvr/stream_clark_nv.py",
     "files": [
       "clark_nv_cvr_forensics*.parquet"
     ],
@@ -3252,6 +3319,7 @@
     }
   },
   "nv_ballots": {
+    "made_by": "not recorded",
     "files": [
       "nv_2026g_cvr_statewide*.parquet"
     ],
@@ -3315,6 +3383,7 @@
     }
   },
   "nyc_ballots": {
+    "made_by": "companions/cvr/stream_nyc.py",
     "files": [
       "nyc_edlevel_residual_votes*.parquet"
     ],
@@ -3377,6 +3446,7 @@
     }
   },
   "nyc_ranked_ballots": {
+    "made_by": "companions/cvr/stream_nyc.py",
     "files": [
       "nyc_rcv_cvr_exhaustion*.parquet"
     ],
@@ -3450,6 +3520,7 @@
     }
   },
   "kuriwaki_ballots": {
+    "made_by": "companions/cvr/stream_kuriwaki.py",
     "files": [
       "kuriwaki_2020_cvr_county*.parquet"
     ],
@@ -3513,6 +3584,7 @@
     }
   },
   "ga_ballots": {
+    "made_by": "companions/cvr/stream_ga.py",
     "files": [
       "ga_cvr_forensics*.parquet"
     ],
@@ -3575,6 +3647,7 @@
     }
   },
   "dane_wi_ballots": {
+    "made_by": "not recorded",
     "files": [
       "wi_dane_2026g_cvr_forensics*.parquet"
     ],
@@ -3637,6 +3710,7 @@
     }
   },
   "minneapolis_ballots": {
+    "made_by": "not recorded",
     "files": [
       "minneapolis_rcv_cvrs_2009_2025_unified*.parquet"
     ],
@@ -3685,6 +3759,7 @@
     }
   },
   "medsl_2024_precincts": {
+    "made_by": "not recorded",
     "files": [
       "medsl_2024_official_precinct*.parquet"
     ],
@@ -3714,6 +3789,7 @@
     ]
   },
   "nyt_2024_precincts": {
+    "made_by": "not recorded",
     "files": [
       "nyt_2024_pres_precincts*.parquet"
     ],
@@ -3737,6 +3813,7 @@
     ]
   },
   "ma_registration": {
+    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_registration*.parquet"
     ],
@@ -3754,6 +3831,7 @@
     }
   },
   "ma_turnout": {
+    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_turnout_mail*.parquet"
     ],
@@ -3775,6 +3853,7 @@
     }
   },
   "state_comptroller_spending": {
+    "made_by": "companions/finance/state_comptrollers.py",
     "files": [
       "state_comptroller_elections*.parquet"
     ],
@@ -3829,6 +3908,7 @@
     }
   },
   "law_in_force_events": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_events.parquet"
     ],
@@ -3845,6 +3925,7 @@
     }
   },
   "law_in_force_context": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_context.parquet"
     ],
@@ -3860,6 +3941,7 @@
     }
   },
   "law_in_force_elections": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_elections.parquet"
     ],
@@ -3892,6 +3974,7 @@
     }
   },
   "covi_raw_statutory": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "covi_raw_statutory_1996_2024.parquet"
     ],
@@ -3915,6 +3998,7 @@
     }
   },
   "verified_voting_audit_recount_laws": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "verified_voting_audit_recount_laws.parquet"
     ],
@@ -3928,6 +4012,7 @@
     }
   },
   "purcell_litigation_cases": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "purcell_litigation_cases.parquet"
     ],
@@ -3943,6 +4028,7 @@
     }
   },
   "scotus_shadow_docket_elections": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "scotus_shadow_docket_elections.parquet"
     ],
@@ -3953,6 +4039,7 @@
     }
   },
   "courtlistener_purcell_citations": {
+    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "courtlistener_purcell_citations.parquet"
     ],
@@ -3964,6 +4051,7 @@
     }
   },
   "hud_county_zip": {
+    "made_by": "not recorded",
     "files": [
       "hud_county_zip_*.parquet"
     ],
@@ -3990,6 +4078,7 @@
     ]
   },
   "hud_zip_county": {
+    "made_by": "not recorded",
     "files": [
       "hud_zip_county_*.parquet"
     ],
@@ -4016,6 +4105,7 @@
     ]
   },
   "usps_modernization_facilities": {
+    "made_by": "not recorded",
     "files": [
       "usps_modernization_facilities_*.parquet"
     ],
@@ -4029,6 +4119,7 @@
     ]
   },
   "usps_spm_zcta3": {
+    "made_by": "scripts/dreams/mail_lifecycle/fetch_usps_spm_zcta3.py",
     "files": [
       "usps_spm_zcta3.parquet"
     ],
@@ -4049,6 +4140,7 @@
     }
   },
   "usps_fast_facility_routing": {
+    "made_by": "scripts/dreams/mail_eric_birdie/build_usps_rto_routing.py",
     "files": [
       "usps_fast_facility_routing_2026.parquet"
     ],
@@ -4064,6 +4156,7 @@
     }
   },
   "usps_service_standards": {
+    "made_by": "scripts/dreams/mail_eric_birdie/build_usps_rto_routing.py",
     "files": [
       "usps_3d_base_service_standards_*.parquet"
     ],
@@ -4075,6 +4168,7 @@
     }
   },
   "washoe_mail_ballots": {
+    "made_by": "not recorded",
     "optional": "It has a row for each voter, so it is not shared.",
     "files": [
       "nv_washoe_mail_panel.parquet"
@@ -4094,6 +4188,7 @@
     }
   },
   "pennsylvania_mail_ballots": {
+    "made_by": "companions/state_admin/mail_pa.py",
     "files": [
       "pa_sure_mail_status_reasons.parquet"
     ],
@@ -4111,6 +4206,7 @@
     }
   },
   "florida_mail_ballots": {
+    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_daily_vbm_ev.parquet"
     ],
@@ -4125,6 +4221,7 @@
     }
   },
   "north_carolina_mail_ballots": {
+    "made_by": "scripts/dreams/mail_lifecycle/reingest_nc_mail_dates.py",
     "files": [
       "nc_mail_arrival_county_agg.parquet"
     ],
@@ -4159,6 +4256,7 @@
     }
   },
   "publici_sites": {
+    "made_by": "companions/shocks_polls/publici_polling.py",
     "files": [
       "publici_polling_sites*.parquet"
     ],
@@ -4178,6 +4276,7 @@
     }
   },
   "precinct_2024_expansion": {
+    "made_by": "scripts/dreams/precinct_rdh/build_rdh_2024_expansion.py",
     "files": [
       "precinct_2024_expansion/state=*.parquet"
     ],
@@ -4220,6 +4319,7 @@
     }
   },
   "precinct_canonical_crosswalk": {
+    "made_by": "scripts/dreams/precinct_spine/build_state_spine.py",
     "files": [
       "precinct_canonical_crosswalk/state=*.parquet"
     ],
@@ -4262,6 +4362,7 @@
     }
   },
   "precinct_2024_block_weights": {
+    "made_by": "scripts/dreams/precinct_rdh/build_rdh_2024_expansion.py",
     "files": [
       "precinct_2024_block_weights/state=*.parquet"
     ],
@@ -4301,6 +4402,7 @@
     }
   },
   "precinct_block_weights_2020": {
+    "made_by": "scripts/dreams/precinct_spine/build_state_spine.py",
     "files": [
       "precinct_block_weights_2020/state=*.parquet"
     ],
@@ -4340,6 +4442,7 @@
     }
   },
   "precinct_2024_expansion_qa": {
+    "made_by": "scripts/dreams/precinct_rdh/build_rdh_2024_expansion.py",
     "files": [
       "precinct_2024_expansion_qa*.parquet"
     ],
@@ -4439,6 +4542,7 @@
     }
   },
   "georgia_mail_ballots": {
+    "made_by": "companions/state_admin/direct_sw_ga_local.py",
     "files": [
       "ga_absentee_*county_summary*.parquet"
     ],
@@ -4469,6 +4573,7 @@
     }
   },
   "maine_mail_ballots": {
+    "made_by": "companions/state_admin/direct_em_me.py",
     "files": [
       "me_absentee_summary*.parquet"
     ],
@@ -4510,6 +4615,7 @@
     }
   },
   "hud_zcta3_county": {
+    "made_by": "companions/crosswalks/hud_zip.py",
     "files": [
       "zcta3_to_county*.parquet"
     ],
@@ -4576,6 +4682,7 @@
     }
   },
   "vendor_payments_5_places": {
+    "made_by": "companions/finance/budget_harmonizer.py",
     "files": [
       "election_vendor_checkbooks*.parquet"
     ],
@@ -4620,6 +4727,7 @@
     }
   },
   "vendor_payments_11_places": {
+    "made_by": "companions/finance/vendor_checkbooks_v2.py",
     "files": [
       "vendor_checkbooks_expanded_v2*.parquet"
     ],

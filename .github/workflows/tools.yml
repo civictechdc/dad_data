@@ -1,0 +1,36 @@
+name: Tools
+on:
+  pull_request:
+    paths: &paths
+      - tools/**
+      - site/src/normalize.ts
+      - site/src/data/feeds.json
+      - .github/workflows/tools.yml
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  wait_time_poller:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/wait_time_poller
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+  voter_panel_partner_kit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/voter_panel_partner_kit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest
