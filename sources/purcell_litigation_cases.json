@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:purcell_litigation_cases",
+  "version": "1.0.0",
+  "name": "Court cases about voting and elections",
+  "status": "active",
+  "description": {
+    "purpose": "Court cases about voting from four lists, with marks for emergency orders and for the Purcell rule, which tells courts not to change voting rules close to an election.",
+    "limitations": "The same case can be on more than one list, so count each list on its own. The marks come from words in the publisher's text, so a case can lack one that fits. Federal trial court cases have no names or marks."
+  },
+  "schema": [
+    {
+      "id": "purcell_litigation_cases",
+      "name": "purcell_litigation_cases",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "purcell_litigation_cases.sql", "from": ["democracy_docket_cases", "healthy_elections_cases", "supreme_court_voting_cases", "federal_voting_cases"]}}],
+      "quality": [
+        {"id": "every_list", "description": "Each of the four lists must have cases.", "type": "sql", "query": "SELECT COUNT(DISTINCT source_feed) FROM ${object}", "mustBe": 4}
+      ],
+      "properties": [
+        {"name": "source_feed", "logicalType": "string", "physicalType": "Utf8", "description": "The list: `democracy_docket`, `healthy_elections_2020`, `scdb_2026_01` for the Supreme Court Database, or `fjc_idb_nos_441` for federal trial courts.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "Tells the list's cases apart.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}]},
+        {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case."},
+        {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed. Empty for Supreme Court decisions, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
+        {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was decided or closed, or of its last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
+        {"name": "effective_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day filed, or for the Supreme Court, decided, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true},
+        {"name": "purcell_mentioned_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions the Purcell rule or the case it comes from.", "required": true},
+        {"name": "emergency_relief_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "The text mentions an emergency order, such as a stay or a preliminary injunction.", "required": true}
+      ]
+    }
+  ]
+}

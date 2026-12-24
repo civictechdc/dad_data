@@ -4012,7 +4012,6 @@
     }
   },
   "purcell_litigation_cases": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "purcell_litigation_cases.parquet"
     ],

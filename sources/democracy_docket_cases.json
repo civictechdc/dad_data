@@ -1,0 +1,51 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:democracy_docket_cases",
+  "version": "1.0.0",
+  "name": "Voting lawsuits that Democracy Docket follows",
+  "status": "active",
+  "description": {
+    "purpose": "Lawsuits about voting and elections that the news site Democracy Docket follows, with the state and dates of each.",
+    "limitations": "The site picks the cases, and most are from 2020 or later. It was founded by a lawyer who represents the Democratic Party. A case about several states has no state here."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.democracydocket.com/cases/"}],
+  "servers": [
+    {"server": "page-1", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=1&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-2", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=2&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-3", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=3&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-4", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=4&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-5", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=5&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-6", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=6&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-7", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=7&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-8", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=8&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-9", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=9&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-10", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=10&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-11", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=11&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-12", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=12&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]},
+    {"server": "page-13", "type": "api", "location": "https://www.democracydocket.com/wp-json/wp/v2/cases?per_page=100&page=13&orderby=id&order=asc&_fields=id,title,date,content,excerpt,meta,class_list", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "columns": ["id", "title", "date", "content", "excerpt", "meta", "class_list"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "democracy_docket_cases",
+      "name": "democracy_docket_cases",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"state_name": "CASE WHEN regexp_count(raw.class_list, '(^|;)state-') = 1 THEN replace(regexp_match(raw.class_list, '(?:^|;)state-([a-z-]+)')[1], '-', ' ') END"}, "join": {"state": {"name": "raw.state_name"}}}}],
+      "quality": [
+        {"id": "every_page", "description": "The site gives 100 cases a page. At 1,300 the last page here is full, so add a server for the next one.", "type": "library", "metric": "rowCount", "mustBeLessThan": 1300},
+        {"id": "state_known", "description": "A named state must have its code.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE state_name IS NOT NULL AND \"State_Abbr\" IS NULL) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "plain_names", "description": "A name must not hold web page codes.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE case_name LIKE '%&%;%') AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "The site's number for the case.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.id"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "state.\"State_Abbr\""},
+        {"name": "state_name", "logicalType": "string", "physicalType": "Utf8", "description": "The state's name, for a case about one state.", "transformLogic": "raw.state_name"},
+        {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The site's title for the case.", "required": true, "transformLogic": "trim(replace(replace(replace(regexp_replace(raw.title, '^.{14}|.}$', '', 'g'), '\\xa0', ' '), '&#8211;', '-'), '&amp;', '&'))"},
+        {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed. For the few with no such date, the day the site posted it, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true, "transformLogic": "coalesce(regexp_match(raw.meta, 'date_filed.: .([0-9]{4}-[0-9]{2}-[0-9]{2})')[1], left(raw.date, 10))"},
+        {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was decided, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "transformLogic": "regexp_match(raw.meta, 'date_decided.: .([0-9]{4}-[0-9]{2}-[0-9]{2})')[1]"},
+        {"name": "case_text", "logicalType": "string", "physicalType": "Utf8", "description": "What the publisher says about the case. `purcell_litigation_cases` looks for legal terms in it.", "transformLogic": "regexp_replace(concat_ws(' ', raw.title, raw.excerpt, raw.content), '(<[^>]*>|&nbsp;|[\\\\](n|r|t|xa0)|\\s)+', ' ', 'g')"}
+      ]
+    }
+  ]
+}
