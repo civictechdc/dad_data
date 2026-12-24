@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:audit_laws",
+  "version": "1.0.0",
+  "name": "State laws on checking the count after an election",
+  "status": "active",
+  "description": {
+    "purpose": "Whether each state requires a check of paper ballots after an election and how strict the check is, from Verified Voting.",
+    "limitations": "Verified Voting sorted the laws for 2022, 2024 and 2026. It has no answers for 2020. A state with no such law has false for every yes or no column."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://verifiedvoting.org/auditlaws/"}],
+  "servers": [
+    {"server": "laws-2022", "type": "api", "location": "https://verifiedvoting.org/wp-content/themes/dt-the7-child/verifier/api/api_sandbox.php?db_year=2022&map=auditLaw&map_type=audit", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "area.features", "add": {"year": 2022}, "columns": ["properties.STATE", "properties.audit_main.code", "properties.audit_main.text", "properties.audit_binding.code", "properties.audit_comprehensiveness.code"]}}]},
+    {"server": "laws-2024", "type": "api", "location": "https://verifiedvoting.org/wp-content/themes/dt-the7-child/verifier/api/api_sandbox.php?db_year=2024&map=auditLaw&map_type=audit", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "area.features", "add": {"year": 2024}, "columns": ["properties.STATE", "properties.audit_main.code", "properties.audit_main.text", "properties.audit_binding.code", "properties.audit_comprehensiveness.code"]}}]},
+    {"server": "laws-2026", "type": "api", "location": "https://verifiedvoting.org/wp-content/themes/dt-the7-child/verifier/api/api_sandbox.php?db_year=2026&map=auditLaw&map_type=audit", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "area.features", "add": {"year": 2026}, "columns": ["properties.STATE", "properties.audit_main.code", "properties.audit_main.text", "properties.audit_binding.code", "properties.audit_comprehensiveness.code"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "audit_laws",
+      "name": "audit_laws",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state_code": {"code": "raw.properties_state"}}}}],
+      "quality": [
+        {"id": "every_state", "description": "Each of the three years has the 50 states, DC and five territories.", "type": "library", "metric": "rowCount", "mustBe": 168}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether state law has any check after an election, including an optional one.", "required": true, "transformLogic": "raw.properties_audit_main_code <> 'ANON'"},
+        {"name": "has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the law requires a risk-limiting audit, which checks enough ballots to confirm who won.", "required": true, "transformLogic": "raw.properties_audit_main_code = 'ARLA'"},
+        {"name": "is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the check can change who won. False where it can change only the totals.", "required": true, "transformLogic": "raw.properties_audit_binding_code = 'ABIN'"},
+        {"name": "all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every kind of ballot, such as mail and early ones, can be checked.", "required": true, "transformLogic": "raw.properties_audit_comprehensiveness_code = 'ACOA'"},
+        {"name": "audit_main_text", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of law, in Verified Voting's words.", "required": true, "transformLogic": "raw.properties_audit_main_text"}
+      ]
+    }
+  ]
+}

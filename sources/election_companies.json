@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_companies",
+  "version": "1.0.0",
+  "name": "Companies that sell election equipment and services",
+  "status": "active",
+  "description": {
+    "purpose": "The words that find each election company in a government's list of payments.",
+    "limitations": "Covers the companies that sell voting machines, check-in tablets and ballot printing. Dominion Voting became Liberty Vote in October 2025, so both names are one company."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/election_companies.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/election_companies.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "election_companies",
+      "name": "election_companies",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "words", "logicalType": "string", "physicalType": "Utf8", "description": "Words that appear, in this order, in the company's name.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "company", "logicalType": "string", "physicalType": "Utf8", "description": "The company.", "required": true},
+        {"name": "pattern", "logicalType": "string", "physicalType": "Utf8", "description": "The words as a pattern for SQL's LIKE.", "required": true, "transformLogic": "'%' || replace(raw.words, ' ', '%') || '%'"}
+      ]
+    }
+  ]
+}

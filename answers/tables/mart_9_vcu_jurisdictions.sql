@@ -38,11 +38,9 @@ WITH reports AS (
   SELECT eavs_row_id, count(DISTINCT language) FILTER (WHERE level = 'mcd') AS vra_sec203_mcd_language_count
   FROM language_coverage
   GROUP BY eavs_row_id
-), grades AS (
-  SELECT "State_Abbr", min(coa_scope_grade) AS comptroller_vcu_coa_scope_grade FROM state_comptroller_spending GROUP BY "State_Abbr"
 ), joined AS (
   -- Where the number of registered voters is missing or left out, the ballots cast show how small the place is.
-  SELECT o.*, coalesce(eavs_regist_tot, eavs_turnout_tot) AS voters, n.* EXCEPT ("Year", "State_Abbr", canonical_geo_id), l.vra_sec203_mcd_language_count, g.comptroller_vcu_coa_scope_grade,
+  SELECT o.*, coalesce(eavs_regist_tot, eavs_turnout_tot) AS voters, n.* EXCEPT ("Year", "State_Abbr", canonical_geo_id), l.vra_sec203_mcd_language_count,
          coalesce(e.pollworker_floor, false) AS pollworker_floor,
          f.any_error IS TRUE OR e.any_error IS TRUE OR e.pollworker_floor IS TRUE AS has_upstream_errata_flag,
          f.registration_error IS TRUE AS registration_error, f.any_error IS TRUE AND c.pollworker_swap IS TRUE AS pollworker_swap,
@@ -62,9 +60,8 @@ WITH reports AS (
   LEFT JOIN verified_voting_dre_audit_2024_jurisdiction w ON w."Year" = o."Year" AND w."State_Abbr" = o."State_Abbr" AND w.fips_10_digit = o.fips_10_digit
   LEFT JOIN languages l ON l.eavs_row_id = o.eavs_row_id
   LEFT JOIN numbers n ON n."Year" = o."Year" AND n."State_Abbr" = o."State_Abbr" AND n.canonical_geo_id = o.canonical_geo_id
-  LEFT JOIN grades g ON g."State_Abbr" = o."State_Abbr"
 )
-SELECT * EXCEPT (comptroller_vcu_coa_scope_grade, voters),
+SELECT * EXCEPT (voters),
        vcu_admin_grain("State_Abbr", "Jurisdiction_Name", geo_resolution) AS vcu_admin_grain,
        geo_resolution = 'multi_county' AS is_multi_county_vcu,
        pollworker_floor AS eavs_pworker_statutory_floor_flag,
@@ -81,7 +78,7 @@ SELECT * EXCEPT (comptroller_vcu_coa_scope_grade, voters),
        unless(too_few(voters) OR too_few(eavs_prov_tot), proportion(eavs_prov_rej, eavs_prov_tot)) AS eavs_provisional_rejection_rate,
        unless(too_few(voters) OR too_few(in_person) OR pollworker_floor OR pollworker_swap OR eavs_pworker_tot < 1,
               share(in_person, eavs_pworker_tot)) AS eavs_voters_per_pollworker,
-       CASE WHEN comptroller_vcu_spend_total_usd IS NOT NULL THEN comptroller_vcu_coa_scope_grade END AS comptroller_vcu_coa_scope_grade,
+       CASE WHEN comptroller_vcu_spend_total_usd IS NOT NULL THEN 'general_admin_proxy' END AS comptroller_vcu_coa_scope_grade,
        vra_sec203_mcd_language_count > 0 AS vra_sec203_mcd_covered,
        -- The New York Times map fills in where the official results have no town.
        coalesce(medsl_votes, nyt_votes) AS precinct_pres_votes_total,

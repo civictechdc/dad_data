@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:eac_testing_labs",
+  "version": "1.0.0",
+  "name": "Labs that test voting systems",
+  "status": "active",
+  "description": {
+    "purpose": "Labs that the Election Assistance Commission has accredited to test voting systems, and whether each still is.",
+    "limitations": "Shows each lab's status today, not when it changed. A lab that was renamed is listed once per name."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/voting-equipment/voting-system-test-laboratories-vstl"}],
+  "servers": [
+    {"server": "labs", "type": "api", "location": "https://www.eac.gov/jsonapi/node/voting_system_test_lab?include=field_status,field_state", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "jsonapi", "columns": ["drupal_internal__nid", "title", "field_state", "field_status"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "eac_testing_labs",
+      "name": "eac_testing_labs",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state": {"name": "raw.field_state"}}}}],
+      "properties": [
+        {"name": "lab_id", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the lab's page on eac.gov.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.drupal_internal_nid)"},
+        {"name": "lab_name", "logicalType": "string", "physicalType": "Utf8", "description": "The lab's name.", "required": true, "transformLogic": "raw.title"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "accreditation_status", "logicalType": "string", "physicalType": "Utf8", "description": "Accredited or no longer accredited, in the words of the commission.", "required": true, "transformLogic": "raw.field_status"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ct_general_government_spending",
+  "version": "1.0.0",
+  "name": "What Connecticut's towns spent on general government",
+  "status": "active",
+  "description": {
+    "purpose": "What each Connecticut town spent on general government in the budget years 2020 to 2023, from the Office of Policy and Management.",
+    "limitations": "Elections are one part of this line and are not listed apart, so it can't show what an election cost. Some towns have not reported, and more reported in later years."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.ct.gov/Local-Government/Municipal-Fiscal-Indicators-Uniform-Chart-of-Accou/e2qt-k238"}],
+  "servers": [
+    {"server": "towns", "type": "api", "location": "https://data.ct.gov/resource/e2qt-k238.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "where": "department_code = '4100'", "group": {"year": "year", "town": "entity_name", "geoid": "municipality_fips_geoid"}, "totals": {"spent": "sum(total)"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ct_general_government_spending",
+      "name": "ct_general_government_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"code": "lpad(raw.geoid, 10, '0')"}, "join": {"county_code": {"code": "left(raw.code, 5)"}}, "where": "raw.geoid IS NOT NULL"}}],
+      "quality": [
+        {"id": "most_towns", "description": "Each year must have at least 140 of the 169 towns.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", count(*) AS towns FROM ${object} GROUP BY \"Year\" HAVING count(*) < 140) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "place_id", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{10}$"}, "physicalType": "Utf8", "description": "The town's ten-digit Census code.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.code"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "place_name", "logicalType": "string", "physicalType": "Utf8", "description": "The town.", "required": true, "transformLogic": "raw.town"},
+        {"name": "place_type", "logicalType": "string", "physicalType": "Utf8", "description": "Always town.", "required": true, "transformLogic": "'town'"},
+        {"name": "general_government_spending", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on general government, the budget line that holds elections along with the clerk, the assessor and other offices.", "required": true, "transformLogic": "number(raw.spent)"}
+      ]
+    }
+  ]
+}

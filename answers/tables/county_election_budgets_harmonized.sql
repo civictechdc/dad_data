@@ -49,12 +49,10 @@ WITH general AS (
   WHERE total_election_expenditure >= 0
 ), general_administration AS (
   -- Wisconsin gives a row per county, Connecticut a row per town.
-  SELECT "Year", source_portal, min(county_fips_2022) AS county_fips_2022, min(county_fips_2020) AS county_fips_2020,
-         min(jurisdiction_name) AS county_name, max(reported_amount_usd) AS spent
-  FROM state_comptroller_spending
-  WHERE county_fips_2022 IS NOT NULL AND reported_amount_usd >= 0
-    AND (source_portal = 'ct_opm_ucoa' OR (source_portal = 'wi_dor_cmreb' AND jurisdiction_type = 'county'))
-  GROUP BY "Year", source_portal, CASE source_portal WHEN 'ct_opm_ucoa' THEN jurisdiction_id ELSE county_fips_2022 END
+  SELECT "Year", "State_Abbr", county_fips_2022, sum(spending) AS spent
+  FROM general_government_spending
+  WHERE spending >= 0 AND ("State_Abbr" = 'CT' OR place_type = 'county')
+  GROUP BY "Year", "State_Abbr", county_fips_2022
 ), sources AS (
   SELECT "Year", "Year" AS fiscal_year, "State_Abbr", county_fips_2022,
          CASE WHEN county_fips_2022 NOT BETWEEN '09110' AND '09190' THEN county_fips_2020 END AS county_fips_2020,
@@ -79,14 +77,10 @@ WITH general AS (
          (abs(parts - total_election_expenditure) <= 1.0) IS TRUE, NULL
   FROM california WHERE choice = 1
   UNION ALL
-  SELECT "Year", "Year" AS fiscal_year, 'WI', county_fips_2022, county_fips_2020, county_name, source_portal, 'general_admin_proxy', NULL,
+  SELECT "Year", "Year" AS fiscal_year, "State_Abbr", county_fips_2022, CASE WHEN "State_Abbr" = 'WI' THEN county_fips_2022 END, NULL,
+         CASE "State_Abbr" WHEN 'WI' THEN 'wi_dor_cmreb' ELSE 'ct_opm_ucoa' END, 'general_admin_proxy', NULL,
          'actual_expenditure', 'unsplit' AS cost_class, 'unsplit', spent, NULL, NULL, NULL, false, NULL
-  FROM general_administration WHERE source_portal = 'wi_dor_cmreb'
-  UNION ALL
-  SELECT "Year", "Year" AS fiscal_year, 'CT', county_fips_2022, NULL, NULL, 'ct_opm_ucoa', 'general_admin_proxy', NULL,
-         'actual_expenditure', 'unsplit' AS cost_class, 'unsplit', sum(spent), NULL, NULL, NULL, false, NULL
-  FROM general_administration WHERE source_portal = 'ct_opm_ucoa'
-  GROUP BY "Year", county_fips_2022
+  FROM general_administration
   UNION ALL
   SELECT "Year", fiscal_year, "State_Abbr", county_fips_2022, county_fips_2020, NULL, source_system, coa_scope_grade, tier, 'actual_expenditure',
          CASE WHEN capital IS NOT NULL THEN 'split_op_cap' WHEN operating IS NOT NULL THEN 'operating' ELSE 'unsplit' END,
