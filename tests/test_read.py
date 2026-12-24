@@ -485,6 +485,19 @@ def test_a_json_name_that_no_record_has_stops_the_build():
         read.read_json(records, {"columns": ["county", "ballots"]})
 
 
+def test_each_part_of_an_xml_file_with_one_name_is_a_row():
+    file = b"""<Return xmlns="http://www.irs.gov/efile"><Schedule>
+      <Grant><Name>ADA COUNTY</Name><Address><City>BOISE</City></Address><Cash>5</Cash></Grant>
+      <Grant><Name>ELMORE COUNTY</Name></Grant></Schedule></Return>"""
+    settings = {"rows": "Grant", "columns": ["Name", "Address.City", "Cash"]}
+    assert read.read_xml(file, settings).to_pylist() == [
+        {"Name": "ADA COUNTY", "Address.City": "BOISE", "Cash": "5"},
+        {"Name": "ELMORE COUNTY", "Address.City": None, "Cash": None},
+    ]
+    with pytest.raises(ValueError, match="two parts with one name"):
+        read.read_xml(b"<a><Grant><Name>X</Name><Name>Y</Name></Grant></a>", settings)
+
+
 CONTRACT = {
     "schema": [
         {

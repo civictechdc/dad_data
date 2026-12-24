@@ -1,10 +1,10 @@
 -- How far each county's mail travels to be sorted, and how long First-Class Mail should take to
 -- reach it, under the Postal Service's 2026 routing.
 WITH zips AS (
-  SELECT h.county_fips_2022, r.*, CASE WHEN h.res_ratio > 0 THEN h.res_ratio ELSE h.tot_ratio END AS weight
-  FROM hud_zip_county h
-  JOIN usps_fast_facility_routing r ON r.zip5 = lpad(h.zip5, 5, '0')
-  WHERE left(h.county_fips_2022, 2) <> '00' AND greatest(h.res_ratio, h.tot_ratio) > 0
+  SELECT z.county_fips_2022, coalesce(z.people, 1) AS weight, r.*
+  FROM zip_counties z
+  JOIN usps_fast_facility_routing r ON r.zip5 = z.zip5
+  WHERE coalesce(z.people, 1) > 0
 ), routes AS (
   SELECT county_fips_2022, count(DISTINCT zip5) AS zips,
          share(sum(weight * distance_to_processing_miles), sum(weight) FILTER (WHERE distance_to_processing_miles IS NOT NULL)) AS miles,
@@ -21,13 +21,8 @@ WITH zips AS (
          row_number() OVER (PARTITION BY county_fips_2022 ORDER BY sum(weight) DESC, processing_facility_name) AS place
   FROM zips
   GROUP BY county_fips_2022, processing_facility_name, processing_facility_state, processing_facility_tier
-), areas AS (
-  SELECT county_fips_2022, "State_Abbr", lpad(zcta3, 3, '0') AS zip3, res_ratio, tot_ratio,
-         CASE WHEN res_ratio > 0 THEN res_ratio ELSE tot_ratio END AS weight
-  FROM hud_zcta3_county
-  WHERE left(county_fips_2022, 2) <> '00'
 ), area_states AS (
-  SELECT zip3, first_value("State_Abbr" ORDER BY res_ratio DESC, tot_ratio DESC, county_fips_2022) AS state FROM areas GROUP BY zip3
+  SELECT zip3, first_value("State_Abbr" ORDER BY people DESC, county_fips_2022) AS state FROM zip3_counties GROUP BY zip3
 ), standards AS (
   SELECT s.dest_zip3 AS zip3, avg(s.fcm_service_standard) AS days, avg(s.fcm_service_standard) FILTER (WHERE s.origin_zip3 = s.dest_zip3) AS local_days,
          avg(s.fcm_service_standard) FILTER (WHERE o.state = d.state) AS state_days,
@@ -40,14 +35,13 @@ WITH zips AS (
   GROUP BY s.dest_zip3
 ), delivery AS (
   SELECT a.county_fips_2022,
-         share(sum(a.weight * s.local_days), sum(a.weight) FILTER (WHERE s.local_days IS NOT NULL)) AS local_days,
-         round(share(sum(a.weight * s.state_days), sum(a.weight) FILTER (WHERE s.state_days IS NOT NULL)), 4) AS state_days,
+         share(sum(a.people * s.local_days), sum(a.people) FILTER (WHERE s.local_days IS NOT NULL)) AS local_days,
+         round(share(sum(a.people * s.state_days), sum(a.people) FILTER (WHERE s.state_days IS NOT NULL)), 4) AS state_days,
          max(s.state_most_days) AS state_most_days,
-         share(sum(a.weight * s.state_slow), sum(a.weight) FILTER (WHERE s.state_slow IS NOT NULL)) AS state_slow,
-         share(sum(a.weight * s.days), sum(a.weight) FILTER (WHERE s.days IS NOT NULL)) AS days
-  FROM areas a
+         share(sum(a.people * s.state_slow), sum(a.people) FILTER (WHERE s.state_slow IS NOT NULL)) AS state_slow,
+         share(sum(a.people * s.days), sum(a.people) FILTER (WHERE s.days IS NOT NULL)) AS days
+  FROM zip3_counties a
   JOIN standards s ON s.zip3 = a.zip3
-  WHERE a.weight > 0
   GROUP BY a.county_fips_2022
 ), counties AS (
   SELECT c.county_fips_2022, c."State_Abbr", c.county_name, c.is_ct_planning_region, r.* EXCEPT (county_fips_2022, miles, far),

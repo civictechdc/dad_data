@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How much of each county is more than 50 miles from a mail plant, where the Postal Service's 2026 changes can mean later pickup. It shows who may be affected, not actual delays.",
-    "limitations": "Residential-ratio weighted county aggregation of FAST ZIP5 distances to processing hubs and PostalPro 3D inbound/in-state FCM service standards via HUD 2026 Q3 crosswalks. Provides the stratified sampling frame (imb_probe_sampling_stratum) for physical Intelligent Mail barcode (IMb) seed-mail transit measurement."
+    "limitations": "Averages over the ZIP codes in the county, weighted by how many of the county's people lived in each in 2020. ZIP codes with no residents, such as those with only PO boxes, are left out. Distances are straight lines. imb_probe_sampling_stratum groups counties for a test that mails letters and times them."
   },
   "schema": [
     {

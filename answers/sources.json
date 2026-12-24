@@ -307,40 +307,14 @@
       "margin_pct": "number"
     }
   },
-  "eavs_medsl_presidential": {
-    "made_by": "medsl/clean.py",
+  "presidential_votes": {
     "files": [
-      "eavs_medsl_presidential.parquet"
+      "presidential_votes*.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "medsl_matched": {
-        "rule": "flag",
-        "missing": "true"
-      },
-      "votes": {
-        "rule": "number",
-        "from": [
-          "total_pres_votes",
-          "medsl_totalvotes",
-          "totalvotes",
-          "pres_total_votes"
-        ]
-      }
+      "Year": "year",
+      "State_Abbr": "state",
+      "votes": "number"
     }
   },
   "felony_disenfranchisement_2024": {
@@ -2289,32 +2263,25 @@
       "total_general_expenditure_usd": "number"
     }
   },
-  "irs_990_grants": {
-    "made_by": "companions/finance/irs_990_grants.py",
+  "election_grants_990": {
     "files": [
-      "irs_990_election_grants_*.parquet"
+      "election_grants_990.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "tax_year",
-          "Year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county"
-      },
+      "Year": "year",
+      "funder": "text",
+      "grant_number": "number",
       "recipient_name": "text",
-      "recipient_irc_section": "text",
-      "recipient_state": "text",
+      "recipient_type": "text",
+      "recipient_city": "text",
+      "State_Abbr": "state",
       "recipient_zip5": "text",
-      "county_match_method": "text",
-      "is_government_grantee": "flag",
-      "total_grant_usd": "number"
+      "grant_usd": "number"
     },
     "keys": [
-      "Year"
+      "funder",
+      "Year",
+      "grant_number"
     ]
   },
   "upstream_errata": {
@@ -3512,72 +3479,63 @@
       "is_purcell_citation": "flag"
     }
   },
-  "hud_county_zip": {
-    "made_by": "not recorded",
+  "zip_counties": {
     "files": [
-      "hud_county_zip_*.parquet"
+      "zip_counties.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "geoid",
-          "county_fips_2022"
-        ]
-      },
-      "zip5": {
-        "rule": "text",
-        "from": [
-          "zip5",
-          "zip"
-        ]
-      },
-      "res_ratio": "number",
-      "tot_ratio": "number"
-    },
-    "keys": [
-      "county_fips_2022"
-    ]
-  },
-  "hud_zip_county": {
-    "made_by": "not recorded",
-    "files": [
-      "hud_zip_county_*.parquet"
-    ],
-    "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "geoid",
-          "county_fips_2022"
-        ]
-      },
-      "zip5": {
-        "rule": "text",
-        "from": [
-          "zip5",
-          "zip"
-        ]
-      },
-      "res_ratio": "number",
-      "tot_ratio": "number"
-    },
-    "keys": [
-      "county_fips_2022"
-    ]
-  },
-  "usps_modernization_facilities": {
-    "made_by": "not recorded",
-    "files": [
-      "usps_modernization_facilities_*.parquet"
-    ],
-    "columns": {
+      "zip5": "text",
       "county_fips_2022": "county",
-      "facility_type": "text",
-      "status": "text"
+      "State_Abbr": "state",
+      "people": "number",
+      "share_of_zip": "number",
+      "is_main_county": "flag"
     },
     "keys": [
+      "zip5",
       "county_fips_2022"
+    ]
+  },
+  "suspended_post_offices": {
+    "files": [
+      "suspended_post_offices.parquet"
+    ],
+    "columns": {
+      "office_id": "text",
+      "zip5": "text"
+    },
+    "keys": [
+      "office_id"
+    ]
+  },
+  "usps_facilities": {
+    "files": [
+      "usps_facilities.parquet"
+    ],
+    "columns": {
+      "locale_key": "text",
+      "facility_subtype": "text",
+      "facility_city": "text",
+      "facility_state": "state",
+      "facility_zip5": "text"
+    },
+    "keys": [
+      "locale_key"
+    ]
+  },
+  "usps_letter_routes": {
+    "files": [
+      "usps_letter_routes.parquet"
+    ],
+    "columns": {
+      "discount": "text",
+      "zip": "text",
+      "locale_key": "text"
+    },
+    "keys": [
+      "discount",
+      "zip",
+      "locale_key"
     ]
   },
   "usps_spm_zcta3": {
@@ -4075,31 +4033,6 @@
     "columns": {
       "town": "text",
       "county_fips_2022": "county"
-    }
-  },
-  "hud_zcta3_county": {
-    "made_by": "companions/crosswalks/hud_zip.py",
-    "files": [
-      "zcta3_to_county*.parquet"
-    ],
-    "keys": [
-      "county_fips_2022"
-    ],
-    "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "State_Abbr": "state",
-      "zcta3": "text",
-      "res_ratio": "number",
-      "tot_ratio": "number",
-      "year": "number",
-      "quarter": "number"
     }
   },
   "pennsylvania_mail_requests": {
