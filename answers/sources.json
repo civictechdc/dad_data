@@ -2622,132 +2622,46 @@
       }
     }
   },
-  "clark_nv_ballots": {
+  "nv_ballots": {
     "files": [
-      "clark_nv_cvr_forensics*.parquet"
+      "nv_ballots_by_county.parquet"
     ],
     "keys": [
       "Year"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "county": {
         "rule": "county",
         "from": [
-          "county_fips_2022",
-          "county_fips_2020"
-        ]
-      },
-      "under": {
-        "rule": "number",
-        "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ],
-        "missing": "NULL"
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
-        ],
-        "missing": "NULL"
-      },
-      "residual": {
-        "rule": "number",
-        "from": [
-          "residual_votes"
+          "county_fips_2022"
         ]
       },
       "ballots": {
         "rule": "number",
         "from": [
-          "ballots_cast",
-          "ballots"
+          "ballots_cast"
+        ]
+      },
+      "under": {
+        "rule": "number",
+        "from": [
+          "undervotes"
+        ]
+      },
+      "over": {
+        "rule": "number",
+        "from": [
+          "overvotes"
+        ]
+      },
+      "residual": {
+        "rule": "number",
+        "from": [
+          "residual_votes"
         ]
       }
-    }
-  },
-  "nv_ballots": {
-    "made_by": "not recorded",
-    "files": [
-      "nv_2026g_cvr_statewide*.parquet"
-    ],
-    "keys": [
-      "Year"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "county": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips_2020"
-        ]
-      },
-      "under": {
-        "rule": "number",
-        "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
-        ]
-      },
-      "residual": {
-        "rule": "number",
-        "from": [
-          "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
-        ]
-      },
-      "ballot_type": "text"
     }
   },
   "nyc_ballots": {

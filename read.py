@@ -312,6 +312,35 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     return total.cast(pa.schema([(name, pa.string()) for name in total.column_names]))
 
 
+def read_cast_choices(content: bytes, read: dict) -> pa.Table:
+    """An ES&S voting system's list of ballots, counted into the same table as `read_cast_votes`.
+
+    A contest has a column for each vote it allows, and only the first has its name. A cell holds a
+    choice, `undervote` or `overvote`. An overvoted contest counts one mark more than it allows.
+    """
+    lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
+    header = next(lines)
+    first = header.index("Ballot Style") + 1
+    refuse_private_file(header[:first], read)
+    starts = [i for i in range(first, len(header)) if header[i]]
+    contests = [
+        (f"{header[start]} (Vote For={end - start})", start, end)
+        for start, end in itertools.pairwise([*starts, len(header)])
+    ]
+    counts: Counter[tuple[str, int]] = Counter()
+    for ballot in lines:
+        for contest, start, end in contests:
+            votes = [cell for cell in ballot[start:end] if cell]
+            if "overvote" in votes:
+                counts[contest, end - start + 1] += 1
+            elif votes:
+                counts[contest, sum(vote != "undervote" for vote in votes)] += 1
+    rows = [(contest, str(marks), str(ballots)) for (contest, marks), ballots in counts.items()]
+    return pa.table(
+        dict(zip(["contest", "marks", "ballots"], zip(*rows, strict=True), strict=True))
+    )
+
+
 def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
     """The same system's list of ballots as JSON, counted by the names marked in each contest.
 
@@ -607,6 +636,7 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
 
 READERS = {
     "csv": read_csv,
+    "cast_choices": read_cast_choices,
     "cast_votes": read_cast_votes,
     "excel": read_excel,
     "fixed": read_fixed,
@@ -622,7 +652,7 @@ READERS = {
     "xml": read_xml,
 }
 # These readers unzip a big file a piece at a time.
-STREAMED = ("csv", "cast_votes", "fixed")
+STREAMED = ("csv", "cast_choices", "cast_votes", "fixed")
 
 
 def rows_inside(content: bytes, read: dict) -> pa.Table:
