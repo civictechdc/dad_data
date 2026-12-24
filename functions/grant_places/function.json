@@ -1,6 +1,6 @@
 {
   "name": "grant_places",
-  "version": "1",
+  "version": "2",
   "description": "Keeps the election grants that went to governments, and finds each county from the name on the grant.",
   "kind": "table",
   "root": "../..",

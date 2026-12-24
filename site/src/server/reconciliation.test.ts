@@ -238,7 +238,7 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
 
   assert.ok(middlesex && losAngeles && wi && mke);
   assert.equal(middlesex.isStatisticalCountyRollup, true);
-  assert.match(middlesex.peerGroupLabel, /town-grouped county areas/i);
+  assert.match(middlesex.peerGroupLabel!, /town-grouped county areas/i);
   assert.equal(losAngeles.isStatisticalCountyRollup, false);
   assert.equal(losAngeles.peerGroupLabel, 'major metro urban counties');
   assert.notEqual(middlesex.peerGroupLabel, losAngeles.peerGroupLabel);

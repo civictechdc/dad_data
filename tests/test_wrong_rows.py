@@ -45,12 +45,19 @@ def test_a_missing_county_is_named_until_it_is_answered(tmp_path, monkeypatch) -
         return [] if start is None else lines[start : start + 2]
 
     assert found() == [
-        "mail_lifecycle_funnel_7state.every_county (1)",
-        "  election_id 2024_general, State_Abbr WY, county_fips_2022 56003, county_name Big Horn",
+        "values_by_place.every_county (1)",
+        (
+            "  table mail_lifecycle_funnel_7state, Year 2024, State_Abbr WY, item 56003, "
+            "county_name Big Horn, part 2024_general mail"
+        ),
     ]
-    here = tmp_path / "answers"
-    here.mkdir()
-    reason = "rule,years,state_abbr,item,reason\nevery_county,2024,WY,56003,Checked.\n"
-    (here / "checked_answers.csv").write_text(reason)
-    monkeypatch.setattr(answers, "HERE", here)
+    reasons = tmp_path / "reasons.csv"
+    monkeypatch.setattr(answers, "REASONS", reasons)
+    head = "rule,table,years,state_abbr,item,reason\n"
+    reasons.write_text(
+        f"{head}every_county,mail_lifecycle_funnel_7state,2024,WY,56003 56005,Checked.\n"
+    )
     assert found() == []
+    lines = answers.wrong_rows(tmp_path)
+    assert "checked_answers.csv line 2: nothing needs 56005 in item" in lines
+    assert "dim_state.row_count (1)" in lines

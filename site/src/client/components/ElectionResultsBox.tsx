@@ -117,8 +117,10 @@ export function ElectionResultsBox() {
               </SortableTable>
             </div>
             <p className="text-[13px] text-[var(--ink-muted)] mt-3 mb-0">
-              Certified results, from MIT Election Lab. Alaska reports results for
-              the whole state only.
+              Results from MIT Election Lab, corrected with official state counts where we found a
+              mistake. For Alaska, Vermont and Wisconsin, it has the whole state only. In some
+              states, Others includes ballots with no vote for president. Totals can differ a
+              little from the certified ones.
             </p>
           </>
         )}

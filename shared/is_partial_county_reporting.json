@@ -1,0 +1,7 @@
+{
+  "name": "is_partial_county_reporting",
+  "logicalType": "boolean",
+  "physicalType": "Boolean",
+  "description": "True when a county row has incomplete within-county jurisdiction reporting or belongs to a state-year with dropped municipalities (dropped_muni_voter_share > 0).",
+  "required": true
+}

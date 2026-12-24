@@ -169,3 +169,34 @@ test('A district whose counties left ballots blank does not show 0% turnout', as
   assert.equal(turnout.value, null);
   assert.equal(turnout.statusLabel, 'Not reported');
 });
+
+test('Leaving out rejected mail ballots keeps the other mail numbers', async () => {
+  const pima = await getCountyDetail('04019', 2024);
+  const value = (key: string) => pima!.measures.find((m) => m.key === key)?.value ?? null;
+  assert.equal(value('mail_rejection_rate'), null);
+  assert.ok(value('mail_return_rate'));
+  assert.match(pima!.heldBack!.note, /count of rejected mail ballots/);
+});
+
+test("The state's own count takes the place of a wrong one, and the note says so", async () => {
+  const la = await getCountyDetail('06037', 2022);
+  assert.equal(la!.measures.find((m) => m.key === 'mail_rejection_rate')?.numerator, 26_328);
+  assert.match(la!.heldBack!.note, /use the state's own count of rejected mail ballots/);
+  assert.equal((await getCountyDetail('18001', 2018))?.turnoutTotal, 11_333);
+  const indiana = await getStateDetail('IN', 2018);
+  assert.equal(indiana?.kpis.turnoutTotal, 2_308_258);
+  assert.match(indiana!.heldBack!.note, /use the state's own count of ballots cast/);
+});
+
+test('A turnout rate that is only the wrong survey total again is left out', async () => {
+  const store = await getCoreStore();
+  assert.equal(computeStateMetric(store, 'MO', 2022, 'turnout_rate').value, null);
+  assert.ok(computeStateMetric(store, 'MO', 2018, 'turnout_rate').value, 'the outside count differs from the survey');
+});
+
+test('A state rate needs enough voters behind it, counting the counties whose ballots are left out', async () => {
+  const store = await getCoreStore();
+  const metric = computeStateMetric(store, 'MO', 2022, 'provisional_rejection_per_1k');
+  assert.equal(metric.value, null);
+  assert.ok(metric.coverage < 0.5);
+});

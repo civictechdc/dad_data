@@ -1,5 +1,3 @@
-import type { HeldCount } from '../../server/held-back';
-
 /** Tells the reader why some of the page's numbers are missing. */
 export function HeldBackNote({ note }: { note: string }) {
   return (
@@ -7,9 +5,4 @@ export function HeldBackNote({ note }: { note: string }) {
       {note}
     </div>
   );
-}
-
-/** What to write for a missing number: "Left out" when it needs a count we hold back, "Not reported" when nobody sent it. */
-export function missing(heldBack: HeldCount[] | undefined, ...needs: HeldCount[]): string {
-  return needs.some((n) => heldBack?.includes(n)) ? 'Left out' : 'Not reported';
 }

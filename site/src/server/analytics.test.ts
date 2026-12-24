@@ -18,6 +18,7 @@ import {
   formatWilsonCI,
   hasBallotCuring,
   hasSameDayRegistration,
+  MIN_PEERS,
   resolveWaitTimeEstimate,
   sortEventsNewestFirst,
   sumPairedRatio,
@@ -62,7 +63,7 @@ test('computeQuantiles ignores nulls and returns median and IQR accurately', () 
 });
 
 test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', () => {
-  const peers = [0.01, 0.012, 0.014, 0.015, 0.016, 0.018, 0.02, 0.022, 0.025];
+  const peers = [0.008, 0.01, 0.012, 0.014, 0.015, 0.016, 0.018, 0.02, 0.022, 0.025];
   const high = classifyVsPeers(0.065, peers);
   assert.equal(high.status, 'higher');
   assert.equal(high.label, 'Higher than most');
@@ -75,25 +76,30 @@ test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', (
   const missing = classifyVsPeers(null, peers);
   assert.equal(missing.status, 'not_reported');
   assert.equal(missing.label, 'Not reported');
+
+  const fewPeers = classifyVsPeers(0.065, peers.slice(0, MIN_PEERS - 1));
+  assert.equal(fewPeers.status, 'no_comparison');
+  assert.equal(fewPeers.peerMedian, null);
 });
 
 test('computePeerBucket treats pdb_pct_rural_pop_cen_2020 strictly as 0-100 percent', () => {
-  const ruralSmall = computePeerBucket(8_000, 82);
+  const ruralSmall = computePeerBucket(8_000, 82)!;
   assert.equal(ruralSmall.bucketKey, 'small_rural');
   assert.equal(ruralSmall.label, 'small rural counties');
 
   // Los Angeles County (0.88% rural) and Miami-Dade (0.77% rural) must stay urban, never rural!
-  const laMetro = computePeerBucket(6_290_572, 0.88);
+  const laMetro = computePeerBucket(6_290_572, 0.88)!;
   assert.equal(laMetro.bucketKey, 'metro_urban');
   assert.equal(laMetro.label, 'major metro urban counties');
 
-  const alamedaMetro = computePeerBucket(1_096_859, 0.48);
+  const alamedaMetro = computePeerBucket(1_096_859, 0.48)!;
   assert.equal(alamedaMetro.bucketKey, 'metro_urban');
 
-  const suburbanMid = computePeerBucket(45_000, 40);
+  const suburbanMid = computePeerBucket(45_000, 40)!;
   assert.equal(suburbanMid.bucketKey, 'mid_mixed');
 
-  const rollupMetro = computePeerBucket(900_000, 4.5, { isStatisticalCountyRollup: true });
+  const rollupMetro = computePeerBucket(900_000, 4.5, { isStatisticalCountyRollup: true })!;
+  assert.equal(computePeerBucket(null, 40), null);
   assert.equal(rollupMetro.bucketKey, 'statistical_rollup_metro_urban');
   assert.match(rollupMetro.label, /town-grouped county areas/i);
 });

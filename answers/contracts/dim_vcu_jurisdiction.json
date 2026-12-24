@@ -19,23 +19,30 @@
       "dataGranularityDescription": "One place that runs elections or reports results.",
       "properties": [
         {"name": "canonical_geo_id", "logicalType": "string", "physicalType": "Utf8", "description": "Bitemporal EAVS jurisdiction key bridged across historical splits/renames (unit/scale: identifier).", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
-        {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "EAC EAVS reporting jurisdiction name."},
-        {"name": "normalized_muni_name", "logicalType": "string", "physicalType": "Utf8", "description": "Upper-cased normalized municipal/jurisdiction name with standardized type suffixes stripped for deterministic 1:1 sub-county matching."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "EAC EAVS reporting jurisdiction name.", "required": true},
+        {"name": "normalized_muni_name", "logicalType": "string", "physicalType": "Utf8", "description": "Upper-cased normalized municipal/jurisdiction name with standardized type suffixes stripped for deterministic 1:1 sub-county matching.", "required": true},
         {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit zero-padded EAC EAVS reporting jurisdiction FIPSCode (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^([0-9]{2}|[0-9]{5}|[0-9]{10})$"}},
         {"name": "cousub_geoid_10", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit U.S. Census County Subdivision (COUSUB) GEOID when available for the VCU."},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
         {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},
-        {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic mapping resolution tier assigned by eavs_geo_bridge."},
-        {"name": "vcu_admin_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide')."},
-        {"name": "is_multi_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL."},
-        {"name": "is_sub_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the reporting entity is a sub-county VCU (municipality_single_county, multi_county, or municipal_board)."},
-        {"name": "vt_shift_quarantine_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on Vermont sub-county rows affected by EAC's upstream VT_S_TOWN_FIPS_SHIFT erratum (2014, 2016, 2020, 2024), quarantining EAVS counts and rates to NULL."},
+        {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic mapping resolution tier assigned by eavs_geo_bridge.", "required": true, "quality": [{"id": "geo_resolution:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["county", "multi_county", "municipal_board", "municipality_single_county", "statewide", "territory_statewide", "unmapped"]}, "mustBe": 0}]},
+        {"name": "vcu_admin_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide').", "required": true, "quality": [{"id": "vcu_admin_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["city", "county", "municipal_board", "statewide", "territory_statewide", "town", "township", "village", "ward"]}, "mustBe": 0}]},
+        {"name": "is_multi_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL.", "required": true},
+        {"name": "is_sub_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the reporting entity is a sub-county VCU (municipality_single_county, multi_county, or municipal_board).", "required": true},
+        {"name": "vt_shift_quarantine_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on Vermont sub-county rows affected by EAC's upstream VT_S_TOWN_FIPS_SHIFT erratum (2014, 2016, 2020, 2024), quarantining EAVS counts and rates to NULL.", "required": true},
         {"name": "first_eavs_year", "logicalType": "integer", "physicalType": "Int64", "description": "Earliest EAVS federal election cycle year in which this VCU reported."},
         {"name": "last_eavs_year", "logicalType": "integer", "physicalType": "Int64", "description": "Most recent EAVS federal election cycle year in which this VCU reported."},
-        {"name": "reporting_years_csv", "logicalType": "string", "physicalType": "Utf8", "description": "Comma-separated sorted list of EAVS federal election cycle years observed for this VCU."}
+        {"name": "reporting_years_csv", "logicalType": "string", "physicalType": "Utf8", "description": "Comma-separated sorted list of EAVS federal election cycle years observed for this VCU.", "required": true}
       ],
       "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 8400,
+          "description": "At least 8,400 rows."
+        },
         {
           "id": "dim-vcu-multi-county-flag-consistency",
           "type": "sql",
@@ -49,6 +56,21 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE (\"first_eavs_year\" IS NULL) <> (\"last_eavs_year\" IS NULL) OR (\"first_eavs_year\" IS NOT NULL AND \"last_eavs_year\" IS NOT NULL AND \"first_eavs_year\" > \"last_eavs_year\")",
           "mustBe": 0,
           "description": "first_eavs_year and last_eavs_year must co-occur with first <= last."
+        },
+        {
+          "id": "years_fit_list",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE left(\"reporting_years_csv\", 4) <> CAST(\"first_eavs_year\" AS VARCHAR) OR right(\"reporting_years_csv\", 4) <> CAST(\"last_eavs_year\" AS VARCHAR)",
+          "mustBe": 0,
+          "description": "first_eavs_year and last_eavs_year are the first and last of reporting_years_csv."
+        },
+        {
+          "id": "every_state",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT s.\"State_Abbr\" FROM dim_state s LEFT JOIN (SELECT DISTINCT \"State_Abbr\" FROM ${object}) t ON t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Every state in dim_state is here.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_state"]}}]
         }
       ]
     }

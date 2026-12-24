@@ -1,0 +1,70 @@
+// Words for a number that isn't there, or that covers only part of a place. A page never says "not reported" about a
+// number that an office did send in.
+
+import { formatMeasureValue } from './analytics.js';
+import { MEASURE_SPECS } from './core-store.js';
+import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing, type RateKey } from './offices.js';
+
+export const MISSING_LABEL: Record<Missing, string> = {
+  not_reported: 'Not reported',
+  left_out: 'Left out',
+  mismatch: "Doesn't add up",
+  none_to_count: 'None to count',
+  few_offices: 'Too few reported',
+  too_small: 'Too small to say',
+  other_years: 'Not checked',
+  no_counties: 'No county reports',
+};
+
+/** What a rate divides by, for a place that had none of it. */
+const NONE_OF: Partial<Record<RateKey, string>> = {
+  mail_rejection_rate: 'no mail ballots sent back',
+  mail_return_rate: 'no mail ballots sent out',
+  provisional_share_rejected: 'no provisional ballots',
+  uocava_rejection_rate: 'no ballots sent back by military and overseas voters',
+  voters_per_polling_place: 'almost no votes cast in person on Election Day',
+};
+
+const isSurvey = (key: string) => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
+
+/** Why a place has no number, as a short label and as a sentence. */
+export function whyMissing(missing: Missing, key: string, year: number, place: string): { label: string; sentence: string } {
+  const label = MISSING_LABEL[missing];
+  switch (missing) {
+    case 'not_reported':
+      return isSurvey(key) ? { label, sentence: `${place} did not report this for ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
+    case 'left_out':
+      return { label, sentence: `The federal survey file has numbers for ${year}, but they can't be right, so we left this out.` };
+    case 'mismatch':
+      return { label, sentence: `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.` };
+    case 'none_to_count':
+      return { label, sentence: `${place} reported ${(isRateKey(key) && NONE_OF[key]) || 'none'} for ${year}, so there is no rate to show.` };
+    case 'few_offices':
+      return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
+    case 'too_small':
+      return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
+    case 'other_years': {
+      const years = isRateKey(key) ? RATES[key].checkedYears : undefined;
+      return { label, sentence: `We don't show ${year}. Offices' answers to this question have been checked for mistakes only for ${years}.` };
+    }
+    case 'no_counties':
+      return { label, sentence: `This number is worked out from county reports, and ${place} files one report for the whole state.` };
+  }
+}
+
+/** A number as every page and download writes it, or the short reason it is missing. */
+export function showMetric(metric: Metric, key: string, year: number): string {
+  return metric.value === null ? whyMissing(metric.missing ?? 'not_reported', key, year, '').label : formatMeasureValue(metric.value, MEASURE_SPECS[key]!.unit);
+}
+
+/** A count as every page writes it. `leftOut` says whether the office sent one that we don't use. */
+export function showCount(count: number | null, leftOut: boolean): string {
+  return count !== null ? count.toLocaleString('en-US') : MISSING_LABEL[leftOut ? 'left_out' : 'not_reported'];
+}
+
+/** A note for a number that covers only part of a place, or null when it covers about all of it. */
+export function partialNote(metric: Metric, place: string): string | null {
+  return metric.value === null || metric.coverage >= MIN_FULL_COVERAGE
+    ? null
+    : `This covers about ${Math.round(metric.coverage * 100)}% of the voters in ${place}. We have no usable number for the rest.`;
+}

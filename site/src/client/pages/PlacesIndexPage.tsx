@@ -247,13 +247,13 @@ export function PlacesIndexPage() {
                     </td>
                     <td className="font-mono-data">{s.countyCount}</td>
                     <td className="font-mono-data">
-                      {s.turnoutRate !== null ? `${(s.turnoutRate * 100).toFixed(1)}%` : 'Not reported'}
+                      {s.shown.turnout_rate}
                     </td>
                     <td className="font-mono-data">
-                      {s.mailRejectionRate !== null ? `${(s.mailRejectionRate * 100).toFixed(2)}%` : 'Not reported'}
+                      {s.shown.mail_rejection_rate}
                     </td>
                     <td className="font-mono-data">
-                      {s.purgeRate !== null ? `${(s.purgeRate * 100).toFixed(1)}%` : 'Not reported'}
+                      {s.shown.purge_rate}
                     </td>
                     <td className="font-mono-data font-semibold">
                       {s.reportingPct !== null ? `${Math.round(s.reportingPct * 100)}%` : 'Not scored'}

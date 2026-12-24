@@ -220,6 +220,25 @@ export function computeQuantiles(rawValues: Array<number | null | undefined>): Q
  */
 export const UNUSUAL_SPREAD = 1.4;
 
+/** The smallest gap worth calling different, in the measure's own unit. */
+export function minGapFor(unit: MeasureUnit): number {
+  switch (unit) {
+    case 'per1k':
+    case 'dollars':
+    case 'per100k':
+      return 1;
+    case 'minutes':
+      return 2;
+    case 'ratio':
+      return 5;
+    default:
+      return 0.005;
+  }
+}
+
+/** With fewer places than this to compare with, "typical" and "higher than most" mean little. */
+export const MIN_PEERS = 10;
+
 /**
  * Compares a single jurisdiction's value to its peer group using robust IQR/median
  * and standardized z-score thresholds.
@@ -229,7 +248,8 @@ export function classifyVsPeers(
   peerValues: Array<number | null | undefined>,
   opts: { higherIsNotable?: boolean; zThreshold?: number; minAbsoluteDiff?: number } = {},
 ): PeerComparison {
-  const q = computeQuantiles(peerValues);
+  const all = computeQuantiles(peerValues);
+  const q = all && all.count >= MIN_PEERS ? all : null;
   if (value === null || !Number.isFinite(value)) {
     return {
       status: 'not_reported',
@@ -244,15 +264,15 @@ export function classifyVsPeers(
       diff: null,
     };
   }
-  if (!q || q.count < 3) {
+  if (!q) {
     return {
-      status: 'typical',
-      label: 'Typical',
+      status: 'no_comparison',
+      label: 'Too few to compare',
       value,
-      peerMedian: q?.median ?? null,
-      peerP25: q?.p25 ?? null,
-      peerP75: q?.p75 ?? null,
-      peerCount: q?.count ?? 0,
+      peerMedian: null,
+      peerP25: null,
+      peerP75: null,
+      peerCount: 0,
       ratio: null,
       zScore: null,
       diff: null,
@@ -294,30 +314,22 @@ export function classifyVsPeers(
  * Assigns a county to a reproducible size x rural-share peer bucket.
  * Town-grouped statistical county areas (New England & Wisconsin) are isolated
  * into dedicated rollup buckets so they are never compared head-to-head against
- * single-clerk administrative counties.
+ * single-clerk administrative counties. A county of unknown size has no group.
  */
 export function computePeerBucket(
   registeredVoters: number | null,
   ruralPct: number | null,
   options?: { isStatisticalCountyRollup?: boolean },
-): { bucketKey: string; label: string } {
-  let sizeKey = 'mid';
-  let sizeLabel = 'mid-sized';
-  if (registeredVoters !== null) {
-    if (registeredVoters < 15_000) {
-      sizeKey = 'small';
-      sizeLabel = 'small';
-    } else if (registeredVoters < 75_000) {
-      sizeKey = 'mid';
-      sizeLabel = 'mid-sized';
-    } else if (registeredVoters < 250_000) {
-      sizeKey = 'large';
-      sizeLabel = 'large';
-    } else {
-      sizeKey = 'metro';
-      sizeLabel = 'major metro';
-    }
-  }
+): { bucketKey: string; label: string } | null {
+  if (registeredVoters === null) return null;
+  const [sizeKey, sizeLabel] =
+    registeredVoters < 15_000
+      ? ['small', 'small']
+      : registeredVoters < 75_000
+        ? ['mid', 'mid-sized']
+        : registeredVoters < 250_000
+          ? ['large', 'large']
+          : ['metro', 'major metro'];
 
   let ruralKey = 'mixed';
   let ruralLabel = 'mixed urban-rural';
@@ -350,8 +362,8 @@ export function computePeerBucket(
 }
 
 /**
- * Parses Law-in-Force `tpm_mail_cure` codes (`notice_and_cure`, `notice_only`, `no_notice`).
- * Only `notice_and_cure` guarantees a voter notice-and-fix curing process.
+ * Parses Law-in-Force `tpm_mail_cure` codes (`notice_and_cure`, `cure_mismatch_only`, `notice_only`, `no_notice`).
+ * Only the first two give voters notice and a way to fix the ballot.
  */
 export function hasBallotCuring(raw: unknown): boolean {
   if (raw === null || raw === undefined) return false;
@@ -371,8 +383,8 @@ export function hasSameDayRegistration(raw: unknown): boolean {
 }
 
 /**
- * Sums numerators and denominators strictly over rows where both values are present
- * and the denominator is positive, preventing unpaired missing rows from biasing rates.
+ * A share across places. Counts only the ones that reported both the part and the whole, with a part that fits
+ * inside the whole.
  */
 export function sumPairedRatio<T>(
   rows: T[],
@@ -385,7 +397,7 @@ export function sumPairedRatio<T>(
   for (const row of rows) {
     const n = getNum(row);
     const d = getDen(row);
-    if (n !== null && d !== null && d > 0) {
+    if (n !== null && d !== null && d > 0 && n <= d) {
       numerator += n;
       denominator += d;
       matchedCount += 1;
@@ -836,6 +848,7 @@ const POLICY_VALUE_LABELS: Record<string, string> = {
   any_voter: 'Any voter can join',
   limited: 'Limited eligibility',
   notice_and_cure: 'Voters are told and can fix it',
+  cure_mismatch_only: 'Voters are told and can fix a signature that does not match',
   notice_only: 'Voters are told, with no set way to fix it',
   no_notice: 'No statewide rule to tell voters',
   postmark_grace: 'Postmarked by Election Day (grace period)',
@@ -923,10 +936,17 @@ export function formatPolicyRuleValue(raw: unknown, daysRaw?: unknown, policyKey
   const days = cleanNumeric(daysRaw);
   if (days !== null && days > 0) {
     const count = `${Math.round(days)} ${Math.round(days) === 1 ? 'day' : 'days'}`;
-    // The table counts the days that state law requires. Offices can add more, such as weekends.
-    return `${base} (${pKey === 'early_voting' ? `at least ${count}` : count})`;
+    // The law sets a minimum in some states and a maximum in others, so this doesn't say which.
+    return `${base} (${pKey === 'early_voting' ? `${count} under state law` : count})`;
   }
   return base;
+}
+
+/** What state law says about checking results. A blank means nobody recorded it, not that there is no such law. */
+export function formatAuditRule(required: unknown, riskLimiting: unknown): string {
+  if (riskLimiting) return 'State law allows or requires a risk-limiting audit';
+  if (required) return 'State law requires an audit';
+  return required == null || riskLimiting == null ? 'Not recorded' : 'No statewide audit law on record';
 }
 
 const COURT_STATUS_LABELS: Record<string, string> = {

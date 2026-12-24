@@ -18,13 +18,20 @@
       "dataGranularityDescription": "One congressional district.",
       "properties": [
         {"name": "cd_geoid_119", "logicalType": "string", "physicalType": "Utf8", "description": "Four-character Census TIGER/Line 119th U.S. Congressional District GEOID (STATE + CD, e.g. 0102, 0200, 0902, 1198, 17ZZ) (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}(?:[0-9]{2}|ZZ)$"}, "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
-        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
-        {"name": "cd_code", "logicalType": "string", "physicalType": "Utf8", "description": "2-character congressional district code (e.g., '00' at-large, '01').", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
-        {"name": "cd_name", "logicalType": "string", "physicalType": "Utf8", "description": "Human-readable congressional district label."},
-        {"name": "hud_cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "HUD USPS crosswalk 4-character congressional district alias.", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}}
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "required": true},
+        {"name": "cd_code", "logicalType": "string", "physicalType": "Utf8", "description": "2-character congressional district code (e.g., '00' at-large, '01').", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "required": true},
+        {"name": "cd_name", "logicalType": "string", "physicalType": "Utf8", "description": "Human-readable congressional district label.", "required": true},
+        {"name": "hud_cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "HUD USPS crosswalk 4-character congressional district alias.", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "required": true}
       ],
       "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 441,
+          "description": "Exactly 441 rows."
+        },
         {
           "id": "dim-cd-119-statutory-no-zz",
           "type": "sql",
@@ -38,6 +45,22 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_name\" IS NULL OR \"cd_name\" IN (SELECT \"cd_name\" FROM ${object} GROUP BY \"cd_name\" HAVING COUNT(*) > 1)",
           "mustBe": 0,
           "description": "Every statutory 119th Congress district must have a non-null unique cd_name."
+        },
+        {
+          "id": "fits_dim_state",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT s.\"State_Abbr\" AS state, t.\"State_Abbr\", t.cd_geoid_119, t.cd_code, t.hud_cd_geoid FROM dim_state s FULL JOIN ${object} t ON t.\"State_Abbr\" = s.\"State_Abbr\" AND t.state_fips = s.state_fips AND t.cd_geoid_119 = s.state_fips || t.cd_code AND t.hud_cd_geoid IN (t.cd_geoid_119, s.state_fips || '00') WHERE s.\"State_Abbr\" IS NULL OR t.\"State_Abbr\" IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Every state in dim_state is here, and every code is made of the code of its state and the district. HUD uses 00 for a delegate.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_state"]}}]
+        },
+        {
+          "id": "seats_unchanged",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT * FROM (SELECT \"State_Abbr\", count(*) AS seats_before FROM dim_cd_118 GROUP BY 1) a FULL JOIN (SELECT \"State_Abbr\" AS state, count(*) AS seats FROM ${object} GROUP BY 1) b ON b.state = a.\"State_Abbr\" WHERE a.seats_before IS DISTINCT FROM b.seats) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Each state has as many districts as in the 118th Congress. The number changes only after a census.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_cd_118"]}}]
         }
       ]
     }

@@ -339,7 +339,7 @@ export function ComparePage() {
                               {!m ? (
                                 <span className="text-[13px] text-[var(--ink-muted)]">States only</span>
                               ) : m.value === null ? (
-                                <span className="text-[13px] text-[var(--ink-muted)]">Not reported</span>
+                                <span className="text-[13px] text-[var(--ink-muted)]">{m.formattedValue}</span>
                               ) : (
                                 <>
                                   <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>

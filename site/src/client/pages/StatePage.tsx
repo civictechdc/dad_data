@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { StateDetailResponse } from '../../server/types';
-import { HeldBackNote, missing } from '../components/HeldBack';
+import { HeldBackNote } from '../components/HeldBack';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -112,18 +112,14 @@ export function StatePage() {
             <div className="dd-card p-4">
               <div className="eyebrow">Registered voters</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.registeredVoters !== null
-                  ? data.kpis.registeredVoters.toLocaleString('en-US')
-                  : missing(data.heldBack?.counts, 'registered')}
+                {data.kpis.shown.registered}
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">On the list in {data.year}</div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.turnoutTotal !== null
-                  ? data.kpis.turnoutTotal.toLocaleString('en-US')
-                  : missing(data.heldBack?.counts, 'ballots')}
+                {data.kpis.shown.ballots}
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
                 {data.kpis.turnoutRateCvap !== null
@@ -307,7 +303,7 @@ export function StatePage() {
             <li>↑ Higher than most similar counties</li>
             <li>No mark: typical</li>
             <li>↓ Lower than most</li>
-            <li>Dashed: not reported</li>
+            <li>Dashed: no usable number</li>
           </ul>
 
           {data.furthestCounties.length > 0 && (
@@ -373,7 +369,7 @@ export function StatePage() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <RulesCard stateName={data.stateName} rules={data.rules} rulesYear={data.rulesYear} />
+          <RulesCard stateName={data.stateName} rules={data.rules} year={data.year} />
           <ChangesCard stateName={data.stateName} changes={data.changeLog} courtCaseTotal={data.courtCaseTotal} />
         </div>
 

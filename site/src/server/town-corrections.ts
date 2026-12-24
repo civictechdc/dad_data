@@ -42,9 +42,7 @@ function moveCounts(c: CountyYearRecord, t: VcuJurisdictionRow, sign: 1 | -1): v
   c.provRej = add(c.provRej, t.provRej, sign);
 }
 
-const share = (n: number | null, of: number | null): number | null => (n !== null && of ? Math.min(1, n / of) : null);
-
-/** Moves the towns between their counties' totals and works the rates out again. */
+/** Moves the towns between their counties' totals. */
 export function moveTownsToOwnCounty(moved: MovedTown[], counties: Map<string, CountyYearRecord>): void {
   const changed = new Set<CountyYearRecord>();
   for (const { town, fromCounty } of moved) {
@@ -56,19 +54,11 @@ export function moveTownsToOwnCounty(moved: MovedTown[], counties: Map<string, C
     changed.add(from).add(to);
   }
   for (const c of changed) {
-    const purgeBefore = c.purgeRate;
-    // A rate the tables leave out stays out.
-    if (c.purgeRate !== null) c.purgeRate = share(c.removTot, c.registTot);
-    if (c.a12eRate !== null) c.a12eRate = share(c.removA12e, c.registTot);
-    if (c.mailRejRate !== null) c.mailRejRate = share(c.mailRej, c.mailRet);
-    if (c.mailReturnRate !== null) c.mailReturnRate = share(c.mailRet, c.mailTrans);
-    if (c.provRejPer1k !== null) c.provRejPer1k = c.provRej !== null && c.turnoutTot ? (c.provRej / c.turnoutTot) * 1000 : null;
-    if (c.purgeChurnRatio !== null && purgeBefore && c.purgeRate !== null) c.purgeChurnRatio *= c.purgeRate / purgeBefore;
     // The town rows don't carry these counts, so the county's can't be put right here.
     c.registActv = c.removMoved = c.removDeath = c.confNotcTot = null;
     c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = c.mailRejReasons = null;
     c.electionDayVoters = c.votersPerPollworker = c.pollingPlaces = c.siteLoadSpikePct = null;
-    c.dropboxes = c.dropboxesPer100k = null;
+    c.dropboxes = null;
     c.townsMovedNote =
       "The federal survey lists Old Town and Old Orchard Beach under each other's codes. We put each town back in its own county. Until the source tables do the same, we leave out this county's numbers on polling places, poll workers, drop boxes and why mail ballots were rejected.";
   }

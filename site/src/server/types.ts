@@ -11,7 +11,7 @@ export type MeasureUnit =
   | 'dollars'
   | 'points';
 
-export type PeerStatus = 'higher' | 'lower' | 'typical' | 'not_reported';
+export type PeerStatus = 'higher' | 'lower' | 'typical' | 'not_reported' | 'no_comparison';
 
 export interface QuantileSummary {
   count: number;
@@ -399,6 +399,8 @@ export interface DistrictDetailResponse extends DistrictSummary {
     shareOfCounty: number;
     mailRejectionRate: number | null;
     purgeRate: number | null;
+    /** The numbers as a table writes them, with the reason where one is missing. */
+    shown: Record<string, string>;
   }>;
   measures: DistrictMeasure[];
   neighbors: DistrictSummary[];
@@ -592,6 +594,8 @@ export interface TownDetailResponse {
   reportingPct: number | null;
   summarySentence: string;
   heldBack: HeldBack | null;
+  /** The numbers as a page writes them, with the reason where one is missing. */
+  shown: Record<string, string>;
   measures: StateMeasureCompare[];
   history: Array<{
     year: number;
@@ -599,8 +603,8 @@ export interface TownDetailResponse {
     turnoutTotal: number | null;
     mailRejectionRate: number | null;
     purgeRate: number | null;
-    /** Counts left out that year because the federal file has them wrong. */
-    heldBack: HeldCount[];
+    /** The numbers as a table writes them, with the reason where one is missing. */
+    shown: Record<string, string>;
   }>;
 }
 
@@ -623,8 +627,6 @@ export interface StateDetailResponse {
   measureKey: string;
   measureLabel: string;
   measureOptions: MeasureOption[];
-  /** Year of the rules shown, or null when we have none. */
-  rulesYear: number | null;
   /** What was found for the chosen measure, against similar counties. */
   gridSentence: string;
   summarySentence: string;
@@ -639,6 +641,7 @@ export interface StateDetailResponse {
     registeredVoters: number | null;
     turnoutTotal: number | null;
     turnoutRateCvap: number | null;
+    shown: Record<string, string>;
     countyCount: number;
     reportingPct: number | null;
     reportingTier: string;
@@ -678,7 +681,8 @@ export interface CountyDetailResponse {
   stateName: string;
   year: number;
   availableYears: number[];
-  peerGroupLabel: string;
+  /** Null when we don't know the county's size, so there is nothing to compare it with. */
+  peerGroupLabel: string | null;
   peerCount: number;
   /** The similar counties nearest in number of voters, nearest first. */
   similarCounties: Array<{ fips: string; name: string; stateAbbr: string }>;
@@ -703,13 +707,14 @@ export interface CountyDetailResponse {
   pworkerStatutoryFloorFlag?: boolean;
   vtShiftQuarantineFlag?: boolean;
   heldBack: HeldBack | null;
+  /** The numbers as a page writes them, with the reason where one is missing. */
+  shown: Record<string, string>;
   unknowns?: string[];
   /** The largest place whose voters the county's numbers miss, because it crosses county lines. */
   leftOut: { id: string; name: string; registeredVoters: number; others: number } | null;
-  constituentVcus?: VcuJurisdictionRow[];
+  constituentVcus?: Array<VcuJurisdictionRow & { shown: Record<string, string> }>;
   /** Set when the reader asked for a year this county has no data for. */
   missingYear: number | null;
-  rulesYear: number | null;
   waitYear: number;
   reportingPct: number | null;
   reportingTier: string;
@@ -723,10 +728,10 @@ export interface CountyDetailResponse {
     year: number;
     mailRejectionRate: number | null;
     purgeRate: number | null;
+    /** The numbers as a table writes them, with the reason where one is missing. */
+    shown: Record<string, string>;
     mailReturnRate: number | null;
     turnoutTotal: number | null;
-    /** Counts left out that year because the federal file has them wrong. */
-    heldBack: HeldCount[];
   }>;
   findings: FindingCardSummary[];
   rules: Array<{ label: string; value: string; source: string }>;

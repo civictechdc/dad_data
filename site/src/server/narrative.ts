@@ -23,15 +23,25 @@ export function capitalize(s: string): string {
   return s ? s[0]!.toUpperCase() + s.slice(1) : s;
 }
 
-/** Compares a rate with a typical one, e.g. "about 2.5 times as often as". Needs value > typical. */
+/** "about 1 in every 100 mail ballots", or "no mail ballots" for a rate of zero. */
+export function shareOf(rate: number, plural: string): string {
+  return rate === 0 ? `no ${plural}` : `${perHundred(rate)} ${plural}`;
+}
+
+/** Compares a number with a typical one, e.g. "about 2.5 times". Null when it is too close to say so. */
+export function timesAs(value: number, typical: number | null): string | null {
+  const ratio = typical === null || typical <= 0 ? 0 : value / typical;
+  if (ratio >= 10) return `about ${Math.round(ratio)} times`;
+  if (ratio >= 2.25) return `about ${Number((Math.round(ratio * 2) / 2).toFixed(1))} times`;
+  if (ratio >= 1.75) return 'about twice';
+  if (ratio >= 1.25) return 'about one and a half times';
+  return null;
+}
+
+/** "about 2.5 times as often as", or "more often than". Needs value > typical. */
 export function timesAsOften(value: number, typical: number | null): string {
-  if (typical === null || typical <= 0) return 'more often than';
-  const ratio = value / typical;
-  if (ratio >= 10) return `about ${Math.round(ratio)} times as often as`;
-  if (ratio >= 2.25) return `about ${Number((Math.round(ratio * 2) / 2).toFixed(1))} times as often as`;
-  if (ratio >= 1.75) return 'about twice as often as';
-  if (ratio >= 1.25) return 'about one and a half times as often as';
-  return 'more often than';
+  const times = timesAs(value, typical);
+  return times ? `${times} as often as` : 'more often than';
 }
 
 export type Direction = 'rose' | 'fell' | 'steady';
@@ -59,6 +69,13 @@ export function joinWithLimit(items: string[], limit: number): string {
 
 export function countOf(n: number, singular: string, plural = `${singular}s`): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? singular : plural}`;
+}
+
+/** "22 states and D.C.", from state abbreviations. */
+export function countStates(abbrs: string[]): string {
+  const states = abbrs.filter((a) => a !== 'DC').length;
+  const dc = states < abbrs.length;
+  return states === 0 && dc ? 'D.C.' : `${countOf(states, 'state')}${dc ? ' and D.C.' : ''}`;
 }
 
 export function yearSpan(years: number[]): string {

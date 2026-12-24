@@ -9,7 +9,6 @@ import {
   classifyStateTrajectory,
   classifyVsPeers,
   cleanNumeric,
-  computePeerBucket,
   computeQuantiles,
   erratumMatchesPlace,
   formatCompactNumber,
@@ -26,6 +25,7 @@ import {
   buildStateReportingSummary,
   computeStateMetric,
   getMetricFromCounty,
+  peerGroupOf,
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
@@ -44,9 +44,12 @@ import {
   makeCheck,
   perHundred,
   perHundredShort,
+  shareOf,
+  timesAs,
   timesAsOften,
   yearSpan,
 } from './narrative.js';
+import { erratumAppliesTo } from './held-back.js';
 import { QUESTION_BY_SLUG } from './questions.js';
 import { questionPath, TOPIC_BY_SLUG, topicOfQuestion, type TopicMeta } from './topics.js';
 import type {
@@ -116,8 +119,6 @@ function pageOf(slug: string): { slug: string; title: string; shortDesc: string;
 type Metric = keyof typeof PLACE_LIMITS;
 
 const valueOf = (c: CountyYearRecord, key: string): number | null => getMetricFromCounty(c, key).value;
-const bucketOf = (c: CountyYearRecord) =>
-  computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
 const stateNameOf = (store: CoreStore, abbr: string) => store.statesByAbbr.get(abbr)?.name ?? abbr;
 const isPresent = (v: number | null): v is number => v !== null;
 const median = (vals: Array<number | null>): number | null => computeQuantiles(vals)?.median ?? null;
@@ -204,7 +205,7 @@ function commonChecks(store: CoreStore, rule: PlaceRule, p: PlaceContext): Check
       'Federal election survey, similar counties',
       cmp.status === 'higher',
       cmp.peerMedian === null
-        ? 'Too few similar counties answered to compare.'
+        ? 'Too few similar counties have a usable number to compare.'
         : `${rule.higherThan} in similar counties. The typical one had ${sayRate(cmp.peerMedian, rule.measure)}.`,
       `${fmt(value)} vs median ${fmt(cmp.peerMedian)} (middle half ${fmt(cmp.peerP25)}–${fmt(cmp.peerP75)}, n=${cmp.peerCount}, z=${cmp.zScore?.toFixed(2) ?? 'n/a'}).`,
     ),
@@ -213,7 +214,7 @@ function commonChecks(store: CoreStore, rule: PlaceRule, p: PlaceContext): Check
       `Other ${p.stateName} counties, under the same state rules`,
       stateQ === null ? null : value > stateQ.p75,
       stateQ === null
-        ? `Too few other ${p.stateName} counties answered to compare.`
+        ? `Too few other ${p.stateName} counties have a usable number to compare.`
         : value > stateQ.p75
           ? `Higher than at least three in four other ${p.stateName} counties, which follow the same state rules.`
           : `Not unusual for ${p.stateName}. The typical county there had ${sayRate(stateQ.median, rule.measure)}.`,
@@ -226,7 +227,7 @@ function commonChecks(store: CoreStore, rule: PlaceRule, p: PlaceContext): Check
       past.length > 0 ? `This county's own past, ${pastSpan}` : "This county's own past",
       change === null ? null : change === 'rose',
       pastMedian === null || change === null
-        ? 'No earlier election was reported, so we cannot compare with the past.'
+        ? 'We have no usable number for an earlier election, so we cannot compare with the past.'
         : `${change === 'rose' ? 'It rose' : change === 'fell' ? 'It fell' : 'It stayed about the same'} compared with ${pastSpan}, when it was typically ${sayRate(pastMedian, rule.measure)}.`,
       `Median of ${countOf(past.length, 'earlier election')}: ${fmt(pastMedian)}.`,
     ),
@@ -411,10 +412,11 @@ function removalsRule(store: CoreStore): PlaceRule {
         : '',
     extraChecks: (p) => {
       const { c } = p;
-      const peerNoVote = computeQuantiles(p.peersNow.map((o) => o.a12eRate));
+      const noVote = valueOf(c, 'nonvoting_removal_rate');
+      const peerNoVote = computeQuantiles(p.peersNow.map((o) => valueOf(o, 'nonvoting_removal_rate')));
       const ratioQ = computeQuantiles(p.peersNow.map((o) => o.purgeChurnRatio));
       const aboveChurn = c.purgeChurnRatio === null || !ratioQ ? null : c.purgeChurnRatio > Math.max(1, ratioQ.p75);
-      const noVoteHigh = c.a12eRate === null || !peerNoVote ? null : c.a12eRate > peerNoVote.p75;
+      const noVoteHigh = noVote === null || !peerNoVote ? null : noVote > peerNoVote.p75;
       return [
         makeCheck(
           'expected-moves',
@@ -429,10 +431,10 @@ function removalsRule(store: CoreStore): PlaceRule {
           'not-voting',
           'Federal election survey, removals for not voting',
           noVoteHigh,
-          c.a12eRate === null || !peerNoVote
-            ? 'The county did not say how many people were removed for not voting.'
-            : `${capitalize(perHundred(c.a12eRate))} registered voters were removed for not voting, compared with ${perHundredShort(peerNoVote.median)} in similar counties.`,
-          `A12e ÷ A1a = ${formatMeasureValue(c.a12eRate, 'percent')} (${formatCompactNumber(c.removA12e)} people); similar-county 75th percentile ${formatMeasureValue(peerNoVote?.p75 ?? null, 'percent')}.`,
+          noVote === null || !peerNoVote
+            ? 'We have no usable count of people removed for not voting here.'
+            : `${capitalize(perHundred(noVote))} registered voters were removed for not voting, compared with ${perHundredShort(peerNoVote.median)} in similar counties.`,
+          `A12e ÷ A1a = ${formatMeasureValue(noVote, 'percent')} (${formatCompactNumber(c.removA12e)} people); similar-county 75th percentile ${formatMeasureValue(peerNoVote?.p75 ?? null, 'percent')}.`,
         ),
       ];
     },
@@ -468,28 +470,50 @@ function provisionalRule(store: CoreStore): PlaceRule {
     idPrefix: 'provisional',
     measure: 'provisional_rejection_per_1k',
     ...PLACE_LIMITS.provisional_rejection_per_1k,
-    higherThan: 'Provisional ballots were rejected more often than',
-    title: (p) => `${p.c.countyName} rejected provisional ballots ${timesAsOften(p.value, p.cmp.peerMedian)} similar counties`,
+    higherThan: 'For every 1,000 votes, more provisional ballots were rejected than',
+    title: (p) => {
+      const times = timesAs(p.value, p.cmp.peerMedian);
+      return times
+        ? `Rejected provisional ballots were ${times} as common in ${p.c.countyName} as in similar counties`
+        : `Rejected provisional ballots were more common in ${p.c.countyName} than in similar counties`;
+    },
     sentence: (p) =>
       `In ${p.c.year}, ${p.c.countyName}, ${p.stateName} rejected about ${Math.max(1, Math.round(p.value))} provisional ballots for every 1,000 votes cast.` +
       (p.cmp.peerMedian !== null ? ` In similar counties, it was ${p.cmp.peerMedian.toFixed(1)}.` : ''),
-    detail: ({ c }) => (c.provRej !== null ? `That is ${countOf(Math.round(c.provRej), 'ballot')}.` : ''),
+    detail: ({ c }) => {
+      const { value, numerator, denominator } = getMetricFromCounty(c, 'provisional_share_rejected');
+      if (value === null) return c.provRej !== null ? `That is ${countOf(Math.round(c.provRej), 'ballot')}.` : '';
+      return `That is ${countOf(numerator!, 'ballot')}, or ${perHundred(value)} of the ${denominator!.toLocaleString('en-US')} provisional ballots cast there.`;
+    },
     extraChecks: (p) => {
       const { c, priorYear } = p;
+      const rule = 'provisional_rejection_per_1k';
+      const share = valueOf(c, 'provisional_share_rejected');
+      const peerShare = computeQuantiles(p.peersNow.map((o) => valueOf(o, 'provisional_share_rejected')));
+      const shareHigh = share === null || !peerShare ? null : share > peerShare.p75;
       const before = priorYear === null ? undefined : store.countyYearMap.get(`${priorYear}:${c.fips}`);
-      const beforeValue = before?.provRejPer1k ?? null;
+      const beforeValue = before ? valueOf(before, rule) : null;
       const peersBefore = (store.countiesByYear.get(priorYear ?? -1) ?? []).filter(
-        (o) => o.fips !== c.fips && bucketOf(o).label === p.bucketLabel,
+        (o) => o.fips !== c.fips && peerGroupOf(o)?.label === p.bucketLabel,
       );
-      const q = computeQuantiles(peersBefore.map((o) => o.provRejPer1k));
+      const q = computeQuantiles(peersBefore.map((o) => valueOf(o, rule)));
       const agrees = beforeValue === null || !q ? null : beforeValue > q.p75;
       return [
+        makeCheck(
+          'share-rejected',
+          'Federal election survey, provisional ballots cast',
+          shareHigh,
+          share === null || !peerShare || shareHigh === null
+            ? 'We have no usable count of provisional ballots cast here.'
+            : `${capitalize(perHundred(share))} provisional ballots cast here were rejected, compared with ${perHundredShort(peerShare.median)} in similar counties. ${shareHigh ? 'So more of them were rejected, not only more handed out.' : 'So the high number comes from how many were handed out, not from how often they were rejected.'}`,
+          `E1d ÷ E1a = ${formatMeasureValue(share, 'percent')}; similar-county median ${formatMeasureValue(peerShare?.median ?? null, 'percent')}, 75th percentile ${formatMeasureValue(peerShare?.p75 ?? null, 'percent')}.`,
+        ),
         makeCheck(
           'election-before',
           priorYear === null ? 'The election before' : `Similar counties in ${priorYear}`,
           agrees,
           beforeValue === null || !q || agrees === null
-            ? 'The election before was not reported, so this could be a one-time result.'
+            ? 'We have no usable number for the election before, so this could be a one-time result.'
             : agrees
               ? `It was also higher than at least three in four similar counties in ${priorYear}, so this is not a one-time result.`
               : `In ${priorYear} it was not unusual, so this could be a one-time result.`,
@@ -513,7 +537,6 @@ function provisionalRule(store: CoreStore): PlaceRule {
     },
     unknowns: [
       'Why each ballot was rejected. This page counts them but does not list reasons.',
-      'What share of provisional ballots were rejected. This rate compares them with all votes cast.',
       'How poll workers decide to hand one out. States have different rules for that.',
     ],
     advice: (p) => ({
@@ -547,7 +570,7 @@ function pollingRule(store: CoreStore): PlaceRule {
     sentence: (p) =>
       `On Election Day ${p.c.year}, ${p.c.countyName}, ${p.stateName} had ${sayRate(p.value, 'voters_per_polling_place')}.` +
       (p.cmp.peerMedian !== null ? ` In similar counties, it was about ${Math.round(p.cmp.peerMedian).toLocaleString('en-US')}.` : ''),
-    detail: ({ c }) => (c.voteCenters ? 'Voters here could go to any polling place in the county.' : ''),
+    detail: ({ c }) => (c.voteCenters ? 'Voters here may be able to use any polling place in the county.' : ''),
     extraChecks: (p) => {
       const { c } = p;
       const before = (store.countyHistoryByFips.get(c.fips) ?? [])
@@ -569,7 +592,7 @@ function pollingRule(store: CoreStore): PlaceRule {
           'Federal election survey, number of polling places',
           cut,
           cut === null || !before
-            ? 'The county did not report how many polling places it had before.'
+            ? 'We have no usable count of polling places here in an earlier election.'
             : `The county had ${countOf(now ?? 0, 'polling place')}, ${now! < before.pollingPlaces! ? 'down from' : now === before.pollingPlaces ? 'the same as' : 'up from'} ${before.pollingPlaces!.toLocaleString('en-US')} in ${before.year}.`,
           `eavs_pollplace_ed: ${before ? `${before.pollingPlaces} (${before.year})` : 'n/a'}, ${now ?? 'n/a'} (${c.year}).`,
         ),
@@ -578,7 +601,7 @@ function pollingRule(store: CoreStore): PlaceRule {
           'Federal election survey, poll workers',
           stretched,
           c.votersPerPollworker === null || !workers
-            ? 'The county did not report how many poll workers it had.'
+            ? 'We have no usable count of poll workers here.'
             : `${stretched ? 'Poll workers were stretched too' : 'Poll workers were not unusually stretched'}: one for every ${Math.round(c.votersPerPollworker)} voters, compared with ${Math.round(workers.median)} in the typical similar county.`,
           `eavs_voters_per_pollworker=${c.votersPerPollworker?.toFixed(1) ?? 'n/a'}; similar-county 75th percentile ${workers?.p75.toFixed(1) ?? 'n/a'}.`,
         ),
@@ -631,7 +654,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
   for (const c of counties) {
     const m = getMetricFromCounty(c, rule.measure);
     if (m.value === null || (m.denominator ?? 0) < rule.minBaseForPeers) continue;
-    const key = bucketOf(c).bucketKey;
+    const key = peerGroupOf(c)?.bucketKey;
+    if (!key) continue;
     peersByBucket.set(key, [...(peersByBucket.get(key) ?? []), c]);
   }
 
@@ -650,11 +674,12 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       }
       // Places with a known reporting error in this measure and year are left out.
       const flagged = (store.errataByState.get(c.stateAbbr) ?? []).some((e) =>
-        erratumMatchesPlace(e, { stateAbbr: c.stateAbbr, fips: c.fips, year, measureKey: rule.measure }),
+        erratumAppliesTo(e, { ...c, measureKey: rule.measure }),
       );
       if (flagged) return [];
 
-      const bucket = bucketOf(c);
+      const bucket = peerGroupOf(c);
+      if (!bucket) return [];
       const peersNow = (peersByBucket.get(bucket.bucketKey) ?? []).filter((o) => o.fips !== c.fips);
       const cmp = classifyVsPeers(m.value, peersNow.map((o) => valueOf(o, rule.measure)), {
         zThreshold: FINDING_RULES.unusualSpread,
@@ -690,7 +715,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
     const { c, cmp } = p;
     const id = `${rule.idPrefix}-${c.fips}-${year}`;
     const abbr = c.stateAbbr.toLowerCase();
-    const bucketKey = bucketOf(c).bucketKey;
+    const bucketKey = peerGroupOf(c)?.bucketKey;
     // A margin of error fits a share of ballots, not a count of voters for each building.
     const isShare = spec.unit === 'percent' || spec.unit === 'per1k';
     const wilson = isShare ? wilsonInterval(m.numerator, m.denominator) : null;
@@ -699,7 +724,7 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
       const ownMetric = own ? getMetricFromCounty(own, rule.measure) : null;
       const q = computeQuantiles(
         (store.countiesByYear.get(yr) ?? [])
-          .filter((o) => o.fips !== c.fips && bucketOf(o).bucketKey === bucketKey)
+          .filter((o) => o.fips !== c.fips && peerGroupOf(o)?.bucketKey === bucketKey)
           .map((o) => valueOf(o, rule.measure)),
       );
       return {

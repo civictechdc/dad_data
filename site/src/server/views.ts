@@ -1,6 +1,8 @@
 /** Pieces of a response that several pages share. */
 import { cleanNumeric, computeQuantiles, formatMeasureValue } from './analytics.js';
 import { computeStateMetric, MEASURE_SPECS, type CoreStore } from './core-store.js';
+import { showMetric } from './missing.js';
+import { MIN_FULL_COVERAGE } from './offices.js';
 import type { FindingCardSummary, FindingDetail, StateTileDatum } from './types.js';
 
 export function toCardSummary(f: FindingDetail): FindingCardSummary {
@@ -27,11 +29,8 @@ export function toCardSummary(f: FindingDetail): FindingCardSummary {
   };
 }
 
-/** The state left it out, it doesn't apply there, or too few of its counties reported it. */
+/** The map's key for every state without a number, whatever the reason. */
 const NO_NUMBER = 'No usable number';
-
-/** Below this share of a state's voters, the map says how much of the state its number covers. */
-const FULL_COVERAGE = 0.95;
 
 export function buildStateTileMap(
   store: CoreStore,
@@ -56,7 +55,7 @@ export function buildStateTileMap(
   const q = computeQuantiles(raw.map((r) => r.value));
   const states: StateTileDatum[] = raw.map((r) => {
     let level: 0 | 1 | 2 | 3 | 4 = 0;
-    let statusLabel = NO_NUMBER;
+    let statusLabel = showMetric(r, spec.key, year);
     if (r.value !== null && q) {
       if (r.value <= q.p25) {
         level = 1;
@@ -76,13 +75,13 @@ export function buildStateTileMap(
       stateAbbr: r.st.abbr,
       stateName: r.st.name,
       value: r.value,
-      formattedValue: r.value === null ? NO_NUMBER : formatMeasureValue(r.value, spec.unit),
+      formattedValue: showMetric(r, spec.key, year),
       level,
       statusLabel,
       numerator: r.numerator,
       denominator: r.denominator,
       reportingPct: r.reportingPct,
-      partialCoverage: r.value !== null && r.coverage < FULL_COVERAGE ? r.coverage : null,
+      partialCoverage: r.value !== null && r.coverage < MIN_FULL_COVERAGE ? r.coverage : null,
     };
   });
 

@@ -11,7 +11,7 @@ import {
   formatPolicyName,
   formatPolicyRuleValue,
   hasBallotCuring,
-  hasSameDayRegistration,
+  MIN_PEERS,
   sumPairedRatio,
 } from './analytics.js';
 import {
@@ -27,12 +27,14 @@ import {
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
   MIN_WAIT_RESPONSES,
+  nationalRate,
   str,
   type CoreStore,
   SURVEY_ITEM_YEAR,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
-import { capitalize, countOf, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
+import type { RateKey } from './offices.js';
+import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
 import { buildStateTileMap, toCardSummary } from './views.js';
@@ -172,31 +174,34 @@ export function nationalTotals(store: CoreStore) {
       .filter(([k]) => k.startsWith(`${year}:`) && is50StateOrDc(store, k.split(':')[1] ?? ''))
       .map(([, r]) => r);
   const abroad = forStates(store.mart1ByStateYear);
+  const late = computeQuantiles(abroad.map((r) => cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 })));
+  const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null);
+  const national = (key: RateKey) => {
+    const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
+    return { rate: value, numerator: numerator ?? 0, denominator: denominator ?? 0, matchedCount: counties };
+  };
   return {
     yr,
     counties,
     laws: forStates(store.lawPanelByStateYear),
-    mail: sumPairedRatio(counties, (c) => c.mailRej, (c) => c.mailRet),
-    late: sumPairedRatio(counties, (c) => c.mailRejLate, (c) => c.mailRej),
-    removed: sumPairedRatio(counties, (c) => c.removTot, (c) => c.registTot),
+    mail: national('mail_rejection_rate'),
+    late: sumPairedRatio(usable('mail_rejection_rate'), (c) => c.mailRejLate, (c) => c.mailRej),
+    removed: national('purge_rate'),
     movedOrDied: sumPairedRatio(
-      counties,
+      usable('purge_rate'),
       (c) => (c.removMoved === null || c.removDeath === null ? null : c.removMoved + c.removDeath),
       (c) => c.removTot,
     ),
-    notVoting: sumPairedRatio(counties, (c) => c.removA12e, (c) => c.removTot),
-    provisional: sumPairedRatio(counties, (c) => c.provRej, (c) => c.turnoutTot),
+    notVoting: sumPairedRatio(usable('purge_rate'), (c) => c.removA12e, (c) => c.removTot),
+    provisional: national('provisional_rejection_per_1k'),
+    provisionalShare: national('provisional_share_rejected'),
     abroadReturned: sumPairedRatio(
       abroad,
       (r) => cleanNumeric(r.eavs_uocava_retrn_tot),
       (r) => cleanNumeric(r.eavs_uocava_trans_tot),
     ),
-    abroadRejected: sumPairedRatio(
-      abroad,
-      (r) => cleanNumeric(r.eavs_uocava_rej_tot),
-      (r) => cleanNumeric(r.eavs_uocava_retrn_tot),
-    ),
-    abroadLate: computeQuantiles(abroad.map((r) => cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 })))?.median ?? null,
+    abroadRejected: national('uocava_rejection_rate'),
+    abroadLate: late && late.count >= MIN_PEERS ? late : null,
     dre: buildDreAuditSummary(store),
     reporting: buildStateReportingSummary(store, yr),
   };
@@ -219,13 +224,13 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
     case 'provisional':
       return t.provisional.rate === null
         ? 'See where backup ballots at the polls were not counted.'
-        : `In ${t.yr}, ${(t.provisional.rate * 1000).toFixed(1)} provisional ballots were rejected for every 1,000 votes cast. In some places it was many more.`;
+        : `In ${t.yr}, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected for every 1,000 votes cast. In some places it was many more.`;
     case 'uocava':
       return t.abroadRejected.rate === null
         ? 'See how many ballots from military and overseas voters were counted.'
         : `In ${t.yr}, ${perHundred(t.abroadRejected.rate)} ballots sent back by military and overseas voters were not counted.` +
             (t.abroadLate !== null
-              ? ` In the typical state, ${perHundredShort(t.abroadLate)} rejected ballots had arrived too late.`
+              ? ` In the typical state, ${perHundredShort(t.abroadLate.median)} rejected ballots had arrived too late.`
               : '');
     case 'equipment': {
       const load = computeQuantiles(t.counties.map((c) => c.votersPerPollworker))?.median ?? null;
@@ -249,14 +254,14 @@ function introFor(slug: string, t: Totals, store: CoreStore): string {
 }
 
 function headlineFor(slug: string, t: Totals): string {
-  const none = 'Not reported';
+  const none = 'No usable number';
   switch (slug) {
     case 'mail':
       return t.mail.rate !== null ? `${formatMeasureValue(t.mail.rate, 'percent')} rejected in ${t.yr}` : none;
     case 'removals':
       return t.removed.rate !== null ? `${formatMeasureValue(t.removed.rate, 'percent')} taken off, ${t.yr}` : none;
     case 'provisional':
-      return t.provisional.rate !== null ? `${(t.provisional.rate * 1000).toFixed(1)} rejected per 1,000 votes in ${t.yr}` : none;
+      return t.provisional.rate !== null ? `${t.provisional.rate.toFixed(1)} rejected per 1,000 votes in ${t.yr}` : none;
     case 'uocava':
       return t.abroadRejected.rate !== null ? `${formatMeasureValue(t.abroadRejected.rate, 'percent')} rejected in ${t.yr}` : none;
     case 'equipment':
@@ -290,8 +295,8 @@ export function buildQuestionOverviews(store: CoreStore): QuestionOverview[] {
 
 function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
   const n = (v: number) => v.toLocaleString('en-US');
-  const pct = (v: number | null) => (v !== null ? `${Math.round(v * 100)}%` : 'Not reported');
-  const states = (count: number) => countOf(count, 'state');
+  const pct = (v: number | null) => (v !== null ? `${Math.round(v * 100)}%` : 'No usable number');
+  const withRule = (rule: (r: Record<string, any>) => boolean) => countStates(t.laws.filter(rule).map((r) => str(r.State_Abbr)));
 
   if (slug === 'mail') {
     return [
@@ -304,7 +309,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Mail ballots rejected',
         value: formatCompactNumber(t.mail.numerator),
-        detail: t.mail.rate !== null ? `${capitalize(perHundred(t.mail.rate))} sent back` : 'Not reported',
+        detail: t.mail.rate !== null ? `${capitalize(perHundred(t.mail.rate))} sent back` : 'No usable number',
         technical: `${n(t.mail.numerator)} rejected, ${t.mail.rate !== null ? (t.mail.rate * 100).toFixed(2) : 'n/a'}% (EAVS ${SURVEY_ITEM_YEAR} C9a ÷ C1b)`,
       },
       {
@@ -315,9 +320,9 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       },
       {
         label: 'States that let voters fix a problem',
-        value: states(t.laws.filter((r) => hasBallotCuring(r.tpm_mail_cure)).length),
-        detail: `Statewide rule to tell voters and let them fix it, ${t.yr}`,
-        technical: 'tpm_mail_cure = notice_and_cure',
+        value: withRule((r) => hasBallotCuring(r.tpm_mail_cure)),
+        detail: `Statewide rule to tell voters and let them fix at least a signature that does not match, ${t.yr}`,
+        technical: 'tpm_mail_cure = notice_and_cure or cure_mismatch_only',
       },
     ];
   }
@@ -332,18 +337,18 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
-        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters` : 'Not reported',
+        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters` : 'No usable number',
         technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
         label: 'Removed for not voting',
         value: formatCompactNumber(t.notVoting.numerator),
-        detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off` : 'Not reported',
+        detail: t.notVoting.rate !== null ? `${capitalize(perHundredShort(t.notVoting.rate))} people taken off` : 'No usable number',
         technical: `${n(t.notVoting.numerator)} of ${n(t.notVoting.denominator)} removals (EAVS ${SURVEY_ITEM_YEAR} A12e ÷ A12a)`,
       },
       {
         label: 'States that left ERIC',
-        value: states(exits.length),
+        value: countOf(exits.length, 'state'),
         detail: exits.length > 0 ? `Stopped sharing voter lists with other states, ${yearSpan(exits)}` : `By the end of ${t.yr}`,
         technical: `Effective exit dates to the end of ${t.yr}, eric_membership_timeline.csv`,
       },
@@ -356,7 +361,6 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     ];
   }
   if (slug === 'provisional') {
-    const reporting = t.counties.filter((c) => c.provRej !== null).length;
     return [
       {
         label: 'Provisional ballots rejected',
@@ -366,21 +370,21 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       },
       {
         label: 'Rejected per 1,000 votes',
-        value: t.provisional.rate !== null ? (t.provisional.rate * 1000).toFixed(1) : 'Not reported',
+        value: t.provisional.rate !== null ? t.provisional.rate.toFixed(1) : 'No usable number',
         detail: 'Across the country',
         technical: `${n(t.provisional.numerator)} ÷ ${n(t.provisional.denominator)} votes (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ F1a)`,
       },
       {
-        label: 'States with same-day registration',
-        value: states(t.laws.filter((r) => hasSameDayRegistration(r.tpm_same_day_registration)).length),
-        detail: `People could register and vote on the same day in ${t.yr}`,
-        technical: 'tpm_same_day_registration = yes or early_voting_only',
+        label: 'States with Election Day registration',
+        value: withRule((r) => r.tpm_same_day_registration === 'yes'),
+        detail: `People could register and vote on Election Day ${t.yr}`,
+        technical: 'tpm_same_day_registration = yes; early_voting_only not counted',
       },
       {
-        label: 'Counties that answered',
-        value: pct(reporting / Math.max(1, t.counties.length)),
-        detail: `${n(reporting)} of ${n(t.counties.length)} counties`,
-        technical: 'Share with a value for eavs_prov_rej',
+        label: 'Counties with usable numbers',
+        value: pct(t.provisional.matchedCount / Math.max(1, t.counties.length)),
+        detail: `${n(t.provisional.matchedCount)} of ${n(t.counties.length)} counties`,
+        technical: 'Reported both E1d and F1a, and the two fit together',
       },
     ];
   }
@@ -395,7 +399,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Ballots sent back',
         value: formatCompactNumber(t.abroadReturned.numerator),
-        detail: t.abroadReturned.rate !== null ? `${capitalize(perHundred(t.abroadReturned.rate))} sent out` : 'Not reported',
+        detail: t.abroadReturned.rate !== null ? `${capitalize(perHundred(t.abroadReturned.rate))} sent out` : 'No usable number',
         technical: `${n(t.abroadReturned.numerator)} returned (EAVS ${SURVEY_ITEM_YEAR} B11a)`,
       },
       {
@@ -406,9 +410,9 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       },
       {
         label: 'Arrived too late',
-        value: pct(t.abroadLate),
-        detail: 'Of rejected ballots, in the typical state',
-        technical: 'Median of eavs_uocava_late_rejection_share, 50 states and D.C.',
+        value: pct(t.abroadLate?.median ?? null),
+        detail: `Of rejected ballots, in the typical one of ${t.abroadLate?.count ?? 0} states that gave reasons`,
+        technical: 'Median of eavs_uocava_late_rejection_share, counting D.C. as a state',
       },
     ];
   }
@@ -425,19 +429,19 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       },
       {
         label: 'States that require an audit',
-        value: states(t.laws.filter((r) => Boolean(r.vv_audit_statute_required_flag)).length),
+        value: withRule((r) => Boolean(r.vv_audit_statute_required_flag)),
         detail: 'A law requires checking results after the election',
         technical: 'vv_audit_statute_required_flag = true',
       },
       {
         label: 'States that allow or require the strongest audits',
-        value: states(t.laws.filter((r) => Boolean(r.vv_rla_authorized_or_required_flag)).length),
+        value: withRule((r) => Boolean(r.vv_rla_authorized_or_required_flag)),
         detail: 'Officials call these “risk-limiting audits”',
         technical: 'vv_rla_authorized_or_required_flag = true',
       },
       {
         label: 'Typical wait to vote',
-        value: wait !== null ? `${wait.toFixed(1)} min` : 'Not reported',
+        value: wait !== null ? `${wait.toFixed(1)} min` : 'No usable number',
         detail: `Estimate for the typical county, ${store.waitYear}`,
         technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state estimate; ${n(universe.length)} counties`,
       },
@@ -455,13 +459,13 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     },
     {
       label: `States at ${highPct}% or higher`,
-      value: states(rep.above90Count),
+      value: countStates(rep.states.filter((s) => s.reported >= HIGH_REPORTING_THRESHOLD).map((s) => s.stateAbbr)),
       detail: 'Answered nearly everything',
       technical: `reported_of_applicable_share >= ${HIGH_REPORTING_THRESHOLD}`,
     },
     {
       label: `States below ${lowPct}%`,
-      value: states(rep.below80Count),
+      value: countStates(rep.below80.map((s) => s.stateAbbr)),
       detail: `Left more than ${fractionWords(1 - LOW_REPORTING_THRESHOLD)} of the questions unanswered`,
       technical: `reported_of_applicable_share < ${LOW_REPORTING_THRESHOLD}`,
     },

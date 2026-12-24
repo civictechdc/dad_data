@@ -33,6 +33,8 @@
     "mail-lifecycle-funnel-7state": {"kind": "dataset", "path": "answers/contracts/mail_lifecycle_funnel_7state.json", "object": "mail_lifecycle_funnel_7state", "catalogId": "urn:dad-data:dataset:mail_lifecycle_funnel_7state", "role": "derived", "origin": "rule"},
     "county-polling-shock-features": {"kind": "dataset", "path": "answers/contracts/county_polling_shock_features.json", "object": "county_polling_shock_features", "catalogId": "urn:dad-data:dataset:county_polling_shock_features", "role": "derived", "origin": "rule"},
     "county-election-budgets-harmonized": {"kind": "dataset", "path": "answers/contracts/county_election_budgets_harmonized.json", "object": "county_election_budgets_harmonized", "catalogId": "urn:dad-data:dataset:county_election_budgets_harmonized", "role": "derived", "origin": "rule"},
-    "checked-answers": {"kind": "dataset", "path": "answers/contracts/checked_answers.json", "object": "checked_answers", "catalogId": "urn:dad-data:dataset:checked_answers", "role": "source_record", "origin": "rule"}
+    "checked-answers": {"kind": "dataset", "path": "answers/contracts/checked_answers.json", "object": "checked_answers", "catalogId": "urn:dad-data:dataset:checked_answers", "role": "source_record", "origin": "rule"},
+    "numbers-by-state": {"kind": "dataset", "path": "answers/contracts/numbers_by_state.json", "object": "numbers_by_state", "catalogId": "urn:dad-data:dataset:numbers_by_state", "role": "derived", "origin": "rule"},
+    "values-by-place": {"kind": "dataset", "path": "answers/contracts/values_by_place.json", "object": "values_by_place", "catalogId": "urn:dad-data:dataset:values_by_place", "role": "derived", "origin": "rule"}
   }
 }

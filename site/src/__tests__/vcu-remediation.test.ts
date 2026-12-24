@@ -100,7 +100,7 @@ test('PARQUET_TABLE_COLUMNS matches live catalog schema requirements and drops n
       ['dim-state', 'enriched/companions/dimensions/dim_state.parquet'],
       ['dim-county-2022', 'enriched/companions/dimensions/dim_county_2022.parquet'],
       ['dim-vcu-jurisdiction', 'enriched/companions/dimensions/dim_vcu_jurisdiction.parquet'],
-      ['state-rates', 'processed/state_rates.parquet'],
+      ['timeseries', 'cleaned/timeseries.parquet'],
       ['mart-1-turnout-residual-votes', 'enriched/companions_local/marts/mart_1_turnout_residual_votes.parquet'],
       ['mart-2-mail-rejection-lost-votes', 'enriched/companions_local/marts/mart_2_mail_rejection_lost_votes.parquet'],
       ['mart-3-list-maintenance-policy', 'enriched/companions_local/marts/mart_3_list_maintenance_policy.parquet'],
@@ -125,7 +125,7 @@ test('PARQUET_TABLE_COLUMNS matches live catalog schema requirements and drops n
   }
 });
 
-test('VT shift quarantine guards mart_7 and marts while preserving intact statewide rates via stateRates and timeseries fallback', async () => {
+test('VT shift quarantine guards mart_7 and marts while the rates of the state still add up', async () => {
   const baseTables = {
     dimStates: [
       { State_Abbr: 'VT', state_fips: '50', state_full: 'Vermont', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
@@ -153,11 +153,12 @@ test('VT shift quarantine guards mart_7 and marts while preserving intact statew
     ericTimeline: [],
   };
 
-  // Case A: explicit stateRates present
+  // Case A: one row for the whole state in the year with mixed-up rows, and one for the county in the year without
   const storeA = buildCoreStoreFromTables({
     ...baseTables,
-    stateRates: [
-      { Year: 2024, State_Abbr: 'VT', regist_tot: 500986, turnout_tot: 361604, mail_ret: 237565, mail_rej_tot: 467, mail_rejection_rate: 467 / 237565, remov_tot: 45202, purge_rate: 45202 / 500986 },
+    timeseries: [
+      { Year: 2024, State_Abbr: 'VT', FIPSCode: '5000710675', county_fips: '50007', regist_tot: 500986, turnout_tot: 361604, mail_ret: 237565, mail_rej_tot: 467, remov_tot: 45202, turnout_ed: 120000, pollplace_ed_tot: 250, dropbox_tot: 150, regist_actv: 450000 },
+      { Year: 2022, State_Abbr: 'VT', FIPSCode: '5000710675', county_fips: '50007', regist_tot: 110000, turnout_tot: 68000, remov_tot: 7700 },
     ],
   });
 
@@ -184,12 +185,13 @@ test('VT shift quarantine guards mart_7 and marts while preserving intact statew
     assert.ok(vt);
     const vtMail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
     assert.ok(vtMail && vtMail.value !== null && Math.abs(vtMail.value - 467 / 237565) < 1e-6);
+    assert.equal(vt.measures.find((m) => m.key === 'voters_per_polling_place')?.value, 480);
+    assert.ok(Math.abs(vt.measures.find((m) => m.key === 'dropboxes_per_100k')!.value! - (150 / 450000) * 100_000) < 1e-6);
   });
 
-  // Case B: state-rates absent (internal in catalog) -> timeseries pairwise fallback supplies intact VT shift-year totals while ignoring -99/-88 sentinels
+  // Case B: codes for "not available" (-99, -88, -77) are blanks, and a row with only one of a rate's two counts is left out
   const storeB = buildCoreStoreFromTables({
     ...baseTables,
-    stateRates: [],
     timeseries: [
       { Year: 2024, State_Abbr: 'VT', regist_tot: 300000, turnout_tot: 210000, mail_ret: 137565, mail_rej_tot: 267, remov_tot: 25202 },
       { Year: 2024, State_Abbr: 'VT', regist_tot: 200986, turnout_tot: 151604, mail_ret: 100000, mail_rej_tot: 200, remov_tot: 20000 },
@@ -212,13 +214,12 @@ test('VT shift quarantine guards mart_7 and marts while preserving intact statew
     assert.ok(vtPurge && vtPurge.value !== null && Math.abs(vtPurge.value - 45202 / 500986) < 1e-6);
   });
 
-  // Case C: VT shift-year fallback coverage < 50% must fail closed (value: null)
+  // Case C: offices with under half of the voters are too few for a state number
   const storeC = buildCoreStoreFromTables({
     ...baseTables,
-    stateRates: [],
     timeseries: [
-      { Year: 2024, State_Abbr: 'VT', mail_ret: 20000, mail_rej_tot: 100 },
-      { Year: 2024, State_Abbr: 'VT', mail_ret: 80000, mail_rej_tot: -99 },
+      { Year: 2024, State_Abbr: 'VT', regist_tot: 20000, mail_ret: 20000, mail_rej_tot: 100 },
+      { Year: 2024, State_Abbr: 'VT', regist_tot: 80000, mail_ret: 80000, mail_rej_tot: -99 },
     ],
   });
 
@@ -226,29 +227,8 @@ test('VT shift quarantine guards mart_7 and marts while preserving intact statew
     const vt = await getStateDetail('VT', 2024);
     assert.ok(vt);
     const vtMail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
-    assert.equal(vtMail?.value, null, 'VT fallback with 20% paired coverage must fail closed');
-  });
-
-  // Case D: stateRates present WITHOUT polling/dropbox cols + timeseries supplied -> both survive
-  const storeD = buildCoreStoreFromTables({
-    ...baseTables,
-    stateRates: [
-      { Year: 2024, State_Abbr: 'VT', regist_tot: 500986, turnout_tot: 361604, mail_ret: 237565, mail_rej_tot: 467, mail_rejection_rate: 467 / 237565, remov_tot: 45202, purge_rate: 45202 / 500986 },
-    ],
-    timeseries: [
-      { Year: 2024, State_Abbr: 'VT', turnout_ed: 120000, pollplace_ed_tot: 250, dropbox_tot: 150, regist_actv: 450000 },
-    ],
-  });
-
-  await withCoreStoreForTest(storeD, async () => {
-    const vt = await getStateDetail('VT', 2024);
-    assert.ok(vt);
-    const vtMail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
-    const vtPoll = vt.measures.find((m) => m.key === 'voters_per_polling_place');
-    const vtDrop = vt.measures.find((m) => m.key === 'dropboxes_per_100k');
-    assert.ok(vtMail && vtMail.value !== null && Math.abs(vtMail.value - 467 / 237565) < 1e-6);
-    assert.ok(vtPoll && vtPoll.value !== null && Math.abs(vtPoll.value - 480) < 1e-6);
-    assert.ok(vtDrop && vtDrop.value !== null && Math.abs(vtDrop.value - (150 / 450000) * 100_000) < 1e-6);
+    assert.equal(vtMail?.value, null);
+    assert.equal(vtMail?.formattedValue, 'Too few reported');
   });
 });
 
@@ -277,6 +257,12 @@ test('WI statewide metrics include multi-county cities, Milwaukee surfaces City 
     mart9: [
       { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_53000', fips_10_digit: null, Jurisdiction_Name: 'CITY OF MILWAUKEE - MULTIPLE COUNTIES', county_fips_2022: null, vcu_admin_grain: 'city', is_multi_county_vcu: true, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 319987, eavs_turnout_tot: 248967, eavs_mail_ret: 60000, eavs_mail_rej_tot: 311, eavs_mail_rejection_rate: 311 / 60000, eavs_remov_tot: 24200, eavs_purge_rate_tot: 24200 / 319987 },
       { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_27300', fips_10_digit: null, Jurisdiction_Name: 'CITY OF FRANKLIN - MILWAUKEE COUNTY', county_fips_2022: '55079', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 242919, eavs_turnout_tot: 213832, eavs_mail_ret: 40000, eavs_mail_rej_tot: 180, eavs_mail_rejection_rate: 180 / 40000, eavs_remov_tot: 16000, eavs_purge_rate_tot: 16000 / 242919 },
+    ],
+    timeseries: [
+      { Year: 2024, State_Abbr: 'WI', FIPSCode: '53000', regist_tot: 319987, turnout_tot: 248967, mail_ret: 60000, mail_rej_tot: 311, remov_tot: 24200 },
+      { Year: 2024, State_Abbr: 'WI', FIPSCode: '27300', county_fips: '55079', regist_tot: 242919, turnout_tot: 213832, mail_ret: 40000, mail_rej_tot: 180, remov_tot: 16000 },
+      { Year: 2024, State_Abbr: 'IL', FIPSCode: '1703100000', county_fips: '17031', regist_tot: 3100000, mail_ret: 418282, mail_rej_tot: 3603, remov_tot: 250000 },
+      { Year: 2024, State_Abbr: 'MO', FIPSCode: '2909500000', county_fips: '29095', regist_tot: 480000, mail_ret: 45000, mail_rej_tot: 500, remov_tot: 35000 },
     ],
     errataRows: [],
     ericTimeline: [],
@@ -389,6 +375,15 @@ test('Explore level=town minCoverage80 joins jurisdiction scorecard, metric-spec
 });
 
 test('Explore county peer isolation separates statistical rollups from single-clerk counties, ALFIN carries 2022->2024, and VCU search works', async () => {
+  // Twelve counties of each kind. Middlesex and Los Angeles are the first of theirs.
+  const counties = (['25017', '06037'] as const).flatMap((first, kind) =>
+    Array.from({ length: 12 }, (_, i) => ({
+      county_fips_2022: String(Number(first) + 100 * i).padStart(5, '0'),
+      State_Abbr: kind === 0 ? 'MA' : 'CA',
+      is_statistical_county_rollup: kind === 0,
+      rejected: (kind === 0 ? 1000 : 6000) + 100 * i,
+    })),
+  );
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'MA', state_fips: '25', state_full: 'Massachusetts', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
@@ -396,42 +391,17 @@ test('Explore county peer isolation separates statistical rollups from single-cl
       { State_Abbr: 'CT', state_fips: '09', state_full: 'Connecticut', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
       { State_Abbr: 'ME', state_fips: '23', state_full: 'Maine', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
     ],
-    dimCounties: [
-      { county_fips_2022: '25017', state_fips: '25', State_Abbr: 'MA', county_name: 'MIDDLESEX COUNTY', is_statistical_county_rollup: true },
-      { county_fips_2022: '25025', state_fips: '25', State_Abbr: 'MA', county_name: 'SUFFOLK COUNTY', is_statistical_county_rollup: true },
-      { county_fips_2022: '25021', state_fips: '25', State_Abbr: 'MA', county_name: 'NORFOLK COUNTY', is_statistical_county_rollup: true },
-      { county_fips_2022: '06037', state_fips: '06', State_Abbr: 'CA', county_name: 'LOS ANGELES COUNTY', is_statistical_county_rollup: false },
-      { county_fips_2022: '06073', state_fips: '06', State_Abbr: 'CA', county_name: 'SAN DIEGO COUNTY', is_statistical_county_rollup: false },
-      { county_fips_2022: '06059', state_fips: '06', State_Abbr: 'CA', county_name: 'ORANGE COUNTY', is_statistical_county_rollup: false },
-    ],
-    mart2: [
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25017', is_statistical_county_rollup: true, eavs_mail_ret: 100000, eavs_mail_rej_tot: 1000, eavs_mail_rejection_rate: 0.01 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25025', is_statistical_county_rollup: true, eavs_mail_ret: 100000, eavs_mail_rej_tot: 1100, eavs_mail_rejection_rate: 0.011 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25021', is_statistical_county_rollup: true, eavs_mail_ret: 100000, eavs_mail_rej_tot: 1200, eavs_mail_rejection_rate: 0.012 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06037', is_statistical_county_rollup: false, eavs_mail_ret: 500000, eavs_mail_rej_tot: 30000, eavs_mail_rejection_rate: 0.06 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06073', is_statistical_county_rollup: false, eavs_mail_ret: 500000, eavs_mail_rej_tot: 31000, eavs_mail_rejection_rate: 0.062 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06059', is_statistical_county_rollup: false, eavs_mail_ret: 500000, eavs_mail_rej_tot: 32000, eavs_mail_rejection_rate: 0.064 },
-    ],
-    mart3: [
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25017', is_statistical_county_rollup: true, eavs_regist_tot: 900000 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25025', is_statistical_county_rollup: true, eavs_regist_tot: 500000 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25021', is_statistical_county_rollup: true, eavs_regist_tot: 450000 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06037', is_statistical_county_rollup: false, eavs_regist_tot: 5500000 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06073', is_statistical_county_rollup: false, eavs_regist_tot: 1900000 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06059', is_statistical_county_rollup: false, eavs_regist_tot: 1800000 },
-    ],
+    dimCounties: counties.map((c) => ({ ...c, state_fips: c.county_fips_2022.slice(0, 2), county_name: `COUNTY ${c.county_fips_2022}` })),
+    mart2: counties.map((c) => ({ ...c, Year: 2024, eavs_mail_ret: 100000, eavs_mail_rej_tot: c.rejected, eavs_mail_rejection_rate: c.rejected / 100000 })),
+    mart3: counties.map((c) => ({ ...c, Year: 2024, eavs_regist_tot: 900000 })),
+    timeseries: counties.map((c) => ({
+      Year: 2024, State_Abbr: c.State_Abbr, FIPSCode: `${c.county_fips_2022}00000`, county_fips: c.county_fips_2022, regist_tot: 900000, mail_ret: 100000, mail_rej_tot: c.rejected,
+    })),
     mart6: [
       { Year: 2022, State_Abbr: 'MA', county_fips_2022: '25017', alfin_has_county_gov: false, alfin_unit_scope: 'all_local_units_combined' },
       { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25017', alfin_has_county_gov: null, alfin_unit_scope: null },
     ],
-    mart7: [
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25017', pdb_pct_rural_pop_cen_2020: 4.5 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25025', pdb_pct_rural_pop_cen_2020: 0.1 },
-      { Year: 2024, State_Abbr: 'MA', county_fips_2022: '25021', pdb_pct_rural_pop_cen_2020: 6.0 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06037', pdb_pct_rural_pop_cen_2020: 0.9 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06073', pdb_pct_rural_pop_cen_2020: 3.0 },
-      { Year: 2024, State_Abbr: 'CA', county_fips_2022: '06059', pdb_pct_rural_pop_cen_2020: 0.5 },
-    ],
+    mart7: counties.map((c) => ({ ...c, Year: 2024, pdb_pct_rural_pop_cen_2020: 4.5 })),
     mart9: [
       { Year: 2024, State_Abbr: 'MA', canonical_geo_id: '2502507000', fips_10_digit: '2502507000', Jurisdiction_Name: 'BOSTON CITY', county_fips_2022: '25025', vcu_admin_grain: 'city', is_multi_county_vcu: false, eavs_regist_tot: 438498 },
       { Year: 2024, State_Abbr: 'MA', canonical_geo_id: '2501711000', fips_10_digit: '2501711000', Jurisdiction_Name: 'CAMBRIDGE CITY', county_fips_2022: '25017', vcu_admin_grain: 'city', is_multi_county_vcu: false, eavs_regist_tot: 74616 },
@@ -449,9 +419,9 @@ test('Explore county peer isolation separates statistical rollups from single-cl
     assert.ok(middlesexRow && laRow);
     assert.equal(middlesexRow.isStatisticalCountyRollup, true);
     assert.equal(laRow.isStatisticalCountyRollup, false);
-    // The middle of the two other counties of its kind, as on the county's own page.
-    assert.ok(Math.abs((middlesexRow.peerMedian ?? 0) - 0.0115) < 1e-6, `expected MA rollup peerMedian=0.0115, got ${middlesexRow.peerMedian}`);
-    assert.ok(Math.abs((laRow.peerMedian ?? 0) - 0.063) < 1e-6, `expected CA single-clerk peerMedian=0.063, got ${laRow.peerMedian}`);
+    // The middle of the 11 other counties of its kind, as on the county's own page.
+    assert.ok(Math.abs((middlesexRow.peerMedian ?? 0) - 0.016) < 1e-9, `got ${middlesexRow.peerMedian}`);
+    assert.ok(Math.abs((laRow.peerMedian ?? 0) - 0.066) < 1e-9, `got ${laRow.peerMedian}`);
 
     const middlesexDetail = await getCountyDetail('25017', 2024);
     assert.ok(middlesexDetail);
@@ -527,7 +497,7 @@ test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TI
     dimStates,
     dimCounties,
     dimVcu,
-    stateRates,
+    timeseries,
     mart1,
     mart2,
     mart3,
@@ -541,7 +511,7 @@ test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TI
     readLocalParquet('enriched/companions/dimensions/dim_state.parquet', PARQUET_TABLE_COLUMNS['dim-state']),
     readLocalParquet('enriched/companions/dimensions/dim_county_2022.parquet', PARQUET_TABLE_COLUMNS['dim-county-2022']),
     readLocalParquet('enriched/companions/dimensions/dim_vcu_jurisdiction.parquet', PARQUET_TABLE_COLUMNS['dim-vcu-jurisdiction']),
-    readLocalParquet('processed/state_rates.parquet', PARQUET_TABLE_COLUMNS['state-rates']),
+    readLocalParquet('cleaned/timeseries.parquet', PARQUET_TABLE_COLUMNS['timeseries']),
     readLocalParquet('enriched/companions_local/marts/mart_1_turnout_residual_votes.parquet', PARQUET_TABLE_COLUMNS['mart-1-turnout-residual-votes']),
     readLocalParquet('enriched/companions_local/marts/mart_2_mail_rejection_lost_votes.parquet', PARQUET_TABLE_COLUMNS['mart-2-mail-rejection-lost-votes']),
     readLocalParquet('enriched/companions_local/marts/mart_3_list_maintenance_policy.parquet', PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']),
@@ -557,7 +527,7 @@ test('End-to-end verification against local Tier-C Parquets (when EAVS_VERIFY_TI
     dimStates,
     dimCounties,
     dimVcu,
-    stateRates,
+    timeseries,
     mart1,
     mart2,
     mart3,
