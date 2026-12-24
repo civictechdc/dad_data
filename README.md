@@ -42,20 +42,22 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **Company names** become one name for each company that sells election equipment with `"join": {"election_company": {"name": "raw.COLUMN"}}`.
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
 - **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
-- **A csv file with no header** needs `"names"`, a list of its columns in order.
+- **A file with no header** needs `"names"`, a list of its columns in order. With `"header"` too, the list replaces a header whose names are missing or repeat.
+- **Many files with the same columns**, such as one for each year, can be one server. `"file"` is the rest of the address, with a name in braces such as `{year}`, and `"each": {"year": [2022, 2024]}` lists its values. Each value is a column too.
 - **A text file with no separators** uses the format `fixed`. Its `"columns"` give each column's first and last position in a line.
 - **A table in a PDF** uses the format `pdf`, with the `"page"` (a number, the first and last of several such as `[10, 30]`, or `"all"`) and the left and right side of each of its `"columns"`, in points. Every line of text becomes a row, so the `"where"` has to pick the rows to keep.
 - **A heading that stands only in a row above the ones it is about**, such as a county's name, needs `"line": true`, which numbers the rows. A window function in `"values"`, ordered by `whole(raw.line)`, then carries the heading down, as in `nm_hand_counts`.
-- **Text on a web page** uses the format `html`. Its `"columns"` name the heading that each column's text is under. A page is one row, with each paragraph on its own line.
+- **Text on a web page** uses the format `html`. Its `"columns"` name the heading that each column's text is under. A page is one row, with each paragraph on its own line. For a table on the page, name its first column in `"table"` instead.
 - **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A name with dots, such as `area.features`, leads to a part inside another part. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`. Answers that come in pages need `"next"`, the part that holds the next page's address.
 - **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for. `"search": {"COLUMN": "LIST.csv"}` asks only for rows that hold any of the `words` on a list in `sources/`, such as `election_companies.csv`.
-- **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`.
+- **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`. For ballots that rank candidates, `ranked_votes` counts how many hold the same choices in the same order, from the same system's JSON files.
 - **A csv file with a few broken rows** can say how many may be left out, in `"bad_rows"`.
 - **Two tables on one sheet** are read as two servers. `"last_row"` stops the first one.
 - **Federal grants** use the format `usaspending`, with `"filters"` in USAspending's own terms and the `"columns"` to ask for.
 - **Files that each hold some columns of the same rows**, such as Census survey tables, need `"group": true` and `max(raw.COLUMN)`.
 - **A file inside a zip** needs `"member"`. A `*` in it reads every file that fits as one table, and a very wide file can list the `"columns"` to keep. Tables that share an address share one download.
 - **A table that needs several others** has a `.sql` file next to its contract, such as `tribal_aiannh_county_2024`.
+- **A publisher that refuses programs** needs `"by_hand": true`. The build then stops and says which file to download in a browser and where to save it.
 - **A list kept in this repository** is a server with `"type": "local"` and a `path`, such as `survey_answers`.
 - **A new kind of file** needs one function in `read.py`.
 
@@ -70,7 +72,7 @@ Each row it names needs an answer:
 
 ## Privacy
 
-Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"`. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
+Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"` and leave it out of `"columns"`. To keep it, list every value it may hold, as in `"only_values": {"voter_id": ["none", "strict_photo"]}`. Any other value stops the build. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
 
 ## Test
 
@@ -95,7 +97,7 @@ Every pull request runs both, and builds the answer tables from the public sourc
 
 Write a rule once. One about a column that many tables share goes in that column's file in `shared/`. One that compares tables, or counts the same way in many of them, goes in `numbers_by_state` or `values_by_place`.
 
-About 90 sources are still finished files that older Python made. `made_by` in `sources.json` names the script, which you can read or run in [eavs_clc at commit 652605c](https://github.com/mikewolfd/eavs_clc/tree/652605c73ae9f08d34584ef36ab6b68e43ac17a0), the last one to hold them all. `not recorded` means that no code for the file was ever saved. To replace one, add the source to `sources/` and delete its `made_by`.
+A source with `made_by` in `sources.json` is still a finished file that older Python made. `made_by` names the script, which you can read or run in [eavs_clc at commit 652605c](https://github.com/mikewolfd/eavs_clc/tree/652605c73ae9f08d34584ef36ab6b68e43ac17a0), the last one to hold them all. `not recorded` means that no code for the file was ever saved. To replace one, add the source to `sources/` and delete its `made_by`.
 
 To add or change a table:
 

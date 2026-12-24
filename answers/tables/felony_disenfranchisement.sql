@@ -1,18 +1,11 @@
 -- People who can't vote because of a felony conviction, by state and year.
-SELECT "Year", "State_Abbr",
-       max(total_disenfranchised) FILTER (WHERE people = 'total') AS total,
-       max(pct_disenfranchised) FILTER (WHERE people = 'total') AS total_pct,
-       max(disenfranchisement_category) FILTER (WHERE people = 'total') AS category,
-       max(total_disenfranchised) FILTER (WHERE people = 'black') AS black,
-       max(pct_disenfranchised) FILTER (WHERE people = 'black') AS black_pct,
-       max(total_disenfranchised) FILTER (WHERE people = 'latino') AS latino,
-       max(pct_disenfranchised) FILTER (WHERE people = 'latino') AS latino_pct
-FROM (
-  SELECT *, CASE WHEN code(demographic_group) = 'total' THEN 'total'
-                 WHEN regexp_like(code(demographic_group), 'black|african') THEN 'black'
-                 WHEN regexp_like(code(demographic_group), 'latino|latinx|hisp') THEN 'latino' END AS people
-  FROM sentencing_project_locked_out
-  WHERE "State_Abbr" <> 'US'
-    AND coalesce(code(state_name), '') NOT IN ('total', 'united states', 'u.s.', 'us', 'national')
-) p
-GROUP BY "Year", "State_Abbr"
+SELECT t."Year", t."State_Abbr", t.total, round(t.share * 100, 2) AS total_pct,
+       CASE WHEN t.total = 0 THEN 'No restrictions'
+            WHEN t.post_sentence IS NOT NULL THEN 'Prison, parole, probation & post-sentence'
+            WHEN t.parole IS NOT NULL THEN 'Prison, parole & probation'
+            ELSE 'Prison only' END AS category,
+       b.total AS black, round(b.share * 100, 2) AS black_pct, l.total AS latino, round(l.share * 100, 2) AS latino_pct
+FROM felony_disenfranchisement_2024 t
+JOIN felony_disenfranchisement_2024 b ON b."Year" = t."Year" AND b."State_Abbr" = t."State_Abbr" AND b.people = 'Black'
+JOIN felony_disenfranchisement_2024 l ON l."Year" = t."Year" AND l."State_Abbr" = t."State_Abbr" AND l.people = 'Latino'
+WHERE t.people = 'total'

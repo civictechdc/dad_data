@@ -57,13 +57,12 @@ WITH nevada AS (
   FROM georgia_mail_ballots
   WHERE upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY')
 ), pennsylvania AS (
-  SELECT "Year", coalesce(county_fips_2022, '42000') AS county_fips_2022, county_name, coalesce(ballot_count, 0.0) AS ballots,
-         upper(coalesce(ballot_application_disposition, '')) LIKE 'DECL%' AS was_declined, upper(coalesce(ballot_status, '')) AS status,
-         CASE WHEN upper(coalesce(ballot_status, '')) <> 'CANCELLED' THEN 'none'
-              WHEN regexp_like(upper(coalesce(ballot_status_reason, '')), 'UNDELIVERABLE|UND BATCH') THEN 'undeliverable'
-              WHEN regexp_like(upper(coalesce(ballot_status_reason, '')), 'REPLACED|LABEL CANCELLED|VOTER CANCELLED') THEN 'spoiled'
-              ELSE 'rejected' END AS cancellation, ballot_status_reason AS reason
-  FROM pennsylvania_mail_ballots
+  SELECT "Year", county_fips_2022, county_name, ballots, upper(application) LIKE 'DECL%' AS was_declined, upper(status) AS status,
+         CASE WHEN upper(status) <> 'CANCELLED' THEN 'none'
+              WHEN regexp_like(upper(reason), 'UNDELIVERABLE|UND BATCH') THEN 'undeliverable'
+              WHEN regexp_like(upper(reason), 'REPLACED|LABEL CANCELLED|VOTER CANCELLED') THEN 'spoiled'
+              ELSE 'rejected' END AS cancellation, reason
+  FROM pa_mail_ballots_by_status
 ), state_ballots AS (
   SELECT 'ME' AS "State_Abbr", "Year", county_fips_2022, county_name, CASE WHEN is_uocava THEN 'uocava_mail' ELSE 'domestic_mail' END AS mail_channel,
          concat('me_absentee_summary_', "Year", 'g') AS source_dataset_id, ballots, true AS is_requested, true AS is_issued,

@@ -60,7 +60,8 @@ WITH rates AS (
          n.* EXCEPT ("Year", "State_Abbr"), q.* EXCEPT ("Year", "State_Abbr"),
          m.* EXCEPT ("Year", "State_Abbr"),
          p."Year" IS NOT NULL AS has_policy_survey,
-         v.* EXCEPT ("Year", "State_Abbr"), i.* EXCEPT ("Year", "State_Abbr"), g.* EXCEPT ("State_Abbr"),
+         v.* EXCEPT ("Year", "State_Abbr"), i.* EXCEPT ("Year", "State_Abbr"),
+         g.overall AS map_overall_score, g.overall / g.most_possible AS map_overall_score_pct, g.year_read AS map_score_year,
          j.* EXCEPT ("Year", "State_Abbr"), b.* EXCEPT ("Year", "State_Abbr"), o.* EXCEPT ("Year", "State_Abbr"),
          w.* EXCEPT ("Year", county_fips_2022, county_source), k.state_nvra_removals_statewide,
          coalesce(w.county_source, CASE WHEN k."Year" IS NOT NULL THEN 'ky_removals' END) AS state_nvra_source,
@@ -85,7 +86,7 @@ WITH rates AS (
   LEFT JOIN membership m ON m."Year" = c."Year" AND m."State_Abbr" = c."State_Abbr"
   LEFT JOIN covi v ON v."Year" = c."Year" AND v."State_Abbr" = c."State_Abbr"
   LEFT JOIN sdi_2_0 i ON i."Year" = c."Year" AND i."State_Abbr" = c."State_Abbr"
-  LEFT JOIN map_scores g ON c."Year" >= 2024 AND g."State_Abbr" = c."State_Abbr"
+  LEFT JOIN map_policy_scores g ON c."Year" >= 2024 AND g."State_Abbr" = c."State_Abbr"
   LEFT JOIN jloffredo j ON j."Year" = c."Year" AND j."State_Abbr" = c."State_Abbr"
   LEFT JOIN bills b ON b."Year" = c."Year" AND b."State_Abbr" = c."State_Abbr"
   LEFT JOIN openstates_bills o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"

@@ -1,0 +1,44 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:felony_disenfranchisement_2024",
+  "version": "1.0.0",
+  "name": "People who can't vote because of a felony conviction",
+  "status": "active",
+  "description": {
+    "purpose": "How many citizens in each state couldn't vote in 2024 because of a felony conviction, by where they were in their sentence.",
+    "limitations": "These are the publisher's estimates, not counts. People of any race can also be Latino."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sentencingproject.org/reports/locked-out-2024-four-million-denied-voting-rights-due-to-a-felony-conviction/"}],
+  "servers": [
+    {"server": "total", "type": "api", "location": "https://www.sentencingproject.org/app/uploads/2024/10/Locked-Out-2024-Four-Million-Denied-Voting-Rights-Due-to-a-Felony-Conviction.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 20, "columns": {"state": [0, 125], "prison": [125, 170], "parole": [170, 216], "probation": [216, 280], "jail": [280, 331], "post_sentence": [331, 395], "total": [395, 446], "eligible": [446, 530], "share": [530, 612]}, "add": {"people": "total"}}}]},
+    {"server": "Black", "type": "api", "location": "https://www.sentencingproject.org/app/uploads/2024/10/Locked-Out-2024-Four-Million-Denied-Voting-Rights-Due-to-a-Felony-Conviction.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 21, "columns": {"state": [0, 125], "prison": [125, 170], "parole": [170, 216], "probation": [216, 280], "jail": [280, 331], "post_sentence": [331, 395], "total": [395, 446], "eligible": [446, 530], "share": [530, 612]}, "add": {"people": "Black"}}}]},
+    {"server": "Latino", "type": "api", "location": "https://www.sentencingproject.org/app/uploads/2024/10/Locked-Out-2024-Four-Million-Denied-Voting-Rights-Due-to-a-Felony-Conviction.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": 22, "columns": {"state": [0, 125], "prison": [125, 170], "parole": [170, 216], "probation": [216, 280], "jail": [280, 331], "post_sentence": [331, 395], "total": [395, 446], "eligible": [446, 530], "share": [530, 612]}, "add": {"people": "Latino"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "felony_disenfranchisement_2024",
+      "name": "felony_disenfranchisement_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state": {"name": "raw.state"}}, "where": "state.state_fips IS NOT NULL"}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 150},
+        {"id": "parts_add_up", "description": "The parts add up to the total, give or take rounding.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"State_Abbr\", people FROM ${object} WHERE abs(coalesce(prison, 0) + coalesce(parole, 0) + coalesce(probation, 0) + coalesce(jail, 0) + coalesce(post_sentence, 0) - total) > 3) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "2024"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "people", "logicalType": "string", "physicalType": "Utf8", "description": "Everyone (total), Black citizens or Latino citizens.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.people"},
+        {"name": "prison", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People in prison. Empty where being in prison doesn't take away the vote.", "transformLogic": "whole(raw.prison)"},
+        {"name": "parole", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People on parole. Empty where it doesn't take away the vote.", "transformLogic": "whole(raw.parole)"},
+        {"name": "probation", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People on probation for a felony. Empty where it doesn't take away the vote.", "transformLogic": "whole(raw.probation)"},
+        {"name": "jail", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People in jail for a felony.", "transformLogic": "whole(raw.jail)"},
+        {"name": "post_sentence", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People who finished their sentence and still can't vote. Empty where the vote comes back.", "transformLogic": "whole(raw.post_sentence)"},
+        {"name": "total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Everyone who couldn't vote because of a felony conviction.", "required": true, "transformLogic": "whole(raw.total)"},
+        {"name": "eligible", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Citizens of voting age.", "required": true, "transformLogic": "whole(raw.eligible)"},
+        {"name": "share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of citizens of voting age who couldn't vote because of a felony conviction, from 0 to 1.", "required": true, "transformLogic": "percent(raw.share || '%')"}
+      ]
+    }
+  ]
+}

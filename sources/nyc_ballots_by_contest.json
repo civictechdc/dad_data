@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nyc_ballots_by_contest",
+  "version": "1.0.0",
+  "name": "Ballots and votes in New York City, by borough and contest",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots New York City counted in each citywide contest of the last two November elections, and how many votes, from its counts by election district.",
+    "limitations": "Covers contests that the whole city voted on. The lost votes are ballots minus votes, so they don't tell a contest left blank from one with too many marks."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.vote.nyc/page/election-results-summary"}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://www.vote.nyc/sites/default/files/pdf/election_results/2024/20241105General%20Election/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "file": "{contest} Citywide EDLevel.csv", "each": {"contest": ["00000100000Citywide President Vice President", "00000800000Citywide United States Senator", "00050100000Citywide Amendment to Protect Against Unequal Treatment", "00050200000Citywide Cleaning Public Property", "00050300000Citywide Additional Estimates of the Cost of Proposed Laws and Updates to Budget Deadlines", "00050400000Citywide More Notice and Time Before Votes on Public Safety Legislation", "00050500000Citywide Capital Planning", "00050600000Citywide Minority and Women-Owned Business Enterprises (MWBEs), Film Permits, and Archive Review Boards"]}, "names": ["label_1", "label_2", "label_3", "label_4", "label_5", "label_6", "label_7", "label_8", "label_9", "label_10", "label_11", "district", "precinct", "county", "status", "election", "party", "office", "key", "votes_allowed", "line_name", "votes"], "add": {"year": 2024}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://www.vote.nyc/sites/default/files/pdf/election_results/2026/20261103General%20Election/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "file": "{contest} Citywide EDLevel.csv", "each": {"contest": ["00000500000Citywide Governor Lieutenant Governor", "00000600000Citywide State Comptroller", "00000700000Citywide Attorney General", "00050100000Citywide Proposed Charter Amendment Speed Up Process for Granting a Revocable Consent to Use Public Space", "00050200000Citywide Proposed Charter Amendment Reduce City Contractor Paperwork; Require Regular Meetings of Procurement Policy Board", "00050300000Citywide Proposed Charter Amendment Speed Up Street Safety Projects, Disposition of Unused City Property, Office Leasing", "00050400000Citywide Proposed Charter Amendment Simplify Building Permitting and Move Waterfront Permitting to Department of Buildings", "00050500000Citywide Proposed Charter Amendment Set Contribution Targets for Rainy Day Fund to Promote Sufficient Budgetary Reserves"]}, "names": ["label_1", "label_2", "label_3", "label_4", "label_5", "label_6", "label_7", "label_8", "label_9", "label_10", "label_11", "district", "precinct", "county", "status", "election", "party", "office", "key", "votes_allowed", "line_name", "votes"], "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "nyc_ballots_by_contest",
+      "name": "nyc_ballots_by_contest",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"is_ballots": "lower(raw.line_name) IN ('public counter', 'manually counted emergency', 'absentee / military', 'federal', 'affidavit')"}, "join": {"county": {"state": "NY", "name": "raw.county"}}, "group": true}}],
+      "quality": [
+        {"id": "every_borough", "description": "Every contest has all five boroughs.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", contest FROM ${object} GROUP BY \"Year\", contest HAVING count(*) <> 5) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "contest", "logicalType": "string", "physicalType": "Utf8", "description": "The office or question voted on.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.office"},
+        {"name": "ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Ballots counted, by machine and by hand.", "required": true, "transformLogic": "sum(CASE WHEN raw.is_ballots THEN whole(raw.votes) END)"},
+        {"name": "votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Votes for every candidate or answer, write-ins included.", "required": true, "transformLogic": "sum(CASE WHEN NOT raw.is_ballots THEN whole(raw.votes) END)"},
+        {"name": "lost_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots without a vote that counts in this contest.", "required": true, "transformLogic": "sum(CASE WHEN raw.is_ballots THEN whole(raw.votes) ELSE -whole(raw.votes) END)"}
+      ]
+    }
+  ]
+}

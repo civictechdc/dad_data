@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "The plant that sorts letters for each three-digit ZIP area, and the post offices that deliver to each ZIP code, on the day the Postal Service made its file.",
-    "limitations": "Covers bulk business letters (USPS Marketing Mail), the only letters the file lists for every ZIP code. The Postal Service replaces the file every day and keeps no old ones."
+    "limitations": "Covers bulk business letters (USPS Marketing Mail), the only letters the file lists for every ZIP code. The Postal Service replaces the file every day and keeps no old ones. Its site refuses programs, so the file has to be downloaded in a browser."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://fast.usps.com/fast/fastApp/resources/dropShipFiles.action"}],
   "servers": [
-    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=MAILDIRECTIONv4.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "member": "MAILDIRECTIONv4", "columns": {"record": [1, 1], "zip": [2, 6], "route": [7, 10], "dropship_key": [11, 19], "discount": [20, 20], "mail_class": [22, 31], "shape": [32, 41], "starts": [42, 49], "ends": [50, 57], "label": [88, 131], "made_on": [19, 26]}}}]}
+    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=MAILDIRECTIONv4.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "fixed", "member": "MAILDIRECTIONv4", "columns": {"record": [1, 1], "zip": [2, 6], "route": [7, 10], "dropship_key": [11, 19], "discount": [20, 20], "mail_class": [22, 31], "shape": [32, 41], "starts": [42, 49], "ends": [50, 57], "label": [88, 131], "made_on": [19, 26]}}}]}
   ],
   "schema": [
     {

@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:pa_mail_ballots_by_status",
+  "version": "1.0.0",
+  "name": "Pennsylvania mail ballots by what happened to them",
+  "status": "active",
+  "description": {
+    "purpose": "How many mail ballot applications and ballots in each county were accepted, canceled or never came back, and why, in the last two November elections.",
+    "limitations": "The state publishes one row per voter. This table asks the state's server for totals only, so no voter's row is downloaded. The 2020 and 2022 files don't say what happened to a ballot."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://data.pa.gov"}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://data.pa.gov/resource/3q5t-ddp8.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "group": {"county": "countyname", "application": "ballot_application_disposition", "status": "ballot_status", "reason": "ballot_status_reason"}, "add": {"year": 2024}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://data.pa.gov/resource/nbwd-pfn4.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "group": {"county": "countyname", "application": "ballot_application_disposition", "status": "ballot_status", "reason": "ballot_status_reason"}, "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "pa_mail_ballots_by_status",
+      "name": "pa_mail_ballots_by_status",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "PA", "name": "raw.county"}}}}],
+      "quality": [
+        {"id": "every_county", "description": "Each election has all 67 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(DISTINCT county_fips_2022) <> 67) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_name", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_name.json"}]},
+        {"name": "application", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the county approved the application.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "coalesce(raw.application, 'not given')"},
+        {"name": "status", "logicalType": "string", "physicalType": "Utf8", "description": "What happened to the ballot, in the state's words.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "coalesce(raw.status, 'not given')"},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "Why, in the state's words.", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "transformLogic": "coalesce(raw.reason, 'not given')"},
+        {"name": "ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Applications with this result.", "required": true, "transformLogic": "whole(raw.row_count)"}
+      ]
+    }
+  ]
+}

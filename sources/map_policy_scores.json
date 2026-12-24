@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:map_policy_scores",
+  "version": "1.0.0",
+  "name": "State voting laws scored by the Movement Advancement Project",
+  "status": "active",
+  "description": {
+    "purpose": "One group's score for each state's voting laws, in six subjects and overall.",
+    "limitations": "A judgment, not a count: the Movement Advancement Project chooses the laws and the points. Laws that it says make voting harder take points away. The page has no date and shows only the latest scores."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.mapresearch.org/democracy-maps/ratings_by_state"}],
+  "servers": [
+    {"server": "ratings", "type": "api", "location": "https://www.mapresearch.org/democracy-maps/ratings_by_state", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "html", "table": "State"}}]}
+  ],
+  "schema": [
+    {
+      "id": "map_policy_scores",
+      "name": "map_policy_scores",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state": {"name": "raw.state"}}}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 51},
+        {"id": "subjects_add_up", "description": "The six subjects add up to the overall score.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"State_Abbr\" FROM ${object} WHERE abs(voter_registration + representation_participation + voting_in_person + voting_by_mail + election_security + independence_integrity - overall) > 0.001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "voter_registration", "logicalType": "number", "physicalType": "Float64", "description": "Points for voter registration.", "required": true, "transformLogic": "number(split_part(raw.voter_registration, '/', 1))"},
+        {"name": "representation_participation", "logicalType": "number", "physicalType": "Float64", "description": "Points for representation and participation.", "required": true, "transformLogic": "number(split_part(raw.representation_participation, '/', 1))"},
+        {"name": "voting_in_person", "logicalType": "number", "physicalType": "Float64", "description": "Points for voting in person.", "required": true, "transformLogic": "number(split_part(raw.voting_in_person, '/', 1))"},
+        {"name": "voting_by_mail", "logicalType": "number", "physicalType": "Float64", "description": "Points for voting by mail.", "required": true, "transformLogic": "number(split_part(raw.voting_by_mail, '/', 1))"},
+        {"name": "election_security", "logicalType": "number", "physicalType": "Float64", "description": "Points for election security.", "required": true, "transformLogic": "number(split_part(raw.election_security, '/', 1))"},
+        {"name": "independence_integrity", "logicalType": "number", "physicalType": "Float64", "description": "Points for independence and integrity.", "required": true, "transformLogic": "number(split_part(raw.independence_integrity, '/', 1))"},
+        {"name": "overall", "logicalType": "number", "physicalType": "Float64", "description": "Points for all six subjects.", "required": true, "transformLogic": "number(raw.overallscore)"},
+        {"name": "year_read", "logicalType": "integer", "physicalType": "Int64", "description": "The year these scores were on the page.", "required": true, "transformLogic": "2026"},
+        {"name": "most_possible", "logicalType": "number", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Float64", "description": "The most points a state could get.", "required": true, "transformLogic": "number(split_part(raw.voter_registration, '/', 2)) + number(split_part(raw.representation_participation, '/', 2)) + number(split_part(raw.voting_in_person, '/', 2)) + number(split_part(raw.voting_by_mail, '/', 2)) + number(split_part(raw.election_security, '/', 2)) + number(split_part(raw.independence_integrity, '/', 2))"}
+      ]
+    }
+  ]
+}
