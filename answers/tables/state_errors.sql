@@ -4,7 +4,6 @@ WITH known AS (
          bool_or(array_has(marks, 'error')) AS any_error,
          bool_or(array_has(marks, 'turnout')) AS turnout_error,
          bool_or(array_has(marks, 'blanks_in_other')) AS blanks_in_other,
-         bool_or(array_has(marks, 'town_codes_shifted')) AS town_codes_shifted,
          bool_or(array_has(marks, 'mail')) AS mail_swap,
          bool_or(array_has(marks, 'pollworkers')) AS pollworker_swap,
          bool_or(array_has(marks, 'pollworker_minimum')) AS pollworker_floor
@@ -31,7 +30,6 @@ SELECT coalesce(k."Year", d."Year") AS "Year", coalesce(k."State_Abbr", d."State
        k.any_error IS TRUE AS any_error,
        k.turnout_error IS TRUE AS turnout_error,
        k.blanks_in_other IS TRUE AS blanks_in_other,
-       k.town_codes_shifted IS TRUE AS town_codes_shifted,
        k.mail_swap IS TRUE AS mail_swap,
        k.pollworker_floor IS TRUE OR d.pollworker_floor IS TRUE AS pollworker_floor,
        k.pollworker_swap IS TRUE OR d.pollplaces_as_turnout IS TRUE AS pollworker_swap,

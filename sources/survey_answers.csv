@@ -1,6 +1,4 @@
 rule,year,state_abbr,place_id,place_name,reason
-own_name,all,ME,2301955225,OLD ORCHARD BEACH,Fixed in eavs_clc. The published tables show it until the next build.
-own_name,all,ME,2303155085,OLD TOWN,Fixed in eavs_clc. The published tables show it until the next build.
 own_name,all,SD,46102,SHANNON COUNTY,"Shannon County was renamed Oglala Lakota County in 2015, and its code changed."
 every_county,2004,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2006,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
@@ -24,14 +22,6 @@ ballots_fit,2024,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merg
 ballots_fit,2024,WI,WI_42450,VILLAGE OF LANNON - WAUKESHA COUNTY,"Ballots are 91% of registered voters, like nearby places, and the village is growing."
 ballots_fit,2020,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
 ballots_fit,2024,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
-registered_voters_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
 registered_voters_fit,2012,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
 registered_voters_fit,2012,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
 registered_voters_fit,2014,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
@@ -40,7 +30,4 @@ registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HA
 registered_voters_fit,2016,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
 registered_voters_fit,2006,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
 registered_voters_fit,2010,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
-parts_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2022,VT,5000724175,ESSEX,Essex Junction left the town and became its own city in July 2022.

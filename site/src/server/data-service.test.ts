@@ -408,10 +408,9 @@ test('A city or town page compares a place with its own state, and knows its cou
   assert.equal(chicago.canCompare, false);
   assert.ok(chicago.measures.every((m) => m.status !== 'higher' && m.status !== 'lower'));
 
-  // Vermont's 2024 file is held back, so its towns open on the newest year with numbers.
   const burlington = (await getTownDetail('5000710675'))!;
   assert.ok(burlington.registeredVoters !== null);
-  assert.ok(burlington.year < burlington.availableYears[0]!);
+  assert.equal(burlington.year, burlington.availableYears[0]);
   assert.equal(await getTownDetail('nowhere'), null);
 });
 

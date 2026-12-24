@@ -246,7 +246,15 @@ def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
-@pytest.mark.parametrize("gate", ["wrong_rows", "unexpected_changes"])
+def test_the_survey_checks_must_read_the_file_that_is_released():
+    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
+    checked = contract["servers"][0]["location"]
+    assert publish.old_sources([[{"url": checked}]]) == []
+    [line] = publish.old_sources([[{"url": f"{publish.SITE}/data/objects/new/timeseries.parquet"}]])
+    assert line.startswith("survey_counts.json")
+
+
+@pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])
 def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
@@ -255,6 +263,7 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
         "release": lambda *args: ({}, {}),
         "live_descriptor": lambda *args: {"tables": []},
         "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
+        "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
         "unexpected_changes": lambda *args: [],
         gate: lambda *args: ["Ohio is wrong"],

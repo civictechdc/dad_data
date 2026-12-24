@@ -293,6 +293,19 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
     return lines
 
 
+def old_sources(members: Iterable[list[dict]]) -> list[str]:
+    """Contracts in `sources` that read another version of a table than the release has."""
+    released = {Path(member["url"]).name: member["url"] for group in members for member in group}
+    lines = []
+    for path in sorted((ROOT / "sources").glob("*.json")):
+        for server in json.loads(path.read_text()).get("servers", []):
+            address = server.get("location", "")
+            current = released.get(Path(address).name, address)
+            if address.startswith(f"{SITE}/") and current != address:
+                lines.append(f"{path.name}: {address}, not {current}")
+    return lines
+
+
 class Rehearsal(LocalFilesystemStorageAdapter):
     """The live storage as everyone sees it, with every change kept in a folder here instead."""
 
@@ -382,6 +395,10 @@ def publish_copies(storage: Any, folder: Path, output: Path, carried: Iterable[P
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
+    if found := old_sources(table["members"] for table in descriptor["tables"]):
+        sys.exit(
+            "\n".join(["Nothing was published. These read another version of a table:", *found])
+        )
     if found := wrong_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
     if found := unexpected_changes(storage, before, new.values()):

@@ -66,7 +66,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2010,MI,eavs_turnout_ev,"The fe
 state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,Only one county answered.
 state_total_fits,mart_2_mail_rejection_lost_votes,2012,OR,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot,The survey has only absentee ballots here. The mail ballots that everyone gets are left out.
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
-state_total_fits,mart_3_list_maintenance_policy,2012,ME,eavs_regist_tot eavs_regist_actv eavs_remov_tot,"Most of the state is left out, because the federal survey file has the numbers on the wrong towns' rows (ME_2012_VOTER_LIST_ROW_SHIFT)."
 state_total_fits,mart_3_list_maintenance_policy,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2012 2014,AZ,eavs_turnout_ev,Only one or two counties answered. Most count early voters with mail ballots.
 state_total_fits,mart_3_list_maintenance_policy,2014,NY,eavs_remov_tot,"Only 49 of 62 counties answered, and none gave a reason for removals."
@@ -114,7 +113,9 @@ numbers_still_there,mart_1_turnout_residual_votes,2024,KY MS,eavs_uocava_count_t
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_6_governance_finance_shocks,2024,AL CT,eavs_mail_rejection_rate eavs_mail_ret eavs_mail_return_rate eavs_unreturned_mail_count eavs_unreturned_mail_rate estimated_unreturned_plus_rejected_mail lost_votes_understate_caveat_flag,The federal survey file has no answer on mail ballots returned for any place in the state.
 numbers_still_there,mart_2_mail_rejection_lost_votes,2024,MS,eavs_mail_rej_late,The federal survey file has no answer on ballots rejected as late for any county.
 numbers_still_there,mart_3_list_maintenance_policy,2024,IA ME,eavs_confnotc_rate_of_registered eavs_confnotc_tot,The federal survey file has no answer on confirmation notices for any place in the state.
+numbers_still_there,mart_3_list_maintenance_policy,2024,AL CT IA ME,eavs_a12e_nonvoting_removal_rate eavs_remov_novote_a12e,The federal survey file has no answer on voters removed for not voting for any place in the state.
 numbers_still_there,mart_4_polling_access_voter_exp,2024,IA,eavs_turnout_mail,"The federal survey file has only the total number of voters for Iowa, and not how they voted."
+numbers_still_there,mart_4_polling_access_voter_exp,2024,AL CT IA,eavs_turnout_ed,The federal survey file has no answer on Election Day voters for any place in the state.
 numbers_still_there,mart_5_tech_audits_certification,2024,AL,eavs_paperless_dre_jurisdictions eavs_paperless_dre_voter_share,The federal survey file has no answer on voting machines without a paper record for any county.
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,HI,15001 15003,The state votes by mail since 2020 and has only a few places to vote in person.
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,MN,27051,"As filed: 163 poll workers in Grant County. It had 74 to 95 before 2020, and says it had only 10 in 2022."
@@ -133,9 +134,12 @@ removals_fit,mart_3_list_maintenance_policy,2016,IL,17055 17153,The number of re
 numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
 numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
+numbers_still_there,mart_9_vcu_jurisdictions,2024,CT,eavs_mail_rejection_rate eavs_mail_ret eavs_mail_return_rate eavs_turnout_ed,The federal survey file has no answer on returned mail ballots or Election Day voters for any town.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,OR,eavs_mail_ret eavs_mail_trans_tot,"As filed. Up to 2012 Oregon gave this question 5,000 to 26,000 ballots, though the whole state votes by mail."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
 removals_fit,mart_3_list_maintenance_policy,2012,KS,20021,"As filed. 5,844 of the 6,348 were taken off for not voting, and the list shrank from 16,658 to 12,338."
 state_total_fits,mart_2_mail_rejection_lost_votes,2008,HI,eavs_mail_rej_tot,"Only Honolulu's 13 and Maui's 3 are left. Hawaii County's 769 are ballots that never came back, so they are left out, and Kauai gave no count."
+state_total_fits,mart_3_list_maintenance_policy,2020,ME,eavs_confnotc_tot,As filed. 440 of 497 towns reported no notices.
+state_total_fits,mart_4_polling_access_voter_exp,2018,VT,eavs_turnout_ev,"As filed. With Election Day and mail ballots it adds up to 267,507, close to the 268,758 ballots in all."
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_6_governance_finance_shocks,2024,IN,eavs_mail_trans_tot eavs_mail_ret eavs_mail_return_rate eavs_mail_rejection_rate eavs_unreturned_mail_count eavs_unreturned_mail_rate estimated_unreturned_plus_rejected_mail lost_votes_understate_caveat_flag,"Left out on purpose. Indiana's mail ballots sent and returned in 2024 include people who voted early in person."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,IN,1801 1802 1803 1804 1805 1806 1807 1808 1809,"Left out on purpose. Indiana's mail ballots sent and returned in 2024 include people who voted early in person."

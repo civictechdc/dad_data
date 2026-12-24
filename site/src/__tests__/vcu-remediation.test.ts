@@ -63,19 +63,6 @@ test('PARQUET_TABLE_COLUMNS matches live catalog schema requirements and drops n
     false,
   );
 
-  // mart-2/3/4: drop nonexistent vt_shift_quarantine_flag
-  for (const key of [
-    'mart-2-mail-rejection-lost-votes',
-    'mart-3-list-maintenance-policy',
-    'mart-4-polling-access-voter-exp',
-  ] as const) {
-    assert.equal(
-      (PARQUET_TABLE_COLUMNS[key] as readonly string[]).includes('vt_shift_quarantine_flag'),
-      false,
-      `${key} must not request nonexistent vt_shift_quarantine_flag`,
-    );
-  }
-
   // mart-9: drop nonexistent eavs_a12e_nonvoting_removal_rate; include has_upstream_errata_flag & fips_10_digit & eavs_remov_tot
   const m9Cols = PARQUET_TABLE_COLUMNS['mart-9-vcu-jurisdictions'] as readonly string[];
   assert.equal(m9Cols.includes('eavs_a12e_nonvoting_removal_rate'), false);
@@ -125,7 +112,7 @@ test('PARQUET_TABLE_COLUMNS matches live catalog schema requirements and drops n
   }
 });
 
-test('VT shift quarantine guards mart_7 and marts while the rates of the state still add up', async () => {
+test('The rates of a state that reports by town add up from the survey, and its counties keep their own numbers', async () => {
   const baseTables = {
     dimStates: [
       { State_Abbr: 'VT', state_fips: '50', state_full: 'Vermont', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
@@ -153,7 +140,7 @@ test('VT shift quarantine guards mart_7 and marts while the rates of the state s
     ericTimeline: [],
   };
 
-  // Case A: one row for the whole state in the year with mixed-up rows, and one for the county in the year without
+  // Case A: one row for the whole state in one year, and one for the county in the other
   const storeA = buildCoreStoreFromTables({
     ...baseTables,
     timeseries: [
@@ -165,17 +152,8 @@ test('VT shift quarantine guards mart_7 and marts while the rates of the state s
   await withCoreStoreForTest(storeA, async () => {
     const chittenden = await getCountyDetail('50007', 2024);
     assert.ok(chittenden);
-    assert.equal(chittenden.vtShiftQuarantineFlag, true);
-    assert.equal(chittenden.registeredVoters, null, 'shifted VT 2024 registTot must NEVER leak onto CountyPage');
-    assert.equal(chittenden.turnoutTotal, null, 'shifted VT 2024 turnoutTot must NEVER leak onto CountyPage');
-    assert.match((chittenden.unknowns ?? []).join(' '), /VT_S_TOWN_FIPS_SHIFT/);
-    const prov = chittenden.measures.find((m) => m.key === 'provisional_rejection_per_1k');
-    assert.equal(prov?.value, null, 'shifted VT 2024 provRejPer1k must remain null');
-    const h2024 = chittenden.history.find((h) => h.year === 2024);
-    assert.ok(h2024);
-    assert.equal(h2024.turnoutTotal, null);
-    assert.equal(h2024.mailRejectionRate, null);
-    assert.equal(h2024.purgeRate, null);
+    assert.equal(chittenden.registeredVoters, 113251);
+    assert.equal(chittenden.turnoutTotal, 86068);
     const h2022 = chittenden.history.find((h) => h.year === 2022);
     assert.ok(h2022);
     assert.equal(h2022.turnoutTotal, 68000);
@@ -201,8 +179,7 @@ test('VT shift quarantine guards mart_7 and marts while the rates of the state s
 
   await withCoreStoreForTest(storeB, async () => {
     const chittenden = await getCountyDetail('50007', 2024);
-    assert.equal(chittenden?.vtShiftQuarantineFlag, true);
-    assert.equal(chittenden?.registeredVoters, null);
+    assert.equal(chittenden?.registeredVoters, 113251);
 
     const vt = await getStateDetail('VT', 2024);
     assert.ok(vt);
@@ -255,8 +232,8 @@ test('WI statewide metrics include multi-county cities, Milwaukee surfaces City 
       { Year: 2024, State_Abbr: 'MO', county_fips_2022: '29095', is_partial_county_reporting: true, dropped_muni_voter_share: 0.0, county_rollup_completeness_tier: 'partial_intra_county', eavs_regist_tot: 480000, eavs_remov_tot: 35000, eavs_purge_rate_tot: 35000 / 480000, is_statistical_county_rollup: false },
     ],
     mart9: [
-      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_53000', fips_10_digit: null, Jurisdiction_Name: 'CITY OF MILWAUKEE - MULTIPLE COUNTIES', county_fips_2022: null, vcu_admin_grain: 'city', is_multi_county_vcu: true, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 319987, eavs_turnout_tot: 248967, eavs_mail_ret: 60000, eavs_mail_rej_tot: 311, eavs_mail_rejection_rate: 311 / 60000, eavs_remov_tot: 24200, eavs_purge_rate_tot: 24200 / 319987 },
-      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_27300', fips_10_digit: null, Jurisdiction_Name: 'CITY OF FRANKLIN - MILWAUKEE COUNTY', county_fips_2022: '55079', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 242919, eavs_turnout_tot: 213832, eavs_mail_ret: 40000, eavs_mail_rej_tot: 180, eavs_mail_rejection_rate: 180 / 40000, eavs_remov_tot: 16000, eavs_purge_rate_tot: 16000 / 242919 },
+      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_53000', fips_10_digit: null, Jurisdiction_Name: 'CITY OF MILWAUKEE - MULTIPLE COUNTIES', county_fips_2022: null, vcu_admin_grain: 'city', is_multi_county_vcu: true, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 319987, eavs_turnout_tot: 248967, eavs_mail_ret: 60000, eavs_mail_rej_tot: 311, eavs_mail_rejection_rate: 311 / 60000, eavs_remov_tot: 24200, eavs_purge_rate_tot: 24200 / 319987 },
+      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_27300', fips_10_digit: null, Jurisdiction_Name: 'CITY OF FRANKLIN - MILWAUKEE COUNTY', county_fips_2022: '55079', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 242919, eavs_turnout_tot: 213832, eavs_mail_ret: 40000, eavs_mail_rej_tot: 180, eavs_mail_rejection_rate: 180 / 40000, eavs_remov_tot: 16000, eavs_purge_rate_tot: 16000 / 242919 },
     ],
     timeseries: [
       { Year: 2024, State_Abbr: 'WI', FIPSCode: '53000', regist_tot: 319987, turnout_tot: 248967, mail_ret: 60000, mail_rej_tot: 311, remov_tot: 24200 },
@@ -327,13 +304,13 @@ test('Explore level=town minCoverage80 joins jurisdiction scorecard, metric-spec
       { Year: 2024, State_Abbr: 'MA', FIPSCode: '2500937995', county_fips: '25009', Jurisdiction_Name: 'MANCHESTER-BY-THE-SEA T', n_reported: 85, n_applicable: 100, reported_of_applicable_share: 0.85, completeness_tier: 'medium' },
     ],
     mart9: [
-      { Year: 2024, State_Abbr: 'NH', canonical_geo_id: '3301517940', fips_10_digit: '3301517940', Jurisdiction_Name: 'DERRY 00', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 21871, eavs_turnout_tot: 17000, eavs_mail_ret: 2000, eavs_mail_rej_tot: 20, eavs_mail_rejection_rate: 0.01, eavs_remov_tot: 1500, eavs_remov_novote_a12e: 400, eavs_purge_rate_tot: 1500 / 21871 },
-      { Year: 2024, State_Abbr: 'NH', canonical_geo_id: '3301500001', fips_10_digit: '3301500001', Jurisdiction_Name: 'UNSCORED TOWN', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 5000, eavs_turnout_tot: 4000, eavs_mail_ret: 400, eavs_mail_rej_tot: 4, eavs_mail_rejection_rate: 0.01, eavs_remov_tot: 200, eavs_purge_rate_tot: 200 / 5000 },
-      { Year: 2024, State_Abbr: 'CT', canonical_geo_id: '0900108070', fips_10_digit: '0900108070', Jurisdiction_Name: 'BRIDGEPORT TOWN', county_fips_2022: '09120', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 82917, eavs_turnout_tot: 35000, eavs_mail_ret: null, eavs_mail_rej_tot: null, eavs_mail_rejection_rate: null, eavs_remov_tot: 6218, eavs_remov_novote_a12e: 1200, eavs_purge_rate_tot: 6218 / 82917 },
-      { Year: 2024, State_Abbr: 'CT', canonical_geo_id: '0900387000', fips_10_digit: '0900387000', Jurisdiction_Name: 'WINDSOR TOWN', county_fips_2022: '09110', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: true, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 10509, eavs_turnout_tot: 9000, eavs_remov_tot: 4134, eavs_remov_novote_a12e: 800, eavs_purge_rate_tot: null },
-      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_39225', fips_10_digit: null, Jurisdiction_Name: 'CITY OF KENOSHA - KENOSHA COUNTY', county_fips_2022: '55059', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 54035, eavs_turnout_tot: 46000, eavs_mail_ret: 8911, eavs_mail_rej_tot: 19, eavs_mail_rejection_rate: 19 / 8911, eavs_remov_tot: 6639, eavs_purge_rate_tot: 6639 / 54035 },
-      { Year: 2024, State_Abbr: 'MA', canonical_geo_id: '2500937995', fips_10_digit: '2500937995', Jurisdiction_Name: 'MANCHESTER-BY-THE-SEA T', county_fips_2022: '25009', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 4200, eavs_turnout_tot: 3600, eavs_mail_ret: 10, eavs_mail_rej_tot: 1, eavs_mail_rejection_rate: null, eavs_remov_tot: 300, eavs_purge_rate_tot: 300 / 4200 },
-      { Year: 2018, State_Abbr: 'NH', canonical_geo_id: '3301517940', fips_10_digit: '3301517940', Jurisdiction_Name: 'DERRY 00', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, vt_shift_quarantine_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 20000, eavs_turnout_tot: 12000, eavs_mail_ret: 1200, eavs_mail_rej_tot: 10, eavs_mail_rejection_rate: 10 / 1200 },
+      { Year: 2024, State_Abbr: 'NH', canonical_geo_id: '3301517940', fips_10_digit: '3301517940', Jurisdiction_Name: 'DERRY 00', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 21871, eavs_turnout_tot: 17000, eavs_mail_ret: 2000, eavs_mail_rej_tot: 20, eavs_mail_rejection_rate: 0.01, eavs_remov_tot: 1500, eavs_remov_novote_a12e: 400, eavs_purge_rate_tot: 1500 / 21871 },
+      { Year: 2024, State_Abbr: 'NH', canonical_geo_id: '3301500001', fips_10_digit: '3301500001', Jurisdiction_Name: 'UNSCORED TOWN', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 5000, eavs_turnout_tot: 4000, eavs_mail_ret: 400, eavs_mail_rej_tot: 4, eavs_mail_rejection_rate: 0.01, eavs_remov_tot: 200, eavs_purge_rate_tot: 200 / 5000 },
+      { Year: 2024, State_Abbr: 'CT', canonical_geo_id: '0900108070', fips_10_digit: '0900108070', Jurisdiction_Name: 'BRIDGEPORT TOWN', county_fips_2022: '09120', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 82917, eavs_turnout_tot: 35000, eavs_mail_ret: null, eavs_mail_rej_tot: null, eavs_mail_rejection_rate: null, eavs_remov_tot: 6218, eavs_remov_novote_a12e: 1200, eavs_purge_rate_tot: 6218 / 82917 },
+      { Year: 2024, State_Abbr: 'CT', canonical_geo_id: '0900387000', fips_10_digit: '0900387000', Jurisdiction_Name: 'WINDSOR TOWN', county_fips_2022: '09110', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: true, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 10509, eavs_turnout_tot: 9000, eavs_remov_tot: 4134, eavs_remov_novote_a12e: 800, eavs_purge_rate_tot: null },
+      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_39225', fips_10_digit: null, Jurisdiction_Name: 'CITY OF KENOSHA - KENOSHA COUNTY', county_fips_2022: '55059', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 54035, eavs_turnout_tot: 46000, eavs_mail_ret: 8911, eavs_mail_rej_tot: 19, eavs_mail_rejection_rate: 19 / 8911, eavs_remov_tot: 6639, eavs_purge_rate_tot: 6639 / 54035 },
+      { Year: 2024, State_Abbr: 'MA', canonical_geo_id: '2500937995', fips_10_digit: '2500937995', Jurisdiction_Name: 'MANCHESTER-BY-THE-SEA T', county_fips_2022: '25009', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: true, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 4200, eavs_turnout_tot: 3600, eavs_mail_ret: 10, eavs_mail_rej_tot: 1, eavs_mail_rejection_rate: null, eavs_remov_tot: 300, eavs_purge_rate_tot: 300 / 4200 },
+      { Year: 2018, State_Abbr: 'NH', canonical_geo_id: '3301517940', fips_10_digit: '3301517940', Jurisdiction_Name: 'DERRY 00', county_fips_2022: '33015', vcu_admin_grain: 'town', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 20000, eavs_turnout_tot: 12000, eavs_mail_ret: 1200, eavs_mail_rej_tot: 10, eavs_mail_rejection_rate: 10 / 1200 },
     ],
     errataRows: [],
     ericTimeline: [],

@@ -40,7 +40,7 @@ interface HeldBackRule {
   erratumId: string;
   stateAbbr: string;
   year: number;
-  /** "rows": numbers sit on another place's row, so they still add up for the state. "size": the number itself is wrong. */
+  /** "rows": the row holds another place's numbers. "size": the number itself is wrong. */
   cause: 'rows' | 'size';
   counts: HeldCount[];
   /** Towns, and counties that report as one place, by id. */
@@ -254,10 +254,7 @@ export function heldBackForCounty(year: number, stateAbbr: string, fips: string,
   const key = `${year}:${stateAbbr}:${fips}`;
   const fromTowns = (HELD_BY_COUNTY_TOTAL.get(key) ?? []).map((rule) => ({
     rule,
-    problem:
-      rule.cause === 'rows'
-        ? `The federal survey file for ${year} has some towns' numbers on the wrong rows, so the totals for ${name} are wrong.`
-        : `The federal survey file has numbers for ${year} that can't be right for at least one town in ${name}, so its totals are wrong.`,
+    problem: `The federal survey file has numbers for ${year} that can't be right for at least one town in ${name}, so its totals are wrong.`,
   }));
   const own = (HELD_BY_PLACE.get(key) ?? []).map((rule) => ({ rule, problem: rowProblem(rule, 'county', name) }));
   const whole = (stateAbbr === ONE_COUNTY ? rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong && !own.some((o) => o.rule === r)) : []).map(

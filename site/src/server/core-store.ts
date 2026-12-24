@@ -8,7 +8,6 @@ import {
   MUNICIPALITY_EAVS_STATES,
   resolveWaitTimeEstimate,
   STATEWIDE_EAVS_STATES,
-  VT_SHIFT_YEARS,
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
 import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
@@ -264,7 +263,6 @@ export interface CountyYearRecord {
   pworkerStatutoryFloorFlag: boolean;
   registryIsPartialCountyFeed: boolean;
   registryCoveredJurisdictionName: string | null;
-  vtShiftQuarantineFlag: boolean;
   /** Set when the federal file's numbers for this county-year are wrong and left out. */
   heldBack: HeldBack | null;
   /**
@@ -532,7 +530,6 @@ export const townCounts = (v: VcuJurisdictionRow): OfficeCounts => ({
 
 export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
   if (key === 'reporting_score') return one(v.reportingPct ?? null);
-  if (v.vtShiftQuarantineFlag) return noMetric('left_out');
   if (key in TOWN_RATES) {
     const [rate, counts] = [key as keyof typeof TOWN_RATES, townCounts(v)];
     const [value, numerator, denominator] = [v[TOWN_RATES[rate]], counts[RATES[rate].part], counts[RATES[rate].whole]];
@@ -540,7 +537,7 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     return noMetric(whyUnusable(counts, rate, new Set(v.heldBack?.counts)) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch'));
   }
   if (key === 'voters_per_pollworker') {
-    return one(v.votersPerPollworker, v.pworkerStatutoryFloorFlag || v.heldBack?.counts.some((c) => c === 'ballots' || c === 'poll_workers') ? 'left_out' : 'not_reported');
+    return one(v.votersPerPollworker, v.pworkerStatutoryFloorFlag || v.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'left_out' : 'not_reported');
   }
   return noMetric('not_reported');
 }
@@ -717,13 +714,16 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
 export const peerGroupOf = (c: CountyYearRecord) =>
   computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
 
+/** Leaving out any of these also leaves out the voters per poll worker. */
+const POLL_WORKER_COUNTS: readonly HeldCount[] = ['ballots', 'election_day', 'poll_workers'];
+
 export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
   if (isRateKey(key)) return r.rates[key] ?? noMetric('not_reported');
   switch (key) {
     case 'wait_minutes':
       return one(r.waitMinutes);
     case 'voters_per_pollworker': {
-      const held = r.pworkerStatutoryFloorFlag || r.vtShiftQuarantineFlag || r.heldBack?.counts.some((c) => c === 'ballots' || c === 'poll_workers');
+      const held = r.pworkerStatutoryFloorFlag || r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c));
       return one(r.votersPerPollworker, held ? 'left_out' : (r.pollWorkersMissing ?? 'not_reported'));
     }
     case 'spending_per_voter':
@@ -862,7 +862,6 @@ export function buildSyntheticCountyRecord(
       meta.stateAbbr === 'MA' && (year === 2022 || year === 2024),
     registryIsPartialCountyFeed: Boolean(knownPartialFeedCity),
     registryCoveredJurisdictionName: knownPartialFeedCity,
-    vtShiftQuarantineFlag: meta.stateAbbr === 'VT' && VT_SHIFT_YEARS.has(year),
     heldBack: null,
     groupVoters: null,
     rates: {},

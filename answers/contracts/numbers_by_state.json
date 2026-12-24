@@ -67,14 +67,6 @@
           "mustBe": 0,
           "description": "A column that a state filled in the last two elections is not empty in the newest one, when most states still fill it or none does.",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
-        },
-        {
-          "id": "shifted_years_are_empty",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM (SELECT n.\"table\", n.\"Year\", n.\"State_Abbr\", n.item, n.filled FROM ${object} n JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM mart_9_vcu_jurisdictions WHERE vt_shift_quarantine_flag) s ON s.\"Year\" = n.\"Year\" AND s.\"State_Abbr\" = n.\"State_Abbr\" WHERE n.filled > 0 AND n.\"table\" IN ('mart_2_mail_rejection_lost_votes', 'mart_3_list_maintenance_policy', 'mart_4_polling_access_voter_exp', 'mart_6_governance_finance_shocks', 'mart_7_equity_disability_tribal_litigation', 'mart_9_vcu_jurisdictions') AND (starts_with(n.item, 'eavs_') OR n.item IN ('estimated_unreturned_plus_rejected_mail', 'purge_vs_expected_churn_ratio', 'sentinel_churn_anomaly_z', 'voter_churn_rate')) AND n.item NOT IN ('eavs_a12e_verified_not_a12d', 'eavs_jurisdiction_count', 'eavs_pworker_statutory_floor_flag')) AS wrong_rows",
-          "mustBe": 0,
-          "description": "No county or town table gives a survey number, or a rate made from one, for a year when Vermont's survey mixed up its towns. The three columns left out aren't survey numbers.",
-          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["mart_9_vcu_jurisdictions"]}}]
         }
       ]
     }

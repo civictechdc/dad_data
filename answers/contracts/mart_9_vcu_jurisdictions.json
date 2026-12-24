@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Voters, turnout, spending and equipment for the local offices that run elections, including towns that county data hides. Combines many sources. Detail varies by state.",
-    "limitations": "Native Vote-Counting Unit (VCU) grain covers sub-county EAVS reporters (municipality_single_county, multi_county, and municipal_board) across CT, MA, ME, NH, RI, VT, WI, IL, MO, and historical NYC rows without county-rollup loss. Vermont 2014, 2016, 2020, and 2024 rows are quarantined under VT_S_TOWN_FIPS_SHIFT (vt_shift_quarantine_flag=True) with all 15 EAVS counts and 6 EAVS derived rates masked to NULL while non-EAVS companion columns remain preserved. Derived EAVS voter/ballot proportion rates with positive denominator < 30 are suppressed to NULL (small_n_suppressed_flag=True; Kuriwaki et al. 2023) while retaining raw EAVS counts; DAS small-area risk is flagged when eavs_regist_tot < 100 (Kenny et al. 2021). Dynamic 4x pollworker statutory floor detection masks eavs_voters_per_pollworker when pworker_tot == 4 * precinct_tot across >=95% of >=10 units in a state-year (e.g., MA 2022 and 2024). Every Tier-C companion pillar is gracefully optional in Tier-A offline builds."
+    "limitations": "Native Vote-Counting Unit (VCU) grain covers sub-county EAVS reporters (municipality_single_county, multi_county, and municipal_board) across CT, MA, ME, NH, RI, VT, WI, IL, MO, and historical NYC rows without county-rollup loss. Derived EAVS voter/ballot proportion rates with positive denominator < 30 are suppressed to NULL (small_n_suppressed_flag=True; Kuriwaki et al. 2023) while retaining raw EAVS counts; DAS small-area risk is flagged when eavs_regist_tot < 100 (Kenny et al. 2021). Dynamic 4x pollworker statutory floor detection masks eavs_voters_per_pollworker when pworker_tot == 4 * precinct_tot across >=95% of >=10 units in a state-year (e.g., MA 2022 and 2024). Every Tier-C companion pillar is gracefully optional in Tier-A offline builds."
   },
   "schema": [
     {
@@ -29,7 +29,6 @@
         {"name": "vcu_admin_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide').", "required": true, "quality": [{"id": "vcu_admin_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["city", "county", "municipal_board", "statewide", "territory_statewide", "town", "township", "village", "ward"]}, "mustBe": 0}]},
         {"name": "is_multi_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL.", "required": true},
         {"name": "has_upstream_errata_flag", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/has_upstream_errata_flag.json"}]},
-        {"name": "vt_shift_quarantine_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on Vermont sub-county rows affected by EAC's upstream VT_S_TOWN_FIPS_SHIFT erratum (2014, 2016, 2020, 2024), quarantining EAVS counts and rates to NULL.", "required": true},
         {"name": "small_n_suppressed_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when one or more EAVS derived proportion rates were suppressed to NULL because their positive denominator was below 30 (Kuriwaki et al. 2023).", "required": true},
         {"name": "das_small_area_risk_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when small-area Census Disclosure Avoidance System (DAS) noise risk applies (e.g. eavs_regist_tot < 100 or flagged block-weight split; Kenny et al. 2021).", "required": true},
         {"name": "eavs_pworker_statutory_floor_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when reported EAVS pollworker counts equal a 4x statutory Election Day precinct floor (e.g. MA 2022/2024), masking eavs_voters_per_pollworker (mart_4/mart_9) and eavs_in_person_voters_per_pollworker (mart_5) to NULL while retaining raw pworker_tot.", "required": true},
@@ -95,13 +94,6 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_multi_county_vcu\" IS NULL    OR (\"geo_resolution\" = 'multi_county' AND \"is_multi_county_vcu\" IS NOT TRUE)    OR (\"geo_resolution\" <> 'multi_county' AND \"is_multi_county_vcu\" IS TRUE)    OR (\"is_multi_county_vcu\" IS TRUE AND \"county_fips_2022\" IS NOT NULL)",
           "mustBe": 0,
           "description": "is_multi_county_vcu must match geo_resolution='multi_county' and keep county_fips_2022 NULL on multi-county VCUs."
-        },
-        {
-          "id": "mart9-vt-shift-flag",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"vt_shift_quarantine_flag\" IS DISTINCT FROM (\"State_Abbr\" = 'VT' AND \"Year\" IN (2014, 2016, 2020, 2024)) OR (\"vt_shift_quarantine_flag\" AND \"has_upstream_errata_flag\" IS NOT TRUE)",
-          "mustBe": 0,
-          "description": "Vermont's survey for 2014, 2016, 2020 and 2024 gives towns each other's numbers, so those rows, and no others, carry the flag. The rule shifted_years_are_empty reads it."
         },
         {
           "id": "mart9-small-n-rates-suppressed",

@@ -6,7 +6,6 @@ export const COUNTY_AND_BOARD_EAVS_STATES = new Set(['IL', 'MO']);
 export const MUNICIPALITY_AND_COUNTY_ADMIN_STATES = new Set(['MI']);
 export const STATEWIDE_EAVS_STATES = new Set(['AK']);
 export const STATEWIDE_EAVS_ONLY_STATES = STATEWIDE_EAVS_STATES;
-export const VT_SHIFT_YEARS = new Set([2014, 2016, 2020, 2024]);
 export const KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS: Readonly<Record<string, string>> = {
   '25017': 'Cambridge',
   '25025': 'Boston',

@@ -258,19 +258,16 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
   assert.match((mke.unknowns ?? []).join(' '), /City of Milwaukee/i);
 });
 
-test('Invariant 6: Vermont 2024 keeps statewide rates intact via timeseries fallback while sub-state shift rows stay quarantined', async () => {
+test('Invariant 6: Vermont 2024 has a rate for the state and counts for its counties', async () => {
   const [vt, chittenden] = await Promise.all([
     getStateDetail('VT', 2024),
     getCountyDetail('50007', 2024),
   ]);
   assert.ok(vt && chittenden);
-  const mail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
+  // Its towns leave rejected ballots out of the ballots returned, so the mail counts contradict each other.
+  assert.equal(vt.measures.find((m) => m.key === 'mail_rejection_rate')?.statusLabel, "Doesn't add up");
   const purge = vt.measures.find((m) => m.key === 'purge_rate');
-  assert.ok(mail && mail.value !== null && mail.value > 0, 'VT 2024 statewide mail_rejection_rate must be populated');
   assert.ok(purge && purge.value !== null && purge.value > 0, 'VT 2024 statewide purge_rate must be populated');
 
-  assert.equal(chittenden.vtShiftQuarantineFlag, true);
-  assert.equal(chittenden.registeredVoters, null);
-  assert.equal(chittenden.turnoutTotal, null);
-  assert.match((chittenden.unknowns ?? []).join(' '), /VT_S_TOWN_FIPS_SHIFT/);
+  assert.ok(chittenden.registeredVoters! > chittenden.turnoutTotal! && chittenden.turnoutTotal! > 0);
 });

@@ -233,7 +233,8 @@
     {"row": {"state_confnotc_rate_of_registered": 0.0018856887902081196, "state_confnotc_rate_exceeds_one_flag": false}, "wrong": {"state_confnotc_rate_of_registered": 3.0, "state_confnotc_rate_exceeds_one_flag": true}}
   ],
   "mart_3_list_maintenance_policy.voter_churn_rate:fits_counts": [
-    {"row": {"county_fips_2022": "01001", "is_partial_county_reporting": false, "eavs_regist_tot": 39770.0, "eavs_remov_tot": 2678.0, "voter_churn_rate": 0.06733718883580589}, "wrong": {"eavs_regist_tot": 2.0, "eavs_remov_tot": 0.0, "voter_churn_rate": 1.0}}
+    {"row": {"county_fips_2022": "01001", "sentinel_data_source_tier": "eavs_a12_national", "eavs_purge_rate_tot": 0.06733718883580589, "voter_churn_rate": 0.06733718883580589}, "wrong": {"voter_churn_rate": 1.0}},
+    {"row": {"county_fips_2022": "55025", "sentinel_data_source_tier": "eavs_a12_national", "eavs_purge_rate_tot": 0.12, "voter_churn_rate": 0.12}, "wrong": {"eavs_purge_rate_tot": null}}
   ],
   "mart_4_polling_access_voter_exp.eavs_new_pollworker_share:fits_counts": [
     {"row": {"is_partial_county_reporting": false, "eavs_pworker_tot": 21.0, "eavs_pworker_new": 7.0, "eavs_new_pollworker_share": 0.3333333333333333}, "wrong": {"eavs_pworker_tot": 1.0, "eavs_pworker_new": 0.0, "eavs_new_pollworker_share": 0.0}},
@@ -282,9 +283,6 @@
   ],
   "mart_4_polling_access_voter_exp.mart4-voters-per-pollworker-positive": [
     {"row": {"eavs_voters_per_pollworker": 1.4285714285714286}, "wrong": {"eavs_voters_per_pollworker": 0.0}}
-  ],
-  "mart_4_polling_access_voter_exp.mart4-vt-shift-spike": [
-    {"row": {"State_Abbr": "AR", "consolidation_load_spike_gt100pct": true, "site_load_spike_pct": 288.315285822211, "consolidation_shock_source": "eavs_2020_2024"}, "wrong": {"State_Abbr": "VT"}}
   ],
   "mart_5_tech_audits_certification.mart5-dre-epb-cycle-null-gate": [
     {"row": {"Year": 2008, "eavs_paperless_dre_jurisdictions": 1, "eavs_epb_jurisdictions": null}, "wrong": {"Year": -1, "eavs_epb_jurisdictions": 2008}},
@@ -469,9 +467,6 @@
   ],
   "mart_9_vcu_jurisdictions.mart9-vra-sec203-mcd-consistency": [
     {"row": {"vra_sec203_mcd_covered": false, "vra_sec203_mcd_language_count": 0}, "wrong": {"vra_sec203_mcd_covered": true, "vra_sec203_mcd_language_count": -1}}
-  ],
-  "mart_9_vcu_jurisdictions.mart9-vt-shift-flag": [
-    {"row": {"Year": 2014, "State_Abbr": "VT", "has_upstream_errata_flag": true, "vt_shift_quarantine_flag": true}, "wrong": {"Year": -1, "State_Abbr": "other", "has_upstream_errata_flag": false, "vt_shift_quarantine_flag": false}}
   ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}

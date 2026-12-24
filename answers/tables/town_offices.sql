@@ -1,11 +1,10 @@
 -- One row per town or city office and year, with its survey totals. An office listed twice in a
 -- year, once without its numbers, is counted once.
 WITH rows AS (
-  SELECT j.*, code(j.geo_resolution) AS resolution, s.town_codes_shifted,
+  SELECT j.*, code(j.geo_resolution) AS resolution,
          row_number() OVER (PARTITION BY j."Year", j."State_Abbr", j.canonical_geo_id
                             ORDER BY reported(j.regist_tot) IS NULL, j.eavs_row_id) AS choice
   FROM jurisdictions j
-  LEFT JOIN state_errors s ON s."Year" = j."Year" AND s."State_Abbr" = j."State_Abbr"
   WHERE code(j.geo_resolution) IN ('municipality_single_county', 'multi_county', 'municipal_board')
     AND j.canonical_geo_id IS NOT NULL
 ), offices AS (
@@ -16,9 +15,7 @@ WITH rows AS (
          first_value(county_fips_2022 ORDER BY choice) FILTER (WHERE county_fips_2022 IS NOT NULL) AS county_2022,
          first_value(county_fips_2020 ORDER BY choice) FILTER (WHERE county_fips_2020 IS NOT NULL) AS county_fips_2020,
          first_value(resolution ORDER BY choice) AS geo_resolution,
-         bool_or(town_codes_shifted) IS TRUE AS vt_shift_quarantine_flag,
-         -- Vermont's town codes were shifted in some years, so its numbers for those years are dropped.
-         {each number in timeseries: sum(unless(town_codes_shifted OR regexp_like('$c', wrong_row), reported($c))) AS eavs_$c}
+         {each number in timeseries: sum(unless(regexp_like('$c', wrong_row), reported($c))) AS eavs_$c}
   FROM rows
   GROUP BY "Year", "State_Abbr", canonical_geo_id
 )

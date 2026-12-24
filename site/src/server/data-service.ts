@@ -10,7 +10,6 @@ import {
   KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
-  VT_SHIFT_YEARS,
   WI_MULTI_COUNTY_PRIMARY_COUNTY,
   classifyVsPeers,
   cleanNumeric,
@@ -352,7 +351,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_remov_novote_a12e',
     'eavs_voters_per_pollworker',
     'eavs_prov_rej',
-    'vt_shift_quarantine_flag',
     'small_n_suppressed_flag',
     'eavs_pworker_statutory_floor_flag',
   ],
@@ -524,7 +522,7 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
       year,
       stateAbbr,
       code,
-      countyFips: stateAbbr === 'VT' && VT_SHIFT_YEARS.has(year) ? null : (townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty),
+      countyFips: townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty,
       statewide: !inCounty && /^\d\d0*$/.test(code),
       ...wrong,
       official: new Set(Object.keys(official) as HeldCount[]),
@@ -793,7 +791,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
           resolvedState === 'MA' && (year === 2022 || year === 2024),
         registryIsPartialCountyFeed: Boolean(knownPartialFeedCity),
         registryCoveredJurisdictionName: knownPartialFeedCity,
-        vtShiftQuarantineFlag: resolvedState === 'VT' && VT_SHIFT_YEARS.has(year),
         heldBack: null,
         groupVoters: null,
         rates: {},
@@ -871,22 +868,20 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (grain) rec.geoReportingGrain = grain;
     const rollupFlag = boolVal(r.is_statistical_county_rollup);
     if (rollupFlag !== null) rec.isStatisticalCountyRollup = rollupFlag;
-    if (!rec.vtShiftQuarantineFlag) {
-      rec.mailTrans = cleanNumeric(r.eavs_mail_trans_tot);
-      rec.mailRet = cleanNumeric(r.eavs_mail_ret);
-      rec.mailRej = cleanNumeric(r.eavs_mail_rej_tot);
-      rec.mailRejLate = cleanNumeric(r.eavs_mail_rej_late);
-      rec.mailRejNoSig = cleanNumeric(r.eavs_mail_rej_novotersign);
-      rec.mailRejMismatch = cleanNumeric(r.eavs_mail_rej_nomatchsign);
-      rec.mailCureTot = cleanNumeric(r.eavs_mail_cure_tot);
-      rec.mailCureCount = cleanNumeric(r.eavs_mail_cure_count);
-      fromTables(yr, fips, {
-        mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
-        mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
-      });
-      rec.mailCureSuccess = cleanNumeric(r.eavs_mail_cure_success_rate, { maxRate: 1 });
-      rec.stateAdminMailRejRate = cleanNumeric(r.state_admin_mail_rejection_rate, { maxRate: 1 });
-    }
+    rec.mailTrans = cleanNumeric(r.eavs_mail_trans_tot);
+    rec.mailRet = cleanNumeric(r.eavs_mail_ret);
+    rec.mailRej = cleanNumeric(r.eavs_mail_rej_tot);
+    rec.mailRejLate = cleanNumeric(r.eavs_mail_rej_late);
+    rec.mailRejNoSig = cleanNumeric(r.eavs_mail_rej_novotersign);
+    rec.mailRejMismatch = cleanNumeric(r.eavs_mail_rej_nomatchsign);
+    rec.mailCureTot = cleanNumeric(r.eavs_mail_cure_tot);
+    rec.mailCureCount = cleanNumeric(r.eavs_mail_cure_count);
+    fromTables(yr, fips, {
+      mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
+      mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
+    });
+    rec.mailCureSuccess = cleanNumeric(r.eavs_mail_cure_success_rate, { maxRate: 1 });
+    rec.stateAdminMailRejRate = cleanNumeric(r.state_admin_mail_rejection_rate, { maxRate: 1 });
     const rawUsps = cleanNumeric(r.usps_spm_on_time_pct);
     rec.uspsOnTimePct = rawUsps !== null ? (rawUsps > 1 ? rawUsps / 100 : rawUsps) : null;
     rec.uspsAvgDays = cleanNumeric(r.usps_spm_avg_days_to_deliver);
@@ -927,21 +922,19 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (rollupFlag !== null) rec.isStatisticalCountyRollup = rollupFlag;
     const excludedShare = cleanNumeric(r.excluded_errata_voter_share, { maxRate: 1 });
     if (excludedShare !== null) rec.excludedErrataVoterShare = excludedShare;
-    if (!rec.vtShiftQuarantineFlag) {
-      rec.registTot = cleanNumeric(r.eavs_regist_tot);
-      rec.registActv = cleanNumeric(r.eavs_regist_actv);
-      rec.removTot = cleanNumeric(r.eavs_remov_tot);
-      rec.removMoved = cleanNumeric(r.eavs_remov_moved);
-      rec.removDeath = cleanNumeric(r.eavs_remov_death);
-      rec.removA12e = cleanNumeric(r.eavs_remov_novote_a12e);
-      rec.confNotcTot = cleanNumeric(r.eavs_confnotc_tot);
-      fromTables(yr, fips, {
-        purge_rate: cleanNumeric(r.eavs_purge_rate_tot),
-        nonvoting_removal_rate: cleanNumeric(r.eavs_a12e_nonvoting_removal_rate),
-      });
-      rec.purgeChurnRatio = cleanNumeric(r.purge_vs_expected_churn_ratio);
-      rec.excessPurgeFlag = Boolean(r.excess_purge_anomaly_flag);
-    }
+    rec.registTot = cleanNumeric(r.eavs_regist_tot);
+    rec.registActv = cleanNumeric(r.eavs_regist_actv);
+    rec.removTot = cleanNumeric(r.eavs_remov_tot);
+    rec.removMoved = cleanNumeric(r.eavs_remov_moved);
+    rec.removDeath = cleanNumeric(r.eavs_remov_death);
+    rec.removA12e = cleanNumeric(r.eavs_remov_novote_a12e);
+    rec.confNotcTot = cleanNumeric(r.eavs_confnotc_tot);
+    fromTables(yr, fips, {
+      purge_rate: cleanNumeric(r.eavs_purge_rate_tot),
+      nonvoting_removal_rate: cleanNumeric(r.eavs_a12e_nonvoting_removal_rate),
+    });
+    rec.purgeChurnRatio = cleanNumeric(r.purge_vs_expected_churn_ratio);
+    rec.excessPurgeFlag = Boolean(r.excess_purge_anomaly_flag);
     rec.ericMember = boolVal(r.eric_member_election_day);
     rec.expectedChurnRate = cleanNumeric(r.expected_natural_churn_rate, { maxRate: 1 });
   }
@@ -964,25 +957,23 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (partialReg !== null) rec.registryIsPartialCountyFeed = partialReg;
     const coveredName = str(r.registry_covered_jurisdiction_name);
     if (coveredName) rec.registryCoveredJurisdictionName = coveredName;
-    if (!rec.vtShiftQuarantineFlag) {
-      rec.turnoutTot = cleanNumeric(r.eavs_turnout_tot) ?? rec.turnoutTot;
-      rec.dropboxShare = cleanNumeric(r.eavs_dropbox_mail_return_share, { maxRate: 1 });
-      // Zero means the county recorded no Election Day voters (all-mail places), not that workers stood idle.
-      const rawVotersPerPw = cleanNumeric(r.eavs_voters_per_pollworker) || null;
-      // Mask MA 2022/2024 statutory-floor voters_per_pollworker even on pre-VCU catalogs
-      rec.votersPerPollworker =
-        pwFloor === true || (pwFloor === null && rec.pworkerStatutoryFloorFlag && (yr === 2022 || yr === 2024) && abbr === 'MA')
-          ? null
-          : rawVotersPerPw;
-      rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
-      const inPerson = [r.eavs_turnout_ed, r.eavs_turnout_ev].map((v) => cleanNumeric(v)).filter((v) => v !== null);
-      if (rec.votersPerPollworker === null && cleanNumeric(r.eavs_pworker_tot) && inPerson.length > 0) {
-        const byMail = (cleanNumeric(r.eavs_turnout_mail) ?? 0) / (rec.turnoutTot || Infinity);
-        // The tables leave the number out where almost everyone voted by mail, or where the counts contradict each other.
-        rec.pollWorkersMissing = byMail > 0.95 ? 'none_to_count' : inPerson.length < 2 ? 'incomplete' : 'mismatch';
-      }
-      rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
+    rec.turnoutTot = cleanNumeric(r.eavs_turnout_tot) ?? rec.turnoutTot;
+    rec.dropboxShare = cleanNumeric(r.eavs_dropbox_mail_return_share, { maxRate: 1 });
+    // Zero means the county recorded no Election Day voters (all-mail places), not that workers stood idle.
+    const rawVotersPerPw = cleanNumeric(r.eavs_voters_per_pollworker) || null;
+    // Mask MA 2022/2024 statutory-floor voters_per_pollworker even on pre-VCU catalogs
+    rec.votersPerPollworker =
+      pwFloor === true || (pwFloor === null && rec.pworkerStatutoryFloorFlag && (yr === 2022 || yr === 2024) && abbr === 'MA')
+        ? null
+        : rawVotersPerPw;
+    rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
+    const inPerson = [r.eavs_turnout_ed, r.eavs_turnout_ev].map((v) => cleanNumeric(v)).filter((v) => v !== null);
+    if (rec.votersPerPollworker === null && cleanNumeric(r.eavs_pworker_tot) && inPerson.length > 0) {
+      const byMail = (cleanNumeric(r.eavs_turnout_mail) ?? 0) / (rec.turnoutTot || Infinity);
+      // The tables leave the number out where almost everyone voted by mail, or where the counts contradict each other.
+      rec.pollWorkersMissing = byMail > 0.95 ? 'none_to_count' : inPerson.length < 2 ? 'incomplete' : 'mismatch';
     }
+    rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
     // Preserve kill-gate-resolved wait baselines (direct SPAE n>=10 or state MRP) instead of overwriting with un-gated n=1 SPAE
     if (rec.waitMinutes === null) {
@@ -995,7 +986,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const fips = normalizeFips(r.county_fips_2022);
     for (const y of POLLING_PLACE_YEARS) {
       const rec = countyYearMap.get(`${y}:${fips}`);
-      if (!rec || rec.vtShiftQuarantineFlag) continue;
+      if (!rec) continue;
       // Zero polling places means an all-mail county, not a county nobody could vote in.
       rec.pollingPlaces = cleanNumeric(r[`eavs_pollplace_ed_${y}`]) || null;
       fromTables(y, fips, { voters_per_polling_place: rec.pollingPlaces });
@@ -1036,12 +1027,9 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const abbr = str(r.State_Abbr).toUpperCase();
     if (!yr || !fips || !abbr) continue;
     const rec = ensureCountyYear(yr, abbr, fips);
-    // Vermont's counties are mixed up in the years its towns' codes were shifted.
-    if (!rec.vtShiftQuarantineFlag) {
-      rec.turnoutTot = rec.turnoutTot ?? cleanNumeric(r.eavs_turnout_tot);
-      rec.registTot = rec.registTot ?? cleanNumeric(r.eavs_regist_tot);
-      rec.provRej = cleanNumeric(r.eavs_prov_rej);
-    }
+    rec.turnoutTot = rec.turnoutTot ?? cleanNumeric(r.eavs_turnout_tot);
+    rec.registTot = rec.registTot ?? cleanNumeric(r.eavs_regist_tot);
+    rec.provRej = cleanNumeric(r.eavs_prov_rej);
     rec.ruralPct = cleanNumeric(r.pdb_pct_rural_pop_cen_2020);
     rec.sviThemes = cleanNumeric(r.svi_rpl_themes, { maxRate: 1 });
     rec.disabilityRate = cleanNumeric(r.acs_b18101_adult_disability_rate, { maxRate: 1 });
@@ -1089,15 +1077,14 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const countyFips = own?.countyFips ?? reportedCounty;
     const isMultiCountyVcu = Boolean(r.is_multi_county_vcu ?? dimRow?.is_multi_county_vcu);
     const hasUpstreamErrata = Boolean(r.has_upstream_errata_flag);
-    const vtQuar = Boolean(r.vt_shift_quarantine_flag) || (abbr === 'VT' && VT_SHIFT_YEARS.has(yr));
     const smallN = Boolean(r.small_n_suppressed_flag);
     const pwFloor = Boolean(r.eavs_pworker_statutory_floor_flag);
     // An office with no voters or no ballots left the question blank.
-    const regTot = vtQuar ? null : cleanNumeric(r.eavs_regist_tot) || null;
-    const turnTot = vtQuar ? null : cleanNumeric(r.eavs_turnout_tot) || null;
-    const removTot = vtQuar ? null : cleanNumeric(r.eavs_remov_tot);
-    const removA12e = vtQuar ? null : cleanNumeric(r.eavs_remov_novote_a12e);
-    const provRej = vtQuar ? null : cleanNumeric(r.eavs_prov_rej);
+    const regTot = cleanNumeric(r.eavs_regist_tot) || null;
+    const turnTot = cleanNumeric(r.eavs_turnout_tot) || null;
+    const removTot = cleanNumeric(r.eavs_remov_tot);
+    const removA12e = cleanNumeric(r.eavs_remov_novote_a12e);
+    const provRej = cleanNumeric(r.eavs_prov_rej);
 
     const rawName = str(r.Jurisdiction_Name) || str(dimRow?.Jurisdiction_Name);
     const vcuAdminGrain = str(r.vcu_admin_grain) || str(dimRow?.vcu_admin_grain) || null;
@@ -1139,22 +1126,21 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       isMultiCountyVcu,
       registeredVoters: regTot,
       turnoutTotal: turnTot,
-      mailTrans: vtQuar ? null : cleanNumeric(r.eavs_mail_trans_tot),
-      mailRet: vtQuar ? null : cleanNumeric(r.eavs_mail_ret),
-      mailRej: vtQuar ? null : cleanNumeric(r.eavs_mail_rej_tot),
+      mailTrans: cleanNumeric(r.eavs_mail_trans_tot),
+      mailRet: cleanNumeric(r.eavs_mail_ret),
+      mailRej: cleanNumeric(r.eavs_mail_rej_tot),
       removTot,
       removA12e,
       mailRejectionRate: null,
       mailReturnRate: null,
       purgeRate: null,
       nonvotingRemovalRate: null,
-      votersPerPollworker: vtQuar || pwFloor ? null : (cleanNumeric(r.eavs_voters_per_pollworker) || null),
+      votersPerPollworker: pwFloor ? null : (cleanNumeric(r.eavs_voters_per_pollworker) || null),
       provRej,
       provRejPer1k: null,
       reportingPct: vcuScore?.reportingPct ?? null,
       reportingTier: vcuScore?.reportingTier ?? null,
       hasUpstreamErrataFlag: hasUpstreamErrata,
-      vtShiftQuarantineFlag: vtQuar,
       heldBack: heldBackForTown(yr, abbr, geoId, displayName),
       smallNSuppressedFlag: smallN,
       pworkerStatutoryFloorFlag: pwFloor,
@@ -1199,8 +1185,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const { code, rates } = townTables[i]!;
     const office = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     finishTown(row, rates);
-    // Vermont's rows are mixed up in some years, which leaves the state's own numbers right.
-    if (!office || row.vtShiftQuarantineFlag) return;
+    if (!office) return;
     // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
     rejectWithTables(office, rates);
@@ -1222,7 +1207,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     // No county has zero voters or holds a federal election with zero ballots: the question was left blank.
     rec.registTot ||= null;
     rec.turnoutTot ||= null;
-    if (rec.vtShiftQuarantineFlag) for (const key of Object.keys(RATES) as RateKey[]) rec.rates[key] = noMetric(isChecked(key, rec.year) ? 'left_out' : 'other_years');
     holdBackCounty(rec);
     // The tables set removals against what moves and deaths would explain. Keep that in step with the rate shown.
     const [removed, before] = [rec.rates.purge_rate?.value ?? null, tableRates.get(`${rec.year}:${rec.fips}`)?.purge_rate];
@@ -1705,9 +1689,9 @@ function comparedNumber(key: string, year: number, metric: Metric, cmp: PeerComp
 }
 
 /** The totals as tables write them. */
-const shownTotals = (registered: number | null, ballots: number | null, held: readonly HeldCount[] | undefined, allLeftOut = false) => ({
-  registered: showCount(registered, allLeftOut || Boolean(held?.includes('registered'))),
-  ballots: showCount(ballots, allLeftOut || Boolean(held?.includes('ballots'))),
+const shownTotals = (registered: number | null, ballots: number | null, held: readonly HeldCount[] | undefined) => ({
+  registered: showCount(registered, Boolean(held?.includes('registered'))),
+  ballots: showCount(ballots, Boolean(held?.includes('ballots'))),
 });
 
 const TABLE_RATES = ['mail_rejection_rate', 'mail_return_rate', 'purge_rate'];
@@ -1716,12 +1700,12 @@ const shownRates = (year: number, metric: (key: string) => Metric): Record<strin
 
 /** The numbers of a county or a town as tables write them, with the reason where one is missing. */
 const shownInCounty = (c: CountyYearRecord) => ({
-  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack?.counts, c.vtShiftQuarantineFlag),
+  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack?.counts),
   ...shownRates(c.year, (key) => getMetricFromCounty(c, key)),
 });
 const shownInTown = (v: VcuJurisdictionRow) => ({
-  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack?.counts, v.vtShiftQuarantineFlag),
-  mailReturned: showCount(v.mailRet, v.vtShiftQuarantineFlag || Boolean(v.heldBack?.counts.includes('mail_returned'))),
+  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack?.counts),
+  mailReturned: showCount(v.mailRet, Boolean(v.heldBack?.counts.includes('mail_returned'))),
   ...shownRates(v.year, (key) => getMetricFromVcu(v, key)),
 });
 
@@ -2125,11 +2109,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       `Public polling-place registry feeds for this county area cover only ${coveredCity}, not every city or town in ${rec.countyName}.`,
     );
   }
-  if (rec.vtShiftQuarantineFlag) {
-    unknowns.push(
-      `Upstream federal survey files for ${rec.year} shifted several Vermont town records into the wrong county codes (VT_S_TOWN_FIPS_SHIFT). County totals for this cycle are held back and should be checked against Vermont's statewide figures.`,
-    );
-  }
   if (rec.alfinUnitScope === 'all_local_units_combined') {
     unknowns.push(
       `Local budget denominators for ${rec.countyName} combine all municipal budgets because there is no separate county government budget here.`,
@@ -2262,7 +2241,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     registryIsPartialCountyFeed: rec.registryIsPartialCountyFeed,
     registryCoveredJurisdictionName: rec.registryCoveredJurisdictionName,
     pworkerStatutoryFloorFlag: rec.pworkerStatutoryFloorFlag,
-    vtShiftQuarantineFlag: rec.vtShiftQuarantineFlag,
     unknowns,
     leftOut,
     constituentVcus,
@@ -2395,9 +2373,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const name = town.jurisdictionName;
   const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status).map((m) => m.label.toLowerCase()));
   const [higher, lower] = [sayList('higher'), sayList('lower')];
-  const summarySentence = town.vtShiftQuarantineFlag
-    ? `The federal survey file for ${year} put some ${stateName} towns' numbers on the wrong rows, so we show none for ${year}. Pick another year.`
-    : measures.every((m) => m.value === null || m.key === 'reporting_score')
+  const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')
       ? `We have no usable rates for ${name} in ${year}.`
       : !canCompare
         ? `${name} reports to the federal survey on its own, apart from its county. Too few other places in ${stateName} do that to compare it with them.`
@@ -2557,7 +2533,6 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         Boolean(v.hasUpstreamErrataFlag) &&
         mv.value === null;
       const hasErrata =
-        v.vtShiftQuarantineFlag ||
         (v.heldBack !== null && mv.value === null) ||
         measureSmallNSuppressed ||
         removalErrataSuppressed ||
