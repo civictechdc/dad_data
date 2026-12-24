@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.lnnumber = '1'"}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 85382}],
       "properties": [
         {"name": "tract_geoid", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{11}$"}, "physicalType": "Utf8", "description": "The tract's 11-digit Census code. The first five digits are the county.", "required": true, "primaryKey": true, "transformLogic": "substr(raw.geoid, 10)"},
         {"name": "cvap_est", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Citizens aged 18 and over."}

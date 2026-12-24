@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 3144}],
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "fips"},
         {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "transformLogic": "left(fips, 2)"},

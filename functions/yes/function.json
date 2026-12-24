@@ -2,8 +2,8 @@
   "name": "yes",
   "version": "1",
   "kind": "scalar",
-  "description": "Whether a written yes or no means yes. Empty for anything else.",
-  "expression": "CASE WHEN lower(trim(written)) IN ('true', 't', 'yes', 'y', '1') THEN true WHEN lower(trim(written)) IN ('false', 'f', 'no', 'n', '0') THEN false END",
+  "description": "Whether a written yes or no means yes. A dash, NA or N/A is empty, and any other text stops the build.",
+  "expression": "CASE WHEN lower(trim(written)) IN ('true', 't', 'yes', 'y', '1') THEN true WHEN lower(trim(written)) IN ('false', 'f', 'no', 'n', '0') THEN false WHEN lower(trim(written)) NOT IN ('', '-', '--', 'na', 'n/a') THEN CAST(concat(written, ' is not yes or no') AS BOOLEAN) END",
   "arguments": [
     {
       "name": "written",
@@ -22,7 +22,7 @@
           "false"
         ],
         [
-          "maybe"
+          "N/A"
         ]
       ],
       "expected": [

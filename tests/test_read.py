@@ -73,6 +73,8 @@ def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, c
     ]
     asked = {"downloads": str(tmp_path), "refresh": False, "files": files}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
+    (tmp_path / "t.json").write_text('{"schema": [{"properties": [{"name": "a"}]}]}')
+    monkeypatch.setattr(read, "CONTRACTS", tmp_path)
     read.main()
     answers = json.loads(capsys.readouterr().out)["files"]
     assert [pq.read_table(answer["path"]).to_pylist() for answer in answers] == [
@@ -290,3 +292,39 @@ def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:
     raw, _ = read.fetch("https://example.org/a.csv", {"format": "csv"}, tmp_path)
     assert raw.read_bytes() == b"a\n1\n"
     assert waits == [5]
+
+
+def test_a_json_name_that_no_record_has_stops_the_build():
+    records = b'[{"county": "Ada", "votes": 5}, {"county": "Elmore"}]'
+    assert read.read_json(records, {"columns": ["county", "votes"]}).num_rows == 2
+    with pytest.raises(ValueError, match="no record has ballots"):
+        read.read_json(records, {"columns": ["county", "ballots"]})
+
+
+CONTRACT = {
+    "schema": [
+        {
+            "properties": [
+                {"name": "Year"},
+                {"name": "mail", "transformLogic": "whole(coalesce(raw.mail, raw.by_mail))"},
+                {"name": "early", "transformLogic": "whole(raw.early)"},
+            ]
+        }
+    ]
+}
+
+
+def test_a_column_renamed_in_one_file_stops_the_build():
+    first, second = ["year", "mail", "early"], ["year", "by_mail", "early"]
+    read.refuse_absent(CONTRACT, [({}, first), ({}, second)])
+    renamed = ["year", "mail", "early_voting"]
+    with pytest.raises(ValueError, match=r"nothing for \['early'\]"):
+        read.refuse_absent(CONTRACT, [({}, first), ({}, renamed)])
+    read.refuse_absent(CONTRACT, [({}, first), ({"absent": ["early"]}, renamed)])
+    read.refuse_absent(CONTRACT, [({}, first), ({"columns": renamed}, renamed)])
+
+
+def test_a_note_about_an_absent_column_goes_once_the_column_is_back():
+    names = ["year", "mail", "early"]
+    with pytest.raises(ValueError, match="no column"):
+        read.refuse_absent(CONTRACT, [({}, names), ({"absent": ["early"]}, names)])

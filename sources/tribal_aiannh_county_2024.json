@@ -17,6 +17,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "tribal_aiannh_county_2024.sql", "from": ["aiannh_tract_2020", "cvap_2020_2024_county", "cvap_2020_2024_tract", "counties"]}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 3235}],
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},

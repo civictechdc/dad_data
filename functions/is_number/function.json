@@ -1,0 +1,39 @@
+{
+  "name": "is_number",
+  "version": "1",
+  "kind": "scalar",
+  "description": "Whether text is a number, to pick a table's rows out of a page that also holds other text.",
+  "expression": "TRY_CAST(replace(written, ',', '') AS DOUBLE) IS NOT NULL",
+  "arguments": [
+    {
+      "name": "written",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "tells",
+      "arguments": [
+        [
+          "1,204.5"
+        ],
+        [
+          "Total"
+        ],
+        [
+          "-"
+        ],
+        [
+          null
+        ]
+      ],
+      "expected": [
+        true,
+        false,
+        false,
+        false
+      ]
+    }
+  ]
+}

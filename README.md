@@ -33,7 +33,9 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 - **Columns that many tables share**, such as the county code, are described once in `shared/`, with the rules for their values. Link to them.
 - **A column with no SQL** is read from the raw column of the same name. Raw names are lowercase with underscores, and `%` becomes `percent`.
-- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats.
+- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats. A dash, `NA` or `N/A` is empty. Any other text that isn't a number, a percent or a yes or no stops the build, so a changed file can't turn into blanks. List a publisher's own words for "no answer" in the read setting `"missing"`, and use `is_number` to pick a table's rows out of other text.
+- **How many places a file must have** is a rule in its contract: `rowCount` for a file about fixed years, or a query that names each year without all of a state's counties.
+- **A column that some of a table's files don't have** must be named in those files' read setting `"absent"`. Otherwise a renamed column stops the build. A file that lists its `"columns"` doesn't need it.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
 - **County codes** join with `"join": {"county_code": {"code": "raw.COLUMN"}}`, which fills in the state and county columns.
 - **State names** become postal codes with `"join": {"state": {"name": "raw.COLUMN"}}`. State codes join with `"state_code": {"code": "raw.COLUMN"}`.

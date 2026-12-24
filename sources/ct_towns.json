@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.cousubfp <> '00000'"}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 169}],
       "properties": [
         {"name": "town_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^09[0-9]{8}$"}, "physicalType": "Utf8", "description": "The town's ten-digit Census code before 2022.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.old_cousub_geoid"},
         {"name": "town_name", "logicalType": "string", "physicalType": "Utf8", "description": "The town, in capitals, without the word town.", "required": true, "unique": true, "transformLogic": "upper(regexp_replace(raw.cousub_namelsad, ' town$', ''))"},

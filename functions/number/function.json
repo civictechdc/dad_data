@@ -2,8 +2,8 @@
   "name": "number",
   "version": "1",
   "kind": "scalar",
-  "description": "A number written as text. Commas are ignored. Empty when the text isn't a number.",
-  "expression": "TRY_CAST(replace(written, ',', '') AS DOUBLE)",
+  "description": "A number written as text. Commas are ignored. A dash, NA or N/A is empty, and any other text stops the build.",
+  "expression": "CASE WHEN lower(trim(written)) IN ('', '-', '--', 'na', 'n/a') THEN NULL ELSE CAST(replace(written, ',', '') AS DOUBLE) END",
   "arguments": [
     {
       "name": "written",
@@ -25,12 +25,16 @@
           "n/a"
         ],
         [
+          "-"
+        ],
+        [
           null
         ]
       ],
       "expected": [
         1204.5,
         -3,
+        null,
         null,
         null
       ]
