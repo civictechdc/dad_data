@@ -1,0 +1,18 @@
+{
+  "name": "county_fips_2020",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).",
+  "logicalTypeOptions": {
+    "pattern": "^[0-9]{5}$"
+  },
+  "quality": [
+    {
+      "id": "county_fips_2020:connecticut",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL)",
+      "mustBe": 0,
+      "description": "A Connecticut planning region that holds parts of several old counties has no 2020 county code, and a planning region's code is never used as one."
+    }
+  ]
+}

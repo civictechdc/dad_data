@@ -20,7 +20,7 @@
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "election_id", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'election_id' (election id; unit/scale: text/code).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "mail_lifecycle_funnel_7state column 'election_date' (election date; unit/scale: text/code).", "required": true, "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}},
+        {"name": "election_date", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/election_date.json"}], "required": true},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 4},
         {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
@@ -74,13 +74,6 @@
           "metric": "rowCount",
           "mustBeGreaterOrEqualTo": 1300,
           "description": "At least 1,300 rows."
-        },
-        {
-          "id": "date_in_its_year",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE left(election_date, 4) <> CAST(\"Year\" AS VARCHAR)",
-          "mustBe": 0,
-          "description": "election_date is in the row's year."
         }
       ]
     }

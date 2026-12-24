@@ -18,7 +18,7 @@
       "physicalType": "parquet",
       "dataGranularityDescription": "One state in one year.",
       "properties": [
-        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/survey_year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "eavs_jurisdiction_count", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_jurisdiction_count.json"}]},
         {"name": "eavs_county_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of distinct 2022+ county/equivalent FIPS codes represented in this state-year.", "logicalTypeOptions": {"minimum": 0}, "required": true},
@@ -95,7 +95,7 @@
         {"name": "eavs_sdr_election_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched Election-Day SDR registrations divided by total SDR (ratio, raw; may exceed 1.0 - see eavs_sdr_rate_exceeds_one_flag).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_sdr_non_election_day_share", "logicalType": "number", "physicalType": "Float64", "description": "Statewide matched early-voting/non-Election-Day SDR divided by total SDR (independent denominator; may not sum with eavs_sdr_election_day_share to 1.0).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "eavs_sdr_rate_exceeds_one_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when any state-year SDR share exceeds 1.0 (NULL when all SDR shares are NULL)."},
-        {"name": "has_state_rates", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Core EAVS coverage-gated state_rates row exists for this (Year, State_Abbr).", "required": true},
+        {"name": "has_state_rates", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/has_state_rates.json"}], "required": true},
         {"name": "sources_attached_count", "logicalType": "integer", "physicalType": "Int64", "description": "Per-row count (0 to 7) of external source families (UF VEP, MIT EPI, FEC, MEDSL state, MEDSL county, Sentencing Project, FVAP PEVS) with non-null data attached to this row.", "logicalTypeOptions": {"minimum": 0}, "required": true}
       ],
       "quality": [
@@ -105,20 +105,6 @@
           "metric": "rowCount",
           "mustBeGreaterOrEqualTo": 590,
           "description": "At least 590 rows."
-        },
-        {
-          "id": "mart1-year-even",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
-          "mustBe": 0,
-          "description": "Mart 1 Year must be a non-null even EAVS cycle."
-        },
-        {
-          "id": "mart1-has-state-rates-cycle-gate",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rates\" IS NULL OR (\"has_state_rates\" AND \"Year\" < 2020)",
-          "mustBe": 0,
-          "description": "has_state_rates must be non-null and False for Year < 2020 cycles."
         },
         {
           "id": "mart1-pre2020-ungated-flag",

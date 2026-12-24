@@ -7,5 +7,14 @@
     "minimum": 0.0,
     "maximum": 1.0
   },
-  "required": true
+  "required": true,
+  "quality": [
+    {
+      "id": "excluded_errata_voter_share:is_partial",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"excluded_errata_voter_share\" IS NULL OR \"excluded_errata_voter_share\" < 0.0 OR \"excluded_errata_voter_share\" > 1.0 OR (\"excluded_errata_voter_share\" > 0.0 AND NOT COALESCE(\"is_partial_county_reporting\", FALSE))",
+      "mustBe": 0,
+      "description": "A share from 0 to 1. When any voters are left out, the county is marked as partly reported."
+    }
+  ]
 }

@@ -78,7 +78,8 @@ def broken_rules(
           false AS is_partial_county_reporting FROM places;
         CREATE TABLE {VOTERS} AS SELECT *, 8000 AS eavs_regist_actv, 6000 AS eavs_turnout_tot, 4000 AS eavs_turnout_ed, 1200 AS eavs_turnout_ev,
           800 AS eavs_turnout_mail, 100 AS eavs_pworker_tot FROM places;
-        CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot
+        CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot,
+          false AS vt_shift_quarantine_flag
           FROM range(2010, 2026, 2) y("Year"), dim_vcu_jurisdiction;
         CREATE TABLE {FUNNEL} AS SELECT *, "Year" || '_general' AS election_id FROM places;
         CREATE TABLE {SHOCKS} AS SELECT places.*, eavs_regist_actv AS eavs_active_voters_2020,
@@ -264,6 +265,10 @@ def test_each_mistake_is_found_until_it_is_answered(
         (
             "UPDATE dim_cd_119 SET cd_code = '02' WHERE state_fips = '12'",
             {"dim_cd_119.fits_dim_state": 2},
+        ),
+        (
+            f"UPDATE {TOWNS} SET vt_shift_quarantine_flag = true, eavs_pworker_tot = NULL {STATE}",
+            {"numbers_by_state.shifted_years_are_empty": 16},
         ),
         (
             f"UPDATE {SHOCKS} SET eavs_turnout_tot_2024 = 600 WHERE county_fips_2022 = '12001'",

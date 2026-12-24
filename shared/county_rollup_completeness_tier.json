@@ -18,6 +18,13 @@
         ]
       },
       "mustBe": 0
+    },
+    {
+      "id": "county_rollup_completeness_tier:fits_share",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_rollup_completeness_tier\" IS NULL OR \"dropped_muni_voter_share\" IS NULL OR \"is_partial_county_reporting\" IS NULL OR (\"dropped_muni_voter_share\" > 0.0 AND NOT \"is_partial_county_reporting\") OR (\"dropped_muni_voter_share\" >= 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_material') OR (\"dropped_muni_voter_share\" > 0.0 AND \"dropped_muni_voter_share\" < 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_minor') OR (\"dropped_muni_voter_share\" = 0.0 AND \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'partial_intra_county') OR (\"dropped_muni_voter_share\" = 0.0 AND NOT \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'complete')",
+      "mustBe": 0,
+      "description": "The tier is the one that dropped_muni_voter_share and is_partial_county_reporting give."
     }
   ]
 }

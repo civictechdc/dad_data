@@ -1,0 +1,15 @@
+{
+  "name": "cd_name",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "Human-readable congressional district label.",
+  "quality": [
+    {
+      "id": "cd_name:unique",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_name\" IS NULL OR \"cd_name\" IN (SELECT \"cd_name\" FROM ${object} GROUP BY \"cd_name\" HAVING COUNT(*) > 1)",
+      "mustBe": 0,
+      "description": "Every district has a name of its own."
+    }
+  ]
+}
