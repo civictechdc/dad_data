@@ -118,7 +118,7 @@ uv run python publish.py --publish      # make it live
 uv run python publish.py --restore ID   # make an earlier release live again
 ```
 
-Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over as they are. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
+Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over with their files, and `wording.json` gives them plain names. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
 
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 

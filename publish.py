@@ -43,6 +43,7 @@ DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
 SITE = DESTINATION["properties"]["public_base_url"]
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
+BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
 
@@ -64,7 +65,7 @@ def carried_contract(dataset: dict, definition: dict) -> dict:
         "version": dataset["definition"]["version"],
         "status": dataset["status"],
         **dataset["contract"],
-        "schema": [{**definition, "id": definition["name"]}],
+        "schema": [{**definition, "id": definition["name"], "businessName": dataset["title"]}],
     }
 
 
@@ -126,15 +127,15 @@ def live_descriptor(manifest: dict, catalog: dict) -> dict:
             "contract": contracts[dataset["alias"]],
             "contract_object": dataset["definition"]["object"],
             "title": dataset["title"],
-            "description": dataset["description"],
+            "description": contracts[dataset["alias"]]["description"]["purpose"],
             "role": dataset["role"],
             "origin": dataset["origin"],
-            "layer": next(
-                (tag[6:] for tag in dataset.get("tags", []) if tag.startswith("layer:")), None
-            ),
+            "layer": dataset.get("layer"),
+            "row_meaning": dataset.get("rowMeaning"),
             "partition_keys": files[dataset["alias"]]["partition_keys"],
             "members": [
-                {key: file[key] for key in member} for file in files[dataset["alias"]]["members"]
+                {key: file[key] for key in member if key in file}
+                for file in files[dataset["alias"]]["members"]
             ],
         }
         for dataset in catalog["datasets"]
@@ -161,6 +162,18 @@ def live_descriptor(manifest: dict, catalog: dict) -> dict:
             item["alias"]: product(item, contracts) for item in catalog.get("products", [])
         },
     }
+
+
+def add_wording(tables: list[dict], wording: dict[str, dict]) -> None:
+    """Give the tables made elsewhere the plain names and descriptions in `wording.json`."""
+    for table in tables:
+        if words := wording.get(table["contract_object"]):
+            description = table["contract"]["description"]
+            if description.get("usage", BOILERPLATE).startswith(BOILERPLATE):
+                description["usage"] = description["purpose"]  # keep the technical description
+            description["purpose"] = words["description"]
+            table["contract"]["schema"][0]["businessName"] = words["title"]
+            table |= words
 
 
 def update_record(record: dict, old_contract: dict, settings: dict) -> None:
@@ -289,6 +302,7 @@ def publish(storage: Any, folder: Path, output: Path) -> str:
     descriptor = live_descriptor(manifest, catalog)
     new = replace_tables(descriptor, folder)
     with_concepts(descriptor["tables"], catalog["concepts"])
+    add_wording(descriptor["tables"], json.loads((ROOT / "wording.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
     bundle = build_external_generation_bundle(
         descriptor=descriptor,
