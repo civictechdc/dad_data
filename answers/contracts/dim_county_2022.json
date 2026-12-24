@@ -18,14 +18,21 @@
       "dataGranularityDescription": "One county or similar area.",
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
-        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
-        {"name": "is_ct_planning_region", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for 2022+ Connecticut Planning Regions (09110-09190)."},
-        {"name": "is_statistical_county_rollup", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the county row is a statistical Census rollup of municipal/town EAVS reporters rather than a single county election board (CT, MA, ME, NH, RI, VT, WI)."},
-        {"name": "eavs_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Primary EAVS reporting-unit grain for the state or county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide')."}
+        {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name.", "required": true},
+        {"name": "is_ct_planning_region", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for 2022+ Connecticut Planning Regions (09110-09190).", "required": true},
+        {"name": "is_statistical_county_rollup", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_statistical_county_rollup.json"}]},
+        {"name": "eavs_reporting_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Primary EAVS reporting-unit grain for the state or county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide').", "required": true, "quality": [{"id": "eavs_reporting_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["county", "county_and_board", "municipality", "statewide", "territory_statewide"]}, "mustBe": 0}]}
       ],
       "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 3235,
+          "description": "Exactly 3,235 rows."
+        },
         {
           "id": "ct-planning-region-flag",
           "type": "sql",
@@ -39,6 +46,14 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"eavs_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"eavs_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
           "mustBe": 0,
           "description": "is_statistical_county_rollup must be non-null TRUE iff eavs_reporting_grain is 'municipality'."
+        },
+        {
+          "id": "fits_dim_state",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT s.\"State_Abbr\" AS state, t.\"State_Abbr\", t.county_fips_2022 FROM dim_state s FULL JOIN ${object} t ON t.\"State_Abbr\" = s.\"State_Abbr\" AND t.state_fips = s.state_fips AND left(t.county_fips_2022, 2) = s.state_fips WHERE s.\"State_Abbr\" IS NULL OR t.\"State_Abbr\" IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "Every state in dim_state is here, and every code starts with the code of its state.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_state"]}}]
         }
       ]
     }

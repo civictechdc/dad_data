@@ -19,30 +19,54 @@
       "dataGranularityDescription": "One county.",
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
-        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name."},
-        {"name": "is_ct_planning_region", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for 2022+ Connecticut Planning Regions (09110-09190)."},
-        {"name": "zip5_count_mapped", "logicalType": "integer", "physicalType": "Int64", "description": "usps_rto_county_exposure_2026 column 'zip5_count_mapped' (zip5 count mapped; unit/scale: count)."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "County, parish, borough, or Planning Region name.", "required": true},
+        {"name": "is_ct_planning_region", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for 2022+ Connecticut Planning Regions (09110-09190).", "required": true},
+        {"name": "zip5_count_mapped", "logicalType": "integer", "physicalType": "Int64", "description": "usps_rto_county_exposure_2026 column 'zip5_count_mapped' (zip5 count mapped; unit/scale: count).", "required": true},
         {"name": "res_weighted_dist_to_hub_miles", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'res_weighted_dist_to_hub_miles' (res weighted dist to hub miles; unit/scale: miles)."},
         {"name": "max_zip_dist_to_hub_miles", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'max_zip_dist_to_hub_miles' (max zip dist to hub miles; unit/scale: miles)."},
         {"name": "min_zip_dist_to_hub_miles", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'min_zip_dist_to_hub_miles' (min zip dist to hub miles; unit/scale: miles)."},
-        {"name": "rto_gt50mi_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'rto_gt50mi_res_share' (rto gt50mi res share; unit/scale: proportion [0, 1])."},
-        {"name": "is_rto_gt50mi_majority_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "usps_rto_county_exposure_2026 column 'is_rto_gt50mi_majority_county' (is rto gt50mi majority county; unit/scale: boolean)."},
-        {"name": "is_rto_gt50mi_any_corridor_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "usps_rto_county_exposure_2026 column 'is_rto_gt50mi_any_corridor_county' (is rto gt50mi any corridor county; unit/scale: boolean)."},
-        {"name": "cross_state_processing_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'cross_state_processing_res_share' (cross state processing res share; unit/scale: proportion [0, 1])."},
-        {"name": "rpdc_served_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'rpdc_served_res_share' (rpdc served res share; unit/scale: proportion [0, 1])."},
-        {"name": "lpc_served_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'lpc_served_res_share' (lpc served res share; unit/scale: proportion [0, 1])."},
-        {"name": "sdc_delivery_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'sdc_delivery_res_share' (sdc delivery res share; unit/scale: proportion [0, 1])."},
+        {"name": "rto_gt50mi_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'rto_gt50mi_res_share' (rto gt50mi res share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "is_rto_gt50mi_majority_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "usps_rto_county_exposure_2026 column 'is_rto_gt50mi_majority_county' (is rto gt50mi majority county; unit/scale: boolean).", "required": true},
+        {"name": "is_rto_gt50mi_any_corridor_county", "logicalType": "boolean", "physicalType": "Boolean", "description": "usps_rto_county_exposure_2026 column 'is_rto_gt50mi_any_corridor_county' (is rto gt50mi any corridor county; unit/scale: boolean).", "required": true},
+        {"name": "cross_state_processing_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'cross_state_processing_res_share' (cross state processing res share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "rpdc_served_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'rpdc_served_res_share' (rpdc served res share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "lpc_served_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'lpc_served_res_share' (lpc served res share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "sdc_delivery_res_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'sdc_delivery_res_share' (sdc delivery res share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
         {"name": "primary_processing_facility_name", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'primary_processing_facility_name' (primary processing facility name; unit/scale: text/code)."},
         {"name": "primary_processing_facility_state", "logicalType": "string", "physicalType": "Utf8", "description": "Two-letter uppercase USPS/ANSI postal abbreviation for a U.S. state, District of Columbia, territory, or freely associated area, e.g. AL, CT, DC, PR (unit/scale: identifier).", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}},
         {"name": "primary_processing_facility_tier", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'primary_processing_facility_tier' (primary processing facility tier; unit/scale: text/code)."},
-        {"name": "fcm_local_same_zip3_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_local_same_zip3_days' (fcm local same zip3 days; unit/scale: days)."},
-        {"name": "fcm_instate_inbound_mean_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_mean_days' (fcm instate inbound mean days; unit/scale: days)."},
-        {"name": "fcm_instate_inbound_max_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_max_days' (fcm instate inbound max days; unit/scale: days)."},
-        {"name": "fcm_instate_inbound_gt3d_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_gt3d_share' (fcm instate inbound gt3d share; unit/scale: proportion [0, 1])."},
-        {"name": "fcm_national_inbound_mean_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_national_inbound_mean_days' (fcm national inbound mean days; unit/scale: days)."},
-        {"name": "imb_probe_sampling_stratum", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'imb_probe_sampling_stratum' (imb probe sampling stratum; unit/scale: text/code)."},
-        {"name": "rto_postmark_lag_risk_tier", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'rto_postmark_lag_risk_tier' (rto postmark lag risk tier; unit/scale: text/code)."}
+        {"name": "fcm_local_same_zip3_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_local_same_zip3_days' (fcm local same zip3 days; unit/scale: days).", "logicalTypeOptions": {"maximum": 30}},
+        {"name": "fcm_instate_inbound_mean_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_mean_days' (fcm instate inbound mean days; unit/scale: days).", "logicalTypeOptions": {"maximum": 30}},
+        {"name": "fcm_instate_inbound_max_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_max_days' (fcm instate inbound max days; unit/scale: days).", "logicalTypeOptions": {"maximum": 30}},
+        {"name": "fcm_instate_inbound_gt3d_share", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_instate_inbound_gt3d_share' (fcm instate inbound gt3d share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "fcm_national_inbound_mean_days", "logicalType": "number", "physicalType": "Float64", "description": "usps_rto_county_exposure_2026 column 'fcm_national_inbound_mean_days' (fcm national inbound mean days; unit/scale: days).", "logicalTypeOptions": {"maximum": 30}},
+        {"name": "imb_probe_sampling_stratum", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'imb_probe_sampling_stratum' (imb probe sampling stratum; unit/scale: text/code).", "required": true},
+        {"name": "rto_postmark_lag_risk_tier", "logicalType": "string", "physicalType": "Utf8", "description": "usps_rto_county_exposure_2026 column 'rto_postmark_lag_risk_tier' (rto postmark lag risk tier; unit/scale: text/code).", "required": true, "quality": [{"id": "rto_postmark_lag_risk_tier:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["critical", "elevated", "high", "low", "unobserved"]}, "mustBe": 0}]}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 3235,
+          "description": "Exactly 3,235 rows."
+        },
+        {
+          "id": "fits_dim_county_2022",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT d.county_fips_2022 AS in_list, t.county_fips_2022, t.\"State_Abbr\" FROM dim_county_2022 d FULL JOIN ${object} t ON t.county_fips_2022 = d.county_fips_2022 AND t.\"State_Abbr\" = d.\"State_Abbr\" WHERE d.county_fips_2022 IS NULL OR t.county_fips_2022 IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "The table has the same counties and states as dim_county_2022.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_county_2022"]}}]
+        },
+        {
+          "id": "averages_in_range",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE res_weighted_dist_to_hub_miles < min_zip_dist_to_hub_miles - 0.001 OR res_weighted_dist_to_hub_miles > max_zip_dist_to_hub_miles + 0.001 OR fcm_instate_inbound_mean_days > fcm_instate_inbound_max_days + 0.001",
+          "mustBe": 0,
+          "description": "The average distance and days are no lower than the least and no higher than the most."
+        }
       ]
     }
   ]

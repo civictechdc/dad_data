@@ -1,0 +1,66 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:values_by_place",
+  "version": "1.0.0",
+  "name": "Values that two answer tables share, for the rules",
+  "status": "active",
+  "description": {
+    "purpose": "Each column that two or more answer tables have, as rows, so that one rule can compare all of them. answers.py makes it for each build. It is not published."
+  },
+  "schema": [
+    {
+      "id": "values_by_place",
+      "name": "values_by_place",
+      "physicalName": "values_by_place.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One column of one row of a table.",
+      "properties": [
+        {"name": "table", "logicalType": "string", "physicalType": "Utf8", "description": "The answer table.", "required": true},
+        {"name": "Year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the election.", "required": true},
+        {"name": "elections_ago", "logicalType": "integer", "physicalType": "Int64", "description": "How many elections before the newest one, which is 0. Empty for a year with few rows, or -1 if it is later."},
+        {"name": "State_Abbr", "logicalType": "string", "physicalType": "Utf8", "description": "The state's two-letter postal code.", "required": true},
+        {"name": "place_kind", "logicalType": "string", "physicalType": "Utf8", "description": "The column that says which place the row is about.", "required": true},
+        {"name": "place", "logicalType": "string", "physicalType": "Utf8", "description": "The place, in that column."},
+        {"name": "part", "logicalType": "string", "physicalType": "Utf8", "description": "The rest of the row's key, such as an election or a kind of mail.", "required": true},
+        {"name": "item", "logicalType": "string", "physicalType": "Utf8", "description": "The column.", "required": true},
+        {"name": "value", "logicalType": "string", "physicalType": "Utf8", "description": "The value."}
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH places AS (SELECT DISTINCT \"table\", \"Year\", \"State_Abbr\", place, part FROM ${object} WHERE place_kind = 'county_fips_2022' AND \"table\" <> 'county_election_budgets_harmonized') SELECT y.\"table\", y.\"Year\", y.\"State_Abbr\", c.county_fips_2022 AS item, c.county_name, y.part FROM (SELECT DISTINCT \"table\", \"Year\", \"State_Abbr\", part FROM places) y JOIN dim_county_2022 c ON c.\"State_Abbr\" = y.\"State_Abbr\" LEFT JOIN places t ON t.\"table\" = y.\"table\" AND t.\"Year\" = y.\"Year\" AND t.part = y.part AND t.place = c.county_fips_2022 WHERE t.place IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND a.\"table\" IN (y.\"table\", 'all') AND a.years IN (CAST(y.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (y.\"State_Abbr\", 'all') AND a.item IN (c.county_fips_2022, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A state and year with any county has all of them, in each election, week and kind of mail. The table of election budgets covers only some.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers", "dim_county_2022"]}}]
+        },
+        {
+          "id": "places_still_there",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT DISTINCT b.\"table\", n.\"Year\", b.\"State_Abbr\", b.place AS item, b.part FROM ${object} b JOIN (SELECT DISTINCT \"table\", \"Year\" FROM ${object} WHERE elections_ago = 0) n ON n.\"table\" = b.\"table\" LEFT JOIN (SELECT DISTINCT \"table\", place, part FROM ${object} WHERE elections_ago = 0) t ON t.\"table\" = b.\"table\" AND t.place = b.place AND t.part = b.part WHERE b.elections_ago = 1 AND b.place_kind NOT IN ('State_Abbr', 'county_fips_2022') AND t.place IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'places_still_there' AND a.\"table\" IN (b.\"table\", 'all') AND a.years IN (CAST(n.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (b.\"State_Abbr\", 'all') AND a.item IN (b.place, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A town or district with a row in the last election has one in the newest, for each measure.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
+        },
+        {
+          "id": "same_in_every_table",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH different AS (SELECT min(\"table\") AS \"table\", max(\"table\") AS other_table, \"Year\", min(\"State_Abbr\") AS \"State_Abbr\", item, place, min(value) AS value, max(value) AS other_value FROM ${object} WHERE place_kind <> 'cd_geoid' AND item NOT IN ('county_rollup_completeness_tier', 'excluded_errata_voter_share', 'has_upstream_errata_flag', 'is_partial_county_reporting') AND NOT (\"table\" = 'county_polling_shock_features' AND item IN ('catchment_radius_jump_miles', 'consolidation_load_spike_gt100pct', 'consolidation_shock_source', 'density_calibrated_site_load', 'distance_jump_gt025mi', 'site_load_spike_pct', 'vote_center_indicator')) GROUP BY place_kind, \"Year\", item, place, part HAVING min(\"table\") <> max(\"table\") AND (min(value) <> max(value) OR count(value) NOT IN (0, count(*)))) SELECT * FROM different d WHERE NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'same_in_every_table' AND a.\"table\" IN (d.\"table\", 'all') AND a.years IN (CAST(d.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (d.\"State_Abbr\", 'all') AND a.item IN (d.item, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A column that two tables share has the same value for the same place and year. Notes on each table's own gaps can differ, and so can the polling place measures of county_polling_shock_features, which has one more source.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
+        },
+        {
+          "id": "place_fits_its_past",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH limits (item, times, least) AS (VALUES ('eavs_turnout_tot', 3, 1000), ('eavs_regist_tot', 3, 1000), ('eavs_regist_actv', 3, 1000), ('eavs_pworker_tot', 8, 80)), numbers AS (SELECT v.*, times, least, CAST(value AS DOUBLE) AS n FROM ${object} v JOIN limits ON limits.item = v.item WHERE elections_ago <= 4), usual AS (SELECT \"table\", place, item, median(n) AS would_fit FROM numbers WHERE elections_ago > 0 GROUP BY 1, 2, 3 HAVING count(n) >= 2 AND median(n) > 0), fits AS (SELECT t.\"table\", t.\"Year\", t.\"State_Abbr\", t.place AS item, t.item AS number, t.n AS found, u.would_fit FROM numbers t JOIN usual u ON u.\"table\" = t.\"table\" AND u.place = t.place AND u.item = t.item WHERE t.elections_ago <= 0 AND greatest(t.n, u.would_fit) >= t.least AND (t.n > t.times * u.would_fit OR t.n * t.times < u.would_fit)) SELECT * FROM fits f WHERE NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'place_fits_its_past' AND a.\"table\" IN (f.\"table\", 'all') AND a.years IN (CAST(f.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (f.\"State_Abbr\", 'all') AND a.item IN (f.item, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "In the newest years, a place's voters and ballots are within 3 times their usual number in the last four, and its poll workers within 8 times.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
+        }
+      ]
+    }
+  ]
+}

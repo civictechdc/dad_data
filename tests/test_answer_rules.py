@@ -18,6 +18,24 @@ LISTS = "mart_3_list_maintenance_policy"
 VOTERS = "mart_4_polling_access_voter_exp"
 TOWNS = "mart_9_vcu_jurisdictions"
 FUNNEL = "mail_lifecycle_funnel_7state"
+SHOCKS = "county_polling_shock_features"
+BUDGETS = "county_election_budgets_harmonized"
+SMALL = [
+    "dim_state",
+    "dim_county_2020",
+    "dim_county_2022",
+    "bridge_county_2020_2022",
+    "dim_cd_118",
+    "dim_cd_119",
+    "dim_vcu_jurisdiction",
+    MAIL,
+    LISTS,
+    VOTERS,
+    TOWNS,
+    FUNNEL,
+    BUDGETS,
+    SHOCKS,
+]
 
 
 def row_rules(table: str) -> list[dict]:
@@ -25,105 +43,273 @@ def row_rules(table: str) -> list[dict]:
     return [rule for rule in rules if row_rule(rule)]
 
 
-def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) -> dict[str, int]:
+def broken_rules(
+    folder: Path, monkeypatch, change: str = "", reasons: list[tuple] = ()
+) -> dict[str, int]:
     """Make small tables with steady numbers, apply `change`, and count what each rule finds."""
     con = duckdb.connect()
     con.execute(f"""
-        CREATE TABLE dim_state AS SELECT * FROM (VALUES ('AL'), ('WY')) s("State_Abbr");
-        CREATE TABLE dim_county_2022 AS SELECT "State_Abbr", code || n AS county_fips_2022,
-          'County ' || n AS county_name
-          FROM (VALUES ('AL', '0100'), ('WY', '5600')) s("State_Abbr", code), range(1, 5) c(n);
-        CREATE TABLE places AS SELECT * FROM range(2010, 2026, 2) y("Year"), dim_county_2022;
-        CREATE TABLE {MAIL} AS SELECT places.*, 1000 AS eavs_mail_trans_tot, 900 AS eavs_mail_ret,
-          880 AS eavs_mail_count, 270 AS eavs_mail_rej_tot, 0.02 AS eavs_mail_rejection_rate
-          FROM places;
-        CREATE TABLE {LISTS} AS SELECT places.*, 9000 AS eavs_regist_tot, 8000 AS eavs_regist_actv,
-          600 AS eavs_remov_tot, 700 AS eavs_confnotc_tot, 0.07 AS eavs_purge_rate_tot FROM places;
-        CREATE TABLE {VOTERS} AS SELECT places.*, 6000 AS eavs_turnout_tot,
-          4000 AS eavs_turnout_ed, 1200 AS eavs_turnout_ev, 800 AS eavs_turnout_mail,
-          NULL AS eavs_pworker_tot FROM places;
-        CREATE TABLE {TOWNS} AS SELECT DISTINCT "Year", "State_Abbr" FROM places;
-        CREATE TABLE {FUNNEL} AS SELECT places.*, "Year" || '_general' AS election_id FROM places;
-        CREATE TABLE checked_answers (rule VARCHAR, years VARCHAR, state_abbr VARCHAR,
-          item VARCHAR, reason VARCHAR);
+        CREATE TABLE dim_state AS SELECT code AS "State_Abbr", lpad(n::VARCHAR, 2, '0') AS state_fips
+          FROM (SELECT unnest(['AL', 'AZ', 'CA', 'DE', 'FL', 'GA', 'HI', 'IA', 'KS', 'LA', 'MD', 'WY'])
+            AS code, generate_subscripts(range(12), 1) AS n);
+        CREATE TABLE dim_county_2022 AS SELECT dim_state.*, state_fips || '00' || n AS county_fips_2022,
+          'County ' || n AS county_name FROM dim_state, range(1, 5) c(n);
+        CREATE TABLE dim_county_2020 AS
+          SELECT "State_Abbr", state_fips, county_fips_2022 AS county_fips_2020 FROM dim_county_2022;
+        CREATE TABLE bridge_county_2020_2022 AS
+          SELECT "State_Abbr", county_fips_2022, county_fips_2022 AS county_fips_2020
+          FROM dim_county_2022;
+        CREATE TABLE dim_cd_118 AS SELECT "State_Abbr", state_fips, '01' AS cd_code,
+          state_fips || '01' AS cd_geoid_118, state_fips || '01' AS hud_cd_geoid
+          FROM dim_state;
+        CREATE TABLE dim_cd_119 AS SELECT "State_Abbr", state_fips, '01' AS cd_code,
+          state_fips || '01' AS cd_geoid_119, state_fips || '01' AS hud_cd_geoid
+          FROM dim_state;
+        CREATE TABLE dim_vcu_jurisdiction AS
+          SELECT "State_Abbr", "State_Abbr" || '_' || n AS canonical_geo_id
+          FROM dim_state, range(1, 3) c(n);
+        CREATE TABLE places AS SELECT "Year", "State_Abbr", county_fips_2022, county_name
+          FROM range(2010, 2026, 2) y("Year"), dim_county_2022;
+        CREATE TABLE {MAIL} AS SELECT *, 1000 AS eavs_mail_trans_tot, 900 AS eavs_mail_ret,
+          880 AS eavs_mail_count, 18 AS eavs_mail_rej_tot, 0.02 AS eavs_mail_rejection_rate,
+          false AS is_partial_county_reporting, 'low' AS postal_delay_risk_tier FROM places;
+        CREATE TABLE {LISTS} AS SELECT *, 9000 AS eavs_regist_tot, 8000 AS eavs_regist_actv,
+          630 AS eavs_remov_tot, 700 AS eavs_confnotc_tot, 0.07 AS eavs_purge_rate_tot,
+          false AS is_partial_county_reporting FROM places;
+        CREATE TABLE {VOTERS} AS SELECT *, 8000 AS eavs_regist_actv, 6000 AS eavs_turnout_tot, 4000 AS eavs_turnout_ed, 1200 AS eavs_turnout_ev,
+          800 AS eavs_turnout_mail, 100 AS eavs_pworker_tot FROM places;
+        CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot
+          FROM range(2010, 2026, 2) y("Year"), dim_vcu_jurisdiction;
+        CREATE TABLE {FUNNEL} AS SELECT *, "Year" || '_general' AS election_id FROM places;
+        CREATE TABLE {SHOCKS} AS SELECT places.*, eavs_regist_actv AS eavs_active_voters_2020,
+          eavs_regist_actv AS eavs_active_voters_2024, eavs_turnout_tot AS eavs_turnout_tot_2024,
+          eavs_turnout_ed AS eavs_turnout_ed_2024, eavs_turnout_ev AS eavs_turnout_ev_2024,
+          eavs_pworker_tot AS eavs_pworker_tot_2024
+          FROM places JOIN {VOTERS} USING ("Year", county_fips_2022) WHERE "Year" = 2024;
+        CREATE TABLE {BUDGETS} AS SELECT * FROM places;
+        CREATE TABLE checked_answers (rule VARCHAR, "table" VARCHAR, years VARCHAR,
+          state_abbr VARCHAR, item VARCHAR);
     """)
-    if answer:
-        con.execute("INSERT INTO checked_answers VALUES (?, ?, ?, ?, 'Checked')", answer)
+    for reason in reasons:
+        con.execute("INSERT INTO checked_answers VALUES (?, ?, ?, ?, ?)", reason)
     con.execute(change)
+
+    def columns(table: str) -> list[dict]:
+        found = {row[0] for row in con.execute(f"DESCRIBE {table}").fetchall()}
+        return [column for column in answers.contract_columns(table) if column["name"] in found]
+
     datasets, files = [], {}
-    checked = [MAIL, LISTS, VOTERS, TOWNS, FUNNEL]
-    for name in [*checked, "dim_state", "dim_county_2022", "checked_answers"]:
+    for name in [*SMALL, "checked_answers", "numbers_by_state", "values_by_place"]:
         files[name] = folder / f"{name}.parquet"
+        properties = columns(name) if name in SMALL else []
+        datasets.append(
+            {"name": name, "alias": name, "properties": properties, "quality": row_rules(name)}
+        )
+    for name in [*SMALL, "checked_answers"]:
         con.execute(f"COPY {name} TO '{files[name]}' (FORMAT parquet)")
-        rules = row_rules(name) if name in checked else []
-        datasets.append({"name": name, "alias": name, "properties": [], "quality": rules})
+    described = {name: columns(name) for name in SMALL}
+    with monkeypatch.context() as patch:
+        patch.setattr(answers, "CONTRACTS", described)
+        patch.setattr(answers, "contract_columns", described.get)
+        answers.write_check_tables(con, folder)
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == sum(len(row_rules(name)) for name in checked)
     assert not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
-def test_steady_tables_break_no_rule(tmp_path):
-    assert broken_rules(tmp_path) == {}
+def test_steady_tables_break_no_rule(tmp_path, monkeypatch):
+    assert broken_rules(tmp_path, monkeypatch) == {}
 
 
 STATE = """WHERE "Year" = 2016 AND "State_Abbr" = 'WY'"""
-COUNTY = """WHERE "Year" = 2016 AND county_fips_2022 = '56001'"""
-MISTAKES = [
-    (f"DELETE FROM {MAIL} {STATE}", f"{MAIL}.every_state_and_year", "all"),
-    (f"DELETE FROM {TOWNS} {STATE}", f"{TOWNS}.every_state_and_year", "all"),
-    (f"DELETE FROM {VOTERS} {COUNTY}", f"{VOTERS}.every_county", "56001"),
-    (f"DELETE FROM {FUNNEL} {COUNTY}", f"{FUNNEL}.every_county", "56001"),
+COUNTY = """WHERE "Year" = 2016 AND county_fips_2022 = '12001'"""
+NEWEST = STATE.replace("2016", "2024")
+# A mistake, the rule that finds it, and the table, year and item that a reason would name.
+ANSWERED = [
+    (f"DELETE FROM {MAIL} {STATE}", "numbers_by_state.every_state_and_year", MAIL, 2016, "all"),
+    (f"DELETE FROM {TOWNS} {STATE}", f"{TOWNS}.every_state_and_year", TOWNS, 2016, "all"),
+    (f"DELETE FROM {VOTERS} {COUNTY}", "values_by_place.every_county", VOTERS, 2016, "12001"),
+    (f"DELETE FROM {FUNNEL} {COUNTY}", "values_by_place.every_county", FUNNEL, 2016, "12001"),
+    (
+        f"DELETE FROM {TOWNS} {NEWEST} AND canonical_geo_id = 'WY_1'",
+        "values_by_place.places_still_there",
+        TOWNS,
+        2024,
+        "WY_1",
+    ),
     (
         f"UPDATE {VOTERS} SET eavs_turnout_tot = 0 {STATE}",
-        f"{VOTERS}.state_total_fits",
+        "numbers_by_state.state_total_fits",
+        VOTERS,
+        2016,
         "eavs_turnout_tot",
     ),
     (
         f"UPDATE {LISTS} SET eavs_confnotc_tot = 9000 {STATE}",
-        f"{LISTS}.state_total_fits",
+        "numbers_by_state.state_total_fits",
+        LISTS,
+        2016,
         "eavs_confnotc_tot",
     ),
     (
-        f"UPDATE {MAIL} SET eavs_mail_rejection_rate = 0.6 {COUNTY}",
-        f"{MAIL}.mail_rejections_fit",
-        "56001",
+        f"UPDATE {MAIL} SET eavs_mail_count = 8800 {NEWEST} AND county_fips_2022 = '12001'",
+        "numbers_by_state.not_far_above_before",
+        MAIL,
+        2024,
+        "eavs_mail_count",
     ),
     (
-        f"UPDATE {LISTS} SET eavs_purge_rate_tot = 0.7 {COUNTY}",
+        f"UPDATE {LISTS} SET eavs_confnotc_tot = NULL {NEWEST}",
+        "numbers_by_state.numbers_still_there",
+        LISTS,
+        2024,
+        "eavs_confnotc_tot",
+    ),
+    (
+        f"""UPDATE {VOTERS} SET eavs_pworker_tot = 7 {NEWEST} AND county_fips_2022 = '12001';
+        UPDATE {SHOCKS} SET eavs_pworker_tot_2024 = 7 WHERE county_fips_2022 = '12001'""",
+        "values_by_place.place_fits_its_past",
+        VOTERS,
+        2024,
+        "12001",
+    ),
+    (
+        f"UPDATE {LISTS} SET eavs_regist_actv = 8001 {COUNTY}",
+        "values_by_place.same_in_every_table",
+        LISTS,
+        2016,
+        "eavs_regist_actv",
+    ),
+    (
+        f"UPDATE {MAIL} SET eavs_mail_rej_tot = 540, eavs_mail_rejection_rate = 0.6 {COUNTY}",
+        f"{MAIL}.mail_rejections_fit",
+        MAIL,
+        2016,
+        "12001",
+    ),
+    (
+        f"UPDATE {LISTS} SET eavs_remov_tot = 6300, eavs_purge_rate_tot = 0.7 {COUNTY}",
         f"{LISTS}.removals_fit",
-        "56001",
+        LISTS,
+        2016,
+        "12001",
     ),
 ]
 
 
-@pytest.mark.parametrize(("change", "rule", "item"), MISTAKES)
-def test_each_mistake_is_found_until_it_is_answered(tmp_path, change, rule, item):
-    assert broken_rules(tmp_path, change) == {rule: 1}
+@pytest.mark.parametrize(("change", "rule", "table", "year", "item"), ANSWERED)
+def test_each_mistake_is_found_until_it_is_answered(
+    tmp_path, monkeypatch, change, rule, table, year, item
+):
+    assert broken_rules(tmp_path, monkeypatch, change) == {rule: 1}
+    right = (table, str(year), "WY", item)
     name = rule.split(".")[1]
-    assert broken_rules(tmp_path, change, (name, "2014 2016", "AL WY", f"other {item}")) == {}
-    for other in [("2018", "WY", item), ("2016", "AL", item), ("2016", "WY", "other")]:
-        assert broken_rules(tmp_path, change, (name, *other)) == {rule: 1}
+    assert broken_rules(tmp_path, monkeypatch, change, [(name, *right)]) == {}
+    others = enumerate(["other", "2018", "AL", "other"])
+    wrong = [(name, *right[:i], other, *right[i + 1 :]) for i, other in others]
+    assert broken_rules(tmp_path, monkeypatch, change, wrong) == {rule: 1}
 
 
-def test_a_doubled_total_is_a_real_change(tmp_path):
+@pytest.mark.parametrize(
+    ("change", "rules"),
+    [
+        (
+            f'DELETE FROM {LISTS} WHERE "Year" = 2024',
+            {"numbers_by_state.same_newest_year": 1},
+        ),
+        (
+            f"UPDATE {MAIL} SET eavs_mail_rejection_rate = 0.2 {COUNTY}",
+            {f"{MAIL}.eavs_mail_rejection_rate:fits_counts": 1},
+        ),
+        (
+            f"UPDATE {MAIL} SET postal_delay_risk_tier = 'Low' {COUNTY}",
+            {f"{MAIL}.postal_delay_risk_tier:known": 1},
+        ),
+        (
+            f"UPDATE {VOTERS} SET county_fips_2022 = '1200' {COUNTY}",
+            {
+                f"{VOTERS}.county_fips_2022:pattern": 1,
+                "values_by_place.every_county": 1,
+            },
+        ),
+        (
+            f"UPDATE {TOWNS} SET canonical_geo_id = 'WY_3' {STATE} AND canonical_geo_id = 'WY_1'",
+            {f"{TOWNS}.fits_dim_vcu_jurisdiction": 1},
+        ),
+        (
+            "DELETE FROM dim_vcu_jurisdiction WHERE \"State_Abbr\" = 'WY'",
+            {"dim_vcu_jurisdiction.every_state": 1, f"{TOWNS}.fits_dim_vcu_jurisdiction": 16},
+        ),
+        (
+            "UPDATE dim_county_2020 SET state_fips = '01' WHERE county_fips_2020 = '12001'",
+            {"dim_county_2020.fits_dim_state": 1},
+        ),
+        (
+            "UPDATE bridge_county_2020_2022 SET \"State_Abbr\" = 'AL' WHERE county_fips_2022 = '12001'",
+            {"bridge_county_2020_2022.state_fits": 1},
+        ),
+        (
+            "DELETE FROM bridge_county_2020_2022 WHERE county_fips_2022 = '12001'",
+            {
+                "bridge_county_2020_2022.fits_dim_county_2020": 1,
+                "bridge_county_2020_2022.fits_dim_county_2022": 1,
+            },
+        ),
+        (
+            "INSERT INTO dim_cd_119 VALUES ('WY', '12', '02', '1202', '1202')",
+            {"dim_cd_119.seats_unchanged": 1},
+        ),
+        (
+            "UPDATE dim_cd_119 SET cd_code = '02' WHERE state_fips = '12'",
+            {"dim_cd_119.fits_dim_state": 2},
+        ),
+        (
+            f"UPDATE {SHOCKS} SET eavs_turnout_tot_2024 = 600 WHERE county_fips_2022 = '12001'",
+            {f"{SHOCKS}.fits_mart_4": 1},
+        ),
+    ],
+)
+def test_a_mistake_that_no_reason_allows_is_found(tmp_path, monkeypatch, change, rules):
+    assert broken_rules(tmp_path, monkeypatch, change) == rules
+
+
+def test_a_doubled_total_is_a_real_change(tmp_path, monkeypatch):
     change = f"UPDATE {VOTERS} SET eavs_turnout_mail = 1600 {STATE}"
-    assert broken_rules(tmp_path, change) == {}
+    assert broken_rules(tmp_path, monkeypatch, change) == {}
 
 
 def test_every_contract_is_listed_and_describes_its_columns():
     listed = json.loads((HERE.parent / "answers.ddk.json").read_text())["artifacts"].values()
     assert {Path(artifact["path"]).stem for artifact in listed} == CONTRACTS.keys()
-    assert answers.CONTRACTS.keys() | {"checked_answers"} == CONTRACTS.keys()
+    assert CONTRACTS.keys() - answers.CONTRACTS.keys() == {
+        "checked_answers",
+        "numbers_by_state",
+        "values_by_place",
+    }
     for name in answers.CONTRACTS:
         for column in answers.contract_columns(name):
             assert column["description"] and column["physicalType"], (name, column["name"])
 
 
-def test_each_answer_names_a_rule_and_gives_a_reason():
+def test_each_table_of_places_shares_a_column_with_another():
+    # Without one, values_by_place has no rows of the table, so its rules can't check it.
+    names = {t: {c["name"] for c in answers.contract_columns(t)} for t in answers.CONTRACTS}
+    dated = {
+        table: columns - {"Year", *answers.PLACES}
+        for table, columns in names.items()
+        if "Year" in columns and columns & set(answers.PLACES[:-1])
+    }
+    for table, columns in dated.items():
+        others = [other for name, other in dated.items() if name != table]
+        assert columns & set().union(*others), table
+
+
+def test_each_answer_names_a_table_and_rule_and_gives_a_reason():
     rules = {rule["id"] for table in CONTRACTS for rule in row_rules(table)}
-    with (HERE / "checked_answers.csv").open() as file:
+    with answers.REASONS.open() as file:
         for answer in csv.DictReader(file):
             assert answer["rule"] in rules and answer["reason"].endswith("."), answer
+            assert set(answer["table"].split()) <= answers.CONTRACTS.keys() | {"all"}, answer
+            assert all(answer[column].split() for column in answers.REASON_LISTS), answer

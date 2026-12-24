@@ -1,0 +1,7 @@
+{
+  "name": "has_upstream_errata_flag",
+  "logicalType": "boolean",
+  "physicalType": "Boolean",
+  "description": "True when this county-year (or state-year) intersects a documented raw EAC workbook defect in eavs/assets/upstream_errata.csv; raw L1 counts stay retained while affected derived metrics are masked to NULL in owning marts.",
+  "required": true
+}
