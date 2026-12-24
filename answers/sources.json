@@ -904,7 +904,6 @@
     }
   },
   "ky_removals_monthly": {
-    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
