@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import sys
 import time
+from typing import BinaryIO
 import zipfile
 
 import httpx
@@ -168,6 +169,14 @@ def download(address: str, read: dict) -> bytes:
                 return json.dumps(rows).encode()
 
 
+def unpacked(content: bytes, read: dict) -> BinaryIO:
+    """The file, unzipped a piece at a time. Some are too big to hold unzipped."""
+    file = io.BytesIO(content)
+    if content.startswith(GZIP):
+        file = gzip.GzipFile(fileobj=file)
+    return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
+
+
 def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
@@ -186,7 +195,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         newlines_in_values=True,
         invalid_row_handler=leave_out if "bad_rows" in read else None,
     )
-    header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
+    header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
     checked = [column_name(name) for name in header]
     refuse_private(checked, "the whole file", read.get("not_personal"))
@@ -194,7 +203,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
     )
-    return pc.read_csv(io.BytesIO(content), options, parse, convert)
+    return pc.read_csv(unpacked(content, read), options, parse, convert)
 
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
@@ -324,11 +333,8 @@ READERS = {
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
-    if content.startswith(GZIP):
-        content = gzip.decompress(content)
-    if "member" in read:
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            content = archive.read(read["member"])
+    if read["format"] != "csv":
+        content = unpacked(content, read).read()
     try:
         table = READERS[read["format"]](content, read)
     except (pa.ArrowException, ValueError) as error:
