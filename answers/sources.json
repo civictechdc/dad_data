@@ -2226,7 +2226,6 @@
     }
   },
   "lde_competitiveness": {
-    "made_by": "companions/governance/lde.py",
     "files": [
       "lde_competitiveness_turnover*.parquet"
     ],
