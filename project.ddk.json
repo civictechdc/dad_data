@@ -16,6 +16,7 @@
       "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"},
       "election_company": {"table": "election_companies", "on": "upper({name}) LIKE election_company.pattern"},
       "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"},
+      "court_case": {"table": "election_court_cases", "on": "court_case.docket_number = {docket}"},
       "zip": {"table": "zip_counties", "on": "zip.zip5 = {code}"}
     }
   },
@@ -41,6 +42,8 @@
     "mohr-general-finance": {"kind": "dataset", "path": "sources/mohr_general_finance.json", "object": "mohr_general_finance", "catalogId": "urn:dad-data:dataset:mohr_general_finance", "role": "source_record", "origin": "publisher"},
     "mohr-mit-opcap-finance": {"kind": "dataset", "path": "sources/mohr_mit_opcap_finance.json", "object": "mohr_mit_opcap_finance", "catalogId": "urn:dad-data:dataset:mohr_mit_opcap_finance", "role": "source_record", "origin": "publisher"},
     "purcell-litigation-cases": {"kind": "dataset", "path": "sources/purcell_litigation_cases.json", "object": "purcell_litigation_cases", "catalogId": "urn:dad-data:dataset:purcell_litigation_cases", "role": "derived", "origin": "rule"},
+    "election-court-cases": {"kind": "dataset", "path": "sources/election_court_cases.json", "object": "election_court_cases", "catalogId": "urn:dad-data:dataset:election_court_cases", "role": "source_record", "origin": "publisher"},
+    "supreme-court-election-orders": {"kind": "dataset", "path": "sources/supreme_court_election_orders.json", "object": "supreme_court_election_orders", "catalogId": "urn:dad-data:dataset:supreme_court_election_orders", "role": "source_record", "origin": "publisher"},
     "supreme-court-voting-cases": {"kind": "dataset", "path": "sources/supreme_court_voting_cases.json", "object": "supreme_court_voting_cases", "catalogId": "urn:dad-data:dataset:supreme_court_voting_cases", "role": "source_record", "origin": "publisher"},
     "verified-voting-2024": {"kind": "dataset", "path": "sources/verified_voting_2024.json", "object": "verified_voting_2024", "catalogId": "urn:dad-data:dataset:verified_voting_2024", "role": "source_record", "origin": "publisher"},
     "verified-voting-audit-recount-laws": {"kind": "dataset", "path": "sources/verified_voting_audit_recount_laws.json", "object": "verified_voting_audit_recount_laws", "catalogId": "urn:dad-data:dataset:verified_voting_audit_recount_laws", "role": "source_record", "origin": "publisher"},

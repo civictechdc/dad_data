@@ -74,7 +74,7 @@ WITH index_rows AS (
          CASE WHEN purcell_mentioned_flag THEN left(trim(lower(coalesce(case_name, ''))), 40) END AS purcell_case
   FROM purcell_litigation_cases
   UNION ALL
-  SELECT "State_Abbr", 'shadow_docket', coalesce(TRY_CAST(date AS DATE), TRY_CAST(effective_date AS DATE)), false, NULL FROM scotus_shadow_docket_elections
+  SELECT "State_Abbr", 'shadow_docket', TRY_CAST(date AS DATE), false, NULL FROM supreme_court_election_orders
   UNION ALL
   SELECT "State_Abbr", 'purcell_citation', CAST(date_filed AS DATE), false, NULL
   FROM (SELECT DISTINCT "State_Abbr", decision_id, date_filed FROM landmark_voting_citations WHERE is_about_late_changes) d
