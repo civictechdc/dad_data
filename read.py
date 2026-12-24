@@ -275,7 +275,8 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
-    refuse_private([column_name(name) for name in header], "the whole file")
+    checked = [column_name(name) for name in header]
+    refuse_private(checked, "the whole file", read.get("not_personal"))
     names = read.get("columns", [name for name in header if name])
     twice = sorted({name for name in names if header.count(name) > 1})
     if twice:

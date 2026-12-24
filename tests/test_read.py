@@ -117,6 +117,16 @@ def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
     assert workbook(sheet, header=[2, 3]) == [{"county": "Yolo", "late": "3"}]
 
 
+def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
+    sheet = [["State", "NoVoterID"], ["AL", 1.0]]
+    how = {"columns": ["State"]}
+    with pytest.raises(ValueError, match="single voters: novoterid"):
+        workbook(sheet, **how)
+    assert workbook(sheet, **how, not_personal=["novoterid"]) == [{"state": "AL"}]
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
+
+
 def test_group_headings_can_be_part_of_a_column_name():
     sheet = [["", "Active", "", "Inactive"], ["", "Black", "White", "Black"], ["Lee", 1, 2, 3]]
     with pytest.raises(ValueError, match="more than one column is named Black"):
