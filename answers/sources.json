@@ -1634,7 +1634,6 @@
     }
   },
   "tenex_checkins": {
-    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "tenex_hourly_checkins_2024_2026*.parquet"
     ],
@@ -2752,7 +2751,6 @@
     }
   },
   "cps_disability_state": {
-    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
