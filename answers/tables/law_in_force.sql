@@ -9,7 +9,7 @@ SELECT "Year", "State_Abbr",
             WHEN code(tpm_mail_eligibility) IN ('no_excuse', 'excuse_covid_accepted') THEN false
             WHEN covi_excuse IN (0, 1) THEN covi_excuse = 1 END AS lif_mail_excuse_required_flag,
        coalesce(tpm_voter_identification, covi_voter_identification_tier) AS lif_voter_identification_tier,
-       CASE WHEN code(tpm_same_day_registration) IN ('yes', 'early_voting_only') THEN true
+       CASE WHEN code(tpm_same_day_registration) IN ('yes', 'early_voting_only', 'no_registration') THEN true
             WHEN code(tpm_same_day_registration) IN ('no', 'none') THEN false
             WHEN covi_no_same_day_reg IN (0, 1) THEN covi_no_same_day_reg = 0 END AS lif_same_day_registration_flag,
        CASE WHEN code(tpm_automatic_registration) = 'yes' THEN true

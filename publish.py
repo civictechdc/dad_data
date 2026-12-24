@@ -269,14 +269,14 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
         for file in files:
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            # Tables made elsewhere don't say what identifies a row, so they get only the group checks.
-            built_here = file.stem in CONTRACTS
+            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
+            # Tables made elsewhere don't say what identifies a row. The survey's have a row id. The
+            # others get only the group checks.
             keys = (
                 [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
-                if built_here
-                else []
+                if file.stem in CONTRACTS
+                else [name for name in names if name == "eavs_row_id"]
             )
-            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
             found = compare_tables(
                 old,
                 file,

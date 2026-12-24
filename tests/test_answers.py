@@ -4,6 +4,7 @@ from fnmatch import fnmatch
 import json
 from pathlib import Path
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -24,7 +25,21 @@ def test_every_table_builds_and_every_source_is_read(folders) -> None:
     job = answers.job(*folders, list(answers.CONTRACTS), allow_missing=True)
     steps = [step["name"] for step in job["steps"]]
     assert len(steps) == len(set(steps))
-    assert set(steps) == answers.SOURCES.keys() | answers.TABLES.keys()
+    fixed = {step for step in steps if step.startswith("uncorrected_")}
+    assert set(steps) - fixed - {answers.UNUSED} == answers.SOURCES.keys() | answers.TABLES.keys()
+
+
+def test_a_line_of_table_corrections_fixes_only_the_value_it_names() -> None:
+    name = "audit_recount_laws"
+    con = duckdb.connect()
+    con.execute(f"""CREATE TABLE uncorrected_{name} AS SELECT * FROM (VALUES
+        ('AL', 2024, true, true), ('AL', 2026, true, true), ('CA', 2024, true, false)
+    ) t ("State_Abbr", "Year", audit_statute_required_flag, rla_authorized_or_required_flag)""")
+    fixed = con.execute(f"{answers.corrected(name)} ORDER BY 1, 2").fetchall()
+    assert fixed == [("AL", 2024, False, True), ("AL", 2026, True, True), ("CA", 2024, True, False)]
+    unused = [line for (line,) in con.execute(answers.unused_corrections([name])).fetchall()]
+    assert not any("State_Abbr=AL;Year=2024" in line for line in unused)
+    assert any("State_Abbr=CA;Year=2024" in line for line in unused)
 
 
 def test_no_source_reads_a_file_that_a_table_writes() -> None:

@@ -4,6 +4,8 @@
 -- or a 0 in a state where no place, or only one, has more. A reason for taking voters off the list
 -- can be a real 0 everywhere, as in a state that a court told to stop, so a 0 there is unanswered only
 -- when the state gave no reasons at all. Nobody dying is never real.
+-- No voters on Election Day or by mail is real where every voter gets a mail ballot, and those are
+-- counted apart. No early voters is real in many states, but not in Indiana or South Dakota.
 -- `wrong_*` matches the names of the columns that can't be right: on the row itself, or when added
 -- up for its county or state. Numbers on each other's rows still add up.
 WITH placed AS (
@@ -26,6 +28,12 @@ WITH placed AS (
            unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1, confnotc_tot) AS confnotc_tot,
            unless(mail_trans_tot = 0 AND count(mail_trans_tot) OVER state > 5 AND count(nullif(mail_trans_tot, 0)) OVER state <= 1, mail_trans_tot) AS mail_trans_tot,
            unless(mail_ret = 0 AND count(mail_ret) OVER state > 5 AND count(nullif(mail_ret, 0)) OVER state <= 1, mail_ret) AS mail_ret,
+           unless(regist_actv = 0 AND count(regist_actv) OVER state > 5 AND count(nullif(regist_actv, 0)) OVER state <= 1, regist_actv) AS regist_actv,
+           unless(mail_count = 0 AND count(mail_count) OVER state > 5 AND count(nullif(mail_count, 0)) OVER state <= 1, mail_count) AS mail_count,
+           unless(mail_rej_tot = 0 AND count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1, mail_rej_tot) AS mail_rej_tot,
+           unless(turnout_ed = 0 AND count(turnout_ed) OVER state > 5 AND count(nullif(turnout_ed, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_ed) AS turnout_ed,
+           unless(turnout_mail = 0 AND count(turnout_mail) OVER state > 5 AND count(nullif(turnout_mail, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_mail) AS turnout_mail,
+           unless(turnout_ev = 0 AND count(turnout_ev) OVER state > 5 AND count(nullif(turnout_ev, 0)) OVER state <= 1 AND "State_Abbr" IN ('IN', 'SD'), turnout_ev) AS turnout_ev,
            unless(pworker_tot = 0 AND count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1, pworker_tot) AS pworker_tot),
          (regist_tot = 0) IS TRUE AS filed_no_voters,
          (turnout_tot = 0) IS TRUE AS filed_no_ballots

@@ -1132,8 +1132,6 @@
           "county_fips_2020"
         ]
       },
-      "site_type": "text",
-      "ada_accessible": "number",
       "feed": {
         "rule": "label",
         "from": [

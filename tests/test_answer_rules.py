@@ -176,6 +176,15 @@ ANSWERED = [
         "12001",
     ),
     (
+        f"""UPDATE {VOTERS} SET eavs_pworker_tot = 9000;
+        UPDATE {VOTERS} SET eavs_pworker_tot = NULL {NEWEST} AND county_fips_2022 = '12001';
+        UPDATE {SHOCKS} SET eavs_pworker_tot_2024 = nullif(9000, CASE county_fips_2022 WHEN '12001' THEN 9000 END)""",
+        "values_by_place.place_fits_its_past",
+        VOTERS,
+        2024,
+        "12001",
+    ),
+    (
         f"UPDATE {LISTS} SET eavs_regist_actv = 8001 {COUNTY}",
         "values_by_place.same_in_every_table",
         LISTS,

@@ -31,8 +31,6 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,HI MI,1501 1502 2607 261
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal survey file has no answer on voters removed for Salt Lake County, the only one in the district."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
-state_total_fits,mart_2_mail_rejection_lost_votes,2004,AZ,eavs_mail_count eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_2_mail_rejection_lost_votes,2004,IN,eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
 state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
 state_total_fits,mart_2_mail_rejection_lost_votes,2004 2010,GA,eavs_mail_rej_tot,"Only 34 of 159 counties report any rejected ballots in 2010, and 134 do in 2004."
@@ -43,17 +41,11 @@ state_total_fits,mart_4_polling_access_voter_exp,2006,GA,eavs_turnout_ev,The fed
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
 state_total_fits,mart_3_list_maintenance_policy,2006,IN,eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,IN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,KS,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,LA,eavs_turnout_mail,As 63 of the 64 parishes filed it. The survey has no other count to check it against.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MN,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only four counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only two counties answered.
-state_total_fits,mart_3_list_maintenance_policy,2006,NH,eavs_regist_actv,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,NH,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,NY,eavs_regist_actv,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,OR,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,PA,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006 2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,mart_3_list_maintenance_policy,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
@@ -71,7 +63,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2012 2014,AZ,eavs_turnout_ev,On
 state_total_fits,mart_3_list_maintenance_policy,2014,NY,eavs_remov_tot,"Only 49 of 62 counties answered, and none gave a reason for removals."
 state_total_fits,mart_4_polling_access_voter_exp,2014,NY,eavs_turnout_ev,There was no early voting yet. It began in 2019.
 state_total_fits,mart_3_list_maintenance_policy,2016,DC,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2016,IN,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_2_mail_rejection_lost_votes,2016,WI,eavs_mail_rej_tot,"Only 145 of 1,854 towns report any rejected ballots."
 state_total_fits,mart_3_list_maintenance_policy,2016 2018 2022,ME,eavs_confnotc_tot,"As filed. Towns report almost no notices from 2016 to 2020 and 231,650 in 2022, so years can't be compared."
 state_total_fits,mart_3_list_maintenance_policy,2018,HI,eavs_confnotc_tot,"As filed: 795,026 notices, 794,700 of them never answered. That is as many as the state's voters, so it looks like a mailing to all of them."
@@ -95,7 +86,6 @@ state_total_fits,mart_3_list_maintenance_policy,2024,AL,eavs_confnotc_tot,"As al
 state_total_fits,mart_4_polling_access_voter_exp,2024,AZ,eavs_turnout_ev,More counties now count people who vote early in person apart from mail ballots.
 state_total_fits,mart_4_polling_access_voter_exp,2024,HI,eavs_turnout_ed,The state votes by mail since 2020. The survey has its in-person voters under early voting.
 state_total_fits,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_tot,"As filed: 827,991 notices, 799,000 of them never answered. That is more than the state's voters, so it looks like a mailing to all of them."
-state_total_fits,mart_4_polling_access_voter_exp,2024,SD,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
 not_far_above_before,county_election_budgets_harmonized,2016,FL,election_spend_debt_usd,Lee County first reports payments on debt that year. They are 2% of its election spending.
 not_far_above_before,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_unret,"As filed: 799,050 of 827,991 notices never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 not_far_above_before,mart_8_cd_rollups_cvr_forensics,2024,AK,cvr_residual_votes cvr_undervotes,"The first ballot records from Alaska. They cover every contest on the ballot for the whole state, and voters leave many of those blank."
@@ -143,3 +133,10 @@ state_total_fits,mart_3_list_maintenance_policy,2020,ME,eavs_confnotc_tot,As fil
 state_total_fits,mart_4_polling_access_voter_exp,2018,VT,eavs_turnout_ev,"As filed. With Election Day and mail ballots it adds up to 267,507, close to the 268,758 ballots in all."
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_6_governance_finance_shocks,2024,IN,eavs_mail_trans_tot eavs_mail_ret eavs_mail_return_rate eavs_mail_rejection_rate eavs_unreturned_mail_count eavs_unreturned_mail_rate estimated_unreturned_plus_rejected_mail lost_votes_understate_caveat_flag,"Left out on purpose. Indiana's mail ballots sent and returned in 2024 include people who voted early in person."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,IN,1801 1802 1803 1804 1805 1806 1807 1808 1809,"Left out on purpose. Indiana's mail ballots sent and returned in 2024 include people who voted early in person."
+place_fits_its_past,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2024,AZ,AZ,"Left out on purpose: Pima County's ballots in the survey are far from its certified votes, and they move the state's total."
+place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,AZ,04019,Left out on purpose: Pima County's ballots in the survey are far from its certified votes.
+place_fits_its_past,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2024,UT,UT,"Left out on purpose: Cache County left its ballots blank, so the counties don't add up to the state."
+place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,CT,09110 09120,"Left out on purpose: some towns in the region filed numbers that do not fit them, and they move the total."
+place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,TX,48141,Left out on purpose: El Paso County's ballots in the survey are far from its certified votes.
+place_fits_its_past,mart_5_tech_audits_certification,2024,IA MS,IA MS,The state did not say how many poll workers it had in 2024.
+numbers_still_there,mart_2_mail_rejection_lost_votes mart_4_polling_access_voter_exp,2024,IN,eavs_mail_count eavs_turnout_mail,Left out on purpose: the state's mail counts for 2024 also hold the people who voted early in person.

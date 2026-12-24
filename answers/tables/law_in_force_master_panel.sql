@@ -162,5 +162,4 @@ LEFT JOIN covid v ON v."State_Abbr" = k."State_Abbr" AND v."Year" = k."Year"
 LEFT JOIN context x ON x."State_Abbr" = k."State_Abbr" AND x."Year" = k."Year"
 LEFT JOIN agreement g ON g."State_Abbr" = k."State_Abbr" AND g."Year" = k."Year"
 LEFT JOIN court_counts c ON c."State_Abbr" = k."State_Abbr" AND c."Year" = k."Year"
--- Verified Voting lists today's audit and recount laws, so they only describe recent elections.
-LEFT JOIN verified_voting_audit_recount_laws a ON a."State_Abbr" = k."State_Abbr" AND k."Year" >= 2024
+LEFT JOIN audit_recount_laws a ON a."State_Abbr" = k."State_Abbr" AND a."Year" = k."Year"

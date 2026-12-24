@@ -246,6 +246,18 @@ def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
+def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    new, old = tmp_path / "timeseries.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    for path, ballots in ((old, [100, 90]), (new, [90, 100])):
+        rows = {"eavs_row_id": ["a", "b"], "State_Abbr": ["OH", "OH"], "Year": [2024, 2024]}
+        pq.write_table(pa.table(rows | {"ballots": ballots}), path)
+    found = publish.unexpected_changes(storage, {"timeseries": [{"remote_key": "t"}]}, [new])
+    assert "IMPACT-DATA-CHANGED: ballots" in found[1]
+
+
 def test_the_survey_checks_must_read_the_file_that_is_released():
     contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
     checked = contract["servers"][0]["location"]

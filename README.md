@@ -188,6 +188,8 @@ Each has its own README, settings and tests.
 
 They differ because two towns' swapped numbers are wrong for each town but still add up for the county.
 
+`answers/assets/table_corrections.csv` fixes values in other tables, such as a voting law, each with a source. A line names the table, the rows, the wrong value and the right one, and the build stops when no row needs it any more. The website has its own `site/src/data/table_corrections.csv`, only for tables that aren't built here.
+
 One rule covers what no list could: zero ballots from a place with 30 or more registered voters is an unanswered question, so `jurisdictions` leaves it empty.
 
 ## Where Maine's townships are
