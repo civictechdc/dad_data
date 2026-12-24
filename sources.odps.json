@@ -8,6 +8,7 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "lde_competitiveness_turnover", "contractId": "urn:dad-data:contract:lde_competitiveness_turnover", "version": "1.0.0"},
     {"name": "clark_nv_cvr_forensics", "contractId": "urn:dad-data:contract:clark_nv_cvr_forensics", "version": "1.0.0"},
     {"name": "medsl_2024_official_precinct", "contractId": "urn:dad-data:contract:medsl_2024_official_precinct", "version": "1.0.0"},
     {"name": "covi_raw_statutory_1996_2024", "contractId": "urn:dad-data:contract:covi_raw_statutory_1996_2024", "version": "1.0.0"},
