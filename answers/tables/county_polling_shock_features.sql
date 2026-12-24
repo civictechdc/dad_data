@@ -8,7 +8,11 @@ WITH offices AS (
 ), places AS (
   SELECT county_fips_2022 FROM county_polling_places UNION SELECT county_fips_2022 FROM cdc_svi UNION SELECT county_fips_2022 FROM census_commuting
 ), study AS (
-  SELECT *, county_fips_2022 NOT LIKE '090%' AND county_fips_2022 IN (SELECT county_fips_2022 FROM places) AS is_current FROM ces_county WHERE "Year" = 2024
+  -- A rate needs at least 10 people.
+  SELECT county_fips_2022, effective_n, unless(unweighted_n < 10, vv_turnout_rate) AS vv_turnout_rate, unless(unweighted_n < 10, educ_ba_plus_share) AS educ_ba_plus_share,
+         county_fips_2022 NOT LIKE '090%' AND county_fips_2022 IN (SELECT county_fips_2022 FROM places) AS is_current
+  FROM ces_county
+  WHERE "Year" = 2024
 ), study_counties AS (
   SELECT county_fips_2022, effective_n, vv_turnout_rate, educ_ba_plus_share, false AS is_split FROM study WHERE is_current
   UNION ALL
