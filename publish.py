@@ -361,8 +361,14 @@ def unchecked_survey(survey: Path, data: Path) -> list[str]:
     read = json.loads(record.read_text()) if record.exists() else []
     if sha256(survey.read_bytes()).hexdigest() not in {file["sha256"] for file in read}:
         return [f"the last run read another {survey.name}"]
-    names = sorted(path.stem for path in (ROOT / "sources").glob("survey_*.json"))
-    return [f"{name} was not built" for name in names if not (data / f"{name}.parquet").exists()]
+    names = [path.stem for path in (ROOT / "sources").glob("survey_*.json")] + ["split_cities"]
+    tables = {name: data / f"{name}.parquet" for name in sorted(names)}
+    read_at = record.stat().st_mtime
+    return [
+        f"{name} was not built from it"
+        for name, table in tables.items()
+        if not table.exists() or table.stat().st_mtime < read_at
+    ]
 
 
 class Rehearsal(LocalFilesystemStorageAdapter):

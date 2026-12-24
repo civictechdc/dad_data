@@ -17,6 +17,3 @@ SELECT place_id, county_fips_2022, upper(regexp_replace(city_name, ' (city|villa
        abs(sum(CASE WHEN is_main THEN city_people - people ELSE -people END) OVER (PARTITION BY county_fips_2022))
          > 0.01 * county_people AS total_is_off
 FROM offices
-UNION ALL
--- Until 2018, Aurora, Illinois, had an election office of its own for the part of the city in Kane County.
-SELECT 'IL_BOARD_AURORA', '17089', 'AURORA', 1.0, true, false

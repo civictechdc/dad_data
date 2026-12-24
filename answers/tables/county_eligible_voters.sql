@@ -38,7 +38,7 @@ WITH estimates AS (
 )
 SELECT c."Year", c."State_Abbr", c.county_fips_2022, e.cvap_5yr_est AS county_cvap_5yr_est,
        round(e.moe) AS county_cvap_5yr_moe, (share(e.moe, e.cvap_5yr_est) > 0.2) IS TRUE AS county_cvap_high_moe_flag,
-       CASE WHEN c.is_off THEN 'partial_wi_county_mcd_exclusion' WHEN s.reason IS NOT NULL THEN s.reason
+       CASE WHEN c.is_off THEN 'split_city_puts_total_off' WHEN s.reason IS NOT NULL THEN s.reason
             WHEN c.is_partial THEN 'partial_county_reporting' END AS county_cvap_suppression_reason,
        h.vintage AS county_cvap_5yr_vintage
 FROM counties c

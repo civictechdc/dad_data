@@ -53,7 +53,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2014 2016 2020 2024,OR,eavs_turnout_mail,"Everyone votes by mail. Which of the two survey questions on mail voters holds them changes from year to year, so this one alone is not a trend."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2014 2016,WA,eavs_turnout_mail,The state votes by mail. Its voters are under the survey question on all-mail places from 2010.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,MA,eavs_mail_rej_tot,Only 27 of 351 towns report any rejected ballots.
-state_total_fits,mart_4_polling_access_voter_exp,2010,MA,eavs_turnout_ev,There was no early voting yet. It began in 2016.
 state_total_fits,mart_4_polling_access_voter_exp,2010,MI,eavs_turnout_ev,"The federal survey file has 0. The state had only absentee voting in person then, and counts it with absentee ballots."
 state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,Only one county answered.
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
@@ -72,7 +71,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2020,CA KY,eavs_turnout_ev,Many
 state_total_fits,mart_2_mail_rejection_lost_votes,2020,DC DE KY MD NJ NV PA WV,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count,The mail numbers agree with each other. Far more people voted by mail in the pandemic.
 state_total_fits,mart_4_polling_access_voter_exp,2020,DE KY MD NV PA WV,eavs_turnout_mail,The mail numbers agree with each other. Far more people voted by mail in the pandemic.
 state_total_fits,mart_4_polling_access_voter_exp,2020,MT,eavs_turnout_ed,Almost everyone voted by mail that year.
-state_total_fits,mart_4_polling_access_voter_exp,2020,WI,eavs_pworker_tot,"Only two of about 1,850 towns answered, both with 0."
 state_total_fits,mart_3_list_maintenance_policy,2020,WV,eavs_confnotc_tot,"As all 55 counties filed it, with details that fit."
 state_total_fits,mart_4_polling_access_voter_exp,2020 2022,HI,eavs_pworker_tot eavs_turnout_ed,The state votes by mail since 2020 and has only a few places to vote in person.
 state_total_fits,mart_4_polling_access_voter_exp,2020,CO,eavs_turnout_mail,"The state votes by mail. Its voters are under the survey question on all-mail places, and this one has 0."

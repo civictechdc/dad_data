@@ -37,7 +37,7 @@ COLUMN_GROUPS = {
     )
 }
 # Some errors sit in part of a group. The pattern then names a smaller group, or whole columns.
-SMALLER_GROUPS = {"mail_rej_*", "mail_cure_*"}
+SMALLER_GROUPS = {"mail_rej_*", "mail_cure_*", "retrn_*", "count_*", "rej_*"}
 SINGLE_COLUMNS = {
     *("regist_tot", "regist_actv", "regist_inctv", "regist_oth", "remov_tot", "remov_death"),
     *("turnout_tot", "turnout_ed", "turnout_ev", "turnout_mail", "turnout_uocava"),
@@ -46,7 +46,7 @@ SINGLE_COLUMNS = {
     *("mail_rej_nomatchsign", "sdr_tot", "drenovvpat_use", "rej_tot", "rej_late_tot"),
     *("mail_rej_late", "mail_rej_novotersign", "regist_actv", "regist_inctv"),
     *("remov_tot", "remov_moved", "remov_novote", "remov_convic", "mail_ret_dropbox_tot"),
-    *("trans_tot", "retrn_tot", "count_tot"),
+    *("trans_tot", "retrn_tot", "count_tot", "prov_tot", "prov_countfull"),
     *("confnotc_tot", "confnotc_unret", "confnotc_nochange"),
     *(f"mail_rej_oth{number}" for number in (1, 2, 3, 4)),
     *(

@@ -342,6 +342,13 @@ COUNTY_2024 = f"""WHERE "table" = '{COUNTY_TABLE}' AND "Year" = 2024"""
         (f"UPDATE numbers_by_state SET total = 1800 {COUNTY_2024}", ["counties_fit_state"]),
         # As when Milwaukee was in no county.
         (f"UPDATE numbers_by_state SET total = 5300 {COUNTY_2024}", ["counties_fit_state"]),
+        # The state table with the number of poll workers is checked as well.
+        (
+            f"""UPDATE numbers_by_state SET item = 'eavs_pworker_tot';
+            UPDATE numbers_by_state SET "table" = 'mart_5_tech_audits_certification' WHERE filled = 1;
+            UPDATE numbers_by_state SET total = 5300 {COUNTY_2024}""",
+            ["counties_fit_state"],
+        ),
         # A state's own total counts one number, so only a large one is no coincidence.
         (
             "UPDATE numbers_by_state SET total = 600000 WHERE filled = 1",

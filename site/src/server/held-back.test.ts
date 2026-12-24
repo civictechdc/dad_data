@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
-import { HELD_BACK, unexplainedInState } from './held-back.js';
+import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { loadErrata } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -39,6 +39,19 @@ test('A place whose numbers another row held shows its own', async () => {
   }
   const city = await getCountyDetail('29510', 2010);
   assert.ok(city!.registeredVoters! < 300_000);
+});
+
+test("A place shows the state's own count in place of a wrong one", async () => {
+  const bristol = (await getTownDetail('5000109025', 2024))!;
+  assert.equal(bristol.turnoutTotal, 2363);
+  assert.match(bristol.heldBack!.note, /We use the state's own count of ballots/);
+});
+
+test('One problem with several counts is told once', () => {
+  for (const [id, year, state] of [['04019', 2024, 'AZ'], ['17031', 2022, 'IL'], ['36061', 2012, 'NY']] as const) {
+    const note = heldBackForCounty(year, state, id, 'The county')!.note;
+    assert.equal(note.split("that can't be right.").length, 2, note);
+  }
 });
 
 test('A state loses its total when the numbers in it are wrong', async () => {
@@ -154,7 +167,7 @@ test('Leaving out rejected mail ballots keeps the other mail numbers', async () 
   const value = (key: string) => pima!.measures.find((m) => m.key === key)?.value ?? null;
   assert.equal(value('mail_rejection_rate'), null);
   assert.ok(value('mail_return_rate'));
-  assert.match(pima!.heldBack!.note, /count of rejected mail ballots/);
+  assert.match(pima!.heldBack!.note, /left out its counts of .*rejected mail ballots/);
 });
 
 test("The state's own count takes the place of a wrong one, and the note says so", async () => {

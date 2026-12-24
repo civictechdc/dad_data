@@ -570,7 +570,10 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
   if (held.has('registered')) v.registeredVoters = null;
   if (held.has('removed')) v.removTot = null;
   if (held.has('removed_not_voting')) v.removA12e = null;
-  if (held.has('ballots')) v.turnoutTotal = v.votersPerPollworker = null;
+  if (held.has('ballots')) {
+    v.turnoutTotal = v.heldBack?.official?.ballots ?? null;
+    v.votersPerPollworker = null;
+  }
   if (held.has('mail_sent')) v.mailTrans = null;
   if (held.has('mail_returned')) v.mailRet = null;
   if (held.has('mail_rejected')) v.mailRej = null;
@@ -2103,9 +2106,10 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ((rec.droppedMuniVoterShare ?? 0) > 0.01 ||
       rec.countyRollupCompletenessTier === 'partial_dropped_mcds_material')
   ) {
+    const listed = store.vcuByStateYear.get(`${rec.year}:${rec.stateAbbr}`)?.some((v) => !v.primaryCountyFips);
     const share = rec.droppedMuniVoterShare !== null ? ` (${(rec.droppedMuniVoterShare * 100).toFixed(1)}% of registered voters statewide in ${st?.name ?? rec.stateAbbr})` : '';
     unknowns.push(
-      `County totals here leave out offices that the survey doesn't place in one county${share}. Chart and compare lists each of them under Cities and towns.`,
+      `County totals here leave out offices that the survey doesn't place in one county${share}.${listed ? ' Chart and compare lists each of them under Cities and towns.' : ''}`,
     );
   }
   if (rec.isPartial && rec.stateAbbr === 'WI' && rec.isStatisticalCountyRollup) {
@@ -2122,7 +2126,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const blank = offices.filter((o) => o[count] === null && o.size > 0).length;
     if (total === null || blank === 0) continue;
     const names = constituentVcus
-      .filter((v) => v[townCount] === null && !v.isMultiCountyVcu)
+      .filter((v) => v[townCount] === null && (v.registeredVoters ?? v.turnoutTotal) !== null && !v.isMultiCountyVcu)
       .map((v) => v.jurisdictionName.replace(/ - .* County$/, ''));
     unknowns.push(
       names.length === blank

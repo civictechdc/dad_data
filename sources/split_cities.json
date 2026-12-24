@@ -18,7 +18,7 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "split_cities.sql", "from": ["city_counties", "survey_place_codes"]}}],
       "quality": [
-        {"id": "one_main_county", "description": "Each city counts in one county.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT place_id FROM ${object} GROUP BY place_id HAVING count(*) FILTER (WHERE is_main) <> 1 OR abs(sum(share_of_people) - 1) > 0.000001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "one_main_county", "description": "Each city counts in one county, the one where most of its people live.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT place_id FROM ${object} GROUP BY place_id HAVING count(*) FILTER (WHERE is_main) <> 1 OR abs(sum(share_of_people) - 1) > 0.000001 OR max(share_of_people) FILTER (WHERE is_main) < max(share_of_people)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
         {"id": "every_city", "description": "Every Wisconsin city with a Census code and no county is in the list. A few rows of 2004 have only a name, and no numbers or few.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT DISTINCT c.place_id FROM survey_place_codes c LEFT JOIN ${object} s ON s.place_id = c.place_id WHERE c.county_fips_2022 IS NULL AND regexp_like(c.place_id, '^WI_[0-9]{5}$') AND s.place_id IS NULL) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_place_codes"]}}]}
       ],
       "properties": [

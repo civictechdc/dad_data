@@ -31,6 +31,23 @@ readings AS (
   FROM counts
   WHERE registered_voters > 1000 AND 10 * (regist_actv + coalesce(regist_inctv, registered_voters / 2)) < 7 * registered_voters
   UNION ALL
+  -- A total of 0 with a part above 0 counts as no answer in the tables already.
+  SELECT eavs_row_id, 'mail_back', mail_count, mail_ret
+  FROM counts
+  WHERE mail_ret > 0 AND 10 * mail_count > 13 * mail_ret + 1000
+  UNION ALL
+  SELECT eavs_row_id, 'mail_sent', mail_ret, mail_trans_tot
+  FROM counts
+  WHERE mail_trans_tot > 0 AND 10 * mail_ret > 13 * mail_trans_tot + 1000
+  UNION ALL
+  SELECT eavs_row_id, 'mail_ballots', mail_ret, ballots
+  FROM counts
+  WHERE 100 * mail_ret > 105 * ballots + 10000
+  UNION ALL
+  SELECT eavs_row_id, 'inactive_voters', regist_inctv, registered_voters
+  FROM counts
+  WHERE registered_voters >= 500 AND 10 * regist_inctv > 6 * registered_voters
+  UNION ALL
   -- Many offices write to every voter, and some more than once. So a number above the registered voters
   -- is only wrong where the total that it belongs to is wrong as well.
   SELECT counts.eavs_row_id, 'notices', greatest(coalesce(confnotc_unret, 0), coalesce(confnotc_nochange, 0)), registered_voters
@@ -53,6 +70,10 @@ SELECT
       WHEN 'mail_voters' THEN regexp_like('turnout_mail', wrong.wrong_columns) OR regexp_like('mail_count', wrong.wrong_columns)
       WHEN 'mail_counted' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('turnout_mail', wrong.wrong_columns)
       WHEN 'active_voters' THEN regexp_like('regist_actv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
+      WHEN 'mail_back' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
+      WHEN 'mail_sent' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('mail_trans_tot', wrong.wrong_columns)
+      WHEN 'mail_ballots' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('turnout_tot', wrong.wrong_columns)
+      WHEN 'inactive_voters' THEN regexp_like('regist_inctv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
       ELSE regexp_like('confnotc_unret', wrong.wrong_columns) OR regexp_like('confnotc_nochange', wrong.wrong_columns)
         OR regexp_like('regist_tot', wrong.wrong_columns)
     END, false

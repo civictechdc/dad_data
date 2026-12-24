@@ -235,7 +235,16 @@ function combine(id: string, all: Array<{ rule: HeldBackRule; problem: string }>
   return {
     erratumIds: [...new Set(errors.map((e) => e.rule.erratumId))],
     counts: [...new Set(errors.flatMap((e) => e.rule.counts))],
-    note: errors.map((e) => `${e.problem} ${e.rule.official.has(id) ? officialCount(e.rule.counts) : leftOut(e.rule.counts)}`).join(' '),
+    note: [...new Set(errors.map((e) => e.problem))]
+      .flatMap((problem) => {
+        const counts = (isOfficial: boolean) => [
+          ...new Set(errors.filter((e) => e.problem === problem && e.rule.official.has(id) === isOfficial).flatMap((e) => e.rule.counts)),
+        ];
+        const [replaced, left] = [counts(true), counts(false)];
+        return [problem, replaced.length ? officialCount(replaced) : '', left.length ? leftOut(left) : ''];
+      })
+      .filter(Boolean)
+      .join(' '),
     ...(Object.keys(official).length && { official }),
   };
 }

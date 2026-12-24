@@ -11,10 +11,9 @@ WITH checked AS (
   SELECT "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio, count(*) AS offices,
          sum(part) FILTER (WHERE usable) AS part, sum(whole) FILTER (WHERE usable) AS whole,
          bool_or(usable) AS any_usable, bool_or(impossible) AS any_impossible, bool_or(one_sided) AS any_one_sided,
-         CASE WHEN sum(weight(regist_tot)) > 0 THEN sum(weight(regist_tot)) FILTER (WHERE impossible) / sum(weight(regist_tot))
-              WHEN sum(weight(turnout_tot)) > 0 THEN sum(weight(turnout_tot)) FILTER (WHERE impossible) / sum(weight(turnout_tot))
+         CASE WHEN sum(weight(voters)) > 0 THEN sum(weight(voters)) FILTER (WHERE impossible) / sum(weight(voters))
               ELSE CAST(count(*) FILTER (WHERE impossible) AS DOUBLE) / count(*) END AS impossible_share,
-         few_answered(sum(weight(regist_tot)) FILTER (WHERE part IS NOT NULL AND whole IS NOT NULL), sum(weight(regist_tot))) AS too_few
+         few_answered(sum(weight(voters)) FILTER (WHERE part IS NOT NULL AND whole IS NOT NULL), sum(weight(voters))) AS too_few
   FROM checked
   GROUP BY "Year", "State_Abbr", county_fips_2022, topic, rate, is_ratio
 ), kept AS (

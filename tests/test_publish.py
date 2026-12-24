@@ -3,6 +3,7 @@
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 from threading import Thread
 
@@ -158,7 +159,14 @@ def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch
     (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
     for contract in (publish.ROOT / "sources").glob("survey_*.json"):
         (tmp_path / f"{contract.stem}.parquet").touch()
+    with pytest.raises(SystemExit, match="split_cities was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "split_cities.parquet").touch()
     assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
+    os.utime(tmp_path / "survey_totals.parquet", (0, 0))  # left by an earlier run
+    with pytest.raises(SystemExit, match="survey_totals was not built from it"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "survey_totals.parquet").touch()
     places = tmp_path / "eavs_geo_bridge.parquet"
     places.write_bytes(b"places")
     with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):

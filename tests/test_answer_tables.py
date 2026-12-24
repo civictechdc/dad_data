@@ -1,8 +1,56 @@
 """Answer tables that add up rows a publisher lists more than once."""
 
+import json
+import re
+
 import duckdb
 
 import answers
+
+
+def answer_sql(name: str) -> str:
+    sql = answers.expand((answers.ROOT / "answers" / "tables" / f"{name}.sql").read_text())
+    return re.sub(r"(\w+_value\(\w+)\) IGNORE NULLS", r"\1 IGNORE NULLS)", sql)  # DuckDB's spelling
+
+
+def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
+    """The first answer tables, from Alabama's offices with the given counts in 2022, 2024 and so on."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    for name in ("unless", "share", "few_answered", "total_of"):
+        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
+        given = ", ".join(argument["name"] for argument in function["arguments"])
+        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+    kinds = {"number": "DOUBLE", "year": "INTEGER"}
+    columns = answers.SOURCES["timeseries"]["columns"].items()
+    con.execute(f"""
+        CREATE TABLE timeseries ({", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in columns)});
+        CREATE TABLE eavs_geo_bridge (eavs_row_id VARCHAR, canonical_geo_id VARCHAR, geo_resolution VARCHAR,
+          regist_tot_jump_flag BOOLEAN, county_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
+        CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
+          "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, action VARCHAR,
+          columns VARCHAR, correct_value DOUBLE);
+        CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
+          registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
+          turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE)""")
+    for number, offices in enumerate(surveys):
+        for office in offices:
+            place, year = office["place"], 2022 + 2 * number
+            counts = {count: value for count, value in office.items() if count != "place"}
+            row = {"eavs_row_id": f"{year}|{place}", "Year": year, "State_Abbr": "AL", **counts}
+            names = ", ".join(f'"{name}"' for name in row)
+            con.execute(
+                f"INSERT INTO timeseries ({names}) VALUES ({', '.join('?' * len(row))})",
+                [*row.values()],
+            )
+            con.execute(
+                "INSERT INTO eavs_geo_bridge VALUES (?, ?, 'county', false, ?, ?)",
+                [row["eavs_row_id"], *[place] * 3],
+            )
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
+    return con
 
 
 def test_rhode_island_batches_counted_together_are_counted_once():
@@ -76,6 +124,58 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
         ("OR", 6, 6, 6, 0),
         ("SD", 0, 0, 0, 0),
     ]
+
+
+def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
+    con = answer_tables(
+        [
+            {"place": "01001", "mail_ret": 100, "mail_count": 0, "remov_tot": 0},
+            {"place": "01003", "mail_ret": 100, "mail_count": 0, "mail_rej_tot": 100},
+            {"place": "01005", "regist_tot": 20_001, "remov_tot": 0},
+            {"place": "01007", "turnout_ed": 200, "turnout_ev": 100, "pworker_tot": 0},
+            {"place": "01009", "turnout_ed": 200, "turnout_mail": 800, "pworker_tot": 0},
+        ]
+    )
+    found = con.sql("SELECT mail_count, remov_tot, pworker_tot FROM jurisdictions ORDER BY 1, 2, 3")
+    assert found.fetchall() == [
+        (0, None, None),
+        (None, 0, None),
+        (None, None, 0),
+        (None, None, None),
+        (None, None, None),
+    ]
+
+
+SMALL_AND_LARGE = [
+    {"place": "01001", "regist_tot": 100, "turnout_tot": 50},
+    {"place": "01003", "regist_tot": 900, "turnout_tot": 300},
+]
+
+
+def test_an_office_that_answers_nothing_counts_as_much_as_in_its_last_survey():
+    silent = [{"place": "01003"}, {"place": "01005", "regist_tot": 1_000, "turnout_tot": 400}]
+    con = answer_tables(SMALL_AND_LARGE, silent)
+    assert con.sql(
+        """SELECT "Year", canonical_geo_id, voters FROM jurisdictions ORDER BY 1, 2"""
+    ).fetchall() == [
+        (2022, "01001", 100),
+        (2022, "01003", 900),
+        (2024, "01003", 900),
+        (2024, "01005", 1_000),
+    ]
+    totals = con.sql('SELECT "Year", regist_tot, turnout_tot FROM state_totals ORDER BY 1')
+    assert totals.fetchall() == [(2022, 1_000, 350), (2024, None, None)]
+
+
+def test_state_rates_come_from_the_totals_shown():
+    con = answer_tables([*SMALL_AND_LARGE, {"place": "01005", "regist_tot": 50}])
+    rates = """SELECT registration_rate, turnout_rate_cvap, round(turnout_rate, 6),
+      active_registration_rate FROM state_totals"""
+    assert con.sql(rates).fetchall() == [(None, None, 0.35, None)]
+    # The published rates say which ones to show. The numbers behind them are from an older survey file.
+    con.execute("INSERT INTO state_rates VALUES (2022, 'AL', 2100, 0.9, 0.9, 1, NULL, NULL, 0.9)")
+    con.execute(f"CREATE OR REPLACE TABLE state_totals AS {answer_sql('state_totals')}")
+    assert con.sql(rates).fetchall() == [(0.5, None, 0.35, None)]
 
 
 def test_poll_workers_that_follow_a_formula_are_no_count():

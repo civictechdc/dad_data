@@ -295,9 +295,7 @@ export function CountyPage() {
                       </Link>
                       {v.isMultiCountyVcu && (
                         <span className="ml-2 inline-block text-[12px] font-mono-data text-[var(--orange-deep)] bg-[var(--orange-soft)] border border-[#f5b97d] rounded px-1.5 py-0.5 whitespace-nowrap">
-                          {v.vcuAdminGrain === 'city'
-                            ? 'Multi-county city (excluded from county rollup)'
-                            : 'Multi-county municipality (excluded from county rollup)'}
+                          Crosses county lines
                         </span>
                       )}
                     </td>

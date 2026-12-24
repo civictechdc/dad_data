@@ -451,6 +451,7 @@ STEADY = {
     "turnout_ed": 30_000,
     "turnout_ev": 15_000,
     "turnout_mail": 5_000,
+    "mail_trans_tot": 6_000,
     "mail_ret": 5_100,
     "mail_count": 5_000,
     "confnotc_unret": 4_000,
@@ -465,7 +466,11 @@ STEADY = {
         ({"turnout_ed": 300, "turnout_ev": None}, "turnout_ed", "ways_of_voting"),
         ({"turnout_mail": 0}, "turnout_mail", "mail_voters"),
         ({"mail_count": 500}, "mail_count", "mail_counted"),
+        ({"mail_count": 6_800}, "mail_count", "mail_back"),
+        ({"mail_trans_tot": 3_000}, "mail_trans_tot", "mail_sent"),
+        ({"mail_trans_tot": None, "mail_ret": 53_000}, "mail_ret", "mail_ballots"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
+        ({"regist_actv": 30_000, "regist_inctv": 60_000}, "regist_inctv", "inactive_voters"),
     ],
 )
 def test_answers_that_contradict_each_other_are_found(change, column, reading):
@@ -500,6 +505,6 @@ def test_many_notices_are_wrong_where_their_total_is():
 
 
 def test_a_missing_answer_is_no_contradiction():
-    con = survey([STEADY | {"turnout_ev": None, "regist_inctv": None}], [])
+    con = survey([STEADY | {"turnout_ev": None, "regist_inctv": None, "mail_trans_tot": 0}], [])
     con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
     assert wrong_rows(con, "survey_contradictions") == []
