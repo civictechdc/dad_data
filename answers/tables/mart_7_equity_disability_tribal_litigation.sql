@@ -34,7 +34,8 @@ SELECT c.*,
        g.pct_rural_pop_cen_2020 AS pdb_pct_rural_pop_cen_2020, g.med_hhd_inc_acs_20_24 AS pdb_med_hhd_inc,
        u.* EXCEPT ("Year", county_fips_2022),
        l.vra_case_count AS state_vra_case_count, l.vra_plaintiff_success_count AS state_vra_plaintiff_success_count,
-       l.vra_violation_found_count AS state_vra_violation_found_count, o.* EXCEPT ("Year", "State_Abbr"),
+       l.vra_violation_found_count AS state_vra_violation_found_count, coalesce(o.decisions, 0) AS state_courtlistener_opinion_count,
+       coalesce(o.published, 0) AS state_courtlistener_published_opinion_count,
        x.* EXCEPT ("Year", county_fips_2022),
        e.n_leas AS urban_ed_n_leas, e.number_of_schools AS urban_ed_number_of_schools,
        e.ccd_total_enrollment AS urban_ed_ccd_total_enrollment, p.school_age_poverty_share AS urban_ed_saipe_child_poverty_rate,
@@ -55,9 +56,9 @@ LEFT JOIN pdb_county g ON c."Year" >= 2020 AND g.county_fips_2022 = c.county_fip
 LEFT JOIN county_unemployment u ON u."Year" = c."Year" AND u.county_fips_2022 = c.county_fips_2022
 LEFT JOIN umich_vra l ON l."Year" = c."Year" AND l."State_Abbr" = c."State_Abbr"
 LEFT JOIN (
-  SELECT "Year", "State_Abbr", sum(opinion_count) AS state_courtlistener_opinion_count,
-         sum(published_opinion_count) AS state_courtlistener_published_opinion_count
-  FROM courtlistener
+  SELECT "Year", "State_Abbr", count(DISTINCT decision_id) AS decisions,
+         count(DISTINCT decision_id) FILTER (WHERE is_published) AS published
+  FROM landmark_voting_citations
   GROUP BY "Year", "State_Abbr"
 ) o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"
 LEFT JOIN texas_spanish_surnames x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022

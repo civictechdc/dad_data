@@ -1,0 +1,34 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:difficulty_of_registration_index",
+  "version": "1.0.0",
+  "name": "How hard each state makes it to register to vote, 2004 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "A yearly score for each state's voter registration rules, called DORI, by the political scientist Joshua Jansa.",
+    "limitations": "A judgment, not a count: the author chose the rules and how much each one counts. It covers the 50 states, not D.C. Read from the table that eavs_clc published, because Harvard's site refuses programs."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/LZNTJS"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/external/companions_local/state_admin/eric_exit_panel/jansa_dori_2004_2024.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["Year", "State_Abbr", "fdori"], "sha256": "0207c0bfb2216d0b5e6f0c2f2ffd88f78372fc61230111cc5d7355389d254ec7"}}]}
+  ],
+  "schema": [
+    {
+      "id": "difficulty_of_registration_index",
+      "name": "difficulty_of_registration_index",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_state", "description": "Every election has the 50 states.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 50) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 550}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbr"},
+        {"name": "score", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The score, from 0 for the easiest to 1 for the hardest. The author's file calls it fdori.", "required": true, "transformLogic": "number(raw.fdori)"}
+      ]
+    }
+  ]
+}

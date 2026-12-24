@@ -8,6 +8,12 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "eric_exit_registration", "contractId": "urn:dad-data:contract:eric_exit_registration", "version": "1.0.0"},
+    {"name": "voter_list_changes", "contractId": "urn:dad-data:contract:voter_list_changes", "version": "1.0.0"},
+    {"name": "voter_removal_scores", "contractId": "urn:dad-data:contract:voter_removal_scores", "version": "1.0.0"},
+    {"name": "difficulty_of_registration_index", "contractId": "urn:dad-data:contract:difficulty_of_registration_index", "version": "1.0.0"},
+    {"name": "smartphone_wait_times_2016", "contractId": "urn:dad-data:contract:smartphone_wait_times_2016", "version": "1.0.0"},
+    {"name": "landmark_voting_citations", "contractId": "urn:dad-data:contract:landmark_voting_citations", "version": "1.0.0"},
     {"name": "suspended_post_offices", "contractId": "urn:dad-data:contract:suspended_post_offices", "version": "1.0.0"},
     {"name": "zip_county_corrections", "contractId": "urn:dad-data:contract:zip_county_corrections", "version": "1.0.0"},
     {"name": "zip_counties", "contractId": "urn:dad-data:contract:zip_counties", "version": "1.0.0"},

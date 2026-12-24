@@ -263,6 +263,10 @@ def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
     Path(str(stopped.value).split("save it as ")[1]).write_bytes(b"1")
     raw, record = read.fetch("https://a.test/x.zip", how, tmp_path)
     assert (raw.read_bytes(), record["bytes"]) == (b"1", 1)
+    with pytest.raises(ValueError, match="sha256"):
+        read.fetch("https://a.test/x.zip", {**how, "sha256": "0" * 64}, tmp_path)
+    same = read.fetch("https://a.test/x.zip", {**how, "sha256": record["sha256"]}, tmp_path)
+    assert same == (raw, record)
 
 
 def test_federal_awards_are_read_page_by_page():

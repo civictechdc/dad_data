@@ -62,7 +62,8 @@ WITH rates AS (
          coalesce(m.model_mode, CASE WHEN t."Year" IS NOT NULL THEN 'telemetry_only' END) AS wait_model_mode,
          CASE WHEN h.ces_is_split IS NOT NULL OR k.shock_is_split IS NOT NULL
               THEN h.ces_is_split IS TRUE OR k.shock_is_split IS TRUE END AS ces_geo_bridged_ct_flag,
-         d.* EXCEPT ("Year", county_fips_2020), d.county_fips_2020 IS NOT NULL AS has_chen_2016_wait_times,
+         d.minutes AS chen_2016_wait_min_ebayes, d.racial_gap_minutes AS chen_2016_wait_racial_gap_ebayes, d.phones AS chen_2016_wait_n,
+         d.county_fips_2020 IS NOT NULL AS has_chen_2016_wait_times,
          x.tenex_ed_checkins_total, x."Year" IS NOT NULL AS tenex_hourly_telemetry_available_flag,
          y.* EXCEPT ("Year", county_fips_2022), u.* EXCEPT ("Year", county_fips_2022),
          v.voters AS in_person, v.matched_voters, v.workers AS matched_workers, e.pollworker_floor, e.pollworker_swap, e.zero_pollworkers,
@@ -86,7 +87,7 @@ WITH rates AS (
   LEFT JOIN polling_shocks k ON k."Year" = c."Year" AND k.county_fips_2022 = c.county_fips_2022
   LEFT JOIN live_wait_times t ON t."Year" = c."Year" AND t.county_fips_2022 = c.county_fips_2022
   LEFT JOIN modeled m ON m."Year" = c."Year" AND m.county_fips_2022 = c.county_fips_2022
-  LEFT JOIN chen_wait_times d
+  LEFT JOIN smartphone_wait_times_2016 d
     ON c."Year" = 2016 AND coalesce(d."Year", 2016) = 2016 AND d.county_fips_2020 = c.county_fips_2020
        AND c.county_fips_2022 NOT BETWEEN '09110' AND '09190'
   LEFT JOIN checkins x ON x."Year" = c."Year" AND x."Year" IN (2024, 2026) AND x.county_fips_2022 = c.county_fips_2022

@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:eric_exit_registration",
+  "version": "1.0.0",
+  "name": "Registered and removed voters in four states, before and after two of them left ERIC",
+  "status": "active",
+  "description": {
+    "purpose": "Monthly numbers for counties in Florida, Maryland and Colorado, and yearly ones for Virginia. Florida and Virginia left ERIC, a group of states that compare their voter lists, in 2023. Maryland and Colorado stayed.",
+    "limitations": "Florida gives removed voters only, and Colorado registered voters only. Maryland's removed voters are for the whole state. Virginia's year runs from September to August. Read from the table that eavs_clc published, because Florida's site refuses programs."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://dos.fl.gov/elections/data-statistics/voter-registration-statistics/"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/a68a6c3ced613ff4670385af7a2fdbdb0ff3cb621e1af0d2d69066c25a3f37e9/eric_exit_multistate_panel_2009_2026.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["Year", "Month", "State_Abbr", "county_fips_2022", "geo_level", "period_start_date", "period_end_date", "active_registered", "removed_total", "eric_membership_status"], "sha256": "a68a6c3ced613ff4670385af7a2fdbdb0ff3cb621e1af0d2d69066c25a3f37e9"}}]}
+  ],
+  "schema": [
+    {
+      "id": "eric_exit_registration",
+      "name": "eric_exit_registration",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 11310}
+      ],
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.state_abbr"},
+        {"name": "area", "logicalType": "string", "logicalTypeOptions": {"pattern": "^([0-9]{5}|[A-Z]{2})$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code, or the state's postal code for the whole state.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "coalesce(raw.county_fips_2022, raw.state_abbr)"},
+        {"name": "starts", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The first day of the month or year, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.period_start_date"},
+        {"name": "ends", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The last day, as year-month-day.", "required": true, "transformLogic": "raw.period_end_date"},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "month", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 12}, "physicalType": "Int64", "description": "The month, from 1 to 12. Empty for a whole year.", "transformLogic": "whole(raw.month)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022"},
+        {"name": "active_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Active registered voters at the end of the month.", "transformLogic": "whole(raw.active_registered)"},
+        {"name": "removed_voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters taken off the list.", "transformLogic": "whole(raw.removed_total)"},
+        {"name": "eric_status", "logicalType": "string", "physicalType": "Utf8", "description": "The state's place in ERIC at the time: pre_eric_join, active_eric, transition_exit_year or ex_eric.", "required": true, "transformLogic": "raw.eric_membership_status", "quality": [{"id": "eric_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["pre_eric_join", "active_eric", "transition_exit_year", "ex_eric"]}, "mustBe": 0}]}
+      ]
+    }
+  ]
+}

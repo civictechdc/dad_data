@@ -726,6 +726,8 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     record = json.loads(record_file.read_text())
     if hashlib.sha256(raw.read_bytes()).hexdigest() != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
+    if record["sha256"] != read.get("sha256", record["sha256"]):
+        raise ValueError(f"{address} is not the file that the contract's `sha256` names")
     return raw, record
 
 

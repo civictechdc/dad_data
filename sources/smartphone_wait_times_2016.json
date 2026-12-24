@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:smartphone_wait_times_2016",
+  "version": "1.0.0",
+  "name": "How long people spent at polling places in 2016, from smartphone locations",
+  "status": "active",
+  "description": {
+    "purpose": "The average time that people spent at polling places in each county on Election Day 2016, and how much longer it was in Black neighborhoods, by Chen, Haggag, Pope and Rohla.",
+    "limitations": "Not a survey: the authors followed the locations of smartphones, so the time includes marking the ballot. Counties with under 30 phones have no average. Connecticut has its old counties. Read from the table that eavs_clc published, because Harvard's site refuses programs."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/RRHANS"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/external/companions_local/shocks_polls/wait_calibration_archives/chen_2016_county_wait_times.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["election_year", "county_fips_2020", "county_waittime_avg_ebayes", "county_coef_ebayes", "county_waittime_n"], "sha256": "ef9e494de83e13d5668f59812c8f991c2f7d6127898fa4b0bdf8ee077066cc45"}}]}
+  ],
+  "schema": [
+    {
+      "id": "smartphone_wait_times_2016",
+      "name": "smartphone_wait_times_2016",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 2313},
+        {"id": "too_few_phones", "description": "A county with under 30 phones has no average.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips_2020 FROM ${object} WHERE phones < 30 AND (minutes IS NOT NULL OR racial_gap_minutes IS NOT NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.election_year"},
+        {"name": "county_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code, from the 2020 list of counties.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "phones", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Smartphones that the average is based on.", "required": true, "transformLogic": "whole(raw.county_waittime_n)"},
+        {"name": "minutes", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Average minutes at the polling place. The authors move uncertain averages toward the average of all counties (empirical Bayes).", "transformLogic": "number(raw.county_waittime_avg_ebayes)"},
+        {"name": "racial_gap_minutes", "logicalType": "number", "physicalType": "Float64", "description": "How many more minutes people spent where everyone who lives near the polling place is Black than where no one is, adjusted in the same way.", "transformLogic": "number(raw.county_coef_ebayes)"}
+      ]
+    }
+  ]
+}

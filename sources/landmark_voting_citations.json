@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:landmark_voting_citations",
+  "version": "1.0.0",
+  "name": "Court decisions that cite a landmark voting rights ruling",
+  "status": "active",
+  "description": {
+    "purpose": "Every court decision in CourtListener that cites one of 18 Supreme Court rulings on elections, such as Purcell v. Gonzalez, which tells courts not to change voting rules shortly before an election.",
+    "limitations": "A citation doesn't say whether the court followed the ruling, or that the case was about an election. Reynolds v. Sims, for example, is also cited on other rights. A few old decisions have a wrong date in CourtListener. Read from the table that eavs_clc published. Its citations match CourtListener's own citation file, in the SpicyGov catalog as court_citation_map."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.courtlistener.com/help/api/bulk-data/"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/external/companions_local/litigation/purcell_shadow_docket/courtlistener_purcell_citations.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["cited_landmark_name", "cited_landmark_citation", "cited_cluster_id", "citing_cluster_id", "is_purcell_citation", "date_filed", "State_Abbr", "court_id", "court_level", "case_name", "precedential_status"], "sha256": "eb38b32497b484198d4258a6c12c4dbaa05ffde77154f54abd8440a0cd2b8886"}}]}
+  ],
+  "schema": [
+    {
+      "id": "landmark_voting_citations",
+      "name": "landmark_voting_citations",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.date_filed IS NOT NULL AND raw.citing_cluster_id <> raw.cited_cluster_id", "group": true}}],
+      "quality": [
+        {"id": "same_date_everywhere", "description": "A decision has one date, whichever ruling it cites.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT decision_id FROM ${object} GROUP BY decision_id HAVING count(DISTINCT date_filed) > 1) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "ruling", "logicalType": "string", "physicalType": "Utf8", "description": "The Supreme Court ruling that the decision cites.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.cited_landmark_name"},
+        {"name": "decision_id", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]+$"}, "physicalType": "Utf8", "description": "CourtListener's number for the decision, as in courtlistener.com/opinion/NUMBER/x/. An opinion and a dissent in one case are one decision.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.citing_cluster_id"},
+        {"name": "ruling_citation", "logicalType": "string", "physicalType": "Utf8", "description": "Where the ruling is printed: volume, U.S. for United States Reports, and page.", "required": true, "transformLogic": "max(raw.cited_landmark_citation)"},
+        {"name": "is_about_late_changes", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ruling is about courts changing voting rules close to an election: Purcell v. Gonzalez and RNC v. DNC.", "required": true, "transformLogic": "bool_or(yes(raw.is_purcell_citation))"},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "transformLogic": "whole(left(max(raw.date_filed), 4))"},
+        {"name": "date_filed", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day of the decision, as year-month-day.", "required": true, "transformLogic": "max(raw.date_filed)"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "max(raw.state_abbr)"},
+        {"name": "court", "logicalType": "string", "physicalType": "Utf8", "description": "CourtListener's short name for the court, such as ca6 for the federal appeals court of the sixth circuit.", "required": true, "transformLogic": "max(raw.court_id)"},
+        {"name": "court_level", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of court, such as state_supreme or federal_district.", "required": true, "transformLogic": "max(raw.court_level)"},
+        {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case.", "transformLogic": "max(raw.case_name)"},
+        {"name": "is_published", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the court published the decision, so that later courts can rely on it. Empty where CourtListener doesn't know.", "transformLogic": "CASE max(raw.precedential_status) WHEN 'Published' THEN true WHEN 'Unpublished' THEN false END"}
+      ]
+    }
+  ]
+}
