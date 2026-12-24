@@ -3759,7 +3759,6 @@
     }
   },
   "medsl_2024_precincts": {
-    "made_by": "not recorded",
     "files": [
       "medsl_2024_official_precinct*.parquet"
     ],
@@ -3780,9 +3779,18 @@
       "stage": "text",
       "party_simplified": "text",
       "votes": "number",
-      "is_mode_total_duplicate": "flag",
-      "special": "flag",
-      "is_residual_or_non_candidate": "flag"
+      "is_mode_total_duplicate": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "special": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "is_residual_or_non_candidate": {
+        "rule": "flag",
+        "missing": "false"
+      }
     },
     "keys": [
       "State_Abbr"
