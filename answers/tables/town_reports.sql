@@ -39,7 +39,7 @@ WITH maine AS (
     named_struct('measure', 'ma_sec_mail_ballots_mailed', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_mailed END),
     named_struct('measure', 'ma_sec_mail_ballots_returned', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_returned END),
     named_struct('measure', 'ma_sec_mail_ballots_accepted', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_accepted ELSE mail_ballots_cast END),
-    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', mail_ballots_rejected))
+    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_rejected ELSE mail_ballots_returned - mail_ballots_accepted END))
   FROM ma_turnout
   UNION ALL
   -- Wisconsin reports in odd years for the election the year after.
