@@ -1,0 +1,355 @@
+"""Publish the tables built here to the live catalog, next to the tables it already has.
+
+    uv run python publish.py                  # build the release in out/release, change nothing online
+    uv run python publish.py --publish        # upload it and make it live
+    uv run python publish.py --restore ID     # make an earlier release live again
+
+A release is the live catalog with the tables in `out/answers` put in their place. Every other
+table, link and product is carried over as it is. A changed file gets a new address, made from its
+contents, so nothing online is overwritten and every earlier release keeps working.
+
+`catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
+in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+"""
+
+import argparse
+from collections.abc import Callable
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+from typing import Any
+
+from ddk.catalog_access import CatalogError
+from ddk.platform import (
+    CloudflareR2StorageAdapter,
+    LocalFilesystemStorageAdapter,
+    R2S3StorageAdapter,
+)
+from ddk.publication import (
+    RemoteDestination,
+    build_external_generation_bundle,
+    publish_and_verify_remote_publication,
+    verify_http_consumer_readback,
+)
+import pyarrow.parquet as pq
+
+from answers import CONTRACTS, ROOT, contract_columns
+
+SETTINGS = json.loads((ROOT / "catalog.json").read_text())
+BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
+DESTINATION = {"owned_prefix": f"s3://{BUCKET}", **SETTINGS["destination"]}
+SITE = DESTINATION["properties"]["public_base_url"]
+POINTER = DESTINATION["pointer_key"]
+RELEASES = DESTINATION["release_prefix"]
+ASSEMBLY = "urn:ddk:catalog:assembly"
+ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
+
+
+def release(storage: Any, release_id: str) -> tuple[dict, dict]:
+    """The file list and the catalog of a published release."""
+    folder = f"{RELEASES}/{release_id}/catalog"
+    names = ("release.manifest.json", "catalog.ddk.json")
+    manifest, catalog = (json.loads(storage.get_bytes(f"{folder}/{name}")) for name in names)
+    return manifest, catalog
+
+
+def carried_contract(dataset: dict, definition: dict) -> dict:
+    """The public part of a live table's contract."""
+    return {
+        "apiVersion": "v3.2.0",
+        "kind": "DataContract",
+        "id": dataset["definition"]["contractId"],
+        "version": dataset["definition"]["version"],
+        "status": dataset["status"],
+        **dataset["contract"],
+        "schema": [{**definition, "id": definition["name"]}],
+    }
+
+
+def with_concepts(tables: list[dict], concepts: list[dict]) -> None:
+    """Say what each column means, which the catalog lists apart from the contracts."""
+    columns = {
+        (table["table_name"], column["name"]): column
+        for table in tables
+        for column in table["contract"]["schema"][0]["properties"]
+    }
+    for concept in concepts:
+        links = {
+            "concept": concept["concept"],
+            "conceptKind": concept["conceptKind"],
+            "conceptDescription": concept.get("description"),
+        }
+        for field in concept["fields"]:
+            [name] = [step["field"] for step in field["path"]]
+            if column := columns.get((field["dataset"], name)):
+                column["customProperties"] = [
+                    {"vendor": "ddk", "property": key, "value": value}
+                    for key, value in links.items()
+                    if value
+                ]
+
+
+def product(item: dict, contracts: dict[str, dict]) -> dict:
+    ports: dict[str, list] = {"inputPorts": [], "outputPorts": []}
+    for port in item["ports"]:
+        contract = contracts[port["dataset"]]
+        ports[f"{port['direction']}Ports"].append(
+            {"name": port["port"], "version": port["version"], "contractId": contract["id"]}
+        )
+    kept = ("id", "name", "version", "status", "domain", "description")
+    return {
+        "apiVersion": "v1.1.0",
+        "kind": "DataProduct",
+        **{key: item[key] for key in kept if key in item},
+        **{key: value for key, value in ports.items() if value},
+    }
+
+
+def live_descriptor(manifest: dict, catalog: dict) -> dict:
+    """Describe a published release again, in the form that DDK publishes from."""
+    assembly = catalog["extensions"][ASSEMBLY]
+    [project] = assembly["projectExtensions"]
+    files = {table["table_name"]: table for table in manifest["logical_tables"]}
+    contracts = {
+        dataset["alias"]: carried_contract(
+            dataset, assembly["datasetDefinitions"][dataset["alias"]]
+        )
+        for dataset in catalog["datasets"]
+    }
+    member = ("remote_key", "url", "sha256", "size", "rows", "etag", "partition_values")
+    tables = [
+        {
+            "table_name": dataset["alias"],
+            "catalog_id": dataset["id"],
+            "contract": contracts[dataset["alias"]],
+            "contract_object": dataset["definition"]["object"],
+            "title": dataset["title"],
+            "description": dataset["description"],
+            "role": dataset["role"],
+            "origin": dataset["origin"],
+            "layer": next(
+                (tag[6:] for tag in dataset.get("tags", []) if tag.startswith("layer:")), None
+            ),
+            "partition_keys": files[dataset["alias"]]["partition_keys"],
+            "members": [
+                {key: file[key] for key in member} for file in files[dataset["alias"]]["members"]
+            ],
+        }
+        for dataset in catalog["datasets"]
+    ]
+    return {
+        "dataset": manifest["dataset"],
+        "catalog_id": catalog["id"],
+        "project_id": catalog["project"]["id"],
+        "version": catalog["project"]["version"],
+        "audience": catalog["audience"],
+        **catalog["currentSelection"],
+        "base_url": SITE,
+        "tables": tables,
+        "identities": catalog["identities"],
+        "relationships": catalog["relationships"],
+        "series": catalog.get("series", []),
+        "derivations": project["extensions"].get("urn:ddk:lineage:derivations", []),
+        "extensions": {
+            key: value
+            for key, value in project["extensions"].items()
+            if key != "urn:ddk:lineage:derivations"
+        },
+        "products": {
+            item["alias"]: product(item, contracts) for item in catalog.get("products", [])
+        },
+    }
+
+
+def update_record(record: dict, old_contract: dict, settings: dict) -> None:
+    """Drop what the old contract said, which the new one says now, and name the new data makers."""
+    limits = old_contract["description"].get("limitations", "")
+    cautions = record.get("cautions", [])
+    record["cautions"] = [
+        item for item in cautions if item.get("details", item["summary"]) not in limits
+    ]
+    if not record["cautions"]:
+        del record["cautions"]
+    for publisher in record.get("publishers", []):
+        publisher["name"] = settings["replaced_publishers"].get(
+            publisher["name"], publisher["name"]
+        )
+
+
+def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
+    """Put the tables in `folder` in the descriptor. Returns the new files by address."""
+    tables = {table["contract_object"]: table for table in descriptor["tables"]}
+    if absent := [name for name in CONTRACTS if not (folder / f"{name}.parquet").exists()]:
+        raise FileNotFoundError(f"not built yet: {', '.join(absent)}")
+    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
+    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
+    new = {}
+    for name, path in CONTRACTS.items():
+        table, file = tables[name], folder / f"{name}.parquet"
+        contract = json.loads(path.read_text())
+        schema = contract["schema"][0]
+        # The catalog shows the shared definitions in place, so the contract needs no links.
+        schema["properties"] = [
+            {key: value for key, value in column.items() if key != "authoritativeDefinitions"}
+            for column in contract_columns(name)
+        ]
+        # Readers and products know the table by the contract it had, so its name stays.
+        contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
+        contract["tags"] = table["contract"].get("tags", [])
+        schema["businessName"] = contract["name"]
+        update_record(records[table["catalog_id"]], table["contract"], SETTINGS)
+        digest = sha256(file.read_bytes()).hexdigest()
+        table |= {
+            "contract": contract,
+            "title": contract["name"],
+            "description": contract["description"]["purpose"],
+            "row_meaning": schema["dataGranularityDescription"],
+        }
+        if digest != table["members"][0]["sha256"]:
+            key = f"data/objects/{digest}/{file.name}"
+            new[key] = file
+            table["members"] = [
+                {
+                    "remote_key": key,
+                    "url": f"{SITE}/{key}",
+                    "sha256": digest,
+                    "size": file.stat().st_size,
+                    "rows": pq.read_metadata(file).num_rows,
+                }
+            ]
+    return new
+
+
+class Rehearsal(LocalFilesystemStorageAdapter):
+    """The live storage as everyone sees it, with every change kept in a folder here instead."""
+
+    thread_safe = True
+
+    def _here(self, key: str) -> bool:
+        return self._resolve(key).is_file()
+
+    def get_bytes(self, key: str, **options: Any) -> bytes:
+        return (super() if self._here(key) else ONLINE).get_bytes(key, **options)
+
+    def head_object(self, key: str) -> dict[str, Any]:
+        return (super() if self._here(key) else ONLINE).head_object(key)
+
+    def put_bytes(self, key: str, data: bytes, **options: Any) -> dict[str, Any]:
+        if not self._here(key):
+            try:
+                live = ONLINE.head_object(key)
+            except CatalogError as error:
+                if error.code != "CATALOG-OBJECT-MISSING":
+                    raise
+            else:
+                if options.get("if_none_match") or options.get("if_match") != live["etag"]:
+                    raise CatalogError("CATALOG-REMOTE-CONFLICT", f"{key} is already online")
+                options.pop("if_match")
+        return super().put_bytes(key, data, **options)
+
+
+def live_storage() -> R2S3StorageAdapter:
+    return R2S3StorageAdapter(
+        bucket=BUCKET,
+        endpoint_url=os.environ["R2_ENDPOINT"],
+        access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+        secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+        timeout_seconds=120,
+    )
+
+
+def reader(storage: Any) -> Callable:
+    """Read files back from the rehearsal, or as any visitor would, without a key."""
+    source = storage if isinstance(storage, Rehearsal) else ONLINE
+
+    def fetch(key: str) -> tuple[bytes, str | None]:
+        return source.get_bytes(key), source.head_object(key).get("etag")
+
+    fetch.head_object = source.head_object
+    fetch.thread_safe = True
+    return fetch
+
+
+def put_once(storage: Any, key: str, data: bytes, content_type: str) -> None:
+    """Add a file that never changes. A file that is already there must be the same."""
+    try:
+        storage.put_bytes(key, data, content_type=content_type, if_none_match=True)
+    except CatalogError as error:
+        if error.code != "CATALOG-REMOTE-CONFLICT" or storage.get_bytes(key) != data:
+            raise
+
+
+def publish(storage: Any, folder: Path, output: Path) -> str:
+    """Make a release from the live one and the tables in `folder`, and make it live."""
+    pointer = storage.get_bytes(POINTER)
+    live = json.loads(pointer)
+    manifest, catalog = release(storage, live["release_id"])
+    descriptor = live_descriptor(manifest, catalog)
+    new = replace_tables(descriptor, folder)
+    with_concepts(descriptor["tables"], catalog["concepts"])
+    shutil.rmtree(output, ignore_errors=True)
+    bundle = build_external_generation_bundle(
+        descriptor=descriptor,
+        destination=RemoteDestination(**DESTINATION),
+        output_dir=output,
+        storage=storage,
+        expected_prior_release_id=live["release_id"],
+        federation_url=live["federation"]["url"],
+        verify_schema_parity=False,  # publishing checks every file against its contract below
+    )
+    for key, file in new.items():
+        put_once(storage, key, file.read_bytes(), "application/vnd.apache.parquet")
+    put_once(storage, saved_pointer(live["release_id"]), pointer, "application/json")
+    publish_and_verify_remote_publication(
+        bundle,
+        storage=storage,
+        expected_prior_release_id=live["release_id"],
+        anonymous_fetch=reader(storage),
+    )
+    print(f"{len(new)} new files. Release {bundle.release_id} replaces {live['release_id']}.")
+    return live["release_id"]
+
+
+def saved_pointer(release_id: str) -> str:
+    return f"{POINTER.removesuffix('current.json')}pointers/{release_id}.json"
+
+
+def restore(storage: Any, release_id: str) -> None:
+    """Make an earlier release live again, after checking that all its files are still online."""
+    pointer = storage.get_bytes(saved_pointer(release_id))
+    fetch = reader(storage)
+    checks = {"expected_release_id": release_id, "verify_member_head": True}
+    destination = RemoteDestination(**DESTINATION).to_payload()
+    verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
+    live = storage.head_object(POINTER)["etag"]
+    storage.put_bytes(POINTER, pointer, content_type="application/json", if_match=live)
+    verify_http_consumer_readback(fetch, destination, **checks)
+    print(f"Release {release_id} is live again.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--folder", type=Path, default=ROOT / "out" / "answers")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--publish", action="store_true")
+    action.add_argument("--restore", metavar="RELEASE")
+    args = parser.parse_args()
+    if args.restore:
+        restore(live_storage(), args.restore)
+    elif args.publish:
+        publish(live_storage(), args.folder, ROOT / "out" / "release")
+    else:
+        rehearsal = ROOT / "out" / "rehearsal"
+        shutil.rmtree(rehearsal, ignore_errors=True)
+        storage = Rehearsal(rehearsal)
+        before = publish(storage, args.folder, ROOT / "out" / "release")
+        new = storage.get_bytes(POINTER)
+        restore(storage, before)
+        storage._resolve(POINTER).write_bytes(new)
+        print(f"Rehearsal only. Nothing online changed; the release is in {rehearsal}.")
+
+
+if __name__ == "__main__":
+    main()
