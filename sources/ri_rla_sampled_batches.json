@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ri_rla_sampled_batches",
+  "version": "1.0.0",
+  "name": "Rhode Island audits: batches of ballots counted again",
+  "status": "active",
+  "description": {
+    "purpose": "The batches of ballots that Rhode Island counted again after the elections of 2024 and 2026, and how much each count moved the margin.",
+    "limitations": "Each audit checks one contest and a random sample of batches. Batches counted together have a row each, and in 2024 also a row for their sum, which alone has the result. The state's file names the workers who typed in each count. This table leaves them out."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://elections.ri.gov/"}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://elections.ri.gov/sites/g/files/xkgbur756/files/2024-11/audit-report-November-5-2024-General-Election-Presidential-Audit-2024-11-20T17_32%2B00_00.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"bad_rows": 14, "names": ["jurisdiction", "batch_name", "ballots_in_batch", "tickets", "audited", "audit_results", "reported_results", "change_in_results", "change_in_margin", "last_edited_by", "combined_batch"], "columns": ["batch_name", "ballots_in_batch", "change_in_margin", "combined_batch"], "add": {"year": 2024, "contest_name": "Presidential Contest"}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://elections.ri.gov/sites/g/files/xkgbur756/files/2026-12/audit-report-RIBOE-November-3-2026-General-Election-Audit-Statewide-Question-1-2026-12-14T1414Z.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"bad_rows": 2, "names": ["jurisdiction", "batch_name", "ballots_in_batch", "tickets", "audited", "reported_results", "audit_results", "change_in_results", "change_in_margin", "last_edited_by", "combined_batch"], "columns": ["batch_name", "ballots_in_batch", "change_in_margin", "combined_batch"], "add": {"year": 2026, "contest_name": "State Question 1"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ri_rla_sampled_batches",
+      "name": "ri_rla_sampled_batches",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.batch_name <> 'Batch Name'"}}],
+      "quality": [{"id": "row_count", "description": "The file covers finished audits, so its number of batches never changes.", "type": "library", "metric": "rowCount", "mustBe": 36}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "contest_name", "logicalType": "string", "physicalType": "Utf8", "description": "The contest that the audit checked.", "required": true},
+        {"name": "batch_name", "logicalType": "string", "physicalType": "Utf8", "description": "The state's name for the batch. EV means early voting and MB means mail ballots.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "municipality_name", "logicalType": "string", "physicalType": "Utf8", "description": "The city or town that the batch comes from, taken from its name.", "required": true, "transformLogic": "upper(regexp_replace(regexp_replace(raw.batch_name, '^(EV|MB) ', ''), '( EV)? [0-9].*$', ''))"},
+        {"name": "ballots_in_batch", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots in the batch.", "required": true},
+        {"name": "change_in_margin", "logicalType": "integer", "physicalType": "Int64", "description": "Votes by which the new count moved the winner's lead. Empty when nothing changed, or when the batch was counted together with another."},
+        {"name": "combined_batch", "logicalType": "string", "physicalType": "Utf8", "description": "The batches that were counted together with this one."}
+      ]
+    }
+  ]
+}

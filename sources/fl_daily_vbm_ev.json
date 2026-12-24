@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:fl_daily_vbm_ev",
+  "version": "1.0.0",
+  "name": "Florida mail ballots by county, special primary of January 26, 2027",
+  "status": "active",
+  "description": {
+    "purpose": "How many mail ballots each county has sent out and got back for Florida's special primary of January 26, 2027 in Senate district 39 and House districts 111 and 112.",
+    "limitations": "The state replaces the files every day until the election, so the numbers grow. Only counties with a district in the election are listed. A ballot counts as provided only until it comes back."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://countyfilesvbm-ev.floridados.gov/VoteByMailEarlyVotingReports/PublicStats"}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t"}}],
+  "servers": [
+    {"server": "provided", "type": "api", "location": "https://electionfiles.floridados.gov/countyballotreportfiles/Stats_50901_VbmProvided.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {}}]},
+    {"server": "voted", "type": "api", "location": "https://electionfiles.floridados.gov/countyballotreportfiles/Stats_50901_VbmVoted.txt", "customProperties": [{"vendor": "ddk", "property": "read", "value": {}}]}
+  ],
+  "schema": [
+    {
+      "id": "fl_daily_vbm_ev",
+      "name": "fl_daily_vbm_ev",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "FL", "name": "raw.countyname"}}, "where": "raw.countyname <> 'State Totals'"}}],
+      "quality": [{"id": "both_counts", "description": "Each county has a row for ballots not yet returned and one for ballots voted.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips_2022 FROM ${object} GROUP BY county_fips_2022 HAVING count(*) FILTER (WHERE stat_type LIKE '%Provided%') <> 1 OR count(*) FILTER (WHERE stat_type LIKE 'Voted%') <> 1) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(right(raw.electiondate, 4))"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county's name, in capitals.", "required": true, "transformLogic": "upper(raw.countyname)"},
+        {"name": "election_number", "logicalType": "string", "physicalType": "Utf8", "description": "The state's number for the election.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.electionnumber"},
+        {"name": "election_date", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/election_date.json"}], "required": true, "transformLogic": "regexp_replace(raw.electiondate, '^(\\d{2})/(\\d{2})/(\\d{4})$', '$3-$1-$2')"},
+        {"name": "stat_type", "logicalType": "string", "physicalType": "Utf8", "description": "What is counted: mail ballots provided and not yet returned, or mail ballots voted.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.stattype"},
+        {"name": "grand_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots, of every party.", "required": true, "transformLogic": "whole(raw.grandtotal)"}
+      ]
+    }
+  ]
+}

@@ -541,7 +541,6 @@
     }
   },
   "ri_rla_batches": {
-    "made_by": "companions/state_admin/admin_ri.py",
     "files": [
       "ri_rla_sampled_batches*.parquet"
     ],
@@ -905,7 +904,6 @@
     }
   },
   "ky_removals_monthly": {
-    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
@@ -993,7 +991,6 @@
     }
   },
   "tn_sixmonth_purge": {
-    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
@@ -1255,7 +1252,6 @@
     }
   },
   "fl_ev_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
@@ -1634,7 +1630,6 @@
     }
   },
   "tenex_checkins": {
-    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "tenex_hourly_checkins_2024_2026*.parquet"
     ],
@@ -1668,7 +1663,6 @@
     }
   },
   "nv_mail": {
-    "made_by": "companions/state_admin/mail_nv.py",
     "files": [
       "nv_vivid_mail_cure*.parquet"
     ],
@@ -2586,7 +2580,6 @@
     }
   },
   "fl_voters_by_race": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_bookclosing_race_party*.parquet"
     ],
@@ -2754,7 +2747,6 @@
     }
   },
   "cps_disability_state": {
-    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
@@ -3813,7 +3805,6 @@
     ]
   },
   "ma_registration": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_registration*.parquet"
     ],
@@ -3831,7 +3822,6 @@
     }
   },
   "ma_turnout": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_turnout_mail*.parquet"
     ],
@@ -4206,7 +4196,6 @@
     }
   },
   "florida_mail_ballots": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_daily_vbm_ev.parquet"
     ],

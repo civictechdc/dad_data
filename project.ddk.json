@@ -18,6 +18,18 @@
     }
   },
   "artifacts": {
+    "cps-voting-disability-state": {"kind": "dataset", "path": "sources/cps_voting_disability_state.json", "object": "cps_voting_disability_state", "catalogId": "urn:dad-data:dataset:cps_voting_disability_state", "role": "derived", "origin": "rule"},
+    "cps-voting-state": {"kind": "dataset", "path": "sources/cps_voting_state.json", "object": "cps_voting_state", "catalogId": "urn:dad-data:dataset:cps_voting_state", "role": "source_record", "origin": "publisher"},
+    "fl-bookclosing-race-party": {"kind": "dataset", "path": "sources/fl_bookclosing_race_party.json", "object": "fl_bookclosing_race_party", "catalogId": "urn:dad-data:dataset:fl_bookclosing_race_party", "role": "source_record", "origin": "publisher"},
+    "fl-daily-vbm-ev": {"kind": "dataset", "path": "sources/fl_daily_vbm_ev.json", "object": "fl_daily_vbm_ev", "catalogId": "urn:dad-data:dataset:fl_daily_vbm_ev", "role": "source_record", "origin": "publisher"},
+    "fl-ev-dropbox-locations": {"kind": "dataset", "path": "sources/fl_ev_dropbox_locations.json", "object": "fl_ev_dropbox_locations", "catalogId": "urn:dad-data:dataset:fl_ev_dropbox_locations", "role": "source_record", "origin": "publisher"},
+    "ky-removals-monthly": {"kind": "dataset", "path": "sources/ky_removals_monthly.json", "object": "ky_removals_monthly", "catalogId": "urn:dad-data:dataset:ky_removals_monthly", "role": "source_record", "origin": "publisher"},
+    "ma-sec-registration": {"kind": "dataset", "path": "sources/ma_sec_registration.json", "object": "ma_sec_registration", "catalogId": "urn:dad-data:dataset:ma_sec_registration", "role": "source_record", "origin": "publisher"},
+    "ma-sec-turnout-mail": {"kind": "dataset", "path": "sources/ma_sec_turnout_mail.json", "object": "ma_sec_turnout_mail", "catalogId": "urn:dad-data:dataset:ma_sec_turnout_mail", "role": "source_record", "origin": "publisher"},
+    "nv-vivid-mail-cure": {"kind": "dataset", "path": "sources/nv_vivid_mail_cure.json", "object": "nv_vivid_mail_cure", "catalogId": "urn:dad-data:dataset:nv_vivid_mail_cure", "role": "source_record", "origin": "publisher"},
+    "ri-rla-sampled-batches": {"kind": "dataset", "path": "sources/ri_rla_sampled_batches.json", "object": "ri_rla_sampled_batches", "catalogId": "urn:dad-data:dataset:ri_rla_sampled_batches", "role": "source_record", "origin": "publisher"},
+    "tenex-hourly-checkins-2024-2026": {"kind": "dataset", "path": "sources/tenex_hourly_checkins_2024_2026.json", "object": "tenex_hourly_checkins_2024_2026", "catalogId": "urn:dad-data:dataset:tenex_hourly_checkins_2024_2026", "role": "source_record", "origin": "publisher"},
+    "tn-sixmonth-reg-purge": {"kind": "dataset", "path": "sources/tn_sixmonth_reg_purge.json", "object": "tn_sixmonth_reg_purge", "catalogId": "urn:dad-data:dataset:tn_sixmonth_reg_purge", "role": "source_record", "origin": "publisher"},
     "counties": {"kind": "dataset", "path": "sources/counties.json", "object": "counties", "catalogId": "urn:dad-data:dataset:counties", "role": "source_record", "origin": "publisher"},
     "cdc-svi-2022-county": {"kind": "dataset", "path": "sources/cdc_svi_2022_county.json", "object": "cdc_svi_2022_county", "catalogId": "urn:dad-data:dataset:cdc_svi_2022_county", "role": "source_record", "origin": "publisher"},
     "pa-dos-mail-summary-county": {"kind": "dataset", "path": "sources/pa_dos_mail_summary_county.json", "object": "pa_dos_mail_summary_county", "catalogId": "urn:dad-data:dataset:pa_dos_mail_summary_county", "role": "source_record", "origin": "publisher"},

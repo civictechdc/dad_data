@@ -1,0 +1,53 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:tenex_hourly_checkins_2024_2026",
+  "version": "1.0.0",
+  "name": "Election Day check-ins by hour in 17 counties, 2024 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters checked in each hour at Election Day polling places, from the public pages of Tenex, a company that runs check-in tablets.",
+    "limitations": "Unofficial, and only counties that use Tenex and post these pages. Some pages stopped updating before the polls closed. Each file lists early voting first, with hours written as 7:00 AM, and then Election Day polling places, with hours written as 7 AM. This table keeps the second part, so it leaves out people who checked in at an early voting site on Election Day. Pima County's 2024 file and Yolo County's 2026 file have no second part, so they are not here. The titles inside the files often name another county or election, so the county and the election come from the address."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://updates.electionlink.net/widgets/sar/2024-11-05/CheckinsPerHourTable.csv"}],
+  "servers": [
+    {"server": "belltx-2024-11-05", "type": "api", "location": "https://updates.electionlink.net/widgets/belltx/2024-11-05/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48027", "election_date": "2024-11-05"}}}]},
+    {"server": "montgomerytx-2024-11-05", "type": "api", "location": "https://updates.electionlink.net/widgets/montgomerytx/2024-11-05/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48339", "election_date": "2024-11-05"}}}]},
+    {"server": "sar-2024-11-05", "type": "api", "location": "https://updates.electionlink.net/widgets/sar/2024-11-05/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12115", "election_date": "2024-11-05"}}}]},
+    {"server": "sem-2024-11-05", "type": "api", "location": "https://updates.electionlink.net/widgets/sem/2024-11-05/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12117", "election_date": "2024-11-05"}}}]},
+    {"server": "travistx-2024-11-05", "type": "api", "location": "https://updates.electionlink.net/widgets/travistx/2024-11-05/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48453", "election_date": "2024-11-05"}}}]},
+    {"server": "erieny-2025-11-04", "type": "api", "location": "https://updates.electionlink.net/widgets/erieny/2025-11-04/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "36029", "election_date": "2025-11-04"}}}]},
+    {"server": "blaineid-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/blaineid/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "16013", "election_date": "2026-11-03"}}}]},
+    {"server": "cassiaid-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/cassiaid/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "16031", "election_date": "2026-11-03"}}}]},
+    {"server": "ellistx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/ellistx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48139", "election_date": "2026-11-03"}}}]},
+    {"server": "hills-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/hills/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12057", "election_date": "2026-11-03"}}}]},
+    {"server": "hockleytx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/hockleytx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48219", "election_date": "2026-11-03"}}}]},
+    {"server": "latahid-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/latahid/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "16057", "election_date": "2026-11-03"}}}]},
+    {"server": "madisontx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/madisontx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48313", "election_date": "2026-11-03"}}}]},
+    {"server": "manatee-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/manatee/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12081", "election_date": "2026-11-03"}}}]},
+    {"server": "mclennantx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/mclennantx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48309", "election_date": "2026-11-03"}}}]},
+    {"server": "montgomerytx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/montgomerytx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48339", "election_date": "2026-11-03"}}}]},
+    {"server": "pimaaz-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/pimaaz/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "04019", "election_date": "2026-11-03"}}}]},
+    {"server": "santabarbaraca-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/santabarbaraca/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "06083", "election_date": "2026-11-03"}}}]},
+    {"server": "sar-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/sar/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12115", "election_date": "2026-11-03"}}}]},
+    {"server": "sem-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/sem/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "12117", "election_date": "2026-11-03"}}}]},
+    {"server": "travistx-2026-11-03", "type": "api", "location": "https://updates.electionlink.net/widgets/travistx/2026-11-03/CheckinsPerHourTable.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"line": [1, 200]}, "add": {"county_code": "48453", "election_date": "2026-11-03"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "tenex_hourly_checkins_2024_2026",
+      "name": "tenex_hourly_checkins_2024_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county_code"}}, "where": "regexp_like(raw.line, '^[0-9]+ [AP]M - ')", "group": true}}],
+      "quality": [{"id": "every_hour", "description": "Every file lists 13 hours, and Pima County's lists 14.", "type": "library", "metric": "rowCount", "mustBe": 274}, {"id": "every_county_counted", "description": "No county can have an Election Day with no check-ins.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips_2022, election_date FROM ${object} GROUP BY ALL HAVING sum(checkins_count) = 0) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election_date", "logicalType": "string", "physicalType": "Utf8", "description": "Election Day, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "voting_phase", "logicalType": "string", "physicalType": "Utf8", "description": "Always election_day.", "required": true, "transformLogic": "'election_day'"},
+        {"name": "time_window", "logicalType": "string", "physicalType": "Utf8", "description": "The hour, in local time, such as 7 AM - 8 AM. The last one ends with CLOSE.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "split_part(raw.line, ',', 1)"},
+        {"name": "checkins_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters who checked in. Two files list the same hours a second time, for a test or an empty list, so the larger count is used.", "required": true, "transformLogic": "max(whole(split_part(raw.line, ',', 2)))"}
+      ]
+    }
+  ]
+}
