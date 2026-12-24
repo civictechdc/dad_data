@@ -183,7 +183,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'county_fips', ...Object.values(OFFICE_COLUMNS)],
+  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'county_fips', ...Object.values(OFFICE_COLUMNS)],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -276,6 +276,9 @@ export const PARQUET_TABLE_COLUMNS = {
     'registry_covered_jurisdiction_name',
     'eavs_turnout_tot',
     'eavs_turnout_ed',
+    'eavs_turnout_ev',
+    'eavs_turnout_mail',
+    'eavs_pworker_tot',
     'eavs_dropbox_tot',
     'eavs_dropbox_mail_return_share',
     'eavs_voters_per_pollworker',
@@ -399,7 +402,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'tpm_mail_cure_days',
     'tpm_voter_identification',
     'tpm_early_voting',
-    'tpm_early_voting_days',
     'tpm_same_day_registration',
     'tpm_automatic_registration',
     'tpm_drop_boxes',
@@ -507,8 +509,9 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
     const stateAbbr = str(r.State_Abbr).toUpperCase();
     if (!year || !stateAbbr) return [];
     const inCounty = normalizeFips(r.county_fips) || null;
+    const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
-    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, code);
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
     const counts = { ...readCounts(r), ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const size = counts.registered ?? counts.ballots ?? 0;
     if (size && code) sizes.set(`${stateAbbr}:${code}`, [...(sizes.get(`${stateAbbr}:${code}`) ?? []), [year, size]]);
@@ -822,6 +825,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         excessPurgeFlag: false,
         turnoutTot: null,
         votersPerPollworker: null,
+        pollWorkersMissing: null,
         dropboxShare: null,
         siteLoadSpikePct: waitEst?.siteLoadChangePct ?? null,
         waitMinutes: waitEst?.minutes ?? null,
@@ -967,6 +971,12 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
           ? null
           : rawVotersPerPw;
       rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
+      const inPerson = [r.eavs_turnout_ed, r.eavs_turnout_ev].map((v) => cleanNumeric(v)).filter((v) => v !== null);
+      if (rec.votersPerPollworker === null && cleanNumeric(r.eavs_pworker_tot) && inPerson.length > 0) {
+        const byMail = (cleanNumeric(r.eavs_turnout_mail) ?? 0) / (rec.turnoutTot || Infinity);
+        // The tables leave the number out where almost everyone voted by mail, or where the counts contradict each other.
+        rec.pollWorkersMissing = byMail > 0.95 ? 'none_to_count' : inPerson.length < 2 ? 'incomplete' : 'mismatch';
+      }
       rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
     }
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
@@ -1192,8 +1202,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     rejectWithTables(office, rates);
   });
   for (const [key, inCounty] of officesByCounty) {
-    // A rate that the tables leave out for a county is left out for its offices. Where towns report, each has its own row.
-    if (!MUNICIPALITY_EAVS_STATES.has(inCounty[0]!.stateAbbr)) for (const o of inCounty) rejectWithTables(o, tableRates.get(key));
+    // A rate that the tables leave out for a county is left out for its offices. Where several towns report, each has its own row.
+    if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(inCounty[0]!.stateAbbr)) for (const o of inCounty) rejectWithTables(o, tableRates.get(key));
     const rec = countyYearMap.get(key);
     if (rec) for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
   }
@@ -1811,8 +1821,9 @@ export async function getStateDetail(
           source: 'State voting rules',
         },
         {
+          // The table's number of days counts different things in different states, so the page leaves it out.
           label: 'Early in-person voting',
-          value: formatPolicyRuleValue(lp.tpm_early_voting, lp.tpm_early_voting_days, 'early_voting'),
+          value: formatPolicyRuleValue(lp.tpm_early_voting, undefined, 'early_voting'),
           source: 'State voting rules',
         },
         { label: 'Voter ID rule', value: formatPolicyRuleValue(lp.tpm_voter_identification, undefined, 'voter_id'), source: 'State voting rules' },
@@ -1885,12 +1896,15 @@ export async function getStateDetail(
       : '';
   const mailM = measures.find((m) => m.key === 'mail_rejection_rate');
   const summarySentence = isStatewideEavs
-    ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear ? ' Wait times are the one measure we have for each area.' : ''}`.trim()
+    ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear && stateCounties.some((c) => c.waitMinutes !== null) ? ' Wait times are the one measure we have for each area.' : ''}`.trim()
     : [
         mailM && mailM.value !== null
           ? `In ${year}, ${shareOf(mailM.value, 'mail ballots')} sent back in ${st.name} were rejected.`
           : `We have no usable number of rejected mail ballots in ${st.name} for ${year}.`,
         answered,
+        totals.turnoutTotal !== null && totals.registeredVoters !== null && totals.turnoutTotal > totals.registeredVoters
+          ? 'It reported more ballots than registered voters. That can happen when people who register on Election Day are left out of the count of registered voters.'
+          : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -2191,7 +2205,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const higherList = sayList('higher');
   const lowerList = sayList('lower');
   const summarySentence = statewideEavsOnly
-    ? `${st?.name ?? rec.stateAbbr} reports to the federal survey statewide, not for each area. For ${rec.countyName} we have a wait time estimate and the state's voting rules.`
+    ? `${st?.name ?? rec.stateAbbr} reports to the federal survey statewide, not for each area.${reported.length ? ` For ${rec.countyName} we have a wait time estimate and the state's voting rules.` : ` We have no numbers for ${rec.countyName} alone.`}`
     : reported.length === 0
       ? `We have no usable number on any of these measures for ${rec.countyName} in ${rec.year}.`
       : !compared
@@ -2907,9 +2921,7 @@ export async function getWaitTimesPayload() {
     if (est.mrpKilled) anyMrpKilled = true;
     const meta = store.countiesByFips.get(fips);
     const countyName = meta?.name ?? f.jurisdiction_name;
-    const isMultiFeedCounty = (feedCountByFips.get(fips) ?? 0) > 1;
-    const endpointTag = f.adapter === 'tenex_mapbox_html' ? 'Tenex' : 'ArcGIS';
-    const displayName = isMultiFeedCounty ? `${countyName} (${endpointTag})` : countyName;
+    const displayName = (feedCountByFips.get(fips) ?? 0) > 1 ? `${countyName} (${f.adapter === 'tenex_mapbox_html' ? 'second' : 'first'} source)` : countyName;
     const health = mockStore.feedHealth.get(f.feed_id);
     const lastStatus = health?.last_error ? 'error' : health?.last_success_utc ? 'ok' : 'standby';
     return {

@@ -523,7 +523,7 @@ function provisionalRule(store: CoreStore): PlaceRule {
     },
     context: ({ c, stateName }) => {
       const law = store.lawPanelByStateYear.get(`${c.year}:${c.stateAbbr}`)?.tpm_same_day_registration;
-      if (law === null || law === undefined || law === '') return [];
+      if (law === null || law === undefined || law === '' || law === 'no_registration') return [];
       return [
         {
           id: 'same-day',
@@ -1065,7 +1065,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
     unknowns: [
       'Whether leaving ERIC caused any difference. This shows what happened after states left, not why.',
       'Whether anyone was taken off by mistake. The records count removals, not errors.',
-      `What happens next. There ${year - eventYear <= 2 ? 'has been only one federal election' : 'have been only a few federal elections'} since most of these states left.`,
+      `What happened after ${year}. The survey has no newer numbers yet.`,
     ],
     action: {
       heading: 'What does this mean for policy?',

@@ -312,6 +312,8 @@ export interface CountyYearRecord {
   // Mart 4
   turnoutTot: number | null;
   votersPerPollworker: number | null;
+  /** Why there is no number of voters for each poll worker, when the county did report its poll workers. */
+  pollWorkersMissing: Missing | null;
   dropboxShare: number | null;
   siteLoadSpikePct: number | null;
   waitMinutes: number | null;
@@ -722,7 +724,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
       return one(r.waitMinutes);
     case 'voters_per_pollworker': {
       const held = r.pworkerStatutoryFloorFlag || r.vtShiftQuarantineFlag || r.heldBack?.counts.some((c) => c === 'ballots' || c === 'poll_workers');
-      return one(r.votersPerPollworker, held ? 'left_out' : 'not_reported');
+      return one(r.votersPerPollworker, held ? 'left_out' : (r.pollWorkersMissing ?? 'not_reported'));
     }
     case 'spending_per_voter':
       return one(r.spendingPerVoter);
@@ -893,6 +895,7 @@ export function buildSyntheticCountyRecord(
     excessPurgeFlag: false,
     turnoutTot: null,
     votersPerPollworker: null,
+    pollWorkersMissing: null,
     dropboxShare: null,
     siteLoadSpikePct: waitEst?.siteLoadChangePct ?? null,
     waitMinutes: waitEst?.minutes ?? null,

@@ -45,7 +45,7 @@ interface HeldBackRule {
   counts: HeldCount[];
   /** Towns, and counties that report as one place, by id. */
   places: string[];
-  /** The same places by the survey's own code, or by county where the survey gives no code. */
+  /** The same places by the survey's own code, or by name where the survey gives no code. */
   offices: string[];
   /** Counties by 5-digit code whose total is wrong because of the towns above. */
   countyTotals: string[];
@@ -123,8 +123,9 @@ function readRules(): HeldBackRule[] {
     if (line.action === 'set') rule.official.set(line.canonical_geo_id!, Number(line.correct_value));
     if (line.level === 'row') {
       rule.places.push(line.canonical_geo_id!);
-      rule.offices.push(line.FIPSCode || line.canonical_geo_id!);
-      if (line.action === 'set') rule.official.set(line.FIPSCode!, Number(line.correct_value));
+      const office = line.FIPSCode || line.Jurisdiction_Name!;
+      rule.offices.push(office);
+      if (line.action === 'set') rule.official.set(office, Number(line.correct_value));
     } else if (line.level === 'county_total') rule.countyTotals.push(line.canonical_geo_id!);
     else rule.stateTotalWrong = true;
   }

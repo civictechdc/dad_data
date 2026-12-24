@@ -200,3 +200,25 @@ test('A state rate needs enough voters behind it, counting the counties whose ba
   assert.equal(metric.value, null);
   assert.ok(metric.coverage < 0.5);
 });
+
+test('A city without a survey code still loses the numbers that its county also counts', async () => {
+  const offices = (await getCoreStore()).officesByStateYear.get('2016:IL')!;
+  const [county, city] = offices.filter((o) => o.countyFips === '17143').sort((a, b) => b.code.length - a.code.length);
+  assert.ok(city!.held.has('registered') && city!.held.has('ballots'));
+  assert.equal(county!.held.has('registered'), false);
+});
+
+test('A district rate that its county totals contradict is not shown', async () => {
+  const wv1 = await getDistrictDetail('WV', '1', 2016);
+  assert.equal(wv1!.measures.find((m) => m.key === 'mail_rejection_rate')!.value, null);
+});
+
+test('A missing number of voters per poll worker says why', async () => {
+  const label = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.measures.find((m) => m.key === 'voters_per_pollworker')!.statusLabel;
+  assert.equal(await label('48001', 2012), "Doesn't add up");
+});
+
+test('A state with more ballots than registered voters says how that can happen', async () => {
+  assert.match((await getStateDetail('WY', 2012))!.summarySentence, /more ballots than registered voters/);
+  assert.doesNotMatch((await getStateDetail('WY', 2024))!.summarySentence, /more ballots than registered voters/);
+});

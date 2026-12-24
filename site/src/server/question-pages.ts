@@ -364,9 +364,9 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     return [
       {
         label: 'Provisional ballots rejected',
-        value: formatCompactNumber(t.provisional.numerator),
-        detail: `In ${n(t.provisional.matchedCount)} counties that reported, ${t.yr}`,
-        technical: `${n(t.provisional.numerator)} rejected (EAVS ${SURVEY_ITEM_YEAR} E1d)`,
+        value: formatCompactNumber(t.provisionalShare.numerator),
+        detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
+        technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
       },
       {
         label: 'Rejected per 1,000 votes',

@@ -134,7 +134,7 @@ export function MeasureList({
         </section>
       ))}
       <p className="px-4 sm:px-5 py-3 m-0 text-[13px] text-[var(--ink-muted)]">
-        Sources: {[...new Set(measures.filter((m) => m.value !== null).map((m) => m.source))].join('; ')}.{' '}
+        {measures.some((m) => m.value !== null) && `Sources: ${[...new Set(measures.filter((m) => m.value !== null).map((m) => m.source))].join('; ')}. `}
         <Link to="/how-we-know#measures" className="text-[var(--blue)] underline">
           How each number is worked out
         </Link>

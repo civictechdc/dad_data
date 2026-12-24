@@ -73,8 +73,10 @@ export function DistrictPage() {
                   : split === 0
                     ? `Election offices report by ${place}, and no ${place} here is split between districts. ${exactness}`
                     : `Election offices report by ${place}, not by district. This district includes ${
-                        count === 1 ? `part of 1 ${place}` : `all or part of ${count} ${places}`
-                      }, and ${split === 1 ? '1 is' : `${split} are`} split with other districts. So we estimate, and show how far off we could be.`}
+                        count === 1
+                          ? `part of 1 ${place}, which is split with other districts`
+                          : `all or part of ${count} ${places}, and ${split === 1 ? '1 is' : `${split} are`} split with other districts`
+                      }. So we estimate, and show how far off we could be.`}
               </p>
             </div>
             {data.availableYears.length > 0 && (

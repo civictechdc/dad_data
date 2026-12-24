@@ -209,6 +209,7 @@ function stateRules(t: Totals) {
     fix: having((r) => hasBallotCuring(r.tpm_mail_cure)),
     sameDay: having((r) => r.tpm_same_day_registration === 'yes'),
     sameDayEarlyOnly: having((r) => r.tpm_same_day_registration === 'early_voting_only'),
+    noRegistration: having((r) => r.tpm_same_day_registration === 'no_registration'),
     audit: having((r) => Boolean(r.vv_audit_statute_required_flag)),
   };
 }
@@ -802,16 +803,22 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
             { label: 'Let people register and vote on Election Day', value: rules.sameDay },
             { label: 'Must check results with an audit', value: rules.audit },
           ].map((r) => ({ label: r.label, value: r.value.length, formatted: countStates(r.value) })).sort((a, b) => b.value - a.value),
-          note: rules.sameDayEarlyOnly.length
-            ? `We don't count ${joinWords(rules.sameDayEarlyOnly.map((s) => nameOf(store, s)))} for Election Day registration, because people there can register and vote the same day only during early voting.`
-            : undefined,
+          note:
+            [
+              rules.sameDayEarlyOnly.length
+                ? `We don't count ${joinWords(rules.sameDayEarlyOnly.map((s) => nameOf(store, s)))} for Election Day registration, because people there can register and vote the same day only during early voting.`
+                : '',
+              rules.noRegistration.length ? `We don't count ${joinWords(rules.noRegistration.map((s) => nameOf(store, s)))} either way, because voters there don't have to register.` : '',
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined,
           link: { label: 'See the rules in your state', to: '/places#states' },
         },
         {
           id: 'supreme-court',
           eyebrow: 'Supreme Court orders',
           heading: 'What did the Supreme Court decide in a hurry?',
-          text: `The ${urgent.length} most recent urgent requests in election cases. The Court often answers these in a few lines, without a hearing.`,
+          text: `The ${urgent.length} most recent urgent requests on our list of election cases. The Court often answers these in a few lines, without a hearing.`,
           table: {
             columns: ['Date', 'State', 'Who asked', 'Against', 'Answer'],
             rows: urgent.map((r) => [

@@ -206,10 +206,10 @@ test('every rule change is listed, and a cut list of cases says so', async () =>
   assert.equal(laws.lawEvents.length, laws.lawEventTotal);
 });
 
-test('North Carolina drop boxes and early voting days match state law', async () => {
+test('North Carolina drop boxes match state law, and no page gives a number of early voting days', async () => {
   const rules = new Map((await getStateDetail('NC'))!.rules.map((r) => [r.label, r.value]));
   assert.equal(rules.get('Drop boxes'), 'Prohibited');
-  assert.match(rules.get('Early in-person voting')!, /13 days under state law/);
+  assert.equal(rules.get('Early in-person voting'), 'Available');
 });
 
 test('only a real license column is called one', async () => {

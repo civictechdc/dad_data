@@ -189,7 +189,7 @@ export function CountyPage() {
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             {data.statewideEavsOnly
-              ? `${data.stateName} reports as a whole, not area by area. Wait times for ${data.waitYear} are the one measure we have for ${data.countyName}.`
+              ? `${data.stateName} reports as a whole, not area by area.${data.measures.some((m) => m.value !== null) ? ` Wait times for ${data.waitYear} are the one measure we have for ${data.countyName}.` : ''}`
               : data.peerCount === 0
                 ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.`
                 : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
