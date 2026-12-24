@@ -500,27 +500,15 @@
     }
   },
   "ga_rla_audits": {
-    "made_by": "companions/state_admin/direct_sw_ga_local.py",
     "files": [
-      "ga_rla_audit_comparisons*.parquet",
-      "ga_05_discrepancy_report*.parquet"
+      "ga_audit_counts.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "contest_name": "text",
-      "variance": {
-        "rule": "number",
-        "from": [
-          "difference",
-          "total_discrepancies"
-        ]
-      }
+      "Year": "year",
+      "election": "text",
+      "county_fips_2022": "county",
+      "contest": "text",
+      "votes_apart": "number"
     }
   },
   "nc_hand_counts_2024": {
@@ -2853,64 +2841,31 @@
     }
   },
   "ga_ballots": {
-    "made_by": "companions/cvr/stream_ga.py",
     "files": [
-      "ga_cvr_forensics*.parquet"
+      "ga_ballots_by_county.parquet"
     ],
     "keys": [
       "Year"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "county": {
         "rule": "county",
         "from": [
-          "county_fips_2022",
-          "county_fips_2020"
+          "county_fips_2022"
         ]
       },
-      "under": {
+      "ballots": {
         "rule": "number",
         "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
+          "ballots_cast"
         ]
       },
       "residual": {
         "rule": "number",
         "from": [
           "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
         ]
       }
     }
