@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Which counties each ZIP code lies in, and how many of its people live in each. A ZIP code with only PO boxes, or for one building, gets the counties of the ZIP code that its post office stands in.",
-    "limitations": "Counted in 2020, block by block. In American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands the census file has no count for a block, so the number of people is empty and the shares count blocks."
+    "limitations": "Counted in 2020, block by block. In American Samoa, Guam, the Northern Mariana Islands and the U.S. Virgin Islands the census file has no count for a block, so the number of people is empty and the shares count blocks. The Census Bureau gives a block the ZIP code of most of its addresses, so a ZIP code for PO boxes can cover people who live far from the boxes: 99519 is in Anchorage, but its people live on the North Slope. Don't use such a ZIP code to place a building."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html"}],
   "schema": [
@@ -16,7 +16,7 @@
       "name": "zip_counties",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "zip_counties.sql", "from": ["census_blocks_2020", "census_block_zips", "ct_towns", "states", "usps_zip_offices_2026"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "zip_counties.sql", "from": ["census_blocks_2020", "census_block_zips", "ct_towns", "states", "usps_zip_offices_2026", "zip_county_corrections"]}}],
       "quality": [
         {"id": "shares_add_up", "description": "The shares of a ZIP code add up to 1.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5 FROM ${object} GROUP BY zip5 HAVING abs(sum(share_of_zip) - 1) > 0.000001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
