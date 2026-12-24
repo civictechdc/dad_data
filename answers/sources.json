@@ -2370,31 +2370,20 @@
       "med_hhd_inc_acs_20_24": "number"
     }
   },
-  "bls_laus": {
-    "made_by": "companions/equity_public/bls_laus.py",
+  "county_unemployment": {
     "files": [
-      "bls_laus_county*.parquet"
+      "county_unemployment.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "period": "text",
-      "unemployment_rate": "number",
-      "labor_force_count": "number"
-    }
+      "Year": "year",
+      "county_fips_2022": "county",
+      "bls_unemployment_rate": "number",
+      "bls_labor_force_count": "number"
+    },
+    "keys": [
+      "Year",
+      "county_fips_2022"
+    ]
   },
   "umich_vra": {
     "files": [
