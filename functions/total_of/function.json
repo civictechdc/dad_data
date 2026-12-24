@@ -1,0 +1,52 @@
+{
+  "name": "total_of",
+  "version": "1",
+  "description": "A total from the survey. Empty when it is 0 and its largest part isn't, because the total was then left unanswered.",
+  "kind": "scalar",
+  "expression": "CASE WHEN total = 0 AND largest_part > 0 THEN NULL ELSE total END",
+  "arguments": [
+    {
+      "name": "total",
+      "type": "Float64"
+    },
+    {
+      "name": "largest_part",
+      "type": "Float64"
+    }
+  ],
+  "returns": "Float64",
+  "tests": [
+    {
+      "name": "tells a real zero from no answer",
+      "arguments": [
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          7,
+          5
+        ],
+        [
+          null,
+          5
+        ]
+      ],
+      "expected": [
+        null,
+        0,
+        0,
+        7,
+        null
+      ]
+    }
+  ]
+}

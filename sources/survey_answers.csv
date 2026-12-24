@@ -40,3 +40,7 @@ registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HA
 registered_voters_fit,2016,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
 registered_voters_fit,2006,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
 registered_voters_fit,2010,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
+parts_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+parts_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+parts_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+parts_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.

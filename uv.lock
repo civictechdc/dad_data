@@ -303,7 +303,7 @@ dev = [
 requires-dist = [
     { name = "data-design-kit", extras = ["rdf", "s3"], git = "https://github.com/mikewolfd/data-design-kit?rev=c299ddd27a1e8b3650c6cb631015586d98cc0434" },
     { name = "duckdb" },
-    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=b670ddbd07fd13ce34fd8224652bc2d4226f3ca1" },
+    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=a3c57d12b6e523e8c4b87a8a0584858eb25b2b6a" },
     { name = "httpx" },
     { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
@@ -354,7 +354,7 @@ wheels = [
 [[package]]
 name = "eavs"
 version = "0.3.0"
-source = { git = "https://github.com/mikewolfd/eavs_clc?rev=b670ddbd07fd13ce34fd8224652bc2d4226f3ca1#b670ddbd07fd13ce34fd8224652bc2d4226f3ca1" }
+source = { git = "https://github.com/mikewolfd/eavs_clc?rev=a3c57d12b6e523e8c4b87a8a0584858eb25b2b6a#a3c57d12b6e523e8c4b87a8a0584858eb25b2b6a" }
 dependencies = [
     { name = "httpx" },
     { name = "loguru" },

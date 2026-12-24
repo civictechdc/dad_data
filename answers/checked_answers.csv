@@ -30,7 +30,7 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,HI MI,1501 1502 2607 261
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal survey file has no answer on voters removed for Salt Lake County, the only one in the district."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
-state_total_fits,mart_2_mail_rejection_lost_votes,2004,AZ,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_2_mail_rejection_lost_votes,2004,AZ,eavs_mail_count eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_2_mail_rejection_lost_votes,2004,IN,eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
 state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
@@ -39,31 +39,21 @@ state_total_fits,mart_3_list_maintenance_policy,2006,AL,eavs_confnotc_tot eavs_r
 state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As all 15 counties filed it. Counts rose to 394,317 in 2008."
 state_total_fits,mart_4_polling_access_voter_exp,2006,DC,eavs_turnout_ev,There was no early voting yet. It began in 2010.
 state_total_fits,mart_4_polling_access_voter_exp,2006,GA,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,IA,eavs_confnotc_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
 state_total_fits,mart_3_list_maintenance_policy,2006,IN,eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,IN,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_4_polling_access_voter_exp,2006,IN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,KS,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,LA,eavs_turnout_mail,As 63 of the 64 parishes filed it. The survey has no other count to check it against.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MD,eavs_pworker_tot,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MN,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only four counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only two counties answered.
-state_total_fits,mart_3_list_maintenance_policy,2006,NH,eavs_regist_actv eavs_regist_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,NH,eavs_pworker_tot eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,NY,eavs_confnotc_tot eavs_regist_actv eavs_regist_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,NY,eavs_pworker_tot eavs_turnout_ed eavs_turnout_mail eavs_turnout_tot,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_3_list_maintenance_policy,2006,NH,eavs_regist_actv,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_4_polling_access_voter_exp,2006,NH,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
+state_total_fits,mart_3_list_maintenance_policy,2006,NY,eavs_regist_actv,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,OR,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,PA,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,SC,eavs_confnotc_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,TX,eavs_pworker_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,VT,eavs_confnotc_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,VT,eavs_pworker_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2006,WI,eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006,WI,eavs_pworker_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006 2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
-state_total_fits,mart_3_list_maintenance_policy,2008,AL,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,mart_3_list_maintenance_policy,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_ev,There was no early voting yet. It began in 2022.
@@ -77,8 +67,6 @@ state_total_fits,mart_2_mail_rejection_lost_votes,2012,OR,eavs_mail_trans_tot ea
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
 state_total_fits,mart_3_list_maintenance_policy,2012,ME,eavs_regist_tot eavs_regist_actv eavs_remov_tot,"Most of the state is left out, because the federal survey file has the numbers on the wrong towns' rows (ME_2012_VOTER_LIST_ROW_SHIFT)."
 state_total_fits,mart_3_list_maintenance_policy,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.
-state_total_fits,mart_3_list_maintenance_policy,2012,NH,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2012,TX,eavs_turnout_ed eavs_turnout_ev,Wrong in the federal survey file. It has the number of polling places here (TX_2012_POLLPLACE_TURNOUT_SWAP).
 state_total_fits,mart_4_polling_access_voter_exp,2012 2014,AZ,eavs_turnout_ev,Only one or two counties answered. Most count early voters with mail ballots.
 state_total_fits,mart_3_list_maintenance_policy,2014,NY,eavs_remov_tot,"Only 49 of 62 counties answered, and none gave a reason for removals."
 state_total_fits,mart_4_polling_access_voter_exp,2014,NY,eavs_turnout_ev,There was no early voting yet. It began in 2019.
@@ -124,12 +112,11 @@ numbers_still_there,mart_1_turnout_residual_votes,2024,IA,eavs_uocava_count_tot 
 numbers_still_there,mart_1_turnout_residual_votes,2024,KY MS,eavs_uocava_count_tot eavs_uocava_rej_tot,The federal survey file has no answer on overseas ballots counted or rejected for any county.
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_6_governance_finance_shocks,2024,AL CT,eavs_mail_rejection_rate eavs_mail_ret eavs_mail_return_rate eavs_unreturned_mail_count eavs_unreturned_mail_rate estimated_unreturned_plus_rejected_mail lost_votes_understate_caveat_flag,The federal survey file has no answer on mail ballots returned for any place in the state.
 numbers_still_there,mart_2_mail_rejection_lost_votes,2024,MS,eavs_mail_rej_late,The federal survey file has no answer on ballots rejected as late for any county.
-numbers_still_there,mart_3_list_maintenance_policy,2024,IA ME,eavs_confnotc_rate_of_registered eavs_confnotc_tot state_confnotc_rate_exceeds_one_flag state_confnotc_rate_of_registered,The federal survey file has no answer on confirmation notices for any place in the state.
+numbers_still_there,mart_3_list_maintenance_policy,2024,IA ME,eavs_confnotc_rate_of_registered eavs_confnotc_tot,The federal survey file has no answer on confirmation notices for any place in the state.
 numbers_still_there,mart_4_polling_access_voter_exp,2024,IA,eavs_turnout_mail,"The federal survey file has only the total number of voters for Iowa, and not how they voted."
 numbers_still_there,mart_5_tech_audits_certification,2024,AL,eavs_paperless_dre_jurisdictions eavs_paperless_dre_voter_share,The federal survey file has no answer on voting machines without a paper record for any county.
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,HI,15001 15003,The state votes by mail since 2020 and has only a few places to vote in person.
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,MN,27051,"As filed: 163 poll workers in Grant County. It had 74 to 95 before 2020, and says it had only 10 in 2022."
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,OH,39097 39157,The federal survey file has 0. It means no answer. The counties had 152 and 232 poll workers in 2022.
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,KY,21187,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,NC,37095,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,PA,42057,"Counted and rejected ballots add up to about what the county got back, as it filed them."
