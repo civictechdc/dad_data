@@ -775,7 +775,10 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
   const m1 = store.mart1ByStateYear.get(`${year}:${stateAbbr}`);
   if (key === 'turnout_rate') {
     // The outside count of ballots is sometimes the survey's own total, so it can be wrong in the same way.
-    const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== cleanNumeric(m1.eavs_turnout_tot);
+    // That total comes from the offices, since the answer tables leave a wrong one blank.
+    const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
+    const surveyTotal = offices.some((o) => o.official.has('ballots')) ? null : offices.reduce((sum, o) => sum + (o.ballots ?? 0), 0);
+    const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== surveyTotal;
     if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('left_out');
     if (m1?.uf_vep_turnout_rate != null) {
       return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), cleanNumeric(m1.uf_vep));

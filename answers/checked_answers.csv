@@ -28,6 +28,8 @@ places_still_there,mart_9_vcu_jurisdictions transparency_scorecard_jurisdiction,
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CT,0901 0902 0903 0904 0905,"The federal survey file has no answer on mail ballots returned for any town, so there is no rejection rate."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,HI MI,1501 1502 2607 2610 2611,"The counties in the district had no provisional ballots, so there is no rejection rate."
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal survey file has no answer on voters removed for Salt Lake County, the only one in the district."
+places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
+places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
 state_total_fits,mart_2_mail_rejection_lost_votes,2004,AZ,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_2_mail_rejection_lost_votes,2004,IN,eavs_mail_rej_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
@@ -143,8 +145,8 @@ removals_fit,mart_3_list_maintenance_policy,2006,KS,20175,The number of register
 removals_fit,mart_3_list_maintenance_policy,2006,MO,29155,The number of registered voters fell by about as much.
 removals_fit,mart_3_list_maintenance_policy,2006,MS,28035,As filed. The county's 2004 numbers are too low to check it against.
 removals_fit,mart_3_list_maintenance_policy,2016,IL,17055 17153,The number of registered voters fell by about as much.
-numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
-numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
+numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
+numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,OR,eavs_mail_ret eavs_mail_trans_tot,"As filed. Up to 2012 Oregon gave this question 5,000 to 26,000 ballots, though the whole state votes by mail."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
