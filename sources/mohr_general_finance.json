@@ -1,0 +1,45 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mohr_general_finance",
+  "version": "1.0.0",
+  "name": "What local governments spent on elections, 1994 to 2017",
+  "status": "active",
+  "description": {
+    "purpose": "What each county, or each town in New England, spent on elections in a year, from a study by Mohr and others.",
+    "limitations": "Not every place has every year. Alaska and Delaware give one number for the state. Kansas City, Missouri and Aurora, Illinois are each in several counties, so they have no county. New York City's spending is under Manhattan. The dollars are not adjusted for inflation."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/CSA1IL"}],
+  "servers": [
+    {"server": "spending", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/10482649", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["CountyFIPS", "CountyFIPS_str", "State", "Jurisdiction", "Jurisdiction_Type", "Year", "Total_num", "newballotscast", "newregvoters", "newcostperreg", "newcostperbal"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "mohr_general_finance",
+      "name": "mohr_general_finance",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"code": "lpad(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR)), CASE WHEN length(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR))) > 5 THEN 10 ELSE 5 END, '0')", "county_code": "CASE lpad(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR)), CASE WHEN length(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR))) > 5 THEN 10 ELSE 5 END, '0') WHEN '17066' THEN '17113' WHEN '17140' THEN '17031' WHEN '17222' THEN '17163' WHEN '17283' THEN '17095' WHEN '17590' THEN '17143' WHEN '17650' THEN '17201' WHEN '1718563000' THEN '17183' WHEN '2309999901' THEN '23017' WHEN '2309999902' THEN '23005' WHEN '2309999903' THEN '23029' WHEN '2309999904' THEN '23029' WHEN '2309999905' THEN '23025' WHEN '46113' THEN '46102' WHEN '51515' THEN '51019' ELSE left(lpad(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR)), CASE WHEN length(coalesce(raw.countyfips_str, CAST(whole(raw.countyfips) AS VARCHAR))) > 5 THEN 10 ELSE 5 END, '0'), 5) END"}, "join": {"county_code": {"code": "raw.county_code"}, "ct_town": {"county": "raw.county_code", "name": "upper(raw.jurisdiction)"}}}}],
+      "quality": [
+        {"id": "every_place", "description": "The study is finished, so its number of rows never changes.", "type": "library", "metric": "rowCount", "mustBe": 67938},
+        {"id": "has_county", "description": "Every place has a county, except whole states, two cities in several counties and one row with a code that does not exist.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_code FROM ${object} WHERE county_fips_2022 IS NULL AND place_code NOT IN ('02000', '10000', '29380', '1703012000', '3612295082')) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)", "description": "The budget year."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state"},
+        {"name": "place_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^([0-9]{5}|[0-9]{10})$"}, "physicalType": "Utf8", "description": "The study's code for the place: five digits for a county or a city election board, ten for a town.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.code"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "coalesce(ct_town.county_fips_2022, county.county_fips_2022)"},
+        {"name": "county_fips_2020", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2020.json"}], "transformLogic": "county.county_fips_2022", "description": "The county's five-digit Census code before 2022. Empty in Connecticut, whose old counties were split up."},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The place's name, as the study writes it. Empty in many rows with no spending.", "transformLogic": "raw.jurisdiction"},
+        {"name": "jurisdiction_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of place, such as County or city.", "transformLogic": "nullif(raw.jurisdiction_type, '.')"},
+        {"name": "ct_town_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^09[0-9]{8}$"}, "physicalType": "Utf8", "description": "A Connecticut town's ten-digit Census code before 2022.", "transformLogic": "CASE WHEN raw.state = 'CT' THEN raw.code END"},
+        {"name": "jurisdiction_fips_10", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{10}$"}, "physicalType": "Utf8", "description": "A town or city's ten-digit Census code.", "transformLogic": "CASE WHEN length(raw.code) = 10 THEN raw.code END"},
+        {"name": "total_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections. A few places report a negative number after a correction.", "transformLogic": "number(raw.total_num)"},
+        {"name": "ballots_cast", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Ballots cast.", "transformLogic": "number(raw.newballotscast)"},
+        {"name": "registered_voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Registered voters.", "transformLogic": "number(raw.newregvoters)"},
+        {"name": "cost_per_registered_voter", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent for each registered voter.", "transformLogic": "number(raw.newcostperreg)"},
+        {"name": "cost_per_ballot", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars spent for each ballot cast.", "transformLogic": "number(raw.newcostperbal)"}
+      ]
+    }
+  ]
+}

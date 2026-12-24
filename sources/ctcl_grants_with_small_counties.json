@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ctcl_grants_with_small_counties",
+  "version": "1.0.0",
+  "name": "Private election grants by county, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "What the Center for Tech and Civic Life gave each county to run the 2020 election, and which counties got nothing.",
+    "limitations": "Covers the 38 states where counties run elections. New England, Virginia and the other states are left out. So is New York City, whose $19.3 million is one number for five counties. The study repeats each grant on its earlier years, so only 2020 is read."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/BZW6AR"}],
+  "servers": [
+    {"server": "grants", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/10056871", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["fips", "policy_year", "amount", "amt_pc", "treat"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "ctcl_grants_with_small_counties",
+      "name": "ctcl_grants_with_small_counties",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "CASE whole(raw.fips) WHEN 46113 THEN '46102' ELSE lpad(CAST(whole(raw.fips) AS VARCHAR), 5, '0') END"}}, "where": "whole(raw.policy_year) = 2020 AND whole(raw.fips) <> 36999"}}],
+      "quality": [
+        {"id": "every_place", "description": "The study is finished, so its number of counties never changes.", "type": "library", "metric": "rowCount", "mustBe": 2652}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.policy_year)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "grant_amount_usd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars given. 0 where the county got no grant.", "required": true, "transformLogic": "number(raw.amount)"},
+        {"name": "grant_amount_per_capita", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars for each resident of voting age.", "transformLogic": "number(raw.amt_pc)"},
+        {"name": "received_ctcl_grant", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the county got a grant.", "required": true, "transformLogic": "yes(CAST(whole(raw.treat) AS VARCHAR))"}
+      ]
+    }
+  ]
+}
