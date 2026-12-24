@@ -543,7 +543,7 @@ type TableRates = Partial<Record<RateKey, number | null>>;
  */
 function rejectWithTables(office: Office, rates: TableRates | undefined): void {
   // The town table has no rate for people removed for not voting. A wrong count of all removals spoils it too.
-  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && whyUnusable(office, 'purge_rate') === null) {
+  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && whyUnusable(office, 'purge_rate', office.held) === null) {
     rates.nonvoting_removal_rate = null;
   }
   for (const [key, rate] of Object.entries(rates ?? {}) as Array<[RateKey, number | null]>) {
@@ -558,16 +558,17 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
   const held = new Set(v.heldBack?.counts);
   for (const [key, field] of Object.entries(TOWN_RATES) as Array<[keyof typeof TOWN_RATES, (typeof TOWN_RATES)[keyof typeof TOWN_RATES]]>) {
     const [counts, { part, whole, scale }] = [townCounts(v), RATES[key]];
-    const spoiled = tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key);
+    const spoiled = tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key, held);
     const usable = !spoiled && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
     v[field] = usable ? (counts[part]! / counts[whole]!) * scale : null;
   }
   if (held.has('registered')) v.registeredVoters = null;
-  if (held.has('removed')) v.removTot = v.removA12e = null;
+  if (held.has('removed')) v.removTot = null;
+  if (held.has('removed_not_voting')) v.removA12e = null;
   if (held.has('ballots')) v.turnoutTotal = v.votersPerPollworker = null;
-  if (held.has('mail')) v.mailTrans = v.mailRet = v.mailRej = null;
-  if (held.has('mail_rejected')) v.mailRej = null;
+  if (held.has('mail_sent')) v.mailTrans = null;
   if (held.has('mail_returned')) v.mailRet = null;
+  if (held.has('mail_rejected')) v.mailRej = null;
   if (held.has('poll_workers')) v.votersPerPollworker = null;
 }
 
@@ -575,8 +576,10 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
 function holdBackCounty(c: CountyYearRecord): void {
   c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName);
   const held = new Set(c.heldBack?.counts);
-  if (held.has('registered')) c.registTot = c.registActv = null;
-  if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.removA12e = c.confNotcTot = null;
+  if (held.has('registered')) c.registTot = null;
+  if (held.has('active')) c.registActv = null;
+  if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.confNotcTot = null;
+  if (held.has('removed_not_voting')) c.removA12e = null;
   for (const key of Object.keys(RATES) as RateKey[]) {
     if (isChecked(key, c.year) && RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('left_out');
   }
@@ -584,22 +587,16 @@ function holdBackCounty(c: CountyYearRecord): void {
     c.turnoutTot = c.heldBack?.official?.ballots ?? null;
     c.electionDayVoters = c.votersPerPollworker = c.siteLoadSpikePct = null;
   }
-  if (held.has('polling')) {
-    c.pollingPlaces = c.votersPerPollworker = c.dropboxes = null;
-    c.provRej = c.siteLoadSpikePct = null;
-  }
-  if (held.has('mail')) {
-    c.mailTrans = c.mailRet = c.mailRej = c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = null;
-    c.mailCureTot = c.mailCureCount = c.mailCureSuccess = c.dropboxShare = null;
-    c.mailRejReasons = null;
-  }
-  if (held.has('active')) c.registActv = null;
+  if (held.has('mail_sent')) c.mailTrans = null;
+  if (held.has('mail')) c.mailCureTot = c.mailCureCount = c.mailCureSuccess = null;
   if (held.has('election_day')) c.electionDayVoters = c.siteLoadSpikePct = null;
   if (held.has('mail_returned')) c.mailRet = c.dropboxShare = null;
   if (held.has('mail_rejected')) {
     c.mailRej = c.heldBack?.official?.mail_rejected ?? null;
     c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = c.mailRejReasons = null;
   }
+  if (held.has('drop_boxes')) c.dropboxes = null;
+  if (held.has('provisional')) c.provRej = null;
   if (held.has('polling_places')) c.pollingPlaces = c.siteLoadSpikePct = null;
   if (held.has('poll_workers')) c.votersPerPollworker = null;
 }
@@ -1710,7 +1707,7 @@ const shownInCounty = (c: CountyYearRecord) => ({
 });
 const shownInTown = (v: VcuJurisdictionRow) => ({
   ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack?.counts, v.vtShiftQuarantineFlag),
-  mailReturned: showCount(v.mailRet, v.vtShiftQuarantineFlag || Boolean(v.heldBack?.counts.some((c) => c === 'mail' || c === 'mail_returned'))),
+  mailReturned: showCount(v.mailRet, v.vtShiftQuarantineFlag || Boolean(v.heldBack?.counts.includes('mail_returned'))),
   ...shownRates(v.year, (key) => getMetricFromVcu(v, key)),
 });
 

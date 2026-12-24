@@ -721,7 +721,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
     case 'wait_minutes':
       return one(r.waitMinutes);
     case 'voters_per_pollworker': {
-      const held = r.pworkerStatutoryFloorFlag || r.vtShiftQuarantineFlag || r.heldBack?.counts.some((c) => c === 'ballots' || c === 'polling' || c === 'poll_workers');
+      const held = r.pworkerStatutoryFloorFlag || r.vtShiftQuarantineFlag || r.heldBack?.counts.some((c) => c === 'ballots' || c === 'poll_workers');
       return one(r.votersPerPollworker, held ? 'left_out' : 'not_reported');
     }
     case 'spending_per_voter':
@@ -804,7 +804,10 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
  */
 function untraceable(store: CoreStore, stateAbbr: string, year: number): ReadonlySet<HeldCount> {
   const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-  const leftBlank = (count: HeldCount) => (count === 'registered' || count === 'removed' || count === 'ballots') && offices.some((o) => o.size > 0 && o[count] == null);
+  const answers: Partial<Record<HeldCount, keyof OfficeCounts>> = {
+    registered: 'registered', active: 'active', removed: 'removed', removed_not_voting: 'removedNotVoting', ballots: 'ballots', election_day: 'electionDay',
+  };
+  const leftBlank = (count: HeldCount) => answers[count] !== undefined && offices.some((o) => o.size > 0 && o[answers[count]!] == null);
   return new Set([...unexplainedInState(year, stateAbbr)].filter((count) => !leftBlank(count)));
 }
 

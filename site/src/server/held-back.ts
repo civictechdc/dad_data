@@ -6,19 +6,23 @@
 import { erratumMatchesPlace } from './analytics.js';
 import { loadCorrections } from './sources.js';
 
-/** The first five cover a whole group of counts. "polling" is polling places, poll workers, drop boxes and provisional ballots. */
+/** "removed", "ballots" and so on are one count each. "mail" and "polling" stand for a whole group of them. */
 export type HeldCount =
   | 'registered'
-  | 'removed'
-  | 'ballots'
-  | 'mail'
-  | 'polling'
   | 'active'
+  | 'removed'
+  | 'removed_not_voting'
+  | 'ballots'
   | 'election_day'
+  | 'mail'
+  | 'mail_sent'
   | 'mail_returned'
   | 'mail_rejected'
+  | 'polling'
   | 'polling_places'
-  | 'poll_workers';
+  | 'poll_workers'
+  | 'drop_boxes'
+  | 'provisional';
 
 export interface HeldBack {
   /** The lines in the known-error list that hold the evidence. */
@@ -51,38 +55,49 @@ interface HeldBackRule {
   official: Map<string, number>;
 }
 
-/** The survey columns that each count comes from, as the corrections table names them. */
-const COUNT_COLUMNS: Array<[HeldCount, string]> = [
-  ['registered', 'regist_*'],
-  ['removed', 'remov_*'],
-  ['ballots', 'turnout_*'],
-  ['mail', 'mail_*'],
-  ['polling', 'prov_*'],
-  ['active', 'regist_actv'],
-  ['election_day', 'turnout_ed'],
-  ['mail_returned', 'mail_ret'],
-  ['mail_rejected', 'mail_rej_*'],
-  // A line with a number to put in place of the survey's names the one column it belongs to.
-  ['ballots', 'turnout_tot'],
-  ['mail_rejected', 'mail_rej_tot'],
-  ['polling_places', 'pollplace_*'],
-  ['poll_workers', 'pworker_*'],
-];
+/** The survey columns behind each count. A count is wrong when a correction covers all of them. */
+const COUNT_COLUMNS: Record<HeldCount, string[]> = {
+  registered: ['regist_tot'],
+  active: ['regist_actv'],
+  removed: ['remov_tot'],
+  removed_not_voting: ['remov_novote'],
+  ballots: ['turnout_tot'],
+  election_day: ['turnout_ed'],
+  mail: ['mail_trans_tot', 'mail_ret', 'mail_rej_tot'],
+  mail_sent: ['mail_trans_tot'],
+  mail_returned: ['mail_ret'],
+  mail_rejected: ['mail_rej_tot'],
+  polling: ['pollplace_ed_tot', 'pworker_tot', 'dropbox_tot', 'prov_rej'],
+  polling_places: ['pollplace_ed_tot'],
+  poll_workers: ['pworker_tot'],
+  drop_boxes: ['dropbox_tot'],
+  provisional: ['prov_rej'],
+};
 
-/** The wider count that already leaves out each narrow one, so that the note doesn't name both. */
+/** The wider counts that a note names in place of each narrow one. */
 const PART_OF: Partial<Record<HeldCount, HeldCount[]>> = {
   active: ['registered'],
+  removed_not_voting: ['removed'],
   election_day: ['ballots'],
+  mail_sent: ['mail'],
   mail_returned: ['mail'],
   mail_rejected: ['mail'],
   polling_places: ['polling'],
   poll_workers: ['polling', 'ballots'],
+  drop_boxes: ['polling'],
+  provisional: ['polling'],
 };
 
-function countsIn(columns: string[]): HeldCount[] {
-  const counts = COUNT_COLUMNS.filter(([, column]) => columns.includes(column)).map(([count]) => count);
-  return counts.filter((count) => !PART_OF[count]?.some((wider) => counts.includes(wider)));
+/** A pattern is one column, or the start of several with a star after it. */
+const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
+
+function countsIn(patterns: string[]): HeldCount[] {
+  return (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) =>
+    COUNT_COLUMNS[count].every((column) => patterns.some((pattern) => covers(pattern, column))),
+  );
 }
+
+const widest = (counts: HeldCount[]) => counts.filter((count) => !PART_OF[count]?.some((wider) => counts.includes(wider)));
 
 /** The table has one line per place. Lines for one error that hold back the same counts belong together. */
 function readRules(): HeldBackRule[] {
@@ -138,6 +153,10 @@ const COUNT_WORDS: Record<HeldCount, string> = {
   mail: 'mail ballots',
   polling: 'polling places',
   active: 'active registered voters',
+  removed_not_voting: 'people taken off the voter list for not voting',
+  mail_sent: 'mail ballots sent out',
+  drop_boxes: 'drop boxes',
+  provisional: 'rejected provisional ballots',
   election_day: 'people who voted in person on Election Day',
   mail_returned: 'mail ballots sent back',
   mail_rejected: 'rejected mail ballots',
@@ -149,7 +168,8 @@ export function listOf(words: string[]): string {
   return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]!}`;
 }
 
-function leftOut(counts: HeldCount[]): string {
+function leftOut(all: HeldCount[]): string {
+  const counts = widest(all);
   const what = listOf(counts.map((c) => COUNT_WORDS[c]));
   return counts.length === 1
     ? `We left out its count of ${what}, and every rate that uses it.`
