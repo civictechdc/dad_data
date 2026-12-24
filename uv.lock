@@ -256,6 +256,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "data-design-kit" },
+    { name = "duckdb" },
     { name = "eavs" },
     { name = "httpx" },
     { name = "pandas" },
@@ -266,7 +267,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "duckdb" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -274,7 +274,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=329a9d8fc5551b095549d9e2b1277124f09549bd" },
-    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=70c5dd9a283b247bf463afb51e5e84ab6724766b" },
+    { name = "duckdb" },
+    { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=ed207ea455bb31fa1b1d2f2276138bd61300fea1" },
     { name = "httpx" },
     { name = "pandas", specifier = ">=2.2,<3" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
@@ -284,7 +285,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "duckdb" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -318,7 +318,7 @@ wheels = [
 [[package]]
 name = "eavs"
 version = "0.3.0"
-source = { git = "https://github.com/mikewolfd/eavs_clc?rev=70c5dd9a283b247bf463afb51e5e84ab6724766b#70c5dd9a283b247bf463afb51e5e84ab6724766b" }
+source = { git = "https://github.com/mikewolfd/eavs_clc?rev=ed207ea455bb31fa1b1d2f2276138bd61300fea1#ed207ea455bb31fa1b1d2f2276138bd61300fea1" }
 dependencies = [
     { name = "httpx" },
     { name = "loguru" },

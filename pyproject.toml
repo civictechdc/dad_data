@@ -5,7 +5,8 @@ description = "Election data tables built from contracts, SQL and settings"
 requires-python = "~=3.12.0"
 dependencies = [
     "data-design-kit @ git+https://github.com/mikewolfd/data-design-kit@329a9d8fc5551b095549d9e2b1277124f09549bd",
-    "eavs @ git+https://github.com/mikewolfd/eavs_clc@70c5dd9a283b247bf463afb51e5e84ab6724766b",
+    "eavs @ git+https://github.com/mikewolfd/eavs_clc@ed207ea455bb31fa1b1d2f2276138bd61300fea1",
+    "duckdb",
     "httpx",
     "pandas>=2.2,<3",
     "pdfplumber>=0.11.11",
@@ -14,7 +15,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["duckdb", "pytest", "ruff"]
+dev = ["pytest", "ruff"]
 
 [tool.uv]
 package = false

@@ -34,7 +34,6 @@ state_total_fits,2006,NH,eavs_confnotc_tot eavs_regist_actv eavs_regist_tot eavs
 state_total_fits,2006,NY,eavs_confnotc_tot eavs_regist_actv eavs_regist_tot eavs_remov_tot eavs_pworker_tot eavs_turnout_ed eavs_turnout_mail eavs_turnout_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2006,OR,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2006,PA,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,2006,RI WV,eavs_remov_tot,Far below the years around it. Too low to trust. Not corrected yet.
 state_total_fits,2006,SC,eavs_confnotc_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2006,TX,eavs_pworker_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2006,VT,eavs_confnotc_tot eavs_remov_tot eavs_pworker_tot eavs_turnout_ed eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
@@ -42,9 +41,6 @@ state_total_fits,2006,VT,eavs_turnout_ev,The federal survey file has 0 in every 
 state_total_fits,2006,WI,eavs_remov_tot eavs_pworker_tot eavs_turnout_ed eavs_turnout_mail eavs_turnout_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2006 2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
 state_total_fits,2008,AL,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,2008,GA VA,eavs_remov_tot,"Far below the years around it, with few or no removals for moving or death. Too low to trust. Not corrected yet."
-state_total_fits,2008,IN,eavs_mail_rej_tot,"Wrong in the federal survey file. Marion County (18097) alone has 57,089 of the 68,029, and its counted and rejected ballots are more than it got back. Not corrected yet."
-state_total_fits,2008,NC,eavs_mail_trans_tot,"Wrong in the federal survey file. It says 2,681,157 mail ballots were sent and 222,127 came back. The 2,421,411 early voters seem to be in it. Not corrected yet."
 state_total_fits,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
 state_total_fits,2008,WI,eavs_mail_ret eavs_mail_rej_tot,Wrong in the federal survey file. Returned and rejected ballots are swapped (WI_2008_MAIL_RET_REJ_COLUMN_SWAP). The tables leave the rates empty.
@@ -56,24 +52,21 @@ state_total_fits,2010,MA,eavs_turnout_ed,"Wrong in the federal survey file. It s
 state_total_fits,2010,MA,eavs_turnout_ev,There was no early voting yet. It began in 2016.
 state_total_fits,2010,MI,eavs_turnout_ev,"The federal survey file has 0. The state had only absentee voting in person then, and counts it with absentee ballots."
 state_total_fits,2010,NE,eavs_turnout_ev,Only one county answered.
-state_total_fits,2010 2012,FL,eavs_remov_tot,"Far below the years around it, with few or no removals for moving or death. Too low to trust. Not corrected yet."
-state_total_fits,2010 2012,OR,eavs_mail_trans_tot eavs_mail_ret,The survey has only absentee ballots here. The mail ballots that everyone gets are left out.
+state_total_fits,2010 2012,OR,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot,The survey has only absentee ballots here. The mail ballots that everyone gets are left out.
 state_total_fits,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
+state_total_fits,2012,ME,eavs_regist_tot eavs_regist_actv eavs_remov_tot,"Most of the state is left out, because the federal survey file has the numbers on the wrong towns' rows (ME_2012_VOTER_LIST_ROW_SHIFT)."
 state_total_fits,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.
 state_total_fits,2012,NH,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2012,TX,eavs_turnout_ed eavs_turnout_ev,Wrong in the federal survey file. It has the number of polling places here (TX_2012_POLLPLACE_TURNOUT_SWAP).
 state_total_fits,2012 2014,AZ,eavs_turnout_ev,Only one or two counties answered. Most count early voters with mail ballots.
-state_total_fits,2014,IL,eavs_mail_ret eavs_mail_count,"Wrong in the federal survey file. It says 32,028 mail ballots came back, but that 273,300 people voted by mail. Not corrected yet."
 state_total_fits,2014,NY,eavs_remov_tot,"Only 49 of 62 counties answered, and none gave a reason for removals."
 state_total_fits,2014,NY,eavs_turnout_ev,There was no early voting yet. It began in 2019.
 state_total_fits,2014,OR,eavs_mail_count eavs_mail_rej_tot,The survey has everyone who votes by mail here. The years before have only absentee ballots.
 state_total_fits,2016,DC,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,2016,IN,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,2016,NM,eavs_remov_tot,"Far below the years around it, with few or no removals for moving or death. Too low to trust. Not corrected yet."
 state_total_fits,2016,WI,eavs_mail_rej_tot,"Only 145 of 1,854 towns report any rejected ballots."
 state_total_fits,2016 2018 2020 2022,ME,eavs_confnotc_tot,"As filed. Towns report almost no notices from 2016 to 2020 and 231,650 in 2022, so years can't be compared."
 state_total_fits,2018,HI,eavs_confnotc_tot,"As filed: 795,026 notices, 794,700 of them never answered. That is as many as the state's voters, so it looks like a mailing to all of them."
-state_total_fits,2018,OR,eavs_mail_count eavs_mail_rej_tot,"Wrong in the federal survey file. It says 1,907,342 mail ballots came back but 7,043 counted. Not corrected yet."
 state_total_fits,2018,RI,eavs_turnout_ev,Towns first counted early voters that year. A wider early voting law followed in 2020.
 state_total_fits,2018,VT,eavs_confnotc_tot,"As filed: 625 notices, with no detail. Too low to trust. Not corrected yet."
 state_total_fits,2018,WY,eavs_confnotc_tot,Only three counties answered.
@@ -93,16 +86,10 @@ state_total_fits,2024,AZ,eavs_turnout_ev,More counties now count people who vote
 state_total_fits,2024,HI,eavs_turnout_ed,The state votes by mail since 2020. The survey has its in-person voters under early voting.
 state_total_fits,2024,MT,eavs_confnotc_tot,"As filed: 827,991 notices, 799,000 of them never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 state_total_fits,2024,SD,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
-mail_rejections_fit,2004,CA,06027,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2004,GA,13303,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
 mail_rejections_fit,2004,KY,21187,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,2004,NC,37095,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,2004,PA,42057,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,2004,TX,48497,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2008,AR,05107,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2008,IN,18097,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
 mail_rejections_fit,2008,KS,20023,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,2008,KS,20179,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
 mail_rejections_fit,2008,NC,37007 37015 37029 37073 37075 37117 37139,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,2010,IN,18045,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,2010,MS,28049,"Counted and rejected ballots add up to about what the county got back, as it filed them."
@@ -113,25 +100,8 @@ mail_rejections_fit,2012,TX,48119,"Counted and rejected ballots add up to about 
 mail_rejections_fit,2014,NY,36047,"The county filed 5,080 counted and 2,551 rejected of 8,151 returned."
 mail_rejections_fit,2014,TX,48395,The county filed 357 counted and 216 rejected of 591 returned.
 mail_rejections_fit,2016,AR,05055,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,2016,KS,20039,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2018,NY,36047 36081,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2020,NY,36071,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-mail_rejections_fit,2020,TX,48167,"Counted and rejected ballots add up to more than the county got back, or every ballot is both returned and rejected. One of the numbers is wrong. Not corrected yet."
-removals_fit,2006,CA,06067 06069 06103,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
 removals_fit,2006,KS,20175,The number of registered voters fell by about as much.
-removals_fit,2006,MO,29143,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
 removals_fit,2006,MO,29155,The number of registered voters fell by about as much.
 removals_fit,2006,MS,28035,As filed. The county's 2004 numbers are too low to check it against.
-removals_fit,2008,MS,28107,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2008,WI,55079,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
 removals_fit,2010,NY,36071,"As filed, with 136,808 of the 148,230 explained by moving, death or not voting. No count from the years before to check it against."
-removals_fit,2012,KS,20021,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2012,NY,36043,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2014,AL,01005,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
 removals_fit,2016,IL,17055 17153,The number of registered voters fell by about as much.
-removals_fit,2016,NV,32005,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2016,TX,48213,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2018,IL,17187,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2020,TX,48283,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2020 2022,WA,53075,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
-removals_fit,2022,WA,53003,"The number of registered voters didn't fall that year by anything close to this, so the removals look wrong. Not corrected yet."
