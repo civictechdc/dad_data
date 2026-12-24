@@ -1,0 +1,55 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:law_in_force_elections",
+  "version": "1.0.0",
+  "name": "State voting rules on election day",
+  "status": "active",
+  "description": {
+    "purpose": "The rules for voting in each state and D.C. at every November federal election since 2016, such as who can vote by mail and which ID to show.",
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). The site keeps adding and correcting records."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
+  "servers": [
+    {"server": "elections", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/elections.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "only_values": {"voter_id": ["none", "non_strict_non_photo", "non_strict_photo", "strict_non_photo", "strict_photo"]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "law_in_force_elections",
+      "name": "law_in_force_elections",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state": {"name": "raw.state_name"}}}}],
+      "quality": [
+        {"id": "every_state", "description": "Every election has the 50 states and D.C.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 51) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(left(raw.date, 4))"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "election", "logicalType": "string", "physicalType": "Utf8", "description": "The site's name for the election.", "required": true, "transformLogic": "raw.election"},
+        {"name": "election_date", "logicalType": "date", "physicalType": "Date32", "description": "Election Day.", "required": true, "transformLogic": "CAST(raw.date AS DATE)"},
+        {"name": "options_offered", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "How many of the 16 options that the site tracks, such as early voting or online registration, the state offered.", "transformLogic": "whole(raw.options_offered)"},
+        {"name": "temporary_rules", "logicalType": "string", "physicalType": "Utf8", "description": "Rules that were in force only for a time, such as during the COVID-19 pandemic. Empty if there were none.", "transformLogic": "raw.temporary_rules"},
+        {"name": "mail_eligibility", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a voter needs an excuse to vote by mail, and whether fear of COVID-19 counted as one.", "required": true, "transformLogic": "raw.mail_eligibility"},
+        {"name": "mail_automatic", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the state sends a ballot, or an application for one, to every voter.", "required": true, "transformLogic": "raw.mail_automatic"},
+        {"name": "mail_receipt_deadline", "logicalType": "string", "physicalType": "Utf8", "description": "When a mail ballot has to arrive.", "required": true, "transformLogic": "raw.mail_receipt_deadline"},
+        {"name": "mail_receipt_deadline_days", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Days after Election Day that a ballot mailed on time can still arrive. Empty where none are allowed.", "transformLogic": "whole(raw.mail_receipt_deadline_days)"},
+        {"name": "drop_boxes", "logicalType": "string", "physicalType": "Utf8", "description": "Whether state law allows drop boxes or staffed drop-off sites.", "required": true, "transformLogic": "raw.drop_boxes"},
+        {"name": "ballot_return_assistance", "logicalType": "string", "physicalType": "Utf8", "description": "Who besides the voter may return a mail ballot.", "required": true, "transformLogic": "raw.ballot_return_assistance"},
+        {"name": "voter_identification", "logicalType": "string", "physicalType": "Utf8", "description": "The ID a voter must show at the polls. With a strict rule, a voter without it gets a provisional ballot that counts only if they show ID afterward.", "required": true, "transformLogic": "raw.voter_id"},
+        {"name": "student_id", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a student ID counts as ID.", "required": true, "transformLogic": "raw.student_id"},
+        {"name": "early_voting", "logicalType": "string", "physicalType": "Utf8", "description": "Whether voters can vote in person before Election Day.", "required": true, "transformLogic": "raw.early_voting"},
+        {"name": "early_voting_days", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Days of early voting.", "transformLogic": "whole(raw.early_voting_days)"},
+        {"name": "same_day_registration", "logicalType": "string", "physicalType": "Utf8", "description": "Whether people can register and vote at the same time, after the regular deadline.", "required": true, "transformLogic": "raw.same_day_registration"},
+        {"name": "automatic_registration", "logicalType": "string", "physicalType": "Utf8", "description": "Whether people are registered automatically, for example when they get a driver's license.", "required": true, "transformLogic": "raw.automatic_registration"},
+        {"name": "online_registration", "logicalType": "string", "physicalType": "Utf8", "description": "Whether people can register online.", "required": true, "transformLogic": "raw.online_registration"},
+        {"name": "felony_restoration", "logicalType": "string", "physicalType": "Utf8", "description": "When people with a felony conviction can vote again.", "required": true, "transformLogic": "raw.felony_restoration"},
+        {"name": "no_dpoc", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a person must show a document that proves citizenship to register.", "required": true, "transformLogic": "raw.no_dpoc"},
+        {"name": "mail_cure", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a voter is told about a problem with a mail ballot, and can fix it.", "required": true, "transformLogic": "raw.mail_cure"},
+        {"name": "mail_cure_days", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Days after Election Day to fix it.", "transformLogic": "whole(raw.mail_cure_days)"},
+        {"name": "no_witness", "logicalType": "string", "physicalType": "Utf8", "description": "Whether a mail ballot needs a witness or a notary.", "required": true, "transformLogic": "raw.no_witness"},
+        {"name": "permanent_mail_list", "logicalType": "string", "physicalType": "Utf8", "description": "Who can sign up once to get a mail ballot for every election.", "required": true, "transformLogic": "raw.permanent_mail_list"}
+      ]
+    }
+  ]
+}

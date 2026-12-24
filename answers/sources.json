@@ -746,42 +746,18 @@
       }
     }
   },
-  "map_scores": {
-    "made_by": "companions/policy/map_scores.py",
+  "map_policy_scores": {
     "files": [
-      "map_scores_2*.parquet"
+      "map_policy_scores.parquet"
     ],
     "keys": [
       "State_Abbr"
     ],
     "columns": {
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "map_overall_score": {
-        "rule": "number",
-        "from": [
-          "overall_score"
-        ]
-      },
-      "map_overall_score_pct": {
-        "rule": "number",
-        "from": [
-          "overall_score_pct"
-        ]
-      },
-      "map_score_year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      }
+      "State_Abbr": "state",
+      "overall": "number",
+      "most_possible": "number",
+      "year_read": "year"
     }
   },
   "legiscan": {
@@ -2274,27 +2250,23 @@
       "county_fips_2020"
     ]
   },
-  "evic_leo_survey": {
-    "made_by": "not recorded",
+  "election_official_survey": {
     "files": [
-      "evic_leo_survey*.parquet"
+      "election_official_survey.parquet"
+    ],
+    "keys": [
+      "Year",
+      "question",
+      "answer"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "survey_year",
-          "Year",
-          "year"
-        ]
-      },
-      "variable_code": "text",
-      "response_option": "text",
-      "raw_row_json": "text",
-      "size_0_5k_pct": "text",
-      "size_5k_25k_pct": "text",
-      "size_25k_100k_pct": "text",
-      "size_over_100k_pct": "text"
+      "Year": "year",
+      "question": "text",
+      "answer": "text",
+      "up_to_5000": "number",
+      "up_to_25000": "number",
+      "up_to_100000": "number",
+      "over_100000": "number"
     }
   },
   "alarm_simulations": {
@@ -3585,7 +3557,6 @@
     }
   },
   "law_in_force_elections": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_elections.parquet"
     ],

@@ -6,6 +6,7 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
 from collections import Counter
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import UTC, datetime
@@ -57,15 +58,22 @@ def text(value: object) -> str | None:
     return str(value).strip() or None
 
 
-def refuse_private(names: list[str], address: str, not_personal: list[str] | None = None) -> None:
-    """`not_personal` names columns that a person checked, such as a flag for voter ID laws.
-
-    It also lets a file of political donations through. Donors' names are public by law, and
-    `columns` must leave them out.
-    """
-    found = [name for name in names if PRIVATE.search(name) and name not in (not_personal or [])]
+def refuse_private(names: list[str], address: str, checked: Iterable[str] = ()) -> None:
+    """Stop at a column whose name says that it is about single voters, unless a person checked it."""
+    found = [name for name in names if PRIVATE.search(name) and name not in checked]
     if found:
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
+
+
+def refuse_private_file(names: list[str], read: dict) -> None:
+    """Refuse a whole file, even when only its other columns are kept.
+
+    `not_personal` names columns that a person checked and that `columns` leaves out, such as a flag
+    for voter ID laws. It also lets a file of political donations through, since donors' names are
+    public by law. `only_values` names those to keep, with every value they may hold.
+    """
+    checked = [*read.get("not_personal", []), *read.get("only_values", {})]
+    refuse_private(names, "the whole file", checked)
 
 
 def search_words(read: dict) -> list[str]:
@@ -231,7 +239,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
     checked = [column_name(name) for name in header]
-    refuse_private(checked, "the whole file", read.get("not_personal"))
+    refuse_private_file(checked, read)
     names = read.get("columns", header)
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
@@ -249,7 +257,7 @@ def read_cast_votes(content: bytes, read: dict) -> pa.Table:
     """
     lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
     _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
-    refuse_private(own, "the whole file", read.get("not_personal"))
+    refuse_private_file(own, read)
     by = read.get("columns", [])
     choices: dict[str, list[int]] = {}
     for i, contest in enumerate(contests):
@@ -426,7 +434,7 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
     checked = [column_name(name) for name in header]
-    refuse_private(checked, "the whole file", read.get("not_personal"))
+    refuse_private_file(checked, read)
     names = read.get("columns", [name for name in header if name])
     twice = sorted({name for name in names if header.count(name) > 1})
     if twice:
@@ -494,11 +502,51 @@ class Sections(HTMLParser):
             self.found[-1][self.within == "text"] += re.sub(r"\s+", " ", data)
 
 
+class Tables(HTMLParser):
+    """The rows of each table on a web page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[list[list[str]]] = []
+        self.open: list[list[list[str]]] = []  # a table can hold another
+        self.within = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "table":
+            self.open.append([])
+            self.found.append(self.open[-1])
+            self.within = False
+        elif self.open and tag == "tr":
+            self.open[-1].append([])
+        elif self.open and self.open[-1] and tag in ("td", "th"):
+            self.open[-1][-1].append("")
+            self.within = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "table" and self.open:
+            self.open.pop()
+        if tag in ("td", "th", "table"):
+            self.within = False
+
+    def handle_data(self, data: str) -> None:
+        if self.within:
+            self.open[-1][-1][-1] += data
+
+
 def read_html(content: bytes, read: dict) -> pa.Table:
-    """A web page as one row. `columns` names the heading that each column's text is under."""
-    page = Sections()
+    """A web page as one row. `columns` names the heading that each column's text is under.
+
+    With `table`, the rows of the table whose first column has that name.
+    """
+    page = Tables() if "table" in read else Sections()
     page.feed(content.decode(read.get("encoding", "utf8")))
     page.close()
+    if "table" in read:
+        tables = [[[" ".join(cell.split()) for cell in row] for row in rows] for rows in page.found]
+        tables = [rows for rows in tables if rows and rows[0][:1] == [read["table"]]]
+        if len(tables) != 1:
+            raise ValueError(f"{len(tables)} tables start with {read['table']!r}, not 1")
+        return rows_table(excel_header(tables[0], read), tables[0][1:])
     sections = [[part.strip() for part in found] for found in page.found]
     row = []
     for heading in read["columns"].values():
@@ -550,7 +598,8 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     except (pa.ArrowException, ValueError) as error:
         raise ValueError(f"{address}: {error}") from error
     names = [column_name(name) for name in table.column_names]
-    refuse_private(names, address)
+    listed = read.get("only_values", {})
+    refuse_private(names, address, listed)
     if len(set(names)) < len(names):
         raise ValueError(f"{address}: two columns share a name")
     empty = pa.array(["", *read.get("missing", [])])
@@ -560,6 +609,10 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
         columns[name] = pac.if_else(
             pac.is_in(trimmed, empty), pa.scalar(None, pa.string()), trimmed
         )
+    for name, values in listed.items():
+        other = pac.invert(pac.is_in(columns[name], pa.array([*values, None], pa.string())))
+        if pac.any(other).as_py():
+            raise ValueError(f"{address}: {name} holds a value that `only_values` doesn't list")
     if read.get("line"):
         columns["line"] = pa.array(map(str, range(1, len(table) + 1)))
     for name, value in read.get("add", {}).items():

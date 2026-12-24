@@ -1,0 +1,39 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_official_survey",
+  "version": "1.0.0",
+  "name": "What local election officials say about retiring, leaving and threats",
+  "status": "active",
+  "description": {
+    "purpose": "How local election officials across the country answered three survey questions: whether they could retire soon, were considering leaving, or had considered leaving out of fear for their safety.",
+    "limitations": "A sample of offices, weighted by the survey's authors. The time asked about changes: retiring before November 2024 (2020 and 2022 surveys), 2026 (2023 survey) or 2028 (2024 survey), and leaving before November 2024 (the first three) or 2028. Only officials who couldn't retire in that time were asked about leaving. The question about safety starts in 2023."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://evic.reed.edu/leo_survey_project/"}],
+  "servers": [
+    {"server": "2020", "type": "api", "location": "https://evic.reed.edu/wp-content/uploads/2024/12/crosstab_2020-1.html", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "html", "table": "{question}", "each": {"question": ["RETIREMENTELIG", "LEAVELEO"]}, "names": ["answer", "people", "overall", "up_to_5000", "up_to_25000", "up_to_100000", "over_100000"], "add": {"year": 2020}}}]},
+    {"server": "2022", "type": "api", "location": "https://evic.reed.edu/wp-content/uploads/2024/12/crosstabs_2022.html", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "html", "table": "{question}", "each": {"question": ["RETIREMENTELIG", "LEAVELEO"]}, "names": ["answer", "people", "overall", "up_to_5000", "up_to_25000", "up_to_100000", "over_100000"], "add": {"year": 2022}}}]},
+    {"server": "2023", "type": "api", "location": "https://evic.reed.edu/wp-content/uploads/2024/12/crosstabs_2023.html", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "html", "table": "{question}", "each": {"question": ["RETIREMENTELIG", "LEAVELEO", "HARASS_MYSELF"]}, "names": ["answer", "people", "overall", "up_to_5000", "up_to_25000", "up_to_100000", "over_100000"], "add": {"year": 2023}}}]},
+    {"server": "2024", "type": "api", "location": "https://evic.reed.edu/wp-content/uploads/2025/03/crosstabs-none.html", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "html", "table": "{question}", "each": {"question": ["RETIREMENTELIG", "LEAVELEO", "HARASS_MYSELF"]}, "names": ["answer", "people", "overall", "up_to_5000", "up_to_25000", "up_to_100000", "over_100000"], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "election_official_survey",
+      "name": "election_official_survey",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.answer IS NOT NULL"}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's name for the question: RETIREMENTELIG (will be able to retire), LEAVELEO (considering leaving) or HARASS_MYSELF (has considered leaving because of fear for their safety, more threats, or intimidation).", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.question"},
+        {"name": "answer", "logicalType": "string", "physicalType": "Utf8", "description": "The answer.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.answer"},
+        {"name": "people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Officials who gave this answer.", "transformLogic": "whole(raw.people)"},
+        {"name": "overall", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of all the officials asked.", "transformLogic": "percent(raw.overall)"},
+        {"name": "up_to_5000", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share in places with up to 5,000 registered voters.", "transformLogic": "percent(raw.up_to_5000)"},
+        {"name": "up_to_25000", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share in places with 5,001 to 25,000.", "transformLogic": "percent(raw.up_to_25000)"},
+        {"name": "up_to_100000", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share in places with 25,001 to 100,000.", "transformLogic": "percent(raw.up_to_100000)"},
+        {"name": "over_100000", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share in places with over 100,000.", "transformLogic": "percent(raw.over_100000)"}
+      ]
+    }
+  ]
+}

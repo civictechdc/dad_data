@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "How many votes each precinct cast for president in 2024, for places without official precinct results in one file.",
-    "limitations": "Alaska isn't in the file. In most of New England the results are by town. A county that counts its mail votes only as one total is left out, and so are precincts with no votes. All votes can be slightly low where write-ins aren't reported."
+    "limitations": "Alaska isn't in the file. In most of New England the results are by town. A county that counts its mail votes only as one total is left out, and so are precincts with no votes. Totals are slightly low where write-ins aren't reported. The New York Times allows noncommercial use with credit."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/nytimes/presidential-precinct-map-2024"}],
   "servers": [
-    {"server": "national", "type": "api", "location": "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/precincts-with-results.csv.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+    {"server": "states", "type": "api", "location": "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "file": "{postal_code}-precincts-with-results.csv.gz", "each": {"postal_code": ["AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "HI", "IA", "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY"]}}}]}
   ],
   "schema": [
     {

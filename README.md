@@ -47,7 +47,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **A text file with no separators** uses the format `fixed`. Its `"columns"` give each column's first and last position in a line.
 - **A table in a PDF** uses the format `pdf`, with the `"page"` (a number, the first and last of several such as `[10, 30]`, or `"all"`) and the left and right side of each of its `"columns"`, in points. Every line of text becomes a row, so the `"where"` has to pick the rows to keep.
 - **A heading that stands only in a row above the ones it is about**, such as a county's name, needs `"line": true`, which numbers the rows. A window function in `"values"`, ordered by `whole(raw.line)`, then carries the heading down, as in `nm_hand_counts`.
-- **Text on a web page** uses the format `html`. Its `"columns"` name the heading that each column's text is under. A page is one row, with each paragraph on its own line.
+- **Text on a web page** uses the format `html`. Its `"columns"` name the heading that each column's text is under. A page is one row, with each paragraph on its own line. For a table on the page, name its first column in `"table"` instead.
 - **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A name with dots, such as `area.features`, leads to a part inside another part. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`. Answers that come in pages need `"next"`, the part that holds the next page's address.
 - **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for. `"search": {"COLUMN": "LIST.csv"}` asks only for rows that hold any of the `words` on a list in `sources/`, such as `election_companies.csv`.
 - **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`. For ballots that rank candidates, `ranked_votes` counts how many hold the same choices in the same order, from the same system's JSON files.
@@ -71,7 +71,7 @@ Each row it names needs an answer:
 
 ## Privacy
 
-Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"`. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
+Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"` and leave it out of `"columns"`. To keep it, list every value it may hold, as in `"only_values": {"voter_id": ["none", "strict_photo"]}`. Any other value stops the build. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
 
 ## Test
 

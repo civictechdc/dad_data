@@ -529,3 +529,27 @@ def test_ranked_ballots_are_counted_by_their_choices():
         {**blank, "choice_1": "overvote"},
         {**blank, "choice_2": "Bo"},
     ]
+
+
+def test_a_checked_column_can_be_kept_only_with_the_values_listed():
+    how = {"format": "csv", "only_values": {"voter_id": ["none", "strict_photo"]}}
+    rules = b"state,voter_id\nAL,strict_photo\nCA,none\nND,\n"
+    assert read.raw_table("a", how, rules)["voter_id"].to_pylist() == ["strict_photo", "none", None]
+    with pytest.raises(ValueError, match="voter_id holds a value") as stop:
+        read.raw_table("a", how, b"state,voter_id\nAL,strict_photo\nCA,8675309\n")
+    assert "8675309" not in str(stop.value)
+    with pytest.raises(ValueError, match="single voters: birth_date"):
+        read.raw_table("a", how, b"voter_id,birth_date\nnone,x\n")
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        read.raw_table("a", {"format": "csv", "not_personal": ["voter_id"]}, rules)
+
+
+def test_a_table_on_a_web_page_is_found_by_its_first_column():
+    page = b"""<table><tr><th>Year</th></tr></table><p>State</p>
+        <table><thead><tr><th> State </th><th>Score</th></tr></thead>
+        <tr><td><a href="/ny">New
+        York</a></td><td>3/5</td></tr></table>"""
+    how = {"format": "html", "table": "State"}
+    assert read.raw_table("a", how, page).to_pylist() == [{"state": "New York", "score": "3/5"}]
+    with pytest.raises(ValueError, match="0 tables start with 'City'"):
+        read.raw_table("a", {**how, "table": "City"}, page)
