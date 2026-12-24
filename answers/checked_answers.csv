@@ -69,7 +69,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2014 2016 2020 2024,OR,eavs_turnout_mail,"Everyone votes by mail. Which of the two survey questions on mail voters holds them changes from year to year, so this one alone is not a trend."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2014 2016,WA,eavs_turnout_mail,The state votes by mail. Its voters are under the survey question on all-mail places from 2010.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,MA,eavs_mail_rej_tot,Only 27 of 351 towns report any rejected ballots.
-state_total_fits,mart_4_polling_access_voter_exp,2010,MA,eavs_turnout_ed,"Wrong in the federal survey file. It says 196,700 people voted on Election Day, of 2,320,000 voters. Not corrected yet."
 state_total_fits,mart_4_polling_access_voter_exp,2010,MA,eavs_turnout_ev,There was no early voting yet. It began in 2016.
 state_total_fits,mart_4_polling_access_voter_exp,2010,MI,eavs_turnout_ev,"The federal survey file has 0. The state had only absentee voting in person then, and counts it with absentee ballots."
 state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,Only one county answered.
@@ -91,10 +90,9 @@ state_total_fits,mart_4_polling_access_voter_exp,2018,RI,eavs_turnout_ev,Towns f
 state_total_fits,mart_3_list_maintenance_policy,2018,VT,eavs_confnotc_tot,"As filed: 625 notices, with no detail. Too low to trust. Not corrected yet."
 state_total_fits,mart_3_list_maintenance_policy,2018,WY,eavs_confnotc_tot,Only three counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2020,CA KY,eavs_turnout_ev,Many more places offered early voting in the pandemic.
-state_total_fits,mart_2_mail_rejection_lost_votes,2020,DC DE KY MD NJ NV PA RI WV,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count,The mail numbers agree with each other. Far more people voted by mail in the pandemic.
+state_total_fits,mart_2_mail_rejection_lost_votes,2020,DC DE KY MD NJ NV PA WV,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count,The mail numbers agree with each other. Far more people voted by mail in the pandemic.
 state_total_fits,mart_4_polling_access_voter_exp,2020,DE KY MD NV PA WV,eavs_turnout_mail,The mail numbers agree with each other. Far more people voted by mail in the pandemic.
-state_total_fits,mart_4_polling_access_voter_exp,2020,MT NJ,eavs_turnout_ed,Almost everyone voted by mail that year.
-state_total_fits,mart_2_mail_rejection_lost_votes,2020,NM,eavs_mail_rej_tot,"Far more people voted by mail in the pandemic, and 26 of 33 counties report rejected ballots."
+state_total_fits,mart_4_polling_access_voter_exp,2020,MT,eavs_turnout_ed,Almost everyone voted by mail that year.
 state_total_fits,mart_4_polling_access_voter_exp,2020,WI,eavs_pworker_tot,"Only two of about 1,850 towns answered, both with 0."
 state_total_fits,mart_3_list_maintenance_policy,2020,WV,eavs_confnotc_tot,"As all 55 counties filed it, with details that fit."
 state_total_fits,mart_4_polling_access_voter_exp,2020 2022,HI,eavs_pworker_tot eavs_turnout_ed,The state votes by mail since 2020 and has only a few places to vote in person.
@@ -111,7 +109,6 @@ state_total_fits,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_tot,"As fi
 state_total_fits,mart_4_polling_access_voter_exp,2024,SD,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
 not_far_above_before,county_election_budgets_harmonized,2016,FL,election_spend_debt_usd,Lee County first reports payments on debt that year. They are 2% of its election spending.
 not_far_above_before,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_unret,"As filed: 799,050 of 827,991 notices never answered. That is more than the state's voters, so it looks like a mailing to all of them."
-not_far_above_before,mart_4_polling_access_voter_exp,2024,NC,eavs_voters_per_pollworker,"Wrong in the federal survey file. It says Lincoln County had 18 poll workers, after 178 in 2022. Not corrected yet."
 not_far_above_before,mart_8_cd_rollups_cvr_forensics,2024,AK,cvr_residual_votes cvr_undervotes,"The first ballot records from Alaska. They cover every contest on the ballot for the whole state, and voters leave many of those blank."
 not_far_above_before,county_election_budgets_harmonized,2020,CA,election_spend_debt_usd,"As filed: Riverside County paid $819,552 on debt, 5% of its election spending."
 not_far_above_before,county_election_budgets_harmonized,2020 2024,NY,election_spend_capital_usd,"As filed: Westchester County spent $3.5 million on equipment and buildings in 2020, and Erie County $5.2 million in 2024. The totals add up."
@@ -129,24 +126,15 @@ numbers_still_there,mart_2_mail_rejection_lost_votes,2024,MS,eavs_mail_rej_late,
 numbers_still_there,mart_3_list_maintenance_policy,2024,IA ME,eavs_confnotc_rate_of_registered eavs_confnotc_tot state_confnotc_rate_exceeds_one_flag state_confnotc_rate_of_registered,The federal survey file has no answer on confirmation notices for any place in the state.
 numbers_still_there,mart_4_polling_access_voter_exp,2024,IA,eavs_turnout_mail,"The federal survey file has only the total number of voters for Iowa, and not how they voted."
 numbers_still_there,mart_5_tech_audits_certification,2024,AL,eavs_paperless_dre_jurisdictions eavs_paperless_dre_voter_share,The federal survey file has no answer on voting machines without a paper record for any county.
-place_fits_its_past,mart_9_vcu_jurisdictions,2024,WI,WI_44850 WI_67325,"The town became a village, which has a row of its own. The federal survey file still lists the town, with 0."
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,HI,15001 15003,The state votes by mail since 2020 and has only a few places to vote in person.
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,FL,12035,"Wrong in the federal survey file. It has the year, 2024, as the number of poll workers in Flagler County. Not corrected yet."
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,FL,12003 12121,"As filed: 393 poll workers in Baker County after 61, and 756 in Suwannee County after 85. Too high to trust. Not corrected yet."
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,GA,13175,"As filed: 7 poll workers in Laurens County, after 102 in 2022. Too low to trust. Not corrected yet."
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,MN,27029,"As filed: 4 poll workers in Clearwater County, after 129 in 2022. Too low to trust. Not corrected yet."
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,MN,27051,"As filed: 163 poll workers in Grant County. It had 74 to 95 before 2020, and says it had only 10 in 2022."
-place_fits_its_past,mart_4_polling_access_voter_exp,2024,NC,37109,"Wrong in the federal survey file. It says Lincoln County had 18 poll workers, after 178 in 2022. Not corrected yet."
 place_fits_its_past,mart_4_polling_access_voter_exp,2024,OH,39097 39157,The federal survey file has 0. It means no answer. The counties had 152 and 232 poll workers in 2022.
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,KY,21187,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,NC,37095,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,PA,42057,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2008,KS,20023,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,IN,18045,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,MS,28049,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,MS,28089,"The county filed 360 counted and 461 rejected of 920 returned, and says nothing of the other 99."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,NY,36065,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,mart_2_mail_rejection_lost_votes,2012,MS,28157,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2012,TX,48119,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2014,NY,36047,"The county filed 5,080 counted and 2,551 rejected of 8,151 returned."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2014,TX,48395,The county filed 357 counted and 216 rejected of 591 returned.
@@ -154,5 +142,10 @@ mail_rejections_fit,mart_2_mail_rejection_lost_votes,2016,AR,05055,"Counted and 
 removals_fit,mart_3_list_maintenance_policy,2006,KS,20175,The number of registered voters fell by about as much.
 removals_fit,mart_3_list_maintenance_policy,2006,MO,29155,The number of registered voters fell by about as much.
 removals_fit,mart_3_list_maintenance_policy,2006,MS,28035,As filed. The county's 2004 numbers are too low to check it against.
-removals_fit,mart_3_list_maintenance_policy,2010,NY,36071,"As filed, with 136,808 of the 148,230 explained by moving, death or not voting. No count from the years before to check it against."
 removals_fit,mart_3_list_maintenance_policy,2016,IL,17055 17153,The number of registered voters fell by about as much.
+numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Pima County's ballots are 53,000 above its votes for president, so the state's total is wrong."
+numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
+numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
+state_total_fits,mart_2_mail_rejection_lost_votes,2010,OR,eavs_mail_ret eavs_mail_trans_tot,"As filed. Up to 2012 Oregon gave this question 5,000 to 26,000 ballots, though the whole state votes by mail."
+state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
+removals_fit,mart_3_list_maintenance_policy,2012,KS,20021,"As filed. 5,844 of the 6,348 were taken off for not voting, and the list shrank from 16,658 to 12,338."
