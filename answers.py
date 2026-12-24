@@ -3,7 +3,7 @@
     uv run python answers.py [TABLE ...] [--data FOLDER] [--allow-missing]
 
 It writes one DocSpec job, runs it, and puts the tables in `out/answers`. Without a TABLE it
-builds every table in `outputs.json`. It reads the sources that `ddk run` built in `out/data` and,
+builds every table that has a contract. It reads the sources that `ddk run` built in `out/data` and,
 for the rest, today's published files, or the files in the --data folder.
 
 `sources.json` lists the source files and the type of each column the SQL reads. Every source
@@ -14,7 +14,8 @@ those columns. A missing file stops the build, unless the source says why it is 
 `tables/` holds one SQL file per table, or one JSON file for a table that calls a program. A table
 reads sources and other tables by name.
 
-`contracts/` holds one contract per table. When every table is built, its rules are run, and a row
+`contracts/` holds one contract per table to publish. Its columns and primary key decide the file's
+columns, types and order. When every table is built, its rules are run, and a row
 that looks wrong stops the build. `checked_answers.csv` holds the reasons for rows that may stay.
 """
 
@@ -48,7 +49,9 @@ FILES = "https://dad.spicygov.ai/data"
 
 SOURCES = json.loads((HERE / "sources.json").read_text())
 TABLES = {path.stem: path for path in (HERE / "tables").rglob("*.*")}
-OUTPUTS = json.loads((HERE / "outputs.json").read_text())
+CONTRACTS = {
+    path.stem: path for path in sorted((HERE / "contracts").glob("*.json")) if path.stem in TABLES
+}
 SQL_TYPES = {
     "year": "BIGINT",
     "number": "DOUBLE",
@@ -209,23 +212,38 @@ def table_step(name: str) -> tuple[dict, list[str]]:
     return {"name": name, "function": call}, reads
 
 
-ARROW_TO_SQL = {
-    "int32": "INT",
-    "int64": "BIGINT",
-    "double": "DOUBLE",
-    "bool": "BOOLEAN",
-    "string": "VARCHAR",
+PHYSICAL_TO_SQL = {
+    "Int32": "INT",
+    "Int64": "BIGINT",
+    "Float64": "DOUBLE",
+    "Boolean": "BOOLEAN",
+    "Utf8": "VARCHAR",
 }
 
 
+def contract_columns(name: str) -> list[dict]:
+    """The columns in a table's contract, each with the shared definition that it links to."""
+    path = CONTRACTS[name]
+    columns = json.loads(path.read_text())["schema"][0]["properties"]
+    for column in columns:
+        for link in column.get("authoritativeDefinitions", []):
+            shared = json.loads((path.parent / link["url"]).read_text())
+            column |= shared | column
+    return columns
+
+
 def output(name: str, folder: Path) -> dict:
-    declared = OUTPUTS[name]["schema"]
+    declared = contract_columns(name)
     columns = [
-        f'CAST("{column}" AS {ARROW_TO_SQL[kind]}) AS "{column}"'
-        for column, kind in declared.items()
+        f'CAST("{column["name"]}" AS {PHYSICAL_TO_SQL[column["physicalType"]]}) AS "{column["name"]}"'
+        for column in declared
     ]
+    key = sorted(
+        (column for column in declared if column.get("primaryKey")),
+        key=lambda column: column["primaryKeyPosition"],
+    )
     # DocSpec lowercases the names it sorts by, so sort by lowercase copies.
-    order = [f'"{column}" AS sort_{i}' for i, column in enumerate(OUTPUTS[name]["order"])]
+    order = [f'"{column["name"]}" AS sort_{i}' for i, column in enumerate(key)]
     return {
         "name": name,
         "path": str((folder / f"{name}.parquet").resolve()),
@@ -234,7 +252,7 @@ def output(name: str, folder: Path) -> dict:
             "profile": "whole",
             "row_group_rows": 65536,
             "order_by": [f"sort_{i}" for i in range(len(order))],
-            "columns": list(declared),
+            "columns": [column["name"] for column in declared],
             "dictionary_columns": [],
             "delta_columns": [],
             "key_column": None,
@@ -392,7 +410,7 @@ def main() -> None:
     )
     parser.add_argument("--allow-missing", action="store_true", help="leave out missing files")
     args = parser.parse_args()
-    names, folder, scratch = args.tables or list(OUTPUTS), OUT / "answers", WORK / "answers"
+    names, folder, scratch = args.tables or list(CONTRACTS), OUT / "answers", WORK / "answers"
     spec = scratch / "job.json"
     planned = job(args.data, folder, scratch, names, find_files, args.allow_missing)
     spec.write_text(json.dumps(planned, indent=1))
@@ -406,7 +424,7 @@ def main() -> None:
         sys.exit(f"DocSpec failed on {spec}\n{reason}")
     (scratch / "result.json").write_text(done.stdout)
     print(f"Built {len(names)} tables in {folder}.")
-    if set(names) != set(OUTPUTS):
+    if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
     elif found := wrong_rows(folder):
         print("\nThese rows look wrong:", *found, sep="\n")

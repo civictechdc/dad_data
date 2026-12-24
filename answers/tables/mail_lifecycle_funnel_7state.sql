@@ -9,7 +9,7 @@ WITH steps AS (
          late + signature + unsigned + envelope AS explained, late + signature + unsigned + envelope + other <= rejected AS is_explained
   FROM mail_ballot_totals
 ), funnel AS (
-  SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, county_name,
+  SELECT "Year", election_id, election_date, "State_Abbr", county_fips_2022, regexp_replace(county_name, ' COUNTY$', '') AS county_name,
          CASE WHEN county_fips_2022 LIKE '%000' THEN 'statewide_unassigned' ELSE 'county' END AS geo_scope, mail_channel, issuance_regime, source_granularity, source_dataset_id,
          requested AS stage_1_requested, issued AS stage_2_issued, mailed AS stage_3_mailed, returned AS stage_4_returned, flagged AS stage_5_flagged_defect,
          CASE WHEN coalesce(cured, substituted) IS NOT NULL THEN coalesce(cured, 0.0) + coalesce(substituted, 0.0) END AS stage_6_cured_or_substituted,

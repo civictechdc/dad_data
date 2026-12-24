@@ -36,7 +36,7 @@ WITH offices AS (
          greatest(m.radius_jump_miles, CASE WHEN s.area_sqmi > 0 AND o.sites >= 2 AND n.sites >= 1
            THEN greatest(0.0, sqrt(s.area_sqmi / (pi() * n.sites)) - sqrt(s.area_sqmi / (pi() * o.sites))) END) AS radius_jump
   FROM places p
-  JOIN dim_state d ON d.state_fips = left(p.county_fips_2022, 2)
+  JOIN dim_state d ON d.state_fips = left(p.county_fips_2022, 2) AND NOT d.is_territory
   LEFT JOIN county_polling_places n ON n.county_fips_2022 = p.county_fips_2022 AND n."Year" = 2024
   LEFT JOIN county_polling_places o ON o.county_fips_2022 = p.county_fips_2022 AND o."Year" = 2020
   LEFT JOIN polling_place_moves m ON m.county_fips_2022 = p.county_fips_2022

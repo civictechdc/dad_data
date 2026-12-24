@@ -79,8 +79,7 @@ docspec --limits limits.json test-functions --catalog functions
 | --- | --- |
 | `answers/sources.json` | Each source file: where to find it, and the type of every column the SQL reads |
 | `answers/tables/` | One SQL file per table. Its first lines say what the table is for |
-| `answers/outputs.json` | The tables to write, with their columns and sort order |
-| `answers/contracts/` | One contract per table: what each column means, and the rules its rows must meet. `answers.ddk.json` lists them |
+| `answers/contracts/` | One contract per table to publish: its columns, what each one means, the key that sorts it, and the rules its rows must meet. `answers.ddk.json` lists them |
 | `answers/checked_answers.csv` | The reason for each row that a rule names and that is right, or that is known to be wrong |
 | `answers/assets/` | Reference lists that no publisher has as a file |
 
@@ -90,7 +89,7 @@ To add or change a table:
 
 1. Put new source files in `sources.json`. A column is a type (`year`, `state`, `county`, `number`, `text`, `label`, `flag`, `yes_no`, `date`), or a type with the names it goes by in the file.
 2. Write `tables/NAME.sql`. Read sources and other tables by name.
-3. For a table to publish, add its columns and sort order to `outputs.json`.
+3. For a table to publish, write `contracts/NAME.json` and list it in `answers.ddk.json`.
 4. Compare the result with the last one: `uv run ddk compare OLD NEW`.
 
 When every table is built, `answers.py` runs the rules and stops, naming each row that looks wrong. Correct the number, or give the reason in `checked_answers.csv`. With `--allow-missing` it names the rows and doesn't stop, since a missing file leaves numbers empty.
