@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import tracemalloc
 import zipfile
 
 import httpx
@@ -83,17 +84,38 @@ def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, c
     ]
 
 
-def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
+def zipped(text: str) -> bytes:
     packed = io.BytesIO()
-    with zipfile.ZipFile(packed, "w") as archive:
-        archive.writestr("in.csv", "a|b|c\n1| x |3\n")
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("in.csv", text)
+    return packed.getvalue()
+
+
+def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
     how = {"format": "csv", "member": "in.csv", "delimiter": "|", "columns": ["b"]}
-    assert read.raw_table("a", how, packed.getvalue()).to_pylist() == [{"b": "x"}]
+    content = zipped("a|b|c\n1| x |3\n")
+    assert read.raw_table("a", how, content).to_pylist() == [{"b": "x"}]
+    assert read.raw_table("a", how, gzip.compress(content)).to_pylist() == [{"b": "x"}]
 
 
 def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
     with pytest.raises(ValueError, match="date_of_birth"):
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
+    how = {"format": "csv", "columns": ["n"], "member": "in.csv"}
+    with pytest.raises(ValueError, match="date_of_birth"):
+        read.raw_table("a", how, zipped("n,date_of_birth\n1,2\n"))
+
+
+def test_a_big_file_inside_a_zip_is_never_held_unzipped():
+    rows = 400_000
+    content = zipped("n,wide\n" + f"1,{'x' * 200}\n" * rows)
+    how = {"format": "csv", "columns": ["n"], "member": "in.csv"}
+    tracemalloc.start()
+    table = read.raw_table("a", how, content)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert table.num_rows == rows
+    assert peak < rows * 200 / 2
 
 
 def workbook(sheet, **how):
@@ -115,6 +137,16 @@ def workbook(sheet, **how):
 def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
     sheet = [["Title", "", ""], ["County", "Reasons", ""], ["", "Late", ""], ["Yolo", 3.0, "x"]]
     assert workbook(sheet, header=[2, 3]) == [{"county": "Yolo", "late": "3"}]
+
+
+def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
+    sheet = [["State", "NoVoterID"], ["AL", 1.0]]
+    how = {"columns": ["State"]}
+    with pytest.raises(ValueError, match="single voters: novoterid"):
+        workbook(sheet, **how)
+    assert workbook(sheet, **how, not_personal=["novoterid"]) == [{"state": "AL"}]
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
 
 
 def test_group_headings_can_be_part_of_a_column_name():
@@ -284,6 +316,19 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", how, content).to_pylist() == first
     assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
     assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
+
+
+def test_a_web_page_is_read_by_its_headings():
+    page = b"""<style>h2 {}</style><h1>Ohio</h1><h2><b>Who</b> can ask</h2><p>Candidate<br/>
+        A &amp; B</p><script>x</script><p>Notes.</p><h2>Cost</h2><p>None</p>"""
+    how = {"format": "html", "columns": {"who": "Who can ask", "cost": "Cost"}}
+    assert read.raw_table("a", how, page).to_pylist() == [
+        {"who": "Candidate\nA & B\nNotes.", "cost": "None"}
+    ]
+    with pytest.raises(ValueError, match="0 headings say 'Costs'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Costs"}}, page)
+    with pytest.raises(ValueError, match="2 headings say 'Cost'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Cost"}}, page + b"<h2>Cost</h2>")
 
 
 def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:

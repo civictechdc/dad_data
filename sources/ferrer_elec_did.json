@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ferrer_elec_did",
+  "version": "1.0.0",
+  "name": "County election officials, by year",
+  "status": "active",
+  "description": {
+    "purpose": "Which party each county's elected election official belongs to, and whether the last election brought in someone new.",
+    "limitations": "Covers 21 states where voters elect the official. The last elections in the study are from 2018, and later years repeat them. A name spelled in two ways counts as two people."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/SHYPDU"}],
+  "servers": [
+    {"server": "officials", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/7160843", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["state", "county", "year", "party", "office", "name", "has_inc", "policy_year"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "ferrer_elec_did",
+      "name": "ferrer_elec_did",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"last_name_seen": "lag(upper(raw.name)) OVER (PARTITION BY raw.state, upper(raw.county), upper(raw.office) ORDER BY whole(raw.year), whole(raw.policy_year))"}, "join": {"county": {"state": "' || raw.state || '", "name": "CASE concat(raw.state, ' ', upper(raw.county)) WHEN 'AL DE KALB' THEN 'DeKalb' WHEN 'IN DE KALB' THEN 'DeKalb' WHEN 'FL DE SOTO' THEN 'DeSoto' WHEN 'IL DEWITT' THEN 'De Witt' WHEN 'IN LA GRANGE' THEN 'LaGrange' WHEN 'IN LA PORTE' THEN 'LaPorte' ELSE raw.county END"}}}}],
+      "quality": [
+        {"id": "every_place", "description": "The study is finished, so its number of rows never changes.", "type": "library", "metric": "rowCount", "mustBe": 19482}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.policy_year)", "description": "The year of the term, from the year after the official's election."},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "clerk_turnover", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "1 when the official is not the one of the year before, and 0 when it is. Empty in the first year.", "transformLogic": "CASE WHEN raw.last_name_seen IS NOT NULL THEN CAST(upper(raw.name) <> raw.last_name_seen AS INT) END"},
+        {"name": "party", "logicalType": "string", "physicalType": "Utf8", "description": "The official's party, as the study writes it.", "transformLogic": "nullif(raw.party, 'NA')"},
+        {"name": "has_inc", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "1 when the official in office ran again, and 0 when not.", "transformLogic": "number(raw.has_inc)"}
+      ]
+    }
+  ]
+}

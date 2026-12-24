@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:verified_voting_2024",
+  "version": "1.0.0",
+  "name": "Voting machines in each place, 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Which places voted on machines with no paper record in November 2024, from Verified Voting.",
+    "limitations": "Verified Voting keeps correcting its records, so a new download can differ. The files open with a line that says \"November 2024\", then the column names. The build leaves both lines out, and can't tell if the publisher moves a column."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://verifiedvoting.org/verifier/"}],
+  "servers": [
+    {"server": "machines", "type": "api", "location": "https://verifiedvoting.org/wp-content/themes/dt-the7-child/verifier/api/api_sandbox.php?advanced&year=2024&download=csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "verifier-machines.csv", "names": ["fips", "state", "jurisdiction", "equipment", "maker", "model", "first_year", "barcode", "vvpat", "day_standard", "day_accessible", "early_standard", "early_accessible", "mail", "notes", "blank"], "columns": ["fips", "jurisdiction", "equipment", "maker", "model", "vvpat"], "bad_rows": 2, "add": {"year": 2024}}}]},
+    {"server": "places", "type": "api", "location": "https://verifiedvoting.org/wp-content/themes/dt-the7-child/verifier/api/api_sandbox.php?advanced&year=2024&download=csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "verifier-jurisdictions.csv", "names": ["fips", "state", "jurisdiction", "registered", "precincts", "voting_location", "all_mail", "marking", "tabulation", "blank"], "columns": ["fips", "jurisdiction", "all_mail"], "bad_rows": 2, "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "verified_voting_2024",
+      "name": "verified_voting_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"paperless": "raw.equipment LIKE '%DRE%' AND NOT yes(raw.vvpat)", "maker_name": "CASE WHEN code(raw.maker) NOT IN ('not applicable', 'n/a', 'na', 'none', 'unknown') THEN raw.maker END"}, "join": {"state_code": {"code": "left(raw.fips, 2)"}}, "group": true}}],
+      "quality": [{"id": "every_state", "description": "All 50 states and DC.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT count(DISTINCT \"State_Abbr\") AS states FROM ${object} WHERE \"State_Abbr\" NOT IN ('AS', 'GU', 'MP', 'PR', 'VI') HAVING count(DISTINCT \"State_Abbr\") <> 51) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "The place's 10-digit Census code: state, county, then town. The town part is zeros for a county.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.fips", "logicalTypeOptions": {"pattern": "^[0-9]{10}$"}},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "verifier_jurisdiction", "logicalType": "string", "physicalType": "Utf8", "description": "The place's name.", "required": true, "transformLogic": "max(raw.jurisdiction)"},
+        {"name": "verifier_has_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether any voter could vote on a machine that records votes directly and makes no paper record.", "required": true, "transformLogic": "coalesce(bool_or(raw.paperless), false)"},
+        {"name": "verifier_has_standalone_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "The same, counting only machines that do nothing else.", "required": true, "transformLogic": "coalesce(bool_or(raw.paperless AND raw.equipment NOT LIKE '%Hybrid%'), false)"},
+        {"name": "verifier_has_hybrid_paperless_dre", "logicalType": "boolean", "physicalType": "Boolean", "description": "The same, counting only machines that also scan paper ballots.", "required": true, "transformLogic": "coalesce(bool_or(raw.paperless AND raw.equipment LIKE '%Hybrid%'), false)"},
+        {"name": "verifier_dre_models", "logicalType": "string", "physicalType": "Utf8", "description": "The makers and models of those machines.", "transformLogic": "string_agg(DISTINCT concat_ws(' ', raw.maker_name, raw.model), '; ' ORDER BY concat_ws(' ', raw.maker_name, raw.model)) FILTER (WHERE raw.paperless)"},
+        {"name": "verifier_all_mail_ballot", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every voter is mailed a ballot.", "required": true, "transformLogic": "bool_or(yes(raw.all_mail))"}
+      ]
+    }
+  ]
+}
