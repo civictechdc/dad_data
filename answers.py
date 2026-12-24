@@ -365,8 +365,9 @@ def find_files(name: str, folder: Path | None) -> list[Path]:
     built = newest(SOURCES[name], sorted((OUT / "data").glob("*.parquet")))
     if built or folder:
         return built or source_files(name, folder)
-    path = Path(SOURCES[name].get("path", ""))
-    today = [path] if path in published_files() else newest(SOURCES[name], published_files())
+    # A release keeps a changed file under a new folder, with the same name.
+    named = {"files": [Path(SOURCES[name]["path"]).name]} if "path" in SOURCES[name] else {}
+    today = newest(SOURCES[name] | named, published_files())
     return [published(found) for found in today]
 
 

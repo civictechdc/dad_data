@@ -16,3 +16,15 @@ jobs:
       - run: uv run pytest
       - run: uv run ddk check project.ddk.json
       - run: uv run ddk check answers.ddk.json
+  # Builds the answer tables from the public sources, so their SQL is known to run. Numbers that need
+  # a source that isn't public are empty, so the rows that the rules name don't stop it.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - uses: ./.github/actions/docspec
+      - run: uv run docspec --limits limits.json test-functions --catalog functions
+      - run: uv run python answers.py --allow-missing

@@ -1,0 +1,21 @@
+name: Install DocSpec
+description: Puts `docspec` on the path. The first build of a version takes about 20 minutes, then it is cached.
+runs:
+  using: composite
+  steps:
+    - id: docspec
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/docspec
+        key: docspec-da0b6ff-${{ runner.os }}
+    # Our tables are small, so a build that compiles faster is worth more than one that runs faster.
+    - if: steps.docspec.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CARGO_PROFILE_RELEASE_DEBUG: 0
+        CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+        cargo install --locked --git https://github.com/Formspec-Labs/docspec-rs --rev da0b6ff docspec
+    - shell: bash
+      run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

@@ -70,8 +70,10 @@ Some public files list single voters. `read.py` refuses any file or query with a
 
 ```sh
 uv run pytest
-docspec --limits limits.json test-functions --catalog functions
+uv run docspec --limits limits.json test-functions --catalog functions
 ```
+
+Every pull request runs both, and builds the answer tables from the public sources.
 
 ## Answer tables
 
