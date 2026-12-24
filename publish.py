@@ -19,6 +19,7 @@ in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
 import argparse
+from collections import Counter
 from collections.abc import Callable, Iterable
 from hashlib import sha256
 import json
@@ -262,7 +263,19 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     return new
 
 
-def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path]) -> list[str]:
+def live_keys(descriptor: dict) -> dict[str, list[str]]:
+    """What identifies a row in each published table, by the table's name."""
+    names = {table["table_name"]: table["contract_object"] for table in descriptor["tables"]}
+    keys: dict[str, list[str]] = {}
+    for key in descriptor["identities"]:
+        # Some tables have a second key, such as a district's name. The first is the contract's.
+        keys.setdefault(names[key["dataset"]], [part["path"][0]["field"] for part in key["fields"]])
+    return keys
+
+
+def unexpected_changes(
+    storage: Any, live: dict[str, list], files: Iterable[Path], live_keys: dict[str, list[str]]
+) -> list[str]:
     """What each new file lost or changed against the live one, whose address is in `live`."""
     expected = json.loads(EXPECTED.read_text())
     lines = []
@@ -271,12 +284,11 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
             names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
-            # Tables made elsewhere don't say what identifies a row. The survey's have a row id. The
-            # others get only the group checks.
+            # Without a key, a table gets only the group checks.
             keys = (
                 [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
                 if file.stem in CONTRACTS
-                else [name for name in names if name == "eavs_row_id"]
+                else live_keys.get(file.stem, [])
             )
             found = compare_tables(
                 old,
@@ -285,6 +297,11 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
                 keys=keys,
                 acceptances=expected.get(file.stem),
             )
+            if found.accepted:
+                # A reason covers a column and a state, not a number, so say how much it covers.
+                covered = Counter(reason.reason for _, reason in found.accepted)
+                print(f"{file.stem}, changes that have a reason:")
+                print(*(f"  {n}: {reason}" for reason, n in covered.most_common()), sep="\n")
             if found.findings:
                 lines.append(f"{file.stem}, against the live file {found.base_sha256}:")
                 lines += [
@@ -413,7 +430,7 @@ def publish_copies(
         )
     if found := wrong_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
-    if found := unexpected_changes(storage, before, new.values()):
+    if found := unexpected_changes(storage, before, new.values(), live_keys(descriptor)):
         advice = f"Correct each one, or give its reason in {EXPECTED.name}."
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])

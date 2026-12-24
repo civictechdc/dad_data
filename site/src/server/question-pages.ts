@@ -79,7 +79,7 @@ const CONFIGS: Record<string, PageConfig> = {
     sources: (years) => [
       `Federal election survey (EAVS), Section A, ${years}`,
       'ERIC membership records',
-      'Census moves and CDC death records',
+      'Moves from tax returns (IRS) and deaths (Census Bureau)',
       'State voting rules, year by year',
     ],
     limitations: [
@@ -87,7 +87,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'States differ in when they mark a voter inactive before taking them off the list.',
     ],
     methodNote:
-      'We divide everyone taken off the list by everyone registered. Then we compare that with how many people we would expect to move or die, using Census and CDC records.',
+      'We divide everyone taken off the list by everyone registered. Then we compare that with how many people we would expect to move or die, using tax returns and Census Bureau records.',
   },
   provisional: {
     tileMeasure: 'provisional_rejection_per_1k',

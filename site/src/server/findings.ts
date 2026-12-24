@@ -420,7 +420,7 @@ function removalsRule(store: CoreStore): PlaceRule {
       return [
         makeCheck(
           'expected-moves',
-          'Census and death records',
+          'Moves from tax returns (IRS) and deaths (Census Bureau)',
           aboveChurn,
           c.purgeChurnRatio === null || !ratioQ
             ? 'We have no estimate of how many voters here moved or died.'
@@ -920,7 +920,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
     ),
     makeCheck(
       'expected-moves',
-      'Census and death records',
+      'Moves from tax returns (IRS) and deaths (Census Bureau)',
       higher(churnLeft, churnStayed),
       churnLeft === null || churnStayed === null
         ? 'We have no estimate of expected moves and deaths for one of the groups.'

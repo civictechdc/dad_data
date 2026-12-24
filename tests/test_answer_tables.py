@@ -32,13 +32,15 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     names += ("remov_death", "remov_novote", "confnotc_tot", "mail_trans_tot", "mail_ret")
     names += ("pworker_tot", "removed_most", "regist_actv", "mail_count", "mail_rej_tot")
     names += ("turnout_ed", "turnout_ev", "turnout_mail", "turnout_allmail", "rejected_most")
-    names += ("mail_rej_late", "mail_rej_novotersign", "mail_rej_nomatchsign")
+    names += ("mail_rej_late", "mail_rej_novotersign", "mail_rej_nomatchsign", "pworker_ed")
+    names += ("prov_tot", "prov_rej", "provisional_most")
     con = duckdb.connect()
     con.execute("CREATE MACRO unless(wrong, value) AS CASE WHEN wrong THEN NULL ELSE value END")
     # Alabama's six counties all say 0. Two in Alaska don't. Arizona has too few to tell. Oregon mails
     # every voter a ballot, so nobody voting on Election Day is true there. South Dakota has early voters.
     con.execute(f"""CREATE TABLE placed AS
-        SELECT 2024 AS "Year", state AS "State_Abbr", number, {", ".join(f"0 AS {n}" for n in names)}
+        SELECT 2024 AS "Year", state AS "State_Abbr", number, number = 5 AS reasons_above_total,
+          state = 'OR' AS workers_are_minimum, {", ".join(f"0 AS {n}" for n in names)}
         FROM (VALUES ('AL', 6), ('AK', 6), ('AZ', 5), ('OR', 6), ('SD', 6)) s(state, size), range(6) n(number)
         WHERE number < size;
         UPDATE placed SET turnout_tot = 50 WHERE "State_Abbr" = 'AK' AND number < 2;
@@ -46,16 +48,25 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
           WHERE "State_Abbr" = 'AK' AND number < 2;
         UPDATE placed SET mail_rej_late = 9, rejected_most = 9
           WHERE "State_Abbr" = 'AK' AND number < 2;
-        UPDATE placed SET turnout_tot = 50, turnout_allmail = 50 WHERE "State_Abbr" = 'OR'""")
+        UPDATE placed SET turnout_tot = 50, turnout_allmail = 50 WHERE "State_Abbr" = 'OR';
+        UPDATE placed SET prov_rej = 9, provisional_most = 9
+          WHERE "State_Abbr" = 'AK' AND number < 1;
+        UPDATE placed SET pworker_tot = 4 WHERE "State_Abbr" IN ('AK', 'OR')""")
     found = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(turnout_tot), count(remov_moved),
         count(remov_novote), count(remov_death), count(*) FILTER (WHERE filed_no_ballots)
         FROM asked WHERE "State_Abbr" < 'OR' GROUP BY 1 ORDER BY 1""").fetchall()
     # No removals for not voting can be true of a whole state, when it gave other reasons. No deaths can't.
-    assert found == [("AK", 6, 6, 6, 0, 4), ("AL", 0, 0, 0, 0, 6), ("AZ", 5, 5, 5, 5, 5)]
+    # The reasons of the sixth county add up to more than its removals.
+    assert found == [("AK", 6, 5, 5, 0, 4), ("AL", 0, 0, 0, 0, 6), ("AZ", 5, 5, 5, 5, 5)]
     # The same goes for the reasons that mail ballots were turned away.
     reasons = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(mail_rej_late),
         count(mail_rej_nomatchsign) FROM asked WHERE "State_Abbr" < 'AZ' GROUP BY 1 ORDER BY 1""")
     assert reasons.fetchall() == [("AK", 6, 6), ("AL", 0, 0)]
+    # Nobody in Alabama had a provisional ballot, which only Minnesota, North Dakota and New Hampshire allow.
+    # Oregon filed 4 poll workers for each precinct.
+    counts = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(prov_tot), count(prov_rej),
+        count(pworker_tot) FROM asked WHERE "State_Abbr" IN ('AK', 'AL', 'OR') GROUP BY 1 ORDER BY 1""")
+    assert counts.fetchall() == [("AK", 6, 6, 6), ("AL", 0, 0, 0), ("OR", 0, 0, 0)]
     ways = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(turnout_ed), count(turnout_ev),
         count(turnout_mail), count(mail_count) FROM asked GROUP BY 1 ORDER BY 1""").fetchall()
     assert ways == [
@@ -65,6 +76,24 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
         ("OR", 6, 6, 6, 0),
         ("SD", 0, 0, 0, 0),
     ]
+
+
+def test_poll_workers_that_follow_a_formula_are_no_count():
+    sql = (answers.ROOT / "answers" / "tables" / "jurisdictions.sql").read_text()
+    minimums = sql[sql.index("WITH worker_ratios AS (") : sql.index("), placed AS (")]
+    con = duckdb.connect()
+    # Alabama files 6 for each precinct, but for one county. Alaska files 3 for each polling place.
+    # Arizona counts, and Delaware has too few places to tell.
+    con.execute("""CREATE TABLE timeseries AS
+        SELECT 2024 AS "Year", state AS "State_Abbr", number AS precinct_tot, 2 * number AS pollplace_ed_tot, NULL AS pollplace_tot,
+               CASE state WHEN 'AL' THEN 6 * number + CASE WHEN number = 50 THEN 1 ELSE 0 END
+                 WHEN 'AZ' THEN 6 * number + number % 4 ELSE 6 * number END AS pworker_tot
+        FROM (VALUES ('AK', 60), ('AL', 60), ('AZ', 60), ('DE', 3)) s(state, size), range(1, 61) n(number)
+        WHERE number <= size""")
+    found = con.sql(
+        f'{minimums}) SELECT "State_Abbr" FROM worker_minimums WHERE workers_are_minimum ORDER BY 1'
+    )
+    assert found.fetchall() == [("AK",), ("AL",)]
 
 
 def test_a_polling_place_is_in_the_county_its_list_names():

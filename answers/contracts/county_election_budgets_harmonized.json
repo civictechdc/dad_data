@@ -54,7 +54,7 @@
         {"name": "is_headline_comparable", "logicalType": "boolean", "physicalType": "Boolean", "description": "True for election_only comparable budgets; forced False when election_spend_total_usd < $500 or election_spend_per_reg_voter_usd < $0.25.", "required": true},
         {"name": "is_preferred_source", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on the single preferred election_only budget source selected per county-year (False for secondary or general_admin_proxy sources).", "required": true},
         {"name": "eavs_denominator_anomaly_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the attached EAVS voter or ballot denominator exhibits a coverage or reporting anomaly.", "required": true},
-        {"name": "data_quality_flag", "logicalType": "string", "physicalType": "Utf8", "description": "True when a harmonized budget record carries an upstream data-quality caution."}
+        {"name": "data_quality_flag", "logicalType": "string", "physicalType": "Utf8", "description": "What is known to be wrong or missing in this number. `wa_election_fund_left_out` is Kitsap County, and Klickitat County since 2023, Washington: they pay for elections from a separate fund, so this number is about a tenth of the cost."}
       ],
       "quality": [
         {

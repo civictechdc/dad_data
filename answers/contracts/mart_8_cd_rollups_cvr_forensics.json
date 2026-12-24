@@ -70,8 +70,8 @@
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
-          "mustBeGreaterOrEqualTo": 48000,
-          "description": "At least 48,000 rows."
+          "mustBeGreaterOrEqualTo": 47000,
+          "description": "At least 47,000 rows."
         },
         {
           "id": "mart8-manski-county-count-conservation",

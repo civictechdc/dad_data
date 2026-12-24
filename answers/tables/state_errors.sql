@@ -12,9 +12,7 @@ WITH known AS (
   GROUP BY "Year", "State_Abbr"
 ), detected AS (
   SELECT "Year", "State_Abbr",
-         -- Four poll workers in every precinct is the legal minimum, not a count.
-         count(pworker_tot) FILTER (WHERE precinct_tot > 0) >= 10
-           AND avg(CAST(pworker_tot = 4 * precinct_tot AS INT)) FILTER (WHERE precinct_tot > 0) >= 0.95 AS pollworker_floor,
+         bool_or(workers_are_minimum) AS pollworker_floor,
          -- The number of polling places was entered as the number of voters.
          count(*) FILTER (WHERE pollplace_ed_tot > 0 AND turnout_ed = pollplace_ed_tot
                             AND turnout_tot > 10 * turnout_ed) >= 10 AS pollplaces_as_turnout,

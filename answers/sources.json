@@ -82,6 +82,7 @@
       "prov_tot": "number",
       "prov_rej": "number",
       "pollplace_ed_tot": "number",
+      "pollplace_tot": "number",
       "reg_tot": "number",
       "reg_valid": "number",
       "reg_updt": "number",

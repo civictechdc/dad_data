@@ -266,7 +266,7 @@
     {"row": {"mrp_wait_minutes_mean": null, "mrp_kill_gate_passed": false}, "wrong": {"mrp_wait_minutes_mean": 0.0}}
   ],
   "mart_4_polling_access_voter_exp.mart4-pworker-statutory-floor-masked": [
-    {"row": {"has_upstream_errata_flag": true, "eavs_voters_per_pollworker": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"has_upstream_errata_flag": false, "eavs_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
+    {"row": {"has_upstream_errata_flag": true, "eavs_voters_per_pollworker": null, "eavs_pworker_tot": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_pworker_tot": 8, "has_upstream_errata_flag": false, "eavs_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
   ],
   "mart_4_polling_access_voter_exp.mart4-registry-partial-feed-consistency": [
     {"row": {"Year": 2024, "registry_polling_site_count": 17, "registry_is_partial_county_feed": false, "registry_covered_jurisdiction_name": null}, "wrong": {"Year": -1, "registry_polling_site_count": null, "registry_is_partial_county_feed": true, "registry_covered_jurisdiction_name": "other"}}
@@ -306,7 +306,7 @@
     {"row": {"eavs_jurisdiction_count": 1, "eavs_paperless_dre_jurisdictions": 0, "eavs_epb_jurisdictions": 0}, "wrong": {"eavs_jurisdiction_count": -1, "eavs_paperless_dre_jurisdictions": 1000, "eavs_epb_jurisdictions": 1000}}
   ],
   "mart_5_tech_audits_certification.mart5-pworker-floor-masks-vpp": [
-    {"row": {"eavs_in_person_voters_per_pollworker": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_in_person_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
+    {"row": {"eavs_in_person_voters_per_pollworker": null, "eavs_pworker_tot": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_pworker_tot": 8, "eavs_in_person_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
   ],
   "mart_5_tech_audits_certification.mart5-rla-flag-consistency": [
     {"row": {"state_rla_source": "nc_sample_audit", "has_state_rla_audit_data": true}, "wrong": {"state_rla_source": null, "has_state_rla_audit_data": false}}
@@ -469,7 +469,7 @@
     {"row": {"precinct_pres_votes_total": 0.0, "precinct_pres_votes_dem": 0.0, "precinct_pres_votes_rep": 0.0, "precinct_pres_source": "medsl_2024_official"}, "wrong": {"precinct_pres_votes_total": -1.0, "precinct_pres_votes_dem": -1.0, "precinct_pres_votes_rep": -1.0, "precinct_pres_source": "other"}}
   ],
   "mart_9_vcu_jurisdictions.mart9-pworker-floor-masked": [
-    {"row": {"has_upstream_errata_flag": true, "eavs_pworker_statutory_floor_flag": true, "eavs_voters_per_pollworker": null}, "wrong": {"has_upstream_errata_flag": false, "eavs_pworker_statutory_floor_flag": null, "eavs_voters_per_pollworker": 0.0}}
+    {"row": {"has_upstream_errata_flag": true, "eavs_pworker_statutory_floor_flag": true, "eavs_pworker_tot": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_pworker_tot": 8, "has_upstream_errata_flag": false, "eavs_pworker_statutory_floor_flag": null, "eavs_voters_per_pollworker": 0.0}}
   ],
   "mart_9_vcu_jurisdictions.mart9-small-n-rates-suppressed": [
     {"row": {"small_n_suppressed_flag": false, "eavs_regist_tot": 72.0, "eavs_turnout_ed": 0.0, "eavs_turnout_ev": 0.0, "eavs_mail_trans_tot": 60.0, "eavs_mail_ret": 58.0, "eavs_prov_tot": 0.0, "eavs_turnout_rate_registered": 0.8055555555555556, "eavs_mail_return_rate": 0.9666666666666667, "eavs_mail_rejection_rate": 0.0, "eavs_purge_rate_tot": 0.013888888888888888, "eavs_provisional_rejection_rate": null, "eavs_voters_per_pollworker": null}, "wrong": {"small_n_suppressed_flag": null, "eavs_regist_tot": 29.0, "eavs_turnout_ed": 1.0, "eavs_turnout_ev": 1.0, "eavs_mail_trans_tot": 29.0, "eavs_mail_ret": 29.0, "eavs_prov_tot": 29.0}},

@@ -50,7 +50,7 @@ export function MethodPage() {
     },
     {
       title: 'Check other records',
-      body: 'Do other records point the same way? We look at state files, the Postal Service, Census moves and deaths, and voting machine inventories. Each comparison is a “check.”',
+      body: 'Do other records point the same way? We look at state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
       detail: 'A check can come out either way. If we have no record for a check, we say so, and it does not count as agreeing.',
     },
     {

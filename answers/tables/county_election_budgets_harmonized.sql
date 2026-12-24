@@ -140,7 +140,7 @@ WITH general AS (
          can_lead AND row_number() OVER (PARTITION BY r."Year", r.county_fips_2022, r.can_lead ORDER BY
            budget_rank(r.source_system, r.cost_class), r.spend_basis <> 'actual_expenditure', r.source_system) = 1 AS is_preferred,
          code(r.flag) IN ('cross_source_gt10x_outlier', 'mi_partial_unit_panel', 'non_filer_audit_missing',
-           'boe_unreported_or_bundled', 'mohr_opcap_duplicate_conflict') IS TRUE AS is_excluded
+           'boe_unreported_or_bundled', 'mohr_opcap_duplicate_conflict', 'wa_election_fund_left_out') IS TRUE AS is_excluded
   FROM ranked r
   LEFT JOIN (SELECT max("Year") AS last_survey FROM voters) l ON true
   LEFT JOIN voters v

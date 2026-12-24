@@ -5,29 +5,46 @@
 -- can be a real 0 everywhere, as in a state that a court told to stop, so a 0 there is unanswered only
 -- when the state gave no reasons at all, and the same goes for mail ballots turned away. Nobody dying
 -- is never real.
+-- Nor are poll workers when 94% of a state's places file the same multiple of their precincts or
+-- polling places, such as 4 each: that is the legal minimum, not a count. Reasons for removals that add up
+-- to more than the removals can't be right either.
 -- No voters on Election Day or by mail is real where every voter gets a mail ballot, and those are
 -- counted apart. No early voters is real in many states, but not in Indiana or South Dakota.
 -- `wrong_*` matches the names of the columns that can't be right: on the row itself, or when added
 -- up for its county or state. Numbers on each other's rows still add up.
-WITH placed AS (
-  SELECT t.*, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
+WITH worker_ratios AS (
+  SELECT "Year", "State_Abbr", nullif(pworker_tot, 0) / nullif(precinct_tot, 0) AS per_precinct,
+         nullif(pworker_tot, 0) / nullif(coalesce(pollplace_ed_tot, pollplace_tot), 0) AS per_place
+  FROM timeseries
+), worker_minimums AS (
+  SELECT "Year", "State_Abbr",
+         count(per_precinct) >= 10 AND percentile_cont(0.03) WITHIN GROUP (ORDER BY per_precinct) = percentile_cont(0.97) WITHIN GROUP (ORDER BY per_precinct)
+           OR count(per_place) >= 10 AND percentile_cont(0.03) WITHIN GROUP (ORDER BY per_place) = percentile_cont(0.97) WITHIN GROUP (ORDER BY per_place) AS workers_are_minimum
+  FROM worker_ratios
+  GROUP BY "Year", "State_Abbr"
+), placed AS (
+  SELECT t.*, m.workers_are_minimum IS TRUE AS workers_are_minimum, b.canonical_geo_id, b.geo_resolution, b.regist_tot_jump_flag,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE b.county_fips_2022 END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE b.county_fips_2020 END AS county_fips_2020,
          -- The largest number of voters taken off the list for any one reason.
          greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most,
          -- The same for mail ballots turned away.
-         greatest(t.mail_rej_late, t.mail_rej_novotersign, t.mail_rej_nomatchsign) AS rejected_most
+         greatest(t.mail_rej_late, t.mail_rej_novotersign, t.mail_rej_nomatchsign) AS rejected_most,
+         greatest(t.prov_tot, t.prov_countfull, t.prov_countpart, t.prov_rej) AS provisional_most,
+         (coalesce(t.remov_moved, 0) + coalesce(t.remov_death, 0) + coalesce(t.remov_convic, 0) + coalesce(t.remov_novote, 0)
+           > 1.05 * nullif(t.remov_tot, 0) + 20) IS TRUE AS reasons_above_total
   FROM timeseries t
+  LEFT JOIN worker_minimums m ON m."Year" = t."Year" AND m."State_Abbr" = t."State_Abbr"
   LEFT JOIN eavs_geo_bridge b ON b.eavs_row_id = t.eavs_row_id
 ), asked AS (
   SELECT * REPLACE (
            unless(regist_tot = 0 AND count(regist_tot) OVER state > 5 AND count(nullif(regist_tot, 0)) OVER state <= 1, regist_tot) AS regist_tot,
            unless(turnout_tot = 0 AND count(turnout_tot) OVER state > 5 AND count(nullif(turnout_tot, 0)) OVER state <= 1, turnout_tot) AS turnout_tot,
            unless(remov_tot = 0 AND count(remov_tot) OVER state > 5 AND count(nullif(remov_tot, 0)) OVER state <= 1, remov_tot) AS remov_tot,
-           unless(remov_moved = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_moved) AS remov_moved,
-           unless(remov_convic = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_convic) AS remov_convic,
-           unless(remov_death = 0 AND count(remov_death) OVER state > 5 AND count(nullif(remov_death, 0)) OVER state <= 1, remov_death) AS remov_death,
-           unless(remov_novote = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_novote) AS remov_novote,
+           unless(reasons_above_total OR remov_moved = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_moved) AS remov_moved,
+           unless(reasons_above_total OR remov_convic = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_convic) AS remov_convic,
+           unless(reasons_above_total OR remov_death = 0 AND (regist_tot > 20000 OR count(remov_death) OVER state > 5 AND count(nullif(remov_death, 0)) OVER state <= 1), remov_death) AS remov_death,
+           unless(reasons_above_total OR remov_novote = 0 AND count(removed_most) OVER state > 5 AND count(nullif(removed_most, 0)) OVER state <= 1, remov_novote) AS remov_novote,
            unless(confnotc_tot = 0 AND count(confnotc_tot) OVER state > 5 AND count(nullif(confnotc_tot, 0)) OVER state <= 1, confnotc_tot) AS confnotc_tot,
            unless(mail_trans_tot = 0 AND count(mail_trans_tot) OVER state > 5 AND count(nullif(mail_trans_tot, 0)) OVER state <= 1, mail_trans_tot) AS mail_trans_tot,
            unless(mail_ret = 0 AND count(mail_ret) OVER state > 5 AND count(nullif(mail_ret, 0)) OVER state <= 1, mail_ret) AS mail_ret,
@@ -40,7 +57,11 @@ WITH placed AS (
            unless(turnout_ed = 0 AND count(turnout_ed) OVER state > 5 AND count(nullif(turnout_ed, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_ed) AS turnout_ed,
            unless(turnout_mail = 0 AND count(turnout_mail) OVER state > 5 AND count(nullif(turnout_mail, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_mail) AS turnout_mail,
            unless(turnout_ev = 0 AND count(turnout_ev) OVER state > 5 AND count(nullif(turnout_ev, 0)) OVER state <= 1 AND "State_Abbr" IN ('IN', 'SD'), turnout_ev) AS turnout_ev,
-           unless(pworker_tot = 0 AND count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1, pworker_tot) AS pworker_tot),
+           -- Everyone may vote a regular ballot in these three states, so there no provisional ballots is a count.
+           unless(prov_tot = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_tot) AS prov_tot,
+           unless(prov_rej = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_rej) AS prov_rej,
+           unless(workers_are_minimum OR pworker_tot = 0 AND count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1, pworker_tot) AS pworker_tot,
+           unless(workers_are_minimum, pworker_ed) AS pworker_ed),
          (regist_tot = 0) IS TRUE AS filed_no_voters,
          (turnout_tot = 0) IS TRUE AS filed_no_ballots
   FROM placed

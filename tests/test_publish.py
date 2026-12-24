@@ -222,7 +222,7 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
 
     def found(expected: dict) -> list[str]:
         publish.EXPECTED.write_text(json.dumps(expected))
-        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new])
+        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
 
     place = {"State_Abbr": "PA", "Year": 2024}
     reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
@@ -243,19 +243,29 @@ def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
             "places": [number] + [100] * 49
         }
         pq.write_table(pa.table(rows), path)
-    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new])
+    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new], {})
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
 def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
-    new, old = tmp_path / "timeseries.parquet", tmp_path / "online" / "t"
+    descriptor = {
+        "tables": [{"table_name": "made-elsewhere", "contract_object": "made_elsewhere"}],
+        "identities": [
+            {"dataset": "made-elsewhere", "fields": [{"path": [{"field": name}]}]}
+            for name in ("eavs_row_id", "another_key")
+        ],
+    }
+    keys = publish.live_keys(descriptor)
+    assert keys == {"made_elsewhere": ["eavs_row_id"]}
+    new, old = tmp_path / "made_elsewhere.parquet", tmp_path / "online" / "t"
     monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
     publish.EXPECTED.write_text("{}")
     for path, ballots in ((old, [100, 90]), (new, [90, 100])):
         rows = {"eavs_row_id": ["a", "b"], "State_Abbr": ["OH", "OH"], "Year": [2024, 2024]}
         pq.write_table(pa.table(rows | {"ballots": ballots}), path)
-    found = publish.unexpected_changes(storage, {"timeseries": [{"remote_key": "t"}]}, [new])
+    live = {"made_elsewhere": [{"remote_key": "t"}]}
+    found = publish.unexpected_changes(storage, live, [new], keys)
     assert "IMPACT-DATA-CHANGED: ballots" in found[1]
 
 
@@ -277,7 +287,7 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     fakes = {
         "release": lambda *args: ({}, {}),
-        "live_descriptor": lambda *args: {"tables": []},
+        "live_descriptor": lambda *args: {"tables": [], "identities": []},
         "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
         "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],

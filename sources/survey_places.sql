@@ -6,13 +6,20 @@ WITH answered AS (
   SELECT place_id, years, "State_Abbr", rule = 'registered_voters_fit', rule = 'ballots_fit'
   FROM survey_answers
 ),
+-- The state's own count, where it takes the place of the survey's. It has to fit as well.
+official AS (
+  SELECT survey_row, max(official_ballots) AS ballots FROM survey_corrections
+  WHERE official_ballots IS NOT NULL GROUP BY survey_row
+),
 -- Some places answer in several rows. Their counts are added up.
 places AS (
   SELECT counts."Year", code.place_id, counts."State_Abbr",
     min(counts.office_name) AS office_name, min(code.county_fips_2022) AS county_fips_2022,
-    sum(counts.registered_voters) AS registered_voters, sum(counts.ballots) AS ballots
+    sum(counts.registered_voters) AS registered_voters,
+    sum(coalesce(official.ballots, counts.ballots)) AS ballots
   FROM survey_counts counts
   JOIN survey_place_codes code ON code.eavs_row_id = counts.eavs_row_id
+  LEFT JOIN official ON official.survey_row = regexp_replace(counts.eavs_row_id, '[|][0-9]+$', '')
   WHERE code.place_id IS NOT NULL
   GROUP BY 1, 2, 3
 ),

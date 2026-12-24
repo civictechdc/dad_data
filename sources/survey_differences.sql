@@ -9,7 +9,8 @@ WITH places AS (
     o.mail_counted AS original_mail_counted,
     o.provisional AS original_provisional
   FROM survey_counts s
-  JOIN survey_originals o ON o."Year" = s."Year" AND o.survey_code = split_part(s.eavs_row_id, '|', 3)
+  -- Wisconsin's codes have five digits in one file and ten in the other.
+  JOIN survey_originals o ON o."Year" = s."Year" AND o.survey_code = lpad(split_part(s.eavs_row_id, '|', 3), 10, '0')
 ),
 pairs AS (
   SELECT eavs_row_id, "Year", "State_Abbr", office_name, 'registered_voters' AS item, registered_voters AS survey_count, original_registered_voters AS original_count FROM places
@@ -26,8 +27,9 @@ SELECT p.eavs_row_id, p.item, p."Year", p."State_Abbr", p.office_name,
   coalesce(CAST(p.original_count AS DOUBLE), 0) AS original_count,
   EXISTS (
     SELECT 1 FROM survey_answers a
-    WHERE a.rule = 'same_as_original' AND a."State_Abbr" = p."State_Abbr" AND a.place_id = 'all'
+    WHERE a.rule = 'same_as_original' AND a."State_Abbr" = p."State_Abbr" AND a.place_id IN ('all', code.place_id)
       AND a.years = CAST(p."Year" AS VARCHAR)
   ) AS answered
 FROM pairs p
+LEFT JOIN survey_place_codes code ON code.eavs_row_id = p.eavs_row_id
 WHERE coalesce(CAST(p.survey_count AS DOUBLE), 0) <> coalesce(CAST(p.original_count AS DOUBLE), 0)
