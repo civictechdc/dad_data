@@ -4,6 +4,7 @@ import csv
 import json
 from pathlib import Path
 
+from ddk.odcs_sql_counters import row_rule
 from ddk.odcs_sql_runner import evaluate_catalog_quality
 import duckdb
 import pytest
@@ -21,7 +22,7 @@ FUNNEL = "mail_lifecycle_funnel_7state"
 
 def row_rules(table: str) -> list[dict]:
     rules = CONTRACTS[table]["schema"][0].get("quality", [])
-    return [rule for rule in rules if rule["type"] == "custom"]
+    return [rule for rule in rules if row_rule(rule)]
 
 
 def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) -> dict[str, int]:

@@ -141,14 +141,10 @@
         {
           "id": "every_state_and_year",
           "description": "Every state in the table has every year the table covers.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM (SELECT DISTINCT \"State_Abbr\" FROM ${object}) s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
-            "from": [
-              "checked_answers"
-            ]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT y.\"Year\", s.\"State_Abbr\" FROM (SELECT DISTINCT \"State_Abbr\" FROM ${object}) s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
         }
       ]
     }

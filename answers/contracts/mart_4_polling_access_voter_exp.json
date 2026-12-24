@@ -255,40 +255,26 @@
         {
           "id": "every_state_and_year",
           "description": "Every state has every year the table covers.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))",
-            "from": [
-              "checked_answers",
-              "dim_state"
-            ]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers", "dim_state"]}}]
         },
         {
           "id": "every_county",
           "description": "A state and year with any county has all of them.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT y.\"Year\", c.\"State_Abbr\", c.county_fips_2022, c.county_name FROM dim_county_2022 c JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) y ON y.\"State_Abbr\" = c.\"State_Abbr\" LEFT JOIN (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.county_fips_2022 = c.county_fips_2022 WHERE t.county_fips_2022 IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', c.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', c.county_fips_2022, ' %')))",
-            "from": [
-              "checked_answers",
-              "dim_county_2022"
-            ]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT y.\"Year\", c.\"State_Abbr\", c.county_fips_2022, c.county_name FROM dim_county_2022 c JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) y ON y.\"State_Abbr\" = c.\"State_Abbr\" LEFT JOIN (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.county_fips_2022 = c.county_fips_2022 WHERE t.county_fips_2022 IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_county' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', c.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', c.county_fips_2022, ' %')))) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers", "dim_county_2022"]}}]
         },
         {
           "id": "state_total_fits",
           "description": "A state's total is within 8 times its usual total in the elections up to eight years away.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "WITH totals AS (SELECT t.\"Year\", t.\"State_Abbr\", n.item, sum(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS total, count(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS counties FROM ${object} t CROSS JOIN (VALUES ('eavs_turnout_tot'), ('eavs_turnout_ed'), ('eavs_turnout_ev'), ('eavs_turnout_mail'), ('eavs_pworker_tot')) n(item) GROUP BY 1, 2, 3), fits AS (SELECT t.\"Year\", t.\"State_Abbr\", t.item, t.total, median(o.total) AS would_fit FROM totals t JOIN totals o ON o.\"State_Abbr\" = t.\"State_Abbr\" AND o.item = t.item AND o.\"Year\" <> t.\"Year\" AND abs(o.\"Year\" - t.\"Year\") <= 8 AND o.total IS NOT NULL AND o.counties * 2 >= t.counties WHERE t.total IS NOT NULL GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2) SELECT f.\"Year\", f.\"State_Abbr\", f.item, f.total, f.would_fit FROM fits f WHERE greatest(f.total, f.would_fit) >= 1000 AND (f.total > 8 * f.would_fit OR f.total * 8 < f.would_fit) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'state_total_fits' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', f.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(f.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', f.item, ' %')))",
-            "from": [
-              "checked_answers"
-            ]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH totals AS (SELECT t.\"Year\", t.\"State_Abbr\", n.item, sum(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS total, count(CASE n.item WHEN 'eavs_turnout_tot' THEN CAST(t.eavs_turnout_tot AS DOUBLE) WHEN 'eavs_turnout_ed' THEN CAST(t.eavs_turnout_ed AS DOUBLE) WHEN 'eavs_turnout_ev' THEN CAST(t.eavs_turnout_ev AS DOUBLE) WHEN 'eavs_turnout_mail' THEN CAST(t.eavs_turnout_mail AS DOUBLE) WHEN 'eavs_pworker_tot' THEN CAST(t.eavs_pworker_tot AS DOUBLE) END) AS counties FROM ${object} t CROSS JOIN (VALUES ('eavs_turnout_tot'), ('eavs_turnout_ed'), ('eavs_turnout_ev'), ('eavs_turnout_mail'), ('eavs_pworker_tot')) n(item) GROUP BY 1, 2, 3), fits AS (SELECT t.\"Year\", t.\"State_Abbr\", t.item, t.total, median(o.total) AS would_fit FROM totals t JOIN totals o ON o.\"State_Abbr\" = t.\"State_Abbr\" AND o.item = t.item AND o.\"Year\" <> t.\"Year\" AND abs(o.\"Year\" - t.\"Year\") <= 8 AND o.total IS NOT NULL AND o.counties * 2 >= t.counties WHERE t.total IS NOT NULL GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2) SELECT f.\"Year\", f.\"State_Abbr\", f.item, f.total, f.would_fit FROM fits f WHERE greatest(f.total, f.would_fit) >= 1000 AND (f.total > 8 * f.would_fit OR f.total * 8 < f.would_fit) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'state_total_fits' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', f.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(f.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', f.item, ' %')))) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
         }
       ]
     }

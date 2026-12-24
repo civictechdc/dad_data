@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 
+from ddk.odcs_sql_counters import row_rule
 from ddk.odcs_sql_runner import evaluate_catalog_quality
 import duckdb
 import httpx
@@ -383,12 +384,10 @@ def wrong_rows(folder: Path) -> list[str]:
     for dataset, file in zip(datasets, files.values(), strict=True):
         con.read_parquet(str(file)).create_view(dataset["name"])
     listed = {
-        (dataset["alias"], rule["id"]): rule["implementation"]["rows"].replace(
-            "${object}", dataset["name"]
-        )
+        (dataset["alias"], rule["id"]): found["rows"].replace("${object}", dataset["name"])
         for dataset in datasets
         for rule in dataset.get("quality", [])
-        if rule["type"] == "custom"
+        if (found := row_rule(rule))
     }
     lines = []
     for found in report["violations"]:

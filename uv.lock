@@ -273,7 +273,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=329a9d8fc5551b095549d9e2b1277124f09549bd" },
+    { name = "data-design-kit", git = "https://github.com/mikewolfd/data-design-kit?rev=cab1f0e13786d7fbe2451328a3f825f15a1146b0" },
     { name = "duckdb" },
     { name = "eavs", git = "https://github.com/mikewolfd/eavs_clc?rev=ed207ea455bb31fa1b1d2f2276138bd61300fea1" },
     { name = "httpx" },
@@ -292,7 +292,7 @@ dev = [
 [[package]]
 name = "data-design-kit"
 version = "0.3.4"
-source = { git = "https://github.com/mikewolfd/data-design-kit?rev=329a9d8fc5551b095549d9e2b1277124f09549bd#329a9d8fc5551b095549d9e2b1277124f09549bd" }
+source = { git = "https://github.com/mikewolfd/data-design-kit?rev=cab1f0e13786d7fbe2451328a3f825f15a1146b0#cab1f0e13786d7fbe2451328a3f825f15a1146b0" }
 dependencies = [
     { name = "blake3" },
     { name = "jsonschema" },
