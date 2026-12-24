@@ -1,20 +1,9 @@
--- Weekly Postal Service delivery scores by county. A three-digit ZIP area counts by how much of the
--- county's addresses it holds.
-WITH areas AS (
-  SELECT county_fips_2022, left(lpad(zip5, 5, '0'), 3) AS zip3, sum(coalesce(res_ratio, 0.0)) AS homes, sum(coalesce(tot_ratio, 0.0)) AS addresses
-  FROM hud_county_zip
-  WHERE left(county_fips_2022, 2) <> '00'
-  GROUP BY county_fips_2022, left(lpad(zip5, 5, '0'), 3)
-), weights AS (
-  -- A county with no homes is weighted by all of its addresses.
-  SELECT county_fips_2022, zip3, CASE WHEN sum(homes) OVER (PARTITION BY county_fips_2022) > 0 THEN homes ELSE addresses END AS weight
-  FROM areas
-), scores AS (
-  SELECT s.*, w.county_fips_2022,
-         CASE WHEN sum(w.weight) OVER (PARTITION BY s."Year", s.week, s.rptg_start_date, s.rptg_end_date, s.mail_class, w.county_fips_2022) > 0
-              THEN w.weight ELSE 1.0 END AS weight
+-- Weekly Postal Service delivery scores by county. A three-digit ZIP area counts by how many of the
+-- county's people live there.
+WITH scores AS (
+  SELECT s.*, z.county_fips_2022, z.people AS weight
   FROM usps_spm_zcta3 s
-  JOIN weights w ON w.zip3 = s.zcta3
+  JOIN zip3_counties z ON z.zip3 = s.zcta3
 ), counties AS (
   SELECT "Year", week, rptg_start_date, rptg_end_date, county_fips_2022, mail_class, count(DISTINCT zcta3) AS zcta3_count,
          sum(CASE WHEN geo_widened_flag THEN 0.0 ELSE weight END) / sum(weight) AS native,

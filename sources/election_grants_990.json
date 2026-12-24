@@ -1,0 +1,47 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_grants_990",
+  "version": "1.0.0",
+  "name": "Private grants for elections, from the funders' tax returns",
+  "status": "active",
+  "description": {
+    "purpose": "Every grant in the yearly tax returns of the two groups that gave money to election offices: the Center for Tech and Civic Life and the Center for Election Innovation and Research.",
+    "limitations": "The returns call the year their books open, so a 2020 return runs to January 2021 (Center for Tech and Civic Life) or June 2021 (Center for Election Innovation and Research). The Center for Tech and Civic Life's 2020 list is from its corrected return, which has 2,456 grants instead of 1,237. The Center for Election Innovation and Research's 2020 list adds up to $561,347 less than the total on its return. The second group's returns for 2023 on list no grants. Two other funders, Democracy Fund and Verified Voting, gave none to election offices."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.irs.gov/charities-non-profits/form-990-series-downloads"}],
+  "servers": [
+    {"server": "ctcl-2020", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202240249349300769_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt"], "absent": ["noncashassistanceamt"], "line": true, "add": {"funder": "Center for Tech and Civic Life", "year": 2020}}}]},
+    {"server": "ctcl-2021", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202223499349301237_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "CashGrantAmt", "NonCashAssistanceAmt"], "absent": ["ircsectiondesc"], "line": true, "add": {"funder": "Center for Tech and Civic Life", "year": 2021}}}]},
+    {"server": "ctcl-2022", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202313489349301851_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt", "NonCashAssistanceAmt"], "line": true, "add": {"funder": "Center for Tech and Civic Life", "year": 2022}}}]},
+    {"server": "ctcl-2023", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202443519349301654_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt", "NonCashAssistanceAmt"], "line": true, "add": {"funder": "Center for Tech and Civic Life", "year": 2023}}}]},
+    {"server": "ctcl-2024", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202543499349301484_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt", "NonCashAssistanceAmt"], "line": true, "add": {"funder": "Center for Tech and Civic Life", "year": 2024}}}]},
+    {"server": "ceir-2020", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202201329349306200_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "CashGrantAmt"], "absent": ["noncashassistanceamt", "ircsectiondesc"], "line": true, "add": {"funder": "Center for Election Innovation and Research", "year": 2020}}}]},
+    {"server": "ceir-2021", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202321249349302807_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt"], "absent": ["noncashassistanceamt"], "line": true, "add": {"funder": "Center for Election Innovation and Research", "year": 2021}}}]},
+    {"server": "ceir-2022", "type": "api", "location": "https://gt990datalake-rawdata.s3.amazonaws.com/EfileData/XmlFiles/202421349349303427_public.xml", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "xml", "rows": "RecipientTable", "columns": ["RecipientBusinessName.BusinessNameLine1Txt", "USAddress.CityNm", "USAddress.StateAbbreviationCd", "USAddress.ZIPCd", "IRCSectionDesc", "CashGrantAmt"], "absent": ["noncashassistanceamt"], "line": true, "add": {"funder": "Center for Election Innovation and Research", "year": 2022}}}]}
+  ],
+  "schema": [
+    {
+      "id": "election_grants_990",
+      "name": "election_grants_990",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 2616},
+        {"id": "totals", "description": "The Center for Tech and Civic Life's 2020 grants add up to the total on its return, $332,090,669.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT sum(grant_usd) AS usd FROM ${object} WHERE \"Year\" = 2020 AND funder = 'Center for Tech and Civic Life' HAVING sum(grant_usd) <> 332090669) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "funder", "logicalType": "string", "physicalType": "Utf8", "description": "The group that gave the money.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.funder"},
+        {"name": "grant_number", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "The grant's place in the return's list.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "whole(raw.line)"},
+        {"name": "recipient_name", "logicalType": "string", "physicalType": "Utf8", "description": "Who got the money, as the return names them. Long names may be cut short.", "required": true, "transformLogic": "raw.recipientbusinessname_businessnameline1txt"},
+        {"name": "recipient_type", "logicalType": "string", "physicalType": "Utf8", "description": "What the return calls the recipient, such as `COUNTY GOVERNMENT` or `501(C)(3)`.", "transformLogic": "raw.ircsectiondesc"},
+        {"name": "recipient_city", "logicalType": "string", "physicalType": "Utf8", "description": "The city in the recipient's address.", "transformLogic": "raw.usaddress_citynm"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "upper(raw.usaddress_stateabbreviationcd)"},
+        {"name": "recipient_zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code in the recipient's address.", "required": true, "transformLogic": "left(raw.usaddress_zipcd, 5)"},
+        {"name": "grant_usd", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars given, with the value of any goods or services.", "required": true, "transformLogic": "dollars(raw.cashgrantamt) + coalesce(dollars(raw.noncashassistanceamt), 0)"}
+      ]
+    }
+  ]
+}

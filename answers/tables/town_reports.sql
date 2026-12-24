@@ -14,13 +14,8 @@ WITH maine AS (
   WHERE kind IS NULL OR kind NOT IN ('STATE', 'COUNTY')
   GROUP BY "Year", "State_Abbr", code, coalesce(code, concat_ws('|', county_fips_2022, town_key(jurisdiction_name), kind))
 ), grants AS (
-  -- Names on grants often end with the office or the state, as in CITY OF CHELSEA MA - ELECTIONS.
-  SELECT "Year", "State_Abbr", county_fips_2022, total_grant_usd,
-         CASE WHEN regexp_like(short_name, '^$| OF$') THEN recipient_name ELSE short_name END AS name
-  FROM (
-    SELECT *, regexp_replace(recipient_name, '([\s,/-]+(\([^)]*\)|(DEPARTMENT|DEPT\.?) OF (ELECTIONS?|(TOWN|CITY) CLERK|FINANCE|VOTER REGISTRATION)|(BOARD|COMMISSION) OF (ELECTION COMMISSIONERS|ELECTIONS|REGISTRARS)|(TOWN AND CITY|CITY|TOWN|TOWNSHIP|VILLAGE|MUNICIPAL) CLERK(''?S)?|CLERK(''?S)?|REGISTRARS?''?S?( OF VOTERS)?|VOTER REGISTRATION|ELECTIONS?|OFFICE(ELECTIONS)?|ADMINISTRATION|COMMISSION|DEPARTMENT|DEPT\.?|BOARD|DIVISION|DEVSION|AUTHORITY|ACCOUNTING (&|AND) FINANCE|FINANCE|STATE DISBURSEMENT ACCOUNT|GENERAL FUND|TREASURER(''?S)?|CT|CONN\.?|CONNECTICUT|MA|MASS\.?|MASSACHUSETTS|ME|MAINE|NH|N\.H\.|NEW HAMPSHIRE|RI|R\.I\.|RHODE ISLAND|VT|VERMONT|WI|WIS\.?|WISCONSIN|IL|ILL\.?|ILLINOIS|MO|MISSOURI))+$', '') AS short_name
-    FROM local_grants
-  ) g
+  SELECT "Year", "State_Abbr", county_fips_2022, total_grant_usd, town_name AS name
+  FROM local_grants
   WHERE NOT regexp_like(recipient_name, '^(THE )?COUNTY OF\b')
     AND (NOT regexp_like(recipient_name, '\bCOUNTY\b') OR regexp_like(recipient_name, '^(THE )?((CHARTER )?TOWNSHIP|CITY|TOWN|VILLAGE|BOROUGH) OF\b'))
 ), results AS (

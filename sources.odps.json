@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "election_grants_990", "contractId": "urn:dad-data:contract:election_grants_990", "version": "1.0.0"},
+    {"name": "zip_county_people", "contractId": "urn:dad-data:contract:zip_county_people", "version": "1.0.0"},
+    {"name": "census_block_zips", "contractId": "urn:dad-data:contract:census_block_zips", "version": "1.0.0"},
     {"name": "county_deaths", "contractId": "urn:dad-data:contract:county_deaths", "version": "1.0.0"},
     {"name": "county_moves", "contractId": "urn:dad-data:contract:county_moves", "version": "1.0.0"},
     {"name": "voting_places_2026", "contractId": "urn:dad-data:contract:voting_places_2026", "version": "1.0.0"},
