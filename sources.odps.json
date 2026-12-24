@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "nyc_ballots_by_contest", "contractId": "urn:dad-data:contract:nyc_ballots_by_contest", "version": "1.0.0"},
+    {"name": "ballots_by_contest", "contractId": "urn:dad-data:contract:ballots_by_contest", "version": "1.0.0"},
+    {"name": "ballots_by_ranking", "contractId": "urn:dad-data:contract:ballots_by_ranking", "version": "1.0.0"},
     {"name": "lde_competitiveness_turnover", "contractId": "urn:dad-data:contract:lde_competitiveness_turnover", "version": "1.0.0"},
     {"name": "clark_nv_cvr_forensics", "contractId": "urn:dad-data:contract:clark_nv_cvr_forensics", "version": "1.0.0"},
     {"name": "medsl_2024_official_precinct", "contractId": "urn:dad-data:contract:medsl_2024_official_precinct", "version": "1.0.0"},

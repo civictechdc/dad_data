@@ -3077,74 +3077,42 @@
       "cd120_geoid": "text"
     }
   },
-  "ak_ballots": {
-    "made_by": "companions/cvr/stream_ak.py",
+  "ballots_by_contest": {
     "files": [
-      "ak_cvr_rcv_summary*.parquet"
+      "ballots_by_contest.parquet"
     ],
     "keys": [
-      "Year"
+      "Year",
+      "State_Abbr"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
+      "Year": "year",
+      "State_Abbr": "state",
+      "county": {
+        "rule": "county",
         "from": [
-          "Year",
-          "year",
-          "election_year"
+          "county_fips_2022"
         ]
       },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "ballots": "number",
       "under": {
         "rule": "number",
         "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
+          "blank_ballots"
         ]
       },
       "over": {
         "rule": "number",
         "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
+          "overvoted_ballots"
         ]
       },
-      "residual": {
-        "rule": "number",
-        "from": [
-          "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
-        ]
-      },
+      "rounds": "number",
       "exhausted": {
         "rule": "number",
         "from": [
-          "rcv_exhausted_ballots",
           "exhausted_ballots"
         ]
-      },
-      "is_rcv": {
-        "rule": "yes_no",
-        "missing": "true"
-      },
-      "rcv_rounds": {
-        "rule": "number",
-        "missing": "2"
       }
     }
   },
@@ -3277,139 +3245,27 @@
     }
   },
   "nyc_ballots": {
-    "made_by": "companions/cvr/stream_nyc.py",
     "files": [
-      "nyc_edlevel_residual_votes*.parquet"
+      "nyc_ballots_by_contest.parquet"
     ],
     "keys": [
       "Year"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "county": {
         "rule": "county",
         "from": [
-          "county_fips_2022",
-          "county_fips_2020"
+          "county_fips_2022"
         ]
       },
-      "under": {
-        "rule": "number",
-        "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
-        ]
-      },
+      "ballots": "number",
       "residual": {
         "rule": "number",
         "from": [
-          "residual_votes"
+          "lost_votes"
         ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
-        ]
-      }
-    }
-  },
-  "nyc_ranked_ballots": {
-    "made_by": "companions/cvr/stream_nyc.py",
-    "files": [
-      "nyc_rcv_cvr_exhaustion*.parquet"
-    ],
-    "keys": [
-      "Year"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "county": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips_2020"
-        ]
-      },
-      "under": {
-        "rule": "number",
-        "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
-        ]
-      },
-      "residual": {
-        "rule": "number",
-        "from": [
-          "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
-        ]
-      },
-      "exhausted": {
-        "rule": "number",
-        "from": [
-          "rcv_exhausted_ballots",
-          "exhausted_ballots"
-        ]
-      },
-      "rcv_rounds": {
-        "rule": "number",
-        "missing": "2"
       }
     }
   },
@@ -3592,55 +3448,6 @@
         "rule": "number",
         "from": [
           "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
-        ]
-      }
-    }
-  },
-  "minneapolis_ballots": {
-    "made_by": "not recorded",
-    "files": [
-      "minneapolis_rcv_cvrs_2009_2025_unified*.parquet"
-    ],
-    "keys": [
-      "Year"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "county": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips_2020"
-        ]
-      },
-      "under": {
-        "rule": "number",
-        "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
         ]
       },
       "ballots": {
