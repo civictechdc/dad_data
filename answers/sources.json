@@ -3752,7 +3752,6 @@
     }
   },
   "usps_fast_facility_routing": {
-    "made_by": "scripts/dreams/mail_eric_birdie/build_usps_rto_routing.py",
     "files": [
       "usps_fast_facility_routing_2026.parquet"
     ],

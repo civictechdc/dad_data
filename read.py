@@ -347,7 +347,12 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
     """A file with no separators. `columns` gives each column's first and last position in a line."""
-    lines = pa.array(content.decode(read.get("encoding", "utf8")).splitlines(), pa.string())
+    lines = pc.read_csv(
+        unpacked(content, read),
+        pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=["line"]),
+        pc.ParseOptions(delimiter="\x01", quote_char=False),
+        pc.ConvertOptions(column_types={"line": pa.string()}, null_values=[]),
+    )["line"]
     return pa.table(
         {
             name: pac.utf8_slice_codeunits(lines, first - 1, last)
@@ -581,7 +586,7 @@ READERS = {
     "ranked_votes": read_ranked_votes,
 }
 # These readers unzip a big file a piece at a time.
-STREAMED = ("csv", "cast_votes")
+STREAMED = ("csv", "cast_votes", "fixed")
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:

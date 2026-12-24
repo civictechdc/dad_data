@@ -19,6 +19,10 @@
     }
   },
   "artifacts": {
+    "census-zip-points-2026": {"kind": "dataset", "path": "sources/census_zip_points_2026.json", "object": "census_zip_points_2026", "catalogId": "urn:dad-data:dataset:census_zip_points_2026", "role": "source_record", "origin": "publisher"},
+    "usps-facilities": {"kind": "dataset", "path": "sources/usps_facilities.json", "object": "usps_facilities", "catalogId": "urn:dad-data:dataset:usps_facilities", "role": "source_record", "origin": "publisher"},
+    "usps-fast-facility-routing-2026": {"kind": "dataset", "path": "sources/usps_fast_facility_routing_2026.json", "object": "usps_fast_facility_routing_2026", "catalogId": "urn:dad-data:dataset:usps_fast_facility_routing_2026", "role": "derived", "origin": "rule"},
+    "usps-letter-routes": {"kind": "dataset", "path": "sources/usps_letter_routes.json", "object": "usps_letter_routes", "catalogId": "urn:dad-data:dataset:usps_letter_routes", "role": "source_record", "origin": "publisher"},
     "lde-competitiveness-turnover": {"kind": "dataset", "path": "sources/lde_competitiveness_turnover.json", "object": "lde_competitiveness_turnover", "catalogId": "urn:dad-data:dataset:lde_competitiveness_turnover", "role": "source_record", "origin": "publisher"},
     "clark-nv-cvr-forensics": {"kind": "dataset", "path": "sources/clark_nv_cvr_forensics.json", "object": "clark_nv_cvr_forensics", "catalogId": "urn:dad-data:dataset:clark_nv_cvr_forensics", "role": "source_record", "origin": "publisher"},
     "medsl-2024-official-precinct": {"kind": "dataset", "path": "sources/medsl_2024_official_precinct.json", "object": "medsl_2024_official_precinct", "catalogId": "urn:dad-data:dataset:medsl_2024_official_precinct", "role": "source_record", "origin": "publisher"},
