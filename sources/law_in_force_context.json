@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:law_in_force_context",
+  "version": "1.0.0",
+  "name": "Other state election rules since 2016",
+  "status": "active",
+  "description": {
+    "purpose": "When each state's rules on handling mail ballots, removing voters, joining ERIC, giving water to people in line and protecting minority voters took effect and ended.",
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). The site keeps adding and correcting records."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
+  "servers": [
+    {"server": "eric-member", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/eric_member.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]},
+    {"server": "line-warming", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/line_warming.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]},
+    {"server": "mail-checks", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/mail_checks.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]},
+    {"server": "mail-processing", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/mail_processing.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]},
+    {"server": "removal-trigger", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/removal_trigger.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]},
+    {"server": "state-vra", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/context/state_vra.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "layer", "value", "effective", "ends", "temporary", "supersedes"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "law_in_force_context",
+      "name": "law_in_force_context",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [{"id": "every_state", "description": "All 50 states and DC have each layer, except that North Dakota has no voter list to remove anyone from.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT layer, count(DISTINCT \"State_Abbr\") AS states FROM ${object} GROUP BY layer HAVING count(DISTINCT \"State_Abbr\") <> CASE layer WHEN 'removal_trigger' THEN 50 ELSE 51 END) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "every_layer", "description": "All 6 of them are there.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT count(DISTINCT layer) AS kinds FROM ${object} HAVING count(DISTINCT layer) <> 6) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "ends_after_it_starts", "description": "Nothing ends before it starts.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE end_date < effective_date) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The record's name on the site.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.id"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "layer", "logicalType": "string", "physicalType": "Utf8", "description": "What the rule is about, such as eric_member.", "required": true, "transformLogic": "code(raw.layer)"},
+        {"name": "value", "logicalType": "string", "physicalType": "Utf8", "description": "The rule, in the site's words.", "required": true, "transformLogic": "raw.value"},
+        {"name": "effective_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it took effect, or 2016-01-01 for one that was already in force.", "required": true, "transformLogic": "raw.effective"},
+        {"name": "end_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it ended. Empty if it is still in force.", "transformLogic": "raw.ends"},
+        {"name": "is_temporary", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether it was for a limited time, such as the pandemic.", "required": true, "transformLogic": "yes(raw.temporary)"},
+        {"name": "supersedes_event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The records it replaces, with semicolons between them.", "transformLogic": "raw.supersedes"}
+      ]
+    }
+  ]
+}

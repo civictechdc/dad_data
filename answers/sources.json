@@ -3923,7 +3923,6 @@
     }
   },
   "law_in_force_context": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_context.parquet"
     ],
