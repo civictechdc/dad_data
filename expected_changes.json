@@ -1,1 +1,128 @@
-{}
+{
+  "law_in_force_master_panel": {
+    "base": "8976cf7a5bf2b22bcd69066a282c7a1785a676c8196836da28f1f912bcd1770c",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_early_voting_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: early voting days in 51 states and years. New Jersey had none before 2021, so 2016 to 2020 are empty."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tpm_early_voting_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: early voting days in 51 states and years. New Jersey had none before 2021, so 2016 to 2020 are empty."},
+      {"rule": "IMPACT-DATA-BLANK", "column": "tpm_early_voting_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: early voting days in 51 states and years. New Jersey had none before 2021, so 2016 to 2020 are empty."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_early_voting", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: early voting in New Jersey, 2016 to 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_drop_boxes", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: drop boxes in DE, GA, KY, ND, NH, NV, OH and VT."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_mail_automatic", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: ballots mailed without a request in IL, MD, MN and SD."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_mail_cure", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: whether voters can fix a mail ballot in FL, GA, VA, MD, MS and NM."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_mail_cure_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: days to fix a mail ballot in DC, MT, NJ, NM, NV, FL, GA and MD."},
+      {"rule": "IMPACT-DATA-FILLED", "column": "tpm_mail_cure_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: days to fix a mail ballot in DC, MT, NJ, NM, NV, FL, GA and MD."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tpm_mail_cure_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: days to fix a mail ballot in DC, MT, NJ, NM, NV, FL, GA and MD."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "tpm_mail_cure_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: days to fix a mail ballot in DC, MT, NJ, NM, NV, FL, GA and MD."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_mail_receipt_deadline", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: when mail ballots had to arrive in Minnesota, 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_mail_receipt_deadline_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: when mail ballots had to arrive in Minnesota, 2020."},
+      {"rule": "IMPACT-DATA-FILLED", "column": "tpm_mail_receipt_deadline_days", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: when mail ballots had to arrive in Minnesota, 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_no_dpoc", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: proof of citizenship in Mississippi, 2016 to 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_options_offered", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: how many ways to vote a state offers, which follows from the rules above."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tpm_options_offered", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: how many ways to vote a state offers, which follows from the rules above."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "tpm_options_offered", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: how many ways to vote a state offers, which follows from the rules above."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_ballot_return_assistance", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: who may return another voter's ballot in Massachusetts, 2016 to 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_temporary_rules", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: rules that applied for a short time in FL, ID, MA, MD, MN, NC, NV, SD and VT."},
+      {"rule": "IMPACT-DATA-FILLED", "column": "tpm_temporary_rules", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: rules that applied for a short time in FL, ID, MA, MD, MN, NC, NV, SD and VT."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "active_temporary_rule_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: rules that applied for a short time in FL, ID, MA, MD, MN, NC, NJ, NV, SD and VT."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "active_temporary_rule_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: rules that applied for a short time in FL, ID, MA, MD, MN, NC, NJ, NV, SD and VT."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "active_judicial_override_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders that changed a rule in Florida 2016 and Minnesota 2020."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "active_judicial_override_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders that changed a rule in Florida 2016 and Minnesota 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_ctx_line_warming", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: food and water for voters in line in Wisconsin."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_ctx_mail_checks", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: how mail ballots are checked in Alabama and New Hampshire."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_ctx_mail_processing", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: when mail ballots are processed in Colorado, and in Florida and Kentucky in 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_ctx_removal_trigger", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: what starts a removal from the voter list in Hawaii, 2022 to 2026."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_covi_agreed_rules_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: New Jersey's rules, compared with the Cost of Voting Index for 2016 and 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_covi_disagreement_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: New Jersey's rules, compared with the Cost of Voting Index for 2016 and 2020."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tpm_covi_disagreement_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: New Jersey's rules, compared with the Cost of Voting Index for 2016 and 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tpm_covi_disagreement_rules", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: New Jersey's rules, compared with the Cost of Voting Index for 2016 and 2020."},
+      {"rule": "IMPACT-DATA-FILLED", "column": "tpm_covi_disagreement_rules", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: New Jersey's rules, compared with the Cost of Voting Index for 2016 and 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "pre_election_judicial_events_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders before the election in Arizona 2024, Florida 2016 and Ohio 2016."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "pre_election_judicial_events_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders before the election in Arizona 2024, Florida 2016 and Ohio 2016."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "pre_election_he2020_cases_count", "reason": "Healthy Elections cases filed in Washington, DC, now have DC as their place. The old file left it empty."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "pre_election_he2020_cases_count", "reason": "Healthy Elections cases filed in Washington, DC, now have DC as their place. The old file left it empty."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "post_election_90d_he2020_cases_count", "reason": "Healthy Elections cases filed in Washington, DC, now have DC as their place. The old file left it empty."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "post_election_90d_he2020_cases_count", "reason": "Healthy Elections cases filed in Washington, DC, now have DC as their place. The old file left it empty."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "vv_recount_automatic_close_margin_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts required by a close result in AK, MD, NC, NE, NY and RI. Empty where the list gives only a margin."},
+      {"rule": "IMPACT-DATA-BLANK", "column": "vv_recount_automatic_close_margin_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts required by a close result in AK, MD, NC, NE, NY and RI. Empty where the list gives only a margin."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "vv_recount_automatic_close_margin_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts required by a close result in AK, MD, NC, NE, NY and RI. Empty where the list gives only a margin."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "vv_recount_automatic_close_margin_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts required by a close result in AK, MD, NC, NE, NY and RI. Empty where the list gives only a margin."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "vv_recount_candidate_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that a candidate asks for in CA, IL, PA and TN."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "vv_recount_candidate_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that a candidate asks for in CA, IL, PA and TN."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "vv_recount_candidate_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that a candidate asks for in CA, IL, PA and TN."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "vv_recount_voter_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that voters ask for in CO, NC, ND, NY and TN."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "vv_recount_voter_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that voters ask for in CO, NC, ND, NY and TN."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "vv_recount_voter_initiated_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: recounts that voters ask for in CO, NC, ND, NY and TN."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "vv_rla_authorized_or_required_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: risk-limiting audits in New Mexico (none in law) and Tennessee (in law)."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "vv_rla_authorized_or_required_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: risk-limiting audits in New Mexico (none in law) and Tennessee (in law)."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "vv_rla_authorized_or_required_flag", "reason": "Recount and audit rules now come from the lists on Verified Voting's page for each state. The old code guessed them from the page's text: risk-limiting audits in New Mexico (none in law) and Tennessee (in law)."}
+    ]
+  },
+  "mart_2_mail_rejection_lost_votes": {
+    "base": "dec6a59bd79ffe1dfd60f50ad7f98cbd30f2d2ad1ca966cb03e38eb1dbf2e645",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "lif_mail_cure_flag", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: whether voters could fix a mail ballot in Florida 2016, Georgia 2016 and 2018, and Maryland 2020."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "lif_mail_cure_flag", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: whether voters could fix a mail ballot in Florida 2016, Georgia 2016 and 2018, and Maryland 2020."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "lif_mail_receipt_deadline_kind", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: when mail ballots had to arrive in Minnesota, 2020."}
+    ]
+  },
+  "mart_3_list_maintenance_policy": {
+    "base": "f05a97a03ab7f0b29192ab2fb3b832c97ccc4b52f038199d2983a35069350dd0",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "lif_pre_election_judicial_events_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders before the election in Arizona 2024, Florida 2016 and Ohio 2016."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "lif_pre_election_judicial_events_count", "reason": "Times, Places and Manner has corrected its list of state election rules since the live release: court orders before the election in Arizona 2024, Florida 2016 and Ohio 2016."}
+    ]
+  },
+  "mart_4_polling_access_voter_exp": {
+    "base": "1e89cf6f9598976e1d3ab6718e3e8aa700a7d1694d0648d027bb400fec95f4e2",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "nc_polling_site_exit_rate_next_cycle", "reason": "One county's share of polling places that closed after 2022 differs, now that places are read from North Carolina's own lists."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "publici_state_site_count", "reason": "One building with several ZIP codes in a state's file counted as several polling places. Now it counts once."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tenex_ed_checkins_total", "reason": "Travis County, Texas: the file has Election Day 2024 twice, and the old code kept the wrong list (552 check-ins, not 97,409)."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tenex_ed_checkins_total", "reason": "Travis County, Texas: the file has Election Day 2024 twice, and the old code kept the wrong list (552 check-ins, not 97,409)."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "tenex_hourly_telemetry_available_flag", "reason": "Pima County, Arizona: the 2024 file has only early voting, so it has no Election Day hours."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "tenex_hourly_telemetry_available_flag", "reason": "Pima County, Arizona: the 2024 file has only early voting, so it has no Election Day hours."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "tenex_hourly_telemetry_available_flag", "reason": "Pima County, Arizona: the 2024 file has only early voting, so it has no Election Day hours."}
+    ]
+  },
+  "mart_5_tech_audits_certification": {
+    "base": "aa64a8f2c2965e610e148e9ea687c74f3fba0182bd4116e36de00497eb72f9ff",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "state_rla_contests_audited", "reason": "New Mexico 2024: the old number counted each contest once in every precinct (160). Now each contest counts once (24), as in the other states."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "state_rla_contests_audited", "reason": "New Mexico 2024: the old number counted each contest once in every precinct (160). Now each contest counts once (24), as in the other states."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "state_rla_batches_or_precincts_audited", "reason": "New Mexico 2024: the old code missed five precincts that were audited after the primary (99, now 104)."}
+    ]
+  },
+  "mart_6_governance_finance_shocks": {
+    "base": "41c142137f6aeea621add4adf97506e6b43d5ac039de766a675f926150d5cfef",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "lde_contested_share", "reason": "The study spells some county names two ways, so the old file had two rows for a county and averaged them. Now each race counts once."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "lde_incumbent_turnover_rate", "reason": "The study spells some county names two ways, so the old file had two rows for a county and averaged them. Now each race counts once."}
+    ]
+  },
+  "usps_rto_county_exposure_2026": {
+    "base": "6e47f69b1fc6d550002b3f4fb9d40f4d47a17f07c43870f2b58418a9712cda2d",
+    "accept": [
+      {"rule": "IMPACT-DATA-CHANGED", "column": "cross_state_processing_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "cross_state_processing_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "imb_probe_sampling_stratum", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "rto_postmark_lag_risk_tier", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "is_rto_gt50mi_any_corridor_county", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "is_rto_gt50mi_any_corridor_county", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "is_rto_gt50mi_any_corridor_county", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "is_rto_gt50mi_majority_county", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "is_rto_gt50mi_majority_county", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "max_zip_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "min_zip_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "min_zip_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "min_zip_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "res_weighted_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "res_weighted_dist_to_hub_miles", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "rto_gt50mi_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "rto_gt50mi_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-ZERO", "column": "rto_gt50mi_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "sdc_delivery_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-SHIFT", "column": "sdc_delivery_res_share", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."},
+      {"rule": "IMPACT-DATA-CHANGED", "column": "zip5_count_mapped", "reason": "Distances and delivery centers now come from the Postal Service's own files. The old table put a plant or a PO box with no Census area at the center of its county, and looked at only one of the offices that deliver to a ZIP code."}
+    ]
+  }
+}

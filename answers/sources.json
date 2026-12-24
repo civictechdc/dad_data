@@ -1118,29 +1118,17 @@
       "eric_membership_status": "label"
     }
   },
-  "polling_registry": {
-    "made_by": "companions/shocks_polls/polling_registry_30.py",
+  "voting_places_2026": {
     "files": [
-      "polling_places_national_registry*.parquet"
+      "voting_places_2026.parquet"
     ],
     "columns": {
       "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
+        "rule": "county"
       },
-      "site_type": "text",
-      "ada_accessible": "number",
-      "feed": {
-        "rule": "label",
-        "from": [
-          "feed_id",
-          "source_feed"
-        ]
-      }
+      "kind": "text",
+      "place": "text",
+      "is_accessible": "yes_no"
     }
   },
   "fl_ev_dropbox_pdf": {
@@ -1194,6 +1182,12 @@
           "county_fips_2022",
           "county_fips",
           "county_fips_2020"
+        ]
+      },
+      "place": {
+        "rule": "text",
+        "from": [
+          "address"
         ]
       }
     }
