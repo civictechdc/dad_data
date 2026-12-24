@@ -8,7 +8,7 @@ WITH rates AS (
   WHERE topic = 'polling'
   GROUP BY "Year", "State_Abbr", county_fips_2022
 ), publici AS (
-  SELECT "Year", "State_Abbr", sum(distinct_site_count) AS publici_state_site_count,
+  SELECT "Year", "State_Abbr", CASE WHEN count(distinct_site_count) = count(*) THEN sum(distinct_site_count) END AS publici_state_site_count,
          sum(distinct_precinct_count) AS publici_state_precinct_count
   FROM listed_polling_places
   GROUP BY "Year", "State_Abbr"
