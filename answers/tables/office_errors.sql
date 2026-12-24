@@ -1,7 +1,6 @@
 -- Known errors that affect one town or city in one year.
-SELECT "Year", "State_Abbr", place AS fips_10_digit,
-       bool_or(rule = 'all_juris_fips10_keys') AS any_error,
-       bool_or(rule = 'mart3_mask_juris_fips10') AS registration_error
+SELECT "Year", "State_Abbr", fips_10_digit, true AS any_error,
+       bool_or(array_has(marks, 'registration') AND right(fips_10_digit, 5) <> '00000') AS registration_error
 FROM known_errors
-WHERE length(place) = 10
-GROUP BY "Year", "State_Abbr", place
+WHERE fips_10_digit IS NOT NULL
+GROUP BY "Year", "State_Abbr", fips_10_digit

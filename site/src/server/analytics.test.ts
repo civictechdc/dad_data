@@ -184,6 +184,7 @@ test('erratumMatchesPlace scopes jurisdiction errata by county FIPS and measure 
     state_abbr: 'TX',
     years: '2024',
     scope: 'jurisdiction',
+    places: '4820100000',
     affected_columns: 'rej_tot;rej_late_tot',
     evidence_summary: 'Harris County TX (4820100000) reports UOCAVA rej_late_tot=585 exceeding rej_tot=359.',
   };

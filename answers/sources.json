@@ -2512,6 +2512,8 @@
       "state_abbr": "text",
       "years": "text",
       "scope": "text",
+      "places": "text",
+      "marks": "text",
       "affected_columns": "text"
     }
   },
