@@ -1252,7 +1252,6 @@
     }
   },
   "fl_ev_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
