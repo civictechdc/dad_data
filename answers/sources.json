@@ -3631,7 +3631,7 @@
       "precinct_id": "text",
       "facility_name": "text",
       "facility_street_address": "text",
-      "facility_zip": "text",
+      "place_status": "text", "facility_zip": "text",
       "precinct_name": "text"
     }
   },
