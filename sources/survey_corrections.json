@@ -9,9 +9,9 @@
     "purpose": "Every count in the federal election survey that is known to be wrong, with its line in the list of known errors.",
     "limitations": "Leaves out the lines about county and state totals, which only the website uses."
   },
-  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv"}],
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/answers/assets/corrections.csv"}],
   "servers": [
-    {"server": "list", "type": "api", "location": "https://raw.githubusercontent.com/mikewolfd/eavs_clc/a3c57d12b6e523e8c4b87a8a0584858eb25b2b6a/eavs/assets/corrections.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+    {"server": "list", "type": "local", "path": "answers/assets/corrections.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
   ],
   "schema": [
     {

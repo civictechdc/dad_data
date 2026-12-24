@@ -63,6 +63,7 @@ SQL_TYPES = {
 }
 # What says which place a row is about. The first that a table has counts.
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
+TIME_LIMIT = 30 * 60  # seconds. A build takes 2 to 5 minutes, but DocSpec has hung once.
 FINISHED = "finished.json"  # written beside the tables when all of them are built and checked
 REASONS = HERE / "checked_answers.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
@@ -131,8 +132,6 @@ def absent_columns(name: str, schemas: list[pa.Schema]) -> list[str]:
 def source_sql(name: str, files: list[tuple[str, pa.Schema, Path]]) -> str:
     """One SELECT per file. A missing column, or a missing file, gives empty values."""
     columns = SOURCES[name]["columns"]
-    if files and (absent := absent_columns(name, [schema for _, schema, _ in files])):
-        raise ValueError(f"{name} has no column for {', '.join(absent)}; was it renamed?")
     selects = []
     for table, schema, path in files or [(None, pa.schema([]), None)]:
         parts = []
@@ -298,7 +297,7 @@ def job(
         raise ValueError(f"both a source and a table: {', '.join(sorted(both))}")
     folder.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
-    inputs, steps, done, uses, missing = [], [], set(), Counter(), []
+    inputs, steps, done, uses, missing, absent = [], [], set(), Counter(), [], []
 
     def add(name: str, above: tuple[str, ...] = ()) -> None:
         if name in done:
@@ -318,6 +317,8 @@ def job(
                 found.append((f"{name}_file_{i}", pq.read_schema(path), path))
             if not found:
                 missing.append(name)
+            elif lacks := absent_columns(name, [schema for _, schema, _ in found]):
+                absent.append(f"{name} ({', '.join(lacks)})")
             step = {"name": name, "sql": source_sql(name, found)}
         elif name in TABLES:
             step, reads = table_step(name)
@@ -333,6 +334,8 @@ def job(
 
     for name in names:
         add(name)
+    if absent:
+        raise ValueError(f"no file has these columns, were they renamed? {'; '.join(absent)}")
     needed = [name for name in missing if "optional" not in SOURCES[name]]
     if needed and not allow_missing:
         wanted = [
@@ -558,7 +561,12 @@ def main() -> None:
     for name in names:
         (folder / f"{name}.parquet").unlink(missing_ok=True)
     command = [DOCSPEC, "--limits", str(ROOT / "limits.json"), "job", "--spec", str(spec)]
-    done = subprocess.run(command, check=False, cwd=ROOT, capture_output=True, text=True)
+    try:
+        done = subprocess.run(
+            command, check=False, cwd=ROOT, capture_output=True, text=True, timeout=TIME_LIMIT
+        )
+    except subprocess.TimeoutExpired:
+        sys.exit(f"DocSpec was stopped after {TIME_LIMIT // 60} minutes. Run it again.")
     if done.returncode:
         found = re.search(r'"message": (".*")', done.stdout)
         reason = json.loads(found[1]) if found else done.stderr[-3000:] + done.stdout[-3000:]

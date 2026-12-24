@@ -473,7 +473,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       label: 'Known reporting errors',
       value: String(store.errataRows.length),
       detail: 'Problems we found in the survey, all years',
-      technical: 'eavs/assets/upstream_errata.csv',
+      technical: 'answers/assets/upstream_errata.csv',
     },
   ];
 }

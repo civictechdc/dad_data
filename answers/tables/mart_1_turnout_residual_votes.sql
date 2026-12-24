@@ -29,7 +29,7 @@ WITH overseas_national AS (
          q.sdr_election_day_share, q.sdr_non_election_day_share, q.sdr_rate_exceeds_one_flag,
          e.any_error IS TRUE AS any_error,
          e.turnout_error IS TRUE AS turnout_error,
-         e.blanks_in_other IS TRUE OR c.blanks_in_other IS TRUE AS blanks_in_other
+         e.blanks_in_other IS TRUE AS blanks_in_other
   FROM state_totals s
   LEFT JOIN uf_vep u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
   LEFT JOIN mit_epi p ON p."Year" = s."Year" AND p."State_Abbr" = s."State_Abbr"
