@@ -70,7 +70,7 @@ WITH rates AS (
          d.* EXCEPT ("Year", county_fips_2020), d.county_fips_2020 IS NOT NULL AS has_chen_2016_wait_times,
          x.tenex_ed_checkins_total, x."Year" IS NOT NULL AS tenex_hourly_telemetry_available_flag,
          y.* EXCEPT ("Year", county_fips_2022), u.* EXCEPT ("Year", county_fips_2022),
-         v.voters AS in_person, e.pollworker_floor, e.pollworker_swap, e.zero_pollworkers,
+         v.voters AS in_person, v.matched_voters, v.workers AS matched_workers, e.pollworker_floor, e.pollworker_swap, e.zero_pollworkers,
          z.pollworker_swap IS TRUE AS county_pollworker_swap
   FROM county_totals c
   LEFT JOIN rates r ON r."Year" = c."Year" AND r."State_Abbr" = c."State_Abbr" AND r.county_fips_2022 = c.county_fips_2022
@@ -98,7 +98,8 @@ WITH rates AS (
   LEFT JOIN nc y ON y."Year" = c."Year" AND y.county_fips_2022 = c.county_fips_2022
   LEFT JOIN county_rurality u ON u."Year" = c."Year" AND u.county_fips_2022 = c.county_fips_2022
 ), checked AS (
-  SELECT *, CASE WHEN eavs_pworker_tot >= 1 THEN in_person / eavs_pworker_tot END AS voters_per_worker,
+  SELECT *, -- Voters and poll workers of the same offices, which must have at least half of the county's workers.
+         CASE WHEN eavs_pworker_tot >= 1 AND matched_workers >= eavs_pworker_tot / 2 THEN matched_voters / matched_workers END AS voters_per_worker,
          rate_is_partial IS TRUE OR array_has_any(partly, make_array(
            'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'regist_actv', 'regist_tot', 'mail_ret', 'dropbox_tot',
            'mail_ret_dropbox_tot', 'pworker_tot', 'pworker_new', 'pollplace_ed_tot')) AS is_partly

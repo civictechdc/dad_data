@@ -10,7 +10,8 @@ export function perHundred(rate: number): string {
   if (per100 >= 9.5) return `about ${Math.round(per100)} in every 100`;
   if (per100 >= 0.95) return `about ${Number(per100.toFixed(1))} in every 100`;
   if (per100 >= 0.095) return `about ${Math.round(rate * 1000)} in every 1,000`;
-  if (rate > 0) return `about ${Math.max(1, Math.round(rate * 10_000))} in every 10,000`;
+  if (rate >= 0.00005) return `about ${Math.round(rate * 10_000)} in every 10,000`;
+  if (rate > 0) return 'fewer than 1 in every 10,000';
   return 'none';
 }
 

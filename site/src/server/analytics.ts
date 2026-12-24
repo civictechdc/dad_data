@@ -373,7 +373,7 @@ export function hasBallotCuring(raw: unknown): boolean {
 }
 
 /**
- * Parses Law-in-Force `tpm_same_day_registration` codes (`yes`, `early_voting_only`, `no`).
+ * Parses Law-in-Force `tpm_same_day_registration` codes (`yes`, `early_voting_only`, `no`, `no_registration`).
  */
 export function hasSameDayRegistration(raw: unknown): boolean {
   if (raw === null || raw === undefined) return false;
@@ -888,6 +888,7 @@ const POLICY_VALUE_LABELS: Record<string, string> = {
   permanent_unless_restored: 'Permanent unless individually restored',
   never_lost: 'Never lost',
   yes: 'Yes',
+  no_registration: 'Voters don\'t have to register',
   no: 'No',
   true: 'Yes',
   false: 'No',
@@ -936,8 +937,7 @@ export function formatPolicyRuleValue(raw: unknown, daysRaw?: unknown, policyKey
   const days = cleanNumeric(daysRaw);
   if (days !== null && days > 0) {
     const count = `${Math.round(days)} ${Math.round(days) === 1 ? 'day' : 'days'}`;
-    // The law sets a minimum in some states and a maximum in others, so this doesn't say which.
-    return `${base} (${pKey === 'early_voting' ? `${count} under state law` : count})`;
+    return `${base} (${count})`;
   }
   return base;
 }

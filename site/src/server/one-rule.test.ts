@@ -172,16 +172,16 @@ test('the provisional ballot counts say what they count, and agree with each oth
   assert.ok(share.denominator! > 1_600_000 && share.numerator! < 500_000);
   const votes = (await getTopicDetail('votes'))!.kpis.find((k) => k.label === 'Provisional ballots rejected')!;
   assert.match(votes.detail, /^Of 1\.7M backup ballots cast at the polls/);
-  const counties = (await getQuestionDetail('provisional'))!.kpis.flatMap((k) => /([\d,]+)(?: of [\d,]+)? counties/.exec(k.detail)?.[1] ?? []);
-  assert.equal(counties.length, 2);
-  assert.equal(new Set(counties).size, 1);
+  const question = (await getQuestionDetail('provisional'))!.kpis.find((k) => k.label === votes.label)!;
+  assert.deepEqual([question.value, question.detail], [votes.value, votes.detail]);
 });
 
 test('Election Day registration counts D.C. by name and leaves out early voting only', async () => {
   const laws = (await getTopicDetail('laws'))!;
   const rule = laws.panels.find((p) => p.id === 'in-force')!;
-  assert.equal(rule.bars!.find((b) => /Election Day/.test(b.label))!.formatted, '22 states and D.C.');
+  assert.equal(rule.bars!.find((b) => /Election Day/.test(b.label))!.formatted, '21 states and D.C.');
   assert.match(rule.note!, /North Carolina/);
+  assert.match(rule.note!, /North Dakota either way/);
 });
 
 test("a county lists its own reporting errors, not another county's, and names a town missing from its totals", async () => {

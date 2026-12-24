@@ -3,13 +3,14 @@
 
 import { formatMeasureValue } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing, type RateKey } from './offices.js';
+import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'Not reported',
   left_out: 'Left out',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
+  incomplete: 'Not reported in full',
   few_offices: 'Too few reported',
   too_small: 'Too small to say',
   other_years: 'Not checked',
@@ -17,12 +18,13 @@ export const MISSING_LABEL: Record<Missing, string> = {
 };
 
 /** What a rate divides by, for a place that had none of it. */
-const NONE_OF: Partial<Record<RateKey, string>> = {
+const NONE_OF: Record<string, string> = {
   mail_rejection_rate: 'no mail ballots sent back',
   mail_return_rate: 'no mail ballots sent out',
   provisional_share_rejected: 'no provisional ballots',
   uocava_rejection_rate: 'no ballots sent back by military and overseas voters',
   voters_per_polling_place: 'almost no votes cast in person on Election Day',
+  voters_per_pollworker: 'almost no votes cast in person',
 };
 
 const isSurvey = (key: string) => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
@@ -38,7 +40,9 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'mismatch':
       return { label, sentence: `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.` };
     case 'none_to_count':
-      return { label, sentence: `${place} reported ${(isRateKey(key) && NONE_OF[key]) || 'none'} for ${year}, so there is no rate to show.` };
+      return { label, sentence: `${place} reported ${NONE_OF[key] ?? 'none'} for ${year}, so there is no rate to show.` };
+    case 'incomplete':
+      return { label, sentence: `${place} reported only some of the counts we need for ${year}, so there is no number to show.` };
     case 'few_offices':
       return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
     case 'too_small':

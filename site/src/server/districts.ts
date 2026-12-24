@@ -187,7 +187,10 @@ export async function districtsInCounty(store: CoreStore, fips: string): Promise
 function wrongCountsIn(store: CoreStore, ds: DistrictStore, geoid: string, year: number, key: RateKey): string[] {
   return (ds.partsByGeoid.get(geoid) ?? [])
     .filter((p) => p.shareOfDistrict >= SMALL_PART)
-    .filter((p) => store.countyYearMap.get(`${year}:${p.fips}`)?.heldBack?.counts.some((c) => RATES[key].uses.includes(c)))
+    .filter((p) => {
+      const county = store.countyYearMap.get(`${year}:${p.fips}`);
+      return county?.heldBack?.counts.some((c) => RATES[key].uses.includes(c)) || county?.rates[key]?.missing === 'mismatch';
+    })
     .map((p) => store.countiesByFips.get(p.fips)?.name ?? p.fips);
 }
 

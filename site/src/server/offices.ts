@@ -95,6 +95,8 @@ export type Missing =
   | 'mismatch'
   /** Reported as zero of the thing the rate divides by, such as no mail ballots sent back. */
   | 'none_to_count'
+  /** One of the counts behind the rate was not reported. */
+  | 'incomplete'
   /** Reported by offices with too few of the area's voters. */
   | 'few_offices'
   /** Reported, but too small for a rate to mean much. */
