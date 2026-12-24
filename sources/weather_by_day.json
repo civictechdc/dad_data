@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:weather_by_day",
+  "version": "1.0.0",
+  "name": "Weather in each county before Election Day",
+  "status": "active",
+  "description": {
+    "purpose": "The rain and the highest and lowest temperature in each county on each November election day and the 14 days before it.",
+    "limitations": "Covers the 48 states that touch each other, and Washington, DC. NOAA works out each county's average from a map with squares of about 5 kilometers, which it fills in from weather stations. Has no snow. Uses Connecticut's old counties."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncei.noaa.gov/products/land-based-station/nclimgrid-daily"}],
+  "servers": [
+    {"server": "county-averages", "type": "api", "location": "https://noaa-nclimgrid-daily-pds.s3.amazonaws.com/access/averages/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "file": "{year}/{item}-{year}{month}-cty-scaled.csv", "each": {"year": [2004, 2006, 2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026], "month": ["10", "11"], "item": ["tmax", "tmin", "prcp"]}, "names": ["level", "code", "place", "file_year", "file_month", "measure"], "stack": {"day": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"]}, "missing": ["-999.99"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "weather_by_day",
+      "name": "weather_by_day",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"days_before": "CAST(election_day(whole(raw.year)) AS INT) - CAST(make_date(whole(raw.year), whole(raw.month), 1) AS INT) - whole(raw.day) + 1"}, "where": "raw.value IS NOT NULL AND raw.days_before BETWEEN 0 AND 14", "group": true}}],
+      "quality": [
+        {"id": "every_day", "description": "Every county has all 15 days.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", county_code FROM ${object} GROUP BY 1, 2, 3 HAVING count(*) <> 15) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "low_below_high", "description": "The lowest temperature is not above the highest.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE low_c > high_c) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "left(raw.place, 2)"},
+        {"name": "county_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}$"}, "physicalType": "Utf8", "description": "The last three digits of the county's Census code. NOAA numbers the states in its own way, so its first two digits aren't the Census ones. It gives Washington, DC, the code 511, which is 001 here.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "CASE WHEN left(raw.place, 2) = 'DC' THEN '001' ELSE right(raw.code, 3) END"},
+        {"name": "days_before", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0, "maximum": 14}, "physicalType": "Int64", "description": "Days until Election Day. 0 is Election Day.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.days_before"},
+        {"name": "high_c", "logicalType": "number", "logicalTypeOptions": {"minimum": -50, "maximum": 55}, "physicalType": "Float64", "description": "The highest temperature, in degrees Celsius.", "required": true, "transformLogic": "max(CASE WHEN raw.item = 'tmax' THEN number(raw.value) END)"},
+        {"name": "low_c", "logicalType": "number", "logicalTypeOptions": {"minimum": -55, "maximum": 45}, "physicalType": "Float64", "description": "The lowest temperature, in degrees Celsius.", "required": true, "transformLogic": "max(CASE WHEN raw.item = 'tmin' THEN number(raw.value) END)"},
+        {"name": "rain_mm", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Rain and melted snow, in millimeters.", "required": true, "transformLogic": "max(CASE WHEN raw.item = 'prcp' THEN number(raw.value) END)"}
+      ]
+    }
+  ]
+}

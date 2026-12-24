@@ -19,7 +19,7 @@ WITH renamed AS (
   SELECT county_fips_2022 AS code, CAST(NULL AS VARCHAR) AS name, 9 AS list FROM county_cvap
   UNION ALL SELECT county_fips_2022, name, 2 FROM usda_rucc
   UNION ALL SELECT county_fips_2022, name, 3 FROM usda_uic
-  UNION ALL SELECT county_fips_2022, trim(replace(county_name, ' (part)', '')), 4 FROM county_to_cd_vap_weights
+  UNION ALL SELECT county_fips_2022, NULL, 9 FROM county_district_people
 ), codes AS (
   SELECT code, name, is_2020 AS in_2020, NOT is_2020 AS in_2022, 0 AS list FROM connecticut
   UNION ALL SELECT county_fips_2020, CASE WHEN geo_resolution = 'county' THEN initcap(jurisdiction_name) END, true, false, 1 FROM historical_places

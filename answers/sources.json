@@ -1347,78 +1347,25 @@
       }
     }
   },
-  "noaa_weather": {
-    "made_by": "not recorded",
+  "election_weather": {
     "files": [
-      "noaa_ghcn_election_day_county*.parquet"
+      "election_weather.parquet"
+    ],
+    "keys": [
+      "Year",
+      "county_fips_2022"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "ghcn_ed_station_count": {
-        "rule": "number",
-        "from": [
-          "ed_station_count"
-        ]
-      },
-      "ghcn_ed_prcp_mean_mm": {
-        "rule": "number",
-        "from": [
-          "ed_prcp_mean_mm"
-        ]
-      },
-      "ghcn_ed_snow_mean_mm": {
-        "rule": "number",
-        "from": [
-          "ed_snow_mean_mm"
-        ]
-      },
-      "ghcn_ed_tmax_mean_c": {
-        "rule": "number",
-        "from": [
-          "ed_tmax_mean_c"
-        ]
-      },
-      "ghcn_ed_tmin_mean_c": {
-        "rule": "number",
-        "from": [
-          "ed_tmin_mean_c"
-        ]
-      },
-      "ghcn_ev_prcp_mean_daily_mm": {
-        "rule": "number",
-        "from": [
-          "ev_prcp_mean_daily_mm"
-        ]
-      },
-      "ghcn_ev_rainy_day_share": {
-        "rule": "number",
-        "from": [
-          "ev_rainy_day_share"
-        ]
-      },
-      "ghcn_ev_snow_day_share": {
-        "rule": "number",
-        "from": [
-          "ev_snow_day_share"
-        ]
-      },
-      "ed_rain_any_flag": "yes_no",
-      "ed_heavy_rain_flag": "yes_no",
-      "ed_freeze_flag": "yes_no"
+      "Year": "year",
+      "county_fips_2022": "county",
+      "high_c": "number",
+      "low_c": "number",
+      "rain_mm": "number",
+      "early_rain_mm": "number",
+      "early_rainy_share": "number",
+      "rainy": "yes_no",
+      "heavy_rain": "yes_no",
+      "freezing": "yes_no"
     }
   },
   "census_commuting": {
@@ -2795,97 +2742,22 @@
       "State_Abbr"
     ]
   },
-  "county_to_cd_vap_weights": {
-    "made_by": "not recorded",
+  "county_district_people": {
     "files": [
-      "county_to_cd_vap_weights*.parquet"
+      "county_district_people.parquet"
     ],
     "keys": [
+      "congress",
+      "cd_geoid",
       "county_fips_2022"
     ],
     "columns": {
-      "congress": {
-        "rule": "year",
-        "missing": "NULL"
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "congress": "year",
+      "cd_geoid": "text",
       "county_fips_2022": "county",
-      "county_name": "label",
-      "district": {
-        "rule": "text",
-        "from": [
-          "cd_geoid_NULL",
-          "cd_geoid"
-        ]
-      },
-      "cd_code": "text",
-      "cd_name": "label",
-      "share": {
-        "rule": "number",
-        "from": [
-          "county_vap_share_in_cd"
-        ]
-      },
-      "weight": {
-        "rule": "number",
-        "from": [
-          "vap20"
-        ]
-      },
-      "is_split_county": "yes_no",
-      "is_zero_pop_sliver": "flag"
-    }
-  },
-  "mcdc_geocorr2022_county_to_cd": {
-    "made_by": "not recorded",
-    "files": [
-      "mcdc_geocorr2022_county_to_cd*.parquet"
-    ],
-    "keys": [
-      "county_fips_2022"
-    ],
-    "columns": {
-      "congress": {
-        "rule": "year",
-        "missing": "NULL"
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "county_fips_2022": "county",
-      "county_name": "label",
-      "district": {
-        "rule": "text",
-        "from": [
-          "cd_geoid_NULL",
-          "cd_geoid"
-        ]
-      },
-      "cd_code": "text",
-      "share": {
-        "rule": "number",
-        "from": [
-          "afact_county_to_cd"
-        ]
-      },
-      "weight": {
-        "rule": "number",
-        "from": [
-          "pop20"
-        ]
-      }
+      "State_Abbr": "state",
+      "adults": "number",
+      "share_of_adults": "number"
     }
   },
   "precinct_crosswalk_2024": {
@@ -2994,13 +2866,14 @@
       "race_taxonomy_vintage": "text"
     }
   },
-  "census_block_districts_2027": {
+  "census_block_districts": {
     "files": [
-      "census_block_districts_120.parquet"
+      "census_block_districts.parquet"
     ],
     "columns": {
+      "congress": "year",
       "block_geoid_2020": "text",
-      "cd120_geoid": "text"
+      "cd_geoid": "text"
     }
   },
   "ballots_by_contest": {

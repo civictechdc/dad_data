@@ -7,7 +7,7 @@ WITH named AS (
   SELECT county_fips_2022 AS code FROM county_cvap
   UNION SELECT county_fips_2022 FROM usda_rucc
   UNION SELECT county_fips_2022 FROM usda_uic
-  UNION SELECT county_fips_2022 FROM county_to_cd_vap_weights
+  UNION SELECT county_fips_2022 FROM county_district_people
 )
 SELECT county_fips_2020, county_fips_2022 FROM named
 WHERE length(county_fips_2020) = 5 AND length(county_fips_2022) = 5
