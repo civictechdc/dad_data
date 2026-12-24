@@ -98,6 +98,18 @@ def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
     assert read.raw_table("a", how, gzip.compress(content)).to_pylist() == [{"b": "x"}]
 
 
+def test_files_inside_a_zip_can_be_read_together():
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("b/2.csv", "a\n2\n")
+        archive.writestr("b/1.csv", "a\n1\n")
+        archive.writestr("b/notes.txt", "x\n")
+    how = {"format": "csv", "member": "b/*.csv"}
+    assert read.raw_table("a", how, packed.getvalue()).to_pylist() == [{"a": "1"}, {"a": "2"}]
+    with pytest.raises(ValueError, match="no file inside it"):
+        read.raw_table("a", {**how, "member": "c/*.csv"}, packed.getvalue())
+
+
 def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
     with pytest.raises(ValueError, match="date_of_birth"):
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
@@ -204,6 +216,16 @@ def test_json_records_inside_an_answer():
     ]
 
 
+def test_json_records_can_hold_records():
+    record = {"state": "OH", "law": json.dumps({"audit": {"code": "yes"}})}
+    how = {"format": "json", "rows": "area.features", "columns": ["state", "law.audit.code"]}
+    content = json.dumps({"area": {"features": [record, {"state": "ND"}]}}).encode()
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"state": "OH", "law_audit_code": "yes"},
+        {"state": "ND", "law_audit_code": None},
+    ]
+
+
 def test_a_list_kept_here_is_read_again_every_time(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     server = {"type": "local", "path": "answers.csv", "format": "csv"}
@@ -264,6 +286,18 @@ def test_sums_are_asked_of_the_publisher():
     assert asked == "year AS year, sum(amount) AS dollars, count(*) AS row_count"
     with pytest.raises(ValueError, match="single voters"):
         read.socrata_query("a", {**how, "totals": {"x": "max(date_of_birth)"}})
+
+
+def test_rows_can_be_searched_for_the_words_on_a_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(read, "CONTRACTS", tmp_path)
+    (tmp_path / "companies.csv").write_text("words,company\nKNOW INK,KNOWiNK\nRUNBECK,Runbeck\n")
+    how = {"group": {"vendor": "vendor"}, "search": {"vendor": "companies.csv"}, "where": "x=1"}
+    assert read.socrata_query("a", how)["$where"] == (
+        "(x=1) AND (upper(vendor) like '%KNOW%INK%' OR upper(vendor) like '%RUNBECK%')"
+    )
+    before = read.request("a", how)
+    (tmp_path / "companies.csv").write_text("words,company\nRUNBECK,Runbeck\n")
+    assert read.request("a", how) != before
 
 
 def test_only_so_many_broken_rows_may_be_left_out():

@@ -24,7 +24,10 @@ SELECT c.* EXCEPT (is_headline_comparable),
        h.award_count AS hava_state_award_count, h.total_award_amount AS hava_state_total_award_amount,
        h.covid_cares_amount AS hava_state_covid_cares_amount,
        s.total_election_expenditure AS ca_sco_total_election_expenditure, s.expenditure_per_capita AS ca_sco_expenditure_per_capita,
-       k.* EXCEPT ("Year", county_fips_2022), p.* EXCEPT ("Year", "State_Abbr"),
+       k.* EXCEPT ("Year", county_fips_2022),
+       p.job_posting_count AS bpc_state_job_posting_count,
+       -- An average needs three job postings.
+       CASE WHEN p.job_posting_count >= 3 THEN p.mean_salary_mean END AS bpc_state_mean_salary,
        v.vca_first_year AS hall_vca_first_year,
        CASE WHEN c."State_Abbr" = 'CA' AND EXISTS (SELECT 1 FROM hall_vbm WHERE left(county_fips_2022, 2) = '06')
             THEN coalesce(c."Year" >= v.vca_first_year, false) END AS hall_vbm_adopted_flag,
@@ -45,7 +48,7 @@ LEFT JOIN ctcl_grants g ON c."Year" = 2020 AND g."Year" = 2020 AND g.county_fips
 LEFT JOIN hava_usaspending h ON h."Year" = c."Year" AND h."State_Abbr" = c."State_Abbr"
 LEFT JOIN ca_sco s ON s."Year" = c."Year" AND s.county_fips_2022 = c.county_fips_2022
 LEFT JOIN clerks_and_contests k ON k."Year" = c."Year" AND k.county_fips_2022 = c.county_fips_2022
-LEFT JOIN state_official_pay p ON p."Year" = c."Year" AND p."State_Abbr" = c."State_Abbr"
+LEFT JOIN bpc_workforce p ON p."Year" = c."Year" AND p."State_Abbr" = c."State_Abbr"
 LEFT JOIN hall_vbm v ON c."State_Abbr" = 'CA' AND v.county_fips_2022 = c.county_fips_2022
 LEFT JOIN voteview_delegation d ON d."Year" = c."Year" AND d."State_Abbr" = c."State_Abbr"
 LEFT JOIN county_disasters x ON x."Year" = c."Year" AND x."State_Abbr" = c."State_Abbr" AND x.county_fips_2022 = c.county_fips_2022

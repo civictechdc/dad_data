@@ -10,7 +10,7 @@ WITH rates AS (
 ), publici AS (
   SELECT "Year", "State_Abbr", sum(distinct_site_count) AS publici_state_site_count,
          sum(distinct_precinct_count) AS publici_state_precinct_count
-  FROM publici_polling
+  FROM listed_polling_places
   GROUP BY "Year", "State_Abbr"
 ), spae AS (
   -- Fewer than 10 people is too few to show a rate.

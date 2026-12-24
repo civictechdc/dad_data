@@ -14,8 +14,8 @@ WITH overseas_national AS (
          u.vep, u.vap, u.total_ballots_counted, u.highest_office_votes, u.vep_turnout_rate,
          u.vap_turnout_rate, u.ineligible_felons_total,
          p.epi_index, p.epi_release_year,
-         f.fec_pres_total_votes, f.fec_senate_total_votes, f.fec_house_total_votes,
-         f.fec_highest_office_votes, f.margin_pct,
+         f.fec_pres_total_votes, h.fec_senate_total_votes, h.fec_house_total_votes,
+         coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes) AS fec_highest_office_votes, f.margin_pct,
          m.president_votes, m.president_blank, m.president_blank_rate, m.president_margin,
          m.senate_votes, m.senate_blank, m.senate_blank_rate,
          c.matched, c.votes AS county_votes,
@@ -33,7 +33,8 @@ WITH overseas_national AS (
   FROM state_totals s
   LEFT JOIN uf_vep u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
   LEFT JOIN mit_epi p ON p."Year" = s."Year" AND p."State_Abbr" = s."State_Abbr"
-  LEFT JOIN fec_state_summary f ON f."Year" = s."Year" AND f."State_Abbr" = s."State_Abbr"
+  LEFT JOIN fec_president f ON f."Year" = s."Year" AND f."State_Abbr" = s."State_Abbr"
+  LEFT JOIN fec_congress h ON h."Year" = s."Year" AND h."State_Abbr" = s."State_Abbr"
   LEFT JOIN medsl_state_votes m ON m."Year" = s."Year" AND m."State_Abbr" = s."State_Abbr"
   LEFT JOIN medsl_county_votes c ON c."Year" = s."Year" AND c."State_Abbr" = s."State_Abbr"
   LEFT JOIN felony_disenfranchisement d ON d."Year" = s."Year" AND d."State_Abbr" = s."State_Abbr"
@@ -121,7 +122,7 @@ SELECT "Year", "State_Abbr",
        -- How many outside sources have something for this state and year.
        CAST(coalesce(vep, total_ballots_counted, vep_turnout_rate) IS NOT NULL AS INT)
          + CAST(epi_index IS NOT NULL AS INT)
-         + CAST(coalesce(fec_highest_office_votes, fec_pres_total_votes, fec_senate_total_votes, fec_house_total_votes) IS NOT NULL AS INT)
+         + CAST(fec_highest_office_votes IS NOT NULL AS INT)
          + CAST(coalesce(president_votes, senate_votes) IS NOT NULL AS INT)
          + CAST(county_votes IS NOT NULL OR (matched > 0) IS TRUE AS INT)
          + CAST(coalesce(total, total_pct) IS NOT NULL AS INT)

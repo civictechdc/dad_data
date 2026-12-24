@@ -6,7 +6,9 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import csv
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 import gzip
 import hashlib
 from html.parser import HTMLParser
@@ -64,6 +66,13 @@ def refuse_private(names: list[str], address: str, not_personal: list[str] | Non
         raise ValueError(f"{address}: columns about single voters: {', '.join(found)}")
 
 
+def search_words(read: dict) -> list[str]:
+    """`search` names a column and a list in `sources/`. A row fits if it has any of its `words`."""
+    [path] = read["search"].values()
+    with (CONTRACTS / path).open() as file:
+        return [line["words"] for line in csv.DictReader(file)]
+
+
 def socrata_query(address: str, read: dict) -> dict[str, str]:
     """A query that the publisher's server adds up, so no single voter's row is ever sent."""
     if not read.get("group"):
@@ -76,8 +85,13 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
         "$group": groups,
         "$order": groups,
     }
-    if read.get("where"):
-        query["$where"] = read["where"]
+    conditions = [read["where"]] if "where" in read else []
+    if "search" in read:
+        [column] = read["search"]
+        patterns = [f"%{words.replace(' ', '%')}%" for words in search_words(read)]
+        conditions.append(" OR ".join(f"upper({column}) like '{pattern}'" for pattern in patterns))
+    if conditions:
+        query["$where"] = " AND ".join(f"({condition})" for condition in conditions)
     refuse_private(list(query.values()), address)
     return query
 
@@ -176,6 +190,17 @@ def unpacked(content: bytes, read: dict) -> BinaryIO:
     if content.startswith(GZIP):
         file = gzip.GzipFile(fileobj=file)
     return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
+
+
+def files_inside(content: bytes, read: dict) -> list[dict]:
+    """The settings for each file to read. A `*` in `member` can name many files inside a zip."""
+    if "*" not in read.get("member", ""):
+        return [read]
+    names = zipfile.ZipFile(io.BytesIO(content)).namelist()
+    found = sorted(name for name in names if fnmatchcase(name, read["member"]))
+    if not found:
+        raise ValueError(f"no file inside it is named {read['member']}")
+    return [{**read, "member": name} for name in found]
 
 
 def read_csv(content: bytes, read: dict) -> pa.Table:
@@ -300,18 +325,35 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     return rows_table(names, [[row[i] for i in keep] for row in rows[first : read.get("last_row")]])
 
 
+def inside(record: object, path: str) -> object:
+    """The part that a path such as `area.features` leads to. Text on the way is JSON itself."""
+    for name in path.split("."):
+        record = json.loads(record) if isinstance(record, str) else record
+        if not isinstance(record, dict) or name not in record:
+            raise KeyError(path)
+        record = record[name]
+    return record
+
+
 def read_json(content: bytes, read: dict) -> pa.Table:
-    """A list of records. `rows` names the part of the answer that holds it."""
+    """A list of records. `rows` leads to the part of the answer that holds it."""
     found = json.loads(content)
     names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
-    found = found[read["rows"]] if "rows" in read else found
+    found = inside(found, read["rows"]) if "rows" in read else found
+    records, seen = [], set()
+    for record in found:
+        values = []
+        for name in names:
+            try:
+                value = inside(record, name)
+                seen.add(name)
+            except KeyError:
+                value = None
+            values.append(";".join(map(str, value)) if isinstance(value, list) else value)
+        records.append(values)
     # A record can leave out an empty value, so a name is wrong only when no record has it.
-    if "columns" in read and found and (absent := set(names) - set().union(*found)):
+    if "columns" in read and found and (absent := set(names) - seen):
         raise ValueError(f"no record has {', '.join(sorted(absent))}")
-    records = [
-        [";".join(map(str, v)) if isinstance(v := record.get(name), list) else v for name in names]
-        for record in found
-    ]
     return rows_table(names, records)
 
 
@@ -381,10 +423,12 @@ READERS = {
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
-    if read["format"] != "csv":
-        content = unpacked(content, read).read()
     try:
-        table = READERS[read["format"]](content, read)
+        tables = []
+        for one in files_inside(content, read):
+            file = content if read["format"] == "csv" else unpacked(content, one).read()
+            tables.append(READERS[read["format"]](file, one))
+        table = pa.concat_tables(tables)
     except (pa.ArrowException, ValueError) as error:
         raise ValueError(f"{address}: {error}") from error
     names = [column_name(name) for name in table.column_names]
@@ -409,6 +453,7 @@ def request(address: str, read: dict) -> str:
     if read.get("format") in PAGED:
         asked += [read.get("filters"), read["columns"]]
     asked += [read[setting] for setting in ("form", "totals") if setting in read]
+    asked += [read["search"], search_words(read)] if "search" in read else []
     return json.dumps(asked, sort_keys=True)
 
 
