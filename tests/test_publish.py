@@ -119,14 +119,15 @@ def built(tmp_path, monkeypatch) -> Path:
     folder = tmp_path / "built"
     folder.mkdir()
     (folder / "dim_state.parquet").write_bytes(b"rows")
-    (folder / answers.FINISHED).write_text(json.dumps(answers.finished(folder)))
+    made = answers.finished(folder) | {"read": {"timeseries.parquet": "digest"}}
+    (folder / answers.FINISHED).write_text(json.dumps(made))
     return folder
 
 
 def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
     seen = []
 
-    def upload(storage, folder, output, carried):
+    def upload(storage, folder, output, carried, read):
         (built / "dim_state.parquet").write_bytes(b"a build that runs meanwhile")
         seen.append((folder / "dim_state.parquet").read_bytes())
         return "id"
@@ -261,9 +262,12 @@ def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
 def test_the_survey_checks_must_read_the_file_that_is_released():
     contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
     checked = contract["servers"][0]["location"]
-    assert publish.old_sources([[{"url": checked}]]) == []
-    [line] = publish.old_sources([[{"url": f"{publish.SITE}/data/objects/new/timeseries.parquet"}]])
-    assert line.startswith("survey_counts.json")
+    digest = checked.split("/")[-2]
+    read = {"timeseries.parquet": digest, "state_rates.parquet": "never published"}
+    assert publish.old_sources([[{"url": checked}]], read) == []
+    new = [[{"url": f"{publish.SITE}/data/objects/new/timeseries.parquet"}]]
+    lines = publish.old_sources(new, read)
+    assert [line.split(":")[0] for line in lines] == ["the answer tables", "survey_counts.json"]
 
 
 @pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])

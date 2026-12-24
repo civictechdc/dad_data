@@ -41,7 +41,7 @@
         {"name": "vv_hybrid_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions using hybrid/accessible paperless DREs.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_all_mail_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting all-mail jurisdictions in state-year.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether state law has any check of the count after an election, including an optional one."},
-        {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state statute authorizes or mandates risk-limiting audits."},
+        {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether Verified Voting sorts the state's main check after an election as a risk-limiting audit, set by law or, in Pennsylvania, by a state directive. No where counties may only choose one, as in Oregon."},
         {"name": "vv_audit_is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit outcomes can affect official certification."},
         {"name": "vv_all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit scope covers all ballots cast."},
         {"name": "vv_audit_main_text", "logicalType": "string", "physicalType": "Utf8", "description": "Verified Voting summary description of the state's post-election audit statute."},

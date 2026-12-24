@@ -11,7 +11,8 @@ contents, so nothing online is overwritten and every earlier release keeps worki
 A release stops when a rule in `answers/contracts` names a wrong row, or when a table lost or changed
 more than DDK's comparison allows against the live one. `expected_changes.json` gives the reason for
 each change that is meant, by table, in the form that `ddk compare --accept` reads. Its `base` is the
-live file it was written for, so a reason never covers a later release.
+live file it was written for, so a reason never covers a later release. A reason about one state names
+it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
@@ -293,10 +294,17 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
     return lines
 
 
-def old_sources(members: Iterable[list[dict]]) -> list[str]:
-    """Contracts in `sources` that read another version of a table than the release has."""
+def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str]:
+    """What was made from another version of a table than the release has.
+
+    `read` holds the checksum of each published file that the answer tables were built from.
+    """
     released = {Path(member["url"]).name: member["url"] for group in members for member in group}
-    lines = []
+    lines = [
+        f"the answer tables: {name} {digest}, not {released[name]}"
+        for name, digest in sorted(read.items())
+        if name in released and digest not in released[name]
+    ]
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
@@ -379,23 +387,27 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
         for name in CONTRACTS:
             shutil.copy(folder / f"{name}.parquet", tables)
         record = folder / FINISHED
-        if not record.exists() or json.loads(record.read_text()) != finished(tables):
+        made = json.loads(record.read_text()) if record.exists() else {}
+        read = made.pop("read", {})
+        if made != finished(tables):
             sys.exit(
                 "Nothing was published. These tables aren't from a finished build of this version. "
                 "Run answers.py without --allow-missing."
             )
         files = [Path(shutil.copy(file, others)) for file in carried]
-        return publish_copies(storage, tables, output, files)
+        return publish_copies(storage, tables, output, files, read)
 
 
-def publish_copies(storage: Any, folder: Path, output: Path, carried: Iterable[Path]) -> str:
+def publish_copies(
+    storage: Any, folder: Path, output: Path, carried: Iterable[Path], read: dict[str, str]
+) -> str:
     pointer = storage.get_bytes(POINTER)
     live = json.loads(pointer)
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
-    if found := old_sources(table["members"] for table in descriptor["tables"]):
+    if found := old_sources((table["members"] for table in descriptor["tables"]), read):
         sys.exit(
             "\n".join(["Nothing was published. These read another version of a table:", *found])
         )

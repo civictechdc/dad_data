@@ -3,7 +3,8 @@
 -- more registered voters is an unanswered question, not a count. So is a total of 0 with parts above 0,
 -- or a 0 in a state where no place, or only one, has more. A reason for taking voters off the list
 -- can be a real 0 everywhere, as in a state that a court told to stop, so a 0 there is unanswered only
--- when the state gave no reasons at all. Nobody dying is never real.
+-- when the state gave no reasons at all, and the same goes for mail ballots turned away. Nobody dying
+-- is never real.
 -- No voters on Election Day or by mail is real where every voter gets a mail ballot, and those are
 -- counted apart. No early voters is real in many states, but not in Indiana or South Dakota.
 -- `wrong_*` matches the names of the columns that can't be right: on the row itself, or when added
@@ -13,7 +14,9 @@ WITH placed AS (
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE b.county_fips_2022 END AS county_fips_2022,
          CASE WHEN b.eavs_row_id IS NULL THEN t.county_fips ELSE b.county_fips_2020 END AS county_fips_2020,
          -- The largest number of voters taken off the list for any one reason.
-         greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most
+         greatest(t.remov_moved, t.remov_death, t.remov_convic, t.remov_novote) AS removed_most,
+         -- The same for mail ballots turned away.
+         greatest(t.mail_rej_late, t.mail_rej_novotersign, t.mail_rej_nomatchsign) AS rejected_most
   FROM timeseries t
   LEFT JOIN eavs_geo_bridge b ON b.eavs_row_id = t.eavs_row_id
 ), asked AS (
@@ -31,6 +34,9 @@ WITH placed AS (
            unless(regist_actv = 0 AND count(regist_actv) OVER state > 5 AND count(nullif(regist_actv, 0)) OVER state <= 1, regist_actv) AS regist_actv,
            unless(mail_count = 0 AND count(mail_count) OVER state > 5 AND count(nullif(mail_count, 0)) OVER state <= 1, mail_count) AS mail_count,
            unless(mail_rej_tot = 0 AND count(mail_rej_tot) OVER state > 5 AND count(nullif(mail_rej_tot, 0)) OVER state <= 1, mail_rej_tot) AS mail_rej_tot,
+           unless(mail_rej_late = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_late) AS mail_rej_late,
+           unless(mail_rej_novotersign = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_novotersign) AS mail_rej_novotersign,
+           unless(mail_rej_nomatchsign = 0 AND count(rejected_most) OVER state > 5 AND count(nullif(rejected_most, 0)) OVER state = 0, mail_rej_nomatchsign) AS mail_rej_nomatchsign,
            unless(turnout_ed = 0 AND count(turnout_ed) OVER state > 5 AND count(nullif(turnout_ed, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_ed) AS turnout_ed,
            unless(turnout_mail = 0 AND count(turnout_mail) OVER state > 5 AND count(nullif(turnout_mail, 0)) OVER state <= 1 AND count(nullif(turnout_allmail, 0)) OVER state = 0, turnout_mail) AS turnout_mail,
            unless(turnout_ev = 0 AND count(turnout_ev) OVER state > 5 AND count(nullif(turnout_ev, 0)) OVER state <= 1 AND "State_Abbr" IN ('IN', 'SD'), turnout_ev) AS turnout_ev,

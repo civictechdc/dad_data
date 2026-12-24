@@ -1,24 +1,27 @@
--- Votes and blank ballots for president and senate in regular general elections.
+-- Votes and blank ballots for president and senate in regular general elections. Some states count
+-- their blank ballots in the total and some don't, so the votes are all ballots without the blank ones.
 WITH regular AS (
   SELECT *, upper(stage) IN ('GEN', 'GENERAL') AS is_general
   FROM medsl_state_summary
 ), general AS (
-  SELECT *, CASE WHEN upper(office) LIKE '%PRES%' THEN 'president'
-                 WHEN upper(office) LIKE '%SENATE%' THEN 'senate' END AS race
+  SELECT *, CAST(coalesce(round(residual_votes / nullif(residual_vote_rate, 0)) - residual_votes, total_votes) AS BIGINT) AS votes,
+         CASE WHEN upper(office) LIKE '%PRES%' THEN 'president'
+              WHEN upper(office) LIKE '%SENATE%' THEN 'senate' END AS race
   FROM regular
   WHERE NOT special
     -- Not the general election's votes: Georgia's are the runoff's, Louisiana's are more than twice
-    -- the ballots cast, and West Virginia's are less than half of them.
+    -- the ballots cast, West Virginia's are less than half of them, and Missouri's are 56,619 below the
+    -- certified count.
     AND NOT (upper(office) LIKE '%SENATE%'
-             AND ("Year", "State_Abbr") IN ((2008, 'GA'), (2014, 'LA'), (2006, 'WV')))
+             AND ("Year", "State_Abbr") IN ((2008, 'GA'), (2014, 'LA'), (2006, 'WV'), (2022, 'MO')))
     AND (is_general IS TRUE OR (SELECT bool_or(is_general) FROM regular) IS NOT TRUE)
 )
 SELECT "Year", "State_Abbr",
-       max(total_votes) FILTER (WHERE race = 'president') AS president_votes,
+       max(votes) FILTER (WHERE race = 'president') AS president_votes,
        max(residual_votes) FILTER (WHERE race = 'president') AS president_blank,
        max(residual_vote_rate) FILTER (WHERE race = 'president') AS president_blank_rate,
        max(margin_pct) FILTER (WHERE race = 'president') AS president_margin,
-       max(total_votes) FILTER (WHERE race = 'senate') AS senate_votes,
+       max(votes) FILTER (WHERE race = 'senate') AS senate_votes,
        max(residual_votes) FILTER (WHERE race = 'senate') AS senate_blank,
        max(residual_vote_rate) FILTER (WHERE race = 'senate') AS senate_blank_rate
 FROM general

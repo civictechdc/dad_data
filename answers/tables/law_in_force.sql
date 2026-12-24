@@ -1,6 +1,7 @@
 -- Voting rules in force in each state on election day.
 SELECT "Year", "State_Abbr",
-       CASE code(tpm_mail_cure) WHEN 'notice_and_cure' THEN true WHEN 'no_notice' THEN false WHEN 'notice_only' THEN false END AS lif_mail_cure_flag,
+       CASE WHEN code(tpm_mail_cure) IN ('notice_and_cure', 'cure_mismatch_only') THEN true
+            WHEN code(tpm_mail_cure) IN ('no_notice', 'notice_only') THEN false END AS lif_mail_cure_flag,
        tpm_mail_receipt_deadline AS lif_mail_receipt_deadline_kind,
        CASE WHEN code(tpm_mail_automatic) = 'ballots_mailed' THEN true
             WHEN code(tpm_mail_automatic) IN ('none', 'applications_mailed') THEN false

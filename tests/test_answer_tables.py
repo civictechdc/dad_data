@@ -31,7 +31,8 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
     names = ("regist_tot", "turnout_tot", "remov_tot", "remov_moved", "remov_convic")
     names += ("remov_death", "remov_novote", "confnotc_tot", "mail_trans_tot", "mail_ret")
     names += ("pworker_tot", "removed_most", "regist_actv", "mail_count", "mail_rej_tot")
-    names += ("turnout_ed", "turnout_ev", "turnout_mail", "turnout_allmail")
+    names += ("turnout_ed", "turnout_ev", "turnout_mail", "turnout_allmail", "rejected_most")
+    names += ("mail_rej_late", "mail_rej_novotersign", "mail_rej_nomatchsign")
     con = duckdb.connect()
     con.execute("CREATE MACRO unless(wrong, value) AS CASE WHEN wrong THEN NULL ELSE value END")
     # Alabama's six counties all say 0. Two in Alaska don't. Arizona has too few to tell. Oregon mails
@@ -43,12 +44,18 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
         UPDATE placed SET turnout_tot = 50 WHERE "State_Abbr" = 'AK' AND number < 2;
         UPDATE placed SET remov_moved = 9, removed_most = 9
           WHERE "State_Abbr" = 'AK' AND number < 2;
+        UPDATE placed SET mail_rej_late = 9, rejected_most = 9
+          WHERE "State_Abbr" = 'AK' AND number < 2;
         UPDATE placed SET turnout_tot = 50, turnout_allmail = 50 WHERE "State_Abbr" = 'OR'""")
     found = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(turnout_tot), count(remov_moved),
         count(remov_novote), count(remov_death), count(*) FILTER (WHERE filed_no_ballots)
         FROM asked WHERE "State_Abbr" < 'OR' GROUP BY 1 ORDER BY 1""").fetchall()
     # No removals for not voting can be true of a whole state, when it gave other reasons. No deaths can't.
     assert found == [("AK", 6, 6, 6, 0, 4), ("AL", 0, 0, 0, 0, 6), ("AZ", 5, 5, 5, 5, 5)]
+    # The same goes for the reasons that mail ballots were turned away.
+    reasons = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(mail_rej_late),
+        count(mail_rej_nomatchsign) FROM asked WHERE "State_Abbr" < 'AZ' GROUP BY 1 ORDER BY 1""")
+    assert reasons.fetchall() == [("AK", 6, 6), ("AL", 0, 0)]
     ways = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(turnout_ed), count(turnout_ev),
         count(turnout_mail), count(mail_count) FROM asked GROUP BY 1 ORDER BY 1""").fetchall()
     assert ways == [

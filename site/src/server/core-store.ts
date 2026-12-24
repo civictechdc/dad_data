@@ -786,7 +786,8 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     return published(cleanNumeric(m1?.eavs_turnout_rate_cvap), cleanNumeric(m1?.eavs_turnout_tot), cleanNumeric(m1?.eavs_cvap_est));
   }
   if (key === 'no_president_vote_rate') {
-    return published(cleanNumeric(m1?.medsl_pres_residual_vote_rate), cleanNumeric(m1?.medsl_pres_residual_votes), cleanNumeric(m1?.medsl_pres_total_votes));
+    const [blank, votes] = [cleanNumeric(m1?.medsl_pres_residual_votes), cleanNumeric(m1?.medsl_pres_total_votes)];
+    return published(cleanNumeric(m1?.medsl_pres_residual_vote_rate), blank, blank === null || votes === null ? null : blank + votes);
   }
   if (key === 'disability_turnout_gap') return one(store.disabilityByStateYear.get(`${year}:${stateAbbr}`)?.gap ?? null);
   if (key === 'reporting_score') {

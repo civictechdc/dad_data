@@ -27,6 +27,7 @@ import fnmatch
 from functools import cache
 from hashlib import sha256
 from importlib import resources
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -170,19 +171,27 @@ def literal(value: str) -> str:
 
 @cache
 def corrections(name: str) -> list[tuple[str, dict[str, str], str]]:
-    """What `table_corrections.csv` fixes in a table: the wrong rows, the new values, the line."""
+    """What `table_corrections.csv` fixes in a table: the wrong rows, the new values, the line.
+
+    A line for several years or states gives one fix for each, so that each is checked for use.
+    """
     lines = pd.read_csv(TABLE_CORRECTIONS, dtype=str, keep_default_na=False)
+    if unknown := set(lines["table"]) - SOURCES.keys() - TABLES.keys():
+        raise ValueError(f"table_corrections.csv names unknown tables: {sorted(unknown)}")
     fixes = []
     for line in lines[lines["table"] == name].itertuples():
-        keys = [key.split("=") for key in line.key.split(";")]
-        wrong = [f'"{c}" IN ({", ".join(map(literal, v.split("|")))})' for c, v in keys]
         columns = line.column.split(";")
         was, value = line.was.split(";"), line.value.split(";")
-        wrong += [
+        held = [
             f'"{c}" IS NOT DISTINCT FROM {literal(v)}' for c, v in zip(columns, was, strict=True)
         ]
         new = {c: literal(v) for c, v in zip(columns, value, strict=True)}
-        fixes.append((" AND ".join(wrong), new, f"{line.key} {line.column}"))
+        keys = [key.split("=") for key in line.key.split(";")]
+        for values in product(*(listed.split("|") for _, listed in keys)):
+            row = list(zip((column for column, _ in keys), values, strict=True))
+            wrong = [f'"{c}" = {literal(v)}' for c, v in row] + held
+            place = ";".join(f"{c}={v}" for c, v in row)
+            fixes.append((" AND ".join(wrong), new, f"{place} {line.column}"))
     return fixes
 
 
@@ -537,6 +546,13 @@ def finished(folder: Path) -> dict:
     return {"recipe": recipe(), "tables": tables}
 
 
+def files_read(planned: dict) -> dict[str, str]:
+    """The checksum of each file that has one place in the published data, such as the survey."""
+    own = {f"{name}_file_0" for name, source in SOURCES.items() if "path" in source}
+    paths = [Path(table["path"]) for table in planned["inputs"] if table["name"] in own]
+    return {path.name: sha256(path.read_bytes()).hexdigest() for path in paths}
+
+
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
     """Each part of `checked_answers.csv` that no row named by the `rules` needs any more."""
     reasons = given_reasons()
@@ -641,7 +657,8 @@ def main() -> None:
         if not args.allow_missing:
             sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
     if not args.allow_missing:
-        record.write_text(json.dumps(finished(folder) | {"recipe": made_by}, indent=1))
+        made = finished(folder) | {"recipe": made_by, "read": files_read(planned)}
+        record.write_text(json.dumps(made, indent=1))
 
 
 if __name__ == "__main__":
