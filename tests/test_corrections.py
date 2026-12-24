@@ -42,7 +42,7 @@ SINGLE_COLUMNS = {
     *("regist_tot", "regist_actv", "regist_inctv", "regist_oth", "remov_tot", "remov_death"),
     *("turnout_tot", "turnout_ed", "turnout_ev", "turnout_mail", "turnout_uocava"),
     *("mail_trans_tot", "mail_ret", "mail_count", "mail_unret", "mail_oth1", "mail_rej_tot"),
-    "mail_rej_nomatchsign",
+    *("mail_rej_nomatchsign", "sdr_tot", "drenovvpat_use"),
     *("mail_rej_late", "mail_rej_novotersign", "regist_actv", "regist_inctv"),
     *("remov_tot", "remov_moved", "remov_novote"),
     *("confnotc_tot", "confnotc_unret", "confnotc_nochange"),

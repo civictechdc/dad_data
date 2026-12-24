@@ -162,6 +162,67 @@ def test_a_part_far_above_its_total_is_found(change, found):
     assert [(row[3], row[5]) for row in wrong.fetchall()] == found
 
 
+TWO_ANSWERS = (HERE / "survey_two_answers.sql").read_text()
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ("SELECT 1", []),
+        ("UPDATE survey_counts SET mail_trans_tot = mail_ret", [("own_answers", "mail_ret")]),
+        (
+            "UPDATE survey_counts SET confnotc_tot = remov_tot WHERE number % 2 = 0",
+            [("own_answers", "remov_tot")],
+        ),
+        # The mail ballots counted include early voters.
+        (
+            "UPDATE survey_counts SET mail_count = 3 * mail_count",
+            [("same_voters_fit", "all_mail_voters")],
+        ),
+        ("UPDATE survey_counts SET mail_ret = 900", [("same_voters_fit", "mail_count")]),
+        ("UPDATE survey_counts SET regist_actv = 1500", [("same_voters_fit", "turnout_tot")]),
+        # Places that vote by mail alone count their voters under another question.
+        ("UPDATE survey_counts SET turnout_allmail = turnout_mail, turnout_mail = NULL", []),
+        # Each of these answers the first mistake above.
+        (
+            """UPDATE survey_counts SET mail_trans_tot = mail_ret;
+            INSERT INTO survey_corrections
+              SELECT regexp_replace(eavs_row_id, '[|]1$', ''), '^(mail_trans.*)$' FROM survey_counts""",
+            [],
+        ),
+        (
+            """UPDATE survey_counts SET mail_trans_tot = mail_ret;
+            INSERT INTO survey_answers VALUES ('two_answers_fit', 'AL', 'all', '2024')""",
+            [],
+        ),
+    ],
+)
+def test_two_answers_that_are_the_same_or_clash_are_found(change, found):
+    columns = {
+        "registered_voters": 9000, "regist_actv": 8000, "regist_inctv": 1000, "remov_tot": 500,
+        "remov_moved": 150, "remov_novote": 200, "confnotc_tot": 700, "confnotc_unret": 400,
+        "mail_trans_tot": 600, "mail_ret": 450, "mail_count": 440, "ballots": 5000,
+        "turnout_ed": 3000, "turnout_ev": 1500, "turnout_prov": 60, "turnout_mail": 435,
+    }  # fmt: skip
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE survey_counts AS SELECT '2024|AL|' || number || '|PLACE|1' AS eavs_row_id,
+          2024 AS "Year", 'AL' AS "State_Abbr", number, CAST(NULL AS BIGINT) AS turnout_allmail,
+          {", ".join(f"{count} + number AS {name}" for name, count in columns.items())}
+          FROM range(10) offices(number);
+        CREATE TABLE survey_corrections (survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        {change};
+        CREATE TABLE survey_two_answers AS {TWO_ANSWERS}""")
+    wrong = []
+    for rule in json.loads((HERE / "survey_two_answers.json").read_text())["schema"][0]["quality"]:
+        rows = re.search(r"FROM \((.*)\) AS wrong_rows", rule["query"])[1]
+        rows = con.sql(rows.replace("${object}", "survey_two_answers")).fetchall()
+        wrong += [(rule["id"], row[3]) for row in rows]
+    assert wrong == found
+
+
 DIFFERENCES = (HERE / "survey_differences.sql").read_text()
 
 

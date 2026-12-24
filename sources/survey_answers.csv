@@ -61,3 +61,10 @@ same_as_original,2016,VT,all,VERMONT,"Both federal files hold some offices' coun
 same_as_original,2020,VT,all,VERMONT,"Both federal files hold some offices' counts on other offices' rows. The list of moved rows in eavs_clc puts them back, and the year's own file still has the mistake."
 same_as_original,2024,VT,all,VERMONT,"Both federal files hold some offices' counts on other offices' rows. The list of moved rows in eavs_clc puts them back, and the year's own file still has the mistake."
 same_as_original,2014,WA,all,WASHINGTON,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+two_answers_fit,2004,WI,all,WISCONSIN,"Voters can register at the polls, and in 2004 many small towns had no voter list before Election Day."
+two_answers_fit,2004,WY,all,WYOMING,"Voters can register at the polls, so more people can vote than were on the active list."
+two_answers_fit,2012,WY,all,WYOMING,"Voters can register at the polls, so more people can vote than were on the active list."
+two_answers_fit,2016,SD,all,SOUTH DAKOTA,"In 48 of 66 counties every ballot sent out came back. The state's others lost only a few, so it can be true."
+two_answers_fit,2022,AL,all,ALABAMA,"50 of 67 counties give the same number for both. The others, such as Madison, seem to add voters who handed in an absentee ballot in person."
+two_answers_fit,2018,UT,all,UTAH,"Its counties split their mail voters between two questions. Added together, the two come to within 2% of the ballots counted."
+two_answers_fit,2020,UT,all,UTAH,"Its counties split their mail voters between two questions. Added together, the two come to within 1% of the ballots counted."
