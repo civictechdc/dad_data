@@ -93,7 +93,7 @@ WITH places AS (
 )
 SELECT "Year", congress, cd_geoid, metric_name, CASE WHEN choice = 4 THEN grain ELSE 'rate_from_counts' END AS aggregation_mode, weight_basis,
        all_units AS n_counties_total, all_units - split_units AS n_unsplit_counties, split_units AS n_split_counties, exact_share,
-       split_units > 0 AS has_split_counties, exact_share < 0.5 OR has_missing AS requires_manski_bounds,
+       split_units > 0 AS has_split_counties, exact_share < 0.5 OR has_missing AS requires_manski_bounds, covered AS answered_people_share,
        low AS cd_metric_lower, CASE WHEN whole >= 10 AND covered >= 0.5 THEN rate END AS cd_metric_weighted_est, high AS cd_metric_upper,
        greatest(high - low, 0.0) AS manski_bound_width, whole AS cd_denom_weighted_est,
        CASE WHEN split_units = 0 AND NOT has_missing THEN rate END AS cd_metric_point_safe, grain AS cd_aggregation_grain,

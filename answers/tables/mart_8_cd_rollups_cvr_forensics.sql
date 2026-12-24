@@ -9,7 +9,7 @@ WITH rates AS (
   LEFT JOIN precinct_quality q ON q."State_Abbr" = s."State_Abbr"
 ), rows AS (
   SELECT "Year", congress, cd_geoid, "State_Abbr", metric_name, aggregation_mode, weight_basis, n_counties_total, n_unsplit_counties, n_split_counties,
-         exact_share, has_split_counties, requires_manski_bounds, cd_metric_lower, cd_metric_weighted_est, cd_metric_upper, manski_bound_width,
+         exact_share, has_split_counties, requires_manski_bounds, answered_people_share, cd_metric_lower, cd_metric_weighted_est, cd_metric_upper, manski_bound_width,
          cd_denom_weighted_est, cd_metric_point_safe, cd_aggregation_grain, vcu_unit_count, das_small_area_risk_flag,
          CAST(NULL AS DOUBLE) AS cvr_ballot_contest_evaluations, CAST(NULL AS DOUBLE) AS cvr_undervotes, CAST(NULL AS DOUBLE) AS cvr_overvotes,
          CAST(NULL AS DOUBLE) AS cvr_residual_votes, CAST(NULL AS DOUBLE) AS cvr_residual_vote_rate, CAST(NULL AS DOUBLE) AS cvr_observed_vap_share,
@@ -26,7 +26,7 @@ WITH rates AS (
   FROM rates
   UNION ALL
   SELECT b."Year", b.congress, b.cd_geoid, s."State_Abbr", metric_name, aggregation_mode, weight_basis, n_counties_total, n_unsplit_counties, n_split_counties,
-         exact_share, has_split_counties, requires_manski_bounds, NULL, NULL, NULL, NULL, NULL, NULL, cd_aggregation_grain, NULL, NULL,
+         exact_share, has_split_counties, requires_manski_bounds, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cd_aggregation_grain, NULL, NULL,
          cvr_ballot_contest_evaluations, cvr_undervotes, cvr_overvotes, cvr_residual_votes, cvr_residual_vote_rate, cvr_observed_vap_share,
          cvr_rcv_ballots_cast, cvr_rcv_exhausted_ballots, cvr_rcv_exhaustion_rate, cvr_sources, cvr_contest_scope, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM district_ballot_records b

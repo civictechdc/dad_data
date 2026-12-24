@@ -16,21 +16,17 @@ WITH renamed AS (
     ('09190', 'Western Connecticut Planning Region')
   ) v
 ), listed AS (
-  SELECT county_fips_2022 AS code, CAST(NULL AS VARCHAR) AS name, false AS is_2020, 9 AS list FROM county_cvap
-  UNION ALL SELECT county_fips_2022, name, false, 2 FROM usda_rucc
-  UNION ALL SELECT county_fips_2022, name, false, 3 FROM usda_uic
-  UNION ALL SELECT county_fips_2022, trim(replace(county_name, ' (part)', '')), false, 4 FROM county_to_cd_vap_weights
+  SELECT county_fips_2022 AS code, CAST(NULL AS VARCHAR) AS name, 9 AS list FROM county_cvap
+  UNION ALL SELECT county_fips_2022, name, 2 FROM usda_rucc
+  UNION ALL SELECT county_fips_2022, name, 3 FROM usda_uic
+  UNION ALL SELECT county_fips_2022, trim(replace(county_name, ' (part)', '')), 4 FROM county_to_cd_vap_weights
 ), codes AS (
   SELECT code, name, is_2020 AS in_2020, NOT is_2020 AS in_2022, 0 AS list FROM connecticut
   UNION ALL SELECT county_fips_2020, CASE WHEN geo_resolution = 'county' THEN initcap(jurisdiction_name) END, true, false, 1 FROM historical_places
   UNION ALL SELECT county_fips_2022, NULL, false, true, 9 FROM historical_places
   UNION ALL SELECT county_fips_2020, NULL, true, false, 9 FROM eavs_geo_bridge
   UNION ALL SELECT county_fips_2022, NULL, false, true, 9 FROM eavs_geo_bridge
-  UNION ALL
-  SELECT l.code, l.name, l.is_2020 OR left(l.code, 2) <> '09',
-         NOT l.is_2020 OR (left(l.code, 2) <> '09' AND r.code IS NULL), l.list
-  FROM listed l
-  LEFT JOIN renamed r ON r.code = l.code
+  UNION ALL SELECT code, name, left(code, 2) <> '09', true, list FROM listed
 )
 SELECT c.code, v.version, first_value(s.state_fips) AS state_fips, first_value(s."State_Abbr") AS "State_Abbr",
        first_value(c.name ORDER BY c.list, c.name) FILTER (WHERE c.name IS NOT NULL) AS county_name,
