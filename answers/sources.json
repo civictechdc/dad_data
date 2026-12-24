@@ -4204,7 +4204,6 @@
     }
   },
   "florida_mail_ballots": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_daily_vbm_ev.parquet"
     ],
