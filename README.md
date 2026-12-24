@@ -96,7 +96,7 @@ Every pull request runs both, and builds the answer tables from the public sourc
 
 Write a rule once. One about a column that many tables share goes in that column's file in `shared/`. One that compares tables, or counts the same way in many of them, goes in `numbers_by_state` or `values_by_place`.
 
-About 90 sources are still finished files that older Python made. `made_by` in `sources.json` names the script, which you can read or run in [eavs_clc at commit 652605c](https://github.com/mikewolfd/eavs_clc/tree/652605c73ae9f08d34584ef36ab6b68e43ac17a0), the last one to hold them all. `not recorded` means that no code for the file was ever saved. To replace one, add the source to `sources/` and delete its `made_by`.
+A source with `made_by` in `sources.json` is still a finished file that older Python made. `made_by` names the script, which you can read or run in [eavs_clc at commit 652605c](https://github.com/mikewolfd/eavs_clc/tree/652605c73ae9f08d34584ef36ab6b68e43ac17a0), the last one to hold them all. `not recorded` means that no code for the file was ever saved. To replace one, add the source to `sources/` and delete its `made_by`.
 
 To add or change a table:
 
