@@ -69,6 +69,10 @@ test('state results are the certified counts, and counties add up to nearly the 
     assert.equal(states.length, 51);
     const total = states.reduce((a, r) => a + r.total, 0);
     assert.equal(total, year === 2020 ? 158_429_631 : 155_238_302);
+    for (const r of rows.filter((x) => Number(x.year) === year)) {
+      const parts = Number(r.dem_votes) + Number(r.rep_votes) + Number(r.other_votes);
+      assert.equal(parts, Number(r.total_pres_votes), `${year} ${r.state_po} ${r.county_name}`);
+    }
     const counties = rows.filter((r) => Number(r.year) === year).reduce((a, r) => a + Number(r.total_pres_votes), 0);
     assert.ok(Math.abs(counties / total - 1) < 0.001, `${year}: ${counties}`);
   }
