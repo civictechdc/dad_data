@@ -3241,7 +3241,6 @@
     }
   },
   "clark_nv_ballots": {
-    "made_by": "companions/cvr/stream_clark_nv.py",
     "files": [
       "clark_nv_cvr_forensics*.parquet"
     ],
@@ -3278,7 +3277,8 @@
           "undervotes",
           "explicit_undervotes",
           "undervote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "over": {
         "rule": "number",
@@ -3286,7 +3286,8 @@
           "overvotes",
           "explicit_overvotes",
           "overvote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "residual": {
         "rule": "number",
@@ -3744,7 +3745,6 @@
     }
   },
   "medsl_2024_precincts": {
-    "made_by": "not recorded",
     "files": [
       "medsl_2024_official_precinct*.parquet"
     ],
@@ -3765,9 +3765,18 @@
       "stage": "text",
       "party_simplified": "text",
       "votes": "number",
-      "is_mode_total_duplicate": "flag",
-      "special": "flag",
-      "is_residual_or_non_candidate": "flag"
+      "is_mode_total_duplicate": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "special": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "is_residual_or_non_candidate": {
+        "rule": "flag",
+        "missing": "false"
+      }
     },
     "keys": [
       "State_Abbr"
