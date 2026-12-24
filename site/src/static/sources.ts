@@ -4,6 +4,7 @@
 import correctionsCsv from '../data/corrections.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
+import certifiedCsv from '../data/fec_president.csv?raw';
 import errataCsv from '../data/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
 import { parseCsv } from '../csv-parse';
@@ -24,6 +25,7 @@ export const loadZipPlaces = async (): Promise<Array<Record<string, string>>> =>
   throw new Error('ZIP codes are answered from saved files');
 };
 export const loadCountyDistricts = () => parseCsv(countyDistrictsCsv);
+export const loadCertifiedResults = () => parseCsv(certifiedCsv);
 export const loadEricTimeline = () => parseCsv(ericCsv);
 
 type Row = Record<string, unknown>;

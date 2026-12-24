@@ -418,6 +418,8 @@ export const PARQUET_TABLE_COLUMNS = {
     'court_name',
     'case_name',
     'case_parties',
+    'docket_number',
+    'is_voting_rights_case',
     'Year',
     'date_filed',
     'status',

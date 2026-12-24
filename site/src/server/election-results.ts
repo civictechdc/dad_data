@@ -2,17 +2,16 @@
  * Presidential results, shown as background in one topic. Everything about results lives in this
  * file and in ElectionResultsBox on the client. Set SHOW_ELECTION_RESULTS to false to remove both.
  */
-import { loadCsvFile } from '../csv-data.js';
 import { cleanNumeric } from './analytics.js';
 import { is50StateOrDc, str, type CoreStore } from './core-store.js';
-import { loadParquetTable } from './sources.js';
+import { loadCertifiedResults, loadParquetTable } from './sources.js';
 import { SHOW_ELECTION_RESULTS } from './topics.js';
 import type { ElectionResultsResponse } from './types.js';
 
 const RESULTS_TABLE = 'medsl-countypres-clean';
 
-/** Each state's certified count, from the Federal Election Commission's official results for 2020 and 2024. */
-const CERTIFIED = new Map(loadCsvFile('fec_president.csv').map((r) => [`${r.year}:${r.state}`, r]));
+/** By year and state. */
+const CERTIFIED = new Map(loadCertifiedResults().map((r) => [`${r.year}:${r.state}`, r]));
 
 /** Places we can't match to a county arrive in capitals. */
 const properName = (name: string) =>

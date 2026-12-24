@@ -14,6 +14,12 @@ const OPEN_IN_2020 = /^open when last checked/i;
 /** The court, office and docket number in a federal court row's id, such as "11:1:2501453". */
 const federalDocket = (c: Case) => /^fjc_idb_441:(.+?:.+?:\d+):/.exec(str(c.case_uid))?.[1];
 
+/** A tracker's federal docket number, "3:20-cv-08222-GMS", as the federal courts' list writes it: 2008222. */
+function docketNumber(c: Case): string | undefined {
+  const m = /^(?:\d+:)?(\d\d)-cv-0*(\d{1,5})\b/i.exec(str(c.docket_number));
+  return m ? m[1]! + m[2]!.padStart(5, '0') : undefined;
+}
+
 const letters = (s: string) => s.replace(/^(THE|STATE OF)\s+/, '').replace(/^USA\b/, 'UNITED STATES OF AMERICA').replace(/[^A-Z]/g, '');
 
 /** Words that many parties share, so that they don't tell two lawsuits apart. */
@@ -61,7 +67,10 @@ function merge(a: Case, b: Case): Case {
   };
 }
 
-export function oncePerLawsuit(cases: Case[]): Case[] {
+export function oncePerLawsuit(all: Case[]): Case[] {
+  // Court clerks file some suits over jobs or contracts under the code for voting.
+  const cases = all.filter((c) => c.is_voting_rights_case !== false);
+
   // A reopened case keeps the day it was first filed and the status it has now.
   const byDocket = new Map<string, Case>();
   const rows: Case[] = [];
@@ -75,6 +84,23 @@ export function oncePerLawsuit(cases: Case[]): Case[] {
       const [first, last] = lastFiled(seen) <= lastFiled(c) ? [seen, c] : [c, seen];
       byDocket.set(docket, { ...last, Year: first.Year, date_filed: first.date_filed });
     }
+  }
+
+  // The surest match: the same court and docket number. The court's own list has the day it was filed.
+  const byNumber = new Map<string, string[]>();
+  for (const [docket, c] of byDocket) {
+    const number = str(c.docket_number);
+    byNumber.set(number, [...(byNumber.get(number) ?? []), docket]);
+  }
+  for (const [i, c] of [...rows.entries()].reverse()) {
+    const docket = byNumber.get(docketNumber(c) ?? '')?.find((d) => {
+      const court = str(byDocket.get(d)!.court_name);
+      return court && (court === c.court_name || str(c.case_name).includes(`(${court})`));
+    });
+    if (!docket) continue;
+    const federal = byDocket.get(docket)!;
+    byDocket.set(docket, { ...merge(c, federal), court_name: federal.court_name, State_Abbr: federal.State_Abbr, Year: federal.Year, date_filed: federal.date_filed });
+    rows.splice(i, 1);
   }
   rows.push(...byDocket.values());
 

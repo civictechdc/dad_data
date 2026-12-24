@@ -59,6 +59,23 @@ test('one lawsuit is found when the office changed hands, or when an appeal turn
   assert.equal(pair('UNITED STATES OF AMERICA v. STATE OF OREGON, ET AL', 'United States of America v. Weber'), 2);
 });
 
+test('the same court and docket number is one lawsuit, filed on the day the court has', () => {
+  const [only, ...rest] = oncePerLawsuit([
+    row('fjc_idb_441:42:5:2001006:2020-10-01:1', 'fjc_idb_nos_441', 'TEXAS NAACP v. ABBOTT, ET AL', { docket_number: '2001006', court_name: 'W.D. Tex.', date_filed: '2020-10-01' }),
+    row('healthy_elections_2020:3:4', 'healthy_elections_2020', 'LULAC v. Abbott, No. 5:20-cv-01006 (W.D. Tex.)', { docket_number: '5:20-cv-01006', date_filed: '2020-10-05' }),
+    row('healthy_elections_2020:3:5', 'healthy_elections_2020', 'Other v. Case, No. 5:20-cv-01006 (S.D. Tex.)', { docket_number: '5:20-cv-01006', date_filed: '2020-10-05' }),
+  ]);
+  assert.equal(rest.length, 1);
+  const joined = [only!, ...rest].find((c) => c.court_name === 'W.D. Tex.')!;
+  assert.match(joined.case_name, /^LULAC/);
+  assert.equal(joined.date_filed, '2020-10-01');
+});
+
+test('a job discrimination suit filed under the code for voting is left out', async () => {
+  assert.equal(oncePerLawsuit([row('a', 'fjc_idb_nos_441', 'X v. Y', { is_voting_rights_case: false })]).length, 0);
+  assert.ok(!(await getCoreStore()).purcellCases.some((c) => /FEDERAL EXPRESS/i.test(c.case_name)));
+});
+
 test('one person suing two counties on one day has two lawsuits', () => {
   const cases = [
     row('democracy_docket:1', 'democracy_docket', 'Ziccarelli v. Allegheny County Board of Elections'),
