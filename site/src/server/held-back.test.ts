@@ -194,6 +194,16 @@ test('A turnout rate that is only the wrong survey total again is left out', asy
   assert.ok(computeStateMetric(store, 'MO', 2018, 'turnout_rate').value, 'the outside count differs from the survey');
 });
 
+test('That holds whether or not the published table still has the wrong total', async () => {
+  const store = await getCoreStore();
+  const withTotal = (key: string, total: number | null) =>
+    ({ ...store, mart1ByStateYear: new Map(store.mart1ByStateYear).set(key, { ...store.mart1ByStateYear.get(key)!, eavs_turnout_tot: total }) });
+  assert.equal(computeStateMetric(withTotal('2022:MO', null), 'MO', 2022, 'turnout_rate').value, null);
+  assert.equal(computeStateMetric(withTotal('2012:MO', null), 'MO', 2012, 'turnout_rate').value, null);
+  assert.ok(computeStateMetric(withTotal('2024:AZ', null), 'AZ', 2024, 'turnout_rate').value);
+  assert.ok(computeStateMetric(withTotal('2018:IN', 2_308_258), 'IN', 2018, 'turnout_rate').value, "the state's own count is right");
+});
+
 test('A state rate needs enough voters behind it, counting the counties whose ballots are left out', async () => {
   const store = await getCoreStore();
   const metric = computeStateMetric(store, 'MO', 2022, 'provisional_rejection_per_1k');
