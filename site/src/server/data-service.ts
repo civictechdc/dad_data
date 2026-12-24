@@ -10,7 +10,6 @@ import {
   KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
-  WI_MULTI_COUNTY_PRIMARY_COUNTY,
   classifyVsPeers,
   cleanNumeric,
   computeQuantiles,
@@ -336,6 +335,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'fips_10_digit',
     'Jurisdiction_Name',
     'county_fips_2022',
+    'primary_county_fips',
     'vcu_admin_grain',
     'is_multi_county_vcu',
     'has_upstream_errata_flag',
@@ -663,7 +663,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   }
 
   const countiesByFips = new Map<string, CountyMeta>();
-  const countyFipsByStateAndBaseName = new Map<string, string>();
   for (const c of dimCounties) {
     const fips = normalizeFips(c.county_fips_2022);
     const stateAbbr = str(c.State_Abbr).toUpperCase();
@@ -676,13 +675,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       eavsReportingGrain: str(c.eavs_reporting_grain) || null,
       isStatisticalCountyRollup: boolVal(c.is_statistical_county_rollup),
     });
-    const baseName = displayName
-      .replace(/\s+(County|Parish|Borough|Census Area|Municipality|Planning Region)$/i, '')
-      .trim()
-      .toUpperCase();
-    if (baseName) {
-      countyFipsByStateAndBaseName.set(`${stateAbbr}:${baseName}`, fips);
-    }
   }
 
   const dimVcuByGeoId = new Map<string, Record<string, any>>();
@@ -1100,20 +1092,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       (geoSuffix !== geoId ? vcuScoreByFips.get(`${yr}:${abbr}:${geoSuffix}`) : undefined) ??
       (rawName ? vcuScoreByName.get(`${yr}:${abbr}:${rawName.toUpperCase()}`) : undefined);
 
-    // Resolve primaryCountyFips for multi-county cities (display-only on primary county's town table;
-    // countyFips stays null so multi-county cities are never folded into single-county sums)
-    let primaryCountyFips: string | null = countyFips;
-    if (!primaryCountyFips && isMultiCountyVcu) {
-      const explicitPrimary = normalizeFips(r.primary_county_fips);
-      const baseMuni = (
-        str(dimRow?.normalized_muni_name) || normalizeVcuSearchBaseName(displayName)
-      ).toUpperCase();
-      primaryCountyFips =
-        explicitPrimary ||
-        WI_MULTI_COUNTY_PRIMARY_COUNTY[geoId] ||
-        countyFipsByStateAndBaseName.get(`${abbr}:${baseMuni}`) ||
-        null;
-    }
+    // A city that crosses county lines counts in the county where most of its people live.
+    const primaryCountyFips = countyFips ?? (normalizeFips(r.primary_county_fips) || null);
 
     const row: VcuJurisdictionRow = {
       year: yr,
@@ -1159,9 +1139,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const syList = vcuByStateYear.get(syKey) ?? [];
     syList.push(row);
     vcuByStateYear.set(syKey, syList);
-    const attachCountyFips = countyFips ?? primaryCountyFips;
-    if (attachCountyFips) {
-      const cyKey = `${yr}:${attachCountyFips}`;
+    if (primaryCountyFips) {
+      const cyKey = `${yr}:${primaryCountyFips}`;
       const cyList = vcuByCountyYear.get(cyKey) ?? [];
       cyList.push(row);
       vcuByCountyYear.set(cyKey, cyList);
@@ -1171,7 +1150,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   moveTownsToOwnCounty(movedTowns, countyYearMap);
 
   // The town table knows a town's own county where the survey lists it under another town's code.
-  const townCounties = new Map(vcuRows.flatMap((v, i) => (v.countyFips ? [[`${v.year}:${v.stateAbbr}:${townTables[i]!.code}`, v.countyFips] as const] : [])));
+  const townCounties = new Map(vcuRows.flatMap((v, i) => (v.primaryCountyFips ? [[`${v.year}:${v.stateAbbr}:${townTables[i]!.code}`, v.primaryCountyFips] as const] : [])));
   const offices = readOffices(timeseries, townCounties);
   const officesByStateYear = new Map<string, Office[]>();
   const officesByCounty = new Map<string, Office[]>();
@@ -2124,27 +2103,15 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ((rec.droppedMuniVoterShare ?? 0) > 0.01 ||
       rec.countyRollupCompletenessTier === 'partial_dropped_mcds_material')
   ) {
-    const multiCountyHere = constituentVcus.filter((v) => v.isMultiCountyVcu);
-    const stateDroppedPct =
-      rec.droppedMuniVoterShare !== null ? `${(rec.droppedMuniVoterShare * 100).toFixed(1)}%` : null;
-    if (multiCountyHere.length > 0) {
-      const lead = multiCountyHere[0]!;
-      const multiVoters = multiCountyHere.reduce((s, v) => s + (v.registeredVoters ?? 0), 0);
-      const combinedVoters = (rec.registTot ?? 0) + multiVoters;
-      const localShareText =
-        lead.registeredVoters !== null && combinedVoters > 0
-          ? ` (${lead.registeredVoters.toLocaleString('en-US')} registered voters, ~${Math.round((lead.registeredVoters / combinedVoters) * 100)}% of combined voters here)`
-          : lead.registeredVoters !== null
-            ? ` (${lead.registeredVoters.toLocaleString('en-US')} registered voters)`
-            : '';
-      unknowns.push(
-        `County totals here exclude multi-county municipalities that cross county lines and report separately at the city/town level — including ${lead.jurisdictionName}${localShareText}.${stateDroppedPct ? ` Statewide in ${st?.name ?? rec.stateAbbr}, multi-county municipalities represent ${stateDroppedPct} of registered voters.` : ''} The Cities and towns table below has their own numbers.`,
-      );
-    } else {
-      unknowns.push(
-        `County totals here exclude municipalities that cross county lines and are reported separately at the city/town level${stateDroppedPct ? ` (${stateDroppedPct} of registered voters statewide in ${st?.name ?? rec.stateAbbr})` : ''}. Chart and compare lists each of them under Cities and towns.`,
-      );
-    }
+    const share = rec.droppedMuniVoterShare !== null ? ` (${(rec.droppedMuniVoterShare * 100).toFixed(1)}% of registered voters statewide in ${st?.name ?? rec.stateAbbr})` : '';
+    unknowns.push(
+      `County totals here leave out offices that the survey doesn't place in one county${share}. Chart and compare lists each of them under Cities and towns.`,
+    );
+  }
+  if (rec.isPartial && rec.stateAbbr === 'WI' && rec.isStatisticalCountyRollup) {
+    unknowns.push(
+      'A city that crosses the county line counts in the county where most of its people live. So these totals can include some people from the next county, or miss some who live here.',
+    );
   }
 
   const offices = (store.officesByStateYear.get(`${rec.year}:${rec.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips);
@@ -2179,9 +2146,9 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     );
   }
 
-  // Places that cross county lines report on their own, so the county's numbers miss them.
+  // Places that cross county lines report once, so all of their voters are in this county's numbers.
   const crossing = constituentVcus.filter((v) => v.isMultiCountyVcu && v.registeredVoters !== null);
-  const leftOut = crossing[0]
+  const crossingCity = crossing[0]
     ? { id: crossing[0].canonicalGeoId, name: crossing[0].jurisdictionName, registeredVoters: crossing[0].registeredVoters!, others: crossing.length - 1 }
     : null;
 
@@ -2242,7 +2209,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     registryCoveredJurisdictionName: rec.registryCoveredJurisdictionName,
     pworkerStatutoryFloorFlag: rec.pworkerStatutoryFloorFlag,
     unknowns,
-    leftOut,
+    crossingCity,
     constituentVcus,
     reportingPct: rec.reportingPct,
     reportingTier: rec.reportingTier ?? 'unscored',

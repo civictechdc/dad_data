@@ -13,14 +13,16 @@ WITH rows AS (
          first_value("Jurisdiction_Name" ORDER BY choice) FILTER (WHERE "Jurisdiction_Name" IS NOT NULL) AS "Jurisdiction_Name",
          first_value("FIPSCode" ORDER BY choice) FILTER (WHERE "FIPSCode" IS NOT NULL) AS fips,
          first_value(county_fips_2022 ORDER BY choice) FILTER (WHERE county_fips_2022 IS NOT NULL) AS county_2022,
-         first_value(county_fips_2020 ORDER BY choice) FILTER (WHERE county_fips_2020 IS NOT NULL) AS county_fips_2020,
+         first_value(county_fips_2020 ORDER BY choice) FILTER (WHERE county_fips_2020 IS NOT NULL) AS county_2020,
          first_value(resolution ORDER BY choice) AS geo_resolution,
          {each number in timeseries: sum(unless(regexp_like('$c', wrong_row), reported($c))) AS eavs_$c}
   FROM rows
   GROUP BY "Year", "State_Abbr", canonical_geo_id
 )
-SELECT * EXCEPT (fips, county_2022),
+SELECT * EXCEPT (fips, county_2022, county_2020),
        CASE WHEN geo_resolution <> 'multi_county' THEN county_2022 END AS county_fips_2022,
+       CASE WHEN geo_resolution <> 'multi_county' THEN county_2020 END AS county_fips_2020,
+       county_2022 AS primary_county_fips,
        CASE WHEN regexp_like(fips, '^\d{10}$') THEN fips
             WHEN regexp_like(canonical_geo_id, '^\d{10}$') THEN canonical_geo_id END AS fips_10_digit
 FROM offices

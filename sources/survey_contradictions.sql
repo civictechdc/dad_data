@@ -58,7 +58,7 @@ SELECT
     END, false
   ) OR EXISTS (
     SELECT 1 FROM survey_answers answer
-    WHERE answer.rule = 'answers_agree' AND answer."State_Abbr" = counts."State_Abbr"
+    WHERE answer.rule = 'answers_agree.' || readings.reading AND answer."State_Abbr" = counts."State_Abbr"
       AND answer.years = CAST(counts."Year" AS VARCHAR) AND answer.place_id IN ('all', code.place_id)
   ) AS answered
 FROM readings

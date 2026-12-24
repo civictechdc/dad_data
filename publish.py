@@ -57,6 +57,9 @@ RELEASES = DESTINATION["release_prefix"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
+SURVEY_RUN = ROOT / "out" / "data"
+# The survey's own files, and the contract in `sources/` that reads each one.
+SURVEY_FILES = {"timeseries": "survey_counts", "eavs_geo_bridge": "survey_place_codes"}
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
 
 
@@ -349,6 +352,19 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
     return lines
 
 
+def unchecked_survey(survey: Path, data: Path) -> list[str]:
+    """What is missing from a run of the survey rules on this survey file.
+
+    `ddk run` leaves tables in `data` only when every rule passes.
+    """
+    record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
+    read = json.loads(record.read_text()) if record.exists() else []
+    if sha256(survey.read_bytes()).hexdigest() not in {file["sha256"] for file in read}:
+        return [f"the last run read another {survey.name}"]
+    names = sorted(path.stem for path in (ROOT / "sources").glob("survey_*.json"))
+    return [f"{name} was not built" for name in names if not (data / f"{name}.parquet").exists()]
+
+
 class Rehearsal(LocalFilesystemStorageAdapter):
     """The live storage as everyone sees it, with every change kept in a folder here instead."""
 
@@ -430,6 +446,11 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
                 "Run answers.py without --allow-missing."
             )
         files = [Path(shutil.copy(file, others)) for file in carried]
+        for file in files:
+            if file.stem in SURVEY_FILES and (found := unchecked_survey(file, SURVEY_RUN)):
+                sys.exit(
+                    "\n".join(["Nothing was published. Run the survey rules on this file:", *found])
+                )
         return publish_copies(storage, tables, output, files, read)
 
 

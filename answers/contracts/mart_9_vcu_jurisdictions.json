@@ -25,6 +25,7 @@
         {"name": "Jurisdiction_Name", "logicalType": "string", "physicalType": "Utf8", "description": "EAC EAVS reporting jurisdiction name.", "required": true},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}]},
         {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},
+        {"name": "primary_county_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county whose totals include this office. For a city that crosses a county line, the county where most of its people live. Empty for New York City, which no one county holds most of."},
         {"name": "geo_resolution", "logicalType": "string", "physicalType": "Utf8", "description": "Geographic mapping resolution tier assigned by eavs_geo_bridge.", "required": true, "quality": [{"id": "geo_resolution:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["county", "multi_county", "municipal_board", "municipality_single_county", "statewide", "territory_statewide", "unmapped"]}, "mustBe": 0}]},
         {"name": "vcu_admin_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide').", "required": true, "quality": [{"id": "vcu_admin_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["city", "county", "municipal_board", "statewide", "territory_statewide", "town", "township", "village", "ward"]}, "mustBe": 0}]},
         {"name": "is_multi_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL.", "required": true},
@@ -81,6 +82,20 @@
         {"name": "vra_sec203_mcd_language_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of minority languages covered by VRA Section 203 in this minor civil division (0 when uncovered, NULL when coverage is unavailable).", "logicalTypeOptions": {"minimum": 0}}
       ],
       "quality": [
+        {
+          "id": "precinct_votes_fit_ballots",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE eavs_turnout_tot >= 100 AND precinct_pres_votes_total > 1.2 * eavs_turnout_tot",
+          "mustBe": 0,
+          "description": "A town's precincts have at most 20% more votes for president than the town has ballots. In 2024 some Vermont towns left out the people who voted on Election Day."
+        },
+        {
+          "id": "state_counts_fit_survey",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ma_sec_registered_voters NOT BETWEEN 0.75 * eavs_regist_tot AND 1.33 * eavs_regist_tot OR ma_sec_ballots_cast NOT BETWEEN 0.8 * eavs_turnout_tot AND 1.25 * eavs_turnout_tot",
+          "mustBe": 0,
+          "description": "Massachusetts counts about as many voters and ballots in a town as the town told the survey."
+        },
         {
           "id": "row_count",
           "type": "library",

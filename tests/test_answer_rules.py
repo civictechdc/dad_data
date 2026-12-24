@@ -340,6 +340,13 @@ COUNTY_2024 = f"""WHERE "table" = '{COUNTY_TABLE}' AND "Year" = 2024"""
         (f"UPDATE numbers_by_state SET total = 5900 {COUNTY_2024}", ["not_an_earlier_year"]),
         (f"UPDATE numbers_by_state SET total = 12000 {COUNTY_2024}", ["counties_fit_state"]),
         (f"UPDATE numbers_by_state SET total = 1800 {COUNTY_2024}", ["counties_fit_state"]),
+        # As when Milwaukee was in no county.
+        (f"UPDATE numbers_by_state SET total = 5300 {COUNTY_2024}", ["counties_fit_state"]),
+        # A state's own total counts one number, so only a large one is no coincidence.
+        (
+            "UPDATE numbers_by_state SET total = 600000 WHERE filled = 1",
+            ["not_an_earlier_year", "counties_fit_state"],
+        ),
     ],
 )
 def test_totals_fit_other_years_and_tables(change, found):

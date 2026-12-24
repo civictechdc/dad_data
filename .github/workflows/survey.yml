@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - sources/survey_*
+      - sources/split_cities.*
+      - sources/city_counties.json
       - answers/assets/corrections.csv
       - sources/census_places.json
       - sources/presidential_votes.json

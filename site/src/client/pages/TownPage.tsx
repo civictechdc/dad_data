@@ -78,11 +78,11 @@ export function TownPage() {
               <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">{data.summarySentence}</p>
               {data.county?.crossesCountyLines && countyTo && (
                 <p className="text-[15px] text-[var(--ink-soft)] mt-3 mb-0 max-w-[66ch]">
-                  It crosses county lines, so its numbers are not part of the totals for{' '}
+                  It crosses county lines. All of its voters count in the totals for{' '}
                   <Link to={countyTo} className="text-[var(--blue)] underline">
                     {data.county.name}
                   </Link>
-                  .
+                  , where most of its people live.
                 </p>
               )}
               {data.missingYear !== null && (

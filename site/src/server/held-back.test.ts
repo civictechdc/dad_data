@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
-import { HELD_BACK } from './held-back.js';
+import { HELD_BACK, unexplainedInState } from './held-back.js';
 import { loadErrata } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -13,6 +13,7 @@ test('Every group of held-back numbers has a line in the known-error list, and p
     assert.ok(line, `${rule.erratumId} is not in the known-error list`);
     assert.equal(line.state_abbr, rule.stateAbbr);
     assert.ok(line.years!.split(';').includes(String(rule.year)), rule.erratumId);
+    if (!rule.counts.length) continue; // about a count that no page shows
     const isCounty = (id: string) => /^\d{5}$/.test(id);
     for (const fips of [...rule.countyTotals, ...rule.places.filter(isCounty)]) {
       if (fips.endsWith('000')) continue; // a whole territory, which has no county page
@@ -46,6 +47,14 @@ test('A state loses its total when the numbers in it are wrong', async () => {
   assert.match(ny!.heldBack!.note, /New York's total of registered voters/);
   const summary = await getAllStatesSummary(2016);
   assert.equal(summary.states.find((s) => s.stateAbbr === 'NY')?.registeredVoters, null);
+});
+
+test('A state keeps its rate when the list names the offices with wrong numbers', async () => {
+  // Ohio's line leaves out other columns than Lorain County's, and Illinois' names fewer counts than its counties'.
+  const store = await getCoreStore();
+  for (const abbr of ['OH', 'IL']) assert.ok(computeStateMetric(store, abbr, 2024, 'mail_rejection_rate').value !== null, abbr);
+  assert.equal(unexplainedInState(2024, 'OH').size, 0);
+  assert.ok(unexplainedInState(2024, 'UT').has('ballots'), 'nothing says which offices sent the wrong ballots');
 });
 
 test('Explore never shows a held-back count', async () => {
@@ -201,4 +210,17 @@ test('A missing number of voters per poll worker says why', async () => {
 test('A state with more ballots than registered voters says how that can happen', async () => {
   assert.match((await getStateDetail('WY', 2012))!.summarySentence, /more ballots than registered voters/);
   assert.doesNotMatch((await getStateDetail('WY', 2024))!.summarySentence, /more ballots than registered voters/);
+});
+
+test('Every note about left-out numbers names them', async () => {
+  const store = await getCoreStore();
+  const counties = [...store.countyYearMap.values()].flatMap((c) => (c.heldBack ? [[`${c.year} ${c.fips}`, c.heldBack.note]] : []));
+  const towns = [...store.vcuByStateYear].flatMap(([key, rows]) => rows.flatMap((v) => (v.heldBack ? [[`${key} ${v.canonicalGeoId}`, v.heldBack.note]] : [])));
+  assert.ok(counties.length > 300 && towns.length > 300);
+  for (const [where, note] of [...counties, ...towns]) assert.doesNotMatch(note!, /(count|counts|of) ?[.,]|undefined|  /, where);
+});
+
+test("New Hampshire's cities count in their counties in 2004", async () => {
+  const hillsborough = await getCountyDetail('33011', 2004);
+  assert.ok(hillsborough!.registeredVoters! > 240_000, 'with Manchester and Nashua');
 });

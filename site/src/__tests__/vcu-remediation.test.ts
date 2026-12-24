@@ -209,7 +209,7 @@ test('The rates of a state that reports by town add up from the survey, and its 
   });
 });
 
-test('WI statewide metrics include multi-county cities, Milwaukee surfaces City of Milwaukee, and partial_intra_county is not hidden', async () => {
+test('A city that crosses county lines is listed in its main county, and partial_intra_county is not hidden', async () => {
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'WI', state_fips: '55', state_full: 'Wisconsin', is_territory: false, eavs_reporting_grain: 'municipality', admin_authority_grain: 'municipality', has_county_election_admin: false },
@@ -232,7 +232,7 @@ test('WI statewide metrics include multi-county cities, Milwaukee surfaces City 
       { Year: 2024, State_Abbr: 'MO', county_fips_2022: '29095', is_partial_county_reporting: true, dropped_muni_voter_share: 0.0, county_rollup_completeness_tier: 'partial_intra_county', eavs_regist_tot: 480000, eavs_remov_tot: 35000, eavs_purge_rate_tot: 35000 / 480000, is_statistical_county_rollup: false },
     ],
     mart9: [
-      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_53000', fips_10_digit: null, Jurisdiction_Name: 'CITY OF MILWAUKEE - MULTIPLE COUNTIES', county_fips_2022: null, vcu_admin_grain: 'city', is_multi_county_vcu: true, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 319987, eavs_turnout_tot: 248967, eavs_mail_ret: 60000, eavs_mail_rej_tot: 311, eavs_mail_rejection_rate: 311 / 60000, eavs_remov_tot: 24200, eavs_purge_rate_tot: 24200 / 319987 },
+      { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_53000', fips_10_digit: null, Jurisdiction_Name: 'CITY OF MILWAUKEE - MULTIPLE COUNTIES', county_fips_2022: null, primary_county_fips: '55079', vcu_admin_grain: 'city', is_multi_county_vcu: true, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 319987, eavs_turnout_tot: 248967, eavs_mail_ret: 60000, eavs_mail_rej_tot: 311, eavs_mail_rejection_rate: 311 / 60000, eavs_remov_tot: 24200, eavs_purge_rate_tot: 24200 / 319987 },
       { Year: 2024, State_Abbr: 'WI', canonical_geo_id: 'WI_27300', fips_10_digit: null, Jurisdiction_Name: 'CITY OF FRANKLIN - MILWAUKEE COUNTY', county_fips_2022: '55079', vcu_admin_grain: 'city', is_multi_county_vcu: false, has_upstream_errata_flag: false, small_n_suppressed_flag: false, eavs_pworker_statutory_floor_flag: false, eavs_regist_tot: 242919, eavs_turnout_tot: 213832, eavs_mail_ret: 40000, eavs_mail_rej_tot: 180, eavs_mail_rejection_rate: 180 / 40000, eavs_remov_tot: 16000, eavs_purge_rate_tot: 16000 / 242919 },
     ],
     timeseries: [
@@ -265,11 +265,7 @@ test('WI statewide metrics include multi-county cities, Milwaukee surfaces City 
     assert.equal(cityMke.isMultiCountyVcu, true);
     assert.equal(cityMke.countyFips, null);
     assert.equal(cityMke.primaryCountyFips, '55079');
-    const unknownsText = (mke.unknowns ?? []).join(' ');
-    assert.match(unknownsText, /City of Milwaukee/i);
-    assert.match(unknownsText, /57%/);
-    assert.match(unknownsText, /15\.5%/);
-    assert.match(unknownsText, /Cities and towns table below/i);
+    assert.match((mke.unknowns ?? []).join(' '), /counts in the county where most of its people live/);
 
     const vcuByCounty = await getVcuList({ county: '55079', year: 2024 });
     assert.ok(vcuByCounty.rows.some((r) => r.canonicalGeoId === 'WI_53000'));

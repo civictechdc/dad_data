@@ -823,7 +823,7 @@ export function stateHeldBack(store: CoreStore, stateAbbr: string, year: number)
 }
 
 /** A state's offices, or null when its total is wrong and nothing shows which offices are to blame. */
-function usableIn(store: CoreStore, stateAbbr: string, year: number, key: RateKey): Office[] | null {
+export function usableIn(store: CoreStore, stateAbbr: string, year: number, key: RateKey): Office[] | null {
   const unknown = untraceable(store, stateAbbr, year);
   return RATES[key].uses.some((count) => unknown.has(count)) ? null : (store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []);
 }

@@ -155,10 +155,11 @@ uv run python publish.py --restore ID   # make an earlier release live again
 
 Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over with their files, and `wording.json` gives them plain names. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
 
-A release stops, in a rehearsal too, in three cases:
+A release stops, in a rehearsal too, in four cases:
 
 - **The tables aren't from a finished build of this version.** When every table is built from every source and passes the rules, `answers.py` leaves `out/answers/finished.json` beside them, with their checksums and one of the code that made them. Copy it along when you move the tables.
 - **A rule names a wrong row.** The rules run again on the files about to be published.
+- **The survey file is new and its rules haven't passed.** To replace `timeseries` or `eavs_geo_bridge`, first run `ddk run` for the `survey_` tables on that file, as `.github/workflows/survey.yml` does. `out/data` then holds what the release looks for.
 - **Any value differs from the live table.** Two builds of the same sources give the same numbers, so a difference is a correction or a mistake. The stop names each column, state and year with changed values, and says which of them lost a state, went blank or moved an average by over 20%. Tables made elsewhere get only those last checks. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "file": "SHA-256 of the new one", "accept": [{"rule": "IMPACT-DATA-CHANGED", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives both checksums. Leave out `group` to cover every state and year. Reasons count only for those two files. After another build, read the changes again before you write its checksum, and clear the reasons after publishing.
 
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
@@ -190,6 +191,8 @@ Each has its own README, settings and tests.
 - `state_rows` for a state
 
 They differ because two towns' swapped numbers are wrong for each town but still add up for the county.
+
+A total is empty when offices with over a tenth of the county's or state's voters gave no answer. A Wisconsin city that crosses a county line counts in the county where most of its people live, which `sources/split_cities.sql` works out from the Census.
 
 `answers/assets/table_corrections.csv` fixes values in other tables, such as a voting law, each with a source. A line names the table, the rows, the wrong value and the right one, and the build stops when no row needs it any more. The website has its own `site/src/data/table_corrections.csv`, only for tables that aren't built here.
 

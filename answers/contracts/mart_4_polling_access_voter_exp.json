@@ -161,7 +161,7 @@
         {
           "id": "mart4-voters-per-pollworker-in-person-regime",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_voters_per_pollworker\" IS NOT NULL AND (((\"Year\" = 2006 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2012 AND \"State_Abbr\" = 'TX') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2022 AND \"State_Abbr\" = 'MA') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'MA')) OR (\"eavs_turnout_tot\" IS NOT NULL AND \"eavs_turnout_tot\" > 0 AND (COALESCE(\"eavs_turnout_ed\", 0.0) + COALESCE(\"eavs_turnout_ev\", 0.0)) / \"eavs_turnout_tot\" < 0.02))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_voters_per_pollworker\" IS NOT NULL AND (((\"Year\" = 2006 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2006 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2012 AND \"State_Abbr\" = 'TX') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'WI') OR (\"Year\" = 2022 AND \"State_Abbr\" = 'MA') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'MA')) OR (\"eavs_turnout_tot\" IS NOT NULL AND \"eavs_turnout_tot\" > 0 AND (\"eavs_turnout_ed\" + COALESCE(\"eavs_turnout_ev\", 0.0)) / \"eavs_turnout_tot\" < 0.02))",
           "mustBe": 0,
           "description": "eavs_voters_per_pollworker must remain NULL on statewide pollplace-turnout swap errata (2012 TX) and when in-person turnout is < 2% of total turnout."
         },

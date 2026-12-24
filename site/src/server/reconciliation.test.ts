@@ -255,7 +255,7 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
   assert.ok(wi.vcuAvailable, 'WI must report vcuAvailable=true');
   const cityMke = mke.constituentVcus?.find((v) => v.canonicalGeoId === 'WI_53000');
   assert.ok(cityMke && cityMke.isMultiCountyVcu, 'Milwaukee County must surface multi-county City of Milwaukee');
-  assert.match((mke.unknowns ?? []).join(' '), /City of Milwaukee/i);
+  assert.match(mke.crossingCity!.name, /Milwaukee/i);
 });
 
 test('Invariant 6: Vermont 2024 has a rate for the state and counts for its counties', async () => {
@@ -264,8 +264,8 @@ test('Invariant 6: Vermont 2024 has a rate for the state and counts for its coun
     getCountyDetail('50007', 2024),
   ]);
   assert.ok(vt && chittenden);
-  // Its towns leave rejected ballots out of the ballots returned, so the mail counts contradict each other.
-  assert.equal(vt.measures.find((m) => m.key === 'mail_rejection_rate')?.statusLabel, "Doesn't add up");
+  const rejection = vt.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.ok(rejection.value! > 0.001 && rejection.value! < 0.005, 'the towns whose mail counts fit each other');
   const purge = vt.measures.find((m) => m.key === 'purge_rate');
   assert.ok(purge && purge.value !== null && purge.value > 0, 'VT 2024 statewide purge_rate must be populated');
 

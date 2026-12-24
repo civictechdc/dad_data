@@ -709,7 +709,7 @@ export interface CountyDetailResponse {
   shown: Record<string, string>;
   unknowns?: string[];
   /** The largest place whose voters the county's numbers miss, because it crosses county lines. */
-  leftOut: { id: string; name: string; registeredVoters: number; others: number } | null;
+  crossingCity: { id: string; name: string; registeredVoters: number; others: number } | null;
   constituentVcus?: Array<VcuJurisdictionRow & { shown: Record<string, string> }>;
   /** Set when the reader asked for a year this county has no data for. */
   missingYear: number | null;

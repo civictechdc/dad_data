@@ -217,13 +217,19 @@ export function heldBackForOffice(
 
 /** Totals known to be wrong for a state, where the list of errors doesn't say which offices are to blame. */
 export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet<HeldCount> {
-  return new Set(rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong && !r.offices.length && !r.countyTotals.length).flatMap((r) => r.counts));
+  const rules = rulesFor(year, stateAbbr);
+  // One error's line for the state can name fewer counts than its lines for the offices.
+  const traced = (id: string, count: HeldCount) =>
+    rules.some((r) => r.erratumId === id && r.offices.length + r.countyTotals.length > 0 && r.counts.includes(count));
+  return new Set(rules.filter((r) => r.stateTotalWrong).flatMap((r) => r.counts.filter((count) => !traced(r.erratumId, count))));
 }
 
 const officialCount = (counts: HeldCount[]) => `We use the state's own count of ${listOf(counts.map((c) => COUNT_WORDS[c]))} instead.`;
 
 /** One place can have several errors in a year, such as wrong registered voters and wrong ballots. */
-function combine(id: string, errors: Array<{ rule: HeldBackRule; problem: string }>): HeldBack | null {
+function combine(id: string, all: Array<{ rule: HeldBackRule; problem: string }>): HeldBack | null {
+  // An error in a count that no page shows leaves nothing out.
+  const errors = all.filter((e) => e.rule.counts.length > 0);
   if (!errors.length) return null;
   const official = officialFor(id, errors.map((e) => e.rule));
   return {
@@ -237,7 +243,7 @@ function combine(id: string, errors: Array<{ rule: HeldBackRule; problem: string
 function rowProblem(rule: HeldBackRule, kind: 'town' | 'county', name: string): string {
   return rule.cause === 'rows'
     ? `The federal survey file for ${rule.year} puts another ${kind}'s numbers on ${name}'s row.`
-    : `The federal survey file's numbers for ${name} in ${rule.year} can't be right next to its other elections.`;
+    : `The federal survey file has numbers for ${name} in ${rule.year} that can't be right.`;
 }
 
 /** The numbers to leave out for one town, or null when there are none. */

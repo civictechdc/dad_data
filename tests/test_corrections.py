@@ -51,6 +51,7 @@ SINGLE_COLUMNS = {
     *(f"mail_rej_oth{number}" for number in (1, 2, 3, 4)),
     *(
         "pollplace_tot",
+        "precinct_tot",
         "pollplace_ed_tot",
         "pollplace_ed_noneo",
         "pollplace_ed_eo",

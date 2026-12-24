@@ -55,11 +55,12 @@ left_out AS (
   WHERE length(place_id) IN (2, 5) GROUP BY "Year", place_id
 ),
 marked AS (
-  SELECT answers."Year", answers."State_Abbr", code.county_fips_2022, answers.question, answers.number,
+  SELECT answers."Year", answers."State_Abbr", coalesce(code.county_fips_2022, city.county_fips_2022) AS county_fips_2022, answers.question, answers.number,
     wrong.survey_row IS NOT NULL AND CASE answers.question WHEN 'turnout_tot' THEN NOT wrong.has_official_ballots
       WHEN 'mail_rej_tot' THEN NOT wrong.has_official_mail_rejected ELSE true END AS is_wrong
   FROM answers
   JOIN survey_place_codes code ON code.eavs_row_id = answers.eavs_row_id
+  LEFT JOIN split_cities city ON city.place_id = code.place_id AND city.is_main
   LEFT JOIN wrong ON wrong.survey_row = regexp_replace(answers.eavs_row_id, '[|][0-9]+$', '')
     AND regexp_like(answers.question, wrong.wrong_columns)
   WHERE answers.number IS NOT NULL

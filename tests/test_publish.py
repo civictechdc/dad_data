@@ -147,6 +147,27 @@ def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
         publish.publish(None, built, tmp_path / "release")
 
 
+def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch):
+    survey = tmp_path / "timeseries.parquet"
+    survey.write_bytes(b"rows")
+    monkeypatch.setattr(publish, "SURVEY_RUN", tmp_path)
+    monkeypatch.setattr(publish, "publish_copies", lambda *_: "id")
+    with pytest.raises(SystemExit, match="another timeseries.parquet"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    digest = sha256(b"rows").hexdigest()
+    (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
+    for contract in (publish.ROOT / "sources").glob("survey_*.json"):
+        (tmp_path / f"{contract.stem}.parquet").touch()
+    assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
+    places = tmp_path / "eavs_geo_bridge.parquet"
+    places.write_bytes(b"places")
+    with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
+        publish.publish(None, built, tmp_path / "release", [places])
+    (tmp_path / "survey_parts.parquet").unlink()
+    with pytest.raises(SystemExit, match="survey_parts was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+
+
 def test_going_back_keeps_a_way_to_return(tmp_path, monkeypatch):
     storage = LocalFilesystemStorageAdapter(tmp_path)
     live, earlier = b'{"release_id": "live"}', b'{"release_id": "earlier"}'

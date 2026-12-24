@@ -53,7 +53,7 @@ SELECT
   CAST(sum(other.number) AS BIGINT) AS other_total,
   EXISTS (
     SELECT 1 FROM survey_answers answer
-    WHERE answer.rule = 'two_answers_fit' AND answer."State_Abbr" = counts."State_Abbr"
+    WHERE answer.rule = 'two_answers_fit.' || pairs.question || '.' || pairs.other_question AND answer."State_Abbr" = counts."State_Abbr"
       AND answer.years = CAST(counts."Year" AS VARCHAR)
   ) AS answered
 FROM pairs

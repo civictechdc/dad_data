@@ -16,7 +16,7 @@
       "name": "survey_totals",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_totals.sql", "from": ["survey_counts", "survey_place_codes", "survey_corrections"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_totals.sql", "from": ["survey_counts", "survey_place_codes", "split_cities", "survey_corrections"]}}],
       "quality": [
         {"id": "wrong_counts_leave_total", "description": "Where offices with a wrong count make up over a tenth of a state's total, or over a hundredth of a county's, corrections.csv leaves the total out too, with a `state_total` or `county_total` line. A total that is right all the same, because one office filed for others, has a line in survey_answers.csv.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", place_id, question, wrong_offices, wrong_total, total FROM ${object} totals WHERE NOT is_left_out AND CASE WHEN place_id = \"State_Abbr\" THEN 10 ELSE 100 END * wrong_total > total AND NOT EXISTS (SELECT 1 FROM survey_answers answer WHERE answer.rule = 'wrong_counts_leave_total' AND answer.\"State_Abbr\" = totals.\"State_Abbr\" AND answer.place_id IN ('all', totals.place_id) AND answer.years = CAST(totals.\"Year\" AS VARCHAR))) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_answers"]}}]}
       ],

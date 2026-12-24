@@ -276,8 +276,9 @@ export async function buildDistrictDetail(
     const unclear = status === 'typical' && (atLow !== 'typical' || atHigh !== 'typical');
 
     const hasRange = !isExact && low !== null && high !== null;
-    const range = hasRange ? `${pct(low)} to ${pct(high)}` : null;
-    const between = `between ${pct(low)} and ${pct(high)}`;
+    const same = pct(low) === pct(high);
+    const range = !hasRange || (same && value !== null) ? null : same ? pct(low) : `${pct(low)} to ${pct(high)}`;
+    const between = same ? `about ${pct(low)}` : `between ${pct(low)} and ${pct(high)}`;
     const why = state?.missing ? whyMissing(state.missing, m.key, year, district.stateName) : null;
     const partial = (state && partialNote(state, district.stateName)) ?? '';
     return {
@@ -318,7 +319,7 @@ export async function buildDistrictDetail(
         : isExact
           ? `${pct(value)} of ${m.said}. ${kind === 'whole' ? 'The district is the whole state' : `No ${place} here is split`}, so this is a count, not an estimate. ${partial}`.trim()
           : value !== null
-            ? `About ${pct(value)} of ${m.said}. The true figure is ${between}.`
+            ? `About ${pct(value)} of ${m.said}.${same ? '' : ` The true figure is ${between}.`}`
             : `${capitalize(between)} of ${m.said}. ${noSplits ? `We have no full count from some ${places} here` : `Some ${places} here are split between districts`}, so we can't say it more closely.`,
     };
   });

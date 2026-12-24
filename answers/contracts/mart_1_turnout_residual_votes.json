@@ -100,6 +100,20 @@
       ],
       "quality": [
         {
+          "id": "uf_rate_fits_ballots",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(uf_total_ballots_counted / nullif(uf_vep, 0) - uf_vep_turnout_rate) > 0.002",
+          "mustBe": 0,
+          "description": "The UF Election Lab's turnout is its ballots divided by its eligible voters."
+        },
+        {
+          "id": "felony_share_fits_voters",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE felony_disenfranchised_total / nullif(felony_disenfranchised_pct_vep, 0) * 100 NOT BETWEEN 0.7 * uf_vep AND 1.3 * uf_vep",
+          "mustBe": 0,
+          "description": "People who can't vote because of a felony conviction are the share of eligible voters that the table gives."
+        },
+        {
           "id": "votes_fit_ballots",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE greatest(\"fec_pres_total_votes\", \"fec_senate_total_votes\", \"fec_house_total_votes\", \"medsl_pres_total_votes\", \"medsl_senate_total_votes\", \"medsl_county_pres_total_votes\") > 1.03 * coalesce(\"uf_total_ballots_counted\", \"eavs_turnout_tot\") OR least(\"fec_pres_total_votes\", \"fec_senate_total_votes\", \"fec_house_total_votes\", \"medsl_pres_total_votes\", \"medsl_senate_total_votes\", \"medsl_county_pres_total_votes\") < 0.6 * coalesce(\"uf_total_ballots_counted\", \"eavs_turnout_tot\")",

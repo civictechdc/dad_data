@@ -60,6 +60,22 @@
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes"]}}]
         },
         {
+          "id": "every_row_placed",
+          "description": "Every survey row has the code of its place. The other rules can't compare a row without one.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT counts.\"Year\", counts.\"State_Abbr\", counts.office_name FROM survey_counts counts LEFT JOIN survey_place_codes code ON code.eavs_row_id = counts.eavs_row_id WHERE code.place_id IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_counts", "survey_place_codes"]}}]
+        },
+        {
+          "id": "every_row_in_a_county",
+          "description": "Every office is in a county, so that its voters count there. A code that ends in 000 is a whole state or territory.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT counts.\"Year\", counts.\"State_Abbr\", code.place_id, counts.office_name, counts.registered_voters FROM survey_counts counts JOIN survey_place_codes code ON code.eavs_row_id = counts.eavs_row_id AND code.county_fips_2022 IS NULL AND code.place_id NOT LIKE '__000' LEFT JOIN split_cities city ON city.place_id = code.place_id AND city.is_main LEFT JOIN survey_answers answer ON answer.rule = 'every_row_in_a_county' AND answer.place_id IN (code.place_id, 'all') AND answer.\"State_Abbr\" = counts.\"State_Abbr\" AND answer.years IN (CAST(counts.\"Year\" AS VARCHAR), 'all') WHERE city.place_id IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_counts", "survey_place_codes", "split_cities", "survey_answers"]}}]
+        },
+        {
           "id": "own_name",
           "description": "No place has a name that belongs to another code in its state.",
           "type": "sql",

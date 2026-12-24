@@ -87,6 +87,9 @@
   "mart_1_turnout_residual_votes.eavs_vs_uf_ballots_ratio:fits_counts": [
     {"row": {"eavs_turnout_tot": 122358.0, "uf_total_ballots_counted": 122356.0, "eavs_vs_uf_ballots_ratio": 1.0000163457452025}, "wrong": {"eavs_turnout_tot": 1.0, "uf_total_ballots_counted": 2.0, "eavs_vs_uf_ballots_ratio": 1.000001}}
   ],
+  "mart_1_turnout_residual_votes.felony_share_fits_voters": [
+    {"row": {"felony_disenfranchised_total": 46000.0, "felony_disenfranchised_pct_vep": 1.0, "uf_vep": 4600000}, "wrong": {"felony_disenfranchised_total": 460000.0, "felony_disenfranchised_pct_vep": 0.1}}
+  ],
   "mart_1_turnout_residual_votes.has_state_rates:since_2020": [
     {"row": {"Year": 2020, "has_state_rates": true}, "wrong": {"Year": -1, "has_state_rates": null}}
   ],
@@ -121,6 +124,9 @@
     {"row": {"eavs_uocava_return_rate": 0.7935750121378864, "eavs_uocava_count_rate": 0.9800142755174875, "eavs_uocava_rejection_rate": 0.01998572448251249, "eavs_uocava_late_rejection_share": 0.2653061224489796, "eavs_uocava_signature_rejection_share": 0.09693877551020408, "eavs_fpca_rejection_rate": 0.023733455043359195, "eavs_uocava_rate_exceeds_one_flag": false, "eavs_sdr_share_of_turnout": 0.014390831160680507, "eavs_sdr_election_day_share": null, "eavs_sdr_non_election_day_share": null, "eavs_sdr_rate_exceeds_one_flag": false}, "wrong": {"eavs_sdr_share_of_turnout": null}},
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": 0.010062893081761006, "eavs_uocava_rate_exceeds_one_flag": false, "eavs_sdr_share_of_turnout": null, "eavs_sdr_election_day_share": null, "eavs_sdr_non_election_day_share": null, "eavs_sdr_rate_exceeds_one_flag": null}, "wrong": {"eavs_fpca_rejection_rate": null}},
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": null, "eavs_uocava_rate_exceeds_one_flag": null, "eavs_sdr_share_of_turnout": 0.011978930020869753, "eavs_sdr_election_day_share": 0.9030858244937319, "eavs_sdr_non_election_day_share": 0.09691417550626807, "eavs_sdr_rate_exceeds_one_flag": false}, "wrong": {"eavs_uocava_rate_exceeds_one_flag": true}}
+  ],
+  "mart_1_turnout_residual_votes.uf_rate_fits_ballots": [
+    {"row": {"uf_total_ballots_counted": 2442306.0, "uf_vep": 4569481, "uf_vep_turnout_rate": 0.5345}, "wrong": {"uf_total_ballots_counted": 3026028.0, "uf_vep_turnout_rate": 0.6549}}
   ],
   "mart_1_turnout_residual_votes.votes_fit_ballots": [
     {"row": {"uf_total_ballots_counted": 3940705.0, "eavs_turnout_tot": 3940705.0, "fec_pres_total_votes": 3752577.0, "fec_senate_total_votes": 3752577.0, "fec_house_total_votes": 3752577.0, "medsl_pres_total_votes": 3752577.0, "medsl_senate_total_votes": 3752577.0, "medsl_county_pres_total_votes": 3752577.0}, "wrong": {"uf_total_ballots_counted": 1503975.0, "fec_pres_total_votes": 8523183.0, "fec_senate_total_votes": 2137956.0, "fec_house_total_votes": 8523183.0, "medsl_pres_total_votes": 2137956.0, "medsl_senate_total_votes": 8523183.0, "medsl_county_pres_total_votes": 2137956.0}}
@@ -293,7 +299,7 @@
   "mart_4_polling_access_voter_exp.mart4-voters-per-pollworker-in-person-regime": [
     {"row": {"Year": 2014, "State_Abbr": "MA", "eavs_turnout_tot": 3724.0, "eavs_turnout_ed": 3321.0, "eavs_turnout_ev": null, "eavs_voters_per_pollworker": 553.5}, "wrong": {"Year": 2022, "eavs_turnout_ed": 0.0}},
     {"row": {"Year": 2006, "State_Abbr": "AR", "eavs_turnout_tot": 1784.0, "eavs_turnout_ed": 1265.0, "eavs_turnout_ev": 447.0, "eavs_voters_per_pollworker": 51.878787878787875}, "wrong": {"State_Abbr": "VT"}},
-    {"row": {"Year": 2004, "State_Abbr": "AL", "eavs_turnout_tot": 4729.0, "eavs_turnout_ed": null, "eavs_turnout_ev": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_voters_per_pollworker": 0.0}}
+    {"row": {"Year": 2004, "State_Abbr": "AL", "eavs_turnout_tot": 4729.0, "eavs_turnout_ed": 0.0, "eavs_turnout_ev": null, "eavs_voters_per_pollworker": null}, "wrong": {"eavs_voters_per_pollworker": 0.0}}
   ],
   "mart_4_polling_access_voter_exp.mart4-voters-per-pollworker-positive": [
     {"row": {"eavs_voters_per_pollworker": 1.4285714285714286}, "wrong": {"eavs_voters_per_pollworker": 0.0}}
@@ -404,6 +410,9 @@
   "mart_7_equity_disability_tribal_litigation.mart7-vra-sec203-scope-consistency": [
     {"row": {"vra_sec203_covered": false, "vra_sec203_scope": "none", "vra_sec203_covered_mcd_count": 0, "vra_sec203_covered_vap_share": 0.0}, "wrong": {"vra_sec203_covered": true, "vra_sec203_scope": "statewide", "vra_sec203_covered_mcd_count": -1, "vra_sec203_covered_vap_share": 1.0}}
   ],
+  "mart_7_equity_disability_tribal_litigation.same_eligible_voters": [
+    {"row": {"county_cvap_5yr_est": 50000.0, "tribal_total_cvap_est": 49000.0}, "wrong": {"county_cvap_5yr_est": 70000.0}}
+  ],
   "mart_8_cd_rollups_cvr_forensics.cvr_residual_vote_rate:fits_counts": [
     {"row": {"cvr_ballot_contest_evaluations": 8046.0, "cvr_residual_votes": 353.0, "cvr_residual_vote_rate": 0.04387273179219488}, "wrong": {"cvr_ballot_contest_evaluations": 1.0, "cvr_residual_votes": 0.0, "cvr_residual_vote_rate": 0.0}}
   ],
@@ -484,6 +493,12 @@
   ],
   "mart_9_vcu_jurisdictions.mart9-vra-sec203-mcd-consistency": [
     {"row": {"vra_sec203_mcd_covered": false, "vra_sec203_mcd_language_count": 0}, "wrong": {"vra_sec203_mcd_covered": true, "vra_sec203_mcd_language_count": -1}}
+  ],
+  "mart_9_vcu_jurisdictions.precinct_votes_fit_ballots": [
+    {"row": {"eavs_turnout_tot": 2336.0, "precinct_pres_votes_total": 2300.0}, "wrong": {"eavs_turnout_tot": 1197.0}}
+  ],
+  "mart_9_vcu_jurisdictions.state_counts_fit_survey": [
+    {"row": {"eavs_regist_tot": 9000.0, "ma_sec_registered_voters": 9100, "eavs_turnout_tot": 7000.0, "ma_sec_ballots_cast": 7000}, "wrong": {"ma_sec_registered_voters": 5000, "ma_sec_ballots_cast": 9100}}
   ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}

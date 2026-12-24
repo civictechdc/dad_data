@@ -1,0 +1,49 @@
+{
+  "name": "few_answered",
+  "version": "1",
+  "description": "Whether the offices that answered a question have less than nine tenths of a place's voters, so that their sum isn't the place's total.",
+  "kind": "scalar",
+  "expression": "(coalesce(answered, 0.0) < 0.9 * voters) IS TRUE",
+  "arguments": [
+    {
+      "name": "answered",
+      "type": "Float64"
+    },
+    {
+      "name": "voters",
+      "type": "Float64"
+    }
+  ],
+  "returns": "Boolean",
+  "tests": [
+    {
+      "name": "a tenth may be missing",
+      "arguments": [
+        [
+          89,
+          90,
+          100,
+          null,
+          0,
+          null
+        ],
+        [
+          100,
+          100,
+          100,
+          100,
+          0,
+          null
+        ]
+      ],
+      "expected": [
+        true,
+        false,
+        false,
+        true,
+        false,
+        false
+      ]
+    }
+  ]
+}

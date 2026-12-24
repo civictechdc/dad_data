@@ -31,6 +31,7 @@ import {
   str,
   type CoreStore,
   SURVEY_ITEM_YEAR,
+  usableIn,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
 import type { RateKey } from './offices.js';
@@ -175,7 +176,8 @@ export function nationalTotals(store: CoreStore) {
       .map(([, r]) => r);
   const abroad = forStates(store.mart1ByStateYear);
   const late = computeQuantiles(abroad.map((r) => cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 })));
-  const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null);
+  // The same places as in the national rate, so that a part is never counted where its whole is not.
+  const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
     const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
     return { rate: value, numerator: numerator ?? 0, denominator: denominator ?? 0, matchedCount: counties };

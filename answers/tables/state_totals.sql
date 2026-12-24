@@ -1,11 +1,12 @@
 -- One row per state and year: survey totals, how many jurisdictions reported, and published rates.
+-- A total is empty when offices with more than a tenth of the state's voters gave no answer.
 WITH totals AS (
   SELECT "Year", "State_Abbr",
          count(*) AS jurisdictions,
          count(DISTINCT county_fips_2022) AS counties,
-         sum(turnout_tot) AS turnout_tot,
-         sum(regist_tot) AS regist_tot,
-         sum(regist_actv) AS regist_actv,
+         unless(few_answered(sum(voters) FILTER (WHERE turnout_tot IS NOT NULL), sum(voters)), sum(turnout_tot)) AS turnout_tot,
+         unless(few_answered(sum(voters) FILTER (WHERE regist_tot IS NOT NULL), sum(voters)), sum(regist_tot)) AS regist_tot,
+         unless(few_answered(sum(voters) FILTER (WHERE regist_actv IS NOT NULL), sum(voters)), sum(regist_actv)) AS regist_actv,
          CAST(count(regist_tot) AS DOUBLE) / count(*) AS regist_coverage,
          CAST(count(turnout_tot) AS DOUBLE) / count(*) AS turnout_coverage,
          -- Empty when no jurisdiction answered the question.

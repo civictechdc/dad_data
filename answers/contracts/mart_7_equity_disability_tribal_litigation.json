@@ -108,6 +108,13 @@
       ],
       "quality": [
         {
+          "id": "same_eligible_voters",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(county_cvap_5yr_est - tribal_total_cvap_est) > 0.2 * county_cvap_5yr_est + 200",
+          "mustBe": 0,
+          "description": "The two Census estimates of a county's citizens of voting age are alike."
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
