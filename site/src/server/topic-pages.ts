@@ -9,25 +9,25 @@ import {
   formatCompactNumber,
   formatMeasureValue,
   hasBallotCuring,
-  hasSameDayRegistration,
   sumPairedRatio,
 } from './analytics.js';
 import {
   boolVal,
   buildStateReportingSummary,
   computeStateMetric,
+  getMetricFromCounty,
   is50StateOrDc,
   MIN_WAIT_RESPONSES,
-  POLLING_PLACE_YEARS,
   str,
   type CoreStore,
   type CountyYearRecord,
   SURVEY_ITEM_YEAR,
 } from './core-store.js';
+import { POLLING_PLACE_YEARS } from './offices.js';
 import { MAIL_REASONS, type MailReason } from './mail-reasons.js';
 import { tablesForTopic } from './data-library.js';
 import { loadParquetTable } from './sources.js';
-import { capitalize, countOf, joinWords, perHundred, yearSpan } from './narrative.js';
+import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, TOPIC_BY_SLUG, TOPICS } from './topics.js';
 import type { DataPanel, StateReportingBar, TopicCardData, TopicDetailResponse } from './types.js';
@@ -194,7 +194,7 @@ function believable(c: CountyYearRecord): boolean {
 
 /** Counties that opened a different number of polling places than the election before. */
 function pollingChanges(store: CoreStore) {
-  const [before, after] = POLLING_PLACE_YEARS;
+  const [before, after] = [POLLING_PLACE_YEARS[0]!, POLLING_PLACE_YEARS.at(-1)!];
   return (store.countiesByYear.get(after) ?? []).flatMap((now) => {
     const then = store.countyYearMap.get(`${before}:${now.fips}`);
     if (!is50StateOrDc(store, now.stateAbbr) || !then?.pollingPlaces || !now.pollingPlaces) return [];
@@ -204,11 +204,12 @@ function pollingChanges(store: CoreStore) {
 }
 
 function stateRules(t: Totals) {
-  const count = (f: (r: Row) => boolean) => t.laws.filter(f).length;
+  const having = (f: (r: Row) => boolean) => t.laws.filter(f).map((r) => str(r.State_Abbr));
   return {
-    fix: count((r) => hasBallotCuring(r.tpm_mail_cure)),
-    sameDay: count((r) => hasSameDayRegistration(r.tpm_same_day_registration)),
-    audit: count((r) => Boolean(r.vv_audit_statute_required_flag)),
+    fix: having((r) => hasBallotCuring(r.tpm_mail_cure)),
+    sameDay: having((r) => r.tpm_same_day_registration === 'yes'),
+    sameDayEarlyOnly: having((r) => r.tpm_same_day_registration === 'early_voting_only'),
+    audit: having((r) => Boolean(r.vv_audit_statute_required_flag)),
   };
 }
 
@@ -322,7 +323,12 @@ export function plainLanguage(label: string): string {
 }
 
 const loadSupremeCourt = () => loadParquetTable<Row>('scotus-shadow-docket-elections');
-const askedUrgently = (r: Row) => boolVal(r.emergency_application) === true;
+/** An "A" in the docket number marks an urgent request. Newest first, each one once, without requests about filing papers. */
+export const urgentRequests = (rows: Row[]): Row[] =>
+  rows
+    .filter((r) => str(r.docket_number).includes('A') && !/ file/i.test(str(r.action_class)))
+    .sort((a, b) => str(b.date).localeCompare(str(a.date)))
+    .filter((r, i, all) => all.findIndex((x) => x.docket_number === r.docket_number) === i);
 /** "Granted/Denied" means the Court gave part of what was asked. */
 const outcome = (r: Row) => {
   const relief = str(r.relief);
@@ -340,7 +346,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
     config: CONFIGS[slug]!,
     findings: store.findings.filter((f) => f.topicSlug === slug),
   };
-  const none = 'Not reported';
+  const none = 'No usable number';
 
   switch (slug) {
     case 'polling-places': {
@@ -350,7 +356,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       const more = changes.filter((x) => x.change > 0).length;
       const total = t.counties.reduce((sum, c) => sum + (c.pollingPlaces ?? 0), 0);
       const reported = t.counties.filter((c) => c.pollingPlaces !== null).length;
-      const load = computeQuantiles(t.counties.map((c) => c.electionDayVoters && c.pollingPlaces ? c.electionDayVoters / c.pollingPlaces : null))?.median ?? null;
+      const load = computeQuantiles(t.counties.map((c) => getMetricFromCounty(c, 'voters_per_polling_place').value))?.median ?? null;
       const boxes = t.counties.reduce((sum, c) => sum + (c.dropboxes ?? 0), 0);
       const boxCounties = t.counties.filter((c) => (c.dropboxes ?? 0) > 0).length;
       const wait = computeQuantiles((store.countiesByYear.get(store.waitYear) ?? []).map((c) => c.waitMinutes))?.median ?? null;
@@ -394,14 +400,13 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       const national = stateValues(store, 'turnout_rate');
       const typical = computeQuantiles(national.map((s) => s.value))?.median ?? null;
       const skipped = stateValues(store, 'no_president_vote_rate');
-      const skippedMedian = computeQuantiles(skipped.map((s) => s.value))?.median ?? null;
       const cast = t.counties.reduce((sum, c) => sum + (c.turnoutTot ?? 0), 0);
       return {
         ...base,
         intro:
           typical !== null
             ? `In ${t.yr}, ${perHundred(typical)} eligible people voted in the typical state.` +
-              (t.provisional.rate !== null ? ` For every 1,000 votes cast, ${(t.provisional.rate * 1000).toFixed(1)} provisional ballots were rejected.` : '')
+              (t.provisional.rate !== null ? ` For every 1,000 votes cast, ${t.provisional.rate.toFixed(1)} provisional ballots were rejected.` : '')
             : 'See how many people voted, and which ballots were not counted.',
         kpis: [
           {
@@ -418,14 +423,14 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
           },
           {
             label: 'Provisional ballots rejected',
-            value: formatCompactNumber(t.provisional.numerator),
-            detail: `Backup ballots cast at the polls, ${t.yr}`,
-            technical: `${n(t.provisional.numerator)} (EAVS ${SURVEY_ITEM_YEAR} E1d)`,
+            value: formatCompactNumber(t.provisionalShare.numerator),
+            detail: `Of ${formatCompactNumber(t.provisionalShare.denominator)} backup ballots cast at the polls, ${t.yr}`,
+            technical: `${n(t.provisionalShare.numerator)} of ${n(t.provisionalShare.denominator)} (EAVS ${SURVEY_ITEM_YEAR} E1d ÷ E1a)`,
           },
           {
             label: 'No countable vote for president',
-            value: skippedMedian !== null ? pct(skippedMedian) : none,
-            detail: `Of ballots, in the typical one of ${skipped.length} places that publish it`,
+            value: skipped.length > 0 ? `${pct(skipped.at(-1)!.value)} to ${pct(skipped[0]!.value)}` : none,
+            detail: `Of ballots, in the ${skipped.length} places that publish it`,
             technical: `MEDSL residual votes ÷ total votes; ${skipped.map((s) => s.abbr).sort().join(', ')}`,
           },
         ],
@@ -519,8 +524,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
     }
 
     default: {
-      const supreme = await loadSupremeCourt();
-      const urgent = supreme.filter(askedUrgently);
+      const urgent = urgentRequests(await loadSupremeCourt());
       const rules = stateRules(t);
       const changes = ruleChanges(store);
       const purcell = store.purcellCases.filter((c) => boolVal(c.purcell_mentioned_flag)).length;
@@ -531,7 +535,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       return {
         ...base,
         caseLimit: 60,
-        intro: `In the two years up to the ${t.yr} election, ${countOf(thisCycle.length, 'voting rule')} changed in ${countOf(new Set(thisCycle.map((e) => str(e.State_Abbr))).size, 'state')}. On Election Day, ${countOf(rules.fix, 'state')} had to let voters fix a mail ballot problem, and ${countOf(rules.sameDay, 'state')} let people register and vote the same day.`,
+        intro: `In the two years up to the ${t.yr} election, ${countOf(thisCycle.length, 'voting rule')} changed in ${countOf(new Set(thisCycle.map((e) => str(e.State_Abbr))).size, 'state')}. On Election Day, ${countStates(rules.fix)} had to let voters fix a mail ballot problem, and ${countStates(rules.sameDay)} let people register and vote that day.`,
         kpis: [
           {
             label: 'Rule changes on record',
@@ -540,9 +544,9 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
             technical: 'law-in-force-events, without the rules already in force when the table starts',
           },
           {
-            label: 'Voting lawsuits',
+            label: 'Court records on voting',
             value: n(store.purcellCases.length),
-            detail: 'Cases about voting rules',
+            detail: 'From four lists that overlap, so some cases appear twice. Some are not about elections.',
             technical: 'purcell-litigation-cases',
           },
           {
@@ -555,7 +559,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
             label: 'Urgent Supreme Court requests',
             value: n(urgent.length),
             detail: `In election cases, ${yearSpan(urgent.map((r) => Number(r.Year)))}`,
-            technical: 'scotus-shadow-docket-elections, emergency_application = true',
+            technical: 'scotus-shadow-docket-elections, docket numbers with an A',
           },
         ],
       };
@@ -786,7 +790,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
 
     case 'laws': {
       const rules = stateRules(t);
-      const urgent = (await loadSupremeCourt()).filter(askedUrgently).sort((a, b) => str(b.date).localeCompare(str(a.date))).slice(0, MAX_ROWS);
+      const urgent = urgentRequests(await loadSupremeCourt()).slice(0, MAX_ROWS);
       return [
         {
           id: 'in-force',
@@ -795,9 +799,12 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
           text: 'Counting the 50 states and D.C.',
           bars: [
             { label: 'Must let voters fix a mail ballot problem', value: rules.fix },
-            { label: 'Let people register and vote the same day', value: rules.sameDay },
+            { label: 'Let people register and vote on Election Day', value: rules.sameDay },
             { label: 'Must check results with an audit', value: rules.audit },
-          ].map((r) => ({ ...r, formatted: countOf(r.value, 'state') })).sort((a, b) => b.value - a.value),
+          ].map((r) => ({ label: r.label, value: r.value.length, formatted: countStates(r.value) })).sort((a, b) => b.value - a.value),
+          note: rules.sameDayEarlyOnly.length
+            ? `We don't count ${joinWords(rules.sameDayEarlyOnly.map((s) => nameOf(store, s)))} for Election Day registration, because people there can register and vote the same day only during early voting.`
+            : undefined,
           link: { label: 'See the rules in your state', to: '/places#states' },
         },
         {
@@ -817,6 +824,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
               { text: outcome(r) },
             ]),
           },
+          note: 'From a research list of Supreme Court orders. A few cases may be missing, mostly recent ones.',
         },
       ];
     }

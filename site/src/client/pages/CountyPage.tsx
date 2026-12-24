@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
 import type { CountyDetailResponse } from '../../server/types';
-import { HeldBackNote, missing } from '../components/HeldBack';
+import { HeldBackNote } from '../components/HeldBack';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -83,8 +83,8 @@ export function CountyPage() {
                 {data.statewideEavsOnly
                   ? `Borough or county area · ${data.stateName}`
                   : data.isStatisticalCountyRollup
-                    ? `Statistical county area · ${data.stateName} · grouped from town reports · compared with ${data.peerCount.toLocaleString('en-US')} similar ${data.peerGroupLabel}`
-                    : `County · ${data.stateName} · compared with ${data.peerCount.toLocaleString('en-US')} similar counties`}
+                    ? `Statistical county area · ${data.stateName} · grouped from town reports${data.peerCount ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar ${data.peerGroupLabel}` : ''}`
+                    : `County · ${data.stateName}${data.peerCount ? ` · compared with ${data.peerCount.toLocaleString('en-US')} similar counties` : ''}`}
               </p>
               <h1 className="font-serif text-[clamp(30px,4.5vw,44px)] font-semibold m-0 mb-3">
                 {data.countyName}, {data.stateAbbr}
@@ -129,13 +129,13 @@ export function CountyPage() {
             <div className="dd-card p-4">
               <div className="eyebrow">Registered voters</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.registeredVoters !== null ? data.registeredVoters.toLocaleString('en-US') : missing(data.heldBack?.counts, 'registered')}
+                {data.shown.registered}
               </div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.turnoutTotal !== null ? data.turnoutTotal.toLocaleString('en-US') : missing(data.heldBack?.counts, 'ballots')}
+                {data.shown.ballots}
               </div>
             </div>
             <div className="dd-card p-4">
@@ -190,7 +190,9 @@ export function CountyPage() {
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
             {data.statewideEavsOnly
               ? `${data.stateName} reports as a whole, not area by area. Wait times for ${data.waitYear} are the one measure we have for ${data.countyName}.`
-              : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
+              : data.peerCount === 0
+                ? `We don't know how many voters ${data.countyName} had in ${data.year}, so we can't say which counties are similar.`
+                : `The shaded bar is where the middle half of similar counties fall. The line is the typical one. Similar here means ${data.peerGroupLabel}.`}
           </p>
 
           <MeasureList measures={data.measures} showNumbers={showNumbers} typicalLabel="Typical similar county" view={view} />
@@ -304,16 +306,16 @@ export function CountyPage() {
                       {v.vcuAdminGrain ?? 'municipality'}
                     </td>
                     <td className="font-mono-data">
-                      {v.registeredVoters !== null ? v.registeredVoters.toLocaleString('en-US') : missing(v.heldBack?.counts, 'registered')}
+                      {v.shown.registered}
                     </td>
                     <td className="font-mono-data">
-                      {v.turnoutTotal !== null ? v.turnoutTotal.toLocaleString('en-US') : missing(v.heldBack?.counts, 'ballots')}
+                      {v.shown.ballots}
                     </td>
                     <td className="font-mono-data">
-                      {v.mailRejectionRate !== null ? `${(v.mailRejectionRate * 100).toFixed(2)}%` : 'Not reported'}
+                      {v.shown.mail_rejection_rate}
                     </td>
                     <td className="font-mono-data">
-                      {v.purgeRate !== null ? `${(v.purgeRate * 100).toFixed(1)}%` : missing(v.heldBack?.counts, 'registered', 'removed')}
+                      {v.shown.purge_rate}
                     </td>
                   </tr>
                 )}
@@ -400,16 +402,16 @@ export function CountyPage() {
                       </Link>
                     </td>
                     <td className="font-mono-data">
-                      {h.turnoutTotal !== null ? h.turnoutTotal.toLocaleString('en-US') : missing(h.heldBack, 'ballots')}
+                      {h.shown.ballots}
                     </td>
                     <td className="font-mono-data">
-                      {h.mailRejectionRate !== null ? `${(h.mailRejectionRate * 100).toFixed(2)}%` : missing(h.heldBack, 'mail')}
+                      {h.shown.mail_rejection_rate}
                     </td>
                     <td className="font-mono-data">
-                      {h.mailReturnRate !== null ? `${(h.mailReturnRate * 100).toFixed(1)}%` : missing(h.heldBack, 'mail')}
+                      {h.shown.mail_return_rate}
                     </td>
                     <td className="font-mono-data">
-                      {h.purgeRate !== null ? `${(h.purgeRate * 100).toFixed(1)}%` : missing(h.heldBack, 'registered', 'removed')}
+                      {h.shown.purge_rate}
                     </td>
                   </tr>
                 )}
@@ -419,7 +421,7 @@ export function CountyPage() {
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          <RulesCard stateName={data.stateName} rules={data.rules} rulesYear={data.rulesYear} />
+          <RulesCard stateName={data.stateName} rules={data.rules} year={data.year} />
           <ChangesCard stateName={data.stateName} changes={data.changeLog} courtCaseTotal={data.courtCaseTotal} />
         </div>
 

@@ -18,12 +18,12 @@ import {
   searchAll,
 } from './data-service.js';
 
-test('mail question counts ballot-curing states accurately (30 states, not 0)', async () => {
+test('mail question counts ballot-curing states accurately (33 states and D.C., not 0)', async () => {
   const mail = await getQuestionDetail('mail');
   assert.ok(mail);
   const cureKpi = mail.kpis.find((k) => k.label === 'States that let voters fix a problem');
   assert.ok(cureKpi);
-  assert.equal(cureKpi.value, '30 states');
+  assert.equal(cureKpi.value, '33 states and D.C.');
 });
 
 test('wait times respects MRP kill gate and surfaces real 2024 baselines instead of 0 counties', async () => {
@@ -111,7 +111,7 @@ test('equipment question RLA count aligns with authorized-or-required statute pa
   assert.ok(equip);
   const rlaKpi = equip.kpis.find((k) => k.label === 'States that allow or require the strongest audits');
   assert.ok(rlaKpi);
-  assert.equal(rlaKpi.value, '19 states');
+  assert.equal(rlaKpi.value, '13 states');
   assert.ok(equip.equipmentBreakdown);
   // 6,373 total rows minus 5 territory rows = 6,368 jurisdictions in 50 states & D.C.
   assert.equal(equip.equipmentBreakdown.totalJurisdictions, 6368);
@@ -364,7 +364,7 @@ test('A state gets no number when its reporting counties hold under half its vot
   const purge = await utah('purge_rate');
   assert.equal(purge.value, null);
   assert.equal(purge.level, 0);
-  assert.equal(purge.formattedValue, 'No usable number');
+  assert.equal(purge.formattedValue, 'Too few reported');
   const mail = await utah('mail_rejection_rate');
   assert.ok(mail.value !== null && mail.partialCoverage! > 0.5 && mail.partialCoverage! < 0.95);
 });

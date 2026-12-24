@@ -164,7 +164,7 @@ test('a blank count is never shown as zero voters or zero ballots', async () => 
 test('a county is compared with the same kind of county in every year', async () => {
   const now = (await getCountyDetail('06081', 2024))!;
   const then = (await getCountyDetail('06081', 2018))!;
-  assert.match(now.peerGroupLabel, /major metro urban/);
+  assert.match(now.peerGroupLabel!, /major metro urban/);
   assert.equal(then.peerGroupLabel, now.peerGroupLabel);
   // It reported more ballots than voters that year.
   assert.equal(then.turnoutTotal, null);
@@ -209,11 +209,7 @@ test('every rule change is listed, and a cut list of cases says so', async () =>
 test('North Carolina drop boxes and early voting days match state law', async () => {
   const rules = new Map((await getStateDetail('NC'))!.rules.map((r) => [r.label, r.value]));
   assert.equal(rules.get('Drop boxes'), 'Prohibited');
-  assert.match(rules.get('Early in-person voting')!, /at least 13 days/);
-  // If this fails, the source table was fixed: remove the entry from law-corrections.ts.
-  const { loadParquetTable } = await import('./ddk-client.js');
-  const raw = await loadParquetTable('law-in-force-master-panel', ['State_Abbr', 'Year', 'tpm_drop_boxes']);
-  assert.equal(raw.find((r) => r.State_Abbr === 'NC' && Number(r.Year) === 2024)?.tpm_drop_boxes, 'local_option');
+  assert.match(rules.get('Early in-person voting')!, /13 days under state law/);
 });
 
 test('only a real license column is called one', async () => {
@@ -227,6 +223,6 @@ test('the voter list headline does not suggest that leaving ERIC came first', as
 });
 
 test('a sudden fall in polling places comes with a caution', async () => {
-  const sullivan = (await getCountyDetail('36105', 2024))!;
-  assert.match((sullivan.unknowns ?? []).join(' '), /reported 2 polling places in 2024, down from 32 in 2020/);
+  const banks = (await getCountyDetail('13011', 2024))!;
+  assert.match((banks.unknowns ?? []).join(' '), /reported 1 polling place in 2024, down from 6 in 2020/);
 });

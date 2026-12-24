@@ -1,6 +1,7 @@
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import { datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { correctionColumns, correctTable } from './table-corrections.js';
 
 const CURRENT_POINTER_URL = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
 const DAD_BASE_URL = 'https://dad.spicygov.ai/';
@@ -241,9 +242,17 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
       const rawRows = (await parquetReadObjects({
         file: buffer,
         compressors,
-        ...(safeColumns && safeColumns.length > 0 ? { columns: safeColumns } : {}),
+        ...(safeColumns && safeColumns.length > 0
+          ? { columns: [...new Set([...safeColumns, ...correctionColumns(tableName).filter((c) => schemaColumns.includes(c))])] }
+          : {}),
       })) as RawRow[];
-      const allRows = sanitizeRows(rawRows);
+      const read = sanitizeRows(rawRows);
+      for (const c of correctTable(tableName, read)) {
+        console.warn(`Correction to ${tableName} no longer matches, so remove it:`, JSON.stringify(c.key));
+      }
+      const allRows = safeColumns?.length
+        ? read.map((r) => Object.fromEntries(safeColumns.map((c) => [c, r[c]])))
+        : read;
       const clean = options?.year === undefined ? allRows : allRows.filter((r) => Number(r.Year) === options.year);
       const savedColumns =
         safeColumns && safeColumns.length > 0

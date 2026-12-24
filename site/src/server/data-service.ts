@@ -1,21 +1,21 @@
-import { correctRuleChange, correctStateRules } from './law-corrections.js';
-import { HELD_BACK, heldBackForCounty, heldBackForState, heldBackForTown, onlyTradedRows } from './held-back.js';
+import { erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, type HeldCount, type OfficialCounts } from './held-back.js';
+import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
+import { addUp, isChecked, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
-import { rulesNoLongerInForce } from './law-status.js';
+import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
   KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS,
   MUNICIPALITY_AND_COUNTY_ADMIN_STATES,
   MUNICIPALITY_EAVS_STATES,
-  sumPairedRatio,
   VT_SHIFT_YEARS,
   WI_MULTI_COUNTY_PRIMARY_COUNTY,
   classifyVsPeers,
   cleanNumeric,
-  computePeerBucket,
   computeQuantiles,
   erratumMatchesPlace,
+  formatAuditRule,
   formatCourtDetail,
   formatMeasureValue,
   formatPolicyName,
@@ -23,6 +23,8 @@ import {
   formatRuralPercent,
   formatVcuDisplayName,
   isMaterialPartialCounty,
+  MIN_PEERS,
+  minGapFor,
   normalizeVcuSearchBaseName,
   resolveWaitTimeEstimate,
   sortEventsNewestFirst,
@@ -59,8 +61,9 @@ import {
   MEASURE_SPECS,
   MIN_WAIT_RESPONSES,
   normalizeFips,
+  peerGroupOf,
   NO_LOCAL_DETAIL,
-  POLLING_PLACE_YEARS,
+  stateHeldBack,
   str,
   buildMeasureOptions,
   getAvailableYearsForMeasure,
@@ -70,11 +73,12 @@ import {
   type CountyYearRecord,
   type MeasureSpec,
   type StateMeta,
-  type VtRawStateCounts,
-  MIN_STATE_COVERAGE,
+  MIN_TOWN_BASE,
+  townCounts,
+  TOWN_RATES,
 } from './core-store.js';
 import { buildFindings, FINDING_RULES, PLACE_LIMITS } from './findings.js';
-import { countOf, capitalize, fractionWords, joinWords, perHundred, perHundredShort, yearSpan } from './narrative.js';
+import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail } from './data-library.js';
 import { allDistricts, buildDistrictDetail, districtsInCounty, districtsInState, newestCongress } from './districts.js';
@@ -179,37 +183,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'vcu_admin_grain',
     'is_multi_county_vcu',
   ],
-  'state-rates': [
-    'Year',
-    'State_Abbr',
-    'turnout_tot',
-    'regist_tot',
-    'mail_trans_tot',
-    'mail_ret',
-    'mail_rej_tot',
-    'mail_rejection_rate',
-    'remov_tot',
-    'remov_novote',
-    'purge_rate',
-    'prov_rej',
-    'provisional_rejection_rate',
-  ],
-  timeseries: [
-    'Year',
-    'State_Abbr',
-    'regist_tot',
-    'regist_actv',
-    'turnout_tot',
-    'turnout_ed',
-    'mail_trans_tot',
-    'mail_ret',
-    'mail_rej_tot',
-    'remov_tot',
-    'remov_novote',
-    'prov_rej',
-    'dropbox_tot',
-    'pollplace_ed_tot',
-  ],
+  timeseries: ['Year', 'State_Abbr', 'FIPSCode', 'county_fips', ...Object.values(OFFICE_COLUMNS)],
   'mart-1-turnout-residual-votes': [
     'Year',
     'State_Abbr',
@@ -303,7 +277,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_turnout_tot',
     'eavs_turnout_ed',
     'eavs_dropbox_tot',
-    'eavs_dropboxes_per_100k_registered',
     'eavs_dropbox_mail_return_share',
     'eavs_voters_per_pollworker',
     'spae_county_wait_mean_minutes',
@@ -499,7 +472,6 @@ export interface CoreStoreTableInputs {
   dimStates?: Array<Record<string, any>>;
   dimCounties?: Array<Record<string, any>>;
   dimVcu?: Array<Record<string, any>>;
-  stateRates?: Array<Record<string, any>>;
   timeseries?: Array<Record<string, any>>;
   mart1?: Array<Record<string, any>>;
   mart2?: Array<Record<string, any>>;
@@ -527,85 +499,115 @@ export interface CoreStoreTableInputs {
   ericTimeline?: Array<Record<string, string>>;
 }
 
+/** Reads the survey's rows, and marks each office's numbers that are known to be wrong. */
+function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string, string>): Office[] {
+  const sizes = new Map<string, Array<[year: number, size: number]>>();
+  const offices = rows.flatMap((r): Office[] => {
+    const year = cleanNumeric(r.Year);
+    const stateAbbr = str(r.State_Abbr).toUpperCase();
+    if (!year || !stateAbbr) return [];
+    const inCounty = normalizeFips(r.county_fips) || null;
+    const code = str(r.FIPSCode) || (inCounty ?? '');
+    const { official, ...wrong } = heldBackForOffice(year, stateAbbr, code);
+    const counts = { ...readCounts(r), ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
+    const size = counts.registered ?? counts.ballots ?? 0;
+    if (size && code) sizes.set(`${stateAbbr}:${code}`, [...(sizes.get(`${stateAbbr}:${code}`) ?? []), [year, size]]);
+    return [{
+      ...counts,
+      year,
+      stateAbbr,
+      code,
+      countyFips: stateAbbr === 'VT' && VT_SHIFT_YEARS.has(year) ? null : (townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty),
+      statewide: !inCounty && /^\d\d0*$/.test(code),
+      ...wrong,
+      official: new Set(Object.keys(official) as HeldCount[]),
+      rejected: new Set(),
+      size,
+    }];
+  });
+  // An office that left its voters blank is as big as in the closest year it gave them.
+  for (const o of offices) o.size ||= nearest(sizes.get(`${o.stateAbbr}:${o.code}`) ?? [], o.year) ?? 0;
+  return offices;
+}
+
+/** The value for the year closest to this one. */
+function nearest(byYear: Array<[year: number, value: number]>, year: number): number | null {
+  return byYear.length ? byYear.reduce((a, b) => (Math.abs(b[0] - year) < Math.abs(a[0] - year) ? b : a))[1] : null;
+}
+
+type TableRates = Partial<Record<RateKey, number | null>>;
+
 /**
- * Numbers that only traded rows inside a state still add up to its right total. Keep the state's list removal
- * counts from the rows as filed, before the wrong ones are taken off their places.
+ * The answer tables leave out rates that these counts alone don't show to be wrong, such as a state whose offices all
+ * wrote zero. Marks those offices, so that no page counts them.
  */
-function keepTradedRowTotals(
-  stateRates: Map<string, Record<string, any>>,
-  townsByStateYear: Map<string, VcuJurisdictionRow[]>,
-  counties: Iterable<CountyYearRecord>,
-): void {
-  type Counts = { removed: number | null; notVoting: number | null; registered: number | null };
-  const byStateYear = new Map<string, Counts[]>();
-  for (const { year, stateAbbr } of HELD_BACK) {
-    if (onlyTradedRows(year, stateAbbr)) byStateYear.set(`${year}:${stateAbbr}`, []);
+function rejectWithTables(office: Office, rates: TableRates | undefined): void {
+  // The town table has no rate for people removed for not voting. A wrong count of all removals spoils it too.
+  if (rates && !('nonvoting_removal_rate' in rates) && rates.purge_rate === null && whyUnusable(office, 'purge_rate') === null) {
+    rates.nonvoting_removal_rate = null;
   }
-  for (const [key, list] of byStateYear) {
-    if (!MUNICIPALITY_EAVS_STATES.has(key.slice(5))) continue;
-    for (const t of townsByStateYear.get(key) ?? []) {
-      list.push({ removed: t.removTot ?? null, notVoting: t.removA12e ?? null, registered: t.registeredVoters });
-    }
-  }
-  for (const c of counties) {
-    if (MUNICIPALITY_EAVS_STATES.has(c.stateAbbr)) continue;
-    byStateYear.get(`${c.year}:${c.stateAbbr}`)?.push({ removed: c.removTot, notVoting: c.removA12e, registered: c.registTot });
-  }
-  for (const [key, list] of byStateYear) {
-    if (stateRates.has(key)) continue;
-    const all = list.reduce((sum, c) => sum + (c.registered ?? 0), 0);
-    const removed = sumPairedRatio(list, (c) => c.removed, (c) => c.registered);
-    if (all === 0 || removed.denominator / all < MIN_STATE_COVERAGE) continue;
-    const notVoting = sumPairedRatio(list, (c) => c.notVoting, (c) => c.registered);
-    stateRates.set(key, {
-      purge_rate: removed.numerator / removed.denominator,
-      remov_tot: removed.numerator,
-      regist_tot: removed.denominator,
-      remov_novote: notVoting.denominator / all >= MIN_STATE_COVERAGE ? notVoting.numerator : null,
-    });
+  for (const [key, rate] of Object.entries(rates ?? {}) as Array<[RateKey, number | null]>) {
+    // The tables may not have the state's own count yet.
+    if (RATES[key].uses.some((count) => office.official.has(count))) continue;
+    if (rate === null && whyUnusable(office, key, office.held) === null) office.rejected.add(key);
   }
 }
 
-/** Takes the wrong numbers off a town, with every rate worked out from them. */
-function holdBackTown(v: VcuJurisdictionRow): void {
+/** Takes the wrong numbers off a town, and works its rates out from the rest. */
+function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
   const held = new Set(v.heldBack?.counts);
+  for (const [key, field] of Object.entries(TOWN_RATES) as Array<[keyof typeof TOWN_RATES, (typeof TOWN_RATES)[keyof typeof TOWN_RATES]]>) {
+    const [counts, { part, whole, scale }] = [townCounts(v), RATES[key]];
+    const spoiled = tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key);
+    const usable = !spoiled && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
+    v[field] = usable ? (counts[part]! / counts[whole]!) * scale : null;
+  }
   if (held.has('registered')) v.registeredVoters = null;
   if (held.has('removed')) v.removTot = v.removA12e = null;
-  if (held.has('registered') || held.has('removed')) v.purgeRate = v.nonvotingRemovalRate = null;
-  if (held.has('ballots')) v.turnoutTotal = v.provRejPer1k = v.votersPerPollworker = null;
-  if (held.has('mail')) v.mailTrans = v.mailRet = v.mailRej = v.mailRejectionRate = v.mailReturnRate = null;
+  if (held.has('ballots')) v.turnoutTotal = v.votersPerPollworker = null;
+  if (held.has('mail')) v.mailTrans = v.mailRet = v.mailRej = null;
+  if (held.has('mail_rejected')) v.mailRej = null;
+  if (held.has('mail_returned')) v.mailRet = null;
+  if (held.has('poll_workers')) v.votersPerPollworker = null;
 }
 
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
 function holdBackCounty(c: CountyYearRecord): void {
   c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName);
   const held = new Set(c.heldBack?.counts);
-  if (held.has('registered')) c.registTot = c.registActv = c.dropboxesPer100k = null;
+  if (held.has('registered')) c.registTot = c.registActv = null;
   if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.removA12e = c.confNotcTot = null;
-  if (held.has('registered') || held.has('removed')) {
-    c.purgeRate = c.a12eRate = c.purgeChurnRatio = null;
-    c.excessPurgeFlag = false;
+  for (const key of Object.keys(RATES) as RateKey[]) {
+    if (isChecked(key, c.year) && RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('left_out');
   }
   if (held.has('ballots')) {
-    c.turnoutTot = c.electionDayVoters = c.votersPerPollworker = c.provRejPer1k = c.siteLoadSpikePct = null;
+    c.turnoutTot = c.heldBack?.official?.ballots ?? null;
+    c.electionDayVoters = c.votersPerPollworker = c.siteLoadSpikePct = null;
   }
   if (held.has('polling')) {
-    c.pollingPlaces = c.votersPerPollworker = c.dropboxes = c.dropboxesPer100k = null;
-    c.provRej = c.provRejPer1k = c.siteLoadSpikePct = null;
+    c.pollingPlaces = c.votersPerPollworker = c.dropboxes = null;
+    c.provRej = c.siteLoadSpikePct = null;
   }
   if (held.has('mail')) {
     c.mailTrans = c.mailRet = c.mailRej = c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = null;
-    c.mailCureTot = c.mailCureCount = c.mailCureSuccess = c.mailReturnRate = c.mailRejRate = c.dropboxShare = null;
+    c.mailCureTot = c.mailCureCount = c.mailCureSuccess = c.dropboxShare = null;
     c.mailRejReasons = null;
   }
+  if (held.has('active')) c.registActv = null;
+  if (held.has('election_day')) c.electionDayVoters = c.siteLoadSpikePct = null;
+  if (held.has('mail_returned')) c.mailRet = c.dropboxShare = null;
+  if (held.has('mail_rejected')) {
+    c.mailRej = c.heldBack?.official?.mail_rejected ?? null;
+    c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = c.mailRejReasons = null;
+  }
+  if (held.has('polling_places')) c.pollingPlaces = c.siteLoadSpikePct = null;
+  if (held.has('poll_workers')) c.votersPerPollworker = null;
 }
 
-/** The county's registered voters in the closest election that has a usable count. */
-function nearestRegistered(history: CountyYearRecord[], year: number): number | null {
-  const near = history
-    .filter((h) => h.registTot !== null)
-    .sort((a, b) => Math.abs(a.year - year) - Math.abs(b.year - year))[0];
-  return near?.registTot ?? null;
+function push<T>(lists: Map<string, T[]>, key: string, item: T): void {
+  const list = lists.get(key);
+  if (list) list.push(item);
+  else lists.set(key, [item]);
 }
 
 export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStore {
@@ -620,7 +622,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const dimStates = inputs.dimStates ?? [];
   const dimCounties = inputs.dimCounties ?? [];
   const dimVcu = inputs.dimVcu ?? [];
-  const stateRates = inputs.stateRates ?? [];
   const timeseries = inputs.timeseries ?? [];
   const mart1 = inputs.mart1 ?? [];
   const mart2 = inputs.mart2 ?? [];
@@ -632,7 +633,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const mart9 = inputs.mart9 ?? [];
   const scoreState = inputs.scoreState ?? [];
   const scoreJuris = inputs.scoreJuris ?? [];
-  const lawEvents = (inputs.lawEvents ?? []).map(correctRuleChange);
+  const lawEvents = inputs.lawEvents ?? [];
   const lawPanel = inputs.lawPanel ?? [];
   const purcellCases = inputs.purcellCases ?? [];
   const vvInventory = inputs.vvInventory ?? inputs.vv2024 ?? [];
@@ -686,13 +687,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const d of dimVcu) {
     const geoId = str(d.canonical_geo_id);
     if (geoId) dimVcuByGeoId.set(geoId, d);
-  }
-
-  const stateRatesByStateYear = new Map<string, Record<string, any>>();
-  for (const r of stateRates) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (yr && abbr) stateRatesByStateYear.set(`${yr}:${abbr}`, r);
   }
 
   const waitMrpByFips = new Map<string, Record<string, any>>();
@@ -749,94 +743,12 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     jurisScoreAgg.set(key, cur);
   }
 
-  const vtRawStateFallback = new Map<string, VtRawStateCounts>();
-  const ensureVtFallback = (year: number): VtRawStateCounts => {
-    const key = `${year}:VT`;
-    let fb = vtRawStateFallback.get(key);
-    if (!fb) {
-      fb = {
-        mailTrans: 0,
-        mailRetForReturn: 0,
-        mailRetForRej: 0,
-        mailRej: 0,
-        removTot: 0,
-        registForPurge: 0,
-        removA12e: 0,
-        registForA12e: 0,
-        provRej: 0,
-        turnoutForProv: 0,
-        turnoutEd: 0,
-        pollplaceEd: 0,
-        dropboxes: 0,
-        registActvForDropbox: 0,
-        totalMailTrans: 0,
-        totalMailRet: 0,
-        totalRegistTot: 0,
-        totalRegistActv: 0,
-        totalTurnoutTot: 0,
-        totalTurnoutEd: 0,
-      };
-      vtRawStateFallback.set(key, fb);
-    }
-    return fb;
+  /** The rates in the answer tables, by county and year. */
+  const tableRates = new Map<string, TableRates>();
+  const fromTables = (year: number, fips: string, rates: TableRates) => {
+    const key = `${year}:${fips}`;
+    tableRates.set(key, { ...tableRates.get(key), ...rates });
   };
-
-  // Build VT shift-year statewide totals directly from `timeseries` when available
-  // (upstream VT_S_TOWN_FIPS_SHIFT leaves statewide totals intact while shifting sub-state FIPS).
-  const vtTimeseriesYears = new Set<number>();
-  for (const r of timeseries) {
-    const yr = cleanNumeric(r.Year);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    if (!yr || abbr !== 'VT' || !VT_SHIFT_YEARS.has(yr)) continue;
-    vtTimeseriesYears.add(yr);
-    const fb = ensureVtFallback(yr);
-    const mTrans = cleanNumeric(r.mail_trans_tot);
-    const mRet = cleanNumeric(r.mail_ret);
-    const mRej = cleanNumeric(r.mail_rej_tot);
-    const reg = cleanNumeric(r.regist_tot);
-    const regActv = cleanNumeric(r.regist_actv);
-    const rem = cleanNumeric(r.remov_tot);
-    const a12e = cleanNumeric(r.remov_novote);
-    const pRej = cleanNumeric(r.prov_rej);
-    const turn = cleanNumeric(r.turnout_tot);
-    const turnEd = cleanNumeric(r.turnout_ed);
-    const pollEd = cleanNumeric(r.pollplace_ed_tot);
-    const db = cleanNumeric(r.dropbox_tot);
-    if (mTrans !== null && mTrans > 0) fb.totalMailTrans += mTrans;
-    if (mRet !== null && mRet > 0) fb.totalMailRet += mRet;
-    if (reg !== null && reg > 0) fb.totalRegistTot += reg;
-    if (regActv !== null && regActv > 0) fb.totalRegistActv += regActv;
-    if (turn !== null && turn > 0) fb.totalTurnoutTot += turn;
-    if (turnEd !== null && turnEd > 0) fb.totalTurnoutEd += turnEd;
-    if (mRet !== null && mTrans !== null && mTrans > 0) {
-      fb.mailRetForReturn += mRet;
-      fb.mailTrans += mTrans;
-    }
-    if (mRej !== null && mRet !== null && mRet > 0) {
-      fb.mailRej += mRej;
-      fb.mailRetForRej += mRet;
-    }
-    if (rem !== null && reg !== null && reg > 0) {
-      fb.removTot += rem;
-      fb.registForPurge += reg;
-    }
-    if (a12e !== null && reg !== null && reg > 0 && (rem === null || a12e <= rem)) {
-      fb.removA12e += a12e;
-      fb.registForA12e += reg;
-    }
-    if (pRej !== null && turn !== null && turn > 0) {
-      fb.provRej += pRej;
-      fb.turnoutForProv += turn;
-    }
-    if (turnEd !== null && pollEd !== null && pollEd > 0) {
-      fb.turnoutEd += turnEd;
-      fb.pollplaceEd += pollEd;
-    }
-    if (db !== null && regActv !== null && regActv > 0) {
-      fb.dropboxes += db;
-      fb.registActvForDropbox += regActv;
-    }
-  }
 
   const countyYearMap = new Map<string, CountyYearRecord>();
   const ensureCountyYear = (year: number, stateAbbr: string, fips: string): CountyYearRecord => {
@@ -880,6 +792,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         vtShiftQuarantineFlag: resolvedState === 'VT' && VT_SHIFT_YEARS.has(year),
         heldBack: null,
         groupVoters: null,
+        rates: {},
         townsMovedNote: null,
         alfinHasCountyGov: null,
         alfinUnitScope: null,
@@ -892,8 +805,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         mailRejReasons: null,
         mailCureTot: null,
         mailCureCount: null,
-        mailReturnRate: null,
-        mailRejRate: null,
         mailCureSuccess: null,
         stateAdminMailRejRate: null,
         uspsOnTimePct: null,
@@ -908,8 +819,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         removDeath: null,
         removA12e: null,
         confNotcTot: null,
-        purgeRate: null,
-        a12eRate: null,
         ericMember: null,
         expectedChurnRate: null,
         purgeChurnRatio: null,
@@ -920,7 +829,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         siteLoadSpikePct: waitEst?.siteLoadChangePct ?? null,
         waitMinutes: waitEst?.minutes ?? null,
         provRej: null,
-        provRejPer1k: null,
         ruralPct: null,
         sviThemes: null,
         disabilityRate: null,
@@ -958,24 +866,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (grain) rec.geoReportingGrain = grain;
     const rollupFlag = boolVal(r.is_statistical_county_rollup);
     if (rollupFlag !== null) rec.isStatisticalCountyRollup = rollupFlag;
-    if (rec.vtShiftQuarantineFlag) {
-      if (!vtTimeseriesYears.has(yr)) {
-        const mTrans = cleanNumeric(r.eavs_mail_trans_tot);
-        const mRet = cleanNumeric(r.eavs_mail_ret);
-        const mRej = cleanNumeric(r.eavs_mail_rej_tot);
-        const fb = ensureVtFallback(yr);
-        if (mTrans !== null && mTrans > 0) fb.totalMailTrans += mTrans;
-        if (mRet !== null && mRet > 0) fb.totalMailRet += mRet;
-        if (mRet !== null && mTrans !== null && mTrans > 0) {
-          fb.mailRetForReturn += mRet;
-          fb.mailTrans += mTrans;
-        }
-        if (mRej !== null && mRet !== null && mRet > 0) {
-          fb.mailRej += mRej;
-          fb.mailRetForRej += mRet;
-        }
-      }
-    } else {
+    if (!rec.vtShiftQuarantineFlag) {
       rec.mailTrans = cleanNumeric(r.eavs_mail_trans_tot);
       rec.mailRet = cleanNumeric(r.eavs_mail_ret);
       rec.mailRej = cleanNumeric(r.eavs_mail_rej_tot);
@@ -984,8 +875,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       rec.mailRejMismatch = cleanNumeric(r.eavs_mail_rej_nomatchsign);
       rec.mailCureTot = cleanNumeric(r.eavs_mail_cure_tot);
       rec.mailCureCount = cleanNumeric(r.eavs_mail_cure_count);
-      rec.mailReturnRate = cleanNumeric(r.eavs_mail_return_rate, { maxRate: 1 });
-      rec.mailRejRate = cleanNumeric(r.eavs_mail_rejection_rate, { maxRate: 1 });
+      fromTables(yr, fips, {
+        mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
+        mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
+      });
       rec.mailCureSuccess = cleanNumeric(r.eavs_mail_cure_success_rate, { maxRate: 1 });
       rec.stateAdminMailRejRate = cleanNumeric(r.state_admin_mail_rejection_rate, { maxRate: 1 });
     }
@@ -1029,23 +922,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (rollupFlag !== null) rec.isStatisticalCountyRollup = rollupFlag;
     const excludedShare = cleanNumeric(r.excluded_errata_voter_share, { maxRate: 1 });
     if (excludedShare !== null) rec.excludedErrataVoterShare = excludedShare;
-    if (rec.vtShiftQuarantineFlag) {
-      if (!vtTimeseriesYears.has(yr)) {
-        const reg = cleanNumeric(r.eavs_regist_tot);
-        const rem = cleanNumeric(r.eavs_remov_tot);
-        const a12e = cleanNumeric(r.eavs_remov_novote_a12e);
-        const fb = ensureVtFallback(yr);
-        if (reg !== null && reg > 0) fb.totalRegistTot += reg;
-        if (rem !== null && reg !== null && reg > 0) {
-          fb.removTot += rem;
-          fb.registForPurge += reg;
-        }
-        if (a12e !== null && reg !== null && reg > 0) {
-          fb.removA12e += a12e;
-          fb.registForA12e += reg;
-        }
-      }
-    } else {
+    if (!rec.vtShiftQuarantineFlag) {
       rec.registTot = cleanNumeric(r.eavs_regist_tot);
       rec.registActv = cleanNumeric(r.eavs_regist_actv);
       rec.removTot = cleanNumeric(r.eavs_remov_tot);
@@ -1053,8 +930,10 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       rec.removDeath = cleanNumeric(r.eavs_remov_death);
       rec.removA12e = cleanNumeric(r.eavs_remov_novote_a12e);
       rec.confNotcTot = cleanNumeric(r.eavs_confnotc_tot);
-      rec.purgeRate = cleanNumeric(r.eavs_purge_rate_tot, { maxRate: 1 });
-      rec.a12eRate = cleanNumeric(r.eavs_a12e_nonvoting_removal_rate, { maxRate: 1 });
+      fromTables(yr, fips, {
+        purge_rate: cleanNumeric(r.eavs_purge_rate_tot),
+        nonvoting_removal_rate: cleanNumeric(r.eavs_a12e_nonvoting_removal_rate),
+      });
       rec.purgeChurnRatio = cleanNumeric(r.purge_vs_expected_churn_ratio);
       rec.excessPurgeFlag = Boolean(r.excess_purge_anomaly_flag);
     }
@@ -1092,7 +971,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
           : rawVotersPerPw;
       rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
       rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
-      rec.dropboxesPer100k = cleanNumeric(r.eavs_dropboxes_per_100k_registered);
     }
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
     // Preserve kill-gate-resolved wait baselines (direct SPAE n>=10 or state MRP) instead of overwriting with un-gated n=1 SPAE
@@ -1109,6 +987,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       if (!rec || rec.vtShiftQuarantineFlag) continue;
       // Zero polling places means an all-mail county, not a county nobody could vote in.
       rec.pollingPlaces = cleanNumeric(r[`eavs_pollplace_ed_${y}`]) || null;
+      fromTables(y, fips, { voters_per_polling_place: rec.pollingPlaces });
       rec.voteCenters = boolVal(r.vote_center_indicator);
     }
   }
@@ -1146,25 +1025,11 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const abbr = str(r.State_Abbr).toUpperCase();
     if (!yr || !fips || !abbr) continue;
     const rec = ensureCountyYear(yr, abbr, fips);
-    // Guard against VT S-town FIPS shift leak from mart_7 (even on older R2 catalogs)
-    if (rec.vtShiftQuarantineFlag) {
-      if (!vtTimeseriesYears.has(yr)) {
-        const pRej = cleanNumeric(r.eavs_prov_rej);
-        const tTot = cleanNumeric(r.eavs_turnout_tot);
-        if (tTot !== null && tTot > 0) ensureVtFallback(yr).totalTurnoutTot += tTot;
-        if (pRej !== null && tTot !== null && tTot > 0) {
-          const fb = ensureVtFallback(yr);
-          fb.provRej += pRej;
-          fb.turnoutForProv += tTot;
-        }
-      }
-    } else {
+    // Vermont's counties are mixed up in the years its towns' codes were shifted.
+    if (!rec.vtShiftQuarantineFlag) {
       rec.turnoutTot = rec.turnoutTot ?? cleanNumeric(r.eavs_turnout_tot);
       rec.registTot = rec.registTot ?? cleanNumeric(r.eavs_regist_tot);
       rec.provRej = cleanNumeric(r.eavs_prov_rej);
-      if (rec.provRej !== null && rec.turnoutTot !== null && rec.turnoutTot > 0) {
-        rec.provRejPer1k = (rec.provRej / rec.turnoutTot) * 1000;
-      }
     }
     rec.ruralPct = cleanNumeric(r.pdb_pct_rural_pop_cen_2020);
     rec.sviThemes = cleanNumeric(r.svi_rpl_themes, { maxRate: 1 });
@@ -1199,6 +1064,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const vcuByStateYear = new Map<string, VcuJurisdictionRow[]>();
   const vcuByCountyYear = new Map<string, VcuJurisdictionRow[]>();
   const movedTowns: MovedTown[] = [];
+  /** For each town in `vcuRows`, its survey code and the rates in the answer tables. */
+  const townTables: Array<{ code: string; rates: TableRates }> = [];
   for (const r of mart9) {
     const yr = cleanNumeric(r.Year);
     const abbr = str(r.State_Abbr).toUpperCase();
@@ -1219,22 +1086,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const turnTot = vtQuar ? null : cleanNumeric(r.eavs_turnout_tot) || null;
     const removTot = vtQuar ? null : cleanNumeric(r.eavs_remov_tot);
     const removA12e = vtQuar ? null : cleanNumeric(r.eavs_remov_novote_a12e);
-    // Guard removA12e / regTot fallback on !hasUpstreamErrata && !vtQuar so CT Windsor/Stratford
-    // and VT 2024 are never unmasked when mart_9 omits eavs_a12e_nonvoting_removal_rate.
-    const nonvotingRemovalRate =
-      !hasUpstreamErrata &&
-      !vtQuar &&
-      removA12e !== null &&
-      regTot !== null &&
-      regTot >= 30 &&
-      (removTot === null || removA12e <= removTot)
-        ? Math.min(1, removA12e / regTot)
-        : null;
     const provRej = vtQuar ? null : cleanNumeric(r.eavs_prov_rej);
-    const provRejPer1k =
-      !vtQuar && provRej !== null && turnTot !== null && turnTot >= 30
-        ? (provRej / turnTot) * 1000
-        : null;
 
     const rawName = str(r.Jurisdiction_Name) || str(dimRow?.Jurisdiction_Name);
     const vcuAdminGrain = str(r.vcu_admin_grain) || str(dimRow?.vcu_admin_grain) || null;
@@ -1281,13 +1133,13 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       mailRej: vtQuar ? null : cleanNumeric(r.eavs_mail_rej_tot),
       removTot,
       removA12e,
-      mailRejectionRate: vtQuar ? null : cleanNumeric(r.eavs_mail_rejection_rate, { maxRate: 1 }),
-      mailReturnRate: vtQuar ? null : cleanNumeric(r.eavs_mail_return_rate, { maxRate: 1 }),
-      purgeRate: vtQuar ? null : cleanNumeric(r.eavs_purge_rate_tot, { maxRate: 1 }),
-      nonvotingRemovalRate,
+      mailRejectionRate: null,
+      mailReturnRate: null,
+      purgeRate: null,
+      nonvotingRemovalRate: null,
       votersPerPollworker: vtQuar || pwFloor ? null : (cleanNumeric(r.eavs_voters_per_pollworker) || null),
       provRej,
-      provRejPer1k,
+      provRejPer1k: null,
       reportingPct: vcuScore?.reportingPct ?? null,
       reportingTier: vcuScore?.reportingTier ?? null,
       hasUpstreamErrataFlag: hasUpstreamErrata,
@@ -1297,6 +1149,14 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       pworkerStatutoryFloorFlag: pwFloor,
     };
     vcuRows.push(row);
+    townTables.push({
+      code: fips10 || reportedId.replace(/^[A-Z]{2}_(?=\d)/, ''),
+      rates: {
+        mail_rejection_rate: cleanNumeric(r.eavs_mail_rejection_rate),
+        mail_return_rate: cleanNumeric(r.eavs_mail_return_rate),
+        purge_rate: cleanNumeric(r.eavs_purge_rate_tot),
+      },
+    });
     if (own && reportedCounty) movedTowns.push({ town: row, fromCounty: reportedCounty });
     const syKey = `${yr}:${abbr}`;
     const syList = vcuByStateYear.get(syKey) ?? [];
@@ -1312,8 +1172,34 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   }
 
   moveTownsToOwnCounty(movedTowns, countyYearMap);
-  keepTradedRowTotals(stateRatesByStateYear, vcuByStateYear, countyYearMap.values());
-  for (const row of vcuRows) holdBackTown(row);
+
+  // The town table knows a town's own county where the survey lists it under another town's code.
+  const townCounties = new Map(vcuRows.flatMap((v, i) => (v.countyFips ? [[`${v.year}:${v.stateAbbr}:${townTables[i]!.code}`, v.countyFips] as const] : [])));
+  const offices = readOffices(timeseries, townCounties);
+  const officesByStateYear = new Map<string, Office[]>();
+  const officesByCounty = new Map<string, Office[]>();
+  const officeByCode = new Map<string, Office>();
+  for (const o of offices) {
+    push(officesByStateYear, `${o.year}:${o.stateAbbr}`, o);
+    if (o.countyFips) push(officesByCounty, `${o.year}:${o.countyFips}`, o);
+    officeByCode.set(`${o.year}:${o.stateAbbr}:${o.code}`, o);
+  }
+  vcuRows.forEach((row, i) => {
+    const { code, rates } = townTables[i]!;
+    const office = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
+    finishTown(row, rates);
+    // Vermont's rows are mixed up in some years, which leaves the state's own numbers right.
+    if (!office || row.vtShiftQuarantineFlag) return;
+    // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
+    for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
+    rejectWithTables(office, rates);
+  });
+  for (const [key, inCounty] of officesByCounty) {
+    // A rate that the tables leave out for a county is left out for its offices. Where towns report, each has its own row.
+    if (!MUNICIPALITY_EAVS_STATES.has(inCounty[0]!.stateAbbr)) for (const o of inCounty) rejectWithTables(o, tableRates.get(key));
+    const rec = countyYearMap.get(key);
+    if (rec) for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
+  }
 
   const countiesByYear = new Map<number, CountyYearRecord[]>();
   const countyHistoryByFips = new Map<string, CountyYearRecord[]>();
@@ -1325,7 +1211,12 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     // No county has zero voters or holds a federal election with zero ballots: the question was left blank.
     rec.registTot ||= null;
     rec.turnoutTot ||= null;
+    if (rec.vtShiftQuarantineFlag) for (const key of Object.keys(RATES) as RateKey[]) rec.rates[key] = noMetric(isChecked(key, rec.year) ? 'left_out' : 'other_years');
     holdBackCounty(rec);
+    // The tables set removals against what moves and deaths would explain. Keep that in step with the rate shown.
+    const [removed, before] = [rec.rates.purge_rate?.value ?? null, tableRates.get(`${rec.year}:${rec.fips}`)?.purge_rate];
+    rec.purgeChurnRatio = rec.purgeChurnRatio !== null && removed !== null && before ? (rec.purgeChurnRatio * removed) / before : null;
+    if (removed === null) rec.excessPurgeFlag = false;
     const yrList = countiesByYear.get(rec.year) ?? [];
     yrList.push(rec);
     countiesByYear.set(rec.year, yrList);
@@ -1336,7 +1227,11 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   }
 
   for (const list of countyHistoryByFips.values()) {
-    for (const rec of list) rec.groupVoters = rec.registTot ?? (rec.heldBack ? nearestRegistered(list, rec.year) : null);
+    const known = (count: 'registTot' | 'turnoutTot') => list.flatMap((h): Array<[number, number]> => (h[count] ? [[h.year, h[count]]] : []));
+    const registered = known('registTot');
+    // North Dakota has no voter registration, and a few places never report it. Go by the ballots they counted.
+    const byYear = registered.length ? registered : known('turnoutTot');
+    for (const rec of list) rec.groupVoters = nearest(byYear, rec.year);
   }
 
   const mart1ByStateYear = new Map<string, Record<string, any>>();
@@ -1364,7 +1259,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   for (const r of lawPanel) {
     const yr = cleanNumeric(r.Year);
     const abbr = str(r.State_Abbr).toUpperCase();
-    if (yr && abbr) lawPanelByStateYear.set(`${yr}:${abbr}`, correctStateRules(r));
+    if (yr && abbr) lawPanelByStateYear.set(`${yr}:${abbr}`, r);
   }
 
   const errataRows = inputs.errataRows ?? loadErrata();
@@ -1392,8 +1287,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     vcuRows,
     vcuByStateYear,
     vcuByCountyYear,
-    stateRatesByStateYear,
-    vtRawStateFallback,
+    officesByStateYear,
     mart1ByStateYear,
     mart5ByStateYear,
     scoreStateByStateYear,
@@ -1446,7 +1340,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       dimStates,
       dimCounties,
       dimVcu,
-      stateRates,
+      timeseries,
       mart1,
       mart2,
       mart3,
@@ -1469,7 +1363,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
       loadOptionalParquetTable('dim-vcu-jurisdiction', [...PARQUET_TABLE_COLUMNS['dim-vcu-jurisdiction']]),
-      loadOptionalParquetTable('state-rates', [...PARQUET_TABLE_COLUMNS['state-rates']]),
+      loadParquetTable('timeseries', [...PARQUET_TABLE_COLUMNS['timeseries']]),
       loadParquetTable('mart-1-turnout-residual-votes', [...PARQUET_TABLE_COLUMNS['mart-1-turnout-residual-votes']]),
       loadParquetTable('mart-2-mail-rejection-lost-votes', [...PARQUET_TABLE_COLUMNS['mart-2-mail-rejection-lost-votes']]),
       loadParquetTable('mart-3-list-maintenance-policy', [...PARQUET_TABLE_COLUMNS['mart-3-list-maintenance-policy']]),
@@ -1490,23 +1384,8 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
     ]);
 
-    const coveredVtYears = new Set(
-      stateRates
-        .filter(
-          (r) =>
-            str(r.State_Abbr).toUpperCase() === 'VT' &&
-            cleanNumeric(r.pollplace_ed_tot) !== null &&
-            cleanNumeric(r.dropbox_tot) !== null,
-        )
-        .map((r) => cleanNumeric(r.Year))
-        .filter((y): y is number => y !== null),
-    );
     const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
     const mailReasonRows = await loadParquetTable('timeseries', MAIL_REASON_COLUMNS, { year: mailReasonsYear });
-    const needsTimeseriesForVt = Array.from(VT_SHIFT_YEARS).some((yr) => !coveredVtYears.has(yr));
-    const timeseries = needsTimeseriesForVt
-      ? await loadParquetTable('timeseries', [...PARQUET_TABLE_COLUMNS['timeseries']])
-      : [];
 
     const store = buildCoreStoreFromTables({
       catalog,
@@ -1514,7 +1393,6 @@ export async function getCoreStore(): Promise<CoreStore> {
       dimStates,
       dimCounties,
       dimVcu,
-      stateRates,
       timeseries,
       mart1,
       mart2,
@@ -1655,7 +1533,6 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
   const states = Array.from(store.statesByAbbr.values())
     .filter((s) => !s.isTerritory)
     .map((st) => {
-      const m1 = store.mart1ByStateYear.get(`${year}:${st.abbr}`);
       const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
       const mailRej = computeStateMetric(store, st.abbr, year, 'mail_rejection_rate');
       const purge = computeStateMetric(store, st.abbr, year, 'purge_rate');
@@ -1673,10 +1550,11 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
       return {
         stateAbbr: st.abbr,
         stateName: st.name,
-        ...stateTotals(m1, st.abbr, year),
+        ...stateTotals(store, st.abbr, year),
         turnoutRate: turnout.value,
         mailRejectionRate: mailRej.value,
         purgeRate: purge.value,
+        shown: { mail_rejection_rate: showMetric(mailRej, 'mail_rejection_rate', year), purge_rate: showMetric(purge, 'purge_rate', year), turnout_rate: showMetric(turnout, 'turnout_rate', year) },
         reportingPct: cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 }),
         countyCount: dimBoroughCount,
         eavsReportingGrain: st.eavsReportingGrain,
@@ -1702,20 +1580,20 @@ export async function getAllStatesSummary(yearParam?: number, measureParam?: str
 }
 
 /** A state's registered voters and ballots cast, unless wrong local numbers throw the total off. */
-function stateTotals(m1: Record<string, any> | undefined, stateAbbr: string, year: number) {
-  const held = new Set(heldBackForState(year, stateAbbr, stateAbbr)?.counts);
+function stateTotals(store: CoreStore, stateAbbr: string, year: number) {
+  const m1 = store.mart1ByStateYear.get(`${year}:${stateAbbr}`);
+  const heldBack = stateHeldBack(store, stateAbbr, year);
+  const held = new Set(heldBack?.counts);
   return {
     registeredVoters: held.has('registered') ? null : cleanNumeric(m1?.eavs_regist_tot) || null,
-    turnoutTotal: held.has('ballots') ? null : cleanNumeric(m1?.eavs_turnout_tot) || null,
+    turnoutTotal: held.has('ballots') ? (heldBack?.official?.ballots ?? null) : cleanNumeric(m1?.eavs_turnout_tot) || null,
   };
 }
 
 /** Counties in the same year, in any state, with about as many voters and about as rural or urban. */
 function similarCounties(store: CoreStore, rec: CountyYearRecord): CountyYearRecord[] {
-  const key = computePeerBucket(rec.groupVoters, rec.ruralPct, {
-    isStatisticalCountyRollup: rec.isStatisticalCountyRollup,
-  }).bucketKey;
-  return similarGroups(store, rec.year).get(key)?.filter((p) => p.fips !== rec.fips) ?? [];
+  const group = peerGroupOf(rec);
+  return (group && similarGroups(store, rec.year).get(group.bucketKey)?.filter((p) => p.fips !== rec.fips)) || [];
 }
 
 const groupCache = new WeakMap<CoreStore, Map<number, Map<string, CountyYearRecord[]>>>();
@@ -1728,10 +1606,8 @@ function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRe
   const groups = new Map<string, CountyYearRecord[]>();
   for (const c of store.countiesByYear.get(year) ?? []) {
     if (!is50StateOrDc(store, c.stateAbbr)) continue;
-    const key = computePeerBucket(c.groupVoters, c.ruralPct, {
-      isStatisticalCountyRollup: c.isStatisticalCountyRollup,
-    }).bucketKey;
-    groups.set(key, [...(groups.get(key) ?? []), c]);
+    const key = peerGroupOf(c)?.bucketKey;
+    if (key) groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   byYear.set(year, groups);
   return groups;
@@ -1739,22 +1615,6 @@ function similarGroups(store: CoreStore, year: number): Map<string, CountyYearRe
 
 /** How many similar counties a county page names. */
 const SIMILAR_SHOWN = 9;
-
-/** The smallest gap worth calling different, in the measure's own unit. */
-function minGapFor(unit: MeasureUnit): number {
-  switch (unit) {
-    case 'per1k':
-    case 'dollars':
-    case 'per100k':
-      return 1;
-    case 'minutes':
-      return 2;
-    case 'ratio':
-      return 5;
-    default:
-      return 0.005;
-  }
-}
 
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
@@ -1766,14 +1626,16 @@ function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey:
   );
 }
 
+const TYPICAL = { state: 'The typical state', county: 'The typical similar county', town: 'The typical office in the state' };
+
 /** Says one measure in a sentence and compares it with the typical place. */
 function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, level: 'state' | 'county' | 'town'): string {
   const say = (v: number, short = false): string => {
     switch (spec.unit) {
       case 'percent':
-        return short ? perHundredShort(v) : `${capitalize(perHundred(v))} ${spec.nounPlural}`;
+        return short ? perHundredShort(v) : `${capitalize(shareOf(v, spec.nounPlural))} ${spec.said}`;
       case 'score':
-        return short ? perHundredShort(v) : `${capitalize(perHundred(v))} questions answered`;
+        return short ? perHundredShort(v) : `${capitalize(shareOf(v, 'questions'))} answered`;
       case 'per1k':
         return short ? v.toFixed(1) : `${v.toFixed(1)} for every 1,000 votes`;
       case 'minutes':
@@ -1787,19 +1649,70 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
           ? formatMeasureValue(v, 'points')
           : `Turnout was ${formatMeasureValue(Math.abs(v), 'points')} ${v >= 0 ? 'lower' : 'higher'} for people with disabilities`;
       default:
-        return short ? Math.round(v).toLocaleString('en-US') : `${Math.round(v).toLocaleString('en-US')} voters for each ${spec.per ?? 'place'}`;
+        return short ? Math.round(v).toLocaleString('en-US') : `${countOf(Math.round(v), 'voter')} for each ${spec.per ?? 'place'}`;
     }
   };
-  const typical =
-    cmp.peerMedian === null
-      ? ''
-      : level === 'state'
-        ? ` The typical state: ${say(cmp.peerMedian, true)}.`
-        : level === 'town'
-          ? ` The typical office in the state: ${say(cmp.peerMedian, true)}.`
-          : ` The typical similar county: ${say(cmp.peerMedian, true)}.`;
+  const typical = cmp.peerMedian === null ? '' : ` ${TYPICAL[level]}: ${say(cmp.peerMedian, true)}, from ${cmp.peerCount.toLocaleString('en-US')} with a number.`;
   return `${say(value)}.${typical}`;
 }
+
+/** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
+function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string): StateMeasureCompare {
+  const spec = MEASURE_SPECS[key]!;
+  return {
+    key,
+    topicSlug: spec.topicSlug,
+    label: spec.label,
+    source: spec.source,
+    unit: spec.unit,
+    ...comparedNumber(key, year, metric, cmp),
+    peerP25: cmp.peerP25,
+    peerP75: cmp.peerP75,
+    formattedPeerMedian: cmp.peerMedian === null ? 'Too few to compare' : formatMeasureValue(cmp.peerMedian, spec.unit),
+    plainSentence:
+      metric.value === null
+        ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
+          ? `We have no number from any state for ${year}.`
+          : whyMissing(metric.missing ?? 'not_reported', key, year, place).sentence
+        : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place)].filter(Boolean).join(' '),
+    wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
+  };
+}
+
+/** The parts of a compared number that a page, the charts and a download share. */
+function comparedNumber(key: string, year: number, metric: Metric, cmp: PeerComparison) {
+  return {
+    value: metric.value,
+    formattedValue: showMetric(metric, key, year),
+    peerMedian: cmp.peerMedian,
+    status: cmp.status,
+    statusLabel: metric.value === null ? showMetric(metric, key, year) : cmp.label,
+    numerator: metric.numerator,
+    denominator: metric.denominator,
+    zScore: cmp.zScore,
+  };
+}
+
+/** The totals as tables write them. */
+const shownTotals = (registered: number | null, ballots: number | null, held: readonly HeldCount[] | undefined, allLeftOut = false) => ({
+  registered: showCount(registered, allLeftOut || Boolean(held?.includes('registered'))),
+  ballots: showCount(ballots, allLeftOut || Boolean(held?.includes('ballots'))),
+});
+
+const TABLE_RATES = ['mail_rejection_rate', 'mail_return_rate', 'purge_rate'];
+const shownRates = (year: number, metric: (key: string) => Metric): Record<string, string> =>
+  Object.fromEntries(TABLE_RATES.map((key) => [key, showMetric(metric(key), key, year)]));
+
+/** The numbers of a county or a town as tables write them, with the reason where one is missing. */
+const shownInCounty = (c: CountyYearRecord) => ({
+  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack?.counts, c.vtShiftQuarantineFlag),
+  ...shownRates(c.year, (key) => getMetricFromCounty(c, key)),
+});
+const shownInTown = (v: VcuJurisdictionRow) => ({
+  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack?.counts, v.vtShiftQuarantineFlag),
+  mailReturned: showCount(v.mailRet, v.vtShiftQuarantineFlag || Boolean(v.heldBack?.counts.some((c) => c === 'mail' || c === 'mail_returned'))),
+  ...shownRates(v.year, (key) => getMetricFromVcu(v, key)),
+});
 
 /** Court cases on a state's page. Every rule change is listed. */
 const CASES_LISTED = 6;
@@ -1818,7 +1731,6 @@ export async function getStateDetail(
   const measureKey = measureParam && MEASURE_SPECS[measureParam] ? measureParam : 'mail_rejection_rate';
   const spec = MEASURE_SPECS[measureKey]!;
 
-  const m1 = store.mart1ByStateYear.get(`${year}:${abbr}`);
   const sc = store.scoreStateByStateYear.get(`${year}:${abbr}`);
   const eavsStateCounties = (store.countiesByYear.get(year) ?? [])
     .filter((c) => c.stateAbbr === abbr)
@@ -1852,42 +1764,9 @@ export async function getStateDetail(
   ];
 
   const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
-    const ms = MEASURE_SPECS[mk]!;
-    const stVal = computeStateMetric(store, abbr, year, mk);
-    const peerVals = allStates
-      .filter((s) => s.abbr !== abbr)
-      .map((s) => computeStateMetric(store, s.abbr, year, mk).value);
-    const cmp = classifyVsPeers(stVal.value, peerVals, {
-      minAbsoluteDiff: minGapFor(ms.unit),
-    });
-    const wilson = ms.unit === 'percent' ? wilsonInterval(stVal.numerator, stVal.denominator) : null;
-    const plainSentence =
-      stVal.value === null
-        ? stVal.coverage > 0 && stVal.coverage < 1
-          ? `Too few counties reported this for ${year} to give a state number.`
-          : `Not reported for ${year}.`
-        : describeMeasure(ms, stVal.value, cmp, 'state');
-
-    return {
-      key: mk,
-      topicSlug: ms.topicSlug,
-      label: ms.label,
-      source: ms.source,
-      unit: ms.unit,
-      value: stVal.value,
-      formattedValue: formatMeasureValue(stVal.value, ms.unit),
-      peerMedian: cmp.peerMedian,
-      peerP25: cmp.peerP25,
-      peerP75: cmp.peerP75,
-      formattedPeerMedian: formatMeasureValue(cmp.peerMedian, ms.unit),
-      status: cmp.status,
-      statusLabel: cmp.label,
-      plainSentence,
-      numerator: stVal.numerator,
-      denominator: stVal.denominator,
-      wilsonCI: wilson,
-      zScore: cmp.zScore,
-    };
+    const peers = allStates.filter((s) => s.abbr !== abbr).map((s) => computeStateMetric(store, s.abbr, year, mk).value);
+    const metric = computeStateMetric(store, abbr, year, mk);
+    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name);
   });
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
@@ -1896,15 +1775,12 @@ export async function getStateDetail(
   const countyGrid: CountyGridTile[] = gridRows.map(({ c, cmp }) => ({
     fips: c.fips,
     countyName: c.countyName,
-    value: cmp.value,
-    formattedValue: formatMeasureValue(cmp.value, spec.unit),
-    status: cmp.status,
-    statusLabel: cmp.label,
+    ...comparedNumber(measureKey, year, getMetricFromCounty(c, measureKey), cmp),
     registeredVoters: c.registTot,
     reportingPct: c.reportingPct,
     hasErrata:
       isMaterialPartialCounty(c) ||
-      stateErrata.some((e) => erratumMatchesPlace(e, { stateAbbr: abbr, fips: c.fips, year, measureKey })),
+      stateErrata.some((e) => erratumAppliesTo(e, { ...c, measureKey })),
   }));
   const furthestCounties = gridRows
     .map((row, idx) => ({ tile: countyGrid[idx]!, distance: Math.abs(row.cmp.zScore ?? 0) }))
@@ -1917,13 +1793,19 @@ export async function getStateDetail(
   const reportedCounties = countyGrid.length - countStatus('not_reported');
   const gridSentence =
     reportedCounties === 0
-      ? `No county in ${st.name} reported this for ${year}.`
-      : `Compared with similar counties in every state, ${countStatus('higher')} of ${reportedCounties} counties that reported were higher than most, ${countStatus('lower')} were lower, and ${countStatus('typical')} were typical.`;
+      ? `We have no usable number for any county in ${st.name} for ${year}.`
+      : `Compared with similar counties in every state, ${joinWords(
+          [
+            `${countStatus('higher')} of the ${reportedCounties} with a number ${countStatus('higher') === 1 ? 'was' : 'were'} higher than most`,
+            `${countStatus('lower')} lower than most`,
+            `${countStatus('typical')} typical`,
+            countStatus('no_comparison') ? `${countStatus('no_comparison')} had too few to compare with` : '',
+          ].filter(Boolean),
+        )}.`;
 
   // Rules from law-in-force-master-panel formatted via centralized plain-English mapper
-  const rulesYear = [year, ...store.availableYears].find((y) => store.lawPanelByStateYear.has(`${y}:${abbr}`)) ?? null;
-  const lp = rulesYear === null ? undefined : store.lawPanelByStateYear.get(`${rulesYear}:${abbr}`);
-  const rules: Array<{ label: string; value: string; source: string }> = lp
+  const lp = store.lawPanelByStateYear.get(`${year}:${abbr}`);
+  const onRecord: Array<{ label: string; value: string; source: string }> = lp
     ? [
         { label: 'Who can vote by mail', value: formatPolicyRuleValue(lp.tpm_mail_eligibility, undefined, 'mail_eligibility'), source: 'State voting rules' },
         {
@@ -1939,18 +1821,17 @@ export async function getStateDetail(
         { label: 'Voter ID rule', value: formatPolicyRuleValue(lp.tpm_voter_identification, undefined, 'voter_id'), source: 'State voting rules' },
         { label: 'Same-day registration', value: formatPolicyRuleValue(lp.tpm_same_day_registration, undefined, 'same_day_registration'), source: 'State voting rules' },
         { label: 'Drop boxes', value: formatPolicyRuleValue(lp.tpm_drop_boxes, undefined, 'drop_boxes'), source: 'State voting rules' },
-        { label: 'Shares voter lists through ERIC', value: formatPolicyRuleValue(lp.tpm_ctx_eric_member, undefined, 'eric'), source: 'ERIC membership records' },
+        { label: 'Shares voter lists through ERIC', value: wasInEric(store.ericTimeline, abbr, year) ? 'Yes' : 'No', source: 'ERIC membership records' },
         {
           label: 'Checking results after the election',
-          value: lp.vv_rla_authorized_or_required_flag
-            ? 'State law allows or requires a risk-limiting audit'
-            : lp.vv_audit_statute_required_flag
-              ? 'State law requires an audit'
-              : 'No statewide audit law on record',
+          value: formatAuditRule(lp.vv_audit_statute_required_flag, lp.vv_rla_authorized_or_required_flag),
           source: 'Verified Voting',
         },
       ]
     : [];
+
+  // Before 2016 the table has a row for each state and nothing in it.
+  const rules = onRecord.some((r) => r.source !== 'ERIC membership records' && r.value !== 'Not recorded') ? onRecord : [];
 
   // Chronological change log (store.lawEvents & store.purcellCases are pre-sorted newest-first)
   const changeLog: StateDetailResponse['changeLog'] = [];
@@ -1993,6 +1874,7 @@ export async function getStateDetail(
   }
   changeLog.sort((a, b) => b.date.localeCompare(a.date));
 
+  const totals = stateTotals(store, abbr, year);
   const reportingPct = cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 });
   const isStatisticalCountyRollupState =
     eavsStateCounties.length > 0
@@ -2009,8 +1891,8 @@ export async function getStateDetail(
     ? `${st.name} reports to the federal survey as a whole, not area by area. ${answered}${year === store.waitYear ? ' Wait times are the one measure we have for each area.' : ''}`.trim()
     : [
         mailM && mailM.value !== null
-          ? `In ${year}, ${perHundred(mailM.value)} mail ballots sent back in ${st.name} were not counted.`
-          : `${st.name} did not report enough mail ballot numbers for ${year}.`,
+          ? `In ${year}, ${shareOf(mailM.value, 'mail ballots')} sent back in ${st.name} were rejected.`
+          : `We have no usable number of rejected mail ballots in ${st.name} for ${year}.`,
         answered,
       ]
         .filter(Boolean)
@@ -2028,7 +1910,6 @@ export async function getStateDetail(
       store,
       Object.keys(MEASURE_SPECS).filter((k) => MEASURE_SPECS[k]!.levelSupport !== 'state'),
     ),
-    rulesYear,
     gridSentence,
     summarySentence,
     eavsReportingGrain: st.eavsReportingGrain,
@@ -2039,13 +1920,14 @@ export async function getStateDetail(
     vcuAvailable: stateVcus.length > 0,
     vcuCount: stateVcus.length,
     kpis: {
-      ...stateTotals(m1, st.abbr, year),
-      turnoutRateCvap: cleanNumeric(m1?.uf_vep_turnout_rate ?? m1?.eavs_turnout_rate_cvap, { maxRate: 1 }),
+      ...totals,
+      shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, stateHeldBack(store, abbr, year)?.counts),
+      turnoutRateCvap: computeStateMetric(store, abbr, year, 'turnout_rate').value,
       countyCount: stateCounties.length,
       reportingPct,
       reportingTier: str(sc?.completeness_tier) || 'unscored',
     },
-    heldBack: heldBackForState(year, abbr, st.name),
+    heldBack: stateHeldBack(store, abbr, year),
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
@@ -2090,9 +1972,9 @@ function localContextFor(store: CoreStore, rec: CountyYearRecord): CountyDetailR
       detail: 'Any part of the county, from Census maps',
     },
     {
-      label: 'Recent disasters',
+      label: 'Major disasters before the election',
       value: rec.disasterCount === null ? null : String(rec.disasterCount),
-      detail: `Federal disaster declarations counted for the ${rec.year} election`,
+      detail: `Federal declarations for disasters that began in the three months before the ${rec.year} election`,
     },
   ];
   return facts.flatMap((f) => (f.value === null ? [] : [{ ...f, value: f.value }]));
@@ -2138,9 +2020,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const waitEst = mrpRow ? resolveWaitTimeEstimate(mrpRow) : null;
 
   const st = store.statesByAbbr.get(rec.stateAbbr);
-  const bucket = computePeerBucket(rec.groupVoters, rec.ruralPct, {
-    isStatisticalCountyRollup: rec.isStatisticalCountyRollup,
-  });
   const peers = similarCounties(store, rec);
 
   const measureKeys = [
@@ -2158,39 +2037,10 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   ];
 
   const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
-    const ms = MEASURE_SPECS[mk]!;
-    const mv = getMetricFromCounty(rec, mk);
-    const cmp = compareWithSimilar(store, rec, mk);
-    const wilson = ms.unit === 'percent' ? wilsonInterval(mv.numerator, mv.denominator) : null;
-    const plainSentence =
-      mv.value === null
-        ? statewideEavsOnly
-          ? `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.`
-          : `Not reported for ${rec.year}.`
-        : mk === 'wait_minutes' && waitEst
-          ? `${describeMeasure(ms, mv.value, cmp, 'county')} ${waitEst.sourceLabel}.`
-          : describeMeasure(ms, mv.value, cmp, 'county');
-
-    return {
-      key: mk,
-      topicSlug: ms.topicSlug,
-      label: ms.label,
-      source: ms.source,
-      unit: ms.unit,
-      value: mv.value,
-      formattedValue: formatMeasureValue(mv.value, ms.unit),
-      peerMedian: cmp.peerMedian,
-      peerP25: cmp.peerP25,
-      peerP75: cmp.peerP75,
-      formattedPeerMedian: formatMeasureValue(cmp.peerMedian, ms.unit),
-      status: cmp.status,
-      statusLabel: cmp.label,
-      plainSentence,
-      numerator: mv.numerator,
-      denominator: mv.denominator,
-      wilsonCI: wilson,
-      zScore: cmp.zScore,
-    };
+    const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName);
+    if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
+    if (mk === 'wait_minutes' && waitEst && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitEst.sourceLabel}.` };
+    return line;
   });
 
   const history = (store.countyHistoryByFips.get(fips) ?? [])
@@ -2198,23 +2048,19 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .sort((a, b) => a.year - b.year)
     .map((h) => ({
       year: h.year,
-      mailRejectionRate: h.mailRejRate,
-      purgeRate: h.purgeRate,
-      mailReturnRate: h.mailReturnRate,
+      mailRejectionRate: getMetricFromCounty(h, 'mail_rejection_rate').value,
+      purgeRate: getMetricFromCounty(h, 'purge_rate').value,
+      mailReturnRate: getMetricFromCounty(h, 'mail_return_rate').value,
+      shown: shownInCounty(h),
       turnoutTotal: h.turnoutTot,
-      heldBack: h.heldBack?.counts ?? [],
     }));
 
   const stateDetail = await recentStateDetail(store, rec.stateAbbr, rec.year);
   const matchingFeed = FEED_REGISTRY.feeds.find((f) => normalizeFips(f.county_fips_2022) === fips);
 
-  // Scope county errata via erratumMatchesPlace so other counties' anomalies never leak here
+  // Errors in other counties of the state don't belong here
   const countyErrata = (store.errataByState.get(rec.stateAbbr) ?? [])
-    .filter(
-      (e) =>
-        e.erratum_id === rec.heldBack?.erratumId ||
-        erratumMatchesPlace(e, { stateAbbr: rec.stateAbbr, fips, year: rec.year }),
-    )
+    .filter((e) => erratumAppliesTo(e, rec))
     .map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
@@ -2228,7 +2074,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
       (a, b) =>
         (b.registeredVoters ?? -1) - (a.registeredVoters ?? -1) ||
         a.jurisdictionName.localeCompare(b.jurisdictionName),
-    );
+    )
+    .map((v) => ({ ...v, shown: shownInTown(v) }));
 
   const unknowns: string[] = [];
   if (rec.isStatisticalCountyRollup) {
@@ -2303,6 +2150,23 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     }
   }
 
+  const offices = (store.officesByStateYear.get(`${rec.year}:${rec.stateAbbr}`) ?? []).filter((o) => o.countyFips === fips);
+  for (const [what, count, townCount, total] of [
+    ['registered voters', 'registered', 'registeredVoters', rec.registTot],
+    ['ballots cast', 'ballots', 'turnoutTotal', rec.turnoutTot],
+  ] as const) {
+    const blank = offices.filter((o) => o[count] === null && o.size > 0).length;
+    if (total === null || blank === 0) continue;
+    const names = constituentVcus
+      .filter((v) => v[townCount] === null && !v.isMultiCountyVcu)
+      .map((v) => v.jurisdictionName.replace(/ - .* County$/, ''));
+    unknowns.push(
+      names.length === blank
+        ? `The county's total of ${what} leaves out ${joinWithLimit(names, 3)}, which sent no usable number.`
+        : `The county's total of ${what} leaves out ${blank} of the ${offices.length} election offices here, which sent no usable number.`,
+    );
+  }
+
   if (rec.turnoutTot !== null && rec.registTot !== null && rec.turnoutTot > rec.registTot) {
     unknowns.push(
       `${rec.countyName} reported more ballots cast (${rec.turnoutTot.toLocaleString('en-US')}) than registered voters (${rec.registTot.toLocaleString('en-US')}) for ${rec.year}. One of the two counts is probably wrong or incomplete, so take care with anything worked out from them.`,
@@ -2324,14 +2188,17 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     ? { id: crossing[0].canonicalGeoId, name: crossing[0].jurisdictionName, registeredVoters: crossing[0].registeredVoters!, others: crossing.length - 1 }
     : null;
 
-  const reported = measures.filter((m) => m.status !== 'not_reported');
+  const reported = measures.filter((m) => m.value !== null);
+  const compared = measures.some((m) => m.peerMedian !== null && m.value !== null);
   const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status).map((m) => m.label.toLowerCase()));
   const higherList = sayList('higher');
   const lowerList = sayList('lower');
   const summarySentence = statewideEavsOnly
     ? `${st?.name ?? rec.stateAbbr} reports to the federal survey statewide, not for each area. For ${rec.countyName} we have a wait time estimate and the state's voting rules.`
     : reported.length === 0
-      ? `${rec.countyName} did not report any of these measures for ${rec.year}.`
+      ? `We have no usable number on any of these measures for ${rec.countyName} in ${rec.year}.`
+      : !compared
+        ? `We have no counties of a similar size to compare ${rec.countyName} with in ${rec.year}.`
       : higherList || lowerList
         ? [
             higherList ? `In ${rec.year}, ${rec.countyName} was higher than most similar counties on: ${higherList}.` : '',
@@ -2339,7 +2206,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
           ]
             .filter(Boolean)
             .join(' ')
-        : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything it reported.`;
+        : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
 
   return {
     fips,
@@ -2349,21 +2216,20 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     year: rec.year,
     availableYears,
     missingYear,
-    rulesYear: stateDetail?.rulesYear ?? null,
     waitYear: store.waitYear,
-    peerGroupLabel: bucket.label,
+    peerGroupLabel: peerGroupOf(rec)?.label ?? null,
     peerCount: peers.length,
     similarCounties: statewideEavsOnly || rec.groupVoters === null
       ? []
       : peers
-          .filter((p) => p.registTot !== null)
-          .sort((a, b) => Math.abs(a.registTot! - rec.groupVoters!) - Math.abs(b.registTot! - rec.groupVoters!))
+          .sort((a, b) => Math.abs(a.groupVoters! - rec.groupVoters!) - Math.abs(b.groupVoters! - rec.groupVoters!))
           .slice(0, SIMILAR_SHOWN)
           .map((p) => ({ fips: p.fips, name: p.countyName, stateAbbr: p.stateAbbr })),
     districts: await districtsInCounty(store, fips),
     districtCongress: await newestCongress(store),
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
+    shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
     formattedRuralPct: formatRuralPercent(rec.ruralPct),
@@ -2454,8 +2320,6 @@ const TOWN_MEASURES = [
   'provisional_rejection_per_1k',
   'reporting_score',
 ];
-/** With fewer offices than this in a state, "higher than most" would mean little. */
-const MIN_TOWN_PEERS = 10;
 
 const townValuesCache = new WeakMap<CoreStore, Map<string, Array<number | null>>>();
 
@@ -2464,15 +2328,10 @@ function compareWithState(store: CoreStore, town: VcuJurisdictionRow, measureKey
   const cache = townValuesCache.get(store) ?? new Map<string, Array<number | null>>();
   townValuesCache.set(store, cache);
   const place = `${town.year}:${town.stateAbbr}`;
-  let values = cache.get(`${place}:${measureKey}`);
-  if (!values) {
-    const reported = (store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value).filter((v) => v !== null);
-    values = reported.length >= MIN_TOWN_PEERS ? reported : [];
-    cache.set(`${place}:${measureKey}`, values);
-  }
-  const { value } = getMetricFromVcu(town, measureKey);
-  const cmp = classifyVsPeers(value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
-  return value !== null && values.length === 0 ? { ...cmp, label: 'Too few to compare' } : cmp;
+  const values =
+    cache.get(`${place}:${measureKey}`) ?? (store.vcuByStateYear.get(place) ?? []).map((o) => getMetricFromVcu(o, measureKey).value);
+  cache.set(`${place}:${measureKey}`, values);
+  return classifyVsPeers(getMetricFromVcu(town, measureKey).value, values, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[measureKey]!.unit) });
 }
 
 const townHistoryCache = new WeakMap<CoreStore, Map<string, VcuJurisdictionRow[]>>();
@@ -2505,37 +2364,13 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const { year, stateAbbr } = town;
   const stateName = store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr;
   const offices = store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-  const canCompare = offices.length >= MIN_TOWN_PEERS;
+  const canCompare = offices.length >= MIN_PEERS;
 
   const measures: StateMeasureCompare[] = TOWN_MEASURES.map((key) => {
-    const spec = MEASURE_SPECS[key]!;
-    const mv = getMetricFromVcu(town, key);
-    const cmp = compareWithState(store, town, key);
-    return {
-      key,
-      topicSlug: spec.topicSlug,
-      label: spec.label,
-      source: spec.source,
-      unit: spec.unit,
-      value: mv.value,
-      formattedValue: formatMeasureValue(mv.value, spec.unit),
-      peerMedian: cmp.peerMedian,
-      peerP25: cmp.peerP25,
-      peerP75: cmp.peerP75,
-      formattedPeerMedian: formatMeasureValue(cmp.peerMedian, spec.unit),
-      status: cmp.status,
-      statusLabel: cmp.label,
-      plainSentence:
-        mv.value !== null
-          ? describeMeasure(spec, mv.value, cmp, 'town')
-          : key === 'voters_per_pollworker' && town.pworkerStatutoryFloorFlag
-            ? `Held back. ${stateName} reported the legal minimum number of poll workers, not how many really worked.`
-            : `No usable number for ${year}.`,
-      numerator: mv.numerator,
-      denominator: mv.denominator,
-      wilsonCI: spec.unit === 'percent' ? wilsonInterval(mv.numerator, mv.denominator) : null,
-      zScore: cmp.zScore,
-    };
+    const line = measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName);
+    return key === 'voters_per_pollworker' && town.pworkerStatutoryFloorFlag
+      ? { ...line, plainSentence: `Left out. ${stateName} reported the legal minimum number of poll workers, not how many really worked.` }
+      : line;
   });
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
@@ -2555,7 +2390,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
             ]
               .filter(Boolean)
               .join(' ')
-          : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything it reported.`;
+          : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything we could compare.`;
 
   return {
     id: town.canonicalGeoId,
@@ -2573,6 +2408,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     canCompare,
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
+    shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
     reportingPct: town.reportingPct ?? null,
@@ -2585,7 +2421,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
         turnoutTotal: v.turnoutTotal,
         mailRejectionRate: v.mailRejectionRate,
         purgeRate: v.purgeRate,
-        heldBack: v.heldBack?.counts ?? [],
+        shown: shownInTown(v),
       }))
       .reverse(),
   };
@@ -2646,7 +2482,6 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
       const mv = computeStateMetric(store, st.abbr, year, measureKey);
       const cv = compareWithKey ? computeStateMetric(store, st.abbr, year, compareWithKey) : null;
       const sc = store.scoreStateByStateYear.get(`${year}:${st.abbr}`);
-      const m1 = store.mart1ByStateYear.get(`${year}:${st.abbr}`);
       const repPct = cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 });
       const hasErrata = (store.errataByState.get(st.abbr) ?? []).some((e) =>
         erratumMatchesPlace(e, { stateAbbr: st.abbr, year, measureKey }),
@@ -2666,20 +2501,13 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         stateName: st.name,
         countyFips: null,
         year,
-        value: mv.value,
-        formattedValue: formatMeasureValue(mv.value, spec.unit),
+        ...comparedNumber(measureKey, year, mv, cmp),
         compareValue: cv?.value ?? null,
-        formattedCompareValue: compareSpec ? formatMeasureValue(cv?.value ?? null, compareSpec.unit) : null,
-        peerMedian: cmp.peerMedian,
-        zScore: cmp.zScore,
+        formattedCompareValue: cv && compareWithKey ? showMetric(cv, compareWithKey, year) : null,
         wilsonLow: wilson?.low ?? null,
         wilsonHigh: wilson?.high ?? null,
-        numerator: mv.numerator,
-        denominator: mv.denominator,
-        registeredVoters: stateTotals(m1, st.abbr, year).registeredVoters,
+        registeredVoters: stateTotals(store, st.abbr, year).registeredVoters,
         reportingPct: repPct,
-        status: cmp.status,
-        statusLabel: cmp.label,
         hasErrata,
       });
     }
@@ -2717,12 +2545,7 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         removalErrataSuppressed ||
         (measureKey === 'voters_per_pollworker' && v.pworkerStatutoryFloorFlag) ||
         (store.errataByState.get(v.stateAbbr) ?? []).some((e) =>
-          erratumMatchesPlace(e, {
-            stateAbbr: v.stateAbbr,
-            fips: v.countyFips,
-            year,
-            measureKey,
-          }),
+          erratumAppliesTo(e, { ...v, fips: v.countyFips, measureKey }),
         );
       if (hideErrata && hasErrata) continue;
 
@@ -2740,20 +2563,13 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         countyFips: v.countyFips,
         primaryCountyFips: v.primaryCountyFips ?? null,
         year,
-        value: mv.value,
-        formattedValue: formatMeasureValue(mv.value, spec.unit),
+        ...comparedNumber(measureKey, year, mv, cmp),
         compareValue: cv?.value ?? null,
-        formattedCompareValue: compareSpec ? formatMeasureValue(cv?.value ?? null, compareSpec.unit) : null,
-        peerMedian: cmp.peerMedian,
-        zScore: cmp.zScore,
+        formattedCompareValue: cv && compareWithKey ? showMetric(cv, compareWithKey, year) : null,
         wilsonLow: wilson?.low ?? null,
         wilsonHigh: wilson?.high ?? null,
-        numerator: mv.numerator,
-        denominator: mv.denominator,
         registeredVoters: v.registeredVoters,
         reportingPct: v.reportingPct ?? null,
-        status: cmp.status,
-        statusLabel: cmp.label,
         hasErrata,
         isStatisticalCountyRollup: false,
         isMultiCountyVcu: v.isMultiCountyVcu,
@@ -2773,7 +2589,7 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         isMaterialPartialCounty(c) ||
         (c.heldBack !== null && getMetricFromCounty(c, measureKey).value === null) ||
         (store.errataByState.get(c.stateAbbr) ?? []).some((e) =>
-          erratumMatchesPlace(e, { stateAbbr: c.stateAbbr, fips: c.fips, year, measureKey }),
+          erratumAppliesTo(e, { ...c, measureKey }),
         );
       if (hideErrata && hasErrata) continue;
       if (minCoverage80 && (c.reportingPct === null || c.reportingPct < LOW_REPORTING_THRESHOLD)) continue;
@@ -2789,20 +2605,13 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         stateName: store.statesByAbbr.get(c.stateAbbr)?.name ?? c.stateAbbr,
         countyFips: c.fips,
         year,
-        value: mv.value,
-        formattedValue: formatMeasureValue(mv.value, spec.unit),
+        ...comparedNumber(measureKey, year, mv, cmp),
         compareValue: cv?.value ?? null,
-        formattedCompareValue: compareSpec ? formatMeasureValue(cv?.value ?? null, compareSpec.unit) : null,
-        peerMedian: cmp.peerMedian,
-        zScore: cmp.zScore,
+        formattedCompareValue: cv && compareWithKey ? showMetric(cv, compareWithKey, year) : null,
         wilsonLow: wilson?.low ?? null,
         wilsonHigh: wilson?.high ?? null,
-        numerator: mv.numerator,
-        denominator: mv.denominator,
         registeredVoters: c.registTot,
         reportingPct: c.reportingPct,
-        status: cmp.status,
-        statusLabel: cmp.label,
         hasErrata,
         isStatisticalCountyRollup: c.isStatisticalCountyRollup,
         vcuAdminGrain: c.geoReportingGrain,
@@ -2879,7 +2688,7 @@ export async function getExploreData(params: ExploreQueryParams): Promise<Explor
     return out;
   };
   const typicalPts = sampleEvenly(
-    scatterCandidates.filter((r) => r.status === 'typical'),
+    scatterCandidates.filter((r) => r.status === 'typical' || r.status === 'no_comparison'),
     210,
   );
   const lowerPts = sampleEvenly(

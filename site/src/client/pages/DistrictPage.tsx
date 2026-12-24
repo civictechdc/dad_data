@@ -14,7 +14,6 @@ import { useLatest } from '../use-latest';
 
 /** A county wholly in one district has a share of exactly 1. */
 const sharePart = (share: number) => (share === 1 ? 'All' : roughShare(share));
-const rate = (v: number | null, digits: number) => (v !== null ? `${(v * 100).toFixed(digits)}%` : 'Not reported');
 
 export function DistrictPage() {
   const { state = '', code = '' } = useParams();
@@ -176,8 +175,8 @@ export function DistrictPage() {
                     <td className="font-mono-data">{sharePart(c.shareOfCounty)}</td>
                     {hasRates && (
                       <>
-                        <td className="font-mono-data">{rate(c.mailRejectionRate, 2)}</td>
-                        <td className="font-mono-data">{rate(c.purgeRate, 1)}</td>
+                        <td className="font-mono-data">{c.shown.mail_rejection_rate}</td>
+                        <td className="font-mono-data">{c.shown.purge_rate}</td>
                       </>
                     )}
                   </tr>

@@ -59,3 +59,14 @@ export function rulesNoLongerInForce(events: LawEvent[], today = new Date().toIS
   }
   return ended;
 }
+
+/** Whether a state shared voter lists through ERIC on Election Day. */
+export function wasInEric(timeline: Array<Record<string, string>>, abbr: string, year: number): boolean {
+  const nov2 = new Date(Date.UTC(year, 10, 2)).getUTCDay();
+  const electionDay = `${year}-11-0${2 + ((9 - nov2) % 7)}`;
+  return timeline.some((r) => {
+    // A state can stop sharing its list before it formally leaves.
+    const end = r.exit_operational_date || r.exit_effective_date;
+    return r.state_abbr === abbr && !!r.join_date && r.join_date <= electionDay && (!end || end > electionDay);
+  });
+}

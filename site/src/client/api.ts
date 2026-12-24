@@ -46,6 +46,7 @@ export interface AllStatesSummaryResponse {
     turnoutRate: number | null;
     mailRejectionRate: number | null;
     purgeRate: number | null;
+    shown: Record<string, string>;
     reportingPct: number | null;
     countyCount: number;
     eavsReportingGrain?: string;

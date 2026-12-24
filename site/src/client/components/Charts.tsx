@@ -215,7 +215,7 @@ export function BandChart({
               <tr key={pt.year}>
                 <td className="font-mono-data font-medium">{pt.year}</td>
                 <td className="font-mono-data font-semibold text-[var(--orange-deep)]">
-                  {pt.value !== null ? formatAxisVal(pt.value, unit) : 'Not reported'}
+                  {pt.value !== null ? formatAxisVal(pt.value, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data">
                   {pt.peerMedian !== null ? formatAxisVal(pt.peerMedian, unit) : '—'}
@@ -399,10 +399,10 @@ export function BeforeAfterChart({
               <tr key={p.year}>
                 <td className="font-mono-data font-medium">{p.year}</td>
                 <td className="font-mono-data font-semibold text-[var(--orange-deep)]">
-                  {p.groupA !== null ? formatAxisVal(p.groupA, unit) : 'Not reported'}
+                  {p.groupA !== null ? formatAxisVal(p.groupA, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data font-semibold text-[var(--blue-deep)]">
-                  {p.groupB !== null ? formatAxisVal(p.groupB, unit) : 'Not reported'}
+                  {p.groupB !== null ? formatAxisVal(p.groupB, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data text-[var(--ink-muted)]">
                   {p.groupACount} / {p.groupBCount}
@@ -443,7 +443,7 @@ const LEVEL_STYLES: Record<number, { bg: string; fg: string; border: string; hat
 };
 
 function coverageNote(s: StateTileDatum): string {
-  return s.partialCoverage ? `, from counties with ${Math.round(s.partialCoverage * 100)}% of its voters` : '';
+  return s.partialCoverage ? `, from offices with ${Math.round(s.partialCoverage * 100)}% of its voters` : '';
 }
 
 export function StateTileMap({

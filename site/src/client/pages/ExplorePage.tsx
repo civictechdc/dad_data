@@ -167,7 +167,7 @@ export function ExplorePage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Places that all say "Not reported" are still worth listing, unless another level has the numbers.
+  // Places that all lack a number are still worth listing, unless another level has the numbers.
   const isEmpty = data !== null && (data.totalMatched === 0 || data.otherLevels.length > 0);
   const noNumbers = data && isEmpty && (
     <NoNumbersHere
@@ -404,8 +404,8 @@ export function ExplorePage() {
                       <span className="sr-only">No numbers for these choices.</span>
                     ) : (
                       <>
-                        <strong>{data.reportedCount.toLocaleString('en-US')}</strong> reported ·{' '}
-                        {data.notReportedCount.toLocaleString('en-US')} not reported ({data.summary.coveragePct}% reported)
+                        <strong>{data.reportedCount.toLocaleString('en-US')}</strong> with a number ·{' '}
+                        {data.notReportedCount.toLocaleString('en-US')} without a usable number
                       </>
                     )}
                   </div>

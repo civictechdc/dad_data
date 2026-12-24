@@ -11,7 +11,11 @@ import type { ElectionResultsResponse } from './types.js';
 const RESULTS_TABLE = 'medsl-countypres-clean';
 
 /** Places we can't match to a county arrive in capitals. */
-const properName = (name: string) => name.toLowerCase().replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase());
+const properName = (name: string) =>
+  name === name.toUpperCase() ? name.toLowerCase().replace(/(^|[\s-])[a-z]/g, (c) => c.toUpperCase()) : name;
+
+/** Kansas City, Missouri counts its own votes, apart from the rest of Jackson County. */
+const PART_OF_COUNTY: Record<string, string> = { '29380': '29095' };
 
 /** Without a state, one row per state. With one, one row per county. */
 export async function buildElectionResults(
@@ -32,10 +36,12 @@ export async function buildElectionResults(
   for (const r of all) {
     const st = str(r.state_po);
     if (Number(r.year) !== year || (abbr && st !== abbr)) continue;
-    const county = abbr ? store.countiesByFips.get(str(r.medsl_join_fips)) : undefined;
-    const key = abbr ? str(r.medsl_join_fips) : st;
+    const code = str(r.medsl_join_fips);
+    const fips = PART_OF_COUNTY[code] ?? code;
+    const county = abbr ? store.countiesByFips.get(fips) : undefined;
+    const key = abbr ? fips : st;
     const row = rows.get(key) ?? {
-      name: abbr ? (county?.name ?? (st === 'AK' ? 'All of Alaska' : properName(str(r.county_name)))) : nameOf(st),
+      name: abbr ? (county?.name ?? (fips.endsWith('000') ? `All of ${nameOf(st)}` : properName(str(r.county_name)))) : nameOf(st),
       to: abbr ? (county ? `/places/${st.toLowerCase()}/${county.fips}` : null) : `/places/${st.toLowerCase()}`,
       democrat: 0,
       republican: 0,

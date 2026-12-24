@@ -1,0 +1,212 @@
+// One rule decides whether a number can be used. These checks run over every state, county, year and rate.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { formatAuditRule, MIN_PEERS } from './analytics.js';
+import { computeStateMetric, getMetricFromCounty, getMetricFromVcu, MEASURE_SPECS, nationalRate } from './core-store.js';
+import { exportExploreCsv, getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getFindingById, getFindingsList, getQuestionDetail, getStateDetail, getTopicDetail } from './data-service.js';
+import { MIN_COVERAGE, RATES, whyUnusable, type Metric, type RateKey } from './offices.js';
+
+const RATE_KEYS = Object.keys(RATES) as RateKey[];
+const MEASURES = Object.keys(MEASURE_SPECS);
+const store = await getCoreStore();
+const states = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory);
+
+function* everyStateYear() {
+  for (const year of store.availableYears) for (const s of states) yield { year, abbr: s.abbr, where: `${s.abbr} ${year}` };
+}
+
+function* everyMetric(): Generator<[string, Metric, string]> {
+  for (const { year, abbr, where } of everyStateYear()) for (const key of [...MEASURES, ...RATE_KEYS]) yield [`${where} ${key}`, computeStateMetric(store, abbr, year, key), key];
+  for (const rows of store.countiesByYear.values()) for (const c of rows) for (const key of MEASURES) yield [`${c.fips} ${c.year} ${key}`, getMetricFromCounty(c, key), key];
+  for (const v of store.vcuRows) for (const key of MEASURES) yield [`${v.canonicalGeoId} ${v.year} ${key}`, getMetricFromVcu(v, key), key];
+}
+
+test('no share is above 100%, every rate is its own counts divided, and a missing one has a reason', () => {
+  let rates = 0;
+  for (const [where, m, key] of everyMetric()) {
+    assert.equal(m.value === null, m.missing !== null, where);
+    if (m.value === null || !(key in RATES)) continue;
+    const { isShare, scale } = RATES[key as RateKey];
+    rates += 1;
+    if (isShare) assert.ok(m.value <= scale, `${where}: ${m.value}`);
+    assert.ok(Math.abs((m.numerator! / m.denominator!) * scale - m.value) < 1e-9, where);
+  }
+  assert.ok(rates > 200_000, String(rates));
+});
+
+test("every state rate is the sum of its usable offices, with both counts from the same office", () => {
+  let checked = 0;
+  for (const { year, abbr, where } of everyStateYear()) {
+    const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
+    for (const key of RATE_KEYS) {
+      const m = computeStateMetric(store, abbr, year, key);
+      if (m.value === null) continue;
+      const used = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected) === null);
+      const sum = (count: 'part' | 'whole') => used.reduce((total, o) => total + o[RATES[key][count]]!, 0);
+      assert.deepEqual([m.numerator, m.denominator], [sum('part'), sum('whole')], `${where} ${key}`);
+      assert.ok(m.coverage >= MIN_COVERAGE, `${where} ${key}`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 2_500, String(checked));
+});
+
+test('a state counts exactly the counties whose own pages show the rate', () => {
+  let checked = 0;
+  for (const { year, abbr, where } of everyStateYear()) {
+    const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
+    const counties = (store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr);
+    // Offices that cross county lines, or whose numbers only traded rows, are in the state's rate and in no county's.
+    if (!counties.length || offices.some((o) => !o.countyFips || o.held.size > 0) || counties.some((c) => c.heldBack)) continue;
+    for (const key of RATE_KEYS) {
+      const m = computeStateMetric(store, abbr, year, key);
+      const own = counties.map((c) => getMetricFromCounty(c, key));
+      if (m.value === null || own.some((c) => c.value === null && c.coverage > 0)) continue;
+      assert.equal(m.numerator, own.reduce((sum, c) => sum + (c.numerator ?? 0), 0), `${where} ${key}`);
+      assert.equal(m.denominator, own.reduce((sum, c) => sum + (c.denominator ?? 0), 0), `${where} ${key}`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 1_500, String(checked));
+});
+
+test('a number that an office sent in is never called "not reported"', () => {
+  for (const { year, abbr, where } of everyStateYear()) {
+    const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
+    for (const key of RATE_KEYS) {
+      if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
+      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole]);
+      assert.equal(sent.length, 0, `${where} ${key}`);
+    }
+  }
+});
+
+test('states that file one report have state rates', async () => {
+  for (const year of store.availableYears.filter((y) => y >= 2008)) {
+    assert.ok(RATE_KEYS.some((key) => computeStateMetric(store, 'AK', year, key).value !== null), `AK ${year}`);
+  }
+  assert.ok(computeStateMetric(store, 'NY', 2008, 'mail_rejection_rate').value !== null);
+  const alaska = (await getStateDetail('AK', 2024))!;
+  assert.match(alaska.measures.find((m) => m.key === 'voters_per_pollworker')!.plainSentence, /worked out from county reports/);
+});
+
+test('D.C. has one county, and both pages show the same rates', () => {
+  for (const year of store.availableYears) {
+    const dc = store.countyYearMap.get(`${year}:11001`);
+    if (!dc) continue;
+    for (const key of RATE_KEYS) assert.equal(getMetricFromCounty(dc, key).value, computeStateMetric(store, 'DC', year, key).value, `${year} ${key}`);
+  }
+  assert.equal(store.countyYearMap.get('2008:11001')!.turnoutTot, null);
+});
+
+test('polling places are shown for the two checked elections only, and the page says why', async () => {
+  for (const { year, abbr, where } of everyStateYear()) {
+    if (year !== 2020 && year !== 2024) assert.equal(computeStateMetric(store, abbr, year, 'voters_per_polling_place').missing, 'other_years', where);
+  }
+  const line = (await getStateDetail('OH', 2022))!.measures.find((m) => m.key === 'voters_per_polling_place')!;
+  assert.equal(line.formattedValue, 'Not checked');
+  assert.match(line.plainSentence, /only for 2020 and 2024/);
+});
+
+test("a state's rules are the ones in force that year, or none", async () => {
+  for (const { year, abbr, where } of everyStateYear()) {
+    if (abbr !== 'OH' && abbr !== 'NC') continue;
+    const { rules } = (await getStateDetail(abbr, year))!;
+    assert.equal(rules.length > 0, year >= 2016, where);
+    const audit = rules.find((r) => r.source === 'Verified Voting');
+    if (year < 2024 && audit) assert.equal(audit.value, 'Not recorded', where);
+  }
+  assert.equal(formatAuditRule(null, null), 'Not recorded');
+  assert.equal(formatAuditRule(false, null), 'Not recorded');
+  assert.equal(formatAuditRule(false, false), 'No statewide audit law on record');
+});
+
+test('sentences about a place are whole, and say how much they rest on', async () => {
+  let partial = 0;
+  for (const year of [2024, 2020, 2008]) {
+    for (const s of states) {
+      const state = (await getStateDetail(s.abbr, year))!;
+      for (const m of state.measures) {
+        const where = `${s.abbr} ${year} ${m.key}: ${m.plainSentence}`;
+        assert.doesNotMatch(m.plainSentence, /^None\b|\b1 voters\b|—|undefined|null/, where);
+        assert.notEqual(m.plainSentence, '', where);
+        if (m.peerMedian !== null) assert.ok(m.value === null || Number(/from (\d+) with a number/.exec(m.plainSentence)?.[1]) >= MIN_PEERS, where);
+        const { coverage } = computeStateMetric(store, s.abbr, year, m.key);
+        const covers = m.value !== null && coverage < 0.95;
+        assert.equal(/This covers about \d+% of the voters in/.test(m.plainSentence), covers, where);
+        if (covers) partial += 1;
+      }
+    }
+  }
+  assert.ok(partial > 50, String(partial));
+});
+
+test('a county of unknown size is not compared with any group', async () => {
+  const kalawao = (await getCountyDetail('15005', 2024))!;
+  assert.equal(kalawao.peerCount, 0);
+  assert.equal(kalawao.peerGroupLabel, null);
+  assert.ok(kalawao.measures.every((m) => m.peerMedian === null));
+});
+
+test('drop boxes are set against active voters, as their description says', () => {
+  let checked = 0;
+  for (const c of store.countiesByYear.get(2024)!) {
+    const m = getMetricFromCounty(c, 'dropboxes_per_100k');
+    if (m.value === null || c.registActv === null || c.heldBack) continue;
+    if (m.coverage === 1) assert.equal(m.denominator, c.registActv, c.fips);
+    checked += 1;
+  }
+  assert.ok(checked > 1_000);
+});
+
+test('findings about provisional ballots and vote centers claim only what the numbers show', async () => {
+  for (const card of await getFindingsList()) {
+    const text = JSON.stringify(await getFindingById(card.id));
+    if (card.id.startsWith('provisional')) assert.doesNotMatch(card.title, /as often/, card.title);
+    assert.doesNotMatch(text, /could go to any polling place/);
+  }
+});
+
+test('the provisional ballot counts say what they count, and agree with each other', async () => {
+  const share = nationalRate(store, 2024, 'provisional_share_rejected');
+  assert.ok(share.denominator! > 1_600_000 && share.numerator! < 500_000);
+  const votes = (await getTopicDetail('votes'))!.kpis.find((k) => k.label === 'Provisional ballots rejected')!;
+  assert.match(votes.detail, /^Of 1\.7M backup ballots cast at the polls/);
+  const counties = (await getQuestionDetail('provisional'))!.kpis.flatMap((k) => /([\d,]+)(?: of [\d,]+)? counties/.exec(k.detail)?.[1] ?? []);
+  assert.equal(counties.length, 2);
+  assert.equal(new Set(counties).size, 1);
+});
+
+test('Election Day registration counts D.C. by name and leaves out early voting only', async () => {
+  const laws = (await getTopicDetail('laws'))!;
+  const rule = laws.panels.find((p) => p.id === 'in-force')!;
+  assert.equal(rule.bars!.find((b) => /Election Day/.test(b.label))!.formatted, '22 states and D.C.');
+  assert.match(rule.note!, /North Carolina/);
+});
+
+test("a county lists its own reporting errors, not another county's, and names a town missing from its totals", async () => {
+  const pierce = (await getCountyDetail('55093', 2024))!;
+  assert.doesNotMatch(JSON.stringify(pierce.errata), /Trempealeau/);
+  assert.equal(pierce.turnoutTotal, null);
+  assert.match(pierce.heldBack!.note, /at least one town in Pierce County/);
+  assert.match(JSON.stringify((await getCountyDetail('55121', 2024))!.errata), /Trempealeau/);
+  assert.match((await getCountyDetail('23003', 2016))!.unknowns!.join(' '), /total of ballots cast leaves out Connor Twp, which sent no usable number/);
+});
+
+test('the map, the ranking, the download and the state page give one number', async () => {
+  for (const measure of ['mail_rejection_rate', 'purge_rate', 'uocava_rejection_rate']) {
+    const { csv } = await exportExploreCsv({ measure, level: 'state', year: 2022 });
+    const { tileMap } = await getAllStatesSummary(2022, measure);
+    for (const tile of tileMap.states) {
+      const line = (await getStateDetail(tile.stateAbbr, 2022))!.measures.find((m) => m.key === measure)!;
+      assert.equal(line.formattedValue, tile.formattedValue, `${tile.stateAbbr} ${measure}`);
+      assert.ok(csv.includes(`,${tile.stateAbbr},,2022,${tile.value ?? ''},${tile.formattedValue.includes(',') ? '' : tile.formattedValue}`), `${tile.stateAbbr} ${measure}`);
+    }
+  }
+});
+
+test('"Higher than most" means the same on a district page', async () => {
+  const wyoming = (await getDistrictDetail('WY', 'at-large', 2024))!;
+  const mail = wyoming.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(mail.value, computeStateMetric(store, 'WY', 2024, 'mail_rejection_rate').value);
+});

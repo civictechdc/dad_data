@@ -146,11 +146,11 @@ export function MeasureList({
 export function RulesCard({
   stateName,
   rules,
-  rulesYear,
+  year,
 }: {
   stateName: string;
   rules: StateDetailResponse['rules'];
-  rulesYear: number | null;
+  year: number;
 }) {
   return (
     <section aria-labelledby="rules-heading" className="dd-card p-6">
@@ -158,7 +158,7 @@ export function RulesCard({
         What are the rules here?
       </h2>
       {rules.length === 0 ? (
-        <p className="text-[14px] text-[var(--ink-soft)] m-0">We have no voting rules on record for {stateName}.</p>
+        <p className="text-[14px] text-[var(--ink-soft)] m-0">We have no record of {stateName}'s voting rules for the {year} election.</p>
       ) : (
         <>
           <dl className="divide-y divide-[var(--line)] m-0">
@@ -170,7 +170,7 @@ export function RulesCard({
             ))}
           </dl>
           <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
-            {stateName} rules in effect for the {rulesYear} general election. Sources:{' '}
+            {stateName} rules in effect for the {year} general election. Sources:{' '}
             {[...new Set(rules.map((r) => r.source))].join(', ')}.{' '}
             <Link to="/topics/laws" className="text-[var(--blue)] underline">
               Rules and court cases in every state

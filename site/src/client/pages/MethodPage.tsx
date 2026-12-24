@@ -5,7 +5,8 @@ import { ApiLink } from '../components/ApiLink';
 import { IS_STATIC } from '../transport';
 import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
-import { UNUSUAL_SPREAD } from '../../server/analytics';
+import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
+import { MIN_COVERAGE, MIN_FULL_COVERAGE } from '../../server/offices';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, REPO_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
@@ -130,6 +131,7 @@ export function MethodPage() {
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure.`,
             `Known reporting errors are left out of findings. We keep a public list of ${data.errata.length}, with the reason for each.`,
             'Blank is not zero. Unanswered questions lower the reporting score. They never count as zero in a rate.',
+            `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
             `Wait times are estimates. We show a county's own average only when at least ${r.minWaitResponses} voters there answered the survey.`,
           ]}
@@ -141,7 +143,7 @@ export function MethodPage() {
             Codes like C9a are question numbers in the {SURVEY_ITEM_YEAR} federal survey. The same question can have a
             different number in other years. “Higher than most” means a place is in the top tenth of
             the places it is compared with, or at least {UNUSUAL_SPREAD} standard deviations above the middle one, and
-            the gap is more than a rounding difference. “Lower than most” is the reverse. Everything else is “Typical”.
+            the gap is more than a rounding difference. We compare only when at least {MIN_PEERS} other places have a number. “Lower than most” is the reverse. Everything else is “Typical”.
           </p>
           <div className="dd-card divide-y divide-[var(--line)]">
             {data.measures.map((m) => (

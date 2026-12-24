@@ -20,14 +20,16 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     const alaska = page.locator('main a.state-tile[href="/places/ak"]');
     await alaska.waitFor({ timeout: 10_000 });
     assert.equal(await page.locator('main a.state-tile').count(), 51, 'The map must link 50 states and D.C.');
-    assert.equal(await alaska.getAttribute('aria-label'), 'Alaska: No usable number');
-    const [hatched, plain] = await page
-      .locator('main a.state-tile[href="/places/ak"], main a.state-tile[href="/places/vt"]')
+    assert.equal(await alaska.getAttribute('aria-label'), 'Alaska: 1.76%', 'Alaska files one statewide row');
+    const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
+    assert.equal(alabama, 'Alabama: Not reported');
+    const [plain, hatched] = await page
+      .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
       .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
     assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
-    await page.locator('main a.state-tile[href="/places/ak"]:not([aria-label*="No usable number"])').waitFor({ timeout: 10_000 });
+    await page.locator('main a.state-tile[href="/places/al"]:not([aria-label*="Not reported"])').waitFor({ timeout: 10_000 });
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();
@@ -60,7 +62,7 @@ test('E2E 2: Voting Equipment question renders self-reconciling DRE audit table,
     assert.ok(tableText.includes('Alabama (AL)') && tableText.includes('67 left blank') && tableText.includes('Not comparable'), 'AL must be shown honestly as unreported');
 
     // The map shows voters per poll worker: a reporting state has a number, and an all-mail
-    // state with no Election Day voters (Oregon) is "not reported", never 0.
+    // state with no Election Day voters (Oregon) has no number, never 0.
     const txTileText = await page.locator('a', { hasText: /^TX/ }).first().innerText();
     assert.match(txTileText, /\d+/, `Expected TX tile to show a number, got "${txTileText}"`);
     const orTileText = await page.locator('a', { hasText: /^OR/ }).first().innerText();
@@ -85,17 +87,17 @@ test('E2E 3: Pattern findings expand per-state small multiples with zero duplica
     assert.equal(initialCards, 8);
     assert.ok((await section.innerText()).includes('Left 2023'));
 
-    // Expand all ERIC states — must show 33 unique cards (VA once, no duplicate key console error)
+    // Expand all ERIC states — must show 34 unique cards (VA once, no duplicate key console error)
     await section.locator('button').click();
     await page.waitForTimeout(150);
     const expandedCards = await section.locator('a').count();
-    assert.equal(expandedCards, 33, `Expected 33 ERIC-history states, got ${expandedCards}`);
+    assert.equal(expandedCards, 34, `Expected 34 ERIC-history states, got ${expandedCards}`);
     const vaCards = await section.locator('a[href="/places/va"]').count();
     assert.equal(vaCards, 1, 'Virginia (/places/va) must appear exactly once');
     const wvCards = await section.locator('a[href="/places/wv"]').count();
     assert.equal(wvCards, 1, 'West Virginia (/places/wv) must appear exactly once');
     const hrefs = await section.locator('a').evaluateAll((els) => els.map((e) => e.getAttribute('href')));
-    assert.equal(new Set(hrefs).size, 33, 'All 33 ERIC state cards must have unique state hrefs');
+    assert.equal(new Set(hrefs).size, 34, 'All 34 ERIC state cards must have unique state hrefs');
 
     // Missing data finding expands to 17 below-80% states
     await page.goto(`${BASE_URL}/findings/pattern-missing-reporting-2024`, { waitUntil: 'domcontentloaded' });

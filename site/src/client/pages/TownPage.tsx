@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
-import { HeldBackNote, missing } from '../components/HeldBack';
+import { HeldBackNote } from '../components/HeldBack';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -13,8 +13,6 @@ import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
 const linkClass = 'text-[var(--blue)] hover:underline';
-const count = (v: number | null, none = 'Not reported') => (v !== null ? v.toLocaleString('en-US') : none);
-const rate = (v: number | null, digits: number, none = 'Not reported') => (v !== null ? `${(v * 100).toFixed(digits)}%` : none);
 
 /** One city, town or other office that runs its own elections and reports on its own. */
 export function TownPage() {
@@ -115,9 +113,9 @@ export function TownPage() {
 
           <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3 m-0">
             {[
-              ['Registered voters', count(data.registeredVoters, missing(data.heldBack?.counts, 'registered'))],
-              ['Ballots cast', count(data.turnoutTotal, missing(data.heldBack?.counts, 'ballots'))],
-              ['Mail ballots sent back', count(data.mailReturned)],
+              ['Registered voters', data.shown.registered],
+              ['Ballots cast', data.shown.ballots],
+              ['Mail ballots sent back', data.shown.mailReturned],
               ['Reporting score', data.reportingPct !== null ? `${Math.round(data.reportingPct * 100)}%` : 'Not scored'],
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
@@ -167,10 +165,10 @@ export function TownPage() {
                       {h.year}
                     </Link>
                   </td>
-                  <td className="font-mono-data">{count(h.registeredVoters, missing(h.heldBack, 'registered'))}</td>
-                  <td className="font-mono-data">{count(h.turnoutTotal, missing(h.heldBack, 'ballots'))}</td>
-                  <td className="font-mono-data">{rate(h.mailRejectionRate, 2)}</td>
-                  <td className="font-mono-data">{rate(h.purgeRate, 1, missing(h.heldBack, 'registered', 'removed'))}</td>
+                  <td className="font-mono-data">{h.shown.registered}</td>
+                  <td className="font-mono-data">{h.shown.ballots}</td>
+                  <td className="font-mono-data">{h.shown.mail_rejection_rate}</td>
+                  <td className="font-mono-data">{h.shown.purge_rate}</td>
                 </tr>
               )}
             </SortableTable>
