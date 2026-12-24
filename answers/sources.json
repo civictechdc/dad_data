@@ -307,40 +307,14 @@
       "margin_pct": "number"
     }
   },
-  "eavs_medsl_presidential": {
-    "made_by": "medsl/clean.py",
+  "presidential_votes": {
     "files": [
-      "eavs_medsl_presidential.parquet"
+      "presidential_votes*.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "medsl_matched": {
-        "rule": "flag",
-        "missing": "true"
-      },
-      "votes": {
-        "rule": "number",
-        "from": [
-          "total_pres_votes",
-          "medsl_totalvotes",
-          "totalvotes",
-          "pres_total_votes"
-        ]
-      }
+      "Year": "year",
+      "State_Abbr": "state",
+      "votes": "number"
     }
   },
   "felony_disenfranchisement_2024": {

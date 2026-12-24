@@ -1,6 +1,6 @@
 -- Presidential votes added up from counties.
 SELECT "Year", "State_Abbr",
-       count(*) FILTER (WHERE medsl_matched) AS matched,
+       count(*) AS matched,
        sum(votes) AS votes
-FROM eavs_medsl_presidential
+FROM presidential_votes
 GROUP BY "Year", "State_Abbr"
