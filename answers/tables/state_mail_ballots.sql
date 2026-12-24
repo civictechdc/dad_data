@@ -6,13 +6,9 @@ WITH north_carolina AS (
   WHERE upper(request) = 'MAIL'
 ), wisconsin AS (
   -- The file has a row per day. Keep the last.
-  SELECT *, row_number() OVER (PARTITION BY year, county_fips_2022 ORDER BY kind, coalesce(as_of_date, '') DESC) AS choice
-  FROM (
-    SELECT *, election_kind(election) AS kind,
-           coalesce(TRY_CAST(substr(election, strpos(election, '20'), 4) AS BIGINT), TRY_CAST(left(as_of_date, 4) AS BIGINT)) AS year
-    FROM wi_mail
-    WHERE NOT is_statewide_total
-  ) w
+  SELECT *, TRY_CAST(left(as_of_date, 4) AS BIGINT) AS year,
+         row_number() OVER (PARTITION BY left(as_of_date, 4), county_fips_2022 ORDER BY as_of_date DESC NULLS LAST) AS choice
+  FROM wi_mail
 ), files AS (
   SELECT 'ca_votecal' AS source, 'ca_votecal_vbm' AS channel, "Year", county_fips_2022, election, vbm_issued AS sent, vbm_returned AS returned,
          vbm_accepted AS accepted, vbm_rejected AS rejected, CAST(NULL AS DOUBLE) AS cured
@@ -48,7 +44,7 @@ WITH north_carolina AS (
   UNION ALL SELECT 'oh_absentee', 'oh_absentee_summary', "Year", county_fips_2022, NULL,
          CAST(is_sent AS INT) * ballots, CAST(is_returned AS INT) * ballots, NULL, NULL, NULL
   FROM oh_mail
-  UNION ALL SELECT 'wi_absentee', 'wi_absentee_county', year, county_fips_2022, election, sent, returned, NULL, NULL, NULL
+  UNION ALL SELECT 'wi_absentee', 'wi_absentee_county', year, county_fips_2022, NULL, sent, returned, NULL, NULL, NULL
   FROM wisconsin WHERE choice = 1
   UNION ALL SELECT 'me_absentee', 'me_absentee_summary', "Year", county_fips_2022, NULL, coalesce(ballot_count, 0.0),
          CASE WHEN regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|REJ|RNC)$|ACC|REJ') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,

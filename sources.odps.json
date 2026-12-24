@@ -128,6 +128,7 @@
     {"name": "pdb_2026_county", "contractId": "urn:dad-data:contract:pdb_2026_county", "version": "1.0.0"},
     {"name": "tribal_aiannh_county_2024", "contractId": "urn:dad-data:contract:tribal_aiannh_county_2024", "version": "1.0.0"},
     {"name": "survey_places", "contractId": "urn:dad-data:contract:survey_places", "version": "1.0.0"},
+    {"name": "survey_parts", "contractId": "urn:dad-data:contract:survey_parts", "version": "1.0.0"},
     {"name": "survey_counts", "contractId": "urn:dad-data:contract:survey_counts", "version": "1.0.0"},
     {"name": "survey_place_codes", "contractId": "urn:dad-data:contract:survey_place_codes", "version": "1.0.0"},
     {"name": "survey_corrections", "contractId": "urn:dad-data:contract:survey_corrections", "version": "1.0.0"},

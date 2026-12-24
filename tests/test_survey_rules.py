@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 
 from ddk.odcs_sql_runner import evaluate_catalog_quality
 import duckdb
@@ -110,3 +111,52 @@ def test_a_correction_settles_a_count(tmp_path):
     change = f"""UPDATE survey_counts SET ballots = 49 {ONE};
         INSERT INTO survey_corrections VALUES ('A', 2014, '01003', 'AL', false, true)"""
     assert broken_rules(tmp_path, change) == {}
+
+
+PARTS = (HERE / "survey_parts.sql").read_text()
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ("SELECT 1", []),
+        # A little over is a definition that differs, not a wrong number.
+        ("UPDATE survey_counts SET turnout_mail = 7900", []),
+        ("UPDATE survey_counts SET turnout_mail = 70000", [("turnout_mail", "turnout_tot")]),
+        ("UPDATE survey_counts SET mail_ret = 90000", [("mail_ret", "mail_trans_tot")]),
+        # Each of these answers the first mistake above.
+        (
+            """UPDATE survey_counts SET turnout_mail = 70000;
+            INSERT INTO survey_corrections VALUES ('2024|AL|01003|BALDWIN', '^(turnout_mail)$')""",
+            [],
+        ),
+        (
+            """UPDATE survey_counts SET turnout_mail = 70000;
+            INSERT INTO survey_answers VALUES ('parts_fit', 'AL', '01003', '2024')""",
+            [],
+        ),
+        (
+            """UPDATE survey_counts SET turnout_mail = 70000;
+            INSERT INTO survey_corrections VALUES ('2024|AL|01003|BALDWIN', '^(regist_.*)$')""",
+            [("turnout_mail", "turnout_tot")],
+        ),
+    ],
+)
+def test_a_part_far_above_its_total_is_found(change, found):
+    columns = set(re.findall(r"'(\w+)'", PARTS)) - {"turnout_tot", "regist_tot", "parts_fit", "all"}
+    counts = {column: 100 for column in columns} | {"ballots": 7000, "registered_voters": 10000}
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE survey_counts AS SELECT '2024|AL|01003|BALDWIN|1' AS eavs_row_id,
+          2024 AS "Year", 'AL' AS "State_Abbr", 'BALDWIN' AS office_name,
+          {", ".join(f"{count} AS {name}" for name, count in counts.items())};
+        CREATE TABLE survey_place_codes AS SELECT eavs_row_id, '01003' AS place_id FROM survey_counts;
+        CREATE TABLE survey_corrections (survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        {change};
+        CREATE TABLE survey_parts AS {PARTS}""")
+    [rule] = json.loads((HERE / "survey_parts.json").read_text())["schema"][0]["quality"]
+    rows = re.search(r"FROM \((.*)\) AS wrong_rows", rule["query"])[1]
+    wrong = con.sql(rows.replace("${object}", "survey_parts"))
+    assert [(row[3], row[5]) for row in wrong.fetchall()] == found

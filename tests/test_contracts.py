@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import re
 
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
@@ -24,8 +23,3 @@ def test_products_list_every_source():
     product = json.loads((HERE / "sources.odps.json").read_text())
     ports = {port["name"] for port in product["outputPorts"]}
     assert ports == {path.stem for path in (HERE / "sources").glob("*.json")}
-
-
-def test_the_corrections_come_from_the_installed_version_of_eavs():
-    [version] = re.findall(r"eavs_clc@(\w+)", (HERE / "pyproject.toml").read_text())
-    assert f"/eavs_clc/{version}/" in (HERE / "sources/survey_corrections.json").read_text()

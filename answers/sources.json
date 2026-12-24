@@ -340,8 +340,7 @@
           "totalvotes",
           "pres_total_votes"
         ]
-      },
-      "medsl_blanks_folded_into_other_flag": "flag"
+      }
     }
   },
   "felony_disenfranchisement_2024": {
@@ -1790,18 +1789,7 @@
           "ballots_returned"
         ]
       },
-      "as_of_date": "text",
-      "is_statewide_total": "flag",
-      "election": {
-        "rule": "words",
-        "from": [
-          "election_type",
-          "election_label",
-          "election_code",
-          "election_id",
-          "election_name"
-        ]
-      }
+      "as_of_date": "text"
     },
     "all": true,
     "keys": [
@@ -3918,7 +3906,10 @@
         "rule": "yes_no",
         "missing": "true"
       },
-      "qa_status": "text",
+      "qa_status": {
+        "rule": "text",
+        "missing": "NULL"
+      },
       "votes_geographic_only": "number",
       "votes_non_geo_quarantined": "number",
       "das_small_area_risk_flag": "flag",
@@ -3961,7 +3952,10 @@
         "rule": "yes_no",
         "missing": "true"
       },
-      "qa_status": "text",
+      "qa_status": {
+        "rule": "text",
+        "missing": "NULL"
+      },
       "votes_geographic_only": "number",
       "votes_non_geo_quarantined": "number",
       "das_small_area_risk_flag": "flag",

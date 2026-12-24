@@ -13,7 +13,7 @@ Tables that use only the federal election survey (EAVS) are built in [eavs_clc](
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job.
+The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
 
 ## Run it
 
@@ -63,11 +63,11 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 ## Numbers that look wrong
 
-Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday. `quality` in its contract holds the rules.
+Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday, and `survey_parts` for counts far larger than the total they belong to. `quality` in each contract holds the rules.
 
 Each row it names needs an answer:
 
-- **The number is wrong.** Add it to [the list of corrections](https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv) in eavs_clc, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
+- **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
 - **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
 ## Privacy
@@ -178,7 +178,7 @@ Each has its own README, settings and tests.
 
 ## Known wrong survey numbers
 
-`eavs/assets/corrections.csv` in eavs_clc lists survey numbers that can't be right. To leave one out, add a line there and update the `eavs` version in `pyproject.toml`. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
+`answers/assets/corrections.csv` lists survey numbers that can't be right. To leave one out, add a line there. The tables and the website read the same file. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
 
 - `town_offices` for one office
 - `county_rows` for a county

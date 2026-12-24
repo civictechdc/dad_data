@@ -9,9 +9,9 @@
     "purpose": "Every count in the federal election survey that is known to be wrong, with its line in the list of known errors.",
     "limitations": "Leaves out the lines about county and state totals, which only the website uses."
   },
-  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv"}],
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/answers/assets/corrections.csv"}],
   "servers": [
-    {"server": "list", "type": "api", "location": "https://raw.githubusercontent.com/mikewolfd/eavs_clc/b670ddbd07fd13ce34fd8224652bc2d4226f3ca1/eavs/assets/corrections.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+    {"server": "list", "type": "local", "path": "answers/assets/corrections.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
   ],
   "schema": [
     {
@@ -34,7 +34,8 @@
         {"name": "survey_row", "logicalType": "string", "physicalType": "Utf8", "description": "The year, state, code and name of the office whose count is wrong, as in eavs_row_id.", "transformLogic": "concat_ws('|', raw.year, raw.state_abbr, coalesce(raw.fipscode, 'NA'), raw.jurisdiction_name)", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
         {"name": "registered_voters_wrong", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the registered voters are wrong.", "required": true, "transformLogic": "bool_or(raw.columns LIKE '%regist\\_*%' OR raw.columns LIKE '%regist\\_tot%')"},
-        {"name": "ballots_wrong", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballots are wrong.", "required": true, "transformLogic": "bool_or(raw.columns LIKE '%turnout\\_*%' OR raw.columns LIKE '%turnout\\_tot%')"}
+        {"name": "ballots_wrong", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the ballots are wrong.", "required": true, "transformLogic": "bool_or(raw.columns LIKE '%turnout\\_*%' OR raw.columns LIKE '%turnout\\_tot%')"},
+        {"name": "wrong_columns", "logicalType": "string", "physicalType": "Utf8", "description": "A pattern that matches the survey's name for each wrong count.", "required": true, "transformLogic": "'^(' || string_agg(replace(replace(raw.columns, '*', '.*'), ';', '|'), '|') || ')$'"}
       ]
     }
   ]

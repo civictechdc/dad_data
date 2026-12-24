@@ -3,15 +3,7 @@
   "version": "1",
   "description": "Kind of election office, such as town, city or county, from a jurisdiction's state, name and geography.",
   "kind": "scalar",
-  "root": "../..",
-  "command": [
-    "python3",
-    "functions/vcu_admin_grain/run.py"
-  ],
-  "files": [
-    "functions/vcu_admin_grain/run.py",
-    "uv.lock"
-  ],
+  "expression": "CASE WHEN resolution IN ('county', 'statewide', 'territory_statewide', 'municipal_board') THEN resolution WHEN state = 'NH' AND regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\s(0*[1-9]\\d*|WARD\\s+0*[1-9]\\d*)$') THEN 'ward' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(CHARTER )?(CITY|TOWN|VILLAGE|TOWNSHIP) OF ') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '^(?:CHARTER )?(CITY|TOWNSHIP|TOWN|VILLAGE) OF ')[1]) WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$') THEN lower(regexp_match(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), ' (CITY|VILLAGE)$')[1]) WHEN state = 'NH' THEN 'town' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\b(TOWNSHIP|TWP)\\b') THEN 'township' WHEN regexp_like(trim(regexp_replace(upper(jurisdiction), '\\s+-\\s+.*$', '')), '\\bWARD\\b|\\s0*[1-9]\\d*$') THEN 'ward' ELSE 'town' END",
   "arguments": [
     {
       "name": "state",
@@ -55,6 +47,26 @@
           null,
           null,
           null
+        ],
+        [
+          "WI",
+          "VILLAGE OF BAY CITY - PIERCE COUNTY",
+          "municipality_single_county"
+        ],
+        [
+          "WI",
+          "TOWN OF CITY POINT - JACKSON COUNTY",
+          "municipality_single_county"
+        ],
+        [
+          "ME",
+          "PRENTISS TWP T7 R3 NBPP",
+          "municipality_single_county"
+        ],
+        [
+          "IL",
+          "CITY OF CHICAGO",
+          "municipal_board"
         ]
       ],
       "expected": [
@@ -62,7 +74,11 @@
         "village",
         "county",
         "town",
-        "town"
+        "town",
+        "village",
+        "town",
+        "township",
+        "municipal_board"
       ]
     }
   ]

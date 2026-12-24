@@ -29,7 +29,7 @@ WITH overseas_national AS (
          q.sdr_election_day_share, q.sdr_non_election_day_share, q.sdr_rate_exceeds_one_flag,
          e.any_error IS TRUE AS any_error,
          e.turnout_error IS TRUE AS turnout_error,
-         e.blanks_in_other IS TRUE OR c.blanks_in_other IS TRUE AS blanks_in_other
+         e.blanks_in_other IS TRUE AS blanks_in_other
   FROM state_totals s
   LEFT JOIN uf_vep u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
   LEFT JOIN mit_epi p ON p."Year" = s."Year" AND p."State_Abbr" = s."State_Abbr"
@@ -53,7 +53,7 @@ SELECT "Year", "State_Abbr",
        turnout_coverage AS eavs_turnout_jurisdiction_coverage_share,
        "Year" < 2020 AS eavs_is_pre2020_ungated_sum,
        is_turnout_all_zero OR (turnout_tot = 0) IS TRUE AS eavs_turnout_all_zero_flag,
-       (regist_tot = 0) IS TRUE AS eavs_regist_all_zero_flag,
+       is_regist_all_zero OR (regist_tot = 0) IS TRUE AS eavs_regist_all_zero_flag,
        any_error AS has_upstream_errata_flag,
        cvap_est AS eavs_cvap_est,
        registration_rate AS eavs_registration_rate,
