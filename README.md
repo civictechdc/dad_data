@@ -136,6 +136,11 @@ uv run python publish.py --restore ID   # make an earlier release live again
 
 Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over with their files, and `wording.json` gives them plain names. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
 
+A release stops, in a rehearsal too, in two cases:
+
+- **A rule names a wrong row.** The rules run again on the files about to be published, so a build that broke one, or was made with `--allow-missing`, can't go out by mistake.
+- **A table lost or changed too much against the live one**, such as a state that is gone, a column that went blank, or an average that moved by over 20%. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "accept": [{"rule": "IMPACT-DATA-BLANK", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives the checksum. Reasons count only for that live file, so clear them after publishing.
+
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 
 ## Website

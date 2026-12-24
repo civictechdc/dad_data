@@ -8,6 +8,11 @@ A release is the live catalog with the tables in `out/answers` put in their plac
 table, link and product is carried over as it is. A changed file gets a new address, made from its
 contents, so nothing online is overwritten and every earlier release keeps working.
 
+A release stops when a rule in `answers/contracts` names a wrong row, or when a table lost or changed
+more than DDK's comparison allows against the live one. `expected_changes.json` gives the reason for
+each change that is meant, by table, in the form that `ddk compare --accept` reads. Its `base` is the
+live file it was written for, so a reason never covers a later release.
+
 `catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
@@ -19,6 +24,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
+import tempfile
 from typing import Any
 
 from ddk.catalog_access import CatalogError
@@ -33,9 +40,10 @@ from ddk.publication import (
     publish_and_verify_remote_publication,
     verify_http_consumer_readback,
 )
+from ddk.table_compare import compare_tables, comparison_diagnostics
 import pyarrow.parquet as pq
 
-from answers import CONTRACTS, ROOT, contract_columns
+from answers import CONTRACTS, ROOT, contract_columns, wrong_rows
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
@@ -45,6 +53,8 @@ POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 ASSEMBLY = "urn:ddk:catalog:assembly"
+EXPECTED = ROOT / "expected_changes.json"
+GROUPS = ("State_Abbr", "Year")  # every value of these must survive, where a table has them
 ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
 
 
@@ -253,6 +263,30 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     return new
 
 
+def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path]) -> list[str]:
+    """What each new file lost or changed against the live one, whose address is in `live`."""
+    expected = json.loads(EXPECTED.read_text())
+    lines = []
+    with tempfile.TemporaryDirectory() as folder:
+        for file in files:
+            old = Path(folder) / file.name
+            old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
+            names = set(pq.read_schema(old).names) & set(pq.read_schema(file).names)
+            found = compare_tables(
+                old,
+                file,
+                groups=[name for name in GROUPS if name in names],
+                acceptances=expected.get(file.stem),
+            )
+            if found.findings:
+                lines.append(f"{file.stem}, against the live file {found.base_sha256}:")
+                lines += [
+                    f"  {line['code']}: {line['message']}"
+                    for line in comparison_diagnostics(found, file)
+                ]
+    return lines
+
+
 class Rehearsal(LocalFilesystemStorageAdapter):
     """The live storage as everyone sees it, with every change kept in a folder here instead."""
 
@@ -318,7 +352,15 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
     live = json.loads(pointer)
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
+    before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
+    if found := wrong_rows(folder):
+        sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
+    if found := unexpected_changes(storage, before, new.values()):
+        advice = f"Correct each one, or give its reason in {EXPECTED.name}."
+        sys.exit(
+            "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
+        )
     with_concepts(descriptor["tables"], catalog["concepts"])
     add_wording(descriptor["tables"], json.loads((ROOT / "wording.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)

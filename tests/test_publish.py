@@ -5,6 +5,9 @@ import json
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import LocalFilesystemStorageAdapter
+from ddk.table_compare import table_sha256
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 import publish
@@ -166,3 +169,43 @@ def test_a_published_table_can_be_published_again():
     [table] = publish.live_descriptor(manifest, catalog)["tables"]
     kept = [table[key] for key in ("title", "description", "row_meaning", "layer", "members")]
     assert kept == ["Plain name", "Plain text.", "One place.", "linked", [file]]
+
+
+def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    new, old = tmp_path / "t.parquet", tmp_path / "online" / "t"
+    for path, ballots in ((old, [100, 90]), (new, [100, None])):
+        rows = {"State_Abbr": ["OH", "PA"], "Year": [2024, 2024], "ballots": ballots}
+        pq.write_table(pa.table(rows), path)
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+
+    def found(expected: dict) -> list[str]:
+        publish.EXPECTED.write_text(json.dumps(expected))
+        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new])
+
+    place = {"State_Abbr": "PA", "Year": 2024}
+    reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
+    assert "ballots: State_Abbr PA, Year 2024" in found({})[1]
+    assert found({"t": {"base": table_sha256(old), "accept": [reason]}}) == []
+    assert found({"t": {"base": "an earlier file", "accept": [reason]}})
+    assert found({"t": {"base": table_sha256(old), "accept": [reason | {"group": {"Year": 2022}}]}})
+
+
+@pytest.mark.parametrize("gate", ["wrong_rows", "unexpected_changes"])
+def test_nothing_is_uploaded_when_a_check_finds_something(tmp_path, monkeypatch, gate):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
+    online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    fakes = {
+        "release": lambda *args: ({}, {}),
+        "live_descriptor": lambda *args: {"tables": []},
+        "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
+        "wrong_rows": lambda *args: [],
+        "unexpected_changes": lambda *args: [],
+        gate: lambda *args: ["Ohio is wrong"],
+    }
+    for name, fake in fakes.items():
+        monkeypatch.setattr(publish, name, fake)
+    with pytest.raises(SystemExit, match="Ohio is wrong"):
+        publish.publish(storage, tmp_path, tmp_path / "release")
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == online
