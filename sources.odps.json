@@ -8,6 +8,8 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "election_weather", "contractId": "urn:dad-data:contract:election_weather", "version": "1.0.0"},
+    {"name": "weather_by_day", "contractId": "urn:dad-data:contract:weather_by_day", "version": "1.0.0"},
     {"name": "election_official_survey", "contractId": "urn:dad-data:contract:election_official_survey", "version": "1.0.0"},
     {"name": "map_policy_scores", "contractId": "urn:dad-data:contract:map_policy_scores", "version": "1.0.0"},
     {"name": "law_in_force_elections", "contractId": "urn:dad-data:contract:law_in_force_elections", "version": "1.0.0"},

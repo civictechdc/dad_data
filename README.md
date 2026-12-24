@@ -43,6 +43,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **A workbook whose column names are not in row 1** needs `"header"`, a list of the rows that hold them.
 - **Column names under group headings**, such as "Active" over "Black" and "White", need `"join_header": true`, which makes `active_black`. `"names": {"1": "county"}` names a column that has no name, by position.
 - **A file with no header** needs `"names"`, a list of its columns in order. With `"header"` too, the list replaces a header whose names are missing or repeat.
+- **A column for each day**, month or the like becomes a row for each with `"stack": {"day": ["1", "2"]}`, which makes the columns `day` and `value`. In a file with no header, those columns come after the ones in `"names"`.
 - **Many files with the same columns**, such as one for each year, can be one server. `"file"` is the rest of the address, with a name in braces such as `{year}`, and `"each": {"year": [2022, 2024]}` lists its values. Each value is a column too.
 - **A text file with no separators** uses the format `fixed`. Its `"columns"` give each column's first and last position in a line.
 - **A table in a PDF** uses the format `pdf`, with the `"page"` (a number, the first and last of several such as `[10, 30]`, or `"all"`) and the left and right side of each of its `"columns"`, in points. Every line of text becomes a row, so the `"where"` has to pick the rows to keep.

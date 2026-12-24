@@ -64,14 +64,13 @@ SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_acti
             THEN (c.radius_jump > 0.25) IS TRUE OR (c.sites_closed_pct > 0 AND c.precincts_zip_changed_share >= 0.1) IS TRUE END AS distance_jump_gt025mi,
        -- Dense counties and those that many people commute into are busier than their voters per site show.
        c.voters_per_site * (1.0 + 0.25 * ln(1.0 + c.density / 100.0)) * (1.0 + c.commute_in_share) AS density_calibrated_site_load,
-       w.ghcn_ed_prcp_mean_mm AS noaa_ed_prcp_mean_mm, CASE WHEN w.ghcn_ed_prcp_mean_mm IS NOT NULL THEN w.ed_rain_any_flag END AS noaa_ed_rain_any_flag,
-       CASE WHEN w.ghcn_ed_prcp_mean_mm IS NOT NULL THEN w.ed_heavy_rain_flag END AS noaa_ed_heavy_rain_flag, w.ghcn_ed_snow_mean_mm AS noaa_ed_snow_mean_mm,
-       w.ed_freeze_flag AS noaa_ed_freeze_flag, w.ghcn_ev_rainy_day_share AS noaa_ev_rainy_day_share,
+       w.rain_mm AS noaa_ed_prcp_mean_mm, w.rainy AS noaa_ed_rain_any_flag, w.heavy_rain AS noaa_ed_heavy_rain_flag,
+       w.freezing AS noaa_ed_freeze_flag, w.early_rainy_share AS noaa_ev_rainy_day_share,
        y.vv_turnout_rate AS ces_vv_turnout_rate, y.educ_ba_plus_share AS ces_educ_ba_plus_share, y.effective_n AS ces_effective_n, y.is_split AS ces_geo_bridged_ct_flag,
        v.has_paperless_dre AS has_paperless_dre_2024, r.sites AS registry_live_site_count, e.wait_valid_n AS spae_wait_valid_n, e.effective_n AS spae_effective_n,
        e.wait_over_30m_share AS spae_wait_over_30m_share
 FROM counties c
-LEFT JOIN noaa_weather w ON w.county_fips_2022 = c.county_fips_2022 AND w."Year" = 2024
+LEFT JOIN election_weather w ON w.county_fips_2022 = c.county_fips_2022 AND w."Year" = 2024
 LEFT JOIN study_counties y ON y.county_fips_2022 = c.county_fips_2022
 LEFT JOIN machines v ON v.county_fips_2022 = c.county_fips_2022
 LEFT JOIN (SELECT county_fips_2022, count(*) AS sites FROM polling_registry GROUP BY county_fips_2022) r ON r.county_fips_2022 = c.county_fips_2022

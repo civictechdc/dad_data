@@ -213,6 +213,11 @@ def files_inside(content: bytes, read: dict) -> list[dict]:
     return [{**read, "member": name} for name in found]
 
 
+def stacked(read: dict) -> list[str]:
+    """The columns that hold the same thing for different days, months or the like."""
+    return [name for names in read.get("stack", {}).values() for name in names]
+
+
 def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
@@ -228,7 +233,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
 
     options = pc.ReadOptions(
         encoding=read.get("encoding", "utf8"),
-        column_names=read.get("names"),
+        column_names=read["names"] + stacked(read) if "names" in read else None,
         skip_rows=max(read.get("header", [0])),
     )
     parse = pc.ParseOptions(
@@ -593,6 +598,7 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file.
 
     `line` adds each row's number, for a value that stands only in a row above the ones it is about.
+    `stack` turns columns such as one for each day into rows with a `day` and a `value`.
     """
     try:
         tables = []
@@ -622,6 +628,10 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
         columns["line"] = pa.array(map(str, range(1, len(table) + 1)))
     for name, value in read.get("add", {}).items():
         columns[name] = pa.repeat(pa.scalar(text(value), pa.string()), len(table))
+    for label, those in read.get("stack", {}).items():
+        values = {name: columns.pop(column_name(name)) for name in those}
+        rows = [columns | {label: pa.repeat(n, len(table)), "value": v} for n, v in values.items()]
+        return pa.concat_tables(map(pa.table, rows))
     return pa.table(columns)
 
 

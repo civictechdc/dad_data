@@ -55,6 +55,14 @@ def test_a_compressed_file_with_no_header():
         read.raw_table("a", {**how, "names": ["zone", "date_of_birth"]}, b"1|2\n")
 
 
+def test_a_column_for_each_day_becomes_a_row_for_each_day():
+    how = {"format": "csv", "names": ["county"], "stack": {"day": ["1", "2"]}, "missing": ["-9"]}
+    assert read.raw_table("a", how, b"Lee,5,-9\n").to_pylist() == [
+        {"county": "Lee", "day": "1", "value": "5"},
+        {"county": "Lee", "day": "2", "value": None},
+    ]
+
+
 def test_uneven_rows_are_refused():
     with pytest.raises(ValueError, match="Expected 2 columns"):
         read.raw_table("a", {"format": "csv"}, b"a,b\n1\n")

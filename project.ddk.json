@@ -150,6 +150,8 @@
     "law-in-force-elections": {"kind": "dataset", "path": "sources/law_in_force_elections.json", "object": "law_in_force_elections", "catalogId": "urn:dad-data:dataset:law_in_force_elections", "role": "source_record", "origin": "publisher"},
     "map-policy-scores": {"kind": "dataset", "path": "sources/map_policy_scores.json", "object": "map_policy_scores", "catalogId": "urn:dad-data:dataset:map_policy_scores", "role": "source_record", "origin": "publisher"},
     "election-official-survey": {"kind": "dataset", "path": "sources/election_official_survey.json", "object": "election_official_survey", "catalogId": "urn:dad-data:dataset:election_official_survey", "role": "source_record", "origin": "publisher"},
+    "weather-by-day": {"kind": "dataset", "path": "sources/weather_by_day.json", "object": "weather_by_day", "catalogId": "urn:dad-data:dataset:weather_by_day", "role": "source_record", "origin": "publisher"},
+    "election-weather": {"kind": "dataset", "path": "sources/election_weather.json", "object": "election_weather", "catalogId": "urn:dad-data:dataset:election_weather", "role": "source_record", "origin": "publisher"},
     "shared-registered-voters": {"kind": "definition", "path": "shared/registered_voters.json"},
     "shared-voters-white": {"kind": "definition", "path": "shared/voters_white.json"},
     "shared-voters-black": {"kind": "definition", "path": "shared/voters_black.json"},

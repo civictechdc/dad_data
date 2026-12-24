@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_weather",
+  "version": "1.0.0",
+  "name": "Weather on Election Day by county",
+  "status": "active",
+  "description": {
+    "purpose": "The weather in each county on November election days, and how rainy the 14 days before were.",
+    "limitations": "Covers the 48 states that touch each other, and Washington, DC. Lexington, Virginia, has no row of its own. The 14 days are the same for every county, whether or not people could vote early then. Connecticut's planning regions get the average for the old counties of their towns."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncei.noaa.gov/products/land-based-station/nclimgrid-daily"}],
+  "schema": [
+    {
+      "id": "election_weather",
+      "name": "election_weather",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "election_weather.sql", "from": ["weather_by_day", "states", "ct_towns", "counties"]}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "high_c", "logicalType": "number", "physicalType": "Float64", "description": "The highest temperature on Election Day, in degrees Celsius.", "required": true},
+        {"name": "low_c", "logicalType": "number", "physicalType": "Float64", "description": "The lowest temperature on Election Day, in degrees Celsius.", "required": true},
+        {"name": "rain_mm", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Rain and melted snow on Election Day, in millimeters.", "required": true},
+        {"name": "rainy", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether at least 0.25 millimeters fell on Election Day, a hundredth of an inch.", "required": true},
+        {"name": "heavy_rain", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether at least 10 millimeters fell on Election Day.", "required": true},
+        {"name": "freezing", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether Election Day got as cold as 0 degrees Celsius.", "required": true},
+        {"name": "early_rain_mm", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Rain and melted snow a day in the 14 days before, in millimeters.", "required": true},
+        {"name": "early_rainy_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the 14 days before with at least 0.25 millimeters.", "required": true}
+      ]
+    }
+  ]
+}

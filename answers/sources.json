@@ -1347,78 +1347,25 @@
       }
     }
   },
-  "noaa_weather": {
-    "made_by": "not recorded",
+  "election_weather": {
     "files": [
-      "noaa_ghcn_election_day_county*.parquet"
+      "election_weather.parquet"
+    ],
+    "keys": [
+      "Year",
+      "county_fips_2022"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "ghcn_ed_station_count": {
-        "rule": "number",
-        "from": [
-          "ed_station_count"
-        ]
-      },
-      "ghcn_ed_prcp_mean_mm": {
-        "rule": "number",
-        "from": [
-          "ed_prcp_mean_mm"
-        ]
-      },
-      "ghcn_ed_snow_mean_mm": {
-        "rule": "number",
-        "from": [
-          "ed_snow_mean_mm"
-        ]
-      },
-      "ghcn_ed_tmax_mean_c": {
-        "rule": "number",
-        "from": [
-          "ed_tmax_mean_c"
-        ]
-      },
-      "ghcn_ed_tmin_mean_c": {
-        "rule": "number",
-        "from": [
-          "ed_tmin_mean_c"
-        ]
-      },
-      "ghcn_ev_prcp_mean_daily_mm": {
-        "rule": "number",
-        "from": [
-          "ev_prcp_mean_daily_mm"
-        ]
-      },
-      "ghcn_ev_rainy_day_share": {
-        "rule": "number",
-        "from": [
-          "ev_rainy_day_share"
-        ]
-      },
-      "ghcn_ev_snow_day_share": {
-        "rule": "number",
-        "from": [
-          "ev_snow_day_share"
-        ]
-      },
-      "ed_rain_any_flag": "yes_no",
-      "ed_heavy_rain_flag": "yes_no",
-      "ed_freeze_flag": "yes_no"
+      "Year": "year",
+      "county_fips_2022": "county",
+      "high_c": "number",
+      "low_c": "number",
+      "rain_mm": "number",
+      "early_rain_mm": "number",
+      "early_rainy_share": "number",
+      "rainy": "yes_no",
+      "heavy_rain": "yes_no",
+      "freezing": "yes_no"
     }
   },
   "census_commuting": {
