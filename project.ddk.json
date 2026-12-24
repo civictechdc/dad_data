@@ -19,6 +19,9 @@
     }
   },
   "artifacts": {
+    "lde-competitiveness-turnover": {"kind": "dataset", "path": "sources/lde_competitiveness_turnover.json", "object": "lde_competitiveness_turnover", "catalogId": "urn:dad-data:dataset:lde_competitiveness_turnover", "role": "source_record", "origin": "publisher"},
+    "clark-nv-cvr-forensics": {"kind": "dataset", "path": "sources/clark_nv_cvr_forensics.json", "object": "clark_nv_cvr_forensics", "catalogId": "urn:dad-data:dataset:clark_nv_cvr_forensics", "role": "source_record", "origin": "publisher"},
+    "medsl-2024-official-precinct": {"kind": "dataset", "path": "sources/medsl_2024_official_precinct.json", "object": "medsl_2024_official_precinct", "catalogId": "urn:dad-data:dataset:medsl_2024_official_precinct", "role": "source_record", "origin": "publisher"},
     "covi-raw-statutory-1996-2024": {"kind": "dataset", "path": "sources/covi_raw_statutory_1996_2024.json", "object": "covi_raw_statutory_1996_2024", "catalogId": "urn:dad-data:dataset:covi_raw_statutory_1996_2024", "role": "source_record", "origin": "publisher"},
     "ctcl-grants-with-small-counties": {"kind": "dataset", "path": "sources/ctcl_grants_with_small_counties.json", "object": "ctcl_grants_with_small_counties", "catalogId": "urn:dad-data:dataset:ctcl_grants_with_small_counties", "role": "source_record", "origin": "publisher"},
     "democracy-docket-cases": {"kind": "dataset", "path": "sources/democracy_docket_cases.json", "object": "democracy_docket_cases", "catalogId": "urn:dad-data:dataset:democracy_docket_cases", "role": "source_record", "origin": "publisher"},
@@ -128,6 +131,10 @@
     "ct-general-government-spending": {"kind": "dataset", "path": "sources/ct_general_government_spending.json", "object": "ct_general_government_spending", "catalogId": "urn:dad-data:dataset:ct_general_government_spending", "role": "source_record", "origin": "publisher"},
     "election-companies": {"kind": "dataset", "path": "sources/election_companies.json", "object": "election_companies", "catalogId": "urn:dad-data:dataset:election_companies", "role": "source_record", "origin": "publisher"},
     "election-company-payments": {"kind": "dataset", "path": "sources/election_company_payments.json", "object": "election_company_payments", "catalogId": "urn:dad-data:dataset:election_company_payments", "role": "source_record", "origin": "publisher"},
+    "md-drop-boxes-2026": {"kind": "dataset", "path": "sources/md_drop_boxes_2026.json", "object": "md_drop_boxes_2026", "catalogId": "urn:dad-data:dataset:md_drop_boxes_2026", "role": "source_record", "origin": "publisher"},
+    "multnomah-ballot-returns-2026": {"kind": "dataset", "path": "sources/multnomah_ballot_returns_2026.json", "object": "multnomah_ballot_returns_2026", "catalogId": "urn:dad-data:dataset:multnomah_ballot_returns_2026", "role": "source_record", "origin": "publisher"},
+    "usps-delivery-standards-2026": {"kind": "dataset", "path": "sources/usps_delivery_standards_2026.json", "object": "usps_delivery_standards_2026", "catalogId": "urn:dad-data:dataset:usps_delivery_standards_2026", "role": "source_record", "origin": "publisher"},
+    "nm-hand-counts": {"kind": "dataset", "path": "sources/nm_hand_counts.json", "object": "nm_hand_counts", "catalogId": "urn:dad-data:dataset:nm_hand_counts", "role": "source_record", "origin": "publisher"},
     "shared-registered-voters": {"kind": "definition", "path": "shared/registered_voters.json"},
     "shared-voters-white": {"kind": "definition", "path": "shared/voters_white.json"},
     "shared-voters-black": {"kind": "definition", "path": "shared/voters_black.json"},

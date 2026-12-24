@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:lde_competitiveness_turnover",
+  "version": "1.0.0",
+  "name": "How contested county races were, 1989 to 2021",
+  "status": "active",
+  "description": {
+    "purpose": "How many races for county office had a real choice, and how often the person in office lost.",
+    "limitations": "Covers 947 counties, and not every year for each. City and school board races, and prosecutors whose district has no county code, are left out. The study doesn't always know who was in office. Its file lists candidates for public office by name, and no name is kept here."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://osf.io/mv5e6/"}],
+  "servers": [
+    {"server": "candidates", "type": "api", "location": "https://osf.io/download/tbwzd/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["fips", "year", "contest", "n_winners", "winner", "incumbent"], "not_personal": ["firstname", "lastname"], "missing": ["NA"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "lde_competitiveness_turnover",
+      "name": "lde_competitiveness_turnover",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"first_row": "row_number() OVER (PARTITION BY raw.contest) = 1", "contested": "count(*) OVER (PARTITION BY raw.contest) > max(whole(raw.n_winners)) OVER (PARTITION BY raw.contest)", "incumbent_ran": "bool_or(coalesce(raw.incumbent = '1', false)) OVER (PARTITION BY raw.contest)", "incumbent_lost": "bool_or(coalesce(raw.incumbent = '1' AND raw.winner = 'lose', false)) OVER (PARTITION BY raw.contest)"}, "join": {"county_code": {"code": "CASE raw.fips WHEN '46113' THEN '46102' WHEN '51515' THEN '51019' ELSE raw.fips END"}}, "where": "regexp_like(raw.fips, '^[0-9]{5}$') AND raw.first_row", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "contest_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Races for a county office, such as sheriff, prosecutor or county legislator. A runoff counts as a race of its own.", "required": true, "transformLogic": "count(*)"},
+        {"name": "contested_share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the races with more candidates than seats, from 0 to 1.", "transformLogic": "avg(CAST(raw.contested AS INT))", "required": true},
+        {"name": "incumbent_turnover_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Of the races where someone already in office ran, the share where one of them lost, from 0 to 1. Empty when none ran.", "transformLogic": "avg(CAST(raw.incumbent_lost AS INT)) FILTER (WHERE raw.incumbent_ran)"}
+      ]
+    }
+  ]
+}
