@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How often election mail and First-Class letters arrived on time around Election Day. County figures are estimates, worked out from scores for larger postal areas.",
-    "limitations": "County USPS SPM scores are weighted by HUD 2026 Q3 residential address share P(zcta3 | county) with tot_ratio fallback when res_ratio sums to 0. Check native_zcta3_weight_share to distinguish native 2026 ZCTA3 coverage from 2024 district-widened coverage; low_volume_weight_share is null for 2024 rows. HUD ^00 Pacific/FAS pseudo-counties (00060/00064/00068/00070) outside Census dim_county_2022 are stripped deterministically so 100% of county_fips_2022 values satisfy RefSpec county-fips-2022 and link cleanly to dim_county_2022."
+    "limitations": "The Postal Service gives scores for three-digit ZIP areas. A county's score is the average of the areas it lies in, weighted by how many of its people lived in each in 2020. native_zcta3_weight_share says how much of it comes from 2026 scores for the area itself instead of 2024 scores for a whole postal district. low_volume_weight_share is empty for 2024."
   },
   "schema": [
     {
@@ -30,11 +30,11 @@
         {"name": "weighted_on_time_pct", "logicalType": "number", "physicalType": "Float64", "description": "County-weighted USPS SPM on-time delivery rate (percentage points [0, 100]).", "logicalTypeOptions": {"maximum": 100}},
         {"name": "weighted_on_time_plus1_pct", "logicalType": "number", "physicalType": "Float64", "description": "County-weighted USPS SPM on-time + 1 day delivery rate (percentage points [0, 100]).", "logicalTypeOptions": {"maximum": 100}},
         {"name": "weighted_avg_days_to_deliver", "logicalType": "number", "physicalType": "Float64", "description": "usps_spm_county_rollup column 'weighted_avg_days_to_deliver' (weighted avg days to deliver; unit/scale: days)."},
-        {"name": "usps_mod_suspended_po_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_suspended_po_count' (usps mod suspended po count; unit/scale: count).", "required": true},
-        {"name": "usps_mod_active_sdc_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_active_sdc_count' (usps mod active sdc count; unit/scale: count).", "required": true},
-        {"name": "usps_mod_active_scf_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_active_scf_count' (usps mod active scf count; unit/scale: count).", "required": true},
-        {"name": "usps_mod_mpfr_lpc_count", "logicalType": "integer", "physicalType": "Int64", "description": "usps_spm_county_rollup column 'usps_mod_mpfr_lpc_count' (usps mod mpfr lpc count; unit/scale: count).", "required": true},
-        {"name": "usps_mod_has_sdc_or_mpfr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Kleene three-valued OR of usps_sdc_active_flag and usps_mpfr_lpc_affected_flag (True if either True; False only if both False; NULL if indeterminate).", "required": true}
+        {"name": "usps_mod_suspended_po_count", "logicalType": "integer", "physicalType": "Int64", "description": "Post offices in the county that are closed without a final decision, from the Postal Regulatory Commission's list of September 2026.", "required": true},
+        {"name": "usps_mod_active_sdc_count", "logicalType": "integer", "physicalType": "Int64", "description": "Sorting and delivery centers in the county, from the Postal Service's list of facilities.", "required": true},
+        {"name": "usps_mod_active_scf_count", "logicalType": "integer", "physicalType": "Int64", "description": "Plants in the county that sort letters for a three-digit ZIP area.", "required": true},
+        {"name": "usps_mod_mpfr_lpc_count", "logicalType": "integer", "physicalType": "Int64", "description": "Local processing centers in the county: plants that send their outgoing mail to a regional plant.", "required": true},
+        {"name": "usps_mod_has_sdc_or_mpfr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the county has a sorting and delivery center or a local processing center.", "required": true}
       ],
       "quality": [
         {
@@ -49,7 +49,7 @@
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_fips_2022\" IS NULL OR \"county_fips_2022\" LIKE '00%'",
           "mustBe": 0,
-          "description": "usps_spm_county_rollup county_fips_2022 must be non-null and never a HUD 00xxx Pacific/FAS pseudo-county."
+          "description": "usps_spm_county_rollup county_fips_2022 is always filled, and is never a code that starts with 00."
         },
         {
           "id": "date_in_its_year",

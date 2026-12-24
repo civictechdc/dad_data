@@ -1,10 +1,10 @@
 -- How far each county's mail travels to be sorted, and how long First-Class Mail should take to
 -- reach it, under the Postal Service's 2026 routing.
 WITH zips AS (
-  SELECT z.county_fips_2022, z.people AS weight, r.*
+  SELECT z.county_fips_2022, coalesce(z.people, 1) AS weight, r.*
   FROM zip_counties z
   JOIN usps_fast_facility_routing r ON r.zip5 = z.zip5
-  WHERE z.people > 0
+  WHERE coalesce(z.people, 1) > 0
 ), routes AS (
   SELECT county_fips_2022, count(DISTINCT zip5) AS zips,
          share(sum(weight * distance_to_processing_miles), sum(weight) FILTER (WHERE distance_to_processing_miles IS NOT NULL)) AS miles,
