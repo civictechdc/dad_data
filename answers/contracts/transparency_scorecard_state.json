@@ -19,29 +19,36 @@
       "properties": [
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "variables_evaluated", "logicalType": "integer", "physicalType": "Int64", "description": "Number of EAVS survey variables scored.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Total EAVS jurisdictions evaluated in the state-year scorecard.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "total_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Total jurisdiction-by-variable cells evaluated.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "reported", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells with valid reported non-negative values.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "not_available", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -99 (Data not available).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "not_applicable", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -88 (Not applicable).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "valid_skip", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -77 (Valid skip).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "not_asked", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -66 (Not asked in cycle).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "negative_anomaly", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells with unexpected negative values outside sentinels.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "blank", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells left blank or null in the source workbook.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "asked_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Cells where the EAVS survey item was asked in that cycle.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "applicable_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Asked cells excluding valid skips (-77) and not applicable (-88).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "reported_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells with reported values.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "not_available_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -99.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "not_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -88.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "valid_skip_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -77.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "blank_and_anomaly_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells that are blank or negative anomalies.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "reported_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells with valid reported values.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "not_available_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells coded -99 (Data not available).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "blank_and_anomaly_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells that are blank or negative anomalies.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "completeness_tier", "logicalType": "string", "physicalType": "Utf8", "description": "Transparency completeness band assigned from reported_of_applicable_share."}
+        {"name": "variables_evaluated", "logicalType": "integer", "physicalType": "Int64", "description": "Number of EAVS survey variables scored.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "Total EAVS jurisdictions evaluated in the state-year scorecard.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "total_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Total jurisdiction-by-variable cells evaluated.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "reported", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells with valid reported non-negative values.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "not_available", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -99 (Data not available).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "not_applicable", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -88 (Not applicable).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "valid_skip", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -77 (Valid skip).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "not_asked", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -66 (Not asked in cycle).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "negative_anomaly", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells with unexpected negative values outside sentinels.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "blank", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells left blank or null in the source workbook.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "asked_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Cells where the EAVS survey item was asked in that cycle.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "applicable_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Asked cells excluding valid skips (-77) and not applicable (-88).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "reported_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells with reported values.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "reported_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"reported\" / nullif(1.0 * \"asked_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "not_available_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -99.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "not_available_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"not_available\" / nullif(1.0 * \"asked_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "not_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -88.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "not_applicable_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"not_applicable\" / nullif(1.0 * \"asked_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "valid_skip_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells coded -77.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "valid_skip_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"valid_skip\" / nullif(1.0 * \"asked_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "blank_and_anomaly_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of total evaluated cells that are blank or negative anomalies.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
+        {"name": "reported_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells with valid reported values.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "reported_of_applicable_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"reported\" / nullif(1.0 * \"applicable_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "not_available_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells coded -99 (Data not available).", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true, "quality": [{"id": "not_available_of_applicable_share:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"not_available\" / nullif(1.0 * \"applicable_cells\", 0)) > 0.000001", "mustBe": 0}]},
+        {"name": "blank_and_anomaly_of_applicable_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of applicable cells that are blank or negative anomalies.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
+        {"name": "completeness_tier", "logicalType": "string", "physicalType": "Utf8", "description": "Transparency completeness band assigned from reported_of_applicable_share.", "required": true, "quality": [{"id": "completeness_tier:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["high", "low", "moderate"]}, "mustBe": 0}]}
       ],
       "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 160,
+          "description": "At least 160 rows."
+        },
         {
           "id": "scorecard-state-total-cells",
           "type": "sql",
@@ -71,12 +78,12 @@
           "description": "State scorecard cell counts must be non-null and sum to total_cells."
         },
         {
-          "id": "every_state_and_year",
-          "description": "Every state has every year the table covers.",
+          "id": "adds_up_jurisdictions",
           "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT t.\"Year\", t.\"State_Abbr\", t.jurisdictions, o.places, t.reported, o.reported AS would_fit FROM ${object} t LEFT JOIN (SELECT \"Year\", \"State_Abbr\", count(*) AS places, sum(n_reported) AS reported, sum(n_not_available) AS not_available FROM transparency_scorecard_jurisdiction GROUP BY 1, 2) o ON o.\"Year\" = t.\"Year\" AND o.\"State_Abbr\" = t.\"State_Abbr\" WHERE t.jurisdictions IS DISTINCT FROM o.places OR t.reported IS DISTINCT FROM o.reported OR t.not_available IS DISTINCT FROM o.not_available) AS wrong_rows",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT y.\"Year\", s.\"State_Abbr\" FROM dim_state s CROSS JOIN (SELECT DISTINCT \"Year\" FROM ${object}) y LEFT JOIN (SELECT DISTINCT \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND concat(' ', a.state_abbr, ' ') LIKE concat('% ', s.\"State_Abbr\", ' %') AND (a.years = 'all' OR concat(' ', a.years, ' ') LIKE concat('% ', CAST(y.\"Year\" AS VARCHAR), ' %')) AND (a.item = 'all' OR concat(' ', a.item, ' ') LIKE concat('% ', 'all', ' %')))) AS wrong_rows",
-          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers", "dim_state"]}}]
+          "description": "A state's counts add up those of transparency_scorecard_jurisdiction.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["transparency_scorecard_jurisdiction"]}}]
         }
       ]
     }

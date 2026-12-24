@@ -1,0 +1,22 @@
+{
+  "name": "geo_reporting_grain",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "Underlying EAVS jurisdiction reporting grain rolled into this county container ('county', 'municipality', 'county_and_board', 'statewide', or 'territory_statewide').",
+  "required": true,
+  "quality": [
+    {
+      "id": "geo_reporting_grain:known",
+      "type": "library",
+      "metric": "invalidValues",
+      "arguments": {
+        "validValues": [
+          "county",
+          "county_and_board",
+          "municipality"
+        ]
+      },
+      "mustBe": 0
+    }
+  ]
+}

@@ -20,19 +20,57 @@
       "properties": [
         {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}]},
-        {"name": "bitemporal_relation_type", "logicalType": "string", "physicalType": "Utf8", "description": "Bitemporal county succession relation type (e.g., unchanged, ct_town_split, rename)."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "bitemporal_relation_type", "logicalType": "string", "physicalType": "Utf8", "description": "Bitemporal county succession relation type (e.g., unchanged, ct_town_split, rename).", "required": true, "quality": [{"id": "bitemporal_relation_type:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["merged_bedford", "renamed_1to1", "split_m2m_ct_towns", "unchanged"]}, "mustBe": 0}]},
         {"name": "ct_town_count", "logicalType": "integer", "physicalType": "Int64", "description": "Number of Connecticut towns mapped between legacy 2020 county and 2022 Planning Region.", "logicalTypeOptions": {"minimum": 1}},
-        {"name": "town_share_of_2020_county", "logicalType": "number", "physicalType": "Float64", "description": "Share of legacy 2020 Connecticut county towns allocated to the 2022 Planning Region.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}},
-        {"name": "voter_share_of_2020_county", "logicalType": "number", "physicalType": "Float64", "description": "Share of legacy 2020 Connecticut county registered voters allocated to the 2022 Planning Region.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}}
+        {"name": "town_share_of_2020_county", "logicalType": "number", "physicalType": "Float64", "description": "Share of legacy 2020 Connecticut county towns allocated to the 2022 Planning Region.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
+        {"name": "voter_share_of_2020_county", "logicalType": "number", "physicalType": "Float64", "description": "Share of legacy 2020 Connecticut county registered voters allocated to the 2022 Planning Region.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true}
       ],
       "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 3247,
+          "description": "Exactly 3,247 rows."
+        },
         {
           "id": "ct-town-count-scope",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"bitemporal_relation_type\" IS NULL OR (\"bitemporal_relation_type\" = 'split_m2m_ct_towns' AND \"ct_town_count\" IS NULL) OR (\"bitemporal_relation_type\" <> 'split_m2m_ct_towns' AND \"ct_town_count\" IS NOT NULL)",
           "mustBe": 0,
           "description": "ct_town_count must be populated iff bitemporal_relation_type='split_m2m_ct_towns' (and relation type non-null)."
+        },
+        {
+          "id": "fits_dim_county_2020",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT d.county_fips_2020 AS in_list, t.county_fips_2020 AS in_bridge FROM dim_county_2020 d FULL JOIN ${object} t ON t.county_fips_2020 = d.county_fips_2020 WHERE d.county_fips_2020 IS NULL OR t.county_fips_2020 IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "The bridge has the same 2020 counties as dim_county_2020.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_county_2020"]}}]
+        },
+        {
+          "id": "fits_dim_county_2022",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT d.county_fips_2022 AS in_list, t.county_fips_2022 AS in_bridge FROM dim_county_2022 d FULL JOIN ${object} t ON t.county_fips_2022 = d.county_fips_2022 WHERE d.county_fips_2022 IS NULL OR t.county_fips_2022 IS NULL) AS wrong_rows",
+          "mustBe": 0,
+          "description": "The bridge has the same 2022 counties as dim_county_2022.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_county_2022"]}}]
+        },
+        {
+          "id": "state_fits",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT t.county_fips_2022, t.\"State_Abbr\", d.\"State_Abbr\" AS in_list FROM ${object} t JOIN dim_county_2022 d ON d.county_fips_2022 = t.county_fips_2022 WHERE t.\"State_Abbr\" <> d.\"State_Abbr\") AS wrong_rows",
+          "mustBe": 0,
+          "description": "The bridge has each county in the same state as dim_county_2022.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["dim_county_2022"]}}]
+        },
+        {
+          "id": "connecticut_towns",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT sum(ct_town_count) AS towns FROM ${object}) t WHERE towns <> 169",
+          "mustBe": 0,
+          "description": "Connecticut has 169 towns."
         }
       ]
     }

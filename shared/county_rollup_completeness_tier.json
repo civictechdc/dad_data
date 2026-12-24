@@ -1,0 +1,23 @@
+{
+  "name": "county_rollup_completeness_tier",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "County aggregation completeness tier: complete, partial_intra_county, partial_dropped_mcds_minor (< 5%), or partial_dropped_mcds_material (>= 5%).",
+  "required": true,
+  "quality": [
+    {
+      "id": "county_rollup_completeness_tier:known",
+      "type": "library",
+      "metric": "invalidValues",
+      "arguments": {
+        "validValues": [
+          "complete",
+          "partial_dropped_mcds_material",
+          "partial_dropped_mcds_minor",
+          "partial_intra_county"
+        ]
+      },
+      "mustBe": 0
+    }
+  ]
+}

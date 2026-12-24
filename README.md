@@ -79,7 +79,7 @@ docspec --limits limits.json test-functions --catalog functions
 | --- | --- |
 | `answers/sources.json` | Each source file: where to find it, and the type of every column the SQL reads |
 | `answers/tables/` | One SQL file per table. Its first lines say what the table is for |
-| `answers/contracts/` | One contract per table to publish: its columns, what each one means, the key that sorts it, and the rules its rows must meet. `answers.ddk.json` lists them |
+| `answers/contracts/` | One contract per table to publish: its columns, what each one means, the key that sorts it, and the rules its rows must meet. Two more hold the rules for many tables at once. `answers.ddk.json` lists them all |
 | `answers/checked_answers.csv` | The reason for each row that a rule names and that is right, or that is known to be wrong |
 | `answers/assets/` | Reference lists that no publisher has as a file |
 
@@ -98,13 +98,28 @@ The rules find what a comparison with the last release can't, since the mistake 
 
 | Rule | What it finds |
 | --- | --- |
+| `row_count` | A table that is empty, has lost many rows, or, for a list of places, has the wrong number of them |
+| `COLUMN:known` | A word that is not on the list for its column |
+| `COLUMN:fits_counts` | A rate that is not what the counts beside it give |
+| `fits_dim_...`, `state_fits`, `every_state`, `seats_unchanged`, `connecticut_towns` | A code, state or district that doesn't match the lists of places |
+| `averages_in_range` | An average outside its lowest and highest number |
+| `adds_up_jurisdictions`, `fits_mart_4` | A number that differs from the table it comes from |
+| `date_in_its_year`, `years_fit_list` | A date outside the row's year, or a first or last year that isn't in the row's list |
 | `every_state_and_year` | A state with no row in a year |
 | `every_county` | A county missing from a state that has others |
+| `places_still_there` | A town or district that has lost its row since the last election |
+| `same_newest_year` | A table that stops an election before the others |
+| `numbers_still_there` | A column that a state filled in the last two elections, and is empty now |
+| `same_in_every_table` | A number that two tables give differently for the same place and year |
 | `state_total_fits` | A state's total that is 8 times too high or too low for its other years, or is 0 where the state gave no answer |
+| `not_far_above_before` | A number far above the column's largest one in earlier elections |
+| `place_fits_its_past` | A place whose voters, ballots or poll workers are far from their usual number |
 | `mail_rejections_fit` | A county that rejected 3 in 10 mail ballots or more |
 | `removals_fit` | A county that removed half its voters or more |
 
-`years`, `state_abbr` and `item` in `checked_answers.csv` can each hold a list with spaces. Say "Not corrected yet" where the published number is still wrong.
+A rule that fits many tables is written once. For it, `answers.py` turns the columns of every table with years into rows of two more tables, which are not published: `numbers_by_state` adds up each column by state, and `values_by_place` holds the columns that two tables share. Their contracts hold the rules. Most of them cover a new table without any more work.
+
+In `checked_answers.csv`, `table`, `years`, `state_abbr` and `item` can each hold a list with spaces, or `all`. `item` is the column or the place. Name only what the rule found: the build also stops at a part of a line that no row needs. Say "Not corrected yet" where the published number is still wrong.
 
 Keep the short list on the left of a join, since DocSpec holds that side in memory. When a join compares some columns with `IS NOT DISTINCT FROM`, use it for all of them, or the join is slow.
 

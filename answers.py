@@ -17,6 +17,7 @@ reads sources and other tables by name.
 `contracts/` holds one contract per table to publish. Its columns and primary key decide the file's
 columns, types and order. When every table is built, its rules are run, and a row
 that looks wrong stops the build. `checked_answers.csv` holds the reasons for rows that may stay.
+Two more contracts, `numbers_by_state` and `values_by_place`, hold the rules for many tables at once.
 """
 
 import argparse
@@ -59,6 +60,10 @@ SQL_TYPES = {
     "yes_no": "BOOLEAN",
     "date": "DATE",
 }
+# What says which place a row is about. The first that a table has counts.
+PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
+REASONS = HERE / "checked_answers.csv"
+REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
 
 
@@ -223,7 +228,7 @@ PHYSICAL_TO_SQL = {
 
 def contract_columns(name: str) -> list[dict]:
     """The columns in a table's contract, each with the shared definition that it links to."""
-    path = CONTRACTS[name]
+    path = HERE / "contracts" / f"{name}.json"
     columns = json.loads(path.read_text())["schema"][0]["properties"]
     for column in columns:
         for link in column.get("authoritativeDefinitions", []):
@@ -365,24 +370,115 @@ def find_files(name: str, folder: Path | None) -> list[Path]:
     return [published(found) for found in today]
 
 
+def given_reasons() -> pd.DataFrame:
+    """`checked_answers.csv` with a row for each table, year, state and item that a line lists."""
+    reasons = pd.read_csv(REASONS, dtype=str, keep_default_na=False)
+    reasons["line"] = reasons.index + 2
+    for column in REASON_LISTS:
+        reasons[column] = reasons[column].str.split()
+        reasons = reasons.explode(column)
+    return reasons
+
+
+def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
+    """Two tables only for the rules, made by turning columns into rows.
+
+    `numbers_by_state` adds up every column of the tables with years, by state. `values_by_place`
+    holds the columns that two of them share. `elections_ago` is 0 for the newest year that has at
+    least half as many rows as the fullest one, 1 for the year before it, and -1 for a later year.
+    """
+    tables = {name: contract_columns(name) for name in CONTRACTS}
+    tables = {
+        name: columns
+        for name, columns in tables.items()
+        if any(column["name"] == "Year" for column in columns)
+    }
+    uses = Counter(column["name"] for columns in tables.values() for column in columns)
+    by_state, by_place = [], []
+    for table, columns in tables.items():
+        names = [column["name"] for column in columns]
+        place = next(name for name in PLACES if name in names)
+        head = {"Year", "State_Abbr", place, "eavs_row_id"}
+        parts = [f'"{c["name"]}"' for c in columns if c.get("primaryKey") and c["name"] not in head]
+        state = joined = ""
+        if "State_Abbr" not in names:
+            state = ', dim_county_2022."State_Abbr"'
+            joined = "JOIN dim_county_2022 USING (county_fips_2022)"
+        con.execute(f"""
+            CREATE TEMP TABLE dated_{table} AS
+            WITH years AS (SELECT "Year", count(*) AS n FROM {table} GROUP BY 1),
+            full_years AS (
+              SELECT "Year", row_number() OVER (ORDER BY "Year" DESC) - 1 AS elections_ago
+              FROM years WHERE n * 2 >= (SELECT max(n) FROM years)
+            )
+            SELECT {table}.*, coalesce(
+              elections_ago, CASE WHEN "Year" > (SELECT max("Year") FROM full_years) THEN -1 END
+            ) AS elections_ago{state}
+            FROM {table} LEFT JOIN full_years USING ("Year") {joined}
+        """)
+        for column in columns:
+            name = column["name"]
+            if name in head or column.get("primaryKey"):
+                continue
+            is_number = column["physicalType"] not in ("Utf8", "Boolean")
+            number = f"CAST({f'"{name}"' if is_number else 'NULL'} AS DOUBLE)"
+            start = f"""SELECT '{table}' AS "table", "Year", elections_ago, "State_Abbr" """
+            by_state.append(f"""{start}, '{name}' AS item, count(*) AS rows,
+                count("{name}") AS filled, sum({number}) AS total,
+                max(abs({number})) AS largest FROM dated_{table} GROUP BY ALL""")
+            if uses[name] > 1:
+                value = number if is_number else f'"{name}"'
+                by_place.append(f"""{start}, '{place}' AS place_kind, "{place}" AS place,
+                    concat_ws(' ', {", ".join(parts) or "''"}) AS part, '{name}' AS item,
+                    CAST({value} AS VARCHAR) AS value FROM dated_{table}""")
+    for name, selects in {"numbers_by_state": by_state, "values_by_place": by_place}.items():
+        con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{folder / name}.parquet'")
+
+
+def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
+    """Each part of `checked_answers.csv` that no row named by the `rules` needs any more."""
+    reasons = given_reasons()
+    con.execute("CREATE OR REPLACE VIEW checked_answers AS SELECT * FROM reasons WHERE false")
+    named = " UNION ALL ".join(
+        f"""SELECT '{rule}' AS rule, "table", "Year", "State_Abbr", item FROM ({rows}) r"""
+        for rule, rows in rules
+    )
+    used = con.execute(f"""
+        SELECT DISTINCT r.* FROM reasons r JOIN ({named}) n ON r.rule = n.rule
+          AND r."table" IN (n."table", 'all') AND r.years IN (CAST(n."Year" AS VARCHAR), 'all')
+          AND r.state_abbr IN (n."State_Abbr", 'all') AND r.item IN (n.item, 'all')
+    """).df()
+    return [
+        f"checked_answers.csv line {line}: nothing needs {word} in {column}"
+        for column in REASON_LISTS
+        for line, word in sorted(
+            set(zip(reasons["line"], reasons[column], strict=True))
+            - set(zip(used["line"], used[column], strict=True))
+        )
+    ]
+
+
 def wrong_rows(folder: Path) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each."""
-    reasons = pd.read_csv(HERE / "checked_answers.csv", dtype=str, keep_default_na=False)
-    reasons.to_parquet(folder / "checked_answers.parquet", index=False)
+    con = duckdb.connect()
+    for name in CONTRACTS:
+        con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
+    given_reasons().to_parquet(folder / "checked_answers.parquet", index=False)
+    write_check_tables(con, folder)
     contracts = json.loads((ROOT / "answers.ddk.json").read_text())["artifacts"]
     datasets, files = [], {}
     for alias, artifact in contracts.items():
+        name = Path(artifact["path"]).stem
         schema = json.loads((ROOT / artifact["path"]).read_text())["schema"][0]
-        datasets.append({**schema, "alias": alias})
-        files[alias] = folder / f"{schema['name']}.parquet"
+        datasets.append({**schema, "properties": contract_columns(name), "alias": alias})
+        files[alias] = folder / f"{name}.parquet"
+        if name not in CONTRACTS:
+            con.read_parquet(str(files[alias])).create_view(name)
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
     if report["unmapped_count"]:
         raise ValueError(f"DDK can't run {report['unmapped_count']} of the rules")
-    con = duckdb.connect()
-    for dataset, file in zip(datasets, files.values(), strict=True):
-        con.read_parquet(str(file)).create_view(dataset["name"])
     listed = {
         (dataset["alias"], rule["id"]): found["rows"].replace("${object}", dataset["name"])
         for dataset in datasets
@@ -399,7 +495,8 @@ def wrong_rows(folder: Path) -> list[str]:
                 "  " + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
                 for row in result.fetchall()
             ]
-    return lines
+    answered = [(rule, rows) for (_, rule), rows in listed.items() if "checked_answers" in rows]
+    return lines + unused_reasons(con, answered)
 
 
 def main() -> None:

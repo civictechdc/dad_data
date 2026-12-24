@@ -15,13 +15,15 @@
       "physicalName": "checked_answers.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One reason.",
+      "dataGranularityDescription": "One reason, for one table, year, state and item.",
       "properties": [
-        {"name": "rule", "logicalType": "string", "physicalType": "Utf8", "description": "The rule that names the row.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "years", "logicalType": "string", "physicalType": "Utf8", "description": "The years it covers, with spaces between them, or \"all\".", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
-        {"name": "state_abbr", "logicalType": "string", "physicalType": "Utf8", "description": "The postal codes of the states it covers, with spaces between them.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "item", "logicalType": "string", "physicalType": "Utf8", "description": "The county codes or columns it covers, with spaces between them, or \"all\".", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
-        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "Why the number is right, or how it is settled.", "required": true}
+        {"name": "table", "logicalType": "string", "physicalType": "Utf8", "description": "The answer table, or \"all\".", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "rule", "logicalType": "string", "physicalType": "Utf8", "description": "The rule that names the row.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "years", "logicalType": "string", "physicalType": "Utf8", "description": "The year, or \"all\".", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "state_abbr", "logicalType": "string", "physicalType": "Utf8", "description": "The state's postal code, or \"all\" for a column that is empty in every state.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "item", "logicalType": "string", "physicalType": "Utf8", "description": "The place or the column, or \"all\".", "required": true, "primaryKey": true, "primaryKeyPosition": 5},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "Why the number is right, or how it is settled.", "required": true},
+        {"name": "line", "logicalType": "integer", "physicalType": "Int64", "description": "The line in answers/checked_answers.csv, where each of these can hold a list.", "required": true}
       ]
     }
   ]

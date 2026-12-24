@@ -1,0 +1,11 @@
+{
+  "name": "dropped_muni_voter_share",
+  "logicalType": "number",
+  "physicalType": "Float64",
+  "description": "State-year share of registered/turnout voter weight excluded from the county spine due to null county_fips_2022 (e.g., multi-county MCDs).",
+  "logicalTypeOptions": {
+    "minimum": 0.0,
+    "maximum": 1.0
+  },
+  "required": true
+}

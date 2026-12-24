@@ -1,0 +1,10 @@
+{
+  "name": "eavs_jurisdiction_count",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "Count of EAVS reporting jurisdictions aggregated into this row.",
+  "logicalTypeOptions": {
+    "minimum": 1
+  },
+  "required": true
+}

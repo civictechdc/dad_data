@@ -1,0 +1,7 @@
+{
+  "name": "is_statistical_county_rollup",
+  "logicalType": "boolean",
+  "physicalType": "Boolean",
+  "description": "True when the county row is a statistical Census rollup of municipal/town EAVS reporters rather than a single county election board (CT, MA, ME, NH, RI, VT, WI).",
+  "required": true
+}

@@ -1,0 +1,11 @@
+{
+  "name": "excluded_errata_voter_share",
+  "logicalType": "number",
+  "physicalType": "Float64",
+  "description": "Share of registered voters excluded before county aggregation due to single-municipality upstream EAVS errata (0.0 when no errata units were excluded).",
+  "logicalTypeOptions": {
+    "minimum": 0.0,
+    "maximum": 1.0
+  },
+  "required": true
+}
