@@ -10,6 +10,8 @@ import pytest
 
 import answers
 
+COUNTY = {"county_fips": ["1001"], "cvap_5yr_est": [9.0], "cvap_5yr_moe": [1.0]}
+
 
 @pytest.fixture
 def folders(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -60,7 +62,7 @@ def test_a_source_reads_the_newest_file(folders) -> None:
     data, out, work = folders
     (data / "external").mkdir()
     for year in (2024, 2025):
-        table = pa.table({"county_fips": ["1001"], "acs_end_year": [year]})
+        table = pa.table(COUNTY | {"acs_end_year": [year]})
         pq.write_table(table, data / "external" / f"county_cvap_5yr_{year}.parquet")
     job = answers.job(data, out, work, ["dim_county_2022"], allow_missing=True)
     paths = [i["path"] for i in job["inputs"] if i["name"].startswith("county_cvap_file")]
@@ -109,3 +111,21 @@ def test_a_republished_file_is_found_under_its_new_folder(monkeypatch, tmp_path)
     monkeypatch.setattr(answers, "published_files", lambda: [Path("cleaned/other.parquet"), moved])
     monkeypatch.setattr(answers, "published", lambda path: path)
     assert answers.find_files("timeseries", None) == [moved]
+
+
+def test_a_renamed_column_stops_the_build(folders) -> None:
+    data, out, work = folders
+    renamed = {name.replace("_moe", "_margin"): values for name, values in COUNTY.items()}
+    (data / "external").mkdir()
+    pq.write_table(pa.table(renamed), data / "external" / "county_cvap_5yr_2024.parquet")
+    with pytest.raises(ValueError, match="county_cvap has no column for cvap_5yr_moe"):
+        answers.job(data, out, work, ["dim_county_2022"], allow_missing=True)
+
+
+def test_a_table_that_failed_its_checks_is_not_replaced_by_an_older_one(monkeypatch, tmp_path):
+    (tmp_path / "failed").mkdir()
+    (tmp_path / "failed" / "county_cvap_5yr.parquet").touch()
+    monkeypatch.setattr(answers, "OUT", tmp_path)
+    monkeypatch.setattr(answers, "published_files", lambda: [Path("county_cvap_5yr.parquet")])
+    with pytest.raises(ValueError, match="failed its checks"):
+        answers.find_files("county_cvap", None)

@@ -25,6 +25,7 @@ from collections import Counter
 from email.utils import parsedate_to_datetime
 import fnmatch
 from functools import cache
+from hashlib import sha256
 from importlib import resources
 import json
 import os
@@ -62,6 +63,7 @@ SQL_TYPES = {
 }
 # What says which place a row is about. The first that a table has counts.
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
+FINISHED = "finished.json"  # written beside the tables when all of them are built and checked
 REASONS = HERE / "checked_answers.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
@@ -114,9 +116,23 @@ def published_year(path: Path | None) -> str:
     return str(parsedate_to_datetime(date).year) if date else "NULL"
 
 
+def absent_columns(name: str, schemas: list[pa.Schema]) -> list[str]:
+    """Columns that no file has, unless `sources.json` says what is there when they are `missing`."""
+    names = {column for schema in schemas for column in schema.names}
+    specs = SOURCES[name]["columns"].items()
+    return [
+        column
+        for column, spec in specs
+        if isinstance(spec, str) or "missing" not in spec
+        if names.isdisjoint([column] if isinstance(spec, str) else spec.get("from", [column]))
+    ]
+
+
 def source_sql(name: str, files: list[tuple[str, pa.Schema, Path]]) -> str:
     """One SELECT per file. A missing column, or a missing file, gives empty values."""
     columns = SOURCES[name]["columns"]
+    if files and (absent := absent_columns(name, [schema for _, schema, _ in files])):
+        raise ValueError(f"{name} has no column for {', '.join(absent)}; was it renamed?")
     selects = []
     for table, schema, path in files or [(None, pa.schema([]), None)]:
         parts = []
@@ -239,10 +255,12 @@ def contract_columns(name: str) -> list[dict]:
 
 def output(name: str, folder: Path) -> dict:
     declared = contract_columns(name)
-    columns = [
-        f'CAST("{column["name"]}" AS {PHYSICAL_TO_SQL[column["physicalType"]]}) AS "{column["name"]}"'
-        for column in declared
-    ]
+    columns = []
+    for column in declared:
+        value = f'CAST("{column["name"]}" AS {PHYSICAL_TO_SQL[column["physicalType"]]})'
+        # Without `steady`, two builds of the same data differ in the last digits.
+        value = f"steady({value})" if column["physicalType"] == "Float64" else value
+        columns.append(f'{value} AS "{column["name"]}"')
     key = sorted(
         (column for column in declared if column.get("primaryKey")),
         key=lambda column: column["primaryKeyPosition"],
@@ -338,15 +356,11 @@ def job(
     }
 
 
+@cache
 def published_files() -> list[Path]:
     """The tables in today's public catalog, as paths in the published data folder."""
-    saved = WORK / "published.json"
-    if not saved.exists():
-        page = httpx.get(PUBLISHED, timeout=120, follow_redirects=True).raise_for_status().text
-        found = re.findall(rf"{re.escape(FILES)}/([^\"\\ ]+?\.parquet)", page)
-        WORK.mkdir(exist_ok=True)
-        saved.write_text(json.dumps(sorted(set(found)), indent=1))
-    return [Path(path) for path in json.loads(saved.read_text())]
+    page = httpx.get(PUBLISHED, timeout=120, follow_redirects=True).raise_for_status().text
+    return sorted(map(Path, set(re.findall(rf"{re.escape(FILES)}/([^\"\\ ]+?\.parquet)", page))))
 
 
 def published(name: Path) -> Path:
@@ -362,6 +376,10 @@ def published(name: Path) -> Path:
 
 def find_files(name: str, folder: Path | None) -> list[Path]:
     """The table that `ddk run` built, or else the source's file in `folder` or in the catalog."""
+    if failed := newest(SOURCES[name], sorted((OUT / "failed").glob("*.parquet"))):
+        raise ValueError(
+            f"{failed[-1]} failed its checks. Correct it, or delete it to use another."
+        )
     built = newest(SOURCES[name], sorted((OUT / "data").glob("*.parquet")))
     if built or folder:
         return built or source_files(name, folder)
@@ -434,6 +452,29 @@ def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
                     CAST({value} AS VARCHAR) AS value FROM dated_{table}""")
     for name, selects in {"numbers_by_state": by_state, "values_by_place": by_place}.items():
         con.execute(f"COPY ({' UNION ALL '.join(selects)}) TO '{folder / name}.parquet'")
+
+
+def recipe() -> str:
+    """A checksum of everything here that decides the numbers in the tables."""
+    folders = (
+        HERE / "tables",
+        HERE / "assets",
+        HERE / "contracts",
+        ROOT / "functions",
+        ROOT / "shared",
+    )
+    files = [ROOT / "answers.py", ROOT / "uv.lock", HERE / "sources.json"]
+    files += [path for folder in folders for path in folder.rglob("*") if path.suffix != ".pyc"]
+    digest = sha256()
+    for path in sorted(path for path in files if path.is_file()):
+        digest.update(f"{path.relative_to(ROOT).as_posix()} ".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def finished(folder: Path) -> dict:
+    """What a finished build is made of: how it was made, and the checksum of each table."""
+    tables = {n: sha256((folder / f"{n}.parquet").read_bytes()).hexdigest() for n in CONTRACTS}
+    return {"recipe": recipe(), "tables": tables}
 
 
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
@@ -509,7 +550,9 @@ def main() -> None:
     parser.add_argument("--allow-missing", action="store_true", help="leave out missing files")
     args = parser.parse_args()
     names, folder, scratch = args.tables or list(CONTRACTS), OUT / "answers", WORK / "answers"
-    spec = scratch / "job.json"
+    spec, record = scratch / "job.json", folder / FINISHED
+    record.unlink(missing_ok=True)
+    made_by = recipe()  # before the build, so an edit made during it doesn't count
     planned = job(args.data, folder, scratch, names, find_files, args.allow_missing)
     spec.write_text(json.dumps(planned, indent=1))
     for name in names:
@@ -524,11 +567,14 @@ def main() -> None:
     print(f"Built {len(names)} tables in {folder}.")
     if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
-    elif found := wrong_rows(folder):
+        return
+    if found := wrong_rows(folder):
         print("\nThese rows look wrong:", *found, sep="\n")
         # Numbers that need a missing file are empty, which can look wrong.
         if not args.allow_missing:
             sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
+    if not args.allow_missing:
+        record.write_text(json.dumps(finished(folder) | {"recipe": made_by}, indent=1))
 
 
 if __name__ == "__main__":
