@@ -190,6 +190,13 @@ def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
         workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
 
 
+def test_a_name_can_stand_over_two_columns_that_hold_the_same():
+    sheet = [["Code", "Votes", "Code"], ["01", 5, "01"]]
+    assert workbook(sheet) == [{"code": "01", "votes": "5"}]
+    with pytest.raises(ValueError, match="more than one column is named Code"):
+        workbook([*sheet, ["02", 6, "03"]])
+
+
 def test_group_headings_can_be_part_of_a_column_name():
     sheet = [["", "Active", "", "Inactive"], ["", "Black", "White", "Black"], ["Lee", 1, 2, 3]]
     with pytest.raises(ValueError, match="more than one column is named Black"):

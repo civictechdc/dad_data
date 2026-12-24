@@ -368,19 +368,24 @@ def excel_header(rows: list[list], read: dict) -> list[str]:
 
 
 def read_excel(content: bytes, read: dict) -> pa.Table:
-    """Columns that nothing names are left out. `last_row` stops above a second table."""
+    """Columns that nothing names are left out. `last_row` stops above a second table.
+
+    A name can stand over two columns only when they hold the same values.
+    """
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
     checked = [column_name(name) for name in header]
     refuse_private(checked, "the whole file", read.get("not_personal"))
     names = read.get("columns", [name for name in header if name])
-    twice = sorted({name for name in names if header.count(name) > 1})
-    if twice:
-        raise ValueError(f"more than one column is named {', '.join(twice)}")
-    keep = [header.index(name) for name in names]
-    first = max(read.get("header", [1]))
-    return rows_table(names, [[row[i] for i in keep] for row in rows[first : read.get("last_row")]])
+    rows = rows[max(read.get("header", [1])) : read.get("last_row")]
+    places = {name: [i for i, other in enumerate(header) if other == name] for name in names}
+    differ = [
+        name for name, at in places.items() if any(len({row[i] for i in at}) > 1 for row in rows)
+    ]
+    if differ:
+        raise ValueError(f"more than one column is named {', '.join(sorted(differ))}")
+    return rows_table(list(places), [[row[at[0]] for at in places.values()] for row in rows])
 
 
 def inside(record: object, path: str) -> object:

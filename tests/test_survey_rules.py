@@ -160,3 +160,53 @@ def test_a_part_far_above_its_total_is_found(change, found):
     rows = re.search(r"FROM \((.*)\) AS wrong_rows", rule["query"])[1]
     wrong = con.sql(rows.replace("${object}", "survey_parts"))
     assert [(row[3], row[5]) for row in wrong.fetchall()] == found
+
+
+DIFFERENCES = (HERE / "survey_differences.sql").read_text()
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ("SELECT 1", []),
+        # The survey file holds the two offices' ballots on each other's rows.
+        (
+            "UPDATE survey_counts SET ballots = 15 - ballots",
+            [(2024, "AL", "ballots", 2, "AUTAUGA")],
+        ),
+        ("UPDATE survey_originals SET notices = 7", [(2024, "AL", "notices", 2, "AUTAUGA")]),
+        # An empty count and a 0 are the same answer.
+        ("UPDATE survey_originals SET notices = 0", []),
+        (
+            """UPDATE survey_counts SET ballots = 15 - ballots;
+            INSERT INTO survey_answers VALUES ('same_as_original', 'AL', 'all', '2024')""",
+            [],
+        ),
+        (
+            """UPDATE survey_counts SET ballots = 15 - ballots;
+            INSERT INTO survey_answers VALUES ('same_as_original', 'AL', 'all', '2022')""",
+            [(2024, "AL", "ballots", 2, "AUTAUGA")],
+        ),
+    ],
+)
+def test_a_count_that_differs_from_the_original_is_found(change, found):
+    con = duckdb.connect()
+    con.execute(f"""
+        CREATE TABLE survey_counts AS
+          SELECT '2024|AL|' || code || '|' || name || '|1' AS eavs_row_id, 2024 AS "Year",
+            'AL' AS "State_Abbr", name AS office_name, 20 AS registered_voters, 18 AS regist_actv,
+            ballots, 1 AS remov_tot, CAST(NULL AS BIGINT) AS confnotc_tot, 4 AS mail_ret,
+            3 AS mail_count, 0 AS prov_tot
+          FROM (VALUES ('0100100000', 'AUTAUGA', 5), ('0100300000', 'BALDWIN', 10))
+            AS office (code, name, ballots);
+        CREATE TABLE survey_originals AS
+          SELECT "Year", split_part(eavs_row_id, '|', 3) AS survey_code, registered_voters,
+            regist_actv AS active_voters, ballots, remov_tot AS removals, confnotc_tot AS notices,
+            mail_ret AS mail_returned, mail_count AS mail_counted, prov_tot AS provisional
+          FROM survey_counts;
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        {change};
+        CREATE TABLE survey_differences AS {DIFFERENCES}""")
+    [rule] = json.loads((HERE / "survey_differences.json").read_text())["schema"][0]["quality"]
+    rows = re.search(r"FROM \((.*)\) AS wrong_rows", rule["query"])[1]
+    assert con.sql(rows.replace("${object}", "survey_differences")).fetchall() == found

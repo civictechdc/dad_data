@@ -108,6 +108,8 @@
     "wa-county-election-spending": {"kind": "dataset", "path": "sources/wa_county_election_spending.json", "object": "wa_county_election_spending", "catalogId": "urn:dad-data:dataset:wa_county_election_spending", "role": "source_record", "origin": "publisher"},
     "survey-places": {"kind": "dataset", "path": "sources/survey_places.json", "object": "survey_places", "catalogId": "urn:dad-data:dataset:survey_places", "role": "derived", "origin": "rule"},
     "survey-parts": {"kind": "dataset", "path": "sources/survey_parts.json", "object": "survey_parts", "catalogId": "urn:dad-data:dataset:survey_parts", "role": "derived", "origin": "rule"},
+    "survey-differences": {"kind": "dataset", "path": "sources/survey_differences.json", "object": "survey_differences", "catalogId": "urn:dad-data:dataset:survey_differences", "role": "derived", "origin": "rule"},
+    "survey-originals": {"kind": "dataset", "path": "sources/survey_originals.json", "object": "survey_originals", "catalogId": "urn:dad-data:dataset:survey_originals", "role": "source_record", "origin": "publisher"},
     "survey-counts": {"kind": "dataset", "path": "sources/survey_counts.json", "object": "survey_counts", "catalogId": "urn:dad-data:dataset:survey_counts", "role": "source_record", "origin": "publisher"},
     "survey-place-codes": {"kind": "dataset", "path": "sources/survey_place_codes.json", "object": "survey_place_codes", "catalogId": "urn:dad-data:dataset:survey_place_codes", "role": "source_record", "origin": "publisher"},
     "survey-corrections": {"kind": "dataset", "path": "sources/survey_corrections.json", "object": "survey_corrections", "catalogId": "urn:dad-data:dataset:survey_corrections", "role": "source_record", "origin": "publisher"},

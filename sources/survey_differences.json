@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_differences",
+  "version": "1.0.0",
+  "name": "Survey counts that differ from the year's own file",
+  "status": "active",
+  "description": {
+    "purpose": "Each main count in the survey's 2004 to 2024 file that is not the same in the file published for that election. Its rule stops the build until the state and year have a reason.",
+    "limitations": "Both files can hold the same mistake, and then no difference shows. Leaves out offices that are in only one of the two files."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_differences",
+      "name": "survey_differences",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_differences.sql", "from": ["survey_counts", "survey_originals", "survey_answers"]}}],
+      "quality": [
+        {"id": "same_as_original", "description": "The survey's 2004 to 2024 file and the file published for each election give a place the same count. A difference means that one of them put the count on another place's row, or that a state filed again.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", item, count(*) AS offices, min(office_name) AS first_office FROM ${object} WHERE NOT answered GROUP BY \"Year\", \"State_Abbr\", item) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "item", "logicalType": "string", "physicalType": "Utf8", "description": "The count that differs.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name, as the survey spells it."},
+        {"name": "survey_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in the table that eavs_clc publishes, or 0 when it has none.", "required": true},
+        {"name": "original_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in the year's own file, or 0 when it has none.", "required": true},
+        {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why the state's counts differ in that year.", "required": true}
+      ]
+    }
+  ]
+}

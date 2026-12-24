@@ -61,7 +61,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 ## Numbers that look wrong
 
-Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday, and `survey_parts` for counts far larger than the total they belong to. `quality` in each contract holds the rules.
+Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday. So do `survey_parts`, for counts far larger than the total they belong to, and `survey_differences`, for counts that differ from the file published for that year's election. `quality` in each contract holds the rules.
 
 Each row it names needs an answer:
 
