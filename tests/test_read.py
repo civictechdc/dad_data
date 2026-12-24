@@ -252,30 +252,38 @@ def test_donor_names_are_never_kept():
         read.raw_table("a", {**how, "columns": ["LastName"]}, content)
 
 
-def one_page_pdf(*words: tuple[int, int, str]) -> bytes:
-    drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
+    """Each page is a list of words and where they stand."""
+    kids = " ".join(f"{i} 0 R" for i in range(3, 3 + 2 * len(pages), 2))
     parts = [
         "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R"
-            " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
-        ),
-        f"<< /Length {len(drawn)} >>\nstream\n{drawn}\nendstream",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
     ]
+    for words in pages:
+        drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+        parts += [
+            (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents {len(parts) + 2} 0 R"
+                " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+            ),
+            f"<< /Length {len(drawn)} >>\nstream\n{drawn}\nendstream",
+        ]
     body = "".join(f"{i} 0 obj\n{part}\nendobj\n" for i, part in enumerate(parts, 1))
-    return f"%PDF-1.4\n{body}trailer\n<< /Root 1 0 R /Size 5 >>\n%%EOF\n".encode()
+    trailer = f"trailer\n<< /Root 1 0 R /Size {len(parts) + 1} >>"
+    return f"%PDF-1.4\n{body}{trailer}\n%%EOF\n".encode()
 
 
 def test_a_pdf_table_is_read_by_where_its_columns_are():
-    content = one_page_pdf(
-        (10, 200, "Cape"), (40, 200, "May"), (120, 200, "5,558"), (10, 180, "Warren")
+    content = drawn_pdf(
+        [(10, 200, "Cape"), (40, 200, "May"), (120, 200, "5,558"), (10, 180, "Warren")],
+        [(10, 200, "Essex"), (120, 200, "12")],
     )
     how = {"format": "pdf", "columns": {"county": [0, 100], "votes": [100, 200]}}
-    assert read.raw_table("a", how, content).to_pylist() == [
-        {"county": "Cape May", "votes": "5,558"},
-        {"county": "Warren", "votes": None},
-    ]
+    first = [{"county": "Cape May", "votes": "5,558"}, {"county": "Warren", "votes": None}]
+    second = [{"county": "Essex", "votes": "12"}]
+    assert read.raw_table("a", how, content).to_pylist() == first
+    assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
+    assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
 
 
 def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:

@@ -541,7 +541,6 @@
     }
   },
   "ri_rla_batches": {
-    "made_by": "companions/state_admin/admin_ri.py",
     "files": [
       "ri_rla_sampled_batches*.parquet"
     ],
@@ -905,7 +904,6 @@
     }
   },
   "ky_removals_monthly": {
-    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
@@ -993,7 +991,6 @@
     }
   },
   "tn_sixmonth_purge": {
-    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
@@ -1255,7 +1252,6 @@
     }
   },
   "fl_ev_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
