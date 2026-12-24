@@ -9,7 +9,8 @@ WITH named AS (
 ), grants AS (
   SELECT row_number() OVER (ORDER BY funder, "Year", grant_number) AS id, "Year" + "Year" % 2 AS "Year", "State_Abbr",
          upper(recipient_name) AS recipient_name,
-         CASE WHEN regexp_like(short_name, '^$| OF$') THEN upper(recipient_name) ELSE short_name END AS town_name,
+         CASE WHEN regexp_like(short_name, '^$| OF$') THEN upper(recipient_name)
+              WHEN regexp_like(short_name, '^(CITY|TOWN)( CLERK.*)?$') THEN upper(recipient_city) ELSE short_name END AS town_name,
          -- The last word keeps COUNTY in the key.
          ' ' || replace(county_key(recipient_name || ' OFFICE'), 'SAINT ', 'ST ') AS words, recipient_zip5, grant_usd
   FROM named
@@ -23,7 +24,7 @@ WITH named AS (
   SELECT g.id, c.county_fips_2022, row_number() OVER (PARTITION BY g.id ORDER BY length(c.name) DESC) AS place
   FROM grants g
   JOIN counties c ON c."State_Abbr" = g."State_Abbr"
-  WHERE regexp_like(g.words, ' ' || c.name || ' (COUNTY|PARISH|BOROUGH) | COUNTY OF ' || c.name || ' ')
+  WHERE regexp_like(g.words, ' ' || c.name || ' (COUNTY|PARISH|BOROUGH|CO) | COUNTY OF ' || c.name || ' ')
      OR (c.name <> c.city AND strpos(g.words, ' CITY OF ' || c.city || ' ') > 0)
 ), towns_listed AS (
   SELECT "State_Abbr", town_key("Jurisdiction_Name") AS town, town_kind("Jurisdiction_Name") AS kind, county_fips_2022 FROM jurisdictions

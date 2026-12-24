@@ -2299,6 +2299,7 @@
       "grant_number": "number",
       "recipient_name": "text",
       "recipient_type": "text",
+      "recipient_city": "text",
       "State_Abbr": "state",
       "recipient_zip5": "text",
       "grant_usd": "number"
