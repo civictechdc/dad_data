@@ -1,0 +1,2386 @@
+"""Wave 4A streaming archive, PrefLib RCV, GIS (DuckDB spatial), and .bz2 adapters.
+
+Zero forbidden Python dependencies: uses only Python stdlib, pandas, pyarrow,
+python-calamine (via shared helpers), Poppler CLI (via ``pdf_tables``), and
+DuckDB CLI (``duckdb -no-init -dark-mode`` + ``LOAD spatial;``) via subprocess.
+"""
+
+from __future__ import annotations
+
+import bz2
+from collections import Counter
+from collections.abc import Iterable, Sequence
+import csv
+import gzip
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from typing import Any
+import zipfile
+
+import pandas as pd
+
+from r2_silver_intake.common import assert_entity_grain_pii_clean
+from r2_silver_intake.intake.adapters.cvr_canonical import (
+    CVR_CANONICAL_COLUMNS,
+    aggregate_dominion_4row_csv,
+    aggregate_dominion_json_cvr,
+    aggregate_ess_flat_csv,
+    aggregate_ess_xlsx_cvr,
+    aggregate_macomb_jsonl_cvr,
+    aggregate_nist_or_hart_xml,
+    assert_cvr_source_allowed,
+    decode_text_bytes,
+    is_cvr_meta_column,
+)
+from r2_silver_intake.intake.adapters.geojson import (
+    GEOJSON_FEATURES_COLUMNS,
+    parse_geojson_features,
+)
+from r2_silver_intake.intake.adapters.pdf_tables import (
+    PdfExtractionResult,
+    extract_pdf_document,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    drop_subtotal_rows,
+    is_headerless_first_row,
+    read_excel_workbook_calamine,
+)
+from r2_silver_intake.intake.oracle import detect_pii_zip_members, extract_election_years
+from r2_silver_intake.intake.registry import detect_pii_columns, normalize_col_name
+from r2_silver_intake.intake.schema_probe import sanitize_preview_text, sniff_csv_header_and_dialect
+
+# Re-export canonical GIS/GeoJSON schema alias matching silver/v1/geojson/.
+GEOJSON_CANONICAL_COLUMNS: tuple[str, ...] = GEOJSON_FEATURES_COLUMNS
+
+PREFLIB_EXTS: frozenset[str] = frozenset({".toi", ".toc", ".soi", ".soc"})
+GIS_DIRECT_EXTS: frozenset[str] = frozenset({".gpkg", ".shp", ".kml", ".fgb", ".geojson"})
+TABULAR_EXTS: frozenset[str] = frozenset({".csv", ".tsv", ".xlsx", ".xls", ".dat", ".tab"})
+COMPRESSED_TABULAR_SUFFIXES: tuple[str, ...] = (
+    ".csv.gz",
+    ".tsv.gz",
+    ".txt.gz",
+    ".csv.bz2",
+    ".tsv.bz2",
+    ".txt.bz2",
+)
+
+FORBIDDEN_TABULAR_CVR_COLS: frozenset[str] = frozenset(
+    {
+        "cast_vote_record",
+        "tabulator_cvr",
+        "cvr_number",
+        "cvrnumber",
+        "cvr_id",
+        "tabulator_num",
+        "tabulatornum",
+        "imprinted_id",
+        "imprintedid",
+        "unique_voting_identifier",
+        "voting_session_identifier",
+        "ballot_internal_uuid",
+        "original_ballot_exception",
+        "remaining_ballot_exception",
+    }
+)
+BALLOT_ID_COOCCUR_COLS: frozenset[str] = frozenset(
+    {"ballot_style", "ballot_style_id", "precinct_id", "tabulator", "batch", "choice_1_1"}
+)
+SHIFTED_CVR_TOKENS: tuple[str, ...] = (
+    "cvrnumber",
+    "tabulatornum",
+    "imprintedid",
+    "cast vote record",
+)
+
+_CTRL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]")
+_WRITEIN_RE = re.compile(r"\bwrite[\s\-]?in\b", re.IGNORECASE)
+_PREFLIB_UNDERVOTE_TOKENS = frozenset(
+    {"undervote", "undervotes", "under vote", "blank", "blank vote", "skipped", "none"}
+)
+_PREFLIB_OVERVOTE_TOKENS = frozenset({"overvote", "overvotes", "over vote", "multiple"})
+_PREFLIB_ALT_RE = re.compile(r"^#\s*ALTERNATIVE\s+NAME\s+(\S+)\s*:\s*(.*)$", re.IGNORECASE)
+_PREFLIB_TITLE_RE = re.compile(r"^#\s*TITLE\s*:\s*(.*)$", re.IGNORECASE)
+_PREFLIB_DATE_RE = re.compile(
+    r"^#\s*(?:PUBLICATION|MODIFICATION)\s+DATE\s*:\s*(.*)$", re.IGNORECASE
+)
+_CENSUS_CD_GEO_RE = re.compile(r"geo2020\.(?:cd\d+|pl)$", re.IGNORECASE)
+_PROSE_TXT_MARKERS: tuple[str, ...] = (
+    "readme",
+    "license",
+    "codebook",
+    "notes",
+    "metadata",
+    "documentation",
+    "changelog",
+    "instructions",
+    "about",
+    "manifest",
+    "copying",
+)
+_CVR_PATH_MARKERS: tuple[str, ...] = (
+    "votedatabase",
+    "/cvr",
+    "_cvr",
+    "cvr_",
+    "cvr.",
+    "cast_vote_record",
+    "castvoterecord",
+    "rcv",
+)
+_GIS_AUDIT_STRIP_COLS: frozenset[str] = frozenset(
+    {
+        "editor",
+        "creator",
+        "last_edited_user",
+        "last_edit_user",
+        "edit_user",
+        "created_user",
+        "create_user",
+        "modified_by",
+        "updated_by",
+        "last_edited_by",
+        "edited_by",
+        "created_by",
+    }
+)
+_GIS_FEATURE_ID_CANDS: tuple[str, ...] = (
+    "id",
+    "feature_id",
+    "fid",
+    "ogc_fid",
+    "objectid",
+    "geoid",
+    "geoid20",
+    "geoid10",
+)
+_DUCKDB_GEOM_TYPE_MAP: dict[str, str] = {
+    "POINT": "Point",
+    "LINESTRING": "LineString",
+    "POLYGON": "Polygon",
+    "MULTIPOINT": "MultiPoint",
+    "MULTILINESTRING": "MultiLineString",
+    "MULTIPOLYGON": "MultiPolygon",
+    "GEOMETRYCOLLECTION": "GeometryCollection",
+}
+_CENSUS_GEO2020_HEAD_COLS: tuple[str, ...] = (
+    "fileid",
+    "stusab",
+    "sumlev",
+    "geovar",
+    "geocomp",
+    "chariter",
+    "cifsn",
+    "logrecno",
+    "geoid",
+    "geocode",
+)
+_SSN_VALUE_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
+
+def is_macos_junk_member(member_name: str) -> bool:
+    """Return True for archive directories, ``__MACOSX/`` forks, and AppleDouble ``._*`` files."""
+    if not member_name or member_name.endswith("/"):
+        return True
+    norm = member_name.replace("\\", "/")
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return True
+    if any(p == "__MACOSX" for p in parts):
+        return True
+    base = parts[-1]
+    if base.startswith("._") or base in (".DS_Store", "Thumbs.db", "desktop.ini"):
+        return True
+    return False
+
+
+def _clean_text_token(text: str) -> str:
+    """Strip control/replacement characters and collapse outer whitespace."""
+    return _CTRL_OR_REPL_RE.sub("", text or "").strip()
+
+
+def _safe_rel_path(member_name: str) -> Path:
+    """Sanitize an archive member path to prevent zip-slip/tar-slip traversal."""
+    norm = member_name.replace("\\", "/")
+    parts = [p for p in norm.split("/") if p not in ("", ".", "..")]
+    if not parts:
+        return Path("member.bin")
+    safe_parts = [re.sub(r"[^A-Za-z0-9._\- ]+", "_", p) or "_" for p in parts]
+    return Path(*safe_parts)
+
+
+def _write_stream_to_safe_path(src_fh: Any, dest_dir: Path, member_name: str) -> Path:
+    """Stream an open archive member file handle safely inside ``dest_dir``."""
+    rel = _safe_rel_path(member_name)
+    out = (dest_dir / rel).resolve()
+    root = dest_dir.resolve()
+    if root not in out.parents and out != root:
+        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as dst:
+        shutil.copyfileobj(src_fh, dst, length=1 << 20)
+    return out
+
+
+def has_shifted_cvr_header(df: pd.DataFrame) -> bool:
+    """Detect shifted Dominion/ES&S CVR headers hiding inside data rows 0..4."""
+    head = df.head(5)
+    for _, row in head.iterrows():
+        cells = " ".join(str(v).strip().lower() for v in list(row.values)[:14])
+        hits = sum(1 for tok in SHIFTED_CVR_TOKENS if tok in cells)
+        if hits >= 2 or ("cvrnumber" in cells and "batchid" in cells):
+            return True
+    return False
+
+
+def is_ballot_level_cvr_dataframe(df: pd.DataFrame) -> bool:
+    """Return True when a DataFrame looks like unaggregated ballot-level CVR rows."""
+    if df.empty and len(df.columns) == 0:
+        return False
+    norm_cols = {normalize_col_name(str(c)) for c in df.columns}
+    if norm_cols & FORBIDDEN_TABULAR_CVR_COLS:
+        return True
+    if "ballot_id" in norm_cols and (norm_cols & BALLOT_ID_COOCCUR_COLS):
+        return True
+    if has_shifted_cvr_header(df):
+        return True
+    return False
+
+
+def _looks_dominion_4row_lines(lines: Sequence[str]) -> bool:
+    """Check whether leading CSV lines match Dominion's 4-row multi-header CVR layout."""
+    non_empty = [ln for ln in lines[:10] if ln.strip()]
+    if len(non_empty) < 4:
+        return False
+    _, _, hdr_span, _, vendor = sniff_csv_header_and_dialect("\n".join(non_empty))
+    if hdr_span >= 3 or vendor == "dominion_csv_4row":
+        return True
+    parsed = []
+    for ln in non_empty[:6]:
+        try:
+            parsed.append(next(csv.reader([ln])))
+        except csv.Error:
+            parsed.append([])
+    if len(parsed) >= 4:
+        r1_low = " ".join(c.lower() for c in parsed[1][:12])
+        if "vote for=" in r1_low:
+            return True
+        for i in range(2, min(6, len(parsed))):
+            low = " ".join(c.lower() for c in parsed[i][:12])
+            if any(tok in low for tok in SHIFTED_CVR_TOKENS):
+                if sum(1 for c in parsed[0] if c.strip()) <= 5:
+                    return True
+    return False
+
+
+def _text_sample_pii_columns(text: str) -> list[str]:
+    """Return any voter-aggregate PII columns detected in the sniffed header of ``text``."""
+    if not text.strip():
+        return []
+    _, _, _, cols, _ = sniff_csv_header_and_dialect(text)
+    if not cols:
+        return []
+    return detect_pii_columns(cols, entity_grain="voter_aggregate")
+
+
+def _text_sample_looks_cvr(text: str) -> bool:
+    """Inspect a decoded CSV/TSV text head for Dominion or ES&S ballot-level CVR signatures."""
+    if not text.strip():
+        return False
+    if _text_sample_pii_columns(text):
+        return False
+    delim, hdr_idx, hdr_span, cols, vendor = sniff_csv_header_and_dialect(text)
+    if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
+        return True
+    norm_cols = {normalize_col_name(c) for c in cols}
+    if norm_cols & FORBIDDEN_TABULAR_CVR_COLS:
+        return True
+    if "ballot_id" in norm_cols and (norm_cols & BALLOT_ID_COOCCUR_COLS):
+        return True
+    lines = [ln for ln in text.splitlines()[:12] if ln.strip()]
+    if _looks_dominion_4row_lines(lines):
+        return True
+    # Also inspect raw data lines 0..5 after header for shifted CVR headers.
+    for ln in lines[hdr_idx : hdr_idx + 6]:
+        try:
+            cells = " ".join(
+                c.strip().lower() for c in next(csv.reader([ln], delimiter=delim))[:14]
+            )
+        except csv.Error:
+            cells = ln.lower()
+        hits = sum(1 for tok in SHIFTED_CVR_TOKENS if tok in cells)
+        if hits >= 2 or ("cvrnumber" in cells and "batchid" in cells):
+            return True
+    return False
+
+
+def _dataframe_has_ssn_values(df: pd.DataFrame, *, sample_rows: int = 200) -> bool:
+    """Spot-check sampled rows for literal ``NNN-NN-NNNN`` SSN strings."""
+    if df.empty:
+        return False
+    sub = df.head(sample_rows)
+    for col in sub.columns:
+        ser = sub[col].dropna().astype(str)
+        if ser.str.contains(_SSN_VALUE_RE, regex=True).any():
+            return True
+    return False
+
+
+def _split_preflib_ranks(ranking_str: str) -> list[str]:
+    """Split a PrefLib ranking list by commas outside ``{...}`` tie braces."""
+    s = ranking_str.strip()
+    if not s:
+        return []
+    out: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in s:
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            out.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    out.append("".join(buf).strip())
+    return out
+
+
+def _format_jurisdiction(county_or_jurisdiction: str, state_abbr: str) -> str:
+    jur = _clean_text_token(county_or_jurisdiction)
+    st = _clean_text_token(state_abbr).upper()
+    if jur and st and not jur.upper().endswith(f", {st}") and jur.upper() != st:
+        return f"{jur}, {st}"
+    return jur or st
+
+
+def _parse_positive_int_count(raw_count: str) -> int:
+    s = raw_count.strip()
+    if not s:
+        return 0
+    try:
+        val = int(s)
+        return val if val > 0 else 0
+    except ValueError:
+        try:
+            fval = float(s)
+        except ValueError:
+            return 0
+        if fval > 0 and abs(fval - round(fval)) < 1e-6:
+            return int(round(fval))
+        return 0
+
+
+def parse_preflib_toi_bytes(
+    raw: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    county_or_jurisdiction: str = "",
+    cycle: int = 0,
+    source_trust: str = "unverified_third_party_mirror",
+    max_rank: int | None = None,
+    default_contest_name: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Parse PrefLib ``.toi``/``.toc``/``.soi``/``.soc`` RCV files into ``CVR_CANONICAL_COLUMNS``.
+
+    Supports both PrefLib 2022+ (``# TITLE:``, ``# ALTERNATIVE NAME k:``, ``count: r1,r2,...``)
+    and legacy numeric-header PrefLib files. Preserves every ranking position via
+    ``ballot_type="rcv_rank_{pos}"`` so rank-1 vote totals conserve exact voter counts while
+    retaining higher-choice rankings. Empty rankings (``11:``) emit ``UNDERVOTE`` at
+    ``rcv_rank_1``; tied ranks ``{a,b}`` emit ``OVERVOTE`` at that rank position.
+    """
+    if raw[:3] == b"BZh":
+        raw = bz2.decompress(raw)
+    text = decode_text_bytes(raw)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    alt_names: dict[str, str] = {}
+    title = ""
+    pub_date = ""
+    order_lines: list[tuple[int, str]] = []
+
+    is_modern = any(ln.startswith("#") for ln in lines[:20]) or any(
+        ":" in ln for ln in lines[:40] if not ln.startswith("#")
+    )
+
+    if is_modern:
+        for ln in lines:
+            if ln.startswith("#"):
+                m_title = _PREFLIB_TITLE_RE.match(ln)
+                if m_title and not title:
+                    title = _clean_text_token(m_title.group(1))
+                    continue
+                m_alt = _PREFLIB_ALT_RE.match(ln)
+                if m_alt:
+                    alt_id = _clean_text_token(m_alt.group(1))
+                    alt_label = _clean_text_token(m_alt.group(2))
+                    if alt_id:
+                        alt_names[alt_id] = alt_label or f"Candidate {alt_id}"
+                    continue
+                m_dt = _PREFLIB_DATE_RE.match(ln)
+                if m_dt and not pub_date:
+                    pub_date = _clean_text_token(m_dt.group(1))
+                continue
+            if ":" not in ln:
+                continue
+            cnt_part, rank_part = ln.split(":", 1)
+            cnt = _parse_positive_int_count(cnt_part)
+            if cnt > 0:
+                order_lines.append((cnt, rank_part.strip()))
+    else:
+        # Legacy pre-2022 PrefLib format:
+        # Line 0: <num_alternatives>
+        # Lines 1..N: <alt_id>,<alt_name>
+        # Line N+1: <num_voters>,<sum_votes>,<num_unique_orders>
+        # Remaining: <count>,<rank1>,<rank2>,...
+        try:
+            n_alts = int(lines[0])
+        except ValueError:
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        idx = 1
+        for _ in range(min(n_alts, max(0, len(lines) - 1))):
+            if "," in lines[idx]:
+                aid, aname = lines[idx].split(",", 1)
+                alt_names[_clean_text_token(aid)] = _clean_text_token(aname)
+            idx += 1
+        if idx < len(lines) and len(lines[idx].split(",")) == 3:
+            idx += 1
+        for ln in lines[idx:]:
+            if "," in ln:
+                cnt_part, rank_part = ln.split(",", 1)
+            else:
+                cnt_part, rank_part = ln, ""
+            cnt = _parse_positive_int_count(cnt_part)
+            if cnt > 0:
+                order_lines.append((cnt, rank_part.strip()))
+
+    if not order_lines:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    contest = title or _clean_text_token(default_contest_name)
+    if not contest:
+        stem = Path(source_r2_key).name
+        for ext in PREFLIB_EXTS:
+            if stem.lower().endswith(ext):
+                stem = stem[: -len(ext)]
+                break
+        contest = _clean_text_token(stem) or "RCV Contest"
+    if is_cvr_meta_column(contest):
+        contest = f"RCV Contest: {contest}"
+
+    if cycle > 0:
+        eff_label = str(int(cycle))
+    else:
+        years = extract_election_years(f"{title} {pub_date} {default_contest_name} {source_r2_key}")
+        eff_label = years[0] if years else ""
+
+    jurisdiction = _format_jurisdiction(county_or_jurisdiction, state_abbr)
+    eff_reconciled = (
+        False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
+    )
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for cnt, rank_str in order_lines:
+        tokens = _split_preflib_ranks(rank_str)
+        if not tokens or all(not t for t in tokens):
+            counts[("", "rcv_rank_1", contest, "UNDERVOTE", "", False, True, False)] += cnt
+            continue
+
+        if max_rank is not None and max_rank > 0:
+            tokens = tokens[: int(max_rank)]
+
+        for pos, raw_tok in enumerate(tokens, start=1):
+            btype = f"rcv_rank_{pos}"
+            tok = raw_tok.strip()
+            if not tok:
+                if pos == 1:
+                    counts[("", btype, contest, "UNDERVOTE", "", False, True, False)] += cnt
+                continue
+
+            # Curly-brace tie handling: {1,2} -> OVERVOTE at this rank; {1} -> unwrap alt 1.
+            if tok.startswith("{") and tok.endswith("}"):
+                inner = [p.strip() for p in tok[1:-1].split(",") if p.strip()]
+                if len(inner) == 0:
+                    if pos == 1:
+                        counts[("", btype, contest, "UNDERVOTE", "", False, True, False)] += cnt
+                    continue
+                if len(inner) > 1:
+                    counts[("", btype, contest, "OVERVOTE", "", True, False, False)] += cnt
+                    continue
+                tok = inner[0]
+
+            sel_raw = _clean_text_token(alt_names.get(tok, f"Candidate {tok}"))
+            low = sel_raw.lower()
+            is_under = low in _PREFLIB_UNDERVOTE_TOKENS
+            is_over = low in _PREFLIB_OVERVOTE_TOKENS
+            is_wi = bool(_WRITEIN_RE.search(sel_raw))
+            sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else sel_raw)
+            counts[("", btype, contest, sel, "", is_over, is_under, is_wi)] += cnt
+
+    if not counts:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    rows = [
+        {
+            "vendor_format": "preflib_rcv",
+            "source_r2_key": source_r2_key,
+            "source_sha256": source_sha256,
+            "source_trust": source_trust,
+            "reconciled_vs_official": eff_reconciled,
+            "jurisdiction_name": jurisdiction,
+            "election_label": eff_label,
+            "precinct_name": k[0],
+            "ballot_type": k[1],
+            "contest_name": k[2],
+            "selection_name": k[3],
+            "party": k[4],
+            "is_overvote": k[5],
+            "is_undervote": k[6],
+            "is_writein": k[7],
+            "votes": int(v),
+        }
+        for k, v in counts.items()
+        if int(v) > 0
+    ]
+    return pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
+
+
+def _iter_decoded_text_lines_from_path(path: Path) -> tuple[list[str], Iterable[str]]:
+    """Verify non-binary text encoding on the first 64 KiB; return ``(head_lines, lines)``."""
+    with path.open("rb") as fh:
+        magic = fh.read(8)
+    is_gz = magic[:2] == b"\x1f\x8b"
+    is_bz2 = magic[:3] == b"BZh"
+
+    def _open_bin() -> Any:
+        if is_gz:
+            return gzip.open(path, "rb")
+        if is_bz2:
+            return bz2.open(path, "rb")
+        return path.open("rb")
+
+    with _open_bin() as bfh:
+        sample = bfh.read(65_536)
+
+    # Validate non-binary & decode sample via shared strict guard.
+    sample_text = decode_text_bytes(sample)
+    head_lines = sample_text.splitlines()
+
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc = "utf-16"
+    elif sample[:3] == b"\xef\xbb\xbf":
+        enc = "utf-8-sig"
+    else:
+        try:
+            sample.decode("utf-8")
+            enc = "utf-8"
+        except UnicodeDecodeError:
+            enc = "cp1252"
+
+    def _line_gen() -> Iterable[str]:
+        with _open_bin() as bfh:
+            wrapper = io.TextIOWrapper(bfh, encoding=enc, errors="replace", newline="")
+            try:
+                first = True
+                for line in wrapper:
+                    if first:
+                        line = line.lstrip("\ufeff")
+                        first = False
+                    if "\x00" in line:
+                        line = line.replace("\x00", "")
+                    yield line
+            finally:
+                wrapper.detach()
+
+    return head_lines, _line_gen()
+
+
+def _sanitize_cvr_frame(df: pd.DataFrame, *, source_trust: str) -> pd.DataFrame:
+    """Enforce P0 CVR invariants: exact columns, positive votes, no meta-contests or ctrl chars."""
+    if df.empty:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    out = df.loc[:, list(CVR_CANONICAL_COLUMNS)].copy()
+    for col in (
+        "vendor_format",
+        "source_r2_key",
+        "source_sha256",
+        "source_trust",
+        "jurisdiction_name",
+        "election_label",
+        "precinct_name",
+        "ballot_type",
+        "contest_name",
+        "selection_name",
+        "party",
+    ):
+        out[col] = out[col].fillna("").astype(str).map(_clean_text_token)
+    out = out.loc[out["votes"] > 0]
+    out = out.loc[~out["contest_name"].map(is_cvr_meta_column)]
+    if source_trust == "unverified_third_party_mirror":
+        out["reconciled_vs_official"] = False
+    if out.empty:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    return (
+        out.groupby(
+            [c for c in CVR_CANONICAL_COLUMNS if c != "votes"],
+            dropna=False,
+            as_index=False,
+        )["votes"]
+        .sum()
+        .loc[:, list(CVR_CANONICAL_COLUMNS)]
+    )
+
+
+def _merge_dominion_manifest_dict(
+    raw_bytes: bytes,
+    target: dict[str, str],
+) -> None:
+    try:
+        doc = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return
+    items = doc.get("List") if isinstance(doc, dict) else (doc if isinstance(doc, list) else [])
+    for it in items or ():
+        if isinstance(it, dict) and it.get("Id") is not None:
+            target[str(it["Id"])] = _clean_text_token(
+                str(it.get("Description") or it.get("Name") or it["Id"])
+            )
+
+
+def parse_cvr_path(
+    cvr_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    county_or_jurisdiction: str = "",
+    cycle: int = 0,
+    source_trust: str = "unverified_third_party_mirror",
+    reconciled_vs_official: bool = False,
+    contest_lookup: dict[str, str] | None = None,
+    candidate_lookup: dict[str, str] | None = None,
+    precinct_lookup: dict[str, str] | None = None,
+    counting_group_lookup: dict[str, str] | None = None,
+    default_contest_name: str = "",
+    extra_quarantine_keys: dict[str, str] | None = None,
+) -> pd.DataFrame:
+    """Dispatch a single local CVR/RCV file to the appropriate canonical CVR aggregator."""
+    assert_cvr_source_allowed(
+        source_r2_key,
+        extra_quarantine_keys=extra_quarantine_keys,
+    )
+    p = Path(cvr_path)
+    low_name = p.name.lower()
+    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
+    eff_label = str(int(cycle)) if cycle > 0 else ""
+    eff_reconciled = (
+        False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
+    )
+
+    # 1. PrefLib RCV ranking files
+    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low_name)
+    if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
+        raw = p.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        elif raw[:3] == b"BZh":
+            raw = bz2.decompress(raw)
+        df = parse_preflib_toi_bytes(
+            raw,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            state_abbr=state_abbr,
+            county_or_jurisdiction=county_or_jurisdiction,
+            cycle=cycle,
+            source_trust=source_trust,
+            default_contest_name=default_contest_name or p.stem,
+            reconciled_vs_official=eff_reconciled,
+        )
+        return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+    with p.open("rb") as fh:
+        magic = fh.read(8)
+
+    # 2. Excel workbooks (.xlsx / .xls)
+    if low_name.endswith((".xlsx", ".xls")) or magic[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        df = aggregate_ess_xlsx_cvr(
+            p,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=eff_reconciled,
+        )
+        return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+    # 3. Nested ZIP archive
+    if low_name.endswith(".zip") or (
+        magic[:4] in (b"PK\x03\x04", b"PK00") and not low_name.endswith(".xlsx")
+    ):
+        return parse_cvr_zip(
+            p,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            state_abbr=state_abbr,
+            county_or_jurisdiction=county_or_jurisdiction,
+            cycle=cycle,
+            source_trust=source_trust,
+            reconciled_vs_official=eff_reconciled,
+            extra_quarantine_keys=extra_quarantine_keys,
+        )
+
+    # 4. XML CVR (Hart Verity / NIST SP 1500-103)
+    if base_no_comp.endswith(".xml"):
+        raw = p.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        elif raw[:3] == b"BZh":
+            raw = bz2.decompress(raw)
+        df = aggregate_nist_or_hart_xml(
+            raw,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=eff_reconciled,
+        )
+        return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+    # 5. JSON / JSONL CVR (Dominion JSON or Macomb Ballot Verifier JSONL)
+    if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
+        if "manifest" in base_no_comp:
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        raw = p.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        elif raw[:3] == b"BZh":
+            raw = bz2.decompress(raw)
+        head_txt = raw[:8192].decode("utf-8-sig", errors="replace")
+        if (
+            base_no_comp.endswith((".jsonl", ".ndjson"))
+            or "ballotInternalUuid" in head_txt
+            or '"_record_type"' in head_txt
+        ):
+            text = decode_text_bytes(raw)
+            df = aggregate_macomb_jsonl_cvr(
+                text.splitlines(),
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_trust=source_trust,
+                jurisdiction_name=eff_jur or "Macomb County, MI",
+                election_label=eff_label,
+                reconciled_vs_official=eff_reconciled,
+            )
+        else:
+            df = aggregate_dominion_json_cvr(
+                raw,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_trust=source_trust,
+                jurisdiction_name=eff_jur,
+                election_label=eff_label,
+                contest_lookup=contest_lookup,
+                candidate_lookup=candidate_lookup,
+                precinct_lookup=precinct_lookup,
+                counting_group_lookup=counting_group_lookup,
+                reconciled_vs_official=eff_reconciled,
+            )
+        return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+    # 6. Delimited CSV/TSV/TXT (streaming line-by-line for bounded RAM)
+    head_lines, line_stream = _iter_decoded_text_lines_from_path(p)
+    if not head_lines:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    head_block = "\n".join(head_lines[:20])
+    pii_hits = _text_sample_pii_columns(head_block)
+    if pii_hits:
+        raise ValueError(f"pii_columns_in_cvr:{','.join(pii_hits[:3])}")
+    delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_block)
+    if hdr_span >= 3 or vendor == "dominion_csv_4row" or _looks_dominion_4row_lines(head_lines):
+        df = aggregate_dominion_4row_csv(
+            line_stream,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            delimiter=delim,
+            reconciled_vs_official=eff_reconciled,
+        )
+    else:
+        df = aggregate_ess_flat_csv(
+            line_stream,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            delimiter=delim,
+            reconciled_vs_official=eff_reconciled,
+        )
+    return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+
+def parse_cvr_zip(
+    zip_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    county_or_jurisdiction: str = "",
+    cycle: int = 0,
+    source_trust: str = "unverified_third_party_mirror",
+    reconciled_vs_official: bool = False,
+    extra_quarantine_keys: dict[str, str] | None = None,
+    members: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    """Stream-aggregate CVR/RCV members inside a ZIP archive one member at a time."""
+    assert_cvr_source_allowed(
+        source_r2_key,
+        extra_quarantine_keys=extra_quarantine_keys,
+    )
+    frames: list[pd.DataFrame] = []
+    contests: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    precincts: dict[str, str] = {}
+    groups: dict[str, str] = {}
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        all_names = [n for n in zf.namelist() if not is_macos_junk_member(n)]
+        pii_hits = detect_pii_zip_members(all_names)
+        if pii_hits:
+            raise ValueError(f"pii_zip_members_blocked:{','.join(pii_hits[:3])}")
+
+        # Pass 1: load tiny Dominion JSON manifest lookups first when present.
+        for name in all_names:
+            base = name.rsplit("/", 1)[-1].lower()
+            if base == "contestmanifest.json":
+                _merge_dominion_manifest_dict(zf.read(name), contests)
+            elif base == "candidatemanifest.json":
+                _merge_dominion_manifest_dict(zf.read(name), candidates)
+            elif base == "precinctportionmanifest.json":
+                _merge_dominion_manifest_dict(zf.read(name), precincts)
+            elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
+                _merge_dominion_manifest_dict(zf.read(name), groups)
+
+        target_names = list(members) if members is not None else all_names
+        with tempfile.TemporaryDirectory(prefix="cvr_zip_mem_") as td:
+            td_root = Path(td)
+            for name in target_names:
+                if is_macos_junk_member(name):
+                    continue
+                low = name.lower()
+                base = low.rsplit("/", 1)[-1]
+                base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+                if "manifest" in base and base_no_comp.endswith(".json"):
+                    continue
+                if any(
+                    base_no_comp.endswith(skip_ext)
+                    for skip_ext in (
+                        ".pdf",
+                        ".png",
+                        ".jpg",
+                        ".jpeg",
+                        ".tif",
+                        ".tiff",
+                        ".md",
+                        ".html",
+                        ".htm",
+                        ".py",
+                        ".r",
+                        ".sh",
+                        ".doc",
+                        ".docx",
+                    )
+                ):
+                    continue
+                if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
+                    continue
+                if not any(
+                    base_no_comp.endswith(ext)
+                    for ext in (
+                        ".csv",
+                        ".tsv",
+                        ".txt",
+                        ".xlsx",
+                        ".xls",
+                        ".json",
+                        ".jsonl",
+                        ".ndjson",
+                        ".xml",
+                        ".cvr",
+                        *PREFLIB_EXTS,
+                    )
+                ):
+                    continue
+
+                tmp_member: Path | None = None
+                try:
+                    with zf.open(name, "r") as zfh:
+                        tmp_member = _write_stream_to_safe_path(zfh, td_root, name)
+                    part = parse_cvr_path(
+                        tmp_member,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        state_abbr=state_abbr,
+                        county_or_jurisdiction=county_or_jurisdiction,
+                        cycle=cycle,
+                        source_trust=source_trust,
+                        reconciled_vs_official=reconciled_vs_official,
+                        contest_lookup=contests,
+                        candidate_lookup=candidates,
+                        precinct_lookup=precincts,
+                        counting_group_lookup=groups,
+                        default_contest_name=Path(name).stem,
+                        extra_quarantine_keys=extra_quarantine_keys,
+                    )
+                    if not part.empty:
+                        frames.append(part)
+                except ValueError as exc:
+                    msg = str(exc)
+                    if any(tok in msg for tok in ("pii", "Refusing", "Unsafe")):
+                        raise
+                    continue
+                except Exception:
+                    continue
+                finally:
+                    if tmp_member is not None:
+                        tmp_member.unlink(missing_ok=True)
+
+    if not frames:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    return _sanitize_cvr_frame(pd.concat(frames, ignore_index=True), source_trust=source_trust)
+
+
+def parse_rcv_tar_xz(
+    tar_xz_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    county_or_jurisdiction: str = "",
+    cycle: int = 0,
+    source_trust: str = "unverified_third_party_mirror",
+    reconciled_vs_official: bool = False,
+    extra_quarantine_keys: dict[str, str] | None = None,
+) -> pd.DataFrame:
+    """Stream a ``.tar.xz`` RCV/CVR archive, dispatching PrefLib and vendor CVR members."""
+    assert_cvr_source_allowed(
+        source_r2_key,
+        extra_quarantine_keys=extra_quarantine_keys,
+    )
+    frames: list[pd.DataFrame] = []
+    contests: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    precincts: dict[str, str] = {}
+    groups: dict[str, str] = {}
+
+    open_mode = "r:xz" if str(tar_xz_path).lower().endswith(".xz") else "r:*"
+    with (
+        tarfile.open(tar_xz_path, open_mode) as tf,
+        tempfile.TemporaryDirectory(prefix="rcv_tar_mem_") as td,
+    ):
+        td_root = Path(td)
+        for member in tf:
+            if not member.isfile():
+                continue
+            if is_macos_junk_member(member.name):
+                continue
+            low = member.name.lower()
+            base = low.rsplit("/", 1)[-1]
+            if detect_pii_zip_members([member.name]):
+                raise ValueError(f"pii_tar_member_blocked:{member.name}")
+
+            # Capture Dominion lookup manifests if embedded sequentially.
+            if base in (
+                "contestmanifest.json",
+                "candidatemanifest.json",
+                "precinctportionmanifest.json",
+                "countinggroupmanifest.json",
+                "ballottypemanifest.json",
+            ):
+                fh = tf.extractfile(member)
+                if fh is not None:
+                    raw_m = fh.read()
+                    if base == "contestmanifest.json":
+                        _merge_dominion_manifest_dict(raw_m, contests)
+                    elif base == "candidatemanifest.json":
+                        _merge_dominion_manifest_dict(raw_m, candidates)
+                    elif base == "precinctportionmanifest.json":
+                        _merge_dominion_manifest_dict(raw_m, precincts)
+                    else:
+                        _merge_dominion_manifest_dict(raw_m, groups)
+                continue
+
+            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+            if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
+                fh = tf.extractfile(member)
+                if fh is None:
+                    continue
+                raw_toi = fh.read()
+                if raw_toi[:2] == b"\x1f\x8b":
+                    raw_toi = gzip.decompress(raw_toi)
+                elif raw_toi[:3] == b"BZh":
+                    raw_toi = bz2.decompress(raw_toi)
+                part = parse_preflib_toi_bytes(
+                    raw_toi,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    state_abbr=state_abbr,
+                    county_or_jurisdiction=county_or_jurisdiction,
+                    cycle=cycle,
+                    source_trust=source_trust,
+                    default_contest_name=Path(member.name).stem,
+                    reconciled_vs_official=reconciled_vs_official,
+                )
+                if not part.empty:
+                    frames.append(part)
+                continue
+
+            if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
+                continue
+            if not any(
+                base_no_comp.endswith(ext)
+                for ext in (
+                    ".csv",
+                    ".tsv",
+                    ".txt",
+                    ".xlsx",
+                    ".xls",
+                    ".json",
+                    ".jsonl",
+                    ".ndjson",
+                    ".xml",
+                    ".cvr",
+                )
+            ):
+                continue
+
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            tmp_member: Path | None = None
+            try:
+                tmp_member = _write_stream_to_safe_path(fh, td_root, member.name)
+                part = parse_cvr_path(
+                    tmp_member,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    state_abbr=state_abbr,
+                    county_or_jurisdiction=county_or_jurisdiction,
+                    cycle=cycle,
+                    source_trust=source_trust,
+                    reconciled_vs_official=reconciled_vs_official,
+                    contest_lookup=contests,
+                    candidate_lookup=candidates,
+                    precinct_lookup=precincts,
+                    counting_group_lookup=groups,
+                    default_contest_name=Path(member.name).stem,
+                    extra_quarantine_keys=extra_quarantine_keys,
+                )
+                if not part.empty:
+                    frames.append(part)
+            except ValueError as exc:
+                msg = str(exc)
+                if any(tok in msg for tok in ("pii", "Refusing", "Unsafe")):
+                    raise
+                continue
+            except Exception:
+                continue
+            finally:
+                if tmp_member is not None:
+                    tmp_member.unlink(missing_ok=True)
+
+    if not frames:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    return _sanitize_cvr_frame(pd.concat(frames, ignore_index=True), source_trust=source_trust)
+
+
+def _sql_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _sql_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _run_duckdb_json(duckdb_bin: str, sql: str, *, timeout: float = 120.0) -> list[dict[str, Any]]:
+    proc = subprocess.run(
+        [duckdb_bin, "-no-init", "-dark-mode", "-json"],
+        input=sql,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = sanitize_preview_text(proc.stderr.strip())[:300]
+        raise RuntimeError(f"DuckDB spatial query failed (exit {proc.returncode}): {err}")
+    out = proc.stdout.strip()
+    if not out:
+        return []
+    parsed = json.loads(out)
+    return parsed if isinstance(parsed, list) else []
+
+
+def _extract_source_crs_from_meta(layer_meta: dict[str, Any]) -> str:
+    """Resolve source CRS string for ``ST_Transform``; return ``''`` when already WGS84."""
+    gfields = layer_meta.get("geometry_fields") or []
+    if not gfields or not isinstance(gfields[0], dict):
+        return ""
+    crs = gfields[0].get("crs")
+    if not isinstance(crs, dict):
+        return ""
+    auth_name = str(crs.get("auth_name") or "").strip()
+    auth_code = str(crs.get("auth_code") or "").strip()
+    if auth_name and auth_code:
+        if (auth_name.upper(), auth_code.upper()) in {
+            ("EPSG", "4326"),
+            ("OGC", "CRS84"),
+            ("CRS", "84"),
+        }:
+            return ""
+        return f"{auth_name}:{auth_code}"
+    proj4 = str(crs.get("proj4") or "").strip()
+    if proj4:
+        low_p4 = proj4.lower()
+        if "+proj=longlat" in low_p4 and "+datum=wgs84" in low_p4:
+            return ""
+        return proj4
+    wkt = str(crs.get("wkt") or "").strip()
+    if wkt:
+        if 'AUTHORITY["EPSG","4326"]' in wkt and "PROJCS[" not in wkt and "PROJCRS[" not in wkt:
+            return ""
+        return wkt
+    return ""
+
+
+def _convert_single_gis_file_duckdb(
+    file_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    layer_name: str = "",
+    memory_limit: str = "2GB",
+    threads: int = 4,
+    timeout: float = 180.0,
+) -> pd.DataFrame:
+    """Read one ``.gpkg``, ``.shp``, ``.kml``, or ``.fgb`` file via DuckDB spatial CLI."""
+    duckdb_bin = shutil.which("duckdb")
+    if not duckdb_bin:
+        raise RuntimeError("duckdb CLI not found on PATH.")
+
+    src_sql = _sql_quote(str(file_path.resolve()))
+    meta_sql = (
+        f"LOAD spatial;\nSET geometry_always_xy = true;\nSELECT * FROM ST_Read_Meta({src_sql});\n"
+    )
+    meta_rows = _run_duckdb_json(duckdb_bin, meta_sql, timeout=60.0)
+    if not meta_rows:
+        raise RuntimeError(f"DuckDB ST_Read_Meta returned no metadata for {file_path.name}")
+
+    raw_layers = meta_rows[0].get("layers") or []
+    spatial_layers = [
+        ly for ly in raw_layers if isinstance(ly, dict) and (ly.get("geometry_fields") or [])
+    ]
+    if not spatial_layers:
+        raise RuntimeError(f"No spatial geometry layer found in {file_path.name}")
+
+    if layer_name:
+        selected_layers = [ly for ly in spatial_layers if str(ly.get("name") or "") == layer_name]
+        if not selected_layers:
+            raise RuntimeError(f"Requested GIS layer {layer_name!r} not found in {file_path.name}")
+    else:
+        selected_layers = spatial_layers
+
+    frames: list[pd.DataFrame] = []
+    with tempfile.TemporaryDirectory(prefix="gis_duckdb_") as td:
+        td_root = Path(td)
+        for ly_idx, ly in enumerate(selected_layers):
+            ly_name = str(ly.get("name") or "")
+            layer_arg = f", layer={_sql_quote(ly_name)}" if ly_name else ""
+            read_expr = f"ST_Read({src_sql}{layer_arg})"
+
+            desc_sql = (
+                "LOAD spatial;\n"
+                "SET geometry_always_xy = true;\n"
+                f"DESCRIBE SELECT * FROM {read_expr};\n"
+            )
+            desc_rows = _run_duckdb_json(duckdb_bin, desc_sql, timeout=60.0)
+            if not desc_rows:
+                continue
+
+            geom_col = ""
+            attr_cols: list[tuple[str, str]] = []
+            for drow in desc_rows:
+                cname = str(drow.get("column_name") or "")
+                ctype = str(drow.get("column_type") or "").upper()
+                if not geom_col and (
+                    ctype.startswith("GEOMETRY") or ctype in ("WKB_BLOB", "GEOMETRY")
+                ):
+                    geom_col = cname
+                elif ctype.startswith("GEOMETRY") or ctype in ("BLOB", "WKB_BLOB"):
+                    continue
+                else:
+                    attr_cols.append((cname, ctype))
+
+            if not geom_col:
+                continue
+
+            # Fail closed on voter/person PII columns; strip benign ArcGIS audit metadata cols.
+            kept_attr_names: list[str] = []
+            for cname, _ in attr_cols:
+                norm_c = normalize_col_name(cname)
+                if norm_c in _GIS_AUDIT_STRIP_COLS:
+                    continue
+                kept_attr_names.append(cname)
+
+            pii_hits = detect_pii_columns(kept_attr_names, entity_grain="public_facility")
+            if pii_hits:
+                raise ValueError(f"pii_columns_in_gis_layer:{','.join(pii_hits[:5])}")
+            assert_entity_grain_pii_clean(
+                pd.DataFrame(columns=kept_attr_names),
+                entity_grain="public_facility",
+                context=source_r2_key,
+            )
+
+            # Pick canonical feature_id column if available.
+            lower_attr_map = {c.lower(): c for c in kept_attr_names}
+            fid_col = next(
+                (lower_attr_map[cand] for cand in _GIS_FEATURE_ID_CANDS if cand in lower_attr_map),
+                None,
+            )
+            fid_expr = f"COALESCE(CAST({_sql_ident(fid_col)} AS VARCHAR), '')" if fid_col else "''"
+
+            # Pack non-geometry attributes cleanly to JSON string.
+            if kept_attr_names:
+                pack_items = ", ".join(
+                    f"{_sql_ident(c)} := {_sql_ident(c)}" for c in kept_attr_names
+                )
+                if len(selected_layers) > 1 and ly_name:
+                    pack_items += f', "_gis_layer" := {_sql_quote(ly_name)}'
+                props_expr = f"CAST(to_json(struct_pack({pack_items})) AS VARCHAR)"
+            elif len(selected_layers) > 1 and ly_name:
+                props_expr = (
+                    f'CAST(to_json(struct_pack("_gis_layer" := {_sql_quote(ly_name)})) AS VARCHAR)'
+                )
+            else:
+                props_expr = "'{}'"
+
+            src_crs = _extract_source_crs_from_meta(ly)
+            g_ident = _sql_ident(geom_col)
+            if src_crs:
+                g_expr = (
+                    f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
+                    f"ELSE ST_Transform(ST_Force2D({g_ident}), "
+                    f"{_sql_quote(src_crs)}, 'EPSG:4326', true) END"
+                )
+            else:
+                g_expr = (
+                    f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
+                    f"ELSE ST_Force2D({g_ident}) END"
+                )
+
+            out_pq = td_root / f"layer_{ly_idx}.parquet"
+            copy_sql = (
+                f"SET memory_limit = '{memory_limit}';\n"
+                f"SET threads = {int(threads)};\n"
+                "LOAD spatial;\n"
+                "SET geometry_always_xy = true;\n"
+                "COPY (\n"
+                f"  WITH src AS (SELECT * FROM {read_expr}),\n"
+                f"  norm AS (SELECT *, {g_expr} AS __g FROM src)\n"
+                "  SELECT\n"
+                f"    {_sql_quote(source_r2_key)} AS source_r2_key,\n"
+                f"    {_sql_quote(source_sha256)} AS source_sha256,\n"
+                "    (ROW_NUMBER() OVER () - 1)::BIGINT AS feature_index,\n"
+                f"    {fid_expr} AS feature_id,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN '' "
+                "ELSE CAST(ST_GeometryType(__g) AS VARCHAR) END AS geometry_type,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_XMin(__g) END AS lon_min,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_YMin(__g) END AS lat_min,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_XMax(__g) END AS lon_max,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_YMax(__g) END AS lat_max,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_X(ST_Centroid(__g)) END AS centroid_lon,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
+                "ELSE ST_Y(ST_Centroid(__g)) END AS centroid_lat,\n"
+                "    CASE\n"
+                "      WHEN __g IS NULL OR ST_IsEmpty(__g) THEN FALSE\n"
+                "      ELSE (\n"
+                "        ST_XMin(__g) BETWEEN -180.0 AND 180.0\n"
+                "        AND ST_XMax(__g) BETWEEN -180.0 AND 180.0\n"
+                "        AND ST_YMin(__g) BETWEEN -90.0 AND 90.0\n"
+                "        AND ST_YMax(__g) BETWEEN -90.0 AND 90.0\n"
+                "      )\n"
+                "    END AS coords_valid,\n"
+                f"    {props_expr} AS properties_json,\n"
+                "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN '{}' "
+                "ELSE CAST(ST_AsGeoJSON(__g) AS VARCHAR) END AS geometry_json\n"
+                "  FROM norm\n"
+                f") TO {_sql_quote(str(out_pq.resolve()))} (FORMAT PARQUET);\n"
+            )
+            proc = subprocess.run(
+                [duckdb_bin, "-no-init", "-dark-mode"],
+                input=copy_sql,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if proc.returncode != 0:
+                err = sanitize_preview_text(proc.stderr.strip())[:300]
+                raise RuntimeError(
+                    f"DuckDB spatial ST_Read/COPY failed on {file_path.name} "
+                    f"(layer={ly_name!r}, exit {proc.returncode}): {err}"
+                )
+            part_df = pd.read_parquet(out_pq)
+            out_pq.unlink(missing_ok=True)
+            if not part_df.empty:
+                part_df["geometry_type"] = (
+                    part_df["geometry_type"]
+                    .fillna("")
+                    .astype(str)
+                    .map(lambda t: _DUCKDB_GEOM_TYPE_MAP.get(t.upper(), t))
+                )
+                frames.append(part_df)
+
+    if not frames:
+        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+    combined = pd.concat(frames, ignore_index=True)
+    combined["feature_index"] = range(len(combined))
+    return combined.loc[:, list(GEOJSON_FEATURES_COLUMNS)]
+
+
+def convert_gis_to_geojson_silver(
+    gis_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_group: str = "",
+    source_trust: str = "official_or_primary",
+    layer_name: str = "",
+) -> pd.DataFrame:
+    """Convert ``.gpkg``, ``.gpkg.gz``, ``.shp``, shapefile ``.zip``, or ``.kml`` to Silver GeoJSON.
+
+    Emits exact ``GEOJSON_FEATURES_COLUMNS`` matching ``silver/v1/geojson/``. Reprojects
+    non-WGS84 layers to ``EPSG:4326`` via DuckDB spatial ``ST_Transform`` and enforces
+    WGS84 ``coords_valid`` bounds and public-facility PII column gates.
+    """
+    _ = (source_group, source_trust)
+    p = Path(gis_path)
+    low = p.name.lower()
+
+    # Handle .geojson / .geojson.gz directly via pure-Python parser with PII gate.
+    if low.endswith((".geojson", ".geojson.gz")):
+        raw = p.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
+        feats = obj.get("features") if isinstance(obj, dict) else []
+        if feats and isinstance(feats[0], dict):
+            prop_keys = [
+                str(k)
+                for k in (feats[0].get("properties") or {}).keys()
+                if normalize_col_name(str(k)) not in _GIS_AUDIT_STRIP_COLS
+            ]
+            pii_hits = detect_pii_columns(prop_keys, entity_grain="public_facility")
+            if pii_hits:
+                raise ValueError(f"pii_columns_in_geojson:{','.join(pii_hits[:5])}")
+            assert_entity_grain_pii_clean(
+                pd.DataFrame(columns=prop_keys),
+                entity_grain="public_facility",
+                context=source_r2_key,
+            )
+        return parse_geojson_features(obj, source_r2_key=source_r2_key, source_sha256=source_sha256)
+
+    # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz) by decompressing to temp dir.
+    if low.endswith(".gz"):
+        inner_name = p.name[:-3] or "layer.gpkg"
+        with tempfile.TemporaryDirectory(prefix="gis_gz_") as td:
+            inner_path = Path(td) / _safe_rel_path(inner_name).name
+            with gzip.open(p, "rb") as gzf, inner_path.open("wb") as out_fh:
+                shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+            return _convert_single_gis_file_duckdb(
+                inner_path,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                layer_name=layer_name,
+            )
+
+    # Handle ZIP containing .shp + sidecars (.dbf/.shx/.prj/.cpg) or .gpkg/.kml.
+    if low.endswith(".zip"):
+        with (
+            zipfile.ZipFile(p, "r") as zf,
+            tempfile.TemporaryDirectory(prefix="gis_zip_") as td,
+        ):
+            td_root = Path(td)
+            clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+            pii_hits = detect_pii_zip_members(clean_members)
+            if pii_hits:
+                raise ValueError(f"pii_zip_members_blocked:{','.join(pii_hits[:3])}")
+
+            gis_exts = (
+                ".shp",
+                ".dbf",
+                ".shx",
+                ".prj",
+                ".cpg",
+                ".sbn",
+                ".sbx",
+                ".gpkg",
+                ".kml",
+                ".fgb",
+                ".geojson",
+            )
+            extracted_targets: list[Path] = []
+            for m in clean_members:
+                if not m.lower().endswith(gis_exts):
+                    continue
+                with zf.open(m, "r") as zfh:
+                    ep = _write_stream_to_safe_path(zfh, td_root, m)
+                if ep.suffix.lower() in (".shp", ".gpkg", ".kml", ".fgb", ".geojson"):
+                    extracted_targets.append(ep)
+
+            if not extracted_targets:
+                raise RuntimeError(f"No GIS vector layers (.shp/.gpkg/.kml) found in {p.name}")
+
+            frames: list[pd.DataFrame] = []
+            for tgt in sorted(extracted_targets):
+                if tgt.suffix.lower() == ".geojson":
+                    part = convert_gis_to_geojson_silver(
+                        tgt,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        layer_name=layer_name,
+                    )
+                else:
+                    part = _convert_single_gis_file_duckdb(
+                        tgt,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        layer_name=layer_name,
+                    )
+                if not part.empty:
+                    frames.append(part)
+            if not frames:
+                return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+            combined = pd.concat(frames, ignore_index=True)
+            combined["feature_index"] = range(len(combined))
+            return combined.loc[:, list(GEOJSON_FEATURES_COLUMNS)]
+
+    return _convert_single_gis_file_duckdb(
+        p,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        layer_name=layer_name,
+    )
+
+
+def _zip_txt_member_looks_tabular(zf: zipfile.ZipFile, member_name: str) -> bool:
+    """Return True when a ``.txt`` zip member is structured delimited data rather than prose."""
+    base = member_name.rsplit("/", 1)[-1].lower()
+    if any(marker in base for marker in _PROSE_TXT_MARKERS):
+        return False
+    try:
+        with zf.open(member_name, "r") as fh:
+            raw = fh.read(16_384)
+        text = decode_text_bytes(raw)
+    except Exception:
+        return False
+    lines = [ln for ln in text.splitlines()[:12] if ln.strip()]
+    if len(lines) < 2:
+        return False
+    delim, _, _, cols, _ = sniff_csv_header_and_dialect(text)
+    if len(cols) < 2:
+        return False
+    counts = []
+    for ln in lines[:8]:
+        try:
+            counts.append(len(next(csv.reader([ln], delimiter=delim))))
+        except csv.Error:
+            counts.append(0)
+    modal_n, freq = Counter(counts).most_common(1)[0]
+    return modal_n >= 2 and freq >= min(3, len(lines))
+
+
+def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
+    """Inspect a ZIP archive cleanly and classify it into one canonical Wave 4A route.
+
+    Returns one of: ``cvr_zip``, ``shapefile_zip``, ``census_cd_pl_zip``,
+    ``pdf_bundle_zip``, ``tabular_zip``, ``json_zip``, or ``other_unparsed``.
+    """
+    low_key = (r2_key or "").lower()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+        pii_member_hits = detect_pii_zip_members(clean_members)
+
+        ext_counts: Counter[str] = Counter()
+        shp_members: list[str] = []
+        dbf_members: list[str] = []
+        gpkg_members: list[str] = []
+        kml_members: list[str] = []
+        census_cd_members: list[str] = []
+        pdf_members: list[str] = []
+        tabular_members: list[str] = []
+        json_members: list[str] = []
+        geojson_members: list[str] = []
+        xml_members: list[str] = []
+        preflib_members: list[str] = []
+        cvr_members: list[str] = []
+        has_dominion_manifest = False
+
+        for name in clean_members:
+            low = name.lower()
+            base = low.rsplit("/", 1)[-1]
+            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+            ext = ("." + base.rsplit(".", 1)[1]) if "." in base else ""
+            ext_counts[ext] += 1
+
+            if _CENSUS_CD_GEO_RE.search(base):
+                census_cd_members.append(name)
+            if base.endswith(".shp"):
+                shp_members.append(name)
+            elif base.endswith(".dbf"):
+                dbf_members.append(name)
+            elif base_no_comp.endswith(".gpkg"):
+                gpkg_members.append(name)
+            elif base_no_comp.endswith(".kml"):
+                kml_members.append(name)
+            elif base.endswith(".pdf"):
+                pdf_members.append(name)
+            elif base_no_comp.endswith(".geojson"):
+                geojson_members.append(name)
+            elif base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
+                json_members.append(name)
+                if base in (
+                    "contestmanifest.json",
+                    "candidatemanifest.json",
+                    "precinctportionmanifest.json",
+                    "countinggroupmanifest.json",
+                    "ballottypemanifest.json",
+                    "manifest.json",
+                ):
+                    has_dominion_manifest = True
+                if "cvrexport" in base or "cvr" in base:
+                    cvr_members.append(name)
+            elif base_no_comp.endswith(".xml"):
+                xml_members.append(name)
+                if "cvr" in base or "castvote" in base:
+                    cvr_members.append(name)
+            elif any(base_no_comp.endswith(pe) for pe in PREFLIB_EXTS) or base.endswith(".cvr"):
+                preflib_members.append(name)
+                cvr_members.append(name)
+            elif any(base.endswith(te) for te in TABULAR_EXTS) or any(
+                base.endswith(ce) for ce in COMPRESSED_TABULAR_SUFFIXES
+            ):
+                tabular_members.append(name)
+                if "cvrexport" in base or "_cvr" in base or base.startswith("cvr"):
+                    cvr_members.append(name)
+            elif base.endswith(".txt"):
+                if _zip_txt_member_looks_tabular(zf, name):
+                    tabular_members.append(name)
+
+        # Peek up to 5 delimited tabular members to detect hidden Dominion/ES&S CVRs!
+        peeked_tab = 0
+        for name in tabular_members:
+            if name in cvr_members or peeked_tab >= 5:
+                continue
+            low = name.lower()
+            if low.endswith((".xlsx", ".xls")):
+                continue
+            peeked_tab += 1
+            try:
+                with zf.open(name, "r") as fh:
+                    raw_head = fh.read(32_768)
+                if raw_head[:2] == b"\x1f\x8b":
+                    raw_head = gzip.decompress(raw_head)
+                elif raw_head[:3] == b"BZh":
+                    raw_head = bz2.decompress(raw_head)
+                txt = decode_text_bytes(raw_head)
+                if _text_sample_looks_cvr(txt):
+                    cvr_members.append(name)
+            except Exception:
+                continue
+
+        # Peek up to 3 JSON / XML members for Dominion JSON or Hart/NIST XML CVRs.
+        for name in json_members[:3]:
+            if name in cvr_members or "manifest" in name.lower():
+                continue
+            try:
+                with zf.open(name, "r") as fh:
+                    head_b = fh.read(8192)
+                head_s = head_b.decode("utf-8-sig", errors="replace")
+                if any(
+                    tok in head_s
+                    for tok in (
+                        '"Sessions"',
+                        '"CastVoteRecords"',
+                        '"PrecinctPortionId"',
+                        '"ballotInternalUuid"',
+                    )
+                ):
+                    cvr_members.append(name)
+                elif '"FeatureCollection"' in head_s and name not in geojson_members:
+                    geojson_members.append(name)
+            except Exception:
+                continue
+
+        for name in xml_members[:3]:
+            if name in cvr_members:
+                continue
+            try:
+                with zf.open(name, "r") as fh:
+                    head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
+                if any(tok in head_s for tok in ("<CastVoteRecord", "<CVR", "<HartCVR")):
+                    cvr_members.append(name)
+            except Exception:
+                continue
+
+    is_cvr_key = any(tok in low_key for tok in _CVR_PATH_MARKERS) and not any(
+        tok in low_key.rsplit("/", 1)[-1] for tok in ("guide", "readme", "codebook")
+    )
+    has_cvr_payload = bool(
+        cvr_members
+        or preflib_members
+        or (has_dominion_manifest and (json_members or xml_members))
+        or (is_cvr_key and (tabular_members or json_members or xml_members or preflib_members))
+    )
+
+    selected_members: list[str] = []
+    if census_cd_members:
+        kind = "census_cd_pl_zip"
+        selected_members = sorted(census_cd_members)
+    elif (shp_members and dbf_members) or gpkg_members or kml_members:
+        kind = "shapefile_zip"
+        selected_members = sorted(shp_members or gpkg_members or kml_members)
+    elif has_cvr_payload and (
+        bool(preflib_members)
+        or is_cvr_key
+        or has_dominion_manifest
+        or (tabular_members and len(cvr_members) >= len(tabular_members))
+        or (not tabular_members and bool(cvr_members))
+    ):
+        kind = "cvr_zip"
+        selected_members = sorted(
+            set(cvr_members or preflib_members or tabular_members or json_members or xml_members)
+        )
+    elif tabular_members:
+        kind = "tabular_zip"
+        selected_members = sorted(tabular_members)
+    elif geojson_members or json_members:
+        kind = "json_zip"
+        selected_members = sorted(geojson_members or json_members)
+    elif pdf_members:
+        kind = "pdf_bundle_zip"
+        selected_members = sorted(pdf_members)
+    else:
+        kind = "other_unparsed"
+
+    return {
+        "kind": kind,
+        "r2_key": r2_key,
+        "member_count": len(clean_members),
+        "members": clean_members[:200],
+        "pii_member_hits": pii_member_hits,
+        "selected_members": selected_members,
+        "cvr_members": sorted(set(cvr_members)),
+        "tabular_members": sorted(tabular_members),
+        "pdf_members": sorted(pdf_members),
+        "shp_members": sorted(shp_members),
+        "gpkg_members": sorted(gpkg_members),
+        "json_members": sorted(json_members),
+        "geojson_members": sorted(geojson_members),
+        "preflib_members": sorted(preflib_members),
+        "ext_counts": dict(ext_counts),
+    }
+
+
+def _dedupe_norm_cols(raw_cols: Sequence[Any]) -> list[str]:
+    seen: Counter[str] = Counter()
+    out: list[str] = []
+    for idx, col in enumerate(raw_cols):
+        base = normalize_col_name(str(col)) or f"col_{idx}"
+        seen[base] += 1
+        out.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+    return out
+
+
+def _prepare_clean_tabular_df(
+    df: pd.DataFrame,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_member: str = "",
+) -> tuple[pd.DataFrame | None, int, str]:
+    """Apply all P0 tabular guards (no CVRs, no PII, no corrupted headers, strip subtotals).
+
+    Returns ``(clean_df_or_None, subtotals_dropped, block_reason)``.
+    ``block_reason == "route_to_cvr"`` signals the caller to aggregate as CVR instead.
+    """
+    if df.empty:
+        return None, 0, "empty_table"
+
+    raw_cols = [str(c) for c in df.columns]
+    if any("\ufffd" in c or "\x00" in c for c in raw_cols):
+        return None, 0, "corrupted_utf_header"
+
+    clean = df.copy()
+    clean.columns = _dedupe_norm_cols(raw_cols)
+    for col in clean.columns:
+        if pd.api.types.is_object_dtype(clean[col]) or pd.api.types.is_string_dtype(clean[col]):
+            clean[col] = clean[col].map(lambda v: "" if pd.isna(v) else str(v))
+
+    pii_hits = detect_pii_columns(list(clean.columns), entity_grain="voter_aggregate")
+    if pii_hits:
+        return None, 0, f"pii_col_gate:{','.join(pii_hits[:3])}"
+    try:
+        assert_entity_grain_pii_clean(
+            clean,
+            entity_grain="voter_aggregate",
+            context=f"{source_r2_key}:{source_member}",
+        )
+    except ValueError:
+        return None, 0, "pii_entity_grain_gate"
+
+    if _dataframe_has_ssn_values(clean):
+        return None, 0, "pii_ssn_value_gate"
+
+    if is_ballot_level_cvr_dataframe(clean):
+        return None, 0, "route_to_cvr"
+
+    clean, dropped_n = drop_subtotal_rows(clean)
+    if clean.empty:
+        return None, dropped_n, "only_subtotal_rows"
+
+    clean = clean.reset_index(drop=True)
+    prov: dict[str, Any] = {
+        "_source_r2_key": [source_r2_key] * len(clean),
+        "_source_sha256": [source_sha256] * len(clean),
+    }
+    if source_member:
+        prov["_source_member"] = [source_member] * len(clean)
+    clean = pd.concat([clean, pd.DataFrame(prov)], axis=1)
+    return clean, dropped_n, ""
+
+
+def _read_delimited_text_to_df(text: str, *, is_census_geo: bool = False) -> pd.DataFrame:
+    """Parse decoded delimited text (or headerless pipe-delimited Census CD geo2020)."""
+    stripped = text.lstrip()
+    if not stripped or stripped.startswith(("\\section", "\\subsection", "<!DOCTYPE", "<html")):
+        raise ValueError("non_tabular_prose_or_html")
+
+    if is_census_geo:
+        first_line = stripped.splitlines()[0]
+        delim = "|" if "|" in first_line else ","
+        first_cells = next(csv.reader([first_line], delimiter=delim))
+        has_header = bool(first_cells and first_cells[0].strip().upper() == "FILEID")
+        if has_header:
+            return pd.read_csv(
+                io.StringIO(text),
+                sep=delim,
+                dtype=str,
+                keep_default_na=False,
+                index_col=False,
+                on_bad_lines="skip",
+            )
+        df = pd.read_csv(
+            io.StringIO(text),
+            sep=delim,
+            header=None,
+            dtype=str,
+            keep_default_na=False,
+            index_col=False,
+            on_bad_lines="skip",
+        )
+        col_names = [
+            _CENSUS_GEO2020_HEAD_COLS[i] if i < len(_CENSUS_GEO2020_HEAD_COLS) else f"geo_col_{i}"
+            for i in range(len(df.columns))
+        ]
+        df.columns = col_names
+        return df
+
+    delim, hdr_idx, hdr_span, _, vendor = sniff_csv_header_and_dialect(text[:16_384])
+    if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
+        raise ValueError("route_to_cvr")
+
+    eff_delim = delim or ","
+    sample_lines = [ln for ln in text[:16_384].splitlines() if ln.strip()]
+    if sample_lines:
+        try:
+            row0 = next(csv.reader([sample_lines[0]], delimiter=eff_delim))
+            row1 = (
+                next(csv.reader([sample_lines[1]], delimiter=eff_delim))
+                if len(sample_lines) >= 2
+                else None
+            )
+        except csv.Error:
+            row0, row1 = [], None
+        if row0 and is_headerless_first_row(row0, row1):
+            df = pd.read_csv(
+                io.StringIO(text),
+                sep=eff_delim,
+                header=None,
+                dtype=str,
+                keep_default_na=False,
+                index_col=False,
+                on_bad_lines="skip",
+            )
+            df.columns = [f"col_{i}" for i in range(len(df.columns))]
+            return df
+
+    return pd.read_csv(
+        io.StringIO(text),
+        sep=eff_delim,
+        skiprows=max(int(hdr_idx), 0),
+        dtype=str,
+        keep_default_na=False,
+        index_col=False,
+        on_bad_lines="skip",
+    )
+
+
+def unpack_bz2_tabular_or_cvr(
+    bz2_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    source_trust: str = "official_or_primary",
+) -> tuple[str, pd.DataFrame, int, str]:
+    """Unpack a ``.csv.bz2``/``.tsv.bz2``/``.bz2`` file safely into ``tabular`` or ``cvr``.
+
+    Returns ``(target_family, dataframe, subtotals_dropped, skip_reason)`` where
+    ``target_family`` is ``"tabular"``, ``"cvr_canonical"``, or ``"skipped"``.
+    """
+    with bz2.open(bz2_path, "rb") as fh:
+        head_raw = fh.read(65_536)
+    if not head_raw.strip():
+        return "skipped", pd.DataFrame(), 0, "empty_bz2"
+    try:
+        head_txt = decode_text_bytes(head_raw)
+    except ValueError as exc:
+        return "skipped", pd.DataFrame(), 0, str(exc)
+
+    pii_hits = _text_sample_pii_columns(head_txt)
+    if pii_hits:
+        return "skipped", pd.DataFrame(), 0, f"pii_col_gate:{','.join(pii_hits[:3])}"
+
+    if _text_sample_looks_cvr(head_txt):
+        cvr_df = parse_cvr_path(
+            bz2_path,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            state_abbr=state_abbr,
+            source_trust=source_trust,
+        )
+        if cvr_df.empty:
+            return "skipped", pd.DataFrame(), 0, "empty_cvr"
+        return "cvr_canonical", cvr_df, 0, ""
+
+    with bz2.open(bz2_path, "rb") as fh:
+        full_raw = fh.read()
+    text = decode_text_bytes(full_raw)
+    try:
+        df = _read_delimited_text_to_df(text)
+    except ValueError as exc:
+        if str(exc) == "route_to_cvr":
+            cvr_df = parse_cvr_path(
+                bz2_path,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                state_abbr=state_abbr,
+                source_trust=source_trust,
+            )
+            if cvr_df.empty:
+                return "skipped", pd.DataFrame(), 0, "empty_cvr"
+            return "cvr_canonical", cvr_df, 0, ""
+        return "skipped", pd.DataFrame(), 0, str(exc)
+
+    clean, dropped_n, reason = _prepare_clean_tabular_df(
+        df,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+    )
+    if reason == "route_to_cvr":
+        cvr_df = parse_cvr_path(
+            bz2_path,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            state_abbr=state_abbr,
+            source_trust=source_trust,
+        )
+        if cvr_df.empty:
+            return "skipped", pd.DataFrame(), 0, "empty_cvr"
+        return "cvr_canonical", cvr_df, 0, ""
+    if clean is None:
+        return "skipped", pd.DataFrame(), dropped_n, reason
+    return "tabular", clean, dropped_n, ""
+
+
+def unpack_tabular_zip(
+    zip_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    source_trust: str = "official_or_primary",
+    members: Sequence[str] | None = None,
+    is_census_geo: bool = False,
+) -> dict[str, Any]:
+    """Unpack tabular members from a ZIP, failing closed on PII and rerouting hidden CVRs.
+
+    Returns a dict with keys ``tabular_df``, ``cvr_df``, ``subtotals_dropped``,
+    ``pii_blocked_members``, ``cvr_rerouted_members``, and ``skipped_members``.
+    """
+    tabular_frames: list[pd.DataFrame] = []
+    cvr_frames: list[pd.DataFrame] = []
+    subtotals_dropped = 0
+    pii_blocked: list[str] = []
+    cvr_rerouted: list[str] = []
+    skipped_members: list[dict[str, str]] = []
+
+    with (
+        zipfile.ZipFile(zip_path, "r") as zf,
+        tempfile.TemporaryDirectory(prefix="tab_zip_mem_") as td,
+    ):
+        td_root = Path(td)
+        all_clean = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+        zip_pii = detect_pii_zip_members(all_clean)
+        if zip_pii:
+            raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
+
+        targets = list(members) if members is not None else all_clean
+        for name in targets:
+            if is_macos_junk_member(name):
+                continue
+            low = name.lower()
+            base = low.rsplit("/", 1)[-1]
+            if not is_census_geo:
+                if base.endswith(".txt") and not _zip_txt_member_looks_tabular(zf, name):
+                    continue
+                if not (
+                    any(base.endswith(ext) for ext in TABULAR_EXTS)
+                    or any(base.endswith(ext) for ext in COMPRESSED_TABULAR_SUFFIXES)
+                    or base.endswith(".txt")
+                ):
+                    continue
+
+            tmp_member: Path | None = None
+            try:
+                with zf.open(name, "r") as zfh:
+                    tmp_member = _write_stream_to_safe_path(zfh, td_root, name)
+
+                if base.endswith((".xlsx", ".xls")):
+                    sheets = read_excel_workbook_calamine(tmp_member)
+                    is_cvr_wb = False
+                    sheet_frames: list[pd.DataFrame] = []
+                    for sname, sdf in sheets.items():
+                        if sdf.empty:
+                            continue
+                        pii_s = detect_pii_columns(
+                            [str(c) for c in sdf.columns], entity_grain="voter_aggregate"
+                        )
+                        if pii_s:
+                            pii_blocked.append(f"{name}::{sname}")
+                            skipped_members.append(
+                                {"member": name, "reason": f"pii_col_gate:{','.join(pii_s[:3])}"}
+                            )
+                            continue
+                        buf = io.StringIO()
+                        sdf.head(8).to_csv(buf, index=False)
+                        if is_ballot_level_cvr_dataframe(sdf) or _looks_dominion_4row_lines(
+                            buf.getvalue().splitlines()
+                        ):
+                            is_cvr_wb = True
+                            break
+                        clean_s, dropped_s, reason_s = _prepare_clean_tabular_df(
+                            sdf,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_member=f"{name}::{sname}",
+                        )
+                        subtotals_dropped += dropped_s
+                        if reason_s == "route_to_cvr":
+                            is_cvr_wb = True
+                            break
+                        if reason_s.startswith("pii_"):
+                            pii_blocked.append(f"{name}::{sname}")
+                            skipped_members.append({"member": name, "reason": reason_s})
+                            continue
+                        if clean_s is not None:
+                            sheet_frames.append(clean_s)
+                    if is_cvr_wb:
+                        cvr_df = aggregate_ess_xlsx_cvr(
+                            tmp_member,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=state_abbr,
+                        )
+                        cvr_df = _sanitize_cvr_frame(cvr_df, source_trust=source_trust)
+                        if not cvr_df.empty:
+                            cvr_frames.append(cvr_df)
+                            cvr_rerouted.append(name)
+                    else:
+                        tabular_frames.extend(sheet_frames)
+                    continue
+
+                # Delimited text member (.csv, .tsv, .txt, .gz, .bz2, or Census geo2020.cd*)
+                raw_bytes = tmp_member.read_bytes()
+                if raw_bytes[:2] == b"\x1f\x8b":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                elif raw_bytes[:3] == b"BZh":
+                    raw_bytes = bz2.decompress(raw_bytes)
+                text = decode_text_bytes(raw_bytes)
+
+                pii_head = _text_sample_pii_columns(text[:32_768])
+                if pii_head:
+                    pii_blocked.append(name)
+                    skipped_members.append(
+                        {"member": name, "reason": f"pii_col_gate:{','.join(pii_head[:3])}"}
+                    )
+                    continue
+
+                if not is_census_geo and _text_sample_looks_cvr(text[:32_768]):
+                    cvr_df = parse_cvr_path(
+                        tmp_member,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        state_abbr=state_abbr,
+                        source_trust=source_trust,
+                    )
+                    if not cvr_df.empty:
+                        cvr_frames.append(cvr_df)
+                        cvr_rerouted.append(name)
+                    continue
+
+                raw_df = _read_delimited_text_to_df(text, is_census_geo=is_census_geo)
+                clean_df, dropped_n, reason = _prepare_clean_tabular_df(
+                    raw_df,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    source_member=name,
+                )
+                subtotals_dropped += dropped_n
+                if reason == "route_to_cvr":
+                    cvr_df = parse_cvr_path(
+                        tmp_member,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        state_abbr=state_abbr,
+                        source_trust=source_trust,
+                    )
+                    if not cvr_df.empty:
+                        cvr_frames.append(cvr_df)
+                        cvr_rerouted.append(name)
+                elif reason.startswith("pii_"):
+                    pii_blocked.append(name)
+                    skipped_members.append({"member": name, "reason": reason})
+                elif clean_df is not None:
+                    tabular_frames.append(clean_df)
+                else:
+                    skipped_members.append({"member": name, "reason": reason})
+            except Exception as exc:
+                skipped_members.append(
+                    {"member": name, "reason": sanitize_preview_text(str(exc))[:120]}
+                )
+            finally:
+                if tmp_member is not None:
+                    tmp_member.unlink(missing_ok=True)
+
+    if tabular_frames:
+        union_cols = set().union(*(f.columns for f in tabular_frames))
+        total_rows = sum(len(f) for f in tabular_frames)
+        if len(tabular_frames) > 1 and (
+            len(union_cols) > 120 or (len(union_cols) * total_rows) > 15_000_000
+        ):
+            # Heterogeneous multi-schema ZIP (e.g. GitHub repo dumps): avoid O(rows * union_cols)
+            # sparse NaN explosion by packing each member's rows into lossless JSON payloads.
+            folded_rows: list[dict[str, str]] = []
+            prov_cols = {"_source_r2_key", "_source_sha256", "_source_member"}
+            for frame in tabular_frames:
+                data_cols = [c for c in frame.columns if c not in prov_cols]
+                cols_json = json.dumps(data_cols, ensure_ascii=False)
+                src_rk = str(frame["_source_r2_key"].iloc[0]) if "_source_r2_key" in frame else ""
+                src_sha = str(frame["_source_sha256"].iloc[0]) if "_source_sha256" in frame else ""
+                src_mem = str(frame["_source_member"].iloc[0]) if "_source_member" in frame else ""
+                for rec in frame[data_cols].fillna("").astype(str).to_dict(orient="records"):
+                    folded_rows.append(
+                        {
+                            "_source_r2_key": src_rk,
+                            "_source_sha256": src_sha,
+                            "_source_member": src_mem,
+                            "source_cols_json": cols_json,
+                            "row_json": json.dumps(rec, ensure_ascii=False),
+                        }
+                    )
+            tab_out = pd.DataFrame(folded_rows)
+        else:
+            tab_out = pd.concat(tabular_frames, ignore_index=True, sort=False)
+            for col in tab_out.columns:
+                if pd.api.types.is_object_dtype(tab_out[col]) or pd.api.types.is_string_dtype(
+                    tab_out[col]
+                ):
+                    tab_out[col] = tab_out[col].fillna("").astype(str)
+    else:
+        tab_out = pd.DataFrame()
+    cvr_out = (
+        _sanitize_cvr_frame(pd.concat(cvr_frames, ignore_index=True), source_trust=source_trust)
+        if cvr_frames
+        else pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    )
+    return {
+        "tabular_df": tab_out,
+        "cvr_df": cvr_out,
+        "subtotals_dropped": subtotals_dropped,
+        "pii_blocked_members": pii_blocked,
+        "cvr_rerouted_members": cvr_rerouted,
+        "skipped_members": skipped_members,
+    }
+
+
+def _flatten_json_record(obj: dict[str, Any]) -> dict[str, str]:
+    """Flatten a single JSON object (unwrapping 1-key wrappers like ``{"bill": {...}}``)."""
+    target = obj
+    if len(obj) == 1:
+        sole_val = next(iter(obj.values()))
+        if isinstance(sole_val, dict):
+            target = sole_val
+    out: dict[str, str] = {}
+    for k, v in target.items():
+        if v is None:
+            out[str(k)] = ""
+        elif isinstance(v, (dict, list)):
+            out[str(k)] = json.dumps(v, sort_keys=True)
+        else:
+            out[str(k)] = str(v)
+    return out
+
+
+def unpack_json_zip(
+    zip_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    max_members: int = 5000,
+) -> dict[str, Any]:
+    """Unpack GeoJSON or flat JSON members from a ZIP archive with strict PII gating."""
+    geo_frames: list[pd.DataFrame] = []
+    flat_rows: list[dict[str, str]] = []
+    pii_blocked: list[str] = []
+    skipped_members: list[dict[str, str]] = []
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+        zip_pii = detect_pii_zip_members(clean_members)
+        if zip_pii:
+            raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
+
+        seen = 0
+        for name in clean_members:
+            low = name.lower()
+            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low.rsplit("/", 1)[-1])
+            if not base_no_comp.endswith((".json", ".geojson")):
+                continue
+            if max_members and seen >= max_members:
+                break
+            seen += 1
+            try:
+                raw = zf.read(name)
+                if raw[:2] == b"\x1f\x8b":
+                    raw = gzip.decompress(raw)
+                elif raw[:3] == b"BZh":
+                    raw = bz2.decompress(raw)
+                obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
+            except Exception as exc:
+                skipped_members.append(
+                    {"member": name, "reason": sanitize_preview_text(str(exc))[:100]}
+                )
+                continue
+
+            if isinstance(obj, dict) and obj.get("type") == "FeatureCollection":
+                feats = obj.get("features") or []
+                if feats and isinstance(feats[0], dict):
+                    pkeys = [
+                        str(k)
+                        for k in (feats[0].get("properties") or {}).keys()
+                        if normalize_col_name(str(k)) not in _GIS_AUDIT_STRIP_COLS
+                    ]
+                    if detect_pii_columns(pkeys, entity_grain="public_facility"):
+                        pii_blocked.append(name)
+                        continue
+                    try:
+                        assert_entity_grain_pii_clean(
+                            pd.DataFrame(columns=pkeys),
+                            entity_grain="public_facility",
+                            context=f"{source_r2_key}:{name}",
+                        )
+                    except ValueError:
+                        pii_blocked.append(name)
+                        continue
+                gdf = parse_geojson_features(
+                    obj, source_r2_key=source_r2_key, source_sha256=source_sha256
+                )
+                if not gdf.empty:
+                    geo_frames.append(gdf)
+                continue
+
+            records: list[dict[str, Any]] = []
+            if isinstance(obj, dict):
+                records = [obj]
+            elif isinstance(obj, list):
+                records = [r for r in obj if isinstance(r, dict)]
+
+            for rec in records:
+                flat = _flatten_json_record(rec)
+                if not flat:
+                    continue
+                if detect_pii_columns(list(flat.keys()), entity_grain="voter_aggregate"):
+                    pii_blocked.append(name)
+                    break
+                flat["_source_member"] = name
+                flat_rows.append(flat)
+
+    geo_out = (
+        pd.concat(geo_frames, ignore_index=True)
+        if geo_frames
+        else pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+    )
+    if not geo_out.empty:
+        geo_out["feature_index"] = range(len(geo_out))
+
+    tab_out = pd.DataFrame()
+    if flat_rows:
+        raw_tab = pd.DataFrame(flat_rows)
+        clean_tab, _, reason = _prepare_clean_tabular_df(
+            raw_tab,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+        )
+        if clean_tab is not None:
+            tab_out = clean_tab
+        elif reason.startswith("pii_"):
+            pii_blocked.append(source_r2_key)
+
+    return {
+        "geojson_df": geo_out,
+        "tabular_df": tab_out,
+        "pii_blocked_members": pii_blocked,
+        "skipped_members": skipped_members,
+    }
+
+
+def extract_pdf_bundle_archive(
+    archive_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_group: str = "",
+    source_trust: str = "official_or_primary",
+    max_pages: int = 80,
+) -> dict[str, Any]:
+    """Stream PDFs one-by-one from a ``.zip`` or ``.tar.gz`` bundle into ``pdf_tables`` results."""
+    results: list[PdfExtractionResult] = []
+    pii_blocked: list[str] = []
+    ocr_queue: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    low = archive_path.name.lower()
+    is_zip = low.endswith(".zip")
+
+    with tempfile.TemporaryDirectory(prefix="pdf_bundle_mem_") as td:
+        td_root = Path(td)
+
+        def _handle_pdf_member(member_name: str, src_fh: Any) -> None:
+            if is_macos_junk_member(member_name) or not member_name.lower().endswith(".pdf"):
+                return
+            if detect_pii_zip_members([member_name]):
+                pii_blocked.append(member_name)
+                return
+            clean_mem = _safe_rel_path(member_name).as_posix()
+            tmp_pdf: Path | None = None
+            try:
+                tmp_pdf = _write_stream_to_safe_path(src_fh, td_root, member_name)
+                res = extract_pdf_document(
+                    tmp_pdf,
+                    source_r2_key=f"{source_r2_key}::{clean_mem}",
+                    source_sha256=source_sha256,
+                    source_group=source_group,
+                    source_trust=source_trust,
+                    max_pages=max_pages,
+                )
+            except Exception as exc:
+                skipped.append(
+                    {
+                        "member": clean_mem,
+                        "reason": sanitize_preview_text(str(exc))[:120],
+                    }
+                )
+                return
+            finally:
+                if tmp_pdf is not None:
+                    tmp_pdf.unlink(missing_ok=True)
+
+            if res.pii_flagged:
+                pii_blocked.append(clean_mem)
+                return
+            if res.needs_ocr:
+                ocr_queue.append(
+                    {
+                        "source_r2_key": res.summary["source_r2_key"],
+                        "page_count": res.summary["page_count"],
+                        "mean_chars_per_page": res.summary["mean_chars_per_page"],
+                    }
+                )
+            results.append(res)
+
+        if is_zip:
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                clean_names = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+                zip_pii = detect_pii_zip_members(clean_names)
+                if zip_pii:
+                    raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
+                for m in clean_names:
+                    if not m.lower().endswith(".pdf"):
+                        continue
+                    with zf.open(m, "r") as zfh:
+                        _handle_pdf_member(m, zfh)
+        else:
+            with tarfile.open(archive_path, "r:*") as tf:
+                for member in tf:
+                    if not member.isfile():
+                        continue
+                    if is_macos_junk_member(member.name):
+                        continue
+                    if not member.name.lower().endswith(".pdf"):
+                        continue
+                    fh = tf.extractfile(member)
+                    if fh is not None:
+                        _handle_pdf_member(member.name, fh)
+
+    return {
+        "results": results,
+        "pii_blocked": pii_blocked,
+        "ocr_queue": ocr_queue,
+        "skipped": skipped,
+    }
