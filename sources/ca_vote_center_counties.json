@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "CA", "name": "raw.county"}}}}],
+      "quality": [{"id": "every_county", "description": "All 58 counties.", "type": "library", "metric": "rowCount", "mustBe": 58}],
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},

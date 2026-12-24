@@ -29,6 +29,7 @@ import python_calamine
 PRIVATE = re.compile(
     r"birth|(^|[^a-z])(dob|ssn)([^a-z]|$)|voter_?(id|name)|(first|last)_?name", re.IGNORECASE
 )
+CONTRACTS = Path(__file__).parent / "sources"
 PAGE = 50_000
 RETRY_WAITS = (5, 30)  # seconds
 GZIP = b"\x1f\x8b"
@@ -288,9 +289,13 @@ def read_json(content: bytes, read: dict) -> pa.Table:
     """A list of records. `rows` names the part of the answer that holds it."""
     found = json.loads(content)
     names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
+    found = found[read["rows"]] if "rows" in read else found
+    # A record can leave out an empty value, so a name is wrong only when no record has it.
+    if "columns" in read and found and (absent := set(names) - set().union(*found)):
+        raise ValueError(f"no record has {', '.join(sorted(absent))}")
     records = [
         [";".join(map(str, v)) if isinstance(v := record.get(name), list) else v for name in names]
-        for record in (found[read["rows"]] if "rows" in read else found)
+        for record in found
     ]
     return rows_table(names, records)
 
@@ -393,6 +398,29 @@ def place(server: dict) -> str:
     return server.get("location") or server["path"]
 
 
+def refuse_absent(contract: dict, files: list[tuple[dict, list[str]]]) -> None:
+    """Every file has what each column of the contract is made from, or its `absent` names the column.
+
+    A setting that lists the file's `columns` has said what it holds. Without this check, a column
+    that a publisher renamed in one file would be empty for that file.
+    """
+    every = {name for _, names in files for name in names}
+    made_from = {
+        column["name"]: every
+        & set(re.findall(r"[a-z_0-9]+", column.get("transformLogic", column["name"].lower())))
+        for column in contract["schema"][0]["properties"]
+    }
+    for read, names in files:
+        if "columns" in read:
+            continue
+        absent = [name for name, parts in made_from.items() if parts and parts.isdisjoint(names)]
+        if absent != read.get("absent", []):
+            raise ValueError(
+                f"the file with {read.get('add')} has nothing for {absent or 'no column'}, "
+                f"but its `absent` names {read.get('absent', 'none')}"
+            )
+
+
 def main() -> None:
     asked = json.load(sys.stdin)
     folder, files = Path(asked["downloads"]), asked["files"]
@@ -404,13 +432,21 @@ def main() -> None:
 
     with ThreadPoolExecutor(8) as pool:
         found = dict(zip(different, pool.map(get, different.values()), strict=True))
-    answers = []
+    answers, tables = [], {}
     for i, file in enumerate(files):
         raw, record = found[asks[i]]
         path = folder / f"{file['table']}_{i}.parquet"
         table = raw_table(place(file["server"]), file["read"], raw.read_bytes())
         pq.write_table(table, path)
+        tables.setdefault(file["table"], []).append((file["read"], table.column_names))
         answers.append({"path": str(path), "record": record})
+    for name, read in tables.items():
+        if len(read) > 1:
+            contract = json.loads((CONTRACTS / f"{name}.json").read_text())
+            try:
+                refuse_absent(contract, read)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
     json.dump({"files": answers}, sys.stdout)
 
 

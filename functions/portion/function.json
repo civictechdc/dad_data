@@ -3,7 +3,7 @@
   "version": "1",
   "kind": "scalar",
   "description": "A share from 0 to 1, whether it is written as 0.39, 39.4 or 39.4%. A number above 1 is read as a percent.",
-  "expression": "CASE WHEN written LIKE '%\\%%' OR number(written) > 1 THEN number(replace(written, '%', '')) / 100 ELSE number(written) END",
+  "expression": "CASE WHEN written LIKE '%\\%%' OR number(replace(written, '%', '')) > 1 THEN number(replace(written, '%', '')) / 100 ELSE number(written) END",
   "arguments": [
     {
       "name": "written",

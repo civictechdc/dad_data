@@ -26,6 +26,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "NJ", "name": "rtrim(raw.county, '*')"}}, "where": "county.county_fips_2022 IS NOT NULL"}}],
+      "quality": [{"id": "every_county", "description": "Each election or year must have all 21 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", count(DISTINCT county_fips_2022) AS counties FROM ${object} GROUP BY ALL HAVING count(DISTINCT county_fips_2022) <> 21) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},

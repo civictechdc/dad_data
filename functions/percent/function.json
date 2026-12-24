@@ -2,8 +2,8 @@
   "name": "percent",
   "version": "1",
   "kind": "scalar",
-  "description": "A percent written as text, such as 8.20%, as a share. Empty when it has no % sign.",
-  "expression": "CASE WHEN strpos(written, '%') > 0 THEN measure(written) / 100 END",
+  "description": "A percent written as text, such as 8.20%, as a share. A number with no % sign stops the build, because it could already be a share.",
+  "expression": "CASE WHEN strpos(written, '%') > 0 THEN measure(written) / 100 WHEN number(written) IS NOT NULL THEN CAST(concat(written, ' has no % sign') AS DOUBLE) END",
   "arguments": [
     {
       "name": "written",
@@ -22,7 +22,7 @@
           "100%"
         ],
         [
-          "0.6"
+          "n/a"
         ],
         [
           ""

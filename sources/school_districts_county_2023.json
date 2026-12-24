@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"students": "CASE WHEN whole(raw.enrollment) >= 0 THEN whole(raw.enrollment) END", "schools": "CASE WHEN whole(raw.number_of_schools) >= 0 THEN whole(raw.number_of_schools) END"}, "join": {"county_code": {"code": "lpad(raw.county_code, 5, '0')"}}, "where": "county.county_fips_2022 IS NOT NULL", "group": true}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 3136}],
       "properties": [
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "state_fips", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/state_fips.json"}], "required": true},

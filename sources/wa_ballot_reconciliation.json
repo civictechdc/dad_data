@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sos.wa.gov/elections/data-research"}],
   "servers": [
-    {"server": "all-years", "type": "api", "location": "https://www.sos.wa.gov/sites/default/files/2026-12/Reconciliation%20All%20Years.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Data"}}]}
+    {"server": "all-years", "type": "api", "location": "https://www.sos.wa.gov/sites/default/files/2026-12/Reconciliation%20All%20Years.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Data", "missing": ["?"]}}]}
   ],
   "schema": [
     {

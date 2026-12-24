@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "PA", "name": "raw.county"}}, "where": "county <> 'TOTAL'"}}],
+      "quality": [{"id": "every_county", "description": "Each election or year must have all 67 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"election_type\", count(DISTINCT county_fips_2022) AS counties FROM ${object} GROUP BY ALL HAVING count(DISTINCT county_fips_2022) <> 67) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "election_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of election: primary or general.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},

@@ -20,6 +20,7 @@
       "logicalType": "object",
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [{"id": "every_place", "description": "The file covers fixed years, so its number of places never changes.", "type": "library", "metric": "rowCount", "mustBe": 3235}],
       "properties": [
         {"name": "county_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The county's five-digit Census code.", "required": true, "primaryKey": true, "transformLogic": "raw.fips"},
         {"name": "ers_fips_code", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The same code, under the name that the Department of Agriculture uses.", "required": true, "transformLogic": "raw.fips"},
