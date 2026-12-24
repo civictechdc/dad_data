@@ -66,7 +66,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2006 2010,KY MN SC,eavs_turnout
 state_total_fits,mart_3_list_maintenance_policy,2008,AL,eavs_confnotc_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,mart_3_list_maintenance_policy,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
-state_total_fits,mart_2_mail_rejection_lost_votes,2008,WI,eavs_mail_rej_tot,Wrong in the federal survey file. Returned and rejected ballots are swapped (WI_2008_MAIL_RET_REJ_COLUMN_SWAP). The tables leave the rates empty.
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_ev,There was no early voting yet. It began in 2022.
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2014 2016 2020 2024,OR,eavs_turnout_mail,"Everyone votes by mail. Which of the two survey questions on mail voters holds them changes from year to year, so this one alone is not a trend."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2014 2016,WA,eavs_turnout_mail,The state votes by mail. Its voters are under the survey question on all-mail places from 2010.
@@ -134,10 +133,8 @@ place_fits_its_past,mart_4_polling_access_voter_exp,2024,OH,39097 39157,The fede
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,KY,21187,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,NC,37095,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2004,PA,42057,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,mart_2_mail_rejection_lost_votes,2008,KS,20023,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,MS,28049,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2010,NY,36065,"Counted and rejected ballots add up to about what the county got back, as it filed them."
-mail_rejections_fit,mart_2_mail_rejection_lost_votes,2012,TX,48119,"Counted and rejected ballots add up to about what the county got back, as it filed them."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2014,NY,36047,"The county filed 5,080 counted and 2,551 rejected of 8,151 returned."
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2014,TX,48395,The county filed 357 counted and 216 rejected of 591 returned.
 mail_rejections_fit,mart_2_mail_rejection_lost_votes,2016,AR,05055,"Counted and rejected ballots add up to about what the county got back, as it filed them."

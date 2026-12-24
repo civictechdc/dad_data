@@ -457,7 +457,7 @@ function removalsRule(store: CoreStore): PlaceRule {
       },
       {
         term: 'Removed for not voting',
-        plain: 'Taken off after not answering a mailed address check and not voting in two federal elections.',
+        plain: 'Taken off after not answering a mailed address check and not voting in two federal general elections.',
         officialCode: `EAVS ${SURVEY_ITEM_YEAR}, A12e`,
       },
     ],

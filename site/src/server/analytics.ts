@@ -946,7 +946,7 @@ export function formatPolicyRuleValue(raw: unknown, daysRaw?: unknown, policyKey
 export function formatAuditRule(required: unknown, riskLimiting: unknown): string {
   if (riskLimiting) return 'State law allows or requires a risk-limiting audit';
   if (required) return 'State law requires an audit';
-  return required == null || riskLimiting == null ? 'Not recorded' : 'No statewide audit law on record';
+  return required == null || riskLimiting == null ? 'Not recorded' : 'State law did not require an audit';
 }
 
 const COURT_STATUS_LABELS: Record<string, string> = {
@@ -974,7 +974,7 @@ export function formatCourtDetail(courtName: unknown, status: unknown): string {
           const k = p.toLowerCase();
           return COURT_STATUS_LABELS[k] ?? p.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
         })
-        .filter(Boolean)
+        .filter((label, i, all) => label && all.indexOf(label) === i)
         .join('; ')
     : '';
   return [court, cleanStatus].filter(Boolean).join(' · ') || 'Court filing';

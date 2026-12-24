@@ -67,7 +67,8 @@ test('a state counts exactly the counties whose own pages show the rate', () => 
       checked += 1;
     }
   }
-  assert.ok(checked > 1_500, String(checked));
+  // Mail counts that mix in early voters are left out, so some states have no mail rate to compare.
+  assert.ok(checked > 1_400, String(checked));
 });
 
 test('a number that an office sent in is never called "not reported"', () => {
@@ -118,7 +119,7 @@ test("a state's rules are the ones in force that year, or none", async () => {
   }
   assert.equal(formatAuditRule(null, null), 'Not recorded');
   assert.equal(formatAuditRule(false, null), 'Not recorded');
-  assert.equal(formatAuditRule(false, false), 'No statewide audit law on record');
+  assert.equal(formatAuditRule(false, false), 'State law did not require an audit');
 });
 
 test('sentences about a place are whole, and say how much they rest on', async () => {

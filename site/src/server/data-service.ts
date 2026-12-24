@@ -3,6 +3,7 @@ import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
 import { addUp, isChecked, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
+import { oncePerLawsuit } from './lawsuits.js';
 import { MAIL_REASON_COLUMNS, mailReasonsByCounty } from './mail-reasons.js';
 import {
   COUNTY_AND_BOARD_EAVS_STATES,
@@ -416,6 +417,9 @@ export const PARQUET_TABLE_COLUMNS = {
     'State_Abbr',
     'court_name',
     'case_name',
+    'case_parties',
+    'docket_number',
+    'is_voting_rights_case',
     'Year',
     'date_filed',
     'status',
@@ -1304,7 +1308,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     lawEvents: sortEventsNewestFirst(lawEvents.filter(isRuleChange), (e) => str(e.effective_date)),
     endedRules: rulesNoLongerInForce(lawEvents),
     purcellCases: sortEventsNewestFirst(
-      purcellCases,
+      oncePerLawsuit(purcellCases),
       (c) => str(c.date_filed) || `${String(cleanNumeric(c.Year) ?? 0).padStart(4, '0')}-01-01`,
     ),
     vvInventory,
@@ -1724,6 +1728,9 @@ const shownInTown = (v: VcuJurisdictionRow) => ({
 /** Court cases on a state's page. Every rule change is listed. */
 const CASES_LISTED = 6;
 
+/** ERIC published only the year or the month for some states, and the file fills in a day. */
+const ERIC_DATE_LENGTH: Record<string, number> = { year: 4, month: 7 };
+
 export async function getStateDetail(
   stateParam: string,
   yearParam?: number,
@@ -1864,7 +1871,7 @@ export async function getStateDetail(
       });
     } else if (er.join_date) {
       changeLog.push({
-        date: er.join_date,
+        date: er.join_date.slice(0, ERIC_DATE_LENGTH[er.join_date_precision ?? ''] ?? 10),
         category: 'eric',
         title: `${st.name} joined ERIC`,
         detail: 'Started sharing voter lists with other member states.',

@@ -303,6 +303,10 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
                       </div>
                     ))}
                   </div>
+                  <p className="text-[13px] text-[var(--ink-muted)] mt-4 mb-0">
+                    A few places count paper ballots by hand. For those, this is the maker of the machine for voters with
+                    disabilities.
+                  </p>
                 </div>
               </div>
 

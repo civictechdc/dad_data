@@ -83,7 +83,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'State voting rules, year by year',
     ],
     limitations: [
-      'Federal law makes offices wait two federal elections before removing someone who did not answer an address check. That makes removals come in waves.',
+      'In most states, federal law makes offices wait two federal general elections before removing someone who did not answer an address check. That makes removals come in waves.',
       'States differ in when they mark a voter inactive before taking them off the list.',
     ],
     methodNote:
@@ -595,7 +595,7 @@ export function buildPage(store: CoreStore, page: PageSpec): QuestionDetailRespo
         boolVal(r.verifier_all_mail_ballot) === true ||
         /^yes$/i.test(str(r.verifier_all_mail_ballot));
       const method = isAllMail
-        ? 'Everyone votes by mail'
+        ? 'Every voter is mailed a ballot'
         : plainMarkingMethod(str(r.verifier_ed_marking_method));
       methodCounts.set(method, (methodCounts.get(method) ?? 0) + 1);
       const mfg = str(r.verifier_primary_manufacturer) || 'Not recorded or several';
