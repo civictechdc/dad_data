@@ -2585,7 +2585,6 @@
     }
   },
   "fl_voters_by_race": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_bookclosing_race_party*.parquet"
     ],
