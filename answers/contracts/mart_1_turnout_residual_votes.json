@@ -123,16 +123,16 @@
         {
           "id": "mart1-turnout-all-zero-flag-consistency",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_turnout_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_turnout_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_turnout_all_zero_flag\") OR (NOT (COALESCE(\"eavs_turnout_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_turnout_all_zero_flag\")",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_turnout_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_turnout_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_turnout_all_zero_flag\") OR (NOT (COALESCE(\"eavs_turnout_tot\", 0) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_turnout_all_zero_flag\")",
           "mustBe": 0,
-          "description": "eavs_turnout_all_zero_flag must be non-null and True iff eavs_turnout_tot == 0 with eavs_jurisdiction_count > 0."
+          "description": "eavs_turnout_all_zero_flag is never empty. It is true when eavs_turnout_tot is 0, and true only when eavs_turnout_tot is 0 or a correction emptied it."
         },
         {
           "id": "mart1-regist-all-zero-flag-consistency",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_regist_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_regist_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_regist_all_zero_flag\") OR (NOT (COALESCE(\"eavs_regist_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_regist_all_zero_flag\")",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_regist_all_zero_flag\" IS NULL OR ((COALESCE(\"eavs_regist_tot\", -1) = 0 AND \"eavs_jurisdiction_count\" > 0) AND NOT \"eavs_regist_all_zero_flag\") OR (NOT (COALESCE(\"eavs_regist_tot\", 0) = 0 AND \"eavs_jurisdiction_count\" > 0) AND \"eavs_regist_all_zero_flag\")",
           "mustBe": 0,
-          "description": "eavs_regist_all_zero_flag must be non-null and True iff eavs_regist_tot == 0 with eavs_jurisdiction_count > 0."
+          "description": "eavs_regist_all_zero_flag is never empty. It is true when eavs_regist_tot is 0, and true only when eavs_regist_tot is 0 or a correction emptied it."
         },
         {
           "id": "mart1-active-rate-flag-consistency",

@@ -13,6 +13,9 @@ those columns. A missing file stops the build, unless the source says why it is 
 
 `tables/` holds one SQL file per table, or one JSON file for a table that calls a program. A table
 reads sources and other tables by name.
+
+`contracts/` holds one contract per table. When every table is built, its rules are run, and a row
+that looks wrong stops the build. `checked_answers.csv` holds the reasons for rows that may stay.
 """
 
 import argparse
@@ -28,6 +31,8 @@ import re
 import subprocess
 import sys
 
+from ddk.odcs_sql_runner import evaluate_catalog_quality
+import duckdb
 import httpx
 import pandas as pd
 import pyarrow as pa
@@ -341,6 +346,45 @@ def find_files(name: str, folder: Path | None) -> list[Path]:
     return [published(found) for found in today]
 
 
+def wrong_rows(folder: Path) -> list[str]:
+    """What the rules in `answers/contracts` find in the finished tables, one line each."""
+    reasons = pd.read_csv(HERE / "checked_answers.csv", dtype=str, keep_default_na=False)
+    reasons.to_parquet(folder / "checked_answers.parquet", index=False)
+    contracts = json.loads((ROOT / "answers.ddk.json").read_text())["artifacts"]
+    datasets, files = [], {}
+    for alias, artifact in contracts.items():
+        schema = json.loads((ROOT / artifact["path"]).read_text())["schema"][0]
+        datasets.append({**schema, "alias": alias})
+        files[alias] = folder / f"{schema['name']}.parquet"
+    report = evaluate_catalog_quality(
+        {"datasets": datasets}, parquet_map=files, include_join_metrics=False
+    )
+    if report["unmapped_count"]:
+        raise ValueError(f"DDK can't run {report['unmapped_count']} of the rules")
+    con = duckdb.connect()
+    for dataset, file in zip(datasets, files.values(), strict=True):
+        con.read_parquet(str(file)).create_view(dataset["name"])
+    listed = {
+        (dataset["alias"], rule["id"]): rule["implementation"]["rows"].replace(
+            "${object}", dataset["name"]
+        )
+        for dataset in datasets
+        for rule in dataset.get("quality", [])
+        if rule["type"] == "custom"
+    }
+    lines = []
+    for found in report["violations"]:
+        lines.append(f"{found['table_name']}.{found['rule_id']} ({found['observed']})")
+        if rows := listed.get((found["alias"], found["rule_id"])):
+            result = con.execute(f"SELECT * FROM ({rows}) r ORDER BY ALL LIMIT 20")
+            names = [column[0] for column in result.description]
+            lines += [
+                "  " + ", ".join(f"{name} {value}" for name, value in zip(names, row, strict=True))
+                for row in result.fetchall()
+            ]
+    return lines
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("tables", nargs="*", help="every table, if left out")
@@ -363,6 +407,13 @@ def main() -> None:
         sys.exit(f"DocSpec failed on {spec}\n{reason}")
     (scratch / "result.json").write_text(done.stdout)
     print(f"Built {len(names)} tables in {folder}.")
+    if set(names) != set(OUTPUTS):
+        print("The rules run only when every table is built.")
+    elif found := wrong_rows(folder):
+        print("\nThese rows look wrong:", *found, sep="\n")
+        # Numbers that need a missing file are empty, which can look wrong.
+        if not args.allow_missing:
+            sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
 
 
 if __name__ == "__main__":

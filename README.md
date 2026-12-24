@@ -93,6 +93,8 @@ To add or change a table:
 3. For a table to publish, add its columns and sort order to `outputs.json`.
 4. Compare the result with the last one: `uv run ddk compare OLD NEW`.
 
+When every table is built, `answers.py` runs the rules and stops, naming each row that looks wrong. Correct the number, or give the reason in `checked_answers.csv`. With `--allow-missing` it names the rows and doesn't stop, since a missing file leaves numbers empty.
+
 The rules find what a comparison with the last release can't, since the mistake was there from the start:
 
 | Rule | What it finds |
