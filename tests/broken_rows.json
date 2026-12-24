@@ -20,6 +20,10 @@
   "county_polling_shock_features.precincts_per_ed_site_2024:fits_counts": [
     {"row": {"eavs_pollplace_ed_2024": 1.0, "eavs_precinct_tot_2024": 1.0, "precincts_per_ed_site_2024": 1.0}, "wrong": {"eavs_pollplace_ed_2024": 0.01, "eavs_precinct_tot_2024": 2.0, "precincts_per_ed_site_2024": 0.01}}
   ],
+  "county_polling_shock_features.spae_wait_over_30m_share:enough_answers": [
+    {"row": {"spae_wait_valid_n": 10, "spae_wait_over_30m_share": 0.1}, "wrong": {"spae_wait_valid_n": 9}},
+    {"row": {"spae_wait_valid_n": 9, "spae_wait_over_30m_share": null}, "wrong": {"spae_wait_over_30m_share": 0.1}}
+  ],
   "dim_cd_118.dim-cd-118-statutory-no-zz": [
     {"row": {"cd_geoid_118": "0101", "cd_code": "01"}, "wrong": {"cd_geoid_118": "ZZ", "cd_code": "ZZ"}}
   ],

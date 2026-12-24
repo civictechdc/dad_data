@@ -13,12 +13,12 @@ WITH rates AS (
   FROM listed_polling_places
   GROUP BY "Year", "State_Abbr"
 ), spae AS (
-  -- Fewer than 10 people is too few to show a rate.
+  -- Fewer than 10 people is too few to show a rate, and only those who voted in person say how long they waited.
   SELECT "Year", county_fips_2022, unweighted_n AS spae_county_unweighted_n,
-         unless(unweighted_n < 10, wait_mean_minutes) AS spae_county_wait_mean_minutes,
-         unless(unweighted_n < 10, wait_over_30m_share) AS spae_county_wait_over_30m_share,
-         unless(unweighted_n < 10, polling_place_difficult_share) AS spae_county_polling_difficult_share,
-         unless(unweighted_n < 10, equipment_problem_rate) AS spae_county_equipment_problem_rate
+         unless(least(unweighted_n, wait_valid_n) < 10, wait_mean_minutes) AS spae_county_wait_mean_minutes,
+         unless(least(unweighted_n, wait_valid_n) < 10, wait_over_30m_share) AS spae_county_wait_over_30m_share,
+         unless(least(unweighted_n, wait_valid_n) < 10, polling_place_difficult_share) AS spae_county_polling_difficult_share,
+         unless(least(unweighted_n, wait_valid_n) < 10, equipment_problem_rate) AS spae_county_equipment_problem_rate
   FROM spae_county
 ), weather AS (
   SELECT "Year", county_fips_2022, rain_mm AS ghcn_ed_prcp_mean_mm, rainy AS ghcn_ed_rain_any_flag, heavy_rain AS ghcn_ed_heavy_rain_flag,
