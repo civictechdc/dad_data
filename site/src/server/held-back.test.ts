@@ -1,23 +1,9 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { HELD_BACK } from './held-back.js';
 import { loadErrata } from './sources.js';
-
-// Where `uv sync` in the folder above puts the eavs package.
-const EAVS = '../.venv/lib/python3.12/site-packages/eavs';
-
-test('The site reads the same lists of errors and corrections as the table build', () => {
-  for (const file of ['upstream_errata.csv', 'corrections.csv']) {
-    assert.equal(
-      fs.readFileSync(`src/data/${file}`, 'utf-8'),
-      fs.readFileSync(`${EAVS}/assets/${file}`, 'utf-8'),
-      `copy eavs/assets/${file} to src/data/${file}`,
-    );
-  }
-});
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
   const errata = new Map(loadErrata().map((e) => [e.erratum_id, e]));
@@ -29,6 +15,7 @@ test('Every group of held-back numbers has a line in the known-error list, and p
     assert.ok(line.years!.split(';').includes(String(rule.year)), rule.erratumId);
     const isCounty = (id: string) => /^\d{5}$/.test(id);
     for (const fips of [...rule.countyTotals, ...rule.places.filter(isCounty)]) {
+      if (fips.endsWith('000')) continue; // a whole territory, which has no county page
       assert.ok(store.countyYearMap.get(`${rule.year}:${fips}`)?.heldBack, `${rule.erratumId}: no county ${fips}`);
     }
     for (const id of rule.places) {

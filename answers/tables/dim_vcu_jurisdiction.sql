@@ -37,7 +37,7 @@ WITH offices AS (
   WHERE place_type <> 'county'
   GROUP BY place_id
 ), named AS (
-  SELECT l.*, s.state_fips, trim(regexp_replace(upper(l.name), '\s+-\s+.*$', '')) AS office,
+  SELECT l.*, s.state_fips,
          l.geo_resolution IN ('municipality_single_county', 'multi_county', 'municipal_board') AS is_sub_county
   FROM listed l
   JOIN dim_state s ON s."State_Abbr" = l."State_Abbr"
@@ -50,21 +50,9 @@ SELECT n.canonical_geo_id, n."State_Abbr", n.name AS "Jurisdiction_Name", place_
                  AND left(n.canonical_geo_id, 5) <> '23099' AND right(n.canonical_geo_id, 5) <> '00000' THEN n.canonical_geo_id
             END AS cousub_geoid_10,
        d.county_fips_2022, n.county_2020 AS county_fips_2020, n.geo_resolution,
-       CASE WHEN n.geo_resolution IN ('county', 'statewide', 'territory_statewide', 'municipal_board') THEN n.geo_resolution
-            WHEN n.kind IS NOT NULL THEN n.kind
-            WHEN n."State_Abbr" = 'NH' AND regexp_like(n.office, '\s(0*[1-9]\d*|WARD\s+0*[1-9]\d*)$') THEN 'ward'
-            WHEN regexp_like(n.office, '^CITY OF | CITY$') THEN 'city'
-            WHEN n."State_Abbr" = 'NH' THEN 'town'
-            WHEN regexp_like(n.office, '^VILLAGE OF | VILLAGE$') THEN 'village'
-            WHEN regexp_like(n.office, '^(CHARTER )?TOWNSHIP OF | (TOWNSHIP|TWP)$') THEN 'township'
-            WHEN regexp_like(n.office, '\bWARD\b|\s0*[1-9]\d*$') THEN 'ward'
-            WHEN regexp_like(n.office, '^TOWN OF | TOWN$') OR n.is_sub_county THEN 'town'
-            WHEN s.is_territory THEN 'territory_statewide'
-            WHEN n."State_Abbr" = 'AK' OR regexp_like(n.office, 'UOCAVA|STATEWIDE') THEN 'statewide'
-            ELSE 'town' END AS vcu_admin_grain,
+       coalesce(n.kind, vcu_admin_grain(n."State_Abbr", n.name, n.geo_resolution)) AS vcu_admin_grain,
        n.geo_resolution = 'multi_county' AS is_multi_county_vcu, n.is_sub_county AS is_sub_county_vcu,
        n."State_Abbr" = 'VT' AND n.is_sub_county AND array_has_any(n.years, make_array(2014, 2016, 2020, 2024)) AS vt_shift_quarantine_flag,
        n.years[1] AS first_eavs_year, n.years[-1] AS last_eavs_year, coalesce(array_to_string(n.years, ','), '') AS reporting_years_csv
 FROM named n
-JOIN dim_state s ON s."State_Abbr" = n."State_Abbr"
 LEFT JOIN dim_county_2022 d ON d.county_fips_2022 = n.county_2022

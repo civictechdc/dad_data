@@ -23,3 +23,26 @@ def test_rhode_island_batches_counted_together_are_counted_once():
     ]
     counted = 'SELECT sum(ballots_in_batch) FROM audits WHERE NOT is_sum GROUP BY "Year" ORDER BY 1'
     assert con.sql(counted).fetchall() == [(679.0,), (1869.0,)]
+
+
+def test_a_zero_that_a_whole_state_shares_is_no_answer():
+    sql = (answers.ROOT / "answers" / "tables" / "jurisdictions.sql").read_text()
+    asked = sql[sql.index("asked AS (") : sql.index("), answered AS (")]
+    names = ("regist_tot", "turnout_tot", "remov_tot", "remov_moved", "remov_convic")
+    names += ("remov_death", "remov_novote", "confnotc_tot", "mail_trans_tot", "mail_ret")
+    names += ("pworker_tot", "removed_most")
+    con = duckdb.connect()
+    con.execute("CREATE MACRO unless(wrong, value) AS CASE WHEN wrong THEN NULL ELSE value END")
+    # Alabama's six counties all say 0. One county in Alaska doesn't. Arizona has too few to tell.
+    con.execute(f"""CREATE TABLE placed AS
+        SELECT 2024 AS "Year", state AS "State_Abbr", number, {", ".join(f"0 AS {n}" for n in names)}
+        FROM (VALUES ('AL', 6), ('AK', 6), ('AZ', 5)) s(state, size), range(6) n(number)
+        WHERE number < size;
+        UPDATE placed SET turnout_tot = 50 WHERE "State_Abbr" = 'AK' AND number < 2;
+        UPDATE placed SET remov_moved = 9, removed_most = 9
+          WHERE "State_Abbr" = 'AK' AND number < 2""")
+    found = con.sql(f"""WITH {asked}) SELECT "State_Abbr", count(turnout_tot), count(remov_moved),
+        count(remov_novote), count(remov_death), count(*) FILTER (WHERE filed_no_ballots)
+        FROM asked GROUP BY 1 ORDER BY 1""").fetchall()
+    # No removals for not voting can be true of a whole state, when it gave other reasons. No deaths can't.
+    assert found == [("AK", 6, 6, 6, 0, 4), ("AL", 0, 0, 0, 0, 6), ("AZ", 5, 5, 5, 5, 5)]

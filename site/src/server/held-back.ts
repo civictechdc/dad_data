@@ -1,7 +1,7 @@
 // Survey counts that sit on the wrong place's row in the federal file, or that can't be right next to the elections
 // before and after. The site leaves them out, with every rate worked out from them, and says why.
-// The list is eavs/assets/corrections.csv. Each error has a line in
-// eavs/assets/upstream_errata.csv with the evidence.
+// The list is answers/assets/corrections.csv. Each error has a line in
+// answers/assets/upstream_errata.csv with the evidence.
 
 import { erratumMatchesPlace } from './analytics.js';
 import { loadCorrections } from './sources.js';

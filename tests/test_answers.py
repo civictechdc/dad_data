@@ -131,7 +131,7 @@ def test_a_renamed_column_stops_the_build(folders) -> None:
     renamed = {name.replace("_moe", "_margin"): values for name, values in COUNTY.items()}
     (data / "external").mkdir()
     pq.write_table(pa.table(renamed), data / "external" / "county_cvap_5yr_2024.parquet")
-    with pytest.raises(ValueError, match="county_cvap has no column for cvap_5yr_moe"):
+    with pytest.raises(ValueError, match=r"renamed\? county_cvap \(cvap_5yr_moe\)"):
         answers.job(data, out, work, ["dim_county_2022"], allow_missing=True)
 
 

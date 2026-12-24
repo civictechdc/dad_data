@@ -7,6 +7,8 @@ export { parseCsv };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = path.join(__dirname, "data");
+/** The lists that the table build keeps and the site shares. `npm run build` copies them to `dist/data`. */
+const SHARED_DIR = path.join(__dirname, "../../answers/assets");
 
 export function loadJsonFile<T>(filename: string): T {
   const raw = fs.readFileSync(path.join(DATA_DIR, filename), "utf-8");
@@ -23,7 +25,8 @@ export function loadJsonlFile<T>(filename: string): T[] {
 }
 
 export function loadCsvFile(filename: string): Array<Record<string, string>> {
-  const raw = fs.readFileSync(path.join(DATA_DIR, filename), "utf-8");
+  const own = path.join(DATA_DIR, filename);
+  const raw = fs.readFileSync(fs.existsSync(own) ? own : path.join(SHARED_DIR, filename), "utf-8");
   return parseCsv(raw);
 }
 

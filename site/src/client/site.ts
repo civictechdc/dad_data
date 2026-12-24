@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 export const SITE_NAME = 'Data and Democracy';
 export const REPO_URL = 'https://github.com/civictechdc/dad_data';
 /** The public list of known reporting errors. GitHub opens it as an edit the reader can propose. */
-export const ERRATA_EDIT_URL = `https://github.com/mikewolfd/eavs_clc/edit/main/eavs/assets/upstream_errata.csv`;
+export const ERRATA_EDIT_URL = `https://github.com/civictechdc/dad_data/edit/main/answers/assets/upstream_errata.csv`;
 
 /** Where readers send mistakes they find. The only place this address is written. */
 export const CONTACT_EMAIL = 'mdeeb@civictechdc.org';

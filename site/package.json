@@ -6,7 +6,7 @@
   "description": "The website at vote.civictechdc.org.",
   "scripts": {
     "dev": "tsx src/server.ts",
-    "build": "vite build && tsc -p tsconfig.server.json && node -e \"const fs=require('node:fs');fs.cpSync('src/data','dist/data',{recursive:true});\"",
+    "build": "vite build && tsc -p tsconfig.server.json && node -e \"const fs=require('node:fs');fs.cpSync('src/data','dist/data',{recursive:true});for(const f of ['corrections.csv','upstream_errata.csv'])fs.copyFileSync('../answers/assets/'+f,'dist/data/'+f);\"",
     "build:static": "tsx src/static/build.ts",
     "start": "NODE_ENV=production node dist/server.js",
     "lint": "tsc --noEmit",

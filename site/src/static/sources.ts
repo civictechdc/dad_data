@@ -1,11 +1,11 @@
 // Where the data code gets its inputs on the static site: files saved when the site was built.
 // Replaces src/server/sources.ts and has the same exports.
 
-import correctionsCsv from '../data/corrections.csv?raw';
+import correctionsCsv from '../../../answers/assets/corrections.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
 import certifiedCsv from '../data/fec_president.csv?raw';
-import errataCsv from '../data/upstream_errata.csv?raw';
+import errataCsv from '../../../answers/assets/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
 import { parseCsv } from '../csv-parse';
 import type { FeedRegistry } from '../normalize';
