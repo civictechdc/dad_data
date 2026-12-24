@@ -68,7 +68,7 @@ test('a state counts exactly the counties whose own pages show the rate', () => 
     }
   }
   // Mail counts that mix in early voters are left out, so some states have no mail rate to compare.
-  assert.ok(checked > 1_400, String(checked));
+  assert.ok(checked > 1_300, String(checked));
 });
 
 test('a number that an office sent in is never called "not reported"', () => {

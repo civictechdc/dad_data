@@ -56,7 +56,6 @@ state_total_fits,mart_2_mail_rejection_lost_votes,2010,MA,eavs_mail_rej_tot,Only
 state_total_fits,mart_4_polling_access_voter_exp,2010,MA,eavs_turnout_ev,There was no early voting yet. It began in 2016.
 state_total_fits,mart_4_polling_access_voter_exp,2010,MI,eavs_turnout_ev,"The federal survey file has 0. The state had only absentee voting in person then, and counts it with absentee ballots."
 state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,Only one county answered.
-state_total_fits,mart_2_mail_rejection_lost_votes,2012,OR,eavs_mail_trans_tot eavs_mail_ret eavs_mail_count eavs_mail_rej_tot,The survey has only absentee ballots here. The mail ballots that everyone gets are left out.
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
 state_total_fits,mart_3_list_maintenance_policy,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2012 2014,AZ,eavs_turnout_ev,Only one or two counties answered. Most count early voters with mail ballots.
@@ -125,7 +124,6 @@ numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap
 numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_rate_registered eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
 numbers_still_there,mart_9_vcu_jurisdictions,2024,CT,eavs_mail_rejection_rate eavs_mail_ret eavs_mail_return_rate eavs_turnout_ed,The federal survey file has no answer on returned mail ballots or Election Day voters for any town.
-state_total_fits,mart_2_mail_rejection_lost_votes,2010,OR,eavs_mail_ret eavs_mail_trans_tot,"As filed. Up to 2012 Oregon gave this question 5,000 to 26,000 ballots, though the whole state votes by mail."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
 removals_fit,mart_3_list_maintenance_policy,2012,KS,20021,"As filed. 5,844 of the 6,348 were taken off for not voting, and the list shrank from 16,658 to 12,338."
 state_total_fits,mart_2_mail_rejection_lost_votes,2008,HI,eavs_mail_rej_tot,"Only Honolulu's 13 and Maui's 3 are left. Hawaii County's 769 are ballots that never came back, so they are left out, and Kauai gave no count."
@@ -140,3 +138,6 @@ place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_e
 place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,TX,48141,Left out on purpose: El Paso County's ballots in the survey are far from its certified votes.
 place_fits_its_past,mart_5_tech_audits_certification,2024,IA MS,IA MS,The state did not say how many poll workers it had in 2024.
 numbers_still_there,mart_2_mail_rejection_lost_votes mart_4_polling_access_voter_exp,2024,IN,eavs_mail_count eavs_turnout_mail,Left out on purpose: the state's mail counts for 2024 also hold the people who voted early in person.
+numbers_still_there,mart_1_turnout_residual_votes,2024,OH,eavs_regist_actv,"Left out on purpose: 14 counties, such as Lucas, report fewer active voters than ballots cast."
+place_fits_its_past,mart_1_turnout_residual_votes,2024,OH,OH,"Left out on purpose: 14 counties, such as Lucas, report fewer active voters than ballots cast."
+place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_7_equity_disability_tribal_litigation,2024,OH,39095 39133,Left out on purpose: the county reports fewer active voters than ballots cast.
