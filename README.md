@@ -25,7 +25,7 @@ uv run ddk run project.ddk.json --output out --docspec "$(which docspec)" --limi
 uv run python answers.py --allow-missing
 ```
 
-Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept in `out/downloads/` and reused. Add `--refresh` to download them again, or name tables to build only those.
+`limits.json` gives DocSpec one thread, so rows are always added up in the same order and two builds give the same bytes. Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept in `out/downloads/` and reused. Add `--refresh` to download them again, or name tables to build only those.
 
 ## Add a source
 

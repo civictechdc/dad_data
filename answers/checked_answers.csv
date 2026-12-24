@@ -16,6 +16,7 @@ every_state_and_year,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_po
 every_state_and_year,mart_9_vcu_jurisdictions,2008 2010,WI,all,The federal survey file lists the state by county and not by town.
 every_state_and_year,mart_9_vcu_jurisdictions,2008 2010 2012 2014 2016 2018 2020 2022 2024,NY,all,New York City has a row of its own only in 2004 and 2006. Later files list its five counties.
 every_state_and_year,mart_8_cd_rollups_cvr_forensics,2006,ND NH NY,all,"The federal survey file has 0 or no answer for registered voters, mail ballots and provisional ballots, so there is nothing to work out a rate from."
+every_state_and_year,mart_8_cd_rollups_cvr_forensics,2006,IA VT WI,all,"The federal survey file has 0 voters taken off the lists in every county, which means no answer. It was the only rate these states had that year."
 every_county,mail_lifecycle_funnel_7state,2024 2026,NC,37177,The state's file lists no overseas ballots from the county.
 every_county,mail_lifecycle_funnel_7state,2026,GA,13007 13049 13079 13093 13101 13125 13161 13165 13229 13243 13249 13253 13265 13283 13301 13315 13319,The state's file lists no overseas ballots from the county.
 every_county,usps_spm_county_rollup,2024 2026,MP,69085,"Almost nobody lives on the Northern Islands, and they have no ZIP code."

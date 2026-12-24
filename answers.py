@@ -257,7 +257,7 @@ def output(name: str, folder: Path) -> dict:
     columns = []
     for column in declared:
         value = f'CAST("{column["name"]}" AS {PHYSICAL_TO_SQL[column["physicalType"]]})'
-        # Without `steady`, two builds of the same data differ in the last digits.
+        # Without `steady`, adding the same rows in another order changes the last digits.
         value = f"steady({value})" if column["physicalType"] == "Float64" else value
         columns.append(f'{value} AS "{column["name"]}"')
     key = sorted(
@@ -505,7 +505,8 @@ def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]])
 
 def wrong_rows(folder: Path) -> list[str]:
     """What the rules in `answers/contracts` find in the finished tables, one line each."""
-    con = duckdb.connect()
+    # With more threads, sums and row order differ from build to build. `limits.json` has one too.
+    con = duckdb.connect(config={"threads": 1})
     for name in CONTRACTS:
         con.read_parquet(str(folder / f"{name}.parquet")).create_view(name)
     given_reasons().to_parquet(folder / "checked_answers.parquet", index=False)
