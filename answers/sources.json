@@ -3811,7 +3811,6 @@
     ]
   },
   "ma_registration": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_registration*.parquet"
     ],

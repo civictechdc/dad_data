@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ma_sec_registration",
+  "version": "1.0.0",
+  "name": "Massachusetts registered voters by county and town, 2020 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters were registered in each Massachusetts county, city and town on the last day to register for the general elections of 2020, 2022, 2024 and 2026.",
+    "limitations": "Counties and towns are in the same table, so add up only one of them. The state's website refuses programs, so the files have to be saved from a browser. Each address is the state's page that links to the file, followed by the file's name."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm"}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel"}}],
+  "servers": [
+    {"server": "county-2020", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2020-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By County", "columns": ["County", "Registered Voters"], "add": {"year": 2020, "geo_level": "county"}}}]},
+    {"server": "municipality-2020", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2020-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By Municipality", "columns": ["Municipality", "Registered Voters"], "add": {"year": 2020, "geo_level": "municipality"}}}]},
+    {"server": "county-2022", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2022-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By County", "columns": ["County", "Registered Voters"], "add": {"year": 2022, "geo_level": "county"}}}]},
+    {"server": "municipality-2022", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2022-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By Municipality", "columns": ["City/Town", "Registered Voters"], "add": {"year": 2022, "geo_level": "municipality"}}}]},
+    {"server": "county-2024", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2024-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By County", "columns": ["County", "Registered Voters"], "add": {"year": 2024, "geo_level": "county"}}}]},
+    {"server": "municipality-2024", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2024-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By Municipality", "columns": ["City/Town", "Registered Voters"], "add": {"year": 2024, "geo_level": "municipality"}}}]},
+    {"server": "county-2026", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2026-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By County", "columns": ["County", "Registered Voters"], "add": {"year": 2026, "geo_level": "county"}}}]},
+    {"server": "municipality-2026", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2026-state-reg.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "By Municipality", "columns": ["City/Town", "Registered Voters"], "add": {"year": 2026, "geo_level": "municipality"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ma_sec_registration",
+      "name": "ma_sec_registration",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "coalesce(raw.county, raw.municipality, raw.city_town)"}, "where": "raw.place <> 'Grand Total'"}}],
+      "quality": [{"id": "every_place", "description": "Each election must have all 14 counties and 351 cities and towns.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", geo_level FROM ${object} GROUP BY \"Year\", geo_level HAVING count(*) <> CASE geo_level WHEN 'county' THEN 14 ELSE 351 END) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "towns_add_up", "description": "The towns' voters add up to the counties' voters.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING sum(CASE geo_level WHEN 'county' THEN registered_voters ELSE -registered_voters END) <> 0) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "geo_level", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the row is a county or a municipality, which is a city or town.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.geo_level"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county, city or town.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.place"},
+        {"name": "registered_voters", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/registered_voters.json"}], "required": true, "transformLogic": "whole(raw.registered_voters)"}
+      ]
+    }
+  ]
+}
