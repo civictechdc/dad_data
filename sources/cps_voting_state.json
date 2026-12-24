@@ -1,0 +1,44 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:cps_voting_state",
+  "version": "1.0.0",
+  "name": "Voters and nonvoters in the Current Population Survey, 2008 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many adult citizens said they voted or did not vote in each state's November elections, and how many of them have a disability, from the Census Bureau's survey after each election.",
+    "limitations": "What people said, not what records show: more people say they voted than did. Leaves out people who did not answer whether they voted. A state's sample is small, above all for people with a disability. The Census Bureau's own site has only the November 2008 file without the voting questions, so that year comes from the copy at the National Bureau of Economic Research."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/data/datasets/time-series/demo/cps/cps-supp_cps-repwgt/cps-voting.html"}],
+  "servers": [
+    {"server": "2008", "type": "api", "location": "https://data.nber.org/cps/cpsnov08.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "member": "cpsnov08.dat", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [951, 952]}}}]},
+    {"server": "2010", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2010/supp/nov10pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [951, 952]}}}]},
+    {"server": "2012", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2012/supp/nov12pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [951, 952]}}}]},
+    {"server": "2014", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2014/supp/nov14pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [951, 952]}}}]},
+    {"server": "2016", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2016/supp/nov16pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [951, 952]}}}]},
+    {"server": "2018", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2018/supp/nov18pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [1001, 1002]}}}]},
+    {"server": "2020", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2020/supp/nov20pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [1001, 1002]}}}]},
+    {"server": "2022", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2022/supp/nov22pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [1003, 1004]}}}]},
+    {"server": "2024", "type": "api", "location": "https://www2.census.gov/programs-surveys/cps/datasets/2024/supp/nov24pub.dat.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "columns": {"year": [18, 21], "state_fips": [93, 94], "age": [122, 123], "citizenship": [172, 173], "weight": [613, 622], "disability": [918, 919], "voted": [1003, 1004]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "cps_voting_state",
+      "name": "cps_voting_state",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state_code": {"code": "lpad(raw.state_fips, 2, '0')"}}, "where": "whole(raw.age) >= 18 AND raw.citizenship IN ('1', '2', '3', '4') AND whole(raw.weight) > 0", "group": true}}],
+      "quality": [{"id": "every_place", "description": "Nine elections with 50 states and DC in each.", "type": "library", "metric": "rowCount", "mustBe": 459}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Citizens aged 18 and over who said they voted.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '1') / 10000.0"},
+        {"name": "nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Citizens aged 18 and over who said they did not vote.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2') / 10000.0"},
+        {"name": "disability_voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The voters who have a disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '1' AND raw.disability = '1') / 10000.0"},
+        {"name": "disability_nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The nonvoters who have a disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2' AND raw.disability = '1') / 10000.0"},
+        {"name": "nondisability_voters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The voters with no disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '1' AND raw.disability = '2') / 10000.0"},
+        {"name": "nondisability_nonvoters", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "The nonvoters with no disability.", "transformLogic": "sum(whole(raw.weight)) FILTER (WHERE raw.voted = '2' AND raw.disability = '2') / 10000.0"}
+      ]
+    }
+  ]
+}

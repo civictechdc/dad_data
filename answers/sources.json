@@ -2754,7 +2754,6 @@
     }
   },
   "cps_disability_state": {
-    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
