@@ -122,6 +122,15 @@ Each release is the live catalog with the tables in `out/answers` put in their p
 
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 
+## Website
+
+The site at <https://vote.civictechdc.org> is in `site/` (React with TypeScript) and reads the published catalog. It runs in two ways, with the same code and the same numbers:
+
+- **With a server:** in `site/`, `bun install`, `npm run build`, `npm start`, then open <http://localhost:3000>.
+- **As plain files:** `npm run build:static` writes every page to `site/dist/site`, and `npm run serve:static` shows it on <http://localhost:4173>.
+
+The live site is the second kind. [vote_dad](https://github.com/civictechdc/vote_dad) builds it from this repository every day. Browser tests are in `site/e2e/`. The scripts in `site/scripts/` update the ZIP code search and the list of districts in each county.
+
 ## Known wrong survey numbers
 
 `eavs/assets/corrections.csv` in eavs_clc lists survey numbers that can't be right. To leave one out, add a line there and update the `eavs` version in `pyproject.toml`. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
