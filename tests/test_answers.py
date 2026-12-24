@@ -19,7 +19,7 @@ def folders(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def test_every_table_builds_and_every_source_is_read(folders) -> None:
-    job = answers.job(*folders, list(answers.OUTPUTS), allow_missing=True)
+    job = answers.job(*folders, list(answers.CONTRACTS), allow_missing=True)
     steps = [step["name"] for step in job["steps"]]
     assert len(steps) == len(set(steps))
     assert set(steps) == answers.SOURCES.keys() | answers.TABLES.keys()
@@ -50,7 +50,7 @@ def test_a_missing_file_stops_the_build_unless_it_is_optional(folders, capsys) -
         answers.job(*folders, ["law_in_force_master_panel"])
     optional = {name for name, source in answers.SOURCES.items() if "optional" in source}
     with pytest.raises(FileNotFoundError) as error:
-        answers.job(*folders, list(answers.OUTPUTS))
+        answers.job(*folders, list(answers.CONTRACTS))
     assert not [name for name in optional if f"{name} (" in str(error.value)]
     answers.job(*folders, ["law_in_force_master_panel"], allow_missing=True)
     assert "law_in_force_elections" in capsys.readouterr().err
