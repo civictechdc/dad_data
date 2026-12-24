@@ -33,7 +33,7 @@
         {"name": "usps_mod_suspended_po_count", "logicalType": "integer", "physicalType": "Int64", "description": "Post offices in the county that are closed without a final decision, from the Postal Regulatory Commission's list of September 2026.", "required": true},
         {"name": "usps_mod_active_sdc_count", "logicalType": "integer", "physicalType": "Int64", "description": "Sorting and delivery centers in the county, from the Postal Service's list of facilities.", "required": true},
         {"name": "usps_mod_active_scf_count", "logicalType": "integer", "physicalType": "Int64", "description": "Plants in the county that sort letters for a three-digit ZIP area.", "required": true},
-        {"name": "usps_mod_mpfr_lpc_count", "logicalType": "integer", "physicalType": "Int64", "description": "Local processing centers in the county: plants that send their outgoing mail to a regional plant.", "required": true},
+        {"name": "usps_mod_mpfr_lpc_count", "logicalType": "integer", "physicalType": "Int64", "description": "Plants in the county that are local processing centers today, which means that a regional plant sorts their outgoing mail.", "required": true},
         {"name": "usps_mod_has_sdc_or_mpfr", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the county has a sorting and delivery center or a local processing center.", "required": true}
       ],
       "quality": [
