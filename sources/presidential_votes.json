@@ -24,12 +24,10 @@
         {
           "id": "every_county",
           "description": "A state that lists most of its counties lists them all.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL",
-            "from": ["counties", "survey_answers"]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
         }
       ],
       "properties": [

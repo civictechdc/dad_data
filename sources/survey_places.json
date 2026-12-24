@@ -30,62 +30,50 @@
         {
           "id": "registered_voters_fit",
           "description": "Registered voters are not nearly double, or nearly half, what the elections around them suggest.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT \"Year\", \"State_Abbr\", place_id, office_name, registered_voters, round(registered_voters_expected) AS would_fit FROM ${object} WHERE NOT registered_voters_answered AND (registered_voters > 1.8 * registered_voters_expected OR registered_voters * 1.8 < registered_voters_expected) AND greatest(registered_voters, registered_voters_expected) >= 500",
-            "from": []
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_id, office_name, registered_voters, round(registered_voters_expected) AS would_fit FROM ${object} WHERE NOT registered_voters_answered AND (registered_voters > 1.8 * registered_voters_expected OR registered_voters * 1.8 < registered_voters_expected) AND greatest(registered_voters, registered_voters_expected) >= 500) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         },
         {
           "id": "ballots_fit",
           "description": "Ballots are not far below the place's other elections of the same kind, or above its registered voters.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT \"Year\", \"State_Abbr\", place_id, office_name, ballots, round(ballots_expected) AS would_fit FROM ${object} WHERE NOT ballots_answered AND (ballots_expected BETWEEN 0.15 * registered_voters AND 0.95 * registered_voters AND (ballots < ballots_expected * CASE WHEN \"Year\" % 4 = 0 THEN 0.5 ELSE 0.36 END OR (ballots > 1.01 * registered_voters AND ballots > 1.5 * ballots_expected) OR (ballots > 0.85 * registered_voters AND ballots > 1.6 * ballots_expected AND ballots_expected < 0.6 * registered_voters))) AND greatest(ballots, ballots_expected) >= 300",
-            "from": []
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_id, office_name, ballots, round(ballots_expected) AS would_fit FROM ${object} WHERE NOT ballots_answered AND (ballots_expected BETWEEN 0.15 * registered_voters AND 0.95 * registered_voters AND (ballots < ballots_expected * CASE WHEN \"Year\" % 4 = 0 THEN 0.5 ELSE 0.36 END OR (ballots > 1.01 * registered_voters AND ballots > 1.5 * ballots_expected) OR (ballots > 0.85 * registered_voters AND ballots > 1.6 * ballots_expected AND ballots_expected < 0.6 * registered_voters))) AND greatest(ballots, ballots_expected) >= 300) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         },
         {
           "id": "own_counts",
           "description": "No place with 100 or more voters has exactly as many ballots as registered voters. That means one number was copied over the other.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT \"Year\", \"State_Abbr\", place_id, office_name, registered_voters, ballots FROM ${object} WHERE registered_voters = ballots AND ballots >= 100 AND NOT registered_voters_answered AND NOT ballots_answered",
-            "from": []
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_id, office_name, registered_voters, ballots FROM ${object} WHERE registered_voters = ballots AND ballots >= 100 AND NOT registered_voters_answered AND NOT ballots_answered) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         },
         {
           "id": "ballots_match_president",
           "description": "A county's ballots are between 90% and 125% of its certified votes for president. A county is the sum of its towns.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT place.\"Year\", place.\"State_Abbr\", place.county_fips_2022, sum(place.ballots) AS ballots, max(president.votes) AS votes_for_president FROM ${object} place JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = place.county_fips_2022 GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered) AND sum(place.ballots) NOT BETWEEN 0.9 * max(president.votes) AND 1.25 * max(president.votes)",
-            "from": ["presidential_votes"]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.county_fips_2022, sum(place.ballots) AS ballots, max(president.votes) AS votes_for_president FROM ${object} place JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = place.county_fips_2022 GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered) AND sum(place.ballots) NOT BETWEEN 0.9 * max(president.votes) AND 1.25 * max(president.votes)) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes"]}}]
         },
         {
           "id": "own_name",
           "description": "No place has a name that belongs to another code in its state.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "SELECT DISTINCT place.\"State_Abbr\", place.place_id, place.office_name, own.place_name AS census_name, other.place_id AS belongs_to FROM ${object} place JOIN census_places own ON own.place_id = place.place_id AND own.place_key <> place.place_key JOIN census_places other ON other.\"State_Abbr\" = place.\"State_Abbr\" AND other.place_key = place.place_key AND other.place_id <> place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'own_name' AND answer.place_id = place.place_id WHERE answer.rule IS NULL",
-            "from": ["census_places", "survey_answers"]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT DISTINCT place.\"State_Abbr\", place.place_id, place.office_name, own.place_name AS census_name, other.place_id AS belongs_to FROM ${object} place JOIN census_places own ON own.place_id = place.place_id AND own.place_key <> place.place_key JOIN census_places other ON other.\"State_Abbr\" = place.\"State_Abbr\" AND other.place_key = place.place_key AND other.place_id <> place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'own_name' AND answer.place_id = place.place_id WHERE answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["census_places", "survey_answers"]}}]
         },
         {
           "id": "every_county",
           "description": "A state that answers for most of its counties answers for them all.",
-          "type": "custom",
-          "engine": "ddk",
-          "implementation": {
-            "rows": "WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL",
-            "from": ["counties", "survey_answers"]
-          }
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
         }
       ],
       "properties": [
