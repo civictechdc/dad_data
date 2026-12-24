@@ -2840,64 +2840,31 @@
     }
   },
   "ga_ballots": {
-    "made_by": "companions/cvr/stream_ga.py",
     "files": [
-      "ga_cvr_forensics*.parquet"
+      "ga_ballots_by_county.parquet"
     ],
     "keys": [
       "Year"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year",
-          "election_year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "county": {
         "rule": "county",
         "from": [
-          "county_fips_2022",
-          "county_fips_2020"
+          "county_fips_2022"
         ]
       },
-      "under": {
+      "ballots": {
         "rule": "number",
         "from": [
-          "undervotes",
-          "explicit_undervotes",
-          "undervote_ballots"
-        ]
-      },
-      "over": {
-        "rule": "number",
-        "from": [
-          "overvotes",
-          "explicit_overvotes",
-          "overvote_ballots"
+          "ballots_cast"
         ]
       },
       "residual": {
         "rule": "number",
         "from": [
           "residual_votes"
-        ]
-      },
-      "ballots": {
-        "rule": "number",
-        "from": [
-          "ballots_cast",
-          "ballots"
         ]
       }
     }

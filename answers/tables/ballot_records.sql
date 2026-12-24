@@ -38,7 +38,7 @@ WITH county_lookup AS (
   LEFT JOIN county_lookup n
     ON k.county IS NULL AND n."State_Abbr" = k."State_Abbr"
    AND n.name = trim(regexp_replace(regexp_replace(upper(trim(k.county_name)), '\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|CITY AND BOROUGH|PLANNING REGION)$', ''), '[^A-Z0-9]+', ' ', 'g'))
-  UNION ALL SELECT 'ga_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM ga_ballots
+  UNION ALL SELECT 'ga_cvr', 'county', "Year", "State_Abbr", county, ballots, NULL, NULL, residual, NULL, false FROM ga_ballots
   UNION ALL SELECT 'wi_dane_2026g_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM dane_wi_ballots
 ), totals AS (
   SELECT source, kind, "Year", coalesce(r."State_Abbr", s."State_Abbr") AS "State_Abbr", CASE kind WHEN 'state' THEN coalesce(r."State_Abbr", s."State_Abbr") ELSE county END AS place,
@@ -47,7 +47,7 @@ WITH county_lookup AS (
   FROM records r
   LEFT JOIN dim_state s ON kind = 'county' AND s.state_fips = left(county, 2)
 ), checked AS (
-  SELECT *, (residual > 0 AND over = 0 AND (under = 0 OR (under = residual AND source IN ('ga_cvr', 'clark_nv_cvr', 'nyc_ed_cvr')))) IS TRUE AS is_mixed
+  SELECT *, (residual > 0 AND over = 0 AND (under = 0 OR (under = residual AND source IN ('clark_nv_cvr', 'nyc_ed_cvr')))) IS TRUE AS is_mixed
   FROM totals
   WHERE "State_Abbr" IS NOT NULL AND place IS NOT NULL
 ), kept AS (
