@@ -294,7 +294,6 @@ export interface CountyYearRecord {
   stateAdminMailRejRate: number | null;
   uspsOnTimePct: number | null;
   uspsAvgDays: number | null;
-  postalRiskTier: string | null;
   lifMailCure: boolean | null;
   lifAllMail: boolean | null;
   // Mart 3
@@ -882,7 +881,6 @@ export function buildSyntheticCountyRecord(
     stateAdminMailRejRate: null,
     uspsOnTimePct: null,
     uspsAvgDays: null,
-    postalRiskTier: null,
     lifMailCure: null,
     lifAllMail: null,
     registTot: null,

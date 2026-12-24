@@ -721,68 +721,6 @@
       "year_read": "year"
     }
   },
-  "legiscan": {
-    "made_by": "companions/policy/legiscan.py",
-    "optional": "LegiScan needs an account key, so this file is often left out.",
-    "files": [
-      "legiscan_session_summary*.parquet"
-    ],
-    "columns": {
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "year_start": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year_start"
-        ]
-      },
-      "year_end": "year",
-      "bills": {
-        "rule": "number",
-        "from": [
-          "election_bills",
-          "election_bills_count"
-        ]
-      },
-      "enacted": {
-        "rule": "number",
-        "from": [
-          "election_enacted_bills",
-          "enacted_election_bills"
-        ]
-      }
-    }
-  },
-  "openstates": {
-    "made_by": "companions/policy/openstates.py",
-    "files": [
-      "openstates_bills*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      }
-    }
-  },
   "ky_removals_monthly": {
     "files": [
       "ky_removals_monthly*.parquet"
@@ -1569,48 +1507,6 @@
           "mail_votes"
         ]
       }
-    }
-  },
-  "mail_lifecycle_late_risk": {
-    "made_by": "scripts/dreams/mail_lifecycle/calibrate_late_risk.py",
-    "files": [
-      "mail_lifecycle_late_risk*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "election_year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "return_channel_scope": {
-        "rule": "label",
-        "missing": "'eavs_usps_only'"
-      },
-      "postal_delay_risk_tier": {
-        "rule": "label",
-        "from": [
-          "postal_delay_risk_tier",
-          "mail_late_risk_tier"
-        ]
-      },
-      "noaa_ev_storm_exposure_tier": "text",
-      "national_late_imputation_killed": "flag",
-      "late_risk_model_kill_gate_passed": "yes_no",
-      "usps_sdc_active_flag": "yes_no",
-      "usps_mpfr_lpc_affected_flag": "yes_no",
-      "usps_suspended_po_count": "number",
-      "predicted_late_rejection_rate": "number",
-      "predicted_late_rej_share": "number"
     }
   },
   "mohr_general_finance": {
@@ -3254,7 +3150,8 @@
     ],
     "columns": {
       "office_id": "text",
-      "zip5": "text"
+      "zip5": "text",
+      "closed_on": "date"
     },
     "keys": [
       "office_id"

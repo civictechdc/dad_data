@@ -234,7 +234,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'state_admin_mail_rejection_rate',
     'usps_spm_on_time_pct',
     'usps_spm_avg_days_to_deliver',
-    'postal_delay_risk_tier',
     'lif_mail_cure_flag',
     'lif_all_mail_voting_flag',
   ],
@@ -813,7 +812,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         stateAdminMailRejRate: null,
         uspsOnTimePct: null,
         uspsAvgDays: null,
-        postalRiskTier: null,
         lifMailCure: null,
         lifAllMail: null,
         registTot: null,
@@ -890,7 +888,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const rawUsps = cleanNumeric(r.usps_spm_on_time_pct);
     rec.uspsOnTimePct = rawUsps !== null ? (rawUsps > 1 ? rawUsps / 100 : rawUsps) : null;
     rec.uspsAvgDays = cleanNumeric(r.usps_spm_avg_days_to_deliver);
-    rec.postalRiskTier = str(r.postal_delay_risk_tier) || null;
     rec.lifMailCure = boolVal(r.lif_mail_cure_flag);
     rec.lifAllMail = boolVal(r.lif_all_mail_voting_flag);
   }

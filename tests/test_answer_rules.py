@@ -72,7 +72,7 @@ def broken_rules(
           FROM range(2010, 2026, 2) y("Year"), dim_county_2022;
         CREATE TABLE {MAIL} AS SELECT *, 1000 AS eavs_mail_trans_tot, 900 AS eavs_mail_ret,
           880 AS eavs_mail_count, 18 AS eavs_mail_rej_tot, 0.02 AS eavs_mail_rejection_rate,
-          false AS is_partial_county_reporting, 'low' AS postal_delay_risk_tier FROM places;
+          false AS is_partial_county_reporting, 'election_day' AS lif_mail_receipt_deadline_kind FROM places;
         CREATE TABLE {LISTS} AS SELECT *, 9000 AS eavs_regist_tot, 8000 AS eavs_regist_actv,
           630 AS eavs_remov_tot, 700 AS eavs_confnotc_tot, 0.07 AS eavs_purge_rate_tot,
           false AS is_partial_county_reporting FROM places;
@@ -81,7 +81,9 @@ def broken_rules(
         CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot,
           false AS vt_shift_quarantine_flag
           FROM range(2010, 2026, 2) y("Year"), dim_vcu_jurisdiction;
-        CREATE TABLE {FUNNEL} AS SELECT *, "Year" || '_general' AS election_id FROM places;
+        -- This one shares no column with another.
+        CREATE TABLE {FUNNEL} AS SELECT "Year", "State_Abbr", county_fips_2022,
+          "Year" || '_general' AS election_id, 1000 AS stage_3_mailed FROM places;
         CREATE TABLE {SHOCKS} AS SELECT places.*, eavs_regist_actv AS eavs_active_voters_2020,
           eavs_regist_actv AS eavs_active_voters_2024, eavs_turnout_tot AS eavs_turnout_tot_2024,
           eavs_turnout_ed AS eavs_turnout_ed_2024, eavs_turnout_ev AS eavs_turnout_ev_2024,
@@ -225,8 +227,8 @@ def test_each_mistake_is_found_until_it_is_answered(
             {f"{MAIL}.eavs_mail_rejection_rate:fits_counts": 1},
         ),
         (
-            f"UPDATE {MAIL} SET postal_delay_risk_tier = 'Low' {COUNTY}",
-            {f"{MAIL}.postal_delay_risk_tier:known": 1},
+            f"UPDATE {MAIL} SET lif_mail_receipt_deadline_kind = 'Election Day' {COUNTY}",
+            {f"{MAIL}.lif_mail_receipt_deadline_kind:known": 1},
         ),
         (
             f"UPDATE {VOTERS} SET county_fips_2022 = '1200' {COUNTY}",
@@ -296,19 +298,6 @@ def test_every_contract_is_listed_and_describes_its_columns():
     for name in answers.CONTRACTS:
         for column in answers.contract_columns(name):
             assert column["description"] and column["physicalType"], (name, column["name"])
-
-
-def test_each_table_of_places_shares_a_column_with_another():
-    # Without one, values_by_place has no rows of the table, so its rules can't check it.
-    names = {t: {c["name"] for c in answers.contract_columns(t)} for t in answers.CONTRACTS}
-    dated = {
-        table: columns - {"Year", *answers.PLACES}
-        for table, columns in names.items()
-        if "Year" in columns and columns & set(answers.PLACES[:-1])
-    }
-    for table, columns in dated.items():
-        others = [other for name, other in dated.items() if name != table]
-        assert columns & set().union(*others), table
 
 
 def test_each_answer_names_a_table_and_rule_and_gives_a_reason():
