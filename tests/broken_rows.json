@@ -305,6 +305,9 @@
   "mart_5_tech_audits_certification.mart5-eavs-dre-epb-le-jurisdictions": [
     {"row": {"eavs_jurisdiction_count": 1, "eavs_paperless_dre_jurisdictions": 0, "eavs_epb_jurisdictions": 0}, "wrong": {"eavs_jurisdiction_count": -1, "eavs_paperless_dre_jurisdictions": 1000, "eavs_epb_jurisdictions": 1000}}
   ],
+  "mart_5_tech_audits_certification.voters_per_poll_worker_needs_voters": [
+    {"row": {"eavs_in_person_voters_per_pollworker": 80.0, "eavs_in_person_turnout": 8000}, "wrong": {"eavs_in_person_turnout": null}}
+  ],
   "mart_5_tech_audits_certification.mart5-pworker-floor-masks-vpp": [
     {"row": {"eavs_in_person_voters_per_pollworker": null, "eavs_pworker_tot": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_pworker_tot": 8, "eavs_in_person_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
   ],

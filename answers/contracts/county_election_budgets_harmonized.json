@@ -58,6 +58,14 @@
       ],
       "quality": [
         {
+          "id": "spending_fits_other_states",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (WITH states AS (SELECT source_system, \"State_Abbr\", median(election_spend_operating_usd / eavs_active_voters) AS per_voter FROM ${object} WHERE election_spend_operating_usd > 0 AND eavs_active_voters > 0 GROUP BY 1, 2), usual AS (SELECT median(per_voter) AS per_voter FROM states) SELECT s.source_system, s.\"State_Abbr\", s.per_voter, u.per_voter AS usual FROM states s, usual u WHERE s.per_voter > 10 * u.per_voter OR s.per_voter * 10 < u.per_voter) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A state's typical county spends within 10 times what other states' do for each voter. Otherwise the amounts are in thousands or in cents.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",

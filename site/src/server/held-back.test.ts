@@ -133,10 +133,11 @@ test('District pages leave out rates built on a county count that the site leave
 });
 
 test('A district whose counties left ballots blank does not show 0% turnout', async () => {
-  const wi2 = await getDistrictDetail('WI', '2', 2006);
-  const turnout = wi2!.measures.find((m) => m.key === 'turnout_of_registered')!;
+  const md2 = await getDistrictDetail('MD', '2', 2006);
+  assert.ok(md2!.availableYears.includes(2006), 'it still has another number for 2006');
+  const turnout = md2!.measures.find((m) => m.key === 'turnout_of_registered')!;
   assert.equal(turnout.value, null);
-  assert.equal(turnout.statusLabel, 'Not reported');
+  assert.equal(turnout.statusLabel, 'No number');
 });
 
 test('Leaving out rejected mail ballots keeps the other mail numbers', async () => {

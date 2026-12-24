@@ -49,7 +49,7 @@ test('paperless DRE finding has complete 2016-2024 trend, accurate chart labels,
   }
   const trendCheck = finding.context.find((c) => c.id === 'trend');
   assert.ok(trendCheck);
-  assert.equal(trendCheck.plainSummary.includes('Not reported'), false);
+  assert.equal(trendCheck.plainSummary.includes('No number'), false);
   // Root cause #1 & #2: chart must label the national series accurately & export equipment data
   assert.ok(finding.seriesLabel && !/2 states with reporting gaps/i.test(finding.seriesLabel));
   assert.equal(finding.csvExportUrl, '/api/findings/pattern-paperless-dre-audit-2024/export.csv');

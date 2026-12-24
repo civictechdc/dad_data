@@ -29,6 +29,22 @@
       ],
       "quality": [
         {
+          "id": "not_an_earlier_year",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT n.\"table\", n.\"Year\", n.\"State_Abbr\", n.item, n.total, o.\"Year\" AS same_as FROM ${object} n JOIN ${object} o ON o.\"table\" = n.\"table\" AND o.\"State_Abbr\" = n.\"State_Abbr\" AND o.item = n.item AND o.\"Year\" BETWEEN n.\"Year\" - 4 AND n.\"Year\" - 1 AND o.total = n.total AND o.filled = n.filled WHERE regexp_matches(n.item, '^(eavs|bls|ghcn|noaa|mohr|uf|fec|medsl|state_admin|ma_sec)_') AND n.item <> 'eavs_jurisdiction_count' AND n.\"table\" <> 'county_election_budgets_harmonized' AND n.filled >= 5 AND (n.total >= 1000 OR n.total <> round(n.total)) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'not_an_earlier_year' AND a.\"table\" IN (n.\"table\", 'all') AND a.years IN (CAST(n.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (n.\"State_Abbr\", 'all') AND a.item IN (n.item, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "No state's total is exactly that of an election up to four years before. Then the older numbers were used again.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
+        },
+        {
+          "id": "counties_fit_state",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT c.\"table\", c.\"Year\", c.\"State_Abbr\", c.item, c.total, s.total AS state_total FROM ${object} s JOIN ${object} c ON c.\"Year\" = s.\"Year\" AND c.\"State_Abbr\" = s.\"State_Abbr\" AND c.item = s.item WHERE s.\"table\" = 'mart_1_turnout_residual_votes' AND c.\"table\" IN ('mart_2_mail_rejection_lost_votes', 'mart_3_list_maintenance_policy', 'mart_4_polling_access_voter_exp', 'mart_6_governance_finance_shocks', 'mart_7_equity_disability_tribal_litigation') AND s.item LIKE 'eavs%' AND s.item NOT LIKE '%share' AND greatest(s.total, c.total) >= 1000 AND (c.total > 1.001 * s.total OR c.total < 0.6 * s.total) AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'counties_fit_state' AND a.\"table\" IN (c.\"table\", 'all') AND a.years IN (CAST(c.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (c.\"State_Abbr\", 'all') AND a.item IN (c.item, 'all'))) AS wrong_rows",
+          "mustBe": 0,
+          "description": "A state's counties add up to no more than the state, and to at least 60% of it. Towns in several counties, and offices with no county, are only in the state's total.",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["checked_answers"]}}]
+        },
+        {
           "id": "every_state_and_year",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM (SELECT y.\"table\", y.\"Year\", s.\"State_Abbr\", 'all' AS item FROM (SELECT \"table\", \"Year\" FROM ${object} WHERE \"table\" NOT IN ('county_election_budgets_harmonized', 'mail_lifecycle_funnel_7state', 'mart_9_vcu_jurisdictions') GROUP BY 1, 2 HAVING count(DISTINCT \"State_Abbr\") > 10) y CROSS JOIN dim_state s LEFT JOIN (SELECT DISTINCT \"table\", \"Year\", \"State_Abbr\" FROM ${object}) t ON t.\"table\" = y.\"table\" AND t.\"Year\" = y.\"Year\" AND t.\"State_Abbr\" = s.\"State_Abbr\" WHERE t.\"State_Abbr\" IS NULL AND NOT EXISTS (SELECT 1 FROM checked_answers a WHERE a.rule = 'every_state_and_year' AND a.\"table\" IN (y.\"table\", 'all') AND a.years IN (CAST(y.\"Year\" AS VARCHAR), 'all') AND a.state_abbr IN (s.\"State_Abbr\", 'all') AND a.item IN ('all', 'all'))) AS wrong_rows",

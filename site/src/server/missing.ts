@@ -6,7 +6,7 @@ import { MEASURE_SPECS } from './core-store.js';
 import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
-  not_reported: 'Not reported',
+  not_reported: 'No number',
   left_out: 'Left out',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
@@ -34,7 +34,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
   const label = MISSING_LABEL[missing];
   switch (missing) {
     case 'not_reported':
-      return isSurvey(key) ? { label, sentence: `${place} did not report this for ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
+      return isSurvey(key) ? { label, sentence: `The federal survey has no number for this from ${place} in ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
     case 'left_out':
       return { label, sentence: `The federal survey file has numbers for ${year}, but they can't be right, so we left this out.` };
     case 'mismatch':

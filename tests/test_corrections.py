@@ -41,6 +41,7 @@ SMALLER_GROUPS = {"mail_rej_*", "mail_cure_*"}
 SINGLE_COLUMNS = {
     *("regist_tot", "regist_actv", "regist_inctv", "regist_oth", "remov_tot", "remov_death"),
     *("turnout_tot", "turnout_ed", "turnout_ev", "turnout_mail", "turnout_uocava"),
+    *("turnout_allmail", "turnout_prov"),
     *("mail_trans_tot", "mail_ret", "mail_count", "mail_unret", "mail_oth1", "mail_rej_tot"),
     *("mail_rej_nomatchsign", "sdr_tot", "drenovvpat_use", "rej_tot", "rej_late_tot"),
     *("mail_rej_late", "mail_rej_novotersign", "regist_actv", "regist_inctv"),

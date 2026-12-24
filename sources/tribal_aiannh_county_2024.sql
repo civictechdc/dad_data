@@ -1,11 +1,20 @@
-WITH tracts AS (
+WITH overlaps AS (
+  -- The Census also draws statistical areas for tribes without a reservation (SDTSA and TDSA). They show
+  -- where members live, and can cover whole counties. They are not tribal land.
+  SELECT * REPLACE (
+    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 'none' ELSE aiannh_code END AS aiannh_code,
+    CASE WHEN regexp_like(aiannh_name, '(SDTSA|TDSA)$') THEN 0 ELSE overlap_land_sqm END AS overlap_land_sqm
+  )
+  FROM aiannh_tract_2020
+),
+tracts AS (
   -- Areas can share land, so a tract's tribal land is never more than its land.
   SELECT
     tract_geoid,
     max(tract_land_sqm) AS land,
     least(coalesce(sum(overlap_land_sqm), 0), max(tract_land_sqm)) AS tribal_land,
     bool_or(aiannh_code <> 'none') AS overlaps
-  FROM aiannh_tract_2020
+  FROM overlaps
   GROUP BY tract_geoid
 ),
 land AS (
@@ -24,7 +33,7 @@ areas AS (
     count(DISTINCT aiannh_code) AS areas,
     array_to_string(array_sort(array_agg(DISTINCT aiannh_code)), '|') AS codes,
     array_to_string(array_sort(array_agg(DISTINCT aiannh_name)), '|') AS names
-  FROM aiannh_tract_2020
+  FROM overlaps
   WHERE aiannh_code <> 'none'
   GROUP BY 1
 ),

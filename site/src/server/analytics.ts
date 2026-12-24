@@ -252,7 +252,7 @@ export function classifyVsPeers(
   if (value === null || !Number.isFinite(value)) {
     return {
       status: 'not_reported',
-      label: 'Not reported',
+      label: 'No number',
       value: null,
       peerMedian: q?.median ?? null,
       peerP25: q?.p25 ?? null,
@@ -646,7 +646,7 @@ export function formatMeasureValue(
   value: number | null,
   unit: MeasureUnit,
 ): string {
-  if (value === null || !Number.isFinite(value)) return 'Not reported';
+  if (value === null || !Number.isFinite(value)) return 'No number';
   switch (unit) {
     case 'percent': {
       const pct = value * 100;
@@ -777,7 +777,7 @@ export function normalizeVcuSearchBaseName(displayName: string): string {
 }
 
 export function formatCompactNumber(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return 'Not reported';
+  if (n === null || !Number.isFinite(n)) return 'No number';
   if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (Math.abs(n) >= 10_000) return `${Math.round(n / 1_000).toLocaleString('en-US')}k`;
   return Math.round(n).toLocaleString('en-US');

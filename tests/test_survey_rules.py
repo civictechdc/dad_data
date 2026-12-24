@@ -34,7 +34,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
           6900 AS votes FROM counties, (VALUES (2020), (2024)) years(year);
         CREATE TABLE survey_corrections (erratum_id VARCHAR, "Year" INTEGER, place_id VARCHAR,
           State_Abbr VARCHAR, registered_voters_wrong BOOLEAN, ballots_wrong BOOLEAN,
-          survey_row VARCHAR, official_ballots INTEGER);
+          survey_row VARCHAR, official_ballots INTEGER, level VARCHAR DEFAULT 'row');
         CREATE TABLE survey_answers (rule VARCHAR, State_Abbr VARCHAR, place_id VARCHAR,
           years VARCHAR, place_name VARCHAR, reason VARCHAR);
     """)
@@ -110,7 +110,7 @@ def test_an_answer_settles_only_what_it_names(tmp_path, answer):
 
 def test_a_correction_settles_a_count(tmp_path):
     change = f"""UPDATE survey_counts SET ballots = 49 {ONE};
-        INSERT INTO survey_corrections VALUES ('A', 2014, '01003', 'AL', false, true, NULL, NULL)"""
+        INSERT INTO survey_corrections VALUES ('A', 2014, '01003', 'AL', false, true, NULL, NULL, 'row')"""
     assert broken_rules(tmp_path, change) == {}
 
 
@@ -120,7 +120,7 @@ def test_a_correction_settles_a_count(tmp_path):
 def test_the_states_own_count_has_to_fit_as_well(tmp_path, ballots, found):
     change = f"""UPDATE survey_counts SET ballots = 49 {ONE};
         INSERT INTO survey_corrections
-          VALUES ('A', 2014, '01003', 'AL', false, false, '010032014', {ballots})"""
+          VALUES ('A', 2014, '01003', 'AL', false, false, '010032014', {ballots}, 'row')"""
     assert broken_rules(tmp_path, change) == found
 
 
@@ -322,46 +322,133 @@ def test_a_state_that_is_not_compared_is_found(change, found):
     assert wrong_rows(con, "survey_differences", 1) == found
 
 
-STATE_TOTALS = (HERE / "survey_state_totals.sql").read_text()
+TOTALS = (HERE / "survey_totals.sql").read_text()
+CONTRADICTIONS = (HERE / "survey_contradictions.sql").read_text()
+COUNTS = [
+    column["name"]
+    for column in json.loads((HERE / "survey_counts.json").read_text())["schema"][0]["properties"]
+][4:]
+
+
+def survey(
+    offices: list[dict], lines: list[tuple[str, str, str, str]]
+) -> duckdb.DuckDBPyConnection:
+    """Offices of Alabama in 2024 with the given counts, and corrections of some of them."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE survey_counts (eavs_row_id VARCHAR, "Year" INTEGER DEFAULT 2024,
+          "State_Abbr" VARCHAR DEFAULT 'AL', office_name VARCHAR DEFAULT 'An office',
+          {", ".join(f"{count} BIGINT" for count in COUNTS)});
+        CREATE TABLE survey_place_codes (eavs_row_id VARCHAR, place_id VARCHAR, county_fips_2022 VARCHAR);
+        CREATE TABLE survey_corrections (survey_row VARCHAR, level VARCHAR, place_id VARCHAR,
+          wrong_columns VARCHAR, "Year" INTEGER DEFAULT 2024, still_adds_up BOOLEAN DEFAULT false,
+          official_ballots INTEGER, official_mail_rejected INTEGER);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)""")
+    for office in offices:
+        place = office["place"]
+        row = f"2024|AL|{place}|OFFICE|1"
+        counts = {count: number for count, number in office.items() if count != "place"}
+        con.execute(
+            f"INSERT INTO survey_counts (eavs_row_id, {', '.join(counts)}) VALUES (?, {', '.join('?' * len(counts))})",
+            [row, *counts.values()],
+        )
+        con.execute("INSERT INTO survey_place_codes VALUES (?, ?, left(?, 5))", [row, place, place])
+    for line in lines:
+        con.execute(
+            "INSERT INTO survey_corrections (survey_row, level, place_id, wrong_columns) VALUES (?, ?, ?, ?)",
+            line,
+        )
+    return con
+
+
+WRONG_TOWN = ("2024|AL|0100300100|OFFICE", "row", "0100300100", "^(turnout_.*)$")
+TOWNS = [
+    {"place": "0100100100", "ballots": 95_000},
+    {"place": "0100300100", "ballots": 500},
+    {"place": "0100300200", "ballots": 4_500},
+]
 
 
 @pytest.mark.parametrize(
-    ("lines", "found"),
+    ("offices", "lines", "found"),
     [
-        ([], []),
-        # The wrong office is over a tenth of the state.
+        (TOWNS, [], []),
+        # The wrong town is a tenth of its county, but little of the state.
+        (TOWNS, [WRONG_TOWN], [(2024, "01003", "turnout_tot", 1, 500, 5_000)]),
+        (TOWNS, [WRONG_TOWN, ("2024|AL|NA", "county_total", "01003", "^(turnout_tot)$")], []),
+        # Here it is over a tenth of the state as well.
         (
-            [("2024|AL|0100300000|BALDWIN", "01003", False)],
-            [(2024, "AL", "turnout_tot", 1, 1500, 7500)],
+            [{"place": "0100300100", "ballots": 1_000}, *TOWNS[2:]],
+            [WRONG_TOWN],
+            [
+                (2024, "01003", "turnout_tot", 1, 1_000, 5_500),
+                (2024, "AL", "turnout_tot", 1, 1_000, 5_500),
+            ],
         ),
-        # A count from another office's row is still part of the total.
-        ([("2024|AL|0100300000|BALDWIN", "01003", True)], []),
-        ([("2024|AL|0100500000|BARBOUR", "01005", False)], []),
-        ([("2024|AL|0100300000|BALDWIN", "01003", False), ("2024|AL|NA", "AL", False)], []),
     ],
 )
-def test_a_total_that_wrong_counts_are_part_of_is_found(lines, found):
-    con = duckdb.connect()
-    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    questions = set(re.findall(r"'(\w+)' AS question", STATE_TOTALS)) - {
-        "turnout_tot",
-        "regist_tot",
-    }
-    con.execute(f"""
-        CREATE TABLE survey_counts AS SELECT *, 100 AS registered_voters,
-            {", ".join(f"100 AS {question}" for question in sorted(questions))}
-          FROM (VALUES ('2024|AL|0100100000|AUTAUGA|1', 2024, 'AL', 5900),
-            ('2024|AL|0100300000|BALDWIN|1', 2024, 'AL', 1500), ('2024|AL|0100500000|BARBOUR|1', 2024, 'AL', 100))
-            AS office (eavs_row_id, "Year", "State_Abbr", ballots);
-        CREATE TABLE survey_corrections (survey_row VARCHAR, place_id VARCHAR, still_adds_up BOOLEAN,
-          "Year" INTEGER DEFAULT 2024, "State_Abbr" VARCHAR DEFAULT 'AL', wrong_columns VARCHAR DEFAULT '^(turnout_.*)$');
-        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR)""")
-    for line in lines:
-        con.execute(
-            "INSERT INTO survey_corrections (survey_row, place_id, still_adds_up) VALUES (?, ?, ?)",
-            line,
-        )
-    con.execute(f"CREATE TABLE survey_state_totals AS {STATE_TOTALS}")
-    assert [
-        row for row in wrong_rows(con, "survey_state_totals") if row[2] == "turnout_tot"
-    ] == found
+def test_a_total_that_wrong_counts_are_part_of_is_found(offices, lines, found):
+    con = survey(offices, lines)
+    con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
+    assert sorted(wrong_rows(con, "survey_totals")) == found
+
+
+@pytest.mark.parametrize("right", ["still_adds_up = true", "official_ballots = 510"])
+def test_a_count_that_is_put_right_is_still_part_of_the_total(right):
+    con = survey(TOWNS, [WRONG_TOWN])
+    con.execute(f"UPDATE survey_corrections SET {right}")
+    con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
+    assert wrong_rows(con, "survey_totals") == []
+
+
+STEADY = {
+    "place": "0100300000",
+    "registered_voters": 90_000,
+    "regist_actv": 80_000,
+    "regist_inctv": 10_000,
+    "ballots": 50_000,
+    "turnout_ed": 30_000,
+    "turnout_ev": 15_000,
+    "turnout_mail": 5_000,
+    "mail_ret": 5_100,
+    "mail_count": 5_000,
+    "confnotc_unret": 4_000,
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "column", "reading"),
+    [
+        ({"turnout_ed": 3_000}, "turnout_ed", "ways_of_voting"),
+        # Without an answer for early voters, only far too few voters stand out.
+        ({"turnout_ed": 300, "turnout_ev": None}, "turnout_ed", "ways_of_voting"),
+        ({"turnout_mail": 0}, "turnout_mail", "mail_voters"),
+        ({"mail_count": 500}, "mail_count", "mail_counted"),
+        ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
+    ],
+)
+def test_answers_that_contradict_each_other_are_found(change, column, reading):
+    correction = ("2024|AL|0100300000|OFFICE", "row", "01003", f"^({column})$")
+    for office, lines, found in (
+        (STEADY, [], []),
+        (STEADY | change, [], [reading]),
+        (STEADY | change, [correction], []),
+    ):
+        con = survey([office], lines)
+        con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
+        assert [row[3] for row in wrong_rows(con, "survey_contradictions")] == found
+
+
+def test_many_notices_are_wrong_where_their_total_is():
+    left_out = ("2024|AL|0100300000|OFFICE", "row", "01003", "^(confnotc_tot)$")
+    for lines, found in (([], []), ([left_out], ["notices"])):
+        con = survey([STEADY | {"confnotc_unret": 400_000}], lines)
+        con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
+        assert [row[3] for row in wrong_rows(con, "survey_contradictions")] == found
+
+
+def test_a_missing_answer_is_no_contradiction():
+    con = survey([STEADY | {"turnout_ev": None, "regist_inctv": None}], [])
+    con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
+    assert wrong_rows(con, "survey_contradictions") == []

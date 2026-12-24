@@ -75,7 +75,7 @@ test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', (
 
   const missing = classifyVsPeers(null, peers);
   assert.equal(missing.status, 'not_reported');
-  assert.equal(missing.label, 'Not reported');
+  assert.equal(missing.label, 'No number');
 
   const fewPeers = classifyVsPeers(0.065, peers.slice(0, MIN_PEERS - 1));
   assert.equal(fewPeers.status, 'no_comparison');
@@ -220,7 +220,7 @@ test('formatPer100 and formatMeasureValue follow plain-English voice rules', () 
   assert.equal(formatPer100(0.042, 'returned mail ballots'), 'About 4.2 in every 100 returned mail ballots');
   assert.equal(formatPer100(0.004, 'returned mail ballots'), 'About 4 in every 1,000 returned mail ballots');
   assert.equal(formatPer100(null, 'returned mail ballots'), 'No reported count of returned mail ballots');
-  assert.equal(formatMeasureValue(null, 'percent'), 'Not reported');
+  assert.equal(formatMeasureValue(null, 'percent'), 'No number');
   assert.equal(formatMeasureValue(0.0345, 'percent'), '3.45%');
   assert.equal(formatMeasureValue(0.892, 'score'), '89%');
 });

@@ -662,7 +662,7 @@ async function panelsFor(store: CoreStore, slug: string, t: Totals): Promise<Dat
               { text: n(x.before), sort: x.before },
               { text: n(x.after), sort: x.after },
               { text: `−${n(-x.change)}`, sort: x.change },
-              { text: x.c.voteCenters ? 'Likely' : x.c.voteCenters === null ? 'Not known' : 'No sign' },
+              { text: x.c.voteCenters ? 'Likely' : 'Not known' },
             ]),
           },
           note: `Many places opened extra sites or moved voters to mail in ${y0}, because of COVID-19. At a vote center, any voter in the county can vote, so a county may need fewer sites.`,

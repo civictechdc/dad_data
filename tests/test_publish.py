@@ -1,8 +1,10 @@
 """The parts of publishing that decide what changes, without a network."""
 
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+from threading import Thread
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import LocalFilesystemStorageAdapter
@@ -227,9 +229,12 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
     place = {"State_Abbr": "PA", "Year": 2024}
     reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
     assert "ballots: State_Abbr PA, Year 2024" in found({})[1]
-    assert found({"t": {"base": table_sha256(old), "accept": [reason]}}) == []
-    assert found({"t": {"base": "an earlier file", "accept": [reason]}})
-    assert found({"t": {"base": table_sha256(old), "accept": [reason | {"group": {"Year": 2022}}]}})
+    held = {"base": table_sha256(old), "file": table_sha256(new)}
+    assert found({"t": held | {"accept": [reason]}}) == []
+    # The new file changed after the reason was written.
+    assert found({"t": held | {"file": "an earlier build", "accept": [reason]}})
+    assert found({"t": held | {"base": "an earlier file", "accept": [reason]}})
+    assert found({"t": held | {"accept": [reason | {"group": {"Year": 2022}}]}})
 
 
 def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
@@ -274,10 +279,38 @@ def test_the_survey_checks_must_read_the_file_that_is_released():
     checked = contract["servers"][0]["location"]
     digest = checked.split("/")[-2]
     read = {"timeseries.parquet": digest, "state_rates.parquet": "never published"}
-    assert publish.old_sources([[{"url": checked}]], read) == []
-    new = [[{"url": f"{publish.SITE}/data/objects/new/timeseries.parquet"}]]
+    assert publish.old_sources([[{"url": checked, "sha256": digest}]], read) == []
+    address = f"{publish.SITE}/data/objects/new/timeseries.parquet"
+    new = [[{"url": address, "sha256": "new"}]]
     lines = publish.old_sources(new, read)
     assert [line.split(":")[0] for line in lines] == ["the answer tables", "survey_counts.json"]
+
+
+def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():
+    released = [[{"url": f"{publish.SITE}/data/cleaned/policy_survey.parquet", "sha256": "same"}]]
+    assert publish.old_sources(released, {"policy_survey.parquet": "same"}) == []
+    assert len(publish.old_sources(released, {"policy_survey.parquet": "other"})) == 1
+
+
+def test_a_large_public_file_arrives_whole():
+    file = bytes(9 * 1024**2)
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(file)))
+            self.end_headers()
+            self.wfile.write(file)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        Thread(target=site.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{site.server_port}/file"
+        status, headers, content = publish.whole_answer("GET", address, {}, None, 10)
+        site.shutdown()
+    assert (status, headers["content-length"], content) == (200, str(len(file)), file)
 
 
 @pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])

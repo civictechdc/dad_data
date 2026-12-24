@@ -337,7 +337,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
-        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters` : 'No usable number',
+        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers` : 'No usable number',
         technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
@@ -349,7 +349,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'States that left ERIC',
         value: countOf(exits.length, 'state'),
-        detail: exits.length > 0 ? `Stopped sharing voter lists with other states, ${yearSpan(exits)}` : `By the end of ${t.yr}`,
+        detail: exits.length > 0 ? `Stopped sharing voter lists through ERIC, ${yearSpan(exits)}` : `By the end of ${t.yr}`,
         technical: `Effective exit dates to the end of ${t.yr}, eric_membership_timeline.csv`,
       },
       {

@@ -1,7 +1,7 @@
 WITH answered AS (
   SELECT place_id, CAST("Year" AS VARCHAR) AS years, "State_Abbr",
     registered_voters_wrong AS registered_voters, ballots_wrong AS ballots
-  FROM survey_corrections
+  FROM survey_corrections WHERE level = 'row'
   UNION ALL
   SELECT place_id, years, "State_Abbr", rule = 'registered_voters_fit', rule = 'ballots_fit'
   FROM survey_answers

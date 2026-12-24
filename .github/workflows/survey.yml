@@ -23,4 +23,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - uses: ./.github/actions/docspec
-      - run: uv run ddk run project.ddk.json survey_places survey_parts survey_two_answers survey_state_totals survey_differences --output out --docspec ~/.cargo/bin/docspec --limits limits.json
+      - run: uv run ddk run project.ddk.json survey_places survey_parts survey_two_answers survey_contradictions survey_totals survey_differences --output out --docspec ~/.cargo/bin/docspec --limits limits.json

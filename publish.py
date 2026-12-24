@@ -11,8 +11,8 @@ contents, so nothing online is overwritten and every earlier release keeps worki
 A release stops when a rule in `answers/contracts` names a wrong row, or when a table lost or changed
 more than DDK's comparison allows against the live one. `expected_changes.json` gives the reason for
 each change that is meant, by table, in the form that `ddk compare --accept` reads. Its `base` is the
-live file it was written for, so a reason never covers a later release. A reason about one state names
-it in `group`, so that it can't hide a change in another.
+live file it was written for and its `file` the new one, so a reason never covers a later release or a
+later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
@@ -43,6 +43,7 @@ from ddk.publication import (
     verify_http_consumer_readback,
 )
 from ddk.table_compare import compare_tables, comparison_diagnostics
+import httpx
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, finished, wrong_rows
@@ -57,7 +58,18 @@ BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under 
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
-ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
+
+
+def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
+    """Ask the public site for a file. DDK's own reader cuts it off at 8 MiB and doesn't say so."""
+    headers = headers | {"Accept-Encoding": "identity"}
+    answer = httpx.request(method, url, headers=headers, content=body, timeout=timeout)
+    return answer.status_code, dict(answer.headers), answer.content
+
+
+ONLINE = CloudflareR2StorageAdapter(
+    bucket="public", public_base_url=SITE, http_transport=whole_answer, timeout_seconds=120
+)
 
 
 def release(storage: Any, release_id: str) -> tuple[dict, dict]:
@@ -290,12 +302,18 @@ def unexpected_changes(
                 if file.stem in CONTRACTS
                 else live_keys.get(file.stem, [])
             )
+            reasons = expected.get(file.stem)
+            if reasons:
+                # A reason was written next to one new file. After any later change it is read again.
+                reasons, digest = dict(reasons), sha256(file.read_bytes()).hexdigest()
+                if reasons.pop("file", None) != digest:
+                    lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
             found = compare_tables(
                 old,
                 file,
                 groups=[name for name in names if name.lower() in GROUPS],
                 keys=keys,
-                acceptances=expected.get(file.stem),
+                acceptances=reasons,
             )
             if found.accepted:
                 # A reason covers a column and a state, not a number, so say how much it covers.
@@ -316,16 +334,16 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
 
     `read` holds the checksum of each published file that the answer tables were built from.
     """
-    released = {Path(member["url"]).name: member["url"] for group in members for member in group}
+    released = {Path(member["url"]).name: member for group in members for member in group}
     lines = [
-        f"the answer tables: {name} {digest}, not {released[name]}"
+        f"the answer tables: {name} {digest}, not {released[name]['sha256']}"
         for name, digest in sorted(read.items())
-        if name in released and digest not in released[name]
+        if name in released and digest != released[name]["sha256"]
     ]
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
-            current = released.get(Path(address).name, address)
+            current = released.get(Path(address).name, {"url": address})["url"]
             if address.startswith(f"{SITE}/") and current != address:
                 lines.append(f"{path.name}: {address}, not {current}")
     return lines

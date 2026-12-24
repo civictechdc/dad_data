@@ -195,3 +195,13 @@ in_original,2012,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 in_original,2016,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 in_original,2020,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 wrong_counts_leave_total,2012,NY,all,NEW YORK,"Manhattan's row holds the voters of all of New York City, so the state's total is right."
+answers_agree,2008,NM,35041,ROOSEVELT COUNTY,"The three ways of voting come to 5,024 of 6,683 ballots, and none of them is far from the county's other years."
+answers_agree,2012,GA,13241,RABUN COUNTY,"The county gave no answer for early and mail voters. 1,670 Election Day voters fit its other years."
+answers_agree,2012,UT,49013,DUCHESNE COUNTY,"The county voted by mail. It counted 6,364 mail ballots of 6,384."
+answers_agree,2016,TX,48329,MIDLAND COUNTY,"The county gave no answer for early voters, and most Texans vote early."
+answers_agree,2016,TX,48397,ROCKWALL COUNTY,"The county gave no answer for early and mail voters, and most Texans vote early."
+answers_agree,2018,WV,54033,HARRISON COUNTY,"The ways of voting come to 17,740 of 22,947 ballots, and none of them is far from the county's other years."
+answers_agree,2020,CA,06065,RIVERSIDE COUNTY,"The county gave no answer for mail voters. It counted 907,868 mail ballots."
+answers_agree,2020,FL,12045,GULF COUNTY,"The county gave no answer for early and mail voters."
+answers_agree,2020,KS,20189,STEVENS COUNTY,"The ways of voting come to 1,546 of 2,061 ballots, and nothing shows which one is wrong."
+answers_agree,2022,UT,49029,MORGAN COUNTY,"The county voted by mail. It counted 5,212 mail ballots, as many as its ballots."

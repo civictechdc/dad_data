@@ -101,6 +101,13 @@
           "description": "eavs_epb_jurisdictions must be NULL before 2024 and eavs_paperless_dre_jurisdictions must be NULL before 2008."
         },
         {
+          "id": "voters_per_poll_worker_needs_voters",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_in_person_voters_per_pollworker\" IS NOT NULL AND \"eavs_in_person_turnout\" IS NULL",
+          "mustBe": 0,
+          "description": "No voters for each poll worker where the number of voters is left out."
+        },
+        {
           "id": "mart5-pworker-floor-masks-vpp",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_pworker_statutory_floor_flag\" IS NULL OR (\"eavs_pworker_statutory_floor_flag\" AND coalesce(\"eavs_pworker_tot\", \"eavs_in_person_voters_per_pollworker\") IS NOT NULL)",
