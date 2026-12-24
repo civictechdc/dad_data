@@ -934,6 +934,7 @@
           "Jurisdiction_Name"
         ]
       },
+      "is_multi_county": "flag",
       "total_deactivated": "number",
       "no_response": "number"
     },
