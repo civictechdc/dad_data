@@ -1668,7 +1668,6 @@
     }
   },
   "nv_mail": {
-    "made_by": "companions/state_admin/mail_nv.py",
     "files": [
       "nv_vivid_mail_cure*.parquet"
     ],
