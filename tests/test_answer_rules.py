@@ -388,3 +388,9 @@ def test_a_reason_covers_only_what_was_checked():
         for change in changes["accept"]:
             kind = change["rule"].removeprefix("IMPACT-DATA-")
             assert change.get("column") or kind in whole_rows, (table, change)
+
+
+def test_no_two_answers_excuse_the_same_number():
+    reasons = answers.given_reasons()
+    twice = reasons[reasons.duplicated(["rule", *answers.REASON_LISTS], keep=False)]
+    assert twice.empty, twice["line"].tolist()
