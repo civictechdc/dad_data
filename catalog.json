@@ -1,0 +1,10 @@
+{
+  "destination": {
+    "release_prefix": "ddk-catalogs/eavs-clc/releases",
+    "pointer_key": "ddk-catalogs/eavs-clc/current.json",
+    "properties": {"public_base_url": "https://dad.spicygov.ai"}
+  },
+  "replaced_publishers": {
+    "U.S. Census Bureau LEHD LODES8 Commuting Flows": "U.S. Census Bureau American Community Survey"
+  }
+}

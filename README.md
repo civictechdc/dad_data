@@ -108,6 +108,20 @@ The rules find what a comparison with the last release can't, since the mistake 
 
 Keep the short list on the left of a join, since DocSpec holds that side in memory. When a join compares some columns with `IS NOT DISTINCT FROM`, use it for all of them, or the join is slow.
 
+## Publish
+
+The [Data & Democracy catalog](https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json) and [vote.civictechdc.org](https://vote.civictechdc.org) read what this publishes:
+
+```bash
+uv run python publish.py                # rehearse: publish, then go back, with nothing online changed
+uv run python publish.py --publish      # make it live
+uv run python publish.py --restore ID   # make an earlier release live again
+```
+
+Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over as they are. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
+
+The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
+
 ## Known wrong survey numbers
 
 `eavs/assets/corrections.csv` in eavs_clc lists survey numbers that can't be right. To leave one out, add a line there and update the `eavs` version in `pyproject.toml`. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
