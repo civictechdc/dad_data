@@ -130,6 +130,35 @@ def test_a_big_file_inside_a_zip_is_never_held_unzipped():
     assert peak < rows * 200 / 2
 
 
+def test_cast_votes_are_counted_and_no_ballot_is_kept():
+    text = """2026 General,5.20,,,,,
+,,,MAYOR (Vote For=1),MAYOR (Vote For=1),"PARKS, SEAT 1 (Vote For=2)","PARKS, SEAT 1 (Vote For=2)"
+,,,A,B,C,D
+CvrNumber,CountingGroup,PrecinctPortion,,,NP,NP
+="1",Mail,1,1,0,1,1
+="2",Mail,1,0,1,,
+="3",Mail,2,0,0,="1",="0"
+="4",Early,2,0,1,="",=""
+="5",Early,3,*,*,,
+"""
+    how = {"format": "cast_votes", "member": "in.csv", "columns": ["CountingGroup"]}
+    with pytest.raises(ValueError, match="not 0 or 1"):
+        read.raw_table("a", how, zipped(text))
+    how["missing"] = ["*"]
+    table = read.raw_table("a", how, zipped(text))
+    assert sorted(tuple(str(v) for v in row.values()) for row in table.to_pylist()) == [
+        ("Early", "MAYOR (Vote For=1)", "1", "1"),
+        ("Early", "MAYOR (Vote For=1)", "None", "1"),
+        ("Mail", "MAYOR (Vote For=1)", "0", "1"),
+        ("Mail", "MAYOR (Vote For=1)", "1", "2"),
+        ("Mail", "PARKS, SEAT 1 (Vote For=2)", "1", "1"),
+        ("Mail", "PARKS, SEAT 1 (Vote For=2)", "2", "1"),
+    ]
+    assert table.column_names == ["countinggroup", "contest", "marks", "ballots"]
+    with pytest.raises(ValueError, match="VoterId"):
+        read.raw_table("a", how, zipped(text.replace("CvrNumber", "VoterId")))
+
+
 def workbook(sheet, **how):
     """Read rows as if they came from a workbook."""
 
@@ -350,6 +379,9 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", how, content).to_pylist() == first
     assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
     assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
+    assert read.raw_table("a", {**how, "page": [1, 2]}, content).to_pylist() == first + second
+    numbered = read.raw_table("a", {**how, "page": [2, 2], "line": True}, content).to_pylist()
+    assert numbered == [{"county": "Essex", "votes": "12", "line": "1"}]
 
 
 def test_a_web_page_is_read_by_its_headings():

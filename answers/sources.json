@@ -588,9 +588,8 @@
     }
   },
   "nm_vr_audits": {
-    "made_by": "scripts/pdf_extract/nm_realfile_vr_audits.py",
     "files": [
-      "nm_vr_audits_county*.parquet"
+      "nm_hand_counts.parquet"
     ],
     "columns": {
       "Year": {
@@ -600,10 +599,11 @@
           "year"
         ]
       },
-      "record_type": "text",
-      "audit_contests_checked": "number",
-      "audit_precincts_checked": "number",
-      "audit_abs_variance_total": "number"
+      "election": "text",
+      "county_name": "text",
+      "precinct": "text",
+      "contest": "text",
+      "votes_apart": "number"
     }
   },
   "policy_survey": {
@@ -1228,9 +1228,8 @@
     }
   },
   "md_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/md_dropbox.py",
     "files": [
-      "md_dropbox_locations*.parquet"
+      "md_drop_boxes_2026.parquet"
     ],
     "columns": {
       "Year": {
@@ -1714,9 +1713,8 @@
     }
   },
   "or_mail": {
-    "made_by": "companions/state_admin/mail_or.py",
     "files": [
-      "or_multnomah_return_sources*.parquet"
+      "multnomah_ballot_returns_2026.parquet"
     ],
     "columns": {
       "Year": {
@@ -2172,7 +2170,6 @@
     }
   },
   "lde_competitiveness": {
-    "made_by": "companions/governance/lde.py",
     "files": [
       "lde_competitiveness_turnover*.parquet"
     ],
@@ -3152,7 +3149,6 @@
     }
   },
   "clark_nv_ballots": {
-    "made_by": "companions/cvr/stream_clark_nv.py",
     "files": [
       "clark_nv_cvr_forensics*.parquet"
     ],
@@ -3189,7 +3185,8 @@
           "undervotes",
           "explicit_undervotes",
           "undervote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "over": {
         "rule": "number",
@@ -3197,7 +3194,8 @@
           "overvotes",
           "explicit_overvotes",
           "overvote_ballots"
-        ]
+        ],
+        "missing": "NULL"
       },
       "residual": {
         "rule": "number",
@@ -3655,7 +3653,6 @@
     }
   },
   "medsl_2024_precincts": {
-    "made_by": "not recorded",
     "files": [
       "medsl_2024_official_precinct*.parquet"
     ],
@@ -3676,9 +3673,18 @@
       "stage": "text",
       "party_simplified": "text",
       "votes": "number",
-      "is_mode_total_duplicate": "flag",
-      "special": "flag",
-      "is_residual_or_non_candidate": "flag"
+      "is_mode_total_duplicate": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "special": {
+        "rule": "flag",
+        "missing": "false"
+      },
+      "is_residual_or_non_candidate": {
+        "rule": "flag",
+        "missing": "false"
+      }
     },
     "keys": [
       "State_Abbr"
@@ -4026,15 +4032,13 @@
     }
   },
   "usps_service_standards": {
-    "made_by": "scripts/dreams/mail_eric_birdie/build_usps_rto_routing.py",
     "files": [
-      "usps_3d_base_service_standards_*.parquet"
+      "usps_delivery_standards_2026.parquet"
     ],
     "columns": {
       "origin_zip3": "text",
       "dest_zip3": "text",
-      "fcm_service_standard": "number",
-      "is_same_zip3": "flag"
+      "fcm_service_standard": "number"
     }
   },
   "washoe_mail_ballots": {

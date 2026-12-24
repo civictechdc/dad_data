@@ -8,6 +8,13 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "lde_competitiveness_turnover", "contractId": "urn:dad-data:contract:lde_competitiveness_turnover", "version": "1.0.0"},
+    {"name": "clark_nv_cvr_forensics", "contractId": "urn:dad-data:contract:clark_nv_cvr_forensics", "version": "1.0.0"},
+    {"name": "medsl_2024_official_precinct", "contractId": "urn:dad-data:contract:medsl_2024_official_precinct", "version": "1.0.0"},
+    {"name": "nm_hand_counts", "contractId": "urn:dad-data:contract:nm_hand_counts", "version": "1.0.0"},
+    {"name": "usps_delivery_standards_2026", "contractId": "urn:dad-data:contract:usps_delivery_standards_2026", "version": "1.0.0"},
+    {"name": "multnomah_ballot_returns_2026", "contractId": "urn:dad-data:contract:multnomah_ballot_returns_2026", "version": "1.0.0"},
+    {"name": "md_drop_boxes_2026", "contractId": "urn:dad-data:contract:md_drop_boxes_2026", "version": "1.0.0"},
     {"name": "election_company_payments", "contractId": "urn:dad-data:contract:election_company_payments", "version": "1.0.0"},
     {"name": "election_companies", "contractId": "urn:dad-data:contract:election_companies", "version": "1.0.0"},
     {"name": "ct_general_government_spending", "contractId": "urn:dad-data:contract:ct_general_government_spending", "version": "1.0.0"},
