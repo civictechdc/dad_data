@@ -1,0 +1,42 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:voter_removal_scores",
+  "version": "1.0.0",
+  "name": "How unusual each county's voter removals are, from a model",
+  "status": "active",
+  "description": {
+    "purpose": "Whether a county took more or fewer voters off its list than its deaths and moves suggest, from 2018 to 2024, and for 100 North Carolina counties and Washoe County, Nevada, in 2026.",
+    "limitations": "From a statistical model, not a count. An unusual score is a reason to look closer, not proof of a mistake. The model used the federal survey as it was before some places' numbers were moved to their own rows, so a few counties have no fair score. No code here makes the scores again. Read from the table that eavs_clc published."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc/blob/652605c73ae9f08d34584ef36ab6b68e43ac17a0/scripts/dreams/voter_panel/sentinel_churn_monitor.py"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/external/companions_local/state_admin/sentinel_churn/sentinel_churn_anomaly_scores.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["Year", "county_fips_2022", "data_source_tier", "eric_status", "window_days", "observed_removal_rate", "expected_demographic_churn_rate", "excess_churn_zscore", "eb_posterior_churn_rate", "nmf_reconstruction_residual", "is_churn_anomaly_flag"], "sha256": "d33113563a4aaa856b02a16fe48eab61059554341f690076a6fd1f9d0e3ae38a"}}]}
+  ],
+  "schema": [
+    {
+      "id": "voter_removal_scores",
+      "name": "voter_removal_scores",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county_fips_2022"}}}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 12677}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "source", "logicalType": "string", "physicalType": "Utf8", "description": "eavs_a12_national for the federal survey, or sentinel_roll_panel for two copies of the state's voter list.", "required": true, "transformLogic": "raw.data_source_tier", "quality": [{"id": "source:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["eavs_a12_national", "sentinel_roll_panel"]}, "mustBe": 0}]},
+        {"name": "eric_status", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the state was in ERIC, a group of states that compare their voter lists: active_eric, ex_eric or never_eric.", "required": true, "quality": [{"id": "eric_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["active_eric", "ex_eric", "never_eric"]}, "mustBe": 0}]},
+        {"name": "days", "logicalType": "number", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Float64", "description": "Days that the removals cover.", "required": true, "transformLogic": "number(raw.window_days)"},
+        {"name": "removal_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of registered voters who were removed.", "transformLogic": "number(raw.observed_removal_rate)"},
+        {"name": "expected_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share who would leave because of deaths and moves to other places.", "transformLogic": "number(raw.expected_demographic_churn_rate)"},
+        {"name": "modeled_rate", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The removal rate after the model moves uncertain rates toward those of similar counties.", "transformLogic": "number(raw.eb_posterior_churn_rate)"},
+        {"name": "unusual_score", "logicalType": "number", "physicalType": "Float64", "description": "How far the removal rate is from the expected one, in standard deviations.", "transformLogic": "number(raw.excess_churn_zscore)"},
+        {"name": "reason_mix_score", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "How far the mix of reasons for removal is from the usual mix. 0 is usual.", "transformLogic": "number(raw.nmf_reconstruction_residual)"},
+        {"name": "is_unusual", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the model marks the county as unusual.", "required": true, "transformLogic": "yes(raw.is_churn_anomaly_flag)"}
+      ]
+    }
+  ]
+}

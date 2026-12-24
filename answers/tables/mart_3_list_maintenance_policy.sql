@@ -46,8 +46,8 @@ WITH rates AS (
   SELECT "Year", "State_Abbr", sum(total_removals) AS state_nvra_removals_statewide
   FROM ky_removals_monthly GROUP BY "Year", "State_Abbr"
 ), eric_states AS (
-  SELECT "Year", "State_Abbr", max(eric_membership_status) AS state_status
-  FROM eric_panel WHERE code(geo_level) = 'state' GROUP BY "Year", "State_Abbr"
+  SELECT "Year", "State_Abbr", max(eric_status) AS state_status
+  FROM eric_exit_registration WHERE county_fips_2022 IS NULL GROUP BY "Year", "State_Abbr"
 ), membership AS (
   -- The policy survey, or the ERIC timeline it was built from for years without a survey.
   SELECT * FROM policy_survey
@@ -69,7 +69,7 @@ WITH rates AS (
          x.* EXCEPT ("Year", county_fips_2022, churn_components_complete),
          x.churn_components_complete IS TRUE AS churn_components_complete,
          s.* EXCEPT ("Year", county_fips_2022), l.* EXCEPT ("Year", "State_Abbr"),
-         d.jansa_dori_score, d."Year" IS NOT NULL AS has_jansa_dori,
+         d.score AS jansa_dori_score, d."Year" IS NOT NULL AS has_jansa_dori,
          z.* EXCEPT ("Year", county_fips_2022, county_status),
          coalesce(z.county_status, y.state_status) AS eric_panel_eric_membership_status,
          e.zero_removals, e.zero_notices,
@@ -95,7 +95,7 @@ WITH rates AS (
   LEFT JOIN expected_churn x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022
   LEFT JOIN voter_roll_churn s ON s."Year" = c."Year" AND s.county_fips_2022 = c.county_fips_2022
   LEFT JOIN law_in_force l ON l."Year" = c."Year" AND l."State_Abbr" = c."State_Abbr"
-  LEFT JOIN jansa_dori d
+  LEFT JOIN difficulty_of_registration_index d
     ON d."Year" = c."Year" AND d."State_Abbr" = c."State_Abbr" AND d."State_Abbr" <> 'DC' AND d."Year" <= 2024
   LEFT JOIN eric_panel_county z ON z."Year" = c."Year" AND z.county_fips_2022 = c.county_fips_2022
   LEFT JOIN eric_states y ON y."Year" = c."Year" AND y."State_Abbr" = c."State_Abbr"
