@@ -2042,7 +2042,6 @@
     }
   },
   "mohr_general_finance": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_general_finance*.parquet"
     ],
@@ -2086,7 +2085,6 @@
     ]
   },
   "mohr_mit_opcap": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_mit_opcap_finance*.parquet"
     ],

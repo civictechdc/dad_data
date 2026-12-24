@@ -1,0 +1,50 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mohr_mit_opcap_finance",
+  "version": "1.0.0",
+  "name": "What counties spent to run elections and on equipment, 1994 to 2017",
+  "status": "active",
+  "description": {
+    "purpose": "What counties in 23 states spent on elections, split into running costs and equipment where the state's books allow it.",
+    "limitations": "Each state splits its spending in its own way, so most columns hold a few states only. Leaves out Maine, Massachusetts and Wisconsin, whose rows are towns with no split, rows with no numbers, and two places that are not counties: Clarke, Florida and Rocky Mount, Virginia. Three counties have two different totals in one year, and the study does not say why. New York City is under Manhattan. New York's parts are in the wrong columns in the source, so it has totals only."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/YTIS9L"}],
+  "servers": [
+    {"server": "spending", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/3344764", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["state", "county", "year", "elect_tot_expnd", "OperatingExpenditure", "CapitalOutlay", "personalservices", "debtservice", "personalserv", "opexpnd", "supplesmaterials", "capitaloutlay_A", "equiprental", "SalariesandWages", "EmployeeBenefits", "ServicesandSupplies", "CapitalOutlay_B", "countyclerkelectionnobreakdown", "salaries", "operating", "electop", "electconst", "electfixed"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "mohr_mit_opcap_finance",
+      "name": "mohr_mit_opcap_finance",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "CASE concat(raw.state, ' ', raw.county) WHEN 'FL Flager' THEN 'Flagler' WHEN 'GA Whitefield' THEN 'Whitfield' WHEN 'IA Gutherie' THEN 'Guthrie' WHEN 'MO Montogmery' THEN 'Montgomery' WHEN 'MO Saint Genevieve' THEN 'Ste. Genevieve' WHEN 'NM Doa Ana' THEN 'Doña Ana' WHEN 'NM Do�a Ana�' THEN 'Doña Ana' WHEN 'GA Macon-Bibb' THEN 'Bibb' WHEN 'NY New York City' THEN 'New York' WHEN 'OK Jaskon' THEN 'Jackson' WHEN 'TN davison' THEN 'Davidson' WHEN 'UT Dagget' THEN 'Daggett' WHEN 'VA Frederickburg' THEN 'Fredericksburg City' WHEN 'VA Loudon' THEN 'Loudoun' WHEN 'VA Southhampton' THEN 'Southampton' WHEN 'VA Wight' THEN 'Isle of Wight' WHEN 'WA whatcam' THEN 'Whatcom' ELSE CASE WHEN raw.state = 'VA' AND regexp_like(upper(raw.county), '^(ALEXANDRIA|BRISTOL|BUENA VISTA|CHARLOTTESVILLE|CHESAPEAKE|COLONIAL HEIGHTS|COVINGTON|DANVILLE|EMPORIA|FALLS CHURCH|FREDERICKSBURG|GALAX|HAMPTON|HARRISONBURG|HOPEWELL|LEXINGTON|LYNCHBURG|MANASSAS|MANASSAS PARK|MARTINSVILLE|NEWPORT NEWS|NORFOLK|NORTON|PETERSBURG|POQUOSON|PORTSMOUTH|RADFORD|ROANOKE|SALEM|STAUNTON|SUFFOLK|VIRGINIA BEACH|WAYNESBORO|WILLIAMSBURG|WINCHESTER)$') THEN concat(raw.county, ' City') ELSE regexp_replace(regexp_replace(raw.county, ', [A-Za-z ]+$|[^A-Za-z]+$', ''), '^Saint ', 'St. ') END END", "line": "dense_rank() OVER (PARTITION BY raw.year, raw.state, county_key(raw.county) ORDER BY number(raw.elect_tot_expnd) DESC NULLS LAST)"}, "join": {"county": {"state": "' || raw.state || '", "name": "raw.place"}}, "where": "raw.state NOT IN ('MA', 'ME', 'WI') AND concat(raw.state, ' ', raw.county) NOT IN ('FL Clarke', 'VA Rocky Mount') AND coalesce(raw.elect_tot_expnd, raw.operatingexpenditure, raw.capitaloutlay, raw.personalservices, raw.debtservice, raw.personalserv, raw.opexpnd, raw.supplesmaterials, raw.capitaloutlay_a, raw.equiprental, raw.salariesandwages, raw.employeebenefits, raw.servicesandsupplies, raw.capitaloutlay_b, raw.countyclerkelectionnobreakdown, raw.salaries, raw.operating, raw.electop, raw.electconst, raw.electfixed) IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)", "description": "The budget year."},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2020", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2020.json"}], "transformLogic": "county.county_fips_2022", "description": "The county's five-digit Census code before 2022."},
+        {"name": "line", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 2}, "physicalType": "Int64", "description": "1, or 2 for the smaller of a county's two totals in a year.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.line"},
+        {"name": "county", "logicalType": "string", "physicalType": "Utf8", "description": "The county's name, as the study writes it.", "required": true, "transformLogic": "replace(raw.county, '�', '')"},
+        {"name": "elect_tot_expnd", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on elections."},
+        {"name": "operating_total", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent to run elections: the parts below that the state counts as running costs, added up.", "transformLogic": "CASE raw.state WHEN 'NY' THEN NULL WHEN 'FL' THEN number(raw.personalservices) + number(raw.operatingexpenditure) WHEN 'NC' THEN coalesce(number(raw.electop), number(raw.operatingexpenditure)) WHEN 'NV' THEN number(raw.salariesandwages) + number(raw.employeebenefits) + number(raw.servicesandsupplies) WHEN 'NM' THEN number(raw.salaries) + number(raw.operating) WHEN 'NE' THEN number(raw.personalserv) + number(raw.opexpnd) + coalesce(number(raw.supplesmaterials), 0) + coalesce(number(raw.equiprental), 0) ELSE number(raw.operatingexpenditure) END"},
+        {"name": "capital_total", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on equipment and buildings.", "transformLogic": "CASE raw.state WHEN 'NC' THEN CASE WHEN coalesce(raw.electconst, raw.electfixed) IS NULL THEN number(raw.capitaloutlay) ELSE number(raw.electconst) + number(raw.electfixed) END WHEN 'NV' THEN number(raw.capitaloutlay_b) WHEN 'NE' THEN number(raw.capitaloutlay_a) WHEN 'NY' THEN NULL WHEN 'NM' THEN NULL ELSE number(raw.capitaloutlay) END"},
+        {"name": "operating_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Running costs. In Florida, without staff.", "transformLogic": "number(raw.operatingexpenditure)"},
+        {"name": "capital_outlay", "logicalType": "number", "physicalType": "Float64", "description": "Equipment and buildings.", "transformLogic": "number(raw.capitaloutlay)"},
+        {"name": "personal_services", "logicalType": "number", "physicalType": "Float64", "description": "Staff, in Florida.", "transformLogic": "number(raw.personalservices)"},
+        {"name": "debt_service", "logicalType": "number", "physicalType": "Float64", "description": "Payments on debt, in Florida.", "transformLogic": "number(raw.debtservice)"},
+        {"name": "elect_op", "logicalType": "number", "physicalType": "Float64", "description": "Running costs, in North Carolina.", "transformLogic": "number(raw.electop)"},
+        {"name": "elect_const", "logicalType": "number", "physicalType": "Float64", "description": "Building work, in North Carolina.", "transformLogic": "number(raw.electconst)"},
+        {"name": "elect_fixed", "logicalType": "number", "physicalType": "Float64", "description": "Equipment, in North Carolina.", "transformLogic": "number(raw.electfixed)"},
+        {"name": "salaries_and_wages", "logicalType": "number", "physicalType": "Float64", "description": "Pay, in Nevada.", "transformLogic": "number(raw.salariesandwages)"},
+        {"name": "employee_benefits", "logicalType": "number", "physicalType": "Float64", "description": "Benefits, in Nevada.", "transformLogic": "number(raw.employeebenefits)"},
+        {"name": "services_and_supplies", "logicalType": "number", "physicalType": "Float64", "description": "Services and supplies, in Nevada.", "transformLogic": "number(raw.servicesandsupplies)"},
+        {"name": "capital_outlay_b", "logicalType": "number", "physicalType": "Float64", "description": "Equipment and buildings, in Nevada.", "transformLogic": "number(raw.capitaloutlay_b)"},
+        {"name": "salaries", "logicalType": "number", "physicalType": "Float64", "description": "Pay, in New Mexico.", "transformLogic": "number(raw.salaries)"},
+        {"name": "operating", "logicalType": "number", "physicalType": "Float64", "description": "Other running costs, in New Mexico.", "transformLogic": "number(raw.operating)"},
+        {"name": "county_clerk_election_no_breakdown", "logicalType": "number", "physicalType": "Float64", "description": "The county clerk's whole budget, in New Jersey.", "transformLogic": "number(raw.countyclerkelectionnobreakdown)"}
+      ]
+    }
+  ]
+}
