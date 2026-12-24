@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:mit_epi_indicators",
+  "version": "1.0.0",
+  "name": "Elections Performance Index by state, 2020 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How well each state ran each federal election, from the MIT Election Data and Science Lab.",
+    "limitations": "The score averages up to 20 measures. Which ones changed between releases, so compare states within one year. Each year's numbers come from that year's own release."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://elections.mit.edu/"}],
+  "servers": [
+    {"server": "2020", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/6081626", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["state_abbv", "index"], "add": {"year": 2020}}}]},
+    {"server": "2022", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/9656249", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["state_abbv", "index"], "add": {"year": 2022}}}]},
+    {"server": "2024", "type": "api", "location": "https://dataverse.harvard.edu/api/access/datafile/13673760", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "columns": ["state_abbv", "index"], "add": {"year": 2024}}}]}
+  ],
+  "schema": [
+    {
+      "id": "mit_epi_indicators",
+      "name": "mit_epi_indicators",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_place", "description": "Each of the three releases has the 50 states and DC.", "type": "library", "metric": "rowCount", "mustBe": 153}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state_abbv"},
+        {"name": "epi_release_year", "logicalType": "integer", "physicalType": "Int64", "description": "The election that the release was made for.", "required": true, "transformLogic": "whole(raw.year)"},
+        {"name": "epi_index", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "The state's score, from 0 to 1.", "required": true, "transformLogic": "number(raw.\"index\")"}
+      ]
+    }
+  ]
+}

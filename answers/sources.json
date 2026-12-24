@@ -232,7 +232,6 @@
     }
   },
   "mit_epi": {
-    "made_by": "companions/benchmarks/turnout_mit_epi.py",
     "files": [
       "mit_epi_indicators*.parquet"
     ],
@@ -280,7 +279,6 @@
     }
   },
   "medsl_state_summary": {
-    "made_by": "companions/benchmarks/turnout_medsl_state.py",
     "files": [
       "medsl_state_summary*.parquet"
     ],
@@ -396,7 +394,6 @@
     }
   },
   "verified_voting_equipment": {
-    "made_by": "verified_voting/clean.py",
     "files": [
       "verified_voting_panel.parquet",
       "verified_voting_2*.parquet",
@@ -513,7 +510,6 @@
     }
   },
   "ri_rla_batches": {
-    "made_by": "companions/state_admin/admin_ri.py",
     "files": [
       "ri_rla_sampled_batches*.parquet"
     ],
@@ -877,7 +873,6 @@
     }
   },
   "ky_removals_monthly": {
-    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
@@ -965,7 +960,6 @@
     }
   },
   "tn_sixmonth_purge": {
-    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
@@ -1201,7 +1195,6 @@
     }
   },
   "fl_ev_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
@@ -1580,7 +1573,6 @@
     }
   },
   "tenex_checkins": {
-    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "tenex_hourly_checkins_2024_2026*.parquet"
     ],
@@ -1614,7 +1606,6 @@
     }
   },
   "nv_mail": {
-    "made_by": "companions/state_admin/mail_nv.py",
     "files": [
       "nv_vivid_mail_cure*.parquet"
     ],
@@ -1990,7 +1981,6 @@
     }
   },
   "mohr_general_finance": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_general_finance*.parquet"
     ],
@@ -2034,7 +2024,6 @@
     ]
   },
   "mohr_mit_opcap": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_mit_opcap_finance*.parquet"
     ],
@@ -2089,7 +2078,6 @@
     }
   },
   "ctcl_grants": {
-    "made_by": "companions/finance/ctcl.py",
     "files": [
       "ctcl_grants_with_small_counties*.parquet",
       "ctcl_grants_panel*.parquet"
@@ -2157,7 +2145,6 @@
     }
   },
   "ferrer_leo": {
-    "made_by": "companions/governance/ferrer.py",
     "files": [
       "ferrer_elec_did*.parquet",
       "ferrer_did_election_analysis*.parquet"
@@ -2498,7 +2485,6 @@
     }
   },
   "fl_voters_by_race": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_bookclosing_race_party*.parquet"
     ],
@@ -2666,7 +2652,6 @@
     }
   },
   "cps_disability_state": {
-    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
@@ -3724,7 +3709,6 @@
     ]
   },
   "ma_registration": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_registration*.parquet"
     ],
@@ -3742,7 +3726,6 @@
     }
   },
   "ma_turnout": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_turnout_mail*.parquet"
     ],
@@ -3800,7 +3783,6 @@
     }
   },
   "law_in_force_events": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_events.parquet"
     ],
@@ -3817,7 +3799,6 @@
     }
   },
   "law_in_force_context": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_context.parquet"
     ],
@@ -3866,7 +3847,6 @@
     }
   },
   "covi_raw_statutory": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "covi_raw_statutory_1996_2024.parquet"
     ],
@@ -3890,7 +3870,6 @@
     }
   },
   "verified_voting_audit_recount_laws": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "verified_voting_audit_recount_laws.parquet"
     ],
@@ -3904,7 +3883,6 @@
     }
   },
   "purcell_litigation_cases": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "purcell_litigation_cases.parquet"
     ],
@@ -4098,7 +4076,6 @@
     }
   },
   "florida_mail_ballots": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_daily_vbm_ev.parquet"
     ],

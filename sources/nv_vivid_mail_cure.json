@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nv_vivid_mail_cure",
+  "version": "1.0.0",
+  "name": "Nevada mail ballots by county, 2026 general election",
+  "status": "active",
+  "description": {
+    "purpose": "How many mail ballots each Nevada county sent, got back, accepted and rejected in the 2026 general election, and how many problems voters fixed.",
+    "limitations": "The state keeps one file at this address and changes it, so a later election will replace these numbers. A rule stops the build then. A ballot still waiting for the voter to fix it is in the ballots returned, but not in those accepted or rejected. The state's website refuses programs, so the file has to be saved from a browser."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.nvsos.gov/vivid/"}],
+  "servers": [
+    {"server": "general-2026", "type": "api", "location": "https://www.nvsos.gov/vivid/data/ballot-seed.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "rows": "rows", "columns": ["countyFips", "lastUpdated", "rawByPartyCode"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "nv_vivid_mail_cure",
+      "name": "nv_vivid_mail_cure",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"sent": "regexp_replace(regexp_match(raw.rawbypartycode, '''sent'': \\{([^}]*)\\}')[1], '[^0-9,]', '', 'g')", "received": "regexp_replace(regexp_match(raw.rawbypartycode, '''received'': \\{([^}]*)\\}')[1], '[^0-9,]', '', 'g')", "accepted": "regexp_replace(regexp_match(raw.rawbypartycode, '''accepted'': \\{([^}]*)\\}')[1], '[^0-9,]', '', 'g')", "rejected": "regexp_replace(regexp_match(raw.rawbypartycode, '''rejected'': \\{([^}]*)\\}')[1], '[^0-9,]', '', 'g')", "successfullycured": "regexp_replace(regexp_match(raw.rawbypartycode, '''successfullyCured'': \\{([^}]*)\\}')[1], '[^0-9,]', '', 'g')"}, "join": {"county_code": {"code": "raw.countyfips"}}}}],
+      "quality": [{"id": "every_county", "metric": "rowCount", "mustBe": 17, "description": "Nevada has 16 counties and Carson City."}, {"id": "one_election", "description": "The file is still about 2026.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE \"Year\" <> 2026) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "returned_fits", "description": "No county accepted and rejected more ballots than it got back, or got back more than it sent.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE accepted_total + rejected_total > received_total OR received_total > sent_total) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(regexp_match(raw.lastupdated, '^\\d+/\\d+/(\\d{4}) ')[1])"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "sent_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots sent to voters.", "required": true, "transformLogic": "coalesce(whole(split_part(raw.sent, ',', 1)), 0) + coalesce(whole(split_part(raw.sent, ',', 2)), 0) + coalesce(whole(split_part(raw.sent, ',', 3)), 0)"},
+        {"name": "received_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots that came back.", "required": true, "transformLogic": "coalesce(whole(split_part(raw.received, ',', 1)), 0) + coalesce(whole(split_part(raw.received, ',', 2)), 0) + coalesce(whole(split_part(raw.received, ',', 3)), 0)"},
+        {"name": "accepted_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots accepted.", "required": true, "transformLogic": "coalesce(whole(split_part(raw.accepted, ',', 1)), 0) + coalesce(whole(split_part(raw.accepted, ',', 2)), 0) + coalesce(whole(split_part(raw.accepted, ',', 3)), 0)"},
+        {"name": "rejected_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots rejected.", "required": true, "transformLogic": "coalesce(whole(split_part(raw.rejected, ',', 1)), 0) + coalesce(whole(split_part(raw.rejected, ',', 2)), 0) + coalesce(whole(split_part(raw.rejected, ',', 3)), 0)"},
+        {"name": "successfully_cured_total", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots with a problem, such as the signature, that the voter fixed.", "required": true, "transformLogic": "coalesce(whole(split_part(raw.successfullycured, ',', 1)), 0) + coalesce(whole(split_part(raw.successfullycured, ',', 2)), 0) + coalesce(whole(split_part(raw.successfullycured, ',', 3)), 0)"}
+      ]
+    }
+  ]
+}

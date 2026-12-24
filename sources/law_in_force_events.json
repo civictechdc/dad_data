@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:law_in_force_events",
+  "version": "1.0.0",
+  "name": "Changes to state voting rules since 2016",
+  "status": "active",
+  "description": {
+    "purpose": "When each state's rules on voting by mail, early voting, registration and ID took effect and ended.",
+    "limitations": "From Times, Places and Manner, which is free to reuse with credit (CC BY 4.0). The site keeps adding and correcting records."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://timesplacesandmanner.org/"}],
+  "servers": [
+    {"server": "events", "type": "api", "location": "https://timesplacesandmanner.org/api/v1/events.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["id", "state", "policy", "effective", "ends", "temporary", "source_type", "supersedes"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "law_in_force_events",
+      "name": "law_in_force_events",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [{"id": "every_state", "description": "All 50 states and DC have each policy.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT policy, count(DISTINCT \"State_Abbr\") AS states FROM ${object} GROUP BY policy HAVING count(DISTINCT \"State_Abbr\") <> 51) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "every_policy", "description": "All 16 of them are there.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT count(DISTINCT policy) AS kinds FROM ${object} HAVING count(DISTINCT policy) <> 16) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "ends_after_it_starts", "description": "Nothing ends before it starts.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE end_date < effective_date) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The record's name on the site.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.id"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state"},
+        {"name": "policy", "logicalType": "string", "physicalType": "Utf8", "description": "What the rule is about, such as drop_boxes.", "required": true, "transformLogic": "code(raw.policy)"},
+        {"name": "effective_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it took effect, or 2016-01-01 for one that was already in force.", "required": true, "transformLogic": "raw.effective"},
+        {"name": "end_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day it ended. Empty if it is still in force.", "transformLogic": "raw.ends"},
+        {"name": "is_temporary", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether it was for a limited time, such as the pandemic.", "required": true, "transformLogic": "yes(raw.temporary)"},
+        {"name": "is_judicial_override", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a court made the change.", "required": true, "transformLogic": "code(raw.source_type) IN ('court_order', 'court_stay', 'consent_decree')"},
+        {"name": "source_type", "logicalType": "string", "physicalType": "Utf8", "description": "What made the change, such as a statute or a court order.", "required": true, "transformLogic": "code(raw.source_type)"},
+        {"name": "supersedes_event_id", "logicalType": "string", "physicalType": "Utf8", "description": "The records it replaces, with semicolons between them.", "transformLogic": "raw.supersedes"}
+      ]
+    }
+  ]
+}

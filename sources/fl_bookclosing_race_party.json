@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:fl_bookclosing_race_party",
+  "version": "1.0.0",
+  "name": "Florida registered voters by county and race, 2026 general election",
+  "status": "active",
+  "description": {
+    "purpose": "How many active registered voters of each race every Florida county had when registration closed for the 2026 general election, on October 5, 2026.",
+    "limitations": "Voters say their race when they register. Counts active voters only. The state's website refuses programs, so the file has to be saved from a browser."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://dos.fl.gov/elections/data-statistics/voter-registration-statistics/bookclosing/"}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "RegistrationByPartyRace", "header": [9]}}],
+  "servers": [
+    {"server": "white", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "White, Not Hispanic"], "add": {"year": 2026, "race_group": "white"}}}]},
+    {"server": "black", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Black, Not Hispanic"], "add": {"year": 2026, "race_group": "black"}}}]},
+    {"server": "hispanic", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Hispanic"], "add": {"year": 2026, "race_group": "hispanic"}}}]},
+    {"server": "api", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Asian or Pacific Islander"], "add": {"year": 2026, "race_group": "api"}}}]},
+    {"server": "aian", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "American Indian or Alaskan Native"], "add": {"year": 2026, "race_group": "aian"}}}]},
+    {"server": "multiracial", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Multi-Racial"], "add": {"year": 2026, "race_group": "multiracial"}}}]},
+    {"server": "other", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Other"], "add": {"year": 2026, "race_group": "other"}}}]},
+    {"server": "unknown", "type": "api", "location": "https://dos.fl.gov/media/711457/3-party-by-county-by-race.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"columns": ["County Name", "Unknown"], "add": {"year": 2026, "race_group": "unknown"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "fl_bookclosing_race_party",
+      "name": "fl_bookclosing_race_party",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "FL", "name": "raw.county_name"}}, "where": "raw.county_name <> 'Total'", "group": true}}],
+      "quality": [{"id": "every_county", "metric": "rowCount", "mustBe": 536, "description": "67 counties with 8 groups each."}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "race_group", "logicalType": "string", "physicalType": "Utf8", "description": "The voters' race. Here api is Asian or Pacific Islander and aian is American Indian or Alaska Native. White and black leave out Hispanic voters.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.race_group"},
+        {"name": "election_label", "logicalType": "string", "physicalType": "Utf8", "description": "The election.", "required": true, "transformLogic": "'2026 General Election'"},
+        {"name": "registered_voters", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/registered_voters.json"}], "required": true, "description": "Active registered voters, of every party.", "transformLogic": "sum(whole(coalesce(raw.white_not_hispanic, raw.black_not_hispanic, raw.hispanic, raw.asian_or_pacific_islander, raw.american_indian_or_alaskan_native, raw.multi_racial, raw.other, raw.unknown)))"}
+      ]
+    }
+  ]
+}

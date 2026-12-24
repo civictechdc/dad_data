@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:healthy_elections_cases",
+  "version": "1.0.0",
+  "name": "Lawsuits about voting in the 2020 pandemic",
+  "status": "active",
+  "description": {
+    "purpose": "Lawsuits about voting during the 2020 pandemic, from the tracker of the Stanford-MIT Healthy Elections Project.",
+    "limitations": "Covers the 2020 elections only. A case that went to a higher court has a row for each court."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://healthyelections-case-tracker.stanford.edu/"}],
+  "servers": [
+    {"server": "cases", "type": "api", "location": "https://healthyelections-case-tracker.stanford.edu/ajax.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "json", "form": {"functionName": "getData", "pageSize": "1000"}, "rows": "data", "columns": ["core_case_id", "name", "state", "filing_date_formatted", "last_order_formatted", "summary", "issues"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "healthy_elections_cases",
+      "name": "healthy_elections_cases",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"state": {"name": "replace(raw.state, 'District Columbia', 'District of Columbia')"}}}}],
+      "quality": [
+        {"id": "every_case", "description": "The tracker is finished, so its number of cases never changes.", "type": "library", "metric": "rowCount", "mustBe": 623},
+        {"id": "state_known", "description": "A named state must have its code.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE state_name IS NOT NULL AND \"State_Abbr\" IS NULL) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "case_id", "logicalType": "string", "physicalType": "Utf8", "description": "The tracker's number for the case.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.core_case_id"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "state.\"State_Abbr\""},
+        {"name": "state_name", "logicalType": "string", "physicalType": "Utf8", "description": "The state's name, as the tracker writes it.", "transformLogic": "raw.state"},
+        {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name, court number and court.", "required": true, "transformLogic": "raw.name", "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "date_filed", "logicalType": "string", "physicalType": "Utf8", "description": "The day the case was filed, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "required": true, "transformLogic": "CAST(to_date(raw.filing_date_formatted, '%m/%d/%Y') AS VARCHAR)"},
+        {"name": "date_decided", "logicalType": "string", "physicalType": "Utf8", "description": "The day of the last order, as year-month-day.", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "transformLogic": "CAST(to_date(raw.last_order_formatted, '%m/%d/%Y') AS VARCHAR)"},
+        {"name": "case_text", "logicalType": "string", "physicalType": "Utf8", "description": "What the publisher says about the case. `purcell_litigation_cases` looks for legal terms in it.", "transformLogic": "regexp_replace(concat_ws(' ', raw.name, raw.summary, raw.issues), '(<[^>]*>|&nbsp;|[\\\\](n|r|t|xa0)|\\s)+', ' ', 'g')"}
+      ]
+    }
+  ]
+}

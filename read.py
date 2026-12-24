@@ -11,12 +11,14 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 import gzip
 import hashlib
+from html.parser import HTMLParser
 import io
 import json
 from pathlib import Path
 import re
 import sys
 import time
+from typing import BinaryIO
 import zipfile
 
 import httpx
@@ -182,6 +184,25 @@ def download(address: str, read: dict) -> bytes:
                 return json.dumps(rows).encode()
 
 
+def unpacked(content: bytes, read: dict) -> BinaryIO:
+    """The file, unzipped a piece at a time. Some are too big to hold unzipped."""
+    file = io.BytesIO(content)
+    if content.startswith(GZIP):
+        file = gzip.GzipFile(fileobj=file)
+    return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
+
+
+def files_inside(content: bytes, read: dict) -> list[dict]:
+    """The settings for each file to read. A `*` in `member` can name many files inside a zip."""
+    if "*" not in read.get("member", ""):
+        return [read]
+    names = zipfile.ZipFile(io.BytesIO(content)).namelist()
+    found = sorted(name for name in names if fnmatchcase(name, read["member"]))
+    if not found:
+        raise ValueError(f"no file inside it is named {read['member']}")
+    return [{**read, "member": name} for name in found]
+
+
 def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
@@ -200,7 +221,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         newlines_in_values=True,
         invalid_row_handler=leave_out if "bad_rows" in read else None,
     )
-    header = pc.open_csv(io.BytesIO(content), options, parse).schema.names
+    header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
     checked = [column_name(name) for name in header]
     refuse_private(checked, "the whole file", read.get("not_personal"))
@@ -208,7 +229,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     convert = pc.ConvertOptions(
         column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
     )
-    return pc.read_csv(io.BytesIO(content), options, parse, convert)
+    return pc.read_csv(unpacked(content, read), options, parse, convert)
 
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
@@ -223,19 +244,23 @@ def read_fixed(content: bytes, read: dict) -> pa.Table:
 
 
 def read_pdf(content: bytes, read: dict) -> pa.Table:
-    """A table drawn on one `page`. `columns` gives each column's left and right side, in points.
+    """A table drawn on one `page`, or on `"all"`. `columns` gives each column's sides, in points.
 
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
     """
+    page = read.get("page", 1)
     with pdfplumber.open(io.BytesIO(content)) as book:
-        words = book.pages[read.get("page", 1) - 1].extract_words()
-    rows, top = [], None
-    for word in sorted(words, key=lambda word: word["top"]):
-        if top is None or word["top"] - top > 3:
-            rows.append([])
-            top = word["top"]
-        rows[-1].append(word)
+        pages = book.pages if page == "all" else [book.pages[page - 1]]
+        words = [page.extract_words() for page in pages]
+    rows = []
+    for found in words:
+        top = None
+        for word in sorted(found, key=lambda word: word["top"]):
+            if top is None or word["top"] - top > 3:
+                rows.append([])
+                top = word["top"]
+            rows[-1].append(word)
     return rows_table(
         list(read["columns"]),
         [
@@ -289,7 +314,8 @@ def read_excel(content: bytes, read: dict) -> pa.Table:
     book = python_calamine.CalamineWorkbook.from_filelike(io.BytesIO(content))
     rows = book.get_sheet_by_name(read["sheet"]).to_python(skip_empty_area=False)
     header = excel_header(rows, read)
-    refuse_private([column_name(name) for name in header], "the whole file")
+    checked = [column_name(name) for name in header]
+    refuse_private(checked, "the whole file", read.get("not_personal"))
     names = read.get("columns", [name for name in header if name])
     twice = sorted({name for name in names if header.count(name) > 1})
     if twice:
@@ -331,6 +357,47 @@ def read_json(content: bytes, read: dict) -> pa.Table:
     return rows_table(names, records)
 
 
+class Sections(HTMLParser):
+    """The text under each heading of a web page, with each paragraph or break on its own line."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[list[str]] = []  # a heading, then the text under it
+        self.within = None
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if re.fullmatch("h[1-6]", tag):
+            self.found.append(["", ""])
+            self.within = "heading"
+        elif tag in ("script", "style"):
+            self.within = None
+        elif self.found and tag in ("p", "br", "div", "li", "tr"):
+            self.found[-1][1] += "\n"
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.found and re.fullmatch("h[1-6]|script|style", tag):
+            self.within = "text"
+
+    def handle_data(self, data: str) -> None:
+        if self.within:
+            self.found[-1][self.within == "text"] += re.sub(r"\s+", " ", data)
+
+
+def read_html(content: bytes, read: dict) -> pa.Table:
+    """A web page as one row. `columns` names the heading that each column's text is under."""
+    page = Sections()
+    page.feed(content.decode(read.get("encoding", "utf8")))
+    page.close()
+    sections = [[part.strip() for part in found] for found in page.found]
+    row = []
+    for heading in read["columns"].values():
+        texts = [text for name, text in sections if name == heading]
+        if len(texts) != 1:
+            raise ValueError(f"{len(texts)} headings say {heading!r}, not 1")
+        row.append("\n".join(line.strip() for line in texts[0].split("\n") if line.strip()))
+    return rows_table(list(read["columns"]), [row])
+
+
 def read_parquet(content: bytes, read: dict) -> pa.Table:
     refuse_private(
         [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], "the whole file"
@@ -343,6 +410,7 @@ READERS = {
     "csv": read_csv,
     "excel": read_excel,
     "fixed": read_fixed,
+    "html": read_html,
     "json": read_json,
     "socrata": read_json,
     "usaspending": read_json,
@@ -354,21 +422,13 @@ READERS = {
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
-    """The file as text. Codes in `missing` become empty and `add` holds facts about the file.
-
-    `member` names a file inside a zip. With a `*`, it reads every file that fits, one after another.
-    """
-    if content.startswith(GZIP):
-        content = gzip.decompress(content)
-    contents = [content]
-    if "member" in read:
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            members = [name for name in archive.namelist() if fnmatchcase(name, read["member"])]
-            contents = [archive.read(name) for name in sorted(members)]
-    if not contents:
-        raise ValueError(f"{address}: no file inside it is named {read['member']}")
+    """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
     try:
-        table = pa.concat_tables([READERS[read["format"]](content, read) for content in contents])
+        tables = []
+        for one in files_inside(content, read):
+            file = content if read["format"] == "csv" else unpacked(content, one).read()
+            tables.append(READERS[read["format"]](file, one))
+        table = pa.concat_tables(tables)
     except (pa.ArrowException, ValueError) as error:
         raise ValueError(f"{address}: {error}") from error
     names = [column_name(name) for name in table.column_names]
