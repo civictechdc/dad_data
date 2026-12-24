@@ -118,6 +118,10 @@
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": 0.010062893081761006, "eavs_uocava_rate_exceeds_one_flag": false, "eavs_sdr_share_of_turnout": null, "eavs_sdr_election_day_share": null, "eavs_sdr_non_election_day_share": null, "eavs_sdr_rate_exceeds_one_flag": null}, "wrong": {"eavs_fpca_rejection_rate": null}},
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": null, "eavs_uocava_rate_exceeds_one_flag": null, "eavs_sdr_share_of_turnout": 0.011978930020869753, "eavs_sdr_election_day_share": 0.9030858244937319, "eavs_sdr_non_election_day_share": 0.09691417550626807, "eavs_sdr_rate_exceeds_one_flag": false}, "wrong": {"eavs_uocava_rate_exceeds_one_flag": true}}
   ],
+  "mart_1_turnout_residual_votes.votes_fit_ballots": [
+    {"row": {"uf_total_ballots_counted": 1503975, "medsl_senate_total_votes": 1473826}, "wrong": {"medsl_senate_total_votes": 3523183}},
+    {"row": {"uf_total_ballots_counted": 3940705, "fec_pres_total_votes": 3924486, "medsl_senate_total_votes": 3752577}, "wrong": {"medsl_senate_total_votes": 2137956}}
+  ],
   "mart_2_mail_rejection_lost_votes.county_rollup_completeness_tier:fits_share": [
     {"row": {"is_partial_county_reporting": false, "dropped_muni_voter_share": 0.0, "county_rollup_completeness_tier": "complete"}, "wrong": {"is_partial_county_reporting": true, "dropped_muni_voter_share": 1.0, "county_rollup_completeness_tier": "partial_dropped_mcds_material"}}
   ],

@@ -48,7 +48,7 @@
         {"name": "uf_ineligible_felons_total", "logicalType": "number", "physicalType": "Float64", "description": "UF Election Lab estimate of citizens ineligible to vote due to felony convictions.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_vs_uf_ballots_ratio", "logicalType": "number", "physicalType": "Float64", "description": "Ratio of EAVS total ballots cast to UF Election Lab total ballots counted.", "logicalTypeOptions": {"minimum": 0}, "quality": [{"id": "eavs_vs_uf_ballots_ratio:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - \"eavs_turnout_tot\" / nullif(1.0 * \"uf_total_ballots_counted\", 0)) > 0.000001", "mustBe": 0}]},
         {"name": "eavs_cvap_vs_uf_vep_turnout_gap", "logicalType": "number", "physicalType": "Float64", "description": "Signed difference: eavs_turnout_rate_cvap minus uf_vep_turnout_rate."},
-        {"name": "mit_epi_index", "logicalType": "number", "physicalType": "Float64", "description": "MIT Elections Performance Index (EPI) composite state election-administration score.", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "mit_epi_index", "logicalType": "number", "physicalType": "Float64", "description": "MIT Elections Performance Index (EPI) composite state election-administration score.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "mit_epi_release_year", "logicalType": "integer", "physicalType": "Int64", "description": "Publication/release year of the MIT EPI indicator snapshot."},
         {"name": "fec_pres_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC certified statewide presidential general-election votes.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "fec_senate_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "FEC certified statewide U.S. Senate general-election votes.", "logicalTypeOptions": {"minimum": 0}},
@@ -60,7 +60,7 @@
         {"name": "implied_eavs_fec_residual_rate", "logicalType": "number", "physicalType": "Float64", "description": "Implied residual vote rate comparing EAVS total ballots to FEC highest-office votes (signed rate, unbounded; negative when FEC exceeds EAVS turnout).", "logicalTypeOptions": {"maximum": 1}, "quality": [{"id": "implied_eavs_fec_residual_rate:fits_counts", "type": "sql", "query": "SELECT COUNT(*) FROM ${object} WHERE abs(${column} - (\"eavs_turnout_tot\" - \"fec_highest_office_votes\") / nullif(1.0 * \"eavs_turnout_tot\", 0)) > 0.000001", "mustBe": 0}]},
         {"name": "medsl_pres_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide general-election presidential votes.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "medsl_pres_residual_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide presidential residual votes (turnout minus presidential votes; sparse before 2016, populated only where state MEDSL returns include total ballots cast)."},
-        {"name": "medsl_pres_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL county-matched presidential residual vote rate (signed proportion; raw unbounded, matching residual_vote_rate).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "medsl_pres_residual_vote_rate", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL county-matched presidential residual vote rate (signed proportion; raw unbounded, matching residual_vote_rate).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "medsl_pres_margin_pct", "logicalType": "number", "physicalType": "Float64", "description": "Presidential victory margin from MEDSL returns (proportion [0, 1]: margin_votes / candidate_sum)."},
         {"name": "medsl_senate_total_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide general-election U.S. Senate votes.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "medsl_senate_residual_votes", "logicalType": "number", "physicalType": "Float64", "description": "MEDSL statewide U.S. Senate residual votes."},
@@ -99,6 +99,13 @@
         {"name": "sources_attached_count", "logicalType": "integer", "physicalType": "Int64", "description": "Per-row count (0 to 7) of external source families (UF VEP, MIT EPI, FEC, MEDSL state, MEDSL county, Sentencing Project, FVAP PEVS) with non-null data attached to this row.", "logicalTypeOptions": {"minimum": 0}, "required": true}
       ],
       "quality": [
+        {
+          "id": "votes_fit_ballots",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE greatest(\"fec_pres_total_votes\", \"fec_senate_total_votes\", \"fec_house_total_votes\", \"medsl_pres_total_votes\", \"medsl_senate_total_votes\", \"medsl_county_pres_total_votes\") > 1.03 * coalesce(\"uf_total_ballots_counted\", \"eavs_turnout_tot\") OR least(\"fec_pres_total_votes\", \"fec_senate_total_votes\", \"fec_house_total_votes\", \"medsl_pres_total_votes\", \"medsl_senate_total_votes\", \"medsl_county_pres_total_votes\") < 0.6 * coalesce(\"uf_total_ballots_counted\", \"eavs_turnout_tot\")",
+          "mustBe": 0,
+          "description": "No race has more votes than ballots cast in the state, or less than 60% of them. That would be another election's votes, or part of them."
+        },
         {
           "id": "row_count",
           "type": "library",

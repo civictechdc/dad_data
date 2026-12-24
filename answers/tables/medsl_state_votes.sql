@@ -6,7 +6,12 @@ WITH regular AS (
   SELECT *, CASE WHEN upper(office) LIKE '%PRES%' THEN 'president'
                  WHEN upper(office) LIKE '%SENATE%' THEN 'senate' END AS race
   FROM regular
-  WHERE NOT special AND (is_general IS TRUE OR (SELECT bool_or(is_general) FROM regular) IS NOT TRUE)
+  WHERE NOT special
+    -- Not the general election's votes: Georgia's are the runoff's, Louisiana's are more than twice
+    -- the ballots cast, and West Virginia's are less than half of them.
+    AND NOT (upper(office) LIKE '%SENATE%'
+             AND ("Year", "State_Abbr") IN ((2008, 'GA'), (2014, 'LA'), (2006, 'WV')))
+    AND (is_general IS TRUE OR (SELECT bool_or(is_general) FROM regular) IS NOT TRUE)
 )
 SELECT "Year", "State_Abbr",
        max(total_votes) FILTER (WHERE race = 'president') AS president_votes,
