@@ -1,0 +1,50 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ga_audit_counts",
+  "version": "1.0.0",
+  "name": "Georgia's ballot image audits",
+  "status": "active",
+  "description": {
+    "purpose": "How far a second count, made from pictures of the ballots, differed from the first, for each contest in each Georgia county, in six elections from November 2025 to November 2026.",
+    "limitations": "Counts votes for candidates and answers only. The state's reports also compare blank and overfilled choices, but the two counts add those up in different ways in contests with several seats. Leaves out 25 contests for which the reports name no candidate. The state's site refuses programs, so the files have to be downloaded in a browser. For two elections the address is the page that links to the file, with the election's date after the #."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://sos.ga.gov/page/elections-audit-information"
+    }
+  ],
+  "servers": [
+    {"server": "general-2025", "type": "api", "location": "https://sos.ga.gov/page/elections-audit-information#november-4-2025", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "235b22b0fd5b6118ba2d9f9678b4bb4f08c23dcdeaac0c1c0792e6d84f834099", "format": "excel", "member": "Contest_Results_Comparison_with_County_Breakout_DQs_removed.xlsx", "sheet": "Report", "add": {"year": 2025, "election": "general"}}}]},
+    {"server": "primary-2026", "type": "api", "location": "https://sos.ga.gov/page/elections-audit-information#may-19-2026", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "a6b931dd0fd5e3dbd10b11cf87656aec10e98243cc612b3f1edc2621c58bd16d", "format": "excel", "member": "Contest Results Comparison with County Breakout.xlsx", "sheet": "Report", "add": {"year": 2026, "election": "primary"}}}]},
+    {"server": "primary-runoff-2026", "type": "api", "location": "https://sos.ga.gov/sites/default/files/2026-07/Contest%20Results%20Comparison%20with%20County%20Breakout_d77ab24c-1243-4d23-8c86-9729e4d52721.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "86aeea4147a5eaccae00d4f5b32ca5e88720eb863846f76d60d6be30237d0510", "format": "excel", "member": "Contest Results Comparison with County Breakout_d77ab24c-1243-4d23-8c86-9729e4d52721.xlsx", "sheet": "Report", "add": {"year": 2026, "election": "primary_runoff"}}}]},
+    {"server": "special-2026", "type": "api", "location": "https://sos.ga.gov/sites/default/files/2026-08/contest_results_comparison_with_county_breakout_06e315dc.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "e218d47b2c5a69292ab0eaaec0ed7ada0558cd21b836035b585a98b9e8830354", "format": "excel", "member": "Contest Results Comparison with County Breakout_06e315dc-ce75-4f55-99cc-a9007c591153.xlsx", "sheet": "Report", "add": {"year": 2026, "election": "special"}}}]},
+    {"server": "special-runoff-2026", "type": "api", "location": "https://sos.ga.gov/sites/default/files/2026-09/contest_results_comparison_with_county_breakout_b99ab7a9-1830-4ba8-b90c-99185fbdca99.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "3182912be8ac41afea945c16f8520288bde29384961b73145dae73db49f788d1", "format": "excel", "member": "Contest Results Comparison with County Breakout_b99ab7a9-1830-4ba8-b90c-99185fbdca99.xlsx", "sheet": "Report", "add": {"year": 2026, "election": "special_runoff"}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://sos.ga.gov/sites/default/files/2026-12/georgia_2026_general_election_contest_results_comparison_with_county_breakout.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "b314c6f62056cb0816a30c089696d334b5e5b2107164858f77734e350a9088ea", "format": "excel", "member": "Georgia 2026 General Election Contest Results Comparison with County Breakout.xlsx", "sheet": "Report", "add": {"year": 2026, "election": "general"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ga_audit_counts",
+      "name": "ga_audit_counts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "GA", "name": "raw.county"}}, "values": {"votes_first": "CASE WHEN raw.detailid NOT IN ('BC', 'UV', 'OV') THEN whole(raw.originalcount) END", "votes_second": "CASE WHEN raw.detailid NOT IN ('BC', 'UV', 'OV') THEN whole(raw.auditcount) END", "candidates": "count(CASE WHEN raw.detailid NOT IN ('BC', 'UV', 'OV') THEN raw.originalcount END) OVER (PARTITION BY raw.year, raw.election, raw.county, raw.contestid)"}, "where": "raw.candidates > 0", "group": true}}],
+      "quality": [
+        {"id": "every_county", "description": "A statewide election has all 159 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", election FROM ${object} WHERE election NOT LIKE 'special%' GROUP BY \"Year\", election HAVING count(DISTINCT county_fips_2022) <> 159) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "every_election", "description": "The six reports.", "type": "library", "metric": "rowCount", "mustBe": 16141}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(primary|primary_runoff|special|special_runoff|general)$"}, "physicalType": "Utf8", "description": "general (November 4, 2025 and November 3, 2026), primary (May 19, 2026), primary_runoff (June 16), or special (July 28) and special_runoff (August 25), both for Congress in District 13.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "contest_number", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "The contest's number in the county's report. The same contest can have another number in another county.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "whole(raw.contestid)"},
+        {"name": "contest", "logicalType": "string", "physicalType": "Utf8", "description": "The contest, as the county named it. Counties spell some names in different ways.", "required": true, "transformLogic": "max(trim(regexp_replace(raw.contestname, '\\s+', ' ', 'g')))"},
+        {"name": "ballots", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots that had the contest on them, in the first count.", "required": true, "transformLogic": "max(CASE WHEN raw.detailid = 'BC' THEN whole(raw.originalcount) END)"},
+        {"name": "candidate_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Candidates or answers whose votes were counted twice.", "required": true, "transformLogic": "count(raw.votes_first)"},
+        {"name": "votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for all of them, in the first count.", "required": true, "transformLogic": "sum(raw.votes_first)"},
+        {"name": "votes_apart", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes by which the two counts differed, added up over the candidates or answers.", "required": true, "transformLogic": "sum(abs(raw.votes_second - raw.votes_first))"}
+      ]
+    }
+  ]
+}
