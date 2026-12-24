@@ -401,7 +401,6 @@
     }
   },
   "verified_voting_equipment": {
-    "made_by": "verified_voting/clean.py",
     "files": [
       "verified_voting_panel.parquet",
       "verified_voting_2*.parquet",
@@ -3898,7 +3897,6 @@
     }
   },
   "law_in_force_events": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_events.parquet"
     ],
@@ -3915,7 +3913,6 @@
     }
   },
   "law_in_force_context": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_context.parquet"
     ],
@@ -3964,7 +3961,6 @@
     }
   },
   "covi_raw_statutory": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "covi_raw_statutory_1996_2024.parquet"
     ],
@@ -3988,7 +3984,6 @@
     }
   },
   "verified_voting_audit_recount_laws": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "verified_voting_audit_recount_laws.parquet"
     ],

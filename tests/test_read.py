@@ -139,6 +139,16 @@ def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
     assert workbook(sheet, header=[2, 3]) == [{"county": "Yolo", "late": "3"}]
 
 
+def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
+    sheet = [["State", "NoVoterID"], ["AL", 1.0]]
+    how = {"columns": ["State"]}
+    with pytest.raises(ValueError, match="single voters: novoterid"):
+        workbook(sheet, **how)
+    assert workbook(sheet, **how, not_personal=["novoterid"]) == [{"state": "AL"}]
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
+
+
 def test_group_headings_can_be_part_of_a_column_name():
     sheet = [["", "Active", "", "Inactive"], ["", "Black", "White", "Black"], ["Lee", 1, 2, 3]]
     with pytest.raises(ValueError, match="more than one column is named Black"):
@@ -306,6 +316,19 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", how, content).to_pylist() == first
     assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
     assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
+
+
+def test_a_web_page_is_read_by_its_headings():
+    page = b"""<style>h2 {}</style><h1>Ohio</h1><h2><b>Who</b> can ask</h2><p>Candidate<br/>
+        A &amp; B</p><script>x</script><p>Notes.</p><h2>Cost</h2><p>None</p>"""
+    how = {"format": "html", "columns": {"who": "Who can ask", "cost": "Cost"}}
+    assert read.raw_table("a", how, page).to_pylist() == [
+        {"who": "Candidate\nA & B\nNotes.", "cost": "None"}
+    ]
+    with pytest.raises(ValueError, match="0 headings say 'Costs'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Costs"}}, page)
+    with pytest.raises(ValueError, match="2 headings say 'Cost'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Cost"}}, page + b"<h2>Cost</h2>")
 
 
 def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:
