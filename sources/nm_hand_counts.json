@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nm_hand_counts",
+  "version": "1.0.0",
+  "name": "New Mexico's hand counts after elections",
+  "status": "active",
+  "description": {
+    "purpose": "How far a hand count of paper ballots differed from the machines' count, for each contest and precinct that New Mexico's auditor checked after the 2024 and 2026 elections.",
+    "limitations": "Covers a random sample of precincts. The first count is the one shown where a second sample was needed."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sos.nm.gov/voting-and-elections/election-audits/"}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://api.realfile.rtsclients.com/PublicFiles/ee3072ab0d43456cb15a51f7d82c77a2/8b2d633c-6931-4896-b442-9433454482e2/2024%20Post%20General%20Election%20Voting%20System%20Check%20Audit%20Results.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": [10, 30], "columns": {"number": [0, 57], "precinct": [57, 125], "contest": [125, 400], "first": [400, 440], "second": [440, 500], "difference": [500, 600]}, "line": true, "add": {"year": 2024, "election": "general"}}}]},
+    {"server": "primary-2024", "type": "api", "location": "https://api.realfile.rtsclients.com/PublicFiles/ee3072ab0d43456cb15a51f7d82c77a2/b9df6173-ab37-4fd0-bd82-80e0b0e7a73e/2024%20Post%20Primary%20Election%20Voting%20System%20Check%20Audit%20Results.pdf", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": [9, 19], "columns": {"number": [0, 56], "precinct": [56, 120], "contest": [120, 390], "first": [390, 450], "second": [450, 510], "difference": [510, 600]}, "line": true, "add": {"year": 2024, "election": "primary"}}}]},
+    {"server": "primary-2026", "type": "api", "location": "https://api.realfile.rtsclients.com/PublicFiles/ee3072ab0d43456cb15a51f7d82c77a2/6811baa0-0b81-457f-8237-710795e103dd/2026%20Post%20Primary%20Election%20Voting%20System%20Check%20Audit%20Results", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "pdf", "page": [8, 14], "columns": {"number": [0, 56], "precinct": [56, 120], "contest": [120, 390], "first": [390, 438], "second": [438, 500], "difference": [500, 600]}, "line": true, "add": {"year": 2026, "election": "primary"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "nm_hand_counts",
+      "name": "nm_hand_counts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"check_number": "sum(CASE WHEN (raw.contest ~ '^(President |United States |State (Senator|Representative)|County (Clerk|Commissioner|Treasurer)|District Attorney|GOVERNOR|LIEUTENANT GOVERNOR|SECRETARY OF STATE [(])') THEN 1 ELSE 0 END) OVER (PARTITION BY raw.year, raw.election ORDER BY whole(raw.line))", "county_above": "last_value(CASE WHEN raw.contest ~ '^([A-ZÑ ]+|Lea)$' AND coalesce(raw.first, raw.second, raw.difference) IS NULL THEN upper(raw.contest) END) IGNORE NULLS OVER (PARTITION BY raw.year, raw.election ORDER BY whole(raw.line))", "precinct_above": "last_value(regexp_match(raw.precinct, '^Precinct ([0-9]+)')[1]) IGNORE NULLS OVER (PARTITION BY raw.year, raw.election ORDER BY whole(raw.line))", "first_count": "whole(CASE WHEN raw.first ~ '^[0-9,]+$' AND raw.second ~ '^[0-9,]+$' THEN raw.first END)", "second_count": "whole(CASE WHEN raw.first ~ '^[0-9,]+$' AND raw.second ~ '^[0-9,]+$' THEN raw.second END)"}, "where": "raw.check_number > 0", "group": true}}],
+      "quality": [
+        {"id": "every_county", "description": "Each audit checked a precinct in all 33 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", election FROM ${object} GROUP BY \"Year\", election HAVING count(DISTINCT county_name) <> 33) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "election", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(general|primary)$"}, "physicalType": "Utf8", "description": "general or primary.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "check_number", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "The check's place in the auditor's list.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.check_number"},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county, in capitals.", "required": true, "transformLogic": "first_value(raw.county_above ORDER BY whole(raw.line))"},
+        {"name": "precinct", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}$"}, "physicalType": "Utf8", "description": "The precinct's number in its county.", "required": true, "transformLogic": "last_value(raw.precinct_above ORDER BY whole(raw.line))"},
+        {"name": "contest", "logicalType": "string", "physicalType": "Utf8", "description": "The contest. Long names are cut after the first line.", "required": true, "transformLogic": "first_value(raw.contest ORDER BY whole(raw.line))"},
+        {"name": "candidate_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Candidates whose votes were counted.", "required": true, "transformLogic": "count(raw.first_count)"},
+        {"name": "votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for all of them, in the first count shown.", "required": true, "transformLogic": "sum(raw.first_count)"},
+        {"name": "votes_apart", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes by which the hand count and the machines' count differed, added up over the candidates.", "required": true, "transformLogic": "sum(abs(raw.first_count - raw.second_count))"}
+      ]
+    }
+  ]
+}

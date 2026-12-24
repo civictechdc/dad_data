@@ -588,9 +588,8 @@
     }
   },
   "nm_vr_audits": {
-    "made_by": "scripts/pdf_extract/nm_realfile_vr_audits.py",
     "files": [
-      "nm_vr_audits_county*.parquet"
+      "nm_hand_counts.parquet"
     ],
     "columns": {
       "Year": {
@@ -600,10 +599,11 @@
           "year"
         ]
       },
-      "record_type": "text",
-      "audit_contests_checked": "number",
-      "audit_precincts_checked": "number",
-      "audit_abs_variance_total": "number"
+      "election": "text",
+      "county_name": "text",
+      "precinct": "text",
+      "contest": "text",
+      "votes_apart": "number"
     }
   },
   "policy_survey": {
@@ -1228,9 +1228,8 @@
     }
   },
   "md_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/md_dropbox.py",
     "files": [
-      "md_dropbox_locations*.parquet"
+      "md_drop_boxes_2026.parquet"
     ],
     "columns": {
       "Year": {
@@ -1714,9 +1713,8 @@
     }
   },
   "or_mail": {
-    "made_by": "companions/state_admin/mail_or.py",
     "files": [
-      "or_multnomah_return_sources*.parquet"
+      "multnomah_ballot_returns_2026.parquet"
     ],
     "columns": {
       "Year": {
@@ -4026,15 +4024,13 @@
     }
   },
   "usps_service_standards": {
-    "made_by": "scripts/dreams/mail_eric_birdie/build_usps_rto_routing.py",
     "files": [
-      "usps_3d_base_service_standards_*.parquet"
+      "usps_delivery_standards_2026.parquet"
     ],
     "columns": {
       "origin_zip3": "text",
       "dest_zip3": "text",
-      "fcm_service_standard": "number",
-      "is_same_zip3": "flag"
+      "fcm_service_standard": "number"
     }
   },
   "washoe_mail_ballots": {

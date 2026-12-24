@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_delivery_standards_2026",
+  "version": "1.0.0",
+  "name": "How many days mail should take",
+  "status": "active",
+  "description": {
+    "purpose": "How many days the Postal Service says First-Class Mail should take between each pair of areas, from November 1, 2026.",
+    "limitations": "A standard, not how long mail really takes. An area is the first three digits of a ZIP code."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://postalpro.usps.com/service-standards"}],
+  "servers": [
+    {"server": "standards", "type": "api", "location": "https://postalpro.usps.com/storages/2026-11/3D_Base_Service_Standard_Directory_11012026.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "3D_Base_Service_Standard_Directory_11012026.csv", "columns": ["Origin_ZIP_Code", "Destination_ZIP_Code", "FCM_Service_Standard"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "usps_delivery_standards_2026",
+      "name": "usps_delivery_standards_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "origin_zip3", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}$"}, "physicalType": "Utf8", "description": "Where the mail is sent from: the first three digits of the ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.origin_zip_code"},
+        {"name": "dest_zip3", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}$"}, "physicalType": "Utf8", "description": "Where the mail goes: the first three digits of the ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.destination_zip_code"},
+        {"name": "fcm_service_standard", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1, "maximum": 30}, "physicalType": "Int64", "description": "Days for First-Class Mail.", "transformLogic": "whole(raw.fcm_service_standard)"}
+      ]
+    }
+  ]
+}

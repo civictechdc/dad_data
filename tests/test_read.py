@@ -350,6 +350,9 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", how, content).to_pylist() == first
     assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
     assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
+    assert read.raw_table("a", {**how, "page": [1, 2]}, content).to_pylist() == first + second
+    numbered = read.raw_table("a", {**how, "page": [2, 2], "line": True}, content).to_pylist()
+    assert numbered == [{"county": "Essex", "votes": "12", "line": "1"}]
 
 
 def test_a_web_page_is_read_by_its_headings():

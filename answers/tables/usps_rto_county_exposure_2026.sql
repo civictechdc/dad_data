@@ -29,7 +29,7 @@ WITH zips AS (
 ), area_states AS (
   SELECT zip3, first_value("State_Abbr" ORDER BY res_ratio DESC, tot_ratio DESC, county_fips_2022) AS state FROM areas GROUP BY zip3
 ), standards AS (
-  SELECT s.dest_zip3 AS zip3, avg(s.fcm_service_standard) AS days, avg(s.fcm_service_standard) FILTER (WHERE s.is_same_zip3) AS local_days,
+  SELECT s.dest_zip3 AS zip3, avg(s.fcm_service_standard) AS days, avg(s.fcm_service_standard) FILTER (WHERE s.origin_zip3 = s.dest_zip3) AS local_days,
          avg(s.fcm_service_standard) FILTER (WHERE o.state = d.state) AS state_days,
          max(s.fcm_service_standard) FILTER (WHERE o.state = d.state) AS state_most_days,
          avg(CASE WHEN s.fcm_service_standard > 3 THEN 1.0 ELSE 0.0 END) FILTER (WHERE o.state = d.state) AS state_slow

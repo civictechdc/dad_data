@@ -244,14 +244,17 @@ def read_fixed(content: bytes, read: dict) -> pa.Table:
 
 
 def read_pdf(content: bytes, read: dict) -> pa.Table:
-    """A table drawn on one `page`, or on `"all"`. `columns` gives each column's sides, in points.
+    """A table on one `page`, from the first to the last of two, or on `"all"`.
+
+    `columns` gives each column's left and right side, in points.
 
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
     """
     page = read.get("page", 1)
     with pdfplumber.open(io.BytesIO(content)) as book:
-        pages = book.pages if page == "all" else [book.pages[page - 1]]
+        first, last = page if isinstance(page, list) else (page, page)
+        pages = book.pages if page == "all" else book.pages[first - 1 : last]
         words = [page.extract_words() for page in pages]
     rows = []
     for found in words:
@@ -422,7 +425,10 @@ READERS = {
 
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
-    """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
+    """The file as text. Codes in `missing` become empty and `add` holds facts about the file.
+
+    `line` adds each row's number, for a value that stands only in a row above the ones it is about.
+    """
     try:
         tables = []
         for one in files_inside(content, read):
@@ -442,6 +448,8 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
         columns[name] = pac.if_else(
             pac.is_in(trimmed, empty), pa.scalar(None, pa.string()), trimmed
         )
+    if read.get("line"):
+        columns["line"] = pa.array(map(str, range(1, len(table) + 1)))
     for name, value in read.get("add", {}).items():
         columns[name] = pa.repeat(pa.scalar(text(value), pa.string()), len(table))
     return pa.table(columns)

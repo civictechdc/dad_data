@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:multnomah_ballot_returns_2026",
+  "version": "1.0.0",
+  "name": "Ballots returned in Multnomah County, Oregon, 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots came back to Multnomah County each day of the November 2026 general election, by mail, drop box or another way.",
+    "limitations": "The county's file has one number for each day and way of returning a ballot, and the numbers for each drop box are not kept here. A ballot returned is not always counted."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://multco.us/info/turnout-and-election-data"}],
+  "servers": [
+    {"server": "sheet-1", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 1}}}]},
+    {"server": "sheet-2", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet2", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 2}}}]},
+    {"server": "sheet-3", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet3", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 3}}}]},
+    {"server": "sheet-4", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet4", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 4}}}]},
+    {"server": "sheet-5", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet5", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 5}}}]},
+    {"server": "sheet-6", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet6", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 6}}}]},
+    {"server": "sheet-7", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet7", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 7}}}]},
+    {"server": "sheet-8", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet8", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 8}}}]},
+    {"server": "sheet-9", "type": "api", "location": "https://multco.us/file/return_sources_and_totals_november_2026.xls/download", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet9", "header": [2], "names": {"1": "day", "2": "total", "3": "source"}, "columns": ["day", "total", "source"], "line": true, "add": {"sheet": 9}}}]}
+  ],
+  "schema": [
+    {
+      "id": "multnomah_ballot_returns_2026",
+      "name": "multnomah_ballot_returns_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"day_above": "lag(raw.day) OVER (PARTITION BY raw.sheet ORDER BY whole(raw.line))", "way": "last_value(CASE WHEN raw.day = 'Ballot Source' THEN raw.source END) IGNORE NULLS OVER (ORDER BY whole(raw.sheet), whole(raw.line))"}, "join": {"county_code": {"code": "'41051'"}}, "where": "raw.day IS NULL AND raw.day_above ~ '^[0-9]{4}-' AND raw.total IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(left(raw.day_above, 4))"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "returned_on", "logicalType": "string", "physicalType": "Utf8", "description": "The day, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "left(raw.day_above, 10)"},
+        {"name": "returned_by", "logicalType": "string", "physicalType": "Utf8", "description": "How the ballot came back.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.way"},
+        {"name": "ballots_returned", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Ballots returned that day.", "required": true, "transformLogic": "sum(whole(raw.total))"}
+      ]
+    }
+  ]
+}
