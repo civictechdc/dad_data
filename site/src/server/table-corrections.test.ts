@@ -37,18 +37,41 @@ test('a correction reaches a reader that asks for other columns, and adds none',
 });
 
 test('presidential totals match the official count in the states we corrected', async () => {
-  const store = await getCoreStore();
+  // Added up from the counties, because the page itself shows the certified state count.
+  const rows = await loadParquetTable('medsl-countypres-clean');
   const totals = async (year: number) =>
-    new Map((await buildElectionResults(store, year))!.rows.map((r) => [r.name, [r.democrat, r.republican, r.total]]));
+    rows
+      .filter((r) => Number(r.year) === year)
+      .reduce((m, r) => {
+        const sum = m.get(String(r.state_po)) ?? [0, 0, 0];
+        return m.set(String(r.state_po), [Number(r.dem_votes), Number(r.rep_votes), Number(r.total_pres_votes)].map((v, i) => v + sum[i]!));
+      }, new Map<string, number[]>());
   const y2020 = await totals(2020);
-  assert.deepEqual(y2020.get('Iowa'), [759_061, 897_672, 1_690_871]);
-  assert.deepEqual(y2020.get('Georgia'), [2_473_633, 2_461_854, 4_997_716]);
-  assert.deepEqual(y2020.get('Wisconsin'), [1_630_866, 1_610_184, 3_298_041]);
-  assert.deepEqual(y2020.get('Maine')?.slice(0, 2), [435_072, 360_737]);
-  assert.deepEqual(y2020.get('Rhode Island')?.slice(0, 2), [307_486, 199_922]);
+  assert.deepEqual(y2020.get('IA'), [759_061, 897_672, 1_690_871]);
+  assert.deepEqual(y2020.get('GA'), [2_473_633, 2_461_854, 4_999_960]);
+  assert.deepEqual(y2020.get('WI'), [1_630_866, 1_610_184, 3_298_041]);
+  assert.deepEqual(y2020.get('ME')?.slice(0, 2), [435_072, 360_737]);
+  assert.deepEqual(y2020.get('RI')?.slice(0, 2), [307_486, 199_922]);
+  assert.deepEqual(y2020.get('IN'), [1_242_498, 1_729_857, 3_033_210]);
+  assert.deepEqual(y2020.get('MA'), [2_382_202, 1_167_202, 3_631_402]);
+  assert.deepEqual(y2020.get('NJ'), [2_608_400, 1_883_313, 4_549_457]);
+  assert.deepEqual(y2020.get('NY')?.slice(0, 2), [5_244_886, 3_251_997]);
   const y2024 = await totals(2024);
-  assert.deepEqual(y2024.get('Maine')?.slice(0, 2), [435_652, 377_977]);
-  assert.deepEqual(y2024.get('Rhode Island')?.slice(0, 2), [285_156, 214_406]);
+  assert.deepEqual(y2024.get('ME')?.slice(0, 2), [435_652, 377_977]);
+  assert.deepEqual(y2024.get('RI')?.slice(0, 2), [285_156, 214_406]);
+});
+
+test('state results are the certified counts, and counties add up to nearly the same', async () => {
+  const store = await getCoreStore();
+  const rows = await loadParquetTable('medsl-countypres-clean');
+  for (const year of [2020, 2024]) {
+    const states = (await buildElectionResults(store, year))!.rows;
+    assert.equal(states.length, 51);
+    const total = states.reduce((a, r) => a + r.total, 0);
+    assert.equal(total, year === 2020 ? 158_429_631 : 155_238_302);
+    const counties = rows.filter((r) => Number(r.year) === year).reduce((a, r) => a + Number(r.total_pres_votes), 0);
+    assert.ok(Math.abs(counties / total - 1) < 0.001, `${year}: ${counties}`);
+  }
 });
 
 test('only Alaska, Vermont and Wisconsin have one row for the whole state', async () => {

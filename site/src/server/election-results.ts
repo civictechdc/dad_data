@@ -2,6 +2,7 @@
  * Presidential results, shown as background in one topic. Everything about results lives in this
  * file and in ElectionResultsBox on the client. Set SHOW_ELECTION_RESULTS to false to remove both.
  */
+import { loadCsvFile } from '../csv-data.js';
 import { cleanNumeric } from './analytics.js';
 import { is50StateOrDc, str, type CoreStore } from './core-store.js';
 import { loadParquetTable } from './sources.js';
@@ -9,6 +10,9 @@ import { SHOW_ELECTION_RESULTS } from './topics.js';
 import type { ElectionResultsResponse } from './types.js';
 
 const RESULTS_TABLE = 'medsl-countypres-clean';
+
+/** Each state's certified count, from the Federal Election Commission's official results for 2020 and 2024. */
+const CERTIFIED = new Map(loadCsvFile('fec_president.csv').map((r) => [`${r.year}:${r.state}`, r]));
 
 /** Places we can't match to a county arrive in capitals. */
 const properName = (name: string) =>
@@ -53,6 +57,15 @@ export async function buildElectionResults(
     row.other += cleanNumeric(r.other_votes) ?? 0;
     row.total += cleanNumeric(r.total_pres_votes) ?? 0;
     rows.set(key, row);
+  }
+  if (!abbr) {
+    // Counties leave out some write-in votes, so the state's certified count replaces their sum.
+    for (const [st, row] of rows) {
+      const certified = CERTIFIED.get(`${year}:${st}`);
+      if (!certified) continue;
+      const [democrat, republican, total] = [certified.democrat, certified.republican, certified.total].map(Number) as [number, number, number];
+      Object.assign(row, { democrat, republican, total, other: total - democrat - republican });
+    }
   }
   return {
     years,

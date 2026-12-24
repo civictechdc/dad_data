@@ -117,10 +117,10 @@ export function ElectionResultsBox() {
               </SortableTable>
             </div>
             <p className="text-[13px] text-[var(--ink-muted)] mt-3 mb-0">
-              Results from MIT Election Lab, corrected with official state counts where we found a
-              mistake. For Alaska, Vermont and Wisconsin, it has the whole state only. In some
-              states, Others includes ballots with no vote for president. Totals can differ a
-              little from the certified ones.
+              State results are the certified counts from the Federal Election Commission. County
+              results are from MIT Election Lab, corrected with official counts where we found a
+              mistake. For Alaska, Vermont and Wisconsin, it has the whole state only. County
+              totals can leave out some write-in votes, so they can add up to a little less than the state.
             </p>
           </>
         )}
