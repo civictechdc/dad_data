@@ -21,11 +21,10 @@ WITH rates AS (
          unless(unweighted_n < 10, equipment_problem_rate) AS spae_county_equipment_problem_rate
   FROM spae_county
 ), weather AS (
-  SELECT * EXCEPT (ed_rain_any_flag, ed_heavy_rain_flag, ed_freeze_flag),
-         CASE WHEN ghcn_ed_prcp_mean_mm IS NOT NULL AND (ghcn_ed_station_count <= 0) IS NOT TRUE THEN ed_rain_any_flag END AS ghcn_ed_rain_any_flag,
-         CASE WHEN ghcn_ed_prcp_mean_mm IS NOT NULL AND (ghcn_ed_station_count <= 0) IS NOT TRUE THEN ed_heavy_rain_flag END AS ghcn_ed_heavy_rain_flag,
-         CASE WHEN ghcn_ed_tmin_mean_c IS NOT NULL AND (ghcn_ed_station_count <= 0) IS NOT TRUE THEN ed_freeze_flag END AS ghcn_ed_freeze_flag
-  FROM noaa_weather
+  SELECT "Year", county_fips_2022, rain_mm AS ghcn_ed_prcp_mean_mm, rainy AS ghcn_ed_rain_any_flag, heavy_rain AS ghcn_ed_heavy_rain_flag,
+         high_c AS ghcn_ed_tmax_mean_c, low_c AS ghcn_ed_tmin_mean_c, freezing AS ghcn_ed_freeze_flag,
+         early_rain_mm AS ghcn_ev_prcp_mean_daily_mm, early_rainy_share AS ghcn_ev_rainy_day_share
+  FROM election_weather
 ), commuting AS (
   SELECT county_fips_2022, resident_workers AS acs_resident_workers, workers_at_jobs_in_county AS acs_workers_at_jobs_in_county,
          jobs_to_resident_workers AS acs_jobs_to_resident_workers, work_outside_county_share AS acs_work_outside_county_share,

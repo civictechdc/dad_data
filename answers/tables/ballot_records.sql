@@ -3,10 +3,10 @@
 WITH county_lookup AS (
   SELECT "State_Abbr", name, min(county) AS county
   FROM (
-    SELECT DISTINCT "State_Abbr", county, trim(regexp_replace(regexp_replace(regexp_replace(upper(trim(county_name)), '\s*\(PART\)\s*$', ''),
+    SELECT DISTINCT "State_Abbr", code AS county, trim(regexp_replace(regexp_replace(regexp_replace(upper(trim(county_name)), '\s*\(PART\)\s*$', ''),
              '\s+(COUNTY|PARISH|BOROUGH|CENSUS AREA|MUNICIPALITY|CITY AND BOROUGH|PLANNING REGION)$', ''), '[^A-Z0-9]+', ' ', 'g')) AS name
-    FROM county_districts
-    WHERE left(county, 3) <> '091'
+    FROM county_codes
+    WHERE version = 2022 AND left(code, 3) <> '091'
   ) c
   GROUP BY "State_Abbr", name
   HAVING count(DISTINCT county) = 1

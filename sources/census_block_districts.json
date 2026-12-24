@@ -1,0 +1,32 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:census_block_districts",
+  "version": "1.0.0",
+  "name": "Census blocks and their congressional districts",
+  "status": "active",
+  "description": {
+    "purpose": "Which congressional district each 2020 census block lies in, for the 118th Congress (elected in 2022), the 119th (2024) and the 120th (2026).",
+    "limitations": "Blocks in no district, such as open water, have the code ZZ. Blocks that a district line cuts in two are listed once, in the district that the state named."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/rdo/congressional-districts.html"}],
+  "servers": [
+    {"server": "congress-118", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/118-congressional-district-bef/cd118.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "National*CD118.txt", "columns": ["GEOID", "CDFP"], "add": {"congress": 118}}}]},
+    {"server": "congress-119", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/119-congressional-district-befs/cd119.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "National*CD119.txt", "columns": ["GEOID", "CDFP"], "add": {"congress": 119}}}]},
+    {"server": "congress-120", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2027/120-congressional-district-befs/cd120.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "National*CD120.txt", "columns": ["GEOID", "CDFP"], "add": {"congress": 120}}}]}
+  ],
+  "schema": [
+    {
+      "id": "census_block_districts",
+      "name": "census_block_districts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the Congress.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.congress)"},
+        {"name": "block_geoid_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{15}$"}, "physicalType": "Utf8", "description": "The block's 15-digit Census code in 2020.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.geoid"},
+        {"name": "cd_geoid", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{2}([0-9]{2}|ZZ)$"}, "physicalType": "Utf8", "description": "The district's four-digit Census code: two digits for the state and two for the district.", "required": true, "transformLogic": "concat(left(raw.geoid, 2), raw.cdfp)"}
+      ]
+    }
+  ]
+}
