@@ -47,6 +47,19 @@ def test_no_file_is_declared_twice() -> None:
     assert len(first) == len(set(first))
 
 
+def test_every_source_made_elsewhere_says_what_made_it() -> None:
+    here = [Path(f"{path.stem}.parquet") for path in (answers.ROOT / "sources").glob("*.json")]
+    survey = {"timeseries", "timeseries_sentinels", "timeseries_missingness"}
+    survey |= {"eavs_geo_bridge", "state_rates", "policy_survey"}
+    others = {
+        name
+        for name, source in answers.SOURCES.items()
+        if "asset" not in source and not answers.newest(source, here)
+    }
+    named = {name for name, source in answers.SOURCES.items() if "made_by" in source}
+    assert named == others - survey
+
+
 def test_a_missing_file_stops_the_build_unless_it_is_optional(folders, capsys) -> None:
     with pytest.raises(FileNotFoundError, match="law_in_force_elections"):
         answers.job(*folders, ["law_in_force_master_panel"])

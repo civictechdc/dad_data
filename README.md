@@ -91,6 +91,8 @@ Every pull request runs both, and builds the answer tables from the public sourc
 
 Write a rule once. One about a column that many tables share goes in that column's file in `shared/`. One that compares tables, or counts the same way in many of them, goes in `numbers_by_state` or `values_by_place`.
 
+About 90 sources are still finished files that older Python made. `made_by` in `sources.json` names the script, which you can read or run in [eavs_clc at commit 652605c](https://github.com/mikewolfd/eavs_clc/tree/652605c73ae9f08d34584ef36ab6b68e43ac17a0), the last one to hold them all. `not recorded` means that no code for the file was ever saved. To replace one, add the source to `sources/` and delete its `made_by`.
+
 To add or change a table:
 
 1. Put new source files in `sources.json`. A column is a type (`year`, `state`, `county`, `number`, `text`, `label`, `flag`, `yes_no`, `date`), or a type with the names it goes by in the file.
@@ -158,6 +160,15 @@ The site at <https://vote.civictechdc.org> is in `site/` (React with TypeScript)
 - **As plain files:** `npm run build:static` writes every page to `site/dist/site`, and `npm run serve:static` shows it on <http://localhost:4173>.
 
 The live site is the second kind. [vote_dad](https://github.com/civictechdc/vote_dad) builds it from this repository every day. Browser tests are in `site/e2e/`. The scripts in `site/scripts/` update the ZIP code search and the list of districts in each county.
+
+The design it was built from is in `site/design/`.
+
+## Tools
+
+Each has its own README, settings and tests.
+
+- `tools/wait_time_poller/` saves the live waiting times that counties post on Election Day. It is not running yet.
+- `tools/voter_panel_partner_kit/` lets a group that holds voter files count how many voters each county added and removed, without sharing anything about a voter.
 
 ## Known wrong survey numbers
 
