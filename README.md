@@ -31,7 +31,7 @@ Tables go to `out/data/` and the catalog to `out/catalog/`. Downloads are kept i
 
 Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sources.odps.json`. Most sources need no code. The [specification](https://github.com/mikewolfd/data-design-kit/blob/main/docs/specification.md#DDK-CATALOG-016) lists every setting.
 
-- **Columns that many tables share**, such as the county code, are described once in `shared/`. Link to them.
+- **Columns that many tables share**, such as the county code, are described once in `shared/`, with the rules for their values. Link to them.
 - **A column with no SQL** is read from the raw column of the same name. Raw names are lowercase with underscores, and `%` becomes `percent`.
 - **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
@@ -84,6 +84,8 @@ docspec --limits limits.json test-functions --catalog functions
 | `answers/assets/` | Reference lists that no publisher has as a file |
 
 `answers.py` reads the sources that `ddk run` built and, for the rest, today's published files. Many sources are not public, so without `--allow-missing` the build stops and names them. On a computer that has them, name their folder with `--data FOLDER`. A table that `ddk run` built is always used before an older file.
+
+Write a rule once. One about a column that many tables share goes in that column's file in `shared/`. One that compares tables, or counts the same way in many of them, goes in `numbers_by_state` or `values_by_place`.
 
 To add or change a table:
 

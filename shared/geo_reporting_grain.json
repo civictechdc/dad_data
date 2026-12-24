@@ -17,6 +17,13 @@
         ]
       },
       "mustBe": 0
+    },
+    {
+      "id": "geo_reporting_grain:fits_rollup",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"geo_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"geo_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"geo_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
+      "mustBe": 0,
+      "description": "Municipality exactly when is_statistical_county_rollup is true."
     }
   ]
 }

@@ -18,7 +18,7 @@
       "physicalType": "parquet",
       "dataGranularityDescription": "One local election office in one election year.",
       "properties": [
-        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/survey_year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "canonical_geo_id", "logicalType": "string", "physicalType": "Utf8", "description": "Bitemporal EAVS jurisdiction key bridged across historical splits/renames (unit/scale: identifier).", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
         {"name": "fips_10_digit", "logicalType": "string", "physicalType": "Utf8", "description": "10-digit zero-padded EAC EAVS reporting jurisdiction FIPSCode (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^([0-9]{2}|[0-9]{5}|[0-9]{10})$"}},
@@ -90,13 +90,6 @@
           "description": "At least 30,000 rows."
         },
         {
-          "id": "mart9-year-even",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
-          "mustBe": 0,
-          "description": "VCU mart Year must be a non-null even federal election cycle."
-        },
-        {
           "id": "mart9-multi-county-flag-consistency",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"is_multi_county_vcu\" IS NULL    OR (\"geo_resolution\" = 'multi_county' AND \"is_multi_county_vcu\" IS NOT TRUE)    OR (\"geo_resolution\" <> 'multi_county' AND \"is_multi_county_vcu\" IS TRUE)    OR (\"is_multi_county_vcu\" IS TRUE AND \"county_fips_2022\" IS NOT NULL)",
@@ -104,11 +97,11 @@
           "description": "is_multi_county_vcu must match geo_resolution='multi_county' and keep county_fips_2022 NULL on multi-county VCUs."
         },
         {
-          "id": "mart9-vt-shift-quarantined",
+          "id": "mart9-vt-shift-flag",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"vt_shift_quarantine_flag\" IS NULL    OR (\"State_Abbr\" = 'VT' AND \"Year\" IN (2014, 2016, 2020, 2024)        AND \"vt_shift_quarantine_flag\" IS NOT TRUE)    OR (\"vt_shift_quarantine_flag\" IS TRUE AND (         \"has_upstream_errata_flag\" IS NOT TRUE       OR \"eavs_regist_tot\" IS NOT NULL       OR \"eavs_regist_actv\" IS NOT NULL       OR \"eavs_turnout_tot\" IS NOT NULL       OR \"eavs_turnout_ed\" IS NOT NULL       OR \"eavs_turnout_ev\" IS NOT NULL       OR \"eavs_turnout_mail\" IS NOT NULL       OR \"eavs_mail_trans_tot\" IS NOT NULL       OR \"eavs_mail_ret\" IS NOT NULL       OR \"eavs_mail_count\" IS NOT NULL       OR \"eavs_mail_rej_tot\" IS NOT NULL       OR \"eavs_remov_tot\" IS NOT NULL       OR \"eavs_remov_novote_a12e\" IS NOT NULL       OR \"eavs_pworker_tot\" IS NOT NULL       OR \"eavs_prov_tot\" IS NOT NULL       OR \"eavs_prov_rej\" IS NOT NULL       OR \"eavs_turnout_rate_registered\" IS NOT NULL       OR \"eavs_mail_return_rate\" IS NOT NULL       OR \"eavs_mail_rejection_rate\" IS NOT NULL       OR \"eavs_purge_rate_tot\" IS NOT NULL       OR \"eavs_provisional_rejection_rate\" IS NOT NULL       OR \"eavs_voters_per_pollworker\" IS NOT NULL))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"vt_shift_quarantine_flag\" IS DISTINCT FROM (\"State_Abbr\" = 'VT' AND \"Year\" IN (2014, 2016, 2020, 2024)) OR (\"vt_shift_quarantine_flag\" AND \"has_upstream_errata_flag\" IS NOT TRUE)",
           "mustBe": 0,
-          "description": "Vermont 2014/2016/2020/2024 VT_S_TOWN_FIPS_SHIFT rows must set vt_shift_quarantine_flag=TRUE, has_upstream_errata_flag=TRUE, and mask all 15 EAVS counts and 6 EAVS derived rates to NULL."
+          "description": "Vermont's survey for 2014, 2016, 2020 and 2024 gives towns each other's numbers, so those rows, and no others, carry the flag. The rule shifted_years_are_empty reads it."
         },
         {
           "id": "mart9-small-n-rates-suppressed",

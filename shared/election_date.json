@@ -1,0 +1,18 @@
+{
+  "name": "election_date",
+  "logicalType": "string",
+  "physicalType": "Utf8",
+  "description": "The day of the election.",
+  "logicalTypeOptions": {
+    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+  },
+  "quality": [
+    {
+      "id": "election_date:in_its_year",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE left(election_date, 4) <> CAST(\"Year\" AS VARCHAR)",
+      "mustBe": 0,
+      "description": "The date is in the row's year."
+    }
+  ]
+}

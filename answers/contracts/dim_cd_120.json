@@ -21,7 +21,7 @@
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
         {"name": "state_fips", "logicalType": "string", "physicalType": "Utf8", "description": "Two-digit zero-padded Census/ANSI INCITS 38 state, District of Columbia, or territory FIPS code, e.g. 01, 09, 48, 72 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "required": true},
         {"name": "cd_code", "logicalType": "string", "physicalType": "Utf8", "description": "2-character congressional district code (e.g., '00' at-large, '01').", "logicalTypeOptions": {"pattern": "^[0-9]{2}$"}, "required": true},
-        {"name": "cd_name", "logicalType": "string", "physicalType": "Utf8", "description": "Human-readable congressional district label.", "required": true},
+        {"name": "cd_name", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/cd_name.json"}], "required": true},
         {"name": "hud_cd_geoid", "logicalType": "string", "physicalType": "Utf8", "description": "HUD USPS crosswalk 4-character congressional district alias.", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "required": true}
       ],
       "quality": [
@@ -38,13 +38,6 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_code\" = 'ZZ' OR \"cd_geoid_120\" LIKE '%ZZ'",
           "mustBe": 0,
           "description": "dim_cd_120 must exclude non-statutory Census ZZ water-sliver codes."
-        },
-        {
-          "id": "dim-cd-120-unique-cd-name",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"cd_name\" IS NULL OR \"cd_name\" IN (SELECT \"cd_name\" FROM ${object} GROUP BY \"cd_name\" HAVING COUNT(*) > 1)",
-          "mustBe": 0,
-          "description": "Every statutory 120th Congress district must have a non-null unique cd_name."
         },
         {
           "id": "fits_dim_state",

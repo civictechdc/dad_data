@@ -18,10 +18,10 @@
       "physicalType": "parquet",
       "dataGranularityDescription": "One county in one election year.",
       "properties": [
-        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/survey_year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "county_fips_2020", "logicalType": "string", "physicalType": "Utf8", "description": "Five-digit zero-padded Census 2020 vintage county or county-equivalent FIPS GEOID (STATE + COUNTY), e.g. 01001, 09001, 48201 (unit/scale: FIPS/GEOID).", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}},
+        {"name": "county_fips_2020", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2020.json"}]},
         {"name": "eavs_jurisdiction_count", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_jurisdiction_count.json"}]},
         {"name": "is_partial_county_reporting", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_partial_county_reporting.json"}]},
         {"name": "dropped_muni_voter_share", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/dropped_muni_voter_share.json"}]},
@@ -127,41 +127,6 @@
           "description": "At least 34,000 rows."
         },
         {
-          "id": "mart4-year-even",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
-          "mustBe": 0,
-          "description": "EAVS county mart Year must be a non-null even federal cycle."
-        },
-        {
-          "id": "mart4-ct-pr-2020-fips-null",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (\"county_fips_2020\" IN ('09110', '09120', '09130', '09140', '09150', '09160', '09170', '09180', '09190')) OR (\"county_fips_2022\" IN ('09110', '09130', '09140', '09150', '09160', '09180', '09190') AND \"county_fips_2020\" IS NOT NULL)",
-          "mustBe": 0,
-          "description": "Multi-legacy-county CT Planning Regions must keep county_fips_2020 NULL, and no row may place a 091xx Planning Region code into county_fips_2020."
-        },
-        {
-          "id": "mart4-completeness-tier-consistency",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"county_rollup_completeness_tier\" IS NULL OR \"dropped_muni_voter_share\" IS NULL OR \"is_partial_county_reporting\" IS NULL OR (\"dropped_muni_voter_share\" > 0.0 AND NOT \"is_partial_county_reporting\") OR (\"dropped_muni_voter_share\" >= 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_material') OR (\"dropped_muni_voter_share\" > 0.0 AND \"dropped_muni_voter_share\" < 0.05 AND \"county_rollup_completeness_tier\" <> 'partial_dropped_mcds_minor') OR (\"dropped_muni_voter_share\" = 0.0 AND \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'partial_intra_county') OR (\"dropped_muni_voter_share\" = 0.0 AND NOT \"is_partial_county_reporting\" AND \"county_rollup_completeness_tier\" <> 'complete')",
-          "mustBe": 0,
-          "description": "county_rollup_completeness_tier must match dropped_muni_voter_share and is_partial_county_reporting."
-        },
-        {
-          "id": "mart4-statistical-rollup-grain-consistency",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"geo_reporting_grain\" IS NULL OR \"is_statistical_county_rollup\" IS NULL OR (\"geo_reporting_grain\" = 'municipality' AND NOT \"is_statistical_county_rollup\") OR (\"geo_reporting_grain\" <> 'municipality' AND \"is_statistical_county_rollup\")",
-          "mustBe": 0,
-          "description": "geo_reporting_grain and is_statistical_county_rollup must be non-null and agree (True iff geo_reporting_grain == 'municipality')."
-        },
-        {
-          "id": "mart4-excluded-errata-share-partial-flag",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"excluded_errata_voter_share\" IS NULL OR \"excluded_errata_voter_share\" < 0.0 OR \"excluded_errata_voter_share\" > 1.0 OR (\"excluded_errata_voter_share\" > 0.0 AND NOT COALESCE(\"is_partial_county_reporting\", FALSE))",
-          "mustBe": 0,
-          "description": "excluded_errata_voter_share must be in [0, 1] and imply is_partial_county_reporting=True whenever positive."
-        },
-        {
           "id": "mart4-ers-rural-flag-consistency",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE (\"ers_rucc_2023\" IS NULL) <> (\"ers_rural_flag\" IS NULL) OR (\"ers_rucc_2023\" IS NOT NULL AND ((\"ers_rucc_2023\" >= 4 AND NOT \"ers_rural_flag\") OR (\"ers_rucc_2023\" < 4 AND \"ers_rural_flag\"))) OR (\"Year\" < 2020 AND (\"ers_rucc_2023\" IS NOT NULL OR \"ers_uic_2024\" IS NOT NULL OR \"ers_rural_flag\" IS NOT NULL))",
@@ -239,11 +204,11 @@
           "description": "County SPAE point estimates must be NULL when spae_county_unweighted_n < 10."
         },
         {
-          "id": "mart4-vt-shift-quarantined",
+          "id": "mart4-vt-shift-spike",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (((\"Year\" = 2014 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2016 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2020 AND \"State_Abbr\" = 'VT') OR (\"Year\" = 2024 AND \"State_Abbr\" = 'VT'))) AND (\"eavs_turnout_tot\" IS NOT NULL OR \"eavs_regist_actv\" IS NOT NULL OR \"eavs_pworker_tot\" IS NOT NULL OR \"eavs_voters_per_pollworker\" IS NOT NULL OR (\"consolidation_shock_source\" IN ('eavs_2020_2024', 'both') AND (\"site_load_spike_pct\" IS NOT NULL OR \"consolidation_load_spike_gt100pct\" IS NOT NULL)))",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"State_Abbr\" = 'VT' AND \"consolidation_shock_source\" IN ('eavs_2020_2024', 'both') AND (\"site_load_spike_pct\" IS NOT NULL OR \"consolidation_load_spike_gt100pct\" IS NOT NULL)",
           "mustBe": 0,
-          "description": "VT_S_TOWN_FIPS_SHIFT cycles (2014/2016/2020/2024 VT) must quarantine county-prefix EAVS polling counts, pollworker ratios, and EAVS-sourced consolidation shocks to NULL in mart_4."
+          "description": "Vermont has no rise in voters per polling place from 2020 to 2024, since the survey mixed up its towns in both years."
         },
         {
           "id": "mart4-pworker-statutory-floor-masked",

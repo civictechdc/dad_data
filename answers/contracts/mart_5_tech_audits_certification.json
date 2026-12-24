@@ -18,7 +18,7 @@
       "physicalType": "parquet",
       "dataGranularityDescription": "One state in one year.",
       "properties": [
-        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/survey_year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "eavs_jurisdiction_count", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_jurisdiction_count.json"}]},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
@@ -55,7 +55,7 @@
         {"name": "state_rla_total_abs_variance", "logicalType": "number", "physicalType": "Float64", "description": "Total absolute ballot-count variance observed across audited batches/precincts. For Rhode Island, the total change in the winning margin.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "state_rla_source", "logicalType": "string", "physicalType": "Utf8", "description": "Source state audit portal identifier (e.g., co_rla, ri_rla, ga_rla, nc_rla, nm_rla)."},
         {"name": "has_state_rla_audit_data", "logicalType": "boolean", "physicalType": "Boolean", "description": "True iff state_rla_source is populated for this state-year.", "required": true},
-        {"name": "has_state_rates", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Core EAVS coverage-gated state_rates row exists for this (Year, State_Abbr).", "required": true}
+        {"name": "has_state_rates", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/has_state_rates.json"}], "required": true}
       ],
       "quality": [
         {
@@ -64,20 +64,6 @@
           "metric": "rowCount",
           "mustBeGreaterOrEqualTo": 590,
           "description": "At least 590 rows."
-        },
-        {
-          "id": "mart5-year-even",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
-          "mustBe": 0,
-          "description": "Mart 5 Year must be a non-null even EAVS cycle."
-        },
-        {
-          "id": "mart5-has-state-rates-cycle-gate",
-          "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rates\" IS NULL OR (\"has_state_rates\" AND \"Year\" < 2020)",
-          "mustBe": 0,
-          "description": "has_state_rates must be non-null and False for Year < 2020 cycles."
         },
         {
           "id": "mart5-eavs-dre-epb-le-jurisdictions",

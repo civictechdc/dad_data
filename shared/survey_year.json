@@ -1,0 +1,15 @@
+{
+  "name": "Year",
+  "logicalType": "integer",
+  "physicalType": "Int64",
+  "description": "The year of the election.",
+  "quality": [
+    {
+      "id": "Year:even",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"Year\" IS NULL OR (\"Year\" % 2) <> 0",
+      "mustBe": 0,
+      "description": "Federal elections are in even years."
+    }
+  ]
+}

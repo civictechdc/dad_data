@@ -1,0 +1,15 @@
+{
+  "name": "has_state_rates",
+  "logicalType": "boolean",
+  "physicalType": "Boolean",
+  "description": "True when Core EAVS coverage-gated state_rates row exists for this (Year, State_Abbr).",
+  "quality": [
+    {
+      "id": "has_state_rates:since_2020",
+      "type": "sql",
+      "query": "SELECT COUNT(*) FROM ${object} WHERE \"has_state_rates\" IS NULL OR (\"has_state_rates\" AND \"Year\" < 2020)",
+      "mustBe": 0,
+      "description": "False before 2020, and never empty."
+    }
+  ]
+}
