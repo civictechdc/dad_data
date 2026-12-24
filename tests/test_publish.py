@@ -89,6 +89,22 @@ def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypa
     assert table["title"] == json.loads(publish.CONTRACTS[name].read_text())["name"]
 
 
+def test_a_table_made_elsewhere_can_be_corrected_with_one_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(publish.pq, "read_metadata", lambda file: type("M", (), {"num_rows": 5}))
+    file = tmp_path / "timeseries.parquet"
+    file.write_bytes(b"rows")
+    tables = [
+        {"contract_object": name, "members": [{"sha256": "old"}]}
+        for name in ("timeseries", "dim_state")
+    ]
+    descriptor = {"tables": tables}
+    [address] = publish.replace_carried(descriptor, [file])
+    assert tables[0]["members"][0]["remote_key"] == address
+    assert publish.replace_carried(descriptor, [file]) == {}
+    with pytest.raises(ValueError, match="dim_state"):
+        publish.replace_carried(descriptor, [tmp_path / "dim_state.parquet"])
+
+
 def test_publishing_stops_when_a_table_is_not_built(tmp_path):
     with pytest.raises(FileNotFoundError, match="not built yet"):
         publish.replace_tables(
