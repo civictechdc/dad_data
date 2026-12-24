@@ -3994,7 +3994,6 @@
     }
   },
   "verified_voting_audit_recount_laws": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "verified_voting_audit_recount_laws.parquet"
     ],
