@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_fast_facility_routing_2026",
+  "version": "1.0.0",
+  "name": "The plant that sorts each ZIP code's letters, 2026",
+  "status": "active",
+  "description": {
+    "purpose": "Which mail plant sorts the letters of each ZIP code, how far away it is, and whether it is in another state.",
+    "limitations": "Miles are a straight line, so the road is longer. They run between the middles of two ZIP code areas. A building whose ZIP code has no area, as many plants have, counts from the average of its city's post offices, or else of its three-digit ZIP area, which is rough: about 900 small post offices are placed that way. A ZIP code with no area, such as one with only PO boxes, counts from the post office with the most routes in it. Leaves out military mail and a few ZIP codes for single buildings that neither list has."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://fast.usps.com/fast/fastApp/resources/dropShipFiles.action"}],
+  "schema": [
+    {
+      "id": "usps_fast_facility_routing_2026",
+      "name": "usps_fast_facility_routing_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "usps_fast_facility_routing_2026.sql", "from": ["usps_letter_routes", "usps_facilities", "census_zip_points_2026"]}}],
+      "quality": [
+        {"id": "every_row", "description": "About 41,000 ZIP codes.", "type": "library", "metric": "rowCount", "mustBeBetween": [40000, 42500]}
+      ],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "processing_facility_name", "logicalType": "string", "physicalType": "Utf8", "description": "The plant.", "required": true},
+        {"name": "processing_facility_state", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[A-Z]{2}$"}, "physicalType": "Utf8", "description": "The plant's state.", "required": true},
+        {"name": "processing_facility_tier", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(RPDC|LPC|PDC_PDF|NDC|PROCESSING_ANNEX|OTHER_SCF)$"}, "physicalType": "Utf8", "description": "The kind of plant: RPDC (regional processing and distribution center), LPC (local processing center), PDC_PDF (processing and distribution center or facility), NDC (network distribution center), PROCESSING_ANNEX or OTHER_SCF.", "required": true},
+        {"name": "distance_to_processing_miles", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Miles to the plant. Empty when the ZIP code has no known place."},
+        {"name": "is_rto_gt50mi_corridor", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the plant is more than 50 miles away. Mail from post offices that far out can be postmarked a day late."},
+        {"name": "is_cross_state_processing", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the plant is in another state than the post office. Empty when no post office is listed."},
+        {"name": "is_sdc_delivery_unit", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a Sorting and Delivery Center delivers any of the ZIP code's mail.", "required": true}
+      ]
+    }
+  ]
+}
