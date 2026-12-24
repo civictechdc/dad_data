@@ -18,6 +18,7 @@ WITH parts AS (
   SELECT o.zip5, o.office_zip5, row_number() OVER (PARTITION BY o.zip5 ORDER BY o.offices DESC, o.office_zip5) AS place
   FROM usps_zip_offices_2026 o
   LEFT ANTI JOIN areas a ON a.zip5 = o.zip5
+  LEFT ANTI JOIN zip_county_corrections c ON c.zip5 = o.zip5
   WHERE o.office_zip5 IN (SELECT zip5 FROM areas)
 ), every_zip AS (
   SELECT zip5, county_fips_2022, people, share, true AS has_area FROM areas
@@ -26,6 +27,9 @@ WITH parts AS (
   FROM offices o
   JOIN areas a ON a.zip5 = o.office_zip5
   WHERE o.place = 1
+  UNION ALL
+  -- Boxes for a place in one county at a post office in another.
+  SELECT zip5, county_fips_2022, 0, 1.0, false FROM zip_county_corrections
 )
 SELECT z.zip5, z.county_fips_2022, s."State_Abbr", z.people, z.share AS share_of_zip, z.has_area,
        row_number() OVER (PARTITION BY z.zip5 ORDER BY z.share DESC, z.county_fips_2022) = 1 AS is_main_county

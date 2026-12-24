@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:zip_county_corrections",
+  "version": "1.0.0",
+  "name": "ZIP codes whose post office is in another county",
+  "status": "active",
+  "description": {
+    "purpose": "The county of a ZIP code that has only PO boxes and gets its mail from a post office in another county.",
+    "limitations": "Holds only the ZIP codes for which two other lists agree on a county and our own rule gave another: GeoNames, and the housing department's ZIP code file for the third quarter of 2026, which puts over 90% of the ZIP code there. About 90 more are in doubt, because GeoNames gives another county and the housing department has no answer."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/zip_county_corrections.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/zip_county_corrections.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "zip_county_corrections",
+      "name": "zip_county_corrections",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county_fips_2022"}}}}],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "place", "logicalType": "string", "physicalType": "Utf8", "description": "The place that the ZIP code is for.", "required": true},
+        {"name": "source", "logicalType": "string", "physicalType": "Utf8", "description": "Where to look up the county.", "required": true}
+      ]
+    }
+  ]
+}

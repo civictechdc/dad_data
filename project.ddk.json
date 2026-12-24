@@ -167,6 +167,7 @@
     "census-block-zips": {"kind": "dataset", "path": "sources/census_block_zips.json", "object": "census_block_zips", "catalogId": "urn:dad-data:dataset:census_block_zips", "role": "source_record", "origin": "publisher"},
     "election-grants-990": {"kind": "dataset", "path": "sources/election_grants_990.json", "object": "election_grants_990", "catalogId": "urn:dad-data:dataset:election_grants_990", "role": "source_record", "origin": "publisher"},
     "usps-zip-offices-2026": {"kind": "dataset", "path": "sources/usps_zip_offices_2026.json", "object": "usps_zip_offices_2026", "catalogId": "urn:dad-data:dataset:usps_zip_offices_2026", "role": "source_record", "origin": "publisher"},
+    "zip-county-corrections": {"kind": "dataset", "path": "sources/zip_county_corrections.json", "object": "zip_county_corrections", "catalogId": "urn:dad-data:dataset:zip_county_corrections", "role": "source_record", "origin": "publisher"},
     "zip-counties": {"kind": "dataset", "path": "sources/zip_counties.json", "object": "zip_counties", "catalogId": "urn:dad-data:dataset:zip_counties", "role": "source_record", "origin": "publisher"},
     "suspended-post-offices": {"kind": "dataset", "path": "sources/suspended_post_offices.json", "object": "suspended_post_offices", "catalogId": "urn:dad-data:dataset:suspended_post_offices", "role": "source_record", "origin": "publisher"},
     "shared-registered-voters": {"kind": "definition", "path": "shared/registered_voters.json"},
