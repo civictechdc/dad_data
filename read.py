@@ -6,6 +6,7 @@ program changes no values. Cleaning is SQL, in the contract's columns.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import csv
 from datetime import UTC, datetime
 import gzip
 import hashlib
@@ -206,6 +207,56 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     return pc.read_csv(unpacked(content, read), options, parse, convert)
 
 
+def read_cast_votes(content: bytes, read: dict) -> pa.Table:
+    """A Dominion voting system's list of ballots, counted so that no single ballot is kept.
+
+    Line 2 names each column's contest and line 4 the ballot's own columns. A row of the answer says
+    how many `ballots` put how many `marks` in a `contest`, for each value of the own `columns`. A
+    contest that is not on a ballot is blank there. Where the publisher hides a vote, with a word
+    listed in `missing`, `marks` is empty. Some systems write an overvote as no marks at all.
+    """
+    lines = csv.reader(io.TextIOWrapper(unpacked(content, read), read.get("encoding", "utf-8-sig")))
+    _, contests, _, own = ([cell.strip('="') for cell in next(lines)] for _ in range(4))
+    refuse_private(own, "the whole file", read.get("not_personal"))
+    by = read.get("columns", [])
+    choices: dict[str, list[int]] = {}
+    for i, contest in enumerate(contests):
+        if contest:
+            choices.setdefault(contest, []).append(i)
+    names = [str(i) for i in range(len(contests))]
+    kept = [own.index(name) for name in by] + [i for places in choices.values() for i in places]
+    ballots = pc.open_csv(
+        unpacked(content, read),
+        pc.ReadOptions(column_names=names, skip_rows=4, block_size=1 << 24),
+        convert_options=pc.ConvertOptions(
+            column_types=dict.fromkeys(names, pa.string()),
+            include_columns=[names[i] for i in kept],
+        ),
+    )
+    hidden = pa.array(read.get("missing", []), pa.string())
+    keys, counts = [*by, "contest", "marks"], []
+    for batch in ballots:
+        cells = {name: pac.utf8_trim(batch[name], '="') for name in batch.schema.names}
+        cells = {n: pac.if_else(pac.is_in(c, hidden), None, c) for n, c in cells.items()}
+        for contest, places in choices.items():
+            marked = pac.binary_join_element_wise(*(cells[names[i]] for i in places), "")
+            if not pac.all(pac.match_substring_regex(marked, "^[01]*$")).as_py():
+                raise ValueError(f"{contest} has a mark that is not 0 or 1")
+            table = pa.table(
+                {name: cells[names[own.index(name)]] for name in by}
+                | {"marks": pac.count_substring(marked, "1")}
+            )
+            table = (
+                table.filter(pac.fill_null(pac.not_equal(marked, ""), True))
+                .group_by([*by, "marks"])
+                .aggregate([([], "count_all")])
+            )
+            counts.append(table.append_column("contest", pa.repeat(contest, len(table))))
+    total = pa.concat_tables(counts).group_by(keys).aggregate([("count_all", "sum")])
+    total = total.rename_columns([*keys, "ballots"])
+    return total.cast(pa.schema([(name, pa.string()) for name in total.column_names]))
+
+
 def read_fixed(content: bytes, read: dict) -> pa.Table:
     """A file with no separators. `columns` gives each column's first and last position in a line."""
     lines = pa.array(content.decode(read.get("encoding", "utf8")).splitlines(), pa.string())
@@ -319,6 +370,7 @@ def read_parquet(content: bytes, read: dict) -> pa.Table:
 
 READERS = {
     "csv": read_csv,
+    "cast_votes": read_cast_votes,
     "excel": read_excel,
     "fixed": read_fixed,
     "json": read_json,
@@ -333,7 +385,7 @@ READERS = {
 
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file."""
-    if read["format"] != "csv":
+    if read["format"] not in ("csv", "cast_votes"):
         content = unpacked(content, read).read()
     try:
         table = READERS[read["format"]](content, read)
