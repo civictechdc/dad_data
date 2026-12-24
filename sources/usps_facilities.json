@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_facilities",
+  "version": "1.0.0",
+  "name": "Post offices and mail plants",
+  "status": "active",
+  "description": {
+    "purpose": "The name, kind and place of each post office and plant that takes in business mail.",
+    "limitations": "The Postal Service replaces the file every day and keeps no old ones."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://fast.usps.com/fast/fastApp/resources/dropShipFiles.action"}],
+  "servers": [
+    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=FACILITY.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "FACILITY"}}]}
+  ],
+  "schema": [
+    {
+      "id": "usps_facilities",
+      "name": "usps_facilities",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_row", "description": "About 48,000 buildings.", "type": "library", "metric": "rowCount", "mustBeBetween": [40000, 55000]}
+      ],
+      "properties": [
+        {"name": "locale_key", "logicalType": "string", "physicalType": "Utf8", "description": "The Postal Service's code for the building.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "facility_name", "logicalType": "string", "physicalType": "Utf8", "description": "The building's name.", "required": true},
+        {"name": "facility_type", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of building.", "transformLogic": "raw.facility_type"},
+        {"name": "facility_subtype", "logicalType": "string", "physicalType": "Utf8", "description": "The kind of building, in more detail."},
+        {"name": "facility_city", "logicalType": "string", "physicalType": "Utf8", "description": "The city in the building's address."},
+        {"name": "facility_state", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "description": "The building's state or territory.", "required": true, "transformLogic": "raw.facility_state"},
+        {"name": "facility_zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The building's ZIP code.", "transformLogic": "left(raw.facility_zip, 5)"}
+      ]
+    }
+  ]
+}

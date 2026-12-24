@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:usps_letter_routes",
+  "version": "1.0.0",
+  "name": "Where the Postal Service takes in letters for each ZIP code",
+  "status": "active",
+  "description": {
+    "purpose": "The plant that sorts letters for each three-digit ZIP area, and the post offices that deliver to each ZIP code, on the day the Postal Service made its file.",
+    "limitations": "Covers bulk business letters (USPS Marketing Mail), the only letters the file lists for every ZIP code. The Postal Service replaces the file every day and keeps no old ones."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://fast.usps.com/fast/fastApp/resources/dropShipFiles.action"}],
+  "servers": [
+    {"server": "file", "type": "api", "location": "https://fast.usps.com/fast/fastApp/resources/dropShipFileDownloadFile.action?fileName=MAILDIRECTIONv4.ZIP", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "fixed", "member": "MAILDIRECTIONv4", "columns": {"record": [1, 1], "zip": [2, 6], "route": [7, 10], "dropship_key": [11, 19], "discount": [20, 20], "mail_class": [22, 31], "shape": [32, 41], "starts": [42, 49], "ends": [50, 57], "label": [88, 131], "made_on": [19, 26]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "usps_letter_routes",
+      "name": "usps_letter_routes",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"today": "max(CASE WHEN raw.record = 'C' THEN concat('20', substr(raw.made_on, 7, 2), substr(raw.made_on, 1, 2), substr(raw.made_on, 4, 2)) END) OVER ()"}, "where": "raw.record = 'D' AND raw.discount IN ('S', 'D') AND raw.mail_class = 'STD' AND raw.shape = 'LTRS' AND raw.today BETWEEN concat(right(raw.starts, 4), left(raw.starts, 4)) AND concat(right(raw.ends, 4), left(raw.ends, 4))", "group": true}}],
+      "quality": [
+        {"id": "every_row", "description": "About 930 ZIP areas, and 41,000 ZIP codes with one or more post offices.", "type": "library", "metric": "rowCount", "mustBeBetween": [43000, 55000]}
+      ],
+      "properties": [
+        {"name": "discount", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[SD]$"}, "physicalType": "Utf8", "description": "S for a sorting plant and a three-digit ZIP area. D for a post office and a ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.discount"},
+        {"name": "zip", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{3}([0-9]{2})?$"}, "physicalType": "Utf8", "description": "The three-digit ZIP area or the ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.zip"},
+        {"name": "locale_key", "logicalType": "string", "physicalType": "Utf8", "description": "The Postal Service's code for the building.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "substr(raw.dropship_key, 2)"},
+        {"name": "label", "logicalType": "string", "physicalType": "Utf8", "description": "The plant's name on mail labels.", "transformLogic": "max(raw.label)"},
+        {"name": "carrier_routes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Delivery routes listed for the building in this ZIP code. A file entry for all routes counts as one.", "required": true, "transformLogic": "count(DISTINCT raw.route)"}
+      ]
+    }
+  ]
+}

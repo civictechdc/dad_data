@@ -1,0 +1,33 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:census_zip_points_2026",
+  "version": "1.0.0",
+  "name": "The middle of each Census ZIP code area",
+  "status": "active",
+  "description": {
+    "purpose": "A point inside each area that the Census Bureau draws around a ZIP code's addresses.",
+    "limitations": "ZIP codes with only PO boxes, or for one building, have no area."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html"}],
+  "servers": [
+    {"server": "file", "type": "api", "location": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/2026_Gaz_zcta_national.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "|", "member": "2026_Gaz_zcta_national.txt"}}]}
+  ],
+  "schema": [
+    {
+      "id": "census_zip_points_2026",
+      "name": "census_zip_points_2026",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "every_row", "description": "33,791 areas.", "type": "library", "metric": "rowCount", "mustBe": 33791}
+      ],
+      "properties": [
+        {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.geoid"},
+        {"name": "latitude", "logicalType": "number", "logicalTypeOptions": {"minimum": -15, "maximum": 72}, "physicalType": "Float64", "description": "Degrees north.", "required": true, "transformLogic": "number(raw.intptlat)"},
+        {"name": "longitude", "logicalType": "number", "logicalTypeOptions": {"minimum": -180, "maximum": 180}, "physicalType": "Float64", "description": "Degrees east.", "required": true, "transformLogic": "number(raw.intptlong)"}
+      ]
+    }
+  ]
+}
