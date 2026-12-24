@@ -6,12 +6,12 @@
   "name": "Polling places in 39 states, 2012 to 2020",
   "status": "active",
   "description": {
-    "purpose": "Where people voted in each precinct at the November elections from 2012 to 2020, from the Center for Public Integrity.",
-    "limitations": "Covers 39 states, and not every election in each. A row is one precinct at one place, so a place that serves several precincts has several rows. Precinct numbers and addresses are as each state wrote them."
+    "purpose": "Where people voted in each precinct on Election Day at the November elections from 2012 to 2020, from the Center for Public Integrity.",
+    "limitations": "Covers 39 states, and not every election in each. Leaves out the early voting places that Minnesota and Texas list. A row is one precinct at one place, so a place that serves several precincts has several rows. Precinct numbers and addresses are as each state wrote them. About 1 row in 200 names no building: see `place_status`."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/PublicI/us-polling-places"}],
   "servers": [
-    {"server": "places", "type": "api", "location": "https://github.com/PublicI/us-polling-places/archive/refs/heads/update-2020.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "*/data/*/output/*.csv", "columns": ["election_date", "state", "county_name", "jurisdiction", "precinct_id", "precinct_name", "name", "address"]}}]}
+    {"server": "places", "type": "api", "location": "https://github.com/PublicI/us-polling-places/archive/refs/heads/update-2020.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "*/data/*/output/*.csv", "columns": ["election_date", "state", "county_name", "jurisdiction", "precinct_id", "precinct_name", "location_type", "name", "address"]}}]}
   ],
   "schema": [
     {
@@ -19,7 +19,7 @@
       "name": "polling_places_2012_2020",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "regexp_replace(trim(regexp_replace(raw.address, '\\s+', ' ', 'g'), ', '), '( ?, ?)+', ', ', 'g')"}, "where": "coalesce(raw.name, nullif(raw.place, '')) IS NOT NULL", "group": true}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "regexp_replace(trim(regexp_replace(raw.address, '\\s+', ' ', 'g'), ', '), '( ?, ?)+', ', ', 'g')"}, "where": "coalesce(raw.name, nullif(raw.place, '')) IS NOT NULL AND coalesce(raw.location_type, '') NOT LIKE 'early_vote%'", "group": true}}],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(left(raw.election_date, 4))"},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "upper(raw.state)"},
@@ -30,6 +30,7 @@
         {"name": "precinct_id", "logicalType": "string", "physicalType": "Utf8", "description": "The state's number for the precinct.", "transformLogic": "regexp_replace(raw.precinct_id, '\\s+', ' ', 'g')"},
         {"name": "precinct_name", "logicalType": "string", "physicalType": "Utf8", "description": "The precinct's name.", "transformLogic": "regexp_replace(raw.precinct_name, '\\s+', ' ', 'g')"},
         {"name": "facility_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the building.", "transformLogic": "regexp_replace(raw.name, '\\s+', ' ', 'g')"},
+        {"name": "place_status", "logicalType": "string", "physicalType": "Utf8", "description": "'named' where the row names a building. 'not named' where it sends voters to any vote center, or says that the place is unknown. 'no place' where the precinct votes by mail or has no voters.", "required": true, "quality": [{"id": "place_status:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["named", "not named", "no place"]}, "mustBe": 0}], "transformLogic": "CASE WHEN regexp_like(lower(raw.name), '^(any|all)\\b.*\\b(vote|voting) center|^(vote center|polling place|unknown|undetermined|xxx)$') THEN 'not named' WHEN regexp_like(lower(raw.name), '^(vote )?by mail|\\b(mail ballots?|mail in precinct|mail only|all mail|direct mail)\\b|^(mailing|absentee|absentee ballots|all vote absentee|no voters|no voter pct|total active voter count|no ballot .*|not used)$') THEN 'no place' ELSE 'named' END"},
         {"name": "facility_street_address", "logicalType": "string", "physicalType": "Utf8", "description": "The street address, without the city, state and ZIP code.", "transformLogic": "nullif(CASE WHEN regexp_like(raw.place, ', [A-Za-z]{2}( [0-9]{5}(-[0-9]{4})?)?$|, [0-9]{5}(-[0-9]{4})?$') THEN regexp_replace(raw.place, '(, [^,]*)?, [^,]*$', '') ELSE regexp_replace(raw.place, ', [^,]*$', '') END, '')"},
         {"name": "facility_zip", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code.", "transformLogic": "regexp_match(raw.place, '([0-9]{5})(-[0-9]{4})?$')[1]"}
       ]

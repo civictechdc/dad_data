@@ -65,3 +65,43 @@ def test_a_zero_that_a_whole_state_shares_is_no_answer():
         ("OR", 6, 6, 6, 0),
         ("SD", 0, 0, 0, 0),
     ]
+
+
+def test_a_polling_place_is_in_the_county_its_list_names():
+    con = duckdb.connect()
+    con.execute("CREATE MACRO county_key(name) AS replace(upper(name), ' COUNTY', '')")
+    # Maine's election offices are towns. Penobscot is a town in Hancock County, and also a county.
+    con.execute("""
+        CREATE TABLE county_codes AS SELECT * FROM (VALUES
+          ('23009', 2022, 'ME', 'Hancock County'), ('23019', 2022, 'ME', 'Penobscot County'),
+          ('23005', 2022, 'ME', 'Cumberland County')
+        ) c(code, version, "State_Abbr", county_name);
+        CREATE TABLE jurisdictions AS SELECT 2024 AS "Year", 'ME' AS "State_Abbr",
+          'PENOBSCOT' AS "Jurisdiction_Name", '23009' AS county_fips_2020, '23009' AS county_fips_2022;
+        CREATE TABLE zip_counties AS SELECT '04401' AS zip5, true AS is_main_county,
+          'ME' AS "State_Abbr", '23019' AS county_fips_2022;
+        CREATE TABLE cdc_svi AS SELECT '23019' AS county_fips_2022, 3557.0 AS area_sqmi;
+        CREATE TABLE publici_sites AS
+        SELECT y AS "Year", 'ME' AS "State_Abbr", county_name, town AS jurisdiction_name,
+               '1-1' AS precinct_id, town || ' Hall' AS facility_name,
+               CASE WHEN town = 'Bangor' AND y = 2014 THEN '2 Elm St' ELSE '1 Main St' END
+                 AS facility_street_address, NULL AS facility_zip,
+               CASE WHEN town LIKE 'Mail%' THEN 'no place'
+                    WHEN county_name = 'Cumberland' AND y = 2014 THEN 'not named'
+                    ELSE 'named' END AS place_status
+        FROM (VALUES ('Penobscot', 'Bangor'), ('Penobscot', 'Orono'), ('Penobscot', 'Old Town'),
+                     ('Hancock', 'Penobscot'), ('Hancock', 'Mail Only'), ('Cumberland', 'Portland'),
+                     ('Cumberland', 'Gray')) t(county_name, town), (VALUES (2012), (2014)) e(y)
+        UNION ALL
+        SELECT y, 'ME', 'Hancock', 'Bar Harbor', 'A' || n, 'Site ' || n, n || ' Main St', NULL, 'named'
+        FROM range(1, 9) sites(n), (VALUES (2012), (2016)) e(y)
+        UNION ALL
+        SELECT 2016, 'ME', 'Hancock', 'Penobscot', '1-1', 'Penobscot Hall', '1 Main St', NULL, 'named'
+    """)
+    query = (answers.ROOT / "answers" / "tables" / "polling_place_moves.sql").read_text()
+    found = con.sql(f"""SELECT county_fips_2022, latest_sites, precincts_per_site_jump_pct,
+        round(precincts_moved_share, 2) FROM ({query}) ORDER BY 1""").fetchall()
+    # Every town calls its precinct 1-1. Bangor's moved, so a third of the county's did. Cumberland's
+    # 2014 list only says "any vote center", so that election isn't compared with the one before.
+    # Hancock has 9 places in 2012 and 2016 but 1 in 2014, so its 2014 list is incomplete.
+    assert found == [("23005", 2, None, None), ("23009", 9, 0, 0), ("23019", 3, 0, 0.33)]
