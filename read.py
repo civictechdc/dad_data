@@ -209,19 +209,23 @@ def read_fixed(content: bytes, read: dict) -> pa.Table:
 
 
 def read_pdf(content: bytes, read: dict) -> pa.Table:
-    """A table drawn on one `page`. `columns` gives each column's left and right side, in points.
+    """A table drawn on one `page`, or on `"all"`. `columns` gives each column's sides, in points.
 
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
     """
+    page = read.get("page", 1)
     with pdfplumber.open(io.BytesIO(content)) as book:
-        words = book.pages[read.get("page", 1) - 1].extract_words()
-    rows, top = [], None
-    for word in sorted(words, key=lambda word: word["top"]):
-        if top is None or word["top"] - top > 3:
-            rows.append([])
-            top = word["top"]
-        rows[-1].append(word)
+        pages = book.pages if page == "all" else [book.pages[page - 1]]
+        words = [page.extract_words() for page in pages]
+    rows = []
+    for found in words:
+        top = None
+        for word in sorted(found, key=lambda word: word["top"]):
+            if top is None or word["top"] - top > 3:
+                rows.append([])
+                top = word["top"]
+            rows[-1].append(word)
     return rows_table(
         list(read["columns"]),
         [
