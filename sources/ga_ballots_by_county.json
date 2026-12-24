@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ga_ballots_by_county",
+  "version": "1.0.0",
+  "name": "Ballots and lost votes in Georgia's counties, 2024 and 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How often a ballot held a contest but no vote that counts in it, in each Georgia county in the November 2024 and November 2026 general elections. Added up from the state's cast vote records.",
+    "limitations": "Covers only the two general elections. No contest in these records shows too many marks, although hand-marked ballots can have them, so the records can't tell such a contest from one left blank. Skipping a contest counts as a lost vote too, and many voters skip local contests."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://sos.ga.gov/page/cast-vote-records"}],
+  "servers": [
+    {"server": "general-2024", "type": "api", "location": "https://sos.ga.gov/page/cast-vote-records#2024-11-05-general", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "720674a209a57f08de2644bd4887b2d65568d3ea29a08938a0b6f4c1c3ceb7b9", "format": "cast_votes", "member": "2024-11-05-general/{county}.csv", "each": {"county": ["appling", "atkinson", "bacon", "baker", "baldwin", "banks", "barrow", "bartow", "benhill", "berrien", "bibb", "bleckley", "brantley", "brooks", "bryan", "bulloch", "burke", "butts", "calhoun", "camden", "candler", "carroll", "catoosa", "charlton", "chatham", "chattahoochee", "chattooga", "cherokee", "clarke", "clay", "clayton", "clinch", "cobb", "coffee", "colquitt", "columbia", "cook", "coweta", "crawford", "crisp", "dade", "dawson", "decatur", "dekalb", "dodge", "dooly", "dougherty", "douglas", "early", "echols", "effingham", "elbert", "emanuel", "evans", "fannin", "fayette", "floyd", "forsyth", "franklin", "fulton", "gilmer", "glascock", "glynn", "gordon", "grady", "greene", "gwinnett", "habersham", "hall", "hancock", "haralson", "harris", "hart", "heard", "henry", "houston", "irwin", "jackson", "jasper", "jeffdavis", "jefferson", "jenkins", "johnson", "jones", "lamar", "lanier", "laurens", "lee", "liberty", "lincoln", "long", "lowndes", "lumpkin", "macon", "madison", "marion", "mcduffie", "mcintosh", "meriwether", "miller", "mitchell", "monroe", "montgomery", "morgan", "murray", "muscogee", "newton", "oconee", "oglethorpe", "paulding", "peach", "pickens", "pierce", "pike", "polk", "pulaski", "putnam", "quitman", "rabun", "randolph", "richmond", "rockdale", "schley", "screven", "seminole", "spalding", "stephens", "stewart", "sumter", "talbot", "taliaferro", "tattnall", "taylor", "telfair", "terrell", "thomas", "tift", "toombs", "towns", "treutlen", "troup", "turner", "twiggs", "union", "upson", "walker", "walton", "ware", "warren", "washington", "wayne", "webster", "wheeler", "white", "whitfield", "wilcox", "wilkes", "wilkinson", "worth"]}, "add": {"year": 2024}}}]},
+    {"server": "general-2026", "type": "api", "location": "https://sos.ga.gov/page/cast-vote-records#2026-11-03-general", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "2c64b932e91cb2bf7543112640e6362a04dda00921f966ed830846f4c67ea4d3", "format": "cast_votes", "member": "2026-11-03-general/{county}.csv", "each": {"county": ["appling", "atkinson", "bacon", "baker", "baldwin", "banks", "barrow", "bartow", "benhill", "berrien", "bibb", "bleckley", "brantley", "brooks", "bryan", "bulloch", "burke", "butts", "calhoun", "camden", "candler", "carroll", "catoosa", "charlton", "chatham", "chattahoochee", "chattooga", "cherokee", "clarke", "clay", "clayton", "clinch", "cobb", "coffee", "colquitt", "columbia", "cook", "coweta", "crawford", "crisp", "dade", "dawson", "decatur", "dekalb", "dodge", "dooly", "dougherty", "douglas", "early", "echols", "effingham", "elbert", "emanuel", "evans", "fannin", "fayette", "floyd", "forsyth", "franklin", "fulton", "gilmer", "glascock", "glynn", "gordon", "grady", "greene", "gwinnett", "habersham", "hall", "hancock", "haralson", "harris", "hart", "heard", "henry", "houston", "irwin", "jackson", "jasper", "jeffdavis", "jefferson", "jenkins", "johnson", "jones", "lamar", "lanier", "laurens", "lee", "liberty", "lincoln", "long", "lowndes", "lumpkin", "macon", "madison", "marion", "mcduffie", "mcintosh", "meriwether", "miller", "mitchell", "monroe", "montgomery", "morgan", "murray", "muscogee", "newton", "oconee", "oglethorpe", "paulding", "peach", "pickens", "pierce", "pike", "polk", "pulaski", "putnam", "quitman", "rabun", "randolph", "richmond", "rockdale", "schley", "screven", "seminole", "spalding", "stephens", "stewart", "sumter", "talbot", "taliaferro", "tattnall", "taylor", "telfair", "terrell", "thomas", "tift", "toombs", "towns", "treutlen", "troup", "turner", "twiggs", "union", "upson", "walker", "walton", "ware", "warren", "washington", "wayne", "webster", "wheeler", "white", "whitfield", "wilcox", "wilkes", "wilkinson", "worth"]}, "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ga_ballots_by_county",
+      "name": "ga_ballots_by_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "GA", "name": "CASE raw.county WHEN 'benhill' THEN 'Ben Hill' WHEN 'jeffdavis' THEN 'Jeff Davis' ELSE raw.county END"}}, "group": true}}],
+      "quality": [
+        {"id": "every_place", "description": "Georgia has 159 counties, and these are two elections.", "type": "library", "metric": "rowCount", "mustBe": 318},
+        {"id": "some_votes_are_lost", "description": "Between 1% and 40% of contests on a ballot have no vote that counts.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT ballots_cast, residual_votes FROM ${object} WHERE residual_votes NOT BETWEEN 0.01 * ballots_cast AND 0.4 * ballots_cast) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Ballots, counted once for each contest on them.", "required": true, "transformLogic": "sum(whole(raw.ballots))"},
+        {"name": "residual_votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Of those, the ones with no vote that counts in the contest.", "required": true, "transformLogic": "sum(whole(raw.ballots)) FILTER (WHERE whole(raw.marks) NOT BETWEEN 1 AND whole(regexp_match(raw.contest, 'Vote For=(\\d+)')[1]))"}
+      ]
+    }
+  ]
+}
