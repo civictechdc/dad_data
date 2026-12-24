@@ -611,17 +611,10 @@ export function erratumMatchesPlace(
     }
   }
 
-  // If checking a specific county FIPS, respect jurisdiction-scoped FIPS mentions
-  if (target.fips) {
-    const scope = (erratum.scope ?? '').trim().toLowerCase();
-    if (scope === 'jurisdiction' || scope === 'multi_jurisdiction') {
-      const summary = erratum.evidence_summary ?? '';
-      const fipsMatches = Array.from(summary.matchAll(/\b(\d{5})\d{5}\b/g)).map((m) => m[1]!);
-      if (fipsMatches.length > 0) {
-        const norm = target.fips.padStart(5, '0');
-        return fipsMatches.includes(norm);
-      }
-    }
+  // An error at named offices is only about their counties. One without any is about the whole state.
+  if (target.fips && erratum.scope !== 'statewide' && erratum.places) {
+    const county = target.fips.padStart(5, '0');
+    return erratum.places.split(';').some((office) => office.startsWith(county));
   }
 
   return true;

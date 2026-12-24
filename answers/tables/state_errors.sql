@@ -1,15 +1,15 @@
 -- Known errors and impossible answers that affect a whole state in one year.
 WITH known AS (
   SELECT "Year", "State_Abbr",
-         bool_or(rule = 'all_state_year_keys') AS any_error,
-         bool_or(rule = 'turnout_errata_state_years') AS turnout_error,
-         bool_or(rule = 'medsl_blanks_folded_state_years') AS blanks_in_other,
-         bool_or(rule = 'vt_shift_state_years') AS town_codes_shifted,
-         bool_or(rule = 'mail_swap_state_years') AS mail_swap,
-         bool_or(rule = 'pollworker_swap_state_years') AS pollworker_swap,
-         bool_or(rule = 'pollworker_floor_state_years') AS pollworker_floor
+         bool_or(array_has(marks, 'error')) AS any_error,
+         bool_or(array_has(marks, 'turnout')) AS turnout_error,
+         bool_or(array_has(marks, 'blanks_in_other')) AS blanks_in_other,
+         bool_or(array_has(marks, 'town_codes_shifted')) AS town_codes_shifted,
+         bool_or(array_has(marks, 'mail')) AS mail_swap,
+         bool_or(array_has(marks, 'pollworkers')) AS pollworker_swap,
+         bool_or(array_has(marks, 'pollworker_minimum')) AS pollworker_floor
   FROM known_errors
-  WHERE place IS NULL
+  WHERE fips_10_digit IS NULL
   GROUP BY "Year", "State_Abbr"
 ), detected AS (
   SELECT "Year", "State_Abbr",

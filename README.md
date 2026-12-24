@@ -59,7 +59,7 @@ Some mistakes only show next to other rows: a count that doesn't fit the years a
 
 Each row it names needs an answer:
 
-- **The number is wrong.** Add it to [the list of corrections](https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv) in eavs_clc, with a line in `upstream_errata.csv`. The website then leaves it out.
+- **The number is wrong.** Add it to [the list of corrections](https://github.com/mikewolfd/eavs_clc/blob/main/eavs/assets/corrections.csv) in eavs_clc, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
 - **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
 ## Privacy
