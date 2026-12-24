@@ -307,6 +307,11 @@ def test_json_records_inside_an_answer():
     ]
 
 
+def test_json_records_can_stand_on_a_line_each():
+    table = read.read_json(b'{"votes": 1}\n{"votes": 2}\n', {"lines": True, "columns": ["votes"]})
+    assert table["votes"].to_pylist() == ["1", "2"]
+
+
 def test_json_records_can_hold_records():
     record = {"state": "OH", "law": json.dumps({"audit": {"code": "yes"}})}
     how = {"format": "json", "rows": "area.features", "columns": ["state", "law.audit.code"]}

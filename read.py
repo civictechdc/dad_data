@@ -475,8 +475,11 @@ def inside(record: object, path: str) -> object:
 
 
 def read_json(content: bytes, read: dict) -> pa.Table:
-    """A list of records. `rows` leads to the part of the answer that holds it."""
-    found = json.loads(content)
+    """A list of records. `rows` leads to the part of the answer that holds it.
+
+    With `lines`, each line of the file is a record.
+    """
+    found = [*map(json.loads, content.splitlines())] if read.get("lines") else json.loads(content)
     found = inside(found, read["rows"]) if "rows" in read else found
     return records_table(found, read)
 

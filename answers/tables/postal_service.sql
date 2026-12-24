@@ -24,9 +24,9 @@ WITH weeks AS (
   SELECT "Year", zcta3, avg(on_time_pct) AS on_time, avg(on_time_plus1_pct) AS on_time_plus1, avg(avg_days_to_deliver) AS days
   FROM (
     SELECT *, code(mail_class) = 'election_mail' AS is_election_mail, bool_or(code(mail_class) = 'election_mail') OVER (PARTITION BY "Year") AS year_has_election_mail
-    FROM usps_spm
+    FROM usps_spm_zcta3
   ) u
-  WHERE regexp_like(zcta3, '^\d{3}$') AND (is_election_mail OR year_has_election_mail IS NOT TRUE)
+  WHERE is_election_mail OR year_has_election_mail IS NOT TRUE
   GROUP BY "Year", zcta3
 ), averaged AS (
   SELECT s."Year", a.county_fips_2022, count(DISTINCT s.zcta3) AS areas,
