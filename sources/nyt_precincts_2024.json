@@ -1,0 +1,37 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nyt_precincts_2024",
+  "version": "1.0.0",
+  "name": "Votes for president by precinct in 2024, from The New York Times",
+  "status": "active",
+  "description": {
+    "purpose": "How many votes each precinct cast for president in 2024, for places without official precinct results in one file.",
+    "limitations": "Alaska isn't in the file. In most of New England the results are by town. A county that counts its mail votes only as one total is left out, and so are precincts with no votes. All votes can be slightly low where write-ins aren't reported."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/nytimes/presidential-precinct-map-2024"}],
+  "servers": [
+    {"server": "national", "type": "api", "location": "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/precincts-with-results.csv.gz", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "nyt_precincts_2024",
+      "name": "nyt_precincts_2024",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "left(raw.geoid, 5)"}}}}],
+      "quality": [
+        {"id": "candidates_fit", "description": "No precinct has more votes for the two candidates than for everyone.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT precinct FROM ${object} WHERE votes_dem + votes_rep > votes) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "precinct", "logicalType": "string", "physicalType": "Utf8", "description": "The Times's code for the precinct: the county code, then the precinct's own code or name.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.geoid"},
+        {"name": "votes", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for every candidate for president.", "required": true, "transformLogic": "whole(raw.votes_total)"},
+        {"name": "votes_dem", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for Kamala Harris.", "required": true, "transformLogic": "whole(raw.votes_dem)"},
+        {"name": "votes_rep", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Votes for Donald Trump.", "required": true, "transformLogic": "whole(raw.votes_rep)"},
+        {"name": "has_official_boundary", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the precinct's shape on the map came from the state or county.", "transformLogic": "yes(raw.official_boundary)"}
+      ]
+    }
+  ]
+}

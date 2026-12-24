@@ -88,12 +88,12 @@ WITH maine AS (
     named_struct('measure', 'medsl_votes_rep', 'value', CASE WHEN upper(party_simplified) = 'REPUBLICAN' THEN votes ELSE 0.0 END))
   FROM results
   UNION ALL
-  SELECT 2024, "State_Abbr", county_fips_2022, CASE WHEN regexp_like("GEOID", '^\d{10}$') THEN "GEOID" END,
-         regexp_replace(regexp_replace("GEOID", '^\d{5}-(\d{3}-)?', ''), '\s+((WARD\s+\S+\s+)?PRECINCT|WARDS?)\s+.*$', '', 'i'), NULL, make_array(
-    named_struct('measure', 'nyt_votes', 'value', votes_total),
+  SELECT 2024, "State_Abbr", county_fips_2022, CASE WHEN regexp_like(precinct, '^\d{10}$') THEN precinct END,
+         regexp_replace(regexp_replace(precinct, '^\d{5}-(\d{3}-)?', ''), '\s+((WARD\s+\S+\s+)?PRECINCT|WARDS?)\s+.*$', '', 'i'), NULL, make_array(
+    named_struct('measure', 'nyt_votes', 'value', votes),
     named_struct('measure', 'nyt_votes_dem', 'value', votes_dem),
     named_struct('measure', 'nyt_votes_rep', 'value', votes_rep))
-  FROM nyt_2024_precincts WHERE votes_total >= 0
+  FROM nyt_precincts_2024
 ), spelled AS (
   SELECT "Year", "State_Abbr", county_fips_2022, town_code(code) AS code, town_key(name) AS town,
          coalesce(town_kind(kind), town_kind(name)) AS kind, town_key(regexp_match(name, ' - (.+) COUNTY$', 'i')[1]) AS county, numbers

@@ -1,0 +1,42 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:nc_polling_places",
+  "version": "1.0.0",
+  "name": "North Carolina polling places",
+  "status": "active",
+  "description": {
+    "purpose": "Where each North Carolina precinct voted on Election Day in the last four November elections, and whether the place was used again in the next one.",
+    "limitations": "A place counts as the same when the street address and ZIP code match, without words such as North or East, which the 2020 and 2022 files mostly leave out."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncsbe.gov/voting/voting-person/election-day-voting"}],
+  "servers": [
+    {"server": "2020-and-2022", "type": "api", "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "encoding": "utf16", "file": "{file_name}.csv", "each": {"file_name": ["2020_11_03/polling_place_20201103", "2022_11_08/polling_place_20221108"]}}}]},
+    {"server": "2024-and-2026", "type": "api", "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "delimiter": "\t", "encoding": "utf16", "file": "{file_name}.csv", "each": {"file_name": ["2024_11_05/polling_place_20241105", "2026_11_03/polling_place_20261103"]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "nc_polling_places",
+      "name": "nc_polling_places",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "NC", "name": "raw.county_name"}}, "values": {"year": "whole(left(raw.file_name, 4))", "place": "regexp_replace(regexp_replace(upper(coalesce(raw.street_address, concat_ws(' ', raw.house_num, raw.street_name))), '[^A-Z0-9]+', ' ', 'g'), ' (N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST|NORTHEAST|NORTHWEST|SOUTHEAST|SOUTHWEST)\\b', '', 'g') || ' ' || left(raw.zip, 5)"}}}],
+      "quality": [
+        {"id": "every_county", "description": "Every election has all 100 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(DISTINCT county_fips_2022) <> 100) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.year"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "polling_place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The state's number for the polling place, within a county and an election.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.polling_place_id"},
+        {"name": "name", "logicalType": "string", "physicalType": "Utf8", "description": "Name of the polling place. The 2020 and 2022 files cut it at 30 letters.", "transformLogic": "trim(raw.polling_place_name)"},
+        {"name": "precinct", "logicalType": "string", "physicalType": "Utf8", "description": "Precinct that votes there.", "transformLogic": "trim(raw.precinct_name)"},
+        {"name": "address", "logicalType": "string", "physicalType": "Utf8", "description": "Street address.", "required": true, "transformLogic": "trim(coalesce(raw.street_address, concat_ws(' ', raw.house_num, raw.street_name)))"},
+        {"name": "city", "logicalType": "string", "physicalType": "Utf8", "description": "City or town of the address.", "transformLogic": "trim(raw.city)"},
+        {"name": "zip", "logicalType": "string", "physicalType": "Utf8", "description": "ZIP code.", "required": true, "transformLogic": "left(raw.zip, 5)"},
+        {"name": "place", "logicalType": "string", "physicalType": "Utf8", "description": "The address and ZIP code in the form used to match one election's places with the next.", "required": true, "transformLogic": "raw.place"},
+        {"name": "is_used_next_time", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether a precinct voted at the same place in the next November election held two years later. Empty for the latest election.", "transformLogic": "CASE WHEN raw.year < max(raw.year) OVER () THEN count(*) OVER (PARTITION BY raw.county_name, raw.place ORDER BY raw.year RANGE BETWEEN 2 FOLLOWING AND 2 FOLLOWING) > 0 END"}
+      ]
+    }
+  ]
+}

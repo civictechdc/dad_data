@@ -8,6 +8,11 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "nyt_precincts_2024", "contractId": "urn:dad-data:contract:nyt_precincts_2024", "version": "1.0.0"},
+    {"name": "pa_mail_ballots_by_status", "contractId": "urn:dad-data:contract:pa_mail_ballots_by_status", "version": "1.0.0"},
+    {"name": "nc_polling_places", "contractId": "urn:dad-data:contract:nc_polling_places", "version": "1.0.0"},
+    {"name": "nc_hand_counts_2024", "contractId": "urn:dad-data:contract:nc_hand_counts_2024", "version": "1.0.0"},
+    {"name": "felony_disenfranchisement_2024", "contractId": "urn:dad-data:contract:felony_disenfranchisement_2024", "version": "1.0.0"},
     {"name": "nyc_ballots_by_contest", "contractId": "urn:dad-data:contract:nyc_ballots_by_contest", "version": "1.0.0"},
     {"name": "ballots_by_contest", "contractId": "urn:dad-data:contract:ballots_by_contest", "version": "1.0.0"},
     {"name": "ballots_by_ranking", "contractId": "urn:dad-data:contract:ballots_by_ranking", "version": "1.0.0"},
