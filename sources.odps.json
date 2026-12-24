@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "county_deaths", "contractId": "urn:dad-data:contract:county_deaths", "version": "1.0.0"},
+    {"name": "county_moves", "contractId": "urn:dad-data:contract:county_moves", "version": "1.0.0"},
+    {"name": "voting_places_2026", "contractId": "urn:dad-data:contract:voting_places_2026", "version": "1.0.0"},
     {"name": "county_district_people", "contractId": "urn:dad-data:contract:county_district_people", "version": "1.0.0"},
     {"name": "census_block_districts", "contractId": "urn:dad-data:contract:census_block_districts", "version": "1.0.0"},
     {"name": "census_blocks_2020", "contractId": "urn:dad-data:contract:census_blocks_2020", "version": "1.0.0"},

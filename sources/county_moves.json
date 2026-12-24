@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_moves",
+  "version": "1.0.0",
+  "name": "Tax filers who moved out of each county",
+  "status": "active",
+  "description": {
+    "purpose": "How many households that file a tax return moved to another county or country in the last year, and how many stayed, for each year with a federal election since 2018.",
+    "limitations": "Compares the address on two yearly tax returns in a row, so it leaves out people who don't file. A couple that files together is one return. The IRS hides counts for fewer than 20 returns."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.irs.gov/statistics/soi-tax-stats-migration-data"}],
+  "servers": [
+    {"server": "outflow", "type": "api", "location": "https://www.irs.gov/pub/irs-soi/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "encoding": "latin1", "file": "countyoutflow{cycle}.csv", "each": {"cycle": ["1718", "1920", "2122", "2324"]}}}]}
+  ],
+  "schema": [
+    {
+      "id": "county_moves",
+      "name": "county_moves",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "lpad(raw.y1_countyfips, 3, '0') <> '000'", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "2000 + whole(right(raw.cycle, 2))"},
+        {"name": "county_fips", "logicalType": "string", "physicalType": "Utf8", "description": "The county's five-digit Census code in that year's list of counties.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "lpad(raw.y1_statefips, 2, '0') || lpad(raw.y1_countyfips, 3, '0')"},
+        {"name": "returns_that_left", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Tax returns filed from another county or country the next year.", "transformLogic": "max(CASE WHEN whole(raw.y2_statefips) = 96 THEN nullif(whole(raw.n1), -1) END)"},
+        {"name": "returns_that_stayed", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Tax returns filed from the same county the next year.", "transformLogic": "max(CASE WHEN whole(raw.y2_statefips) = whole(raw.y1_statefips) AND whole(raw.y2_countyfips) = whole(raw.y1_countyfips) THEN nullif(whole(raw.n1), -1) END)"}
+      ]
+    }
+  ]
+}

@@ -265,11 +265,11 @@
     {"row": {"has_upstream_errata_flag": true, "eavs_voters_per_pollworker": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"has_upstream_errata_flag": false, "eavs_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
   ],
   "mart_4_polling_access_voter_exp.mart4-registry-partial-feed-consistency": [
-    {"row": {"Year": 2024, "registry_is_partial_county_feed": false, "registry_covered_jurisdiction_name": null}, "wrong": {"Year": -1, "registry_is_partial_county_feed": true, "registry_covered_jurisdiction_name": "other"}}
+    {"row": {"Year": 2024, "registry_polling_site_count": 17, "registry_is_partial_county_feed": false, "registry_covered_jurisdiction_name": null}, "wrong": {"Year": -1, "registry_polling_site_count": null, "registry_is_partial_county_feed": true, "registry_covered_jurisdiction_name": "other"}}
   ],
   "mart_4_polling_access_voter_exp.mart4-snapshot-vintage-gates": [
-    {"row": {"Year": 2004, "acs_resident_workers": null, "acs_workers_at_jobs_in_county": null, "acs_commuting_end_year": null, "consolidation_shock_source": null}, "wrong": {"acs_resident_workers": 0.0, "acs_workers_at_jobs_in_county": 0.0, "acs_commuting_end_year": -1}},
-    {"row": {"Year": 2024, "acs_resident_workers": 186280.0, "acs_workers_at_jobs_in_county": 195810.0, "acs_commuting_end_year": 2024, "consolidation_shock_source": "no_spike"}, "wrong": {"Year": -1, "consolidation_shock_source": "publici_2012_2020"}}
+    {"row": {"Year": 2004, "registry_polling_site_count": null, "registry_dropbox_count": null, "registry_early_vote_site_count": null, "acs_resident_workers": null, "acs_workers_at_jobs_in_county": null, "acs_commuting_end_year": null, "consolidation_shock_source": null}, "wrong": {"registry_polling_site_count": -1, "registry_dropbox_count": -1, "registry_early_vote_site_count": -1, "acs_resident_workers": 0.0, "acs_workers_at_jobs_in_county": 0.0, "acs_commuting_end_year": -1}},
+    {"row": {"Year": 2024, "registry_polling_site_count": 17, "registry_dropbox_count": 17, "registry_early_vote_site_count": 0, "acs_resident_workers": 186280.0, "acs_workers_at_jobs_in_county": 195810.0, "acs_commuting_end_year": 2024, "consolidation_shock_source": "no_spike"}, "wrong": {"Year": -1, "consolidation_shock_source": "publici_2012_2020"}}
   ],
   "mart_4_polling_access_voter_exp.ways_of_voting_fit": [
     {"row": {"Year": 2012, "State_Abbr": "IL", "county_fips_2022": "17111", "eavs_turnout_tot": 138331.0, "eavs_turnout_ed": 103253.0, "eavs_turnout_ev": 26158.0, "eavs_turnout_mail": 6882.0}, "wrong": {"eavs_turnout_tot": 103253.0, "eavs_turnout_ed": 150000.0, "eavs_turnout_ev": 261158.0, "eavs_turnout_mail": 160000.0}}
