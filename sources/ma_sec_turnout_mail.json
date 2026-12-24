@@ -1,0 +1,43 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ma_sec_turnout_mail",
+  "version": "1.0.0",
+  "name": "Massachusetts ballots cast and mail ballots by town, 2020 to 2026",
+  "status": "active",
+  "description": {
+    "purpose": "How many ballots each Massachusetts city and town counted in the general elections of 2020, 2022, 2024 and 2026, and how many mail ballots it sent, got back, accepted and rejected.",
+    "limitations": "The 2020 file counts people who voted early in person as mailed, returned and accepted, so those columns do not compare with later years. The 2022 file does not say how many ballots were mailed. The state's website refuses programs, so the files have to be saved from a browser. Each address is the state's page that links to the file, followed by the file's name."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm"}],
+  "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel"}}],
+  "servers": [
+    {"server": "2020", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2020-State-Election-Early-and-Vote-by-Mail-Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Turnout & Overview", "header": [2], "names": {"1": "town"}, "columns": ["town", "Ballots Cast", "Voted by Mail", "Ballots Mailed and/or Voted", "Ballots Returned", "Ballots Accepted", "Ballots Rejected"], "add": {"year": 2020}}}]},
+    {"server": "2022-turnout", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2022-State-Election-Early-and-Vote-by-Mail-Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Overall Turnout", "columns": ["City/Town", "Total Ballots Cast", "Mail Voter Turnout"], "add": {"year": 2022}}}]},
+    {"server": "2022-mail", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2022-State-Election-Early-and-Vote-by-Mail-Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Rejection Rate", "columns": ["City/Town", "Total Ballots Received", "Mail Ballots Accepted", "Ballots Received & Rejected"], "add": {"year": 2022}}}]},
+    {"server": "2024-turnout", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2024-State-Election-Ballot-Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Overall Turnout", "header": [2], "names": {"1": "town"}, "columns": ["town", "Total Ballots Cast", "Mail"], "add": {"year": 2024}}}]},
+    {"server": "2024-mail", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2024-State-Election-Ballot-Statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Mail-in Ballot Returns", "names": {"1": "town"}, "columns": ["town", "Ballots Mailed", "Ballots Returned", "Ballots Accepted", "Ballots Rejected"], "add": {"year": 2024}}}]},
+    {"server": "2026-turnout", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2026-state-election-turnout-statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Overall Turnout", "header": [2], "names": {"1": "town"}, "columns": ["town", "Total Ballots Cast", "Mail"], "add": {"year": 2026}}}]},
+    {"server": "2026-mail", "type": "api", "location": "https://www.sec.state.ma.us/divisions/elections/research-and-statistics/statistics-hub.htm#2026-state-election-turnout-statistics.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"sheet": "Mail-in Ballot Returns", "names": {"1": "town"}, "columns": ["town", "Ballots Mailed", "Ballots Returned", "Ballots Accepted", "Ballots Rejected"], "add": {"year": 2026}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ma_sec_turnout_mail",
+      "name": "ma_sec_turnout_mail",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "coalesce(raw.town, raw.city_town)"}, "where": "raw.place <> 'CITY/TOWN' AND raw.place NOT LIKE '%TOTAL%'", "group": true}}],
+      "quality": [{"id": "every_town", "description": "Each election must have all 351 cities and towns.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(DISTINCT town_name) <> 351) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "answers_add_up", "description": "The ballots accepted and rejected add up to the ballots returned.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE mail_ballots_accepted + mail_ballots_rejected <> mail_ballots_returned) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}, {"id": "mail_fits", "description": "No town counted more mail ballots than ballots, or got back more than it sent.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE mail_ballots_cast > ballots_cast OR mail_ballots_returned > mail_ballots_mailed) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(raw.year)"},
+        {"name": "town_name", "logicalType": "string", "physicalType": "Utf8", "description": "The city or town.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.place"},
+        {"name": "ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "All ballots counted.", "required": true, "transformLogic": "max(whole(coalesce(raw.ballots_cast, raw.total_ballots_cast)))"},
+        {"name": "mail_ballots_cast", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots counted.", "required": true, "transformLogic": "max(whole(coalesce(raw.voted_by_mail, raw.mail_voter_turnout, raw.mail)))"},
+        {"name": "mail_ballots_mailed", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots sent to voters. In 2020, also ballots voted early in person.", "transformLogic": "max(whole(coalesce(raw.ballots_mailed_and_or_voted, raw.ballots_mailed)))"},
+        {"name": "mail_ballots_returned", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots that came back. In 2020, also ballots voted early in person.", "required": true, "transformLogic": "max(whole(coalesce(raw.ballots_returned, raw.total_ballots_received)))"},
+        {"name": "mail_ballots_accepted", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots accepted. In 2020, also ballots voted early in person.", "required": true, "transformLogic": "max(whole(coalesce(raw.ballots_accepted, raw.mail_ballots_accepted)))"},
+        {"name": "mail_ballots_rejected", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Mail ballots that came back and were rejected.", "required": true, "transformLogic": "max(whole(coalesce(raw.ballots_rejected, raw.ballots_received_rejected)))"}
+      ]
+    }
+  ]
+}

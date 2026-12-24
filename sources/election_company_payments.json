@@ -1,0 +1,46 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_company_payments",
+  "version": "1.0.0",
+  "name": "What counties paid election companies",
+  "status": "active",
+  "description": {
+    "purpose": "What eleven counties and cities paid companies that sell voting machines, check-in tablets and ballot printing, by year, from the lists of payments that they publish.",
+    "limitations": "Only places that publish every payment, so most counties are missing. A contract limit is the most a contract allows, not what was spent, so never add it to payments. The year is the payer's budget year where it gives one. Not every list goes back equally far."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/election_companies.csv"}],
+  "servers": [
+    {"server": "san-francisco", "type": "api", "location": "https://data.sf.gov/resource/n9pm-xkyq.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor": "election_companies.csv"}, "where": "department_code='REG'", "group": {"vendor": "vendor", "date": "fiscal_year"}, "totals": {"amount": "sum(vouchers_paid)"}, "add": {"payer": "San Francisco", "county": "06075", "amount_kind": "paid"}}}]},
+    {"server": "riverside-ca", "type": "api", "location": "https://data.countyofriverside.us/resource/swwh-4ka9.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_name": "election_companies.csv"}, "where": "department='Registrar Of Voters'", "group": {"vendor": "vendor_name", "date": "fiscal_year"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Riverside County", "county": "06065", "amount_kind": "paid"}}}]},
+    {"server": "denver", "type": "api", "location": "https://data.colorado.gov/resource/wnau-xrqi.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"payee": "election_companies.csv"}, "group": {"vendor": "payee", "date": "year"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Denver", "county": "08031", "amount_kind": "paid"}}}]},
+    {"server": "fulton-ga", "type": "api", "location": "https://data.fultoncountyga.gov/resource/mxhc-krcg.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_legal_name": "election_companies.csv"}, "group": {"vendor": "vendor_legal_name", "date": "fiscal_year"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Fulton County", "county": "13121", "amount_kind": "paid"}}}]},
+    {"server": "chicago", "type": "api", "location": "https://data.cityofchicago.org/resource/s4vu-giwb.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_name": "election_companies.csv"}, "group": {"vendor": "vendor_name", "date": "check_date"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Chicago", "county": "17031", "amount_kind": "paid"}}}]},
+    {"server": "cook-il", "type": "api", "location": "https://datacatalog.cookcountyil.gov/resource/qh8j-6k63.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_name": "election_companies.csv"}, "group": {"vendor": "vendor_name", "date": "coalesce(start_date, system_release)"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Cook County", "county": "17031", "amount_kind": "contract limit"}}}]},
+    {"server": "macoupin-il", "type": "api", "location": "https://data.macoupincountyil.gov/resource/wysn-7qcg.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor": "election_companies.csv"}, "group": {"vendor": "vendor", "date": "fiscal_year"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Macoupin County", "county": "17117", "amount_kind": "paid"}}}]},
+    {"server": "east-baton-rouge", "type": "api", "location": "https://data.brla.gov/resource/7qhq-wwsg.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_name": "election_companies.csv"}, "group": {"vendor": "vendor_name", "date": "jrnl_entry_year"}, "totals": {"amount": "sum(line_item_amount)"}, "add": {"payer": "East Baton Rouge Parish", "county": "22033", "amount_kind": "paid"}}}]},
+    {"server": "montgomery-md", "type": "api", "location": "https://data.montgomerycountymd.gov/resource/vpf9-6irq.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor": "election_companies.csv"}, "group": {"vendor": "vendor", "date": "fiscal_year"}, "totals": {"amount": "sum(amount)"}, "add": {"payer": "Montgomery County", "county": "24031", "amount_kind": "paid"}}}]},
+    {"server": "king-wa", "type": "api", "location": "https://data.kingcounty.gov/resource/dqit-zt74.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"vendor_supplier_name": "election_companies.csv"}, "group": {"vendor": "vendor_supplier_name", "date": "start_date"}, "totals": {"amount": "sum(not_to_exceed)"}, "add": {"payer": "King County", "county": "53033", "amount_kind": "contract limit"}}}]},
+    {"server": "pierce-wa", "type": "api", "location": "https://internal.open.piercecountywa.gov/resource/iwu2-biyj.json", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "socrata", "search": {"payee_for_transaction": "election_companies.csv"}, "group": {"vendor": "payee_for_transaction", "date": "fiscal_year"}, "totals": {"amount": "sum(ledger_budget_debit_minus)"}, "add": {"payer": "Pierce County", "county": "53053", "amount_kind": "paid"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "election_company_payments",
+      "name": "election_company_payments",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"year_paid": "whole(regexp_match(raw.date, '(?:19|20)[0-9]{2}')[1])"}, "join": {"election_company": {"name": "raw.vendor"}, "county_code": {"code": "raw.county"}}, "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.year_paid"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "payer", "logicalType": "string", "physicalType": "Utf8", "description": "The county or city that paid. Chicago runs its own elections, apart from the rest of Cook County.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "company", "logicalType": "string", "physicalType": "Utf8", "description": "The company, under one name.", "required": true, "transformLogic": "election_company.company"},
+        {"name": "vendor_name", "logicalType": "string", "physicalType": "Utf8", "description": "The company, as the payer wrote it.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.vendor"},
+        {"name": "amount_kind", "logicalType": "string", "logicalTypeOptions": {"pattern": "^(paid|contract limit)$"}, "physicalType": "Utf8", "description": "paid, or contract limit for the most that a contract allows.", "required": true},
+        {"name": "amount", "logicalType": "number", "physicalType": "Float64", "description": "Dollars. Refunds are below 0.", "required": true, "transformLogic": "sum(number(raw.amount))"},
+        {"name": "payment_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "Payments or contracts added together.", "required": true, "transformLogic": "sum(whole(raw.row_count))"}
+      ]
+    }
+  ]
+}

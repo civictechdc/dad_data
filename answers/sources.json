@@ -232,7 +232,6 @@
     }
   },
   "mit_epi": {
-    "made_by": "companions/benchmarks/turnout_mit_epi.py",
     "files": [
       "mit_epi_indicators*.parquet"
     ],
@@ -256,36 +255,30 @@
       "epi_release_year": "number"
     }
   },
-  "fec_state_summary": {
-    "made_by": "companions/benchmarks/turnout_fec.py",
+  "fec_president": {
     "files": [
-      "fec_state_summary*.parquet"
+      "fec_president_*.parquet"
     ],
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "fec_pres_total_votes": "number",
-      "fec_senate_total_votes": "number",
-      "fec_house_total_votes": "number",
-      "fec_highest_office_votes": "number",
       "margin_pct": "number"
     }
   },
+  "fec_congress": {
+    "files": [
+      "fec_congress_*.parquet"
+    ],
+    "columns": {
+      "Year": "year",
+      "State_Abbr": "state",
+      "fec_senate_total_votes": "number",
+      "fec_house_total_votes": "number",
+      "fec_highest_office_votes": "number"
+    }
+  },
   "medsl_state_summary": {
-    "made_by": "companions/benchmarks/turnout_medsl_state.py",
     "files": [
       "medsl_state_summary*.parquet"
     ],
@@ -400,7 +393,6 @@
     }
   },
   "verified_voting_equipment": {
-    "made_by": "verified_voting/clean.py",
     "files": [
       "verified_voting_panel.parquet",
       "verified_voting_2*.parquet",
@@ -437,27 +429,12 @@
     }
   },
   "verified_voting_audit_laws": {
-    "made_by": "verified_voting/audit_laws.py",
     "files": [
-      "*audit_laws*.parquet"
+      "audit_laws.parquet"
     ],
-    "all": true,
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "has_audit_law": "yes_no",
       "has_rla": "yes_no",
       "is_binding": "yes_no",
@@ -479,20 +456,12 @@
     }
   },
   "eac_testing_labs": {
-    "made_by": "companions/federal/eac_jsonapi.py",
     "files": [
-      "eac_testing_labs*.parquet"
+      "eac_testing_labs.parquet"
     ],
     "keys": [],
     "columns": {
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "State_Abbr": "state",
       "accreditation_status": "text"
     }
   },
@@ -540,7 +509,6 @@
     }
   },
   "ri_rla_batches": {
-    "made_by": "companions/state_admin/admin_ri.py",
     "files": [
       "ri_rla_sampled_batches*.parquet"
     ],
@@ -904,7 +872,6 @@
     }
   },
   "ky_removals_monthly": {
-    "made_by": "companions/state_admin/admin_ky.py",
     "files": [
       "ky_removals_monthly*.parquet"
     ],
@@ -992,7 +959,6 @@
     }
   },
   "tn_sixmonth_purge": {
-    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
@@ -1202,32 +1168,6 @@
       "eric_membership_status": "label"
     }
   },
-  "publici_polling": {
-    "made_by": "companions/shocks_polls/publici_polling.py",
-    "files": [
-      "publici_polling_jurisdiction_panel*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "distinct_site_count": "number",
-      "distinct_precinct_count": "number",
-      "jurisdiction_name": "text"
-    }
-  },
   "polling_registry": {
     "made_by": "companions/shocks_polls/polling_registry_30.py",
     "files": [
@@ -1254,7 +1194,6 @@
     }
   },
   "fl_ev_dropbox_pdf": {
-    "made_by": "scripts/pdf_extract/fl_ev_dropbox.py",
     "files": [
       "fl_ev_dropbox_locations*.parquet"
     ],
@@ -1633,7 +1572,6 @@
     }
   },
   "tenex_checkins": {
-    "made_by": "scripts/dreams/wait_tenex/build_w7d_wait_tenex.py",
     "files": [
       "tenex_hourly_checkins_2024_2026*.parquet"
     ],
@@ -1667,7 +1605,6 @@
     }
   },
   "nv_mail": {
-    "made_by": "companions/state_admin/mail_nv.py",
     "files": [
       "nv_vivid_mail_cure*.parquet"
     ],
@@ -2032,7 +1969,6 @@
     }
   },
   "mohr_general_finance": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_general_finance*.parquet"
     ],
@@ -2076,7 +2012,6 @@
     ]
   },
   "mohr_mit_opcap": {
-    "made_by": "companions/finance/mohr.py",
     "files": [
       "mohr_mit_opcap_finance*.parquet"
     ],
@@ -2131,7 +2066,6 @@
     }
   },
   "ctcl_grants": {
-    "made_by": "companions/finance/ctcl.py",
     "files": [
       "ctcl_grants_with_small_counties*.parquet",
       "ctcl_grants_panel*.parquet"
@@ -2199,7 +2133,6 @@
     }
   },
   "ferrer_leo": {
-    "made_by": "companions/governance/ferrer.py",
     "files": [
       "ferrer_elec_did*.parquet",
       "ferrer_did_election_analysis*.parquet"
@@ -2276,46 +2209,12 @@
       "mean_salary_mean": "number"
     }
   },
-  "bpc_job_descriptions": {
-    "made_by": "companions/governance/bpc.py",
-    "files": [
-      "bpc_job_descriptions*.parquet"
-    ],
-    "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "salary_mean": "number",
-      "is_duplicate_job": "flag"
-    }
-  },
   "hall_vbm": {
-    "made_by": "companions/governance/hall_vbm.py",
     "files": [
-      "hall_ca_vbm_adoption*.parquet",
-      "hall_vbm_panel*.parquet"
+      "ca_vote_center_counties.parquet"
     ],
     "columns": {
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "county_fips_2022": "county",
       "vca_first_year": "number"
     }
   },
@@ -2574,7 +2473,6 @@
     }
   },
   "fl_voters_by_race": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_bookclosing_race_party*.parquet"
     ],
@@ -2742,7 +2640,6 @@
     }
   },
   "cps_disability_state": {
-    "made_by": "companions/equity_api/cps_disability.py",
     "files": [
       "cps_voting_disability_state*.parquet"
     ],
@@ -3163,9 +3060,8 @@
     }
   },
   "census_block_districts_2027": {
-    "made_by": "companions/crosswalks/das_bluedown_crosswalk.py",
     "files": [
-      "census_rdo_2027_bef_cd120_sld26*.parquet"
+      "census_block_districts_120.parquet"
     ],
     "columns": {
       "block_geoid_2020": "text",
@@ -3801,7 +3697,6 @@
     ]
   },
   "ma_registration": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_registration*.parquet"
     ],
@@ -3819,7 +3714,6 @@
     }
   },
   "ma_turnout": {
-    "made_by": "companions/state_admin/direct_em_ma.py",
     "files": [
       "ma_sec_turnout_mail*.parquet"
     ],
@@ -3840,44 +3734,25 @@
       "mail_ballots_rejected": "number"
     }
   },
-  "state_comptroller_spending": {
-    "made_by": "companions/finance/state_comptrollers.py",
+  "general_government_spending": {
     "files": [
-      "state_comptroller_elections*.parquet"
+      "*_general_government_spending.parquet"
     ],
+    "all": true,
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
+      "Year": "year",
+      "State_Abbr": "state",
       "county_fips_2022": "county",
-      "ct_town_fips": "text",
-      "jurisdiction_name": "text",
-      "jurisdiction_type": "text",
-      "coa_scope_grade": "label",
-      "source_portal": "label",
-      "cost_class": "label",
-      "county_fips_2020": "county",
-      "jurisdiction_id": "text",
-      "reported_amount_usd": "number",
-      "election_spend_operating_usd": "number",
-      "election_spend_capital_usd": "number"
-    },
-    "keys": [
-      "Year",
-      "State_Abbr"
-    ]
+      "place_id": "text",
+      "place_name": "text",
+      "place_type": "text",
+      "spending": {
+        "rule": "number",
+        "from": [
+          "general_government_spending"
+        ]
+      }
+    }
   },
   "timeseries_missingness": {
     "path": "cleaned/timeseries_missingness.parquet",
@@ -3896,7 +3771,6 @@
     }
   },
   "law_in_force_events": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_events.parquet"
     ],
@@ -3913,7 +3787,6 @@
     }
   },
   "law_in_force_context": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "law_in_force_context.parquet"
     ],
@@ -3962,7 +3835,6 @@
     }
   },
   "covi_raw_statutory": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "covi_raw_statutory_1996_2024.parquet"
     ],
@@ -3986,7 +3858,6 @@
     }
   },
   "verified_voting_audit_recount_laws": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "verified_voting_audit_recount_laws.parquet"
     ],
@@ -4000,7 +3871,6 @@
     }
   },
   "purcell_litigation_cases": {
-    "made_by": "scripts/dreams/law_in_force/build_all.py",
     "files": [
       "purcell_litigation_cases.parquet"
     ],
@@ -4194,7 +4064,6 @@
     }
   },
   "florida_mail_ballots": {
-    "made_by": "companions/state_admin/race_fl.py",
     "files": [
       "fl_daily_vbm_ev.parquet"
     ],
@@ -4244,9 +4113,8 @@
     }
   },
   "publici_sites": {
-    "made_by": "companions/shocks_polls/publici_polling.py",
     "files": [
-      "publici_polling_sites*.parquet"
+      "polling_places_2012_2020.parquet"
     ],
     "keys": [
       "Year",
@@ -4260,7 +4128,8 @@
       "precinct_id": "text",
       "facility_name": "text",
       "facility_street_address": "text",
-      "facility_zip": "text"
+      "facility_zip": "text",
+      "precinct_name": "text"
     }
   },
   "precinct_2024_expansion": {
@@ -4675,94 +4544,18 @@
       "correct_value": "number"
     }
   },
-  "vendor_payments_5_places": {
-    "made_by": "companions/finance/budget_harmonizer.py",
+  "election_company_payments": {
     "files": [
-      "election_vendor_checkbooks*.parquet"
+      "election_company_payments.parquet"
     ],
     "columns": {
-      "record_uid": "text",
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "fiscal_year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "jurisdiction_fips": {
-        "rule": "label",
-        "missing": "''"
-      },
-      "source_portal": "text",
-      "vendor_canonical": "label",
-      "vendor_raw": "text",
-      "basis": {
-        "rule": "label",
-        "from": [
-          "award_or_paid_basis",
-          "usd_basis"
-        ]
-      },
-      "usd": {
-        "rule": "number",
-        "from": [
-          "award_or_paid_usd",
-          "vendor_contract_usd"
-        ]
-      }
-    }
-  },
-  "vendor_payments_11_places": {
-    "made_by": "companions/finance/vendor_checkbooks_v2.py",
-    "files": [
-      "vendor_checkbooks_expanded_v2*.parquet"
-    ],
-    "columns": {
-      "record_uid": "text",
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "fiscal_year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
-      "jurisdiction_fips": {
-        "rule": "label",
-        "missing": "''"
-      },
-      "source_portal": "text",
-      "vendor_canonical": "label",
-      "vendor_raw": "text",
-      "basis": {
-        "rule": "label",
-        "from": [
-          "award_or_paid_basis",
-          "usd_basis"
-        ]
-      },
-      "usd": {
-        "rule": "number",
-        "from": [
-          "award_or_paid_usd",
-          "vendor_contract_usd"
-        ]
-      }
+      "Year": "year",
+      "county_fips_2022": "county",
+      "payer": "text",
+      "company": "text",
+      "vendor_name": "text",
+      "amount_kind": "text",
+      "amount": "number"
     }
   },
   "ncsl_bills": {

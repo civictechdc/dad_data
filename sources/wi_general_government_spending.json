@@ -1,0 +1,44 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:wi_general_government_spending",
+  "version": "1.0.0",
+  "name": "What Wisconsin's local governments spent on general government",
+  "status": "active",
+  "description": {
+    "purpose": "What every Wisconsin county, city, village and town spent on general government in 2023 and 2024, from the Department of Revenue.",
+    "limitations": "Elections are one part of this line and are not listed apart, so it can't show what an election cost."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.revenue.wi.gov/Pages/Report/County-Municipal-Revenues-Expenditures.aspx"}],
+  "servers": [
+    {"server": "counties-2024", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/CMREB2024.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Counties", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2024, "place_type": "county"}}}]},
+    {"server": "cities-2024", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/CMREB2024.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Cities", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2024, "place_type": "city"}}}]},
+    {"server": "villages-2024", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/CMREB2024.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Villages", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2024, "place_type": "village"}}}]},
+    {"server": "towns-2024", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/CMREB2024.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Towns", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2024, "place_type": "town"}}}]},
+    {"server": "counties-2023", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/cmreb2023.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Counties", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2023, "place_type": "county"}}}]},
+    {"server": "cities-2023", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/cmreb2023.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Cities", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2023, "place_type": "city"}}}]},
+    {"server": "villages-2023", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/cmreb2023.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Villages", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2023, "place_type": "village"}}}]},
+    {"server": "towns-2023", "type": "api", "location": "https://www.revenue.wi.gov/SLFReportscotvc/cmreb2023.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Towns", "columns": ["CountyCode", "MuniCode", "CountyName", "Municipality", "General Government"], "add": {"year": 2023, "place_type": "town"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "wi_general_government_spending",
+      "name": "wi_general_government_spending",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county": {"state": "WI", "name": "raw.countyname"}}, "where": "whole(raw.countycode) IS NOT NULL", "group": true}}],
+      "quality": [
+        {"id": "every_county", "description": "Each year must have all 72 counties.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", count(*) AS counties FROM ${object} WHERE place_type = 'county' GROUP BY \"Year\" HAVING count(*) <> 72) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "place_id", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The state's five-digit number for the place. The first two digits are the county.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "lpad(raw.countycode, 2, '0') || lpad(raw.municode, 3, '0')"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "place_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county, city, village or town.", "required": true, "transformLogic": "raw.municipality"},
+        {"name": "place_type", "logicalType": "string", "physicalType": "Utf8", "description": "county, city, village or town.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "general_government_spending", "logicalType": "number", "physicalType": "Float64", "description": "Dollars spent on general government, the budget line that holds elections along with the clerk, the assessor and other offices.", "transformLogic": "number(raw.general_government)"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:polling_places_2012_2020",
+  "version": "1.0.0",
+  "name": "Polling places in 39 states, 2012 to 2020",
+  "status": "active",
+  "description": {
+    "purpose": "Where people voted in each precinct at the November elections from 2012 to 2020, from the Center for Public Integrity.",
+    "limitations": "Covers 39 states, and not every election in each. A row is one precinct at one place, so a place that serves several precincts has several rows. Precinct numbers and addresses are as each state wrote them."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/PublicI/us-polling-places"}],
+  "servers": [
+    {"server": "places", "type": "api", "location": "https://github.com/PublicI/us-polling-places/archive/refs/heads/update-2020.zip", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "member": "*/data/*/output/*.csv", "columns": ["election_date", "state", "county_name", "jurisdiction", "precinct_id", "precinct_name", "name", "address"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "polling_places_2012_2020",
+      "name": "polling_places_2012_2020",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"place": "regexp_replace(trim(regexp_replace(raw.address, '\\s+', ' ', 'g'), ', '), '( ?, ?)+', ', ', 'g')"}, "where": "coalesce(raw.name, nullif(raw.place, '')) IS NOT NULL", "group": true}}],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "whole(left(raw.election_date, 4))"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "upper(raw.state)"},
+        {"name": "listing_id", "logicalType": "string", "physicalType": "Utf8", "description": "Made from everything the state gave about the precinct and the place.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "md5(concat_ws('|', coalesce(raw.county_name, ''), coalesce(raw.jurisdiction, ''), coalesce(raw.precinct_id, ''), coalesce(raw.precinct_name, ''), coalesce(raw.name, ''), coalesce(raw.address, '')))"},
+        {"name": "listing_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 1}, "physicalType": "Int64", "description": "How many times the state's file lists this precinct and place. More than 1 mostly means towns whose precincts share a number.", "required": true, "transformLogic": "count(*)"},
+        {"name": "county_name", "logicalType": "string", "physicalType": "Utf8", "description": "The county, as the state wrote it. Empty where the state gave only the town.", "transformLogic": "regexp_replace(raw.county_name, '\\s+', ' ', 'g')"},
+        {"name": "jurisdiction_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office that ran the election there: a county, city or town.", "transformLogic": "regexp_replace(coalesce(raw.jurisdiction, raw.county_name), '\\s+', ' ', 'g')"},
+        {"name": "precinct_id", "logicalType": "string", "physicalType": "Utf8", "description": "The state's number for the precinct.", "transformLogic": "regexp_replace(raw.precinct_id, '\\s+', ' ', 'g')"},
+        {"name": "precinct_name", "logicalType": "string", "physicalType": "Utf8", "description": "The precinct's name.", "transformLogic": "regexp_replace(raw.precinct_name, '\\s+', ' ', 'g')"},
+        {"name": "facility_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the building.", "transformLogic": "regexp_replace(raw.name, '\\s+', ' ', 'g')"},
+        {"name": "facility_street_address", "logicalType": "string", "physicalType": "Utf8", "description": "The street address, without the city, state and ZIP code.", "transformLogic": "nullif(CASE WHEN regexp_like(raw.place, ', [A-Za-z]{2}( [0-9]{5}(-[0-9]{4})?)?$|, [0-9]{5}(-[0-9]{4})?$') THEN regexp_replace(raw.place, '(, [^,]*)?, [^,]*$', '') ELSE regexp_replace(raw.place, ', [^,]*$', '') END, '')"},
+        {"name": "facility_zip", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The five-digit ZIP code.", "transformLogic": "regexp_match(raw.place, '([0-9]{5})(-[0-9]{4})?$')[1]"}
+      ]
+    }
+  ]
+}

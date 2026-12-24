@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import tracemalloc
 import zipfile
 
 import httpx
@@ -83,17 +84,50 @@ def test_answers_come_back_in_the_order_they_were_asked(tmp_path, monkeypatch, c
     ]
 
 
+def zipped(text: str) -> bytes:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("in.csv", text)
+    return packed.getvalue()
+
+
 def test_a_wide_file_inside_a_zip_keeps_the_columns_asked_for():
+    how = {"format": "csv", "member": "in.csv", "delimiter": "|", "columns": ["b"]}
+    content = zipped("a|b|c\n1| x |3\n")
+    assert read.raw_table("a", how, content).to_pylist() == [{"b": "x"}]
+    assert read.raw_table("a", how, gzip.compress(content)).to_pylist() == [{"b": "x"}]
+
+
+def test_files_inside_a_zip_can_be_read_together():
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:
-        archive.writestr("in.csv", "a|b|c\n1| x |3\n")
-    how = {"format": "csv", "member": "in.csv", "delimiter": "|", "columns": ["b"]}
-    assert read.raw_table("a", how, packed.getvalue()).to_pylist() == [{"b": "x"}]
+        archive.writestr("b/2.csv", "a\n2\n")
+        archive.writestr("b/1.csv", "a\n1\n")
+        archive.writestr("b/notes.txt", "x\n")
+    how = {"format": "csv", "member": "b/*.csv"}
+    assert read.raw_table("a", how, packed.getvalue()).to_pylist() == [{"a": "1"}, {"a": "2"}]
+    with pytest.raises(ValueError, match="no file inside it"):
+        read.raw_table("a", {**how, "member": "c/*.csv"}, packed.getvalue())
 
 
 def test_leaving_out_a_private_column_does_not_make_a_file_allowed():
     with pytest.raises(ValueError, match="date_of_birth"):
         read.raw_table("a", {"format": "csv", "columns": ["n"]}, b"n,date_of_birth\n1,2\n")
+    how = {"format": "csv", "columns": ["n"], "member": "in.csv"}
+    with pytest.raises(ValueError, match="date_of_birth"):
+        read.raw_table("a", how, zipped("n,date_of_birth\n1,2\n"))
+
+
+def test_a_big_file_inside_a_zip_is_never_held_unzipped():
+    rows = 400_000
+    content = zipped("n,wide\n" + f"1,{'x' * 200}\n" * rows)
+    how = {"format": "csv", "columns": ["n"], "member": "in.csv"}
+    tracemalloc.start()
+    table = read.raw_table("a", how, content)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert table.num_rows == rows
+    assert peak < rows * 200 / 2
 
 
 def workbook(sheet, **how):
@@ -115,6 +149,16 @@ def workbook(sheet, **how):
 def test_a_header_can_span_rows_and_unnamed_columns_are_left_out():
     sheet = [["Title", "", ""], ["County", "Reasons", ""], ["", "Late", ""], ["Yolo", 3.0, "x"]]
     assert workbook(sheet, header=[2, 3]) == [{"county": "Yolo", "late": "3"}]
+
+
+def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
+    sheet = [["State", "NoVoterID"], ["AL", 1.0]]
+    how = {"columns": ["State"]}
+    with pytest.raises(ValueError, match="single voters: novoterid"):
+        workbook(sheet, **how)
+    assert workbook(sheet, **how, not_personal=["novoterid"]) == [{"state": "AL"}]
+    with pytest.raises(ValueError, match="single voters: voter_id"):
+        workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
 
 
 def test_group_headings_can_be_part_of_a_column_name():
@@ -169,6 +213,16 @@ def test_json_records_inside_an_answer():
     content = json.dumps({"value": [{"mcag": "0144", "countyCodes": [23, 24], "x": 1}]}).encode()
     assert read.raw_table("a", how, content).to_pylist() == [
         {"mcag": "0144", "countycodes": "23;24"}
+    ]
+
+
+def test_json_records_can_hold_records():
+    record = {"state": "OH", "law": json.dumps({"audit": {"code": "yes"}})}
+    how = {"format": "json", "rows": "area.features", "columns": ["state", "law.audit.code"]}
+    content = json.dumps({"area": {"features": [record, {"state": "ND"}]}}).encode()
+    assert read.raw_table("a", how, content).to_pylist() == [
+        {"state": "OH", "law_audit_code": "yes"},
+        {"state": "ND", "law_audit_code": None},
     ]
 
 
@@ -234,6 +288,18 @@ def test_sums_are_asked_of_the_publisher():
         read.socrata_query("a", {**how, "totals": {"x": "max(date_of_birth)"}})
 
 
+def test_rows_can_be_searched_for_the_words_on_a_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(read, "CONTRACTS", tmp_path)
+    (tmp_path / "companies.csv").write_text("words,company\nKNOW INK,KNOWiNK\nRUNBECK,Runbeck\n")
+    how = {"group": {"vendor": "vendor"}, "search": {"vendor": "companies.csv"}, "where": "x=1"}
+    assert read.socrata_query("a", how)["$where"] == (
+        "(x=1) AND (upper(vendor) like '%KNOW%INK%' OR upper(vendor) like '%RUNBECK%')"
+    )
+    before = read.request("a", how)
+    (tmp_path / "companies.csv").write_text("words,company\nRUNBECK,Runbeck\n")
+    assert read.request("a", how) != before
+
+
 def test_only_so_many_broken_rows_may_be_left_out():
     content = b"a,b\n1,2\n3\n4,5\n"
     how = {"format": "csv", "bad_rows": 1}
@@ -252,30 +318,51 @@ def test_donor_names_are_never_kept():
         read.raw_table("a", {**how, "columns": ["LastName"]}, content)
 
 
-def one_page_pdf(*words: tuple[int, int, str]) -> bytes:
-    drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
+    """Each page is a list of words and where they stand."""
+    kids = " ".join(f"{i} 0 R" for i in range(3, 3 + 2 * len(pages), 2))
     parts = [
         "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R"
-            " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
-        ),
-        f"<< /Length {len(drawn)} >>\nstream\n{drawn}\nendstream",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
     ]
+    for words in pages:
+        drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+        parts += [
+            (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents {len(parts) + 2} 0 R"
+                " /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+            ),
+            f"<< /Length {len(drawn)} >>\nstream\n{drawn}\nendstream",
+        ]
     body = "".join(f"{i} 0 obj\n{part}\nendobj\n" for i, part in enumerate(parts, 1))
-    return f"%PDF-1.4\n{body}trailer\n<< /Root 1 0 R /Size 5 >>\n%%EOF\n".encode()
+    trailer = f"trailer\n<< /Root 1 0 R /Size {len(parts) + 1} >>"
+    return f"%PDF-1.4\n{body}{trailer}\n%%EOF\n".encode()
 
 
 def test_a_pdf_table_is_read_by_where_its_columns_are():
-    content = one_page_pdf(
-        (10, 200, "Cape"), (40, 200, "May"), (120, 200, "5,558"), (10, 180, "Warren")
+    content = drawn_pdf(
+        [(10, 200, "Cape"), (40, 200, "May"), (120, 200, "5,558"), (10, 180, "Warren")],
+        [(10, 200, "Essex"), (120, 200, "12")],
     )
     how = {"format": "pdf", "columns": {"county": [0, 100], "votes": [100, 200]}}
-    assert read.raw_table("a", how, content).to_pylist() == [
-        {"county": "Cape May", "votes": "5,558"},
-        {"county": "Warren", "votes": None},
+    first = [{"county": "Cape May", "votes": "5,558"}, {"county": "Warren", "votes": None}]
+    second = [{"county": "Essex", "votes": "12"}]
+    assert read.raw_table("a", how, content).to_pylist() == first
+    assert read.raw_table("a", {**how, "page": 2}, content).to_pylist() == second
+    assert read.raw_table("a", {**how, "page": "all"}, content).to_pylist() == first + second
+
+
+def test_a_web_page_is_read_by_its_headings():
+    page = b"""<style>h2 {}</style><h1>Ohio</h1><h2><b>Who</b> can ask</h2><p>Candidate<br/>
+        A &amp; B</p><script>x</script><p>Notes.</p><h2>Cost</h2><p>None</p>"""
+    how = {"format": "html", "columns": {"who": "Who can ask", "cost": "Cost"}}
+    assert read.raw_table("a", how, page).to_pylist() == [
+        {"who": "Candidate\nA & B\nNotes.", "cost": "None"}
     ]
+    with pytest.raises(ValueError, match="0 headings say 'Costs'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Costs"}}, page)
+    with pytest.raises(ValueError, match="2 headings say 'Cost'"):
+        read.raw_table("a", {**how, "columns": {"cost": "Cost"}}, page + b"<h2>Cost</h2>")
 
 
 def test_a_dropped_connection_is_tried_again(tmp_path, monkeypatch) -> None:

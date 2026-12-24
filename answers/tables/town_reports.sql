@@ -62,16 +62,16 @@ WITH maine AS (
   SELECT "Year", "State_Abbr", NULL, NULL, regexp_replace(jurisdiction_name, '^(.*) \| (.*)$', '$2 - $1 COUNTY'), NULL, make_array(
     named_struct('measure', 'publici_distinct_site_count', 'value', distinct_site_count),
     named_struct('measure', 'publici_distinct_precinct_count', 'value', distinct_precinct_count))
-  FROM publici_polling WHERE "Year" <= 2020
+  FROM listed_polling_places
   UNION ALL
   SELECT "Year", "State_Abbr", county_fips_2022, code, name, kind,
          make_array(named_struct('measure', 'mohr_vcu_total_expenditure_usd', 'value', spent))
   FROM mohr
   UNION ALL
-  SELECT "Year", "State_Abbr", county_fips_2022, ct_town_fips, jurisdiction_name, upper(jurisdiction_type),
-         make_array(named_struct('measure', 'comptroller_vcu_spend_total_usd', 'value', reported_amount_usd))
-  FROM state_comptroller_spending
-  WHERE "State_Abbr" IN ('CT', 'WI') AND (lower(jurisdiction_type) = 'county') IS NOT TRUE
+  SELECT "Year", "State_Abbr", county_fips_2022, place_id, place_name, upper(place_type),
+         make_array(named_struct('measure', 'comptroller_vcu_spend_total_usd', 'value', spending))
+  FROM general_government_spending
+  WHERE place_type <> 'county'
   UNION ALL
   SELECT "Year", "State_Abbr", county_fips_2022, NULL, name, NULL,
          make_array(named_struct('measure', 'irs990_vcu_grants_usd', 'value', total_grant_usd))

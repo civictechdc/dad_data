@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ky_removals_monthly",
+  "version": "1.0.0",
+  "name": "Voters removed in Kentucky by year",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters Kentucky took off its list each year since 2019, for any reason.",
+    "limitations": "The state's file has no counties. The current year is not finished. The state's website refuses programs, so a new copy has to be saved by hand."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://elect.ky.gov/Resources/Pages/Registration-Statistics.aspx"}],
+  "servers": [
+    {"server": "removals", "type": "api", "location": "https://elect.ky.gov/Resources/Documents/Removals_Public.xlsx", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "excel", "sheet": "Sheet1", "header": [4], "add": {"state": "Kentucky"}}}]}
+  ],
+  "schema": [
+    {
+      "id": "ky_removals_monthly",
+      "name": "ky_removals_monthly",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"values": {"year": "whole(left(raw.date, 4))"}, "join": {"state": {"name": "raw.state"}}, "where": "raw.date IS NOT NULL", "group": true}}],
+      "quality": [],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.year"},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "state.\"State_Abbr\""},
+        {"name": "total_removals", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Voters removed for any of the nine reasons that the state lists, such as death or a move. Empty, which stops the build, if a year before the last one doesn't have all 12 months.", "required": true, "transformLogic": "CASE WHEN count(DISTINCT raw.date) = 12 OR max(raw.year) = max(max(raw.year)) OVER () THEN sum(whole(raw.deceased) + whole(raw.felon) + whole(raw.incompetent) + whole(raw.moved_out_of_state) + whole(raw.at_voter_request) + whole(raw.duplicates) + whole(raw.non_citizen) + whole(raw.other) + whole(raw.inactive_purge)) END"}
+      ]
+    }
+  ]
+}
