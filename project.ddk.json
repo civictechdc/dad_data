@@ -15,7 +15,8 @@
       "state": {"table": "states", "on": "upper(state.state_name) = upper(trim({name}))"},
       "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"},
       "election_company": {"table": "election_companies", "on": "upper({name}) LIKE election_company.pattern"},
-      "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"}
+      "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"},
+      "zip": {"table": "zip_counties", "on": "zip.zip5 = {code}"}
     }
   },
   "artifacts": {
@@ -107,6 +108,8 @@
     "ny-county-election-spending": {"kind": "dataset", "path": "sources/ny_county_election_spending.json", "object": "ny_county_election_spending", "catalogId": "urn:dad-data:dataset:ny_county_election_spending", "role": "source_record", "origin": "publisher"},
     "va-county-election-spending": {"kind": "dataset", "path": "sources/va_county_election_spending.json", "object": "va_county_election_spending", "catalogId": "urn:dad-data:dataset:va_county_election_spending", "role": "source_record", "origin": "publisher"},
     "wa-county-election-spending": {"kind": "dataset", "path": "sources/wa_county_election_spending.json", "object": "wa_county_election_spending", "catalogId": "urn:dad-data:dataset:wa_county_election_spending", "role": "source_record", "origin": "publisher"},
+    "spae-2024-state": {"kind": "dataset", "path": "sources/spae_2024_state.json", "object": "spae_2024_state", "catalogId": "urn:dad-data:dataset:spae_2024_state", "role": "source_record", "origin": "publisher"},
+    "spae-2024-county": {"kind": "dataset", "path": "sources/spae_2024_county.json", "object": "spae_2024_county", "catalogId": "urn:dad-data:dataset:spae_2024_county", "role": "derived", "origin": "rule"},
     "survey-places": {"kind": "dataset", "path": "sources/survey_places.json", "object": "survey_places", "catalogId": "urn:dad-data:dataset:survey_places", "role": "derived", "origin": "rule"},
     "survey-parts": {"kind": "dataset", "path": "sources/survey_parts.json", "object": "survey_parts", "catalogId": "urn:dad-data:dataset:survey_parts", "role": "derived", "origin": "rule"},
     "survey-two-answers": {"kind": "dataset", "path": "sources/survey_two_answers.json", "object": "survey_two_answers", "catalogId": "urn:dad-data:dataset:survey_two_answers", "role": "derived", "origin": "rule"},

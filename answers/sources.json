@@ -1162,81 +1162,26 @@
     }
   },
   "spae_state": {
-    "made_by": "companions/benchmarks/survey_spae_hud.py",
     "files": [
-      "spae_*_state.parquet"
+      "spae_2024_state.parquet"
     ],
-    "all": true,
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "State_Abbr": {
-        "rule": "state",
-        "from": [
-          "State_Abbr",
-          "state_abbr",
-          "state"
-        ]
-      },
-      "spae_state_wait_mean_minutes": {
-        "rule": "number",
-        "from": [
-          "wait_mean_minutes"
-        ]
-      },
-      "spae_state_wait_over_30m_share": {
-        "rule": "number",
-        "from": [
-          "wait_over_30m_share"
-        ]
-      },
-      "spae_state_polling_difficult_share": {
-        "rule": "number",
-        "from": [
-          "polling_place_difficult_share"
-        ]
-      },
-      "spae_state_reg_problem_rate": {
-        "rule": "number",
-        "from": [
-          "reg_problem_rate"
-        ]
-      },
-      "spae_state_confidence_own_share": {
-        "rule": "number",
-        "from": [
-          "confidence_own_share"
-        ]
-      }
+      "Year": "year",
+      "State_Abbr": "state",
+      "wait_mean_minutes": "number",
+      "wait_over_30m_share": "number",
+      "polling_place_difficult_share": "number",
+      "reg_problem_rate": "number",
+      "confidence_own_share": "number"
     }
   },
   "spae_county": {
-    "made_by": "companions/benchmarks/survey_spae_hud.py",
     "files": [
-      "spae_*_county_hud.parquet"
+      "spae_2024_county.parquet"
     ],
-    "all": true,
     "columns": {
-      "Year": {
-        "rule": "year",
-        "from": [
-          "Year",
-          "year"
-        ]
-      },
-      "county_fips_2022": {
-        "rule": "county",
-        "from": [
-          "county_fips_2022",
-          "county_fips",
-          "county_fips_2020"
-        ]
-      },
+      "Year": "year",
+      "county_fips_2022": "county",
       "unweighted_n": "number",
       "wait_mean_minutes": "number",
       "wait_over_30m_share": "number",

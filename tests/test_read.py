@@ -394,6 +394,18 @@ def test_rows_can_be_searched_for_the_words_on_a_list(tmp_path, monkeypatch):
     assert read.request("a", how) != before
 
 
+def test_quote_marks_can_be_part_of_the_text():
+    content = b'a\tb\n1\t"so\n2\t"yes" and no\n'
+    how = {"format": "csv", "delimiter": "\t", "quote": False}
+    rows = [{"a": "1", "b": '"so'}, {"a": "2", "b": '"yes" and no'}]
+    assert read.raw_table("a", how, content).to_pylist() == rows
+
+
+def test_a_checked_birth_year_is_never_read():
+    how = {"format": "csv", "columns": ["wait"], "not_personal": ["birthyr"]}
+    assert read.raw_table("a", how, b"wait,birthyr\n1,1970\n").to_pylist() == [{"wait": "1"}]
+
+
 def test_only_so_many_broken_rows_may_be_left_out():
     content = b"a,b\n1,2\n3\n4,5\n"
     how = {"format": "csv", "bad_rows": 1}

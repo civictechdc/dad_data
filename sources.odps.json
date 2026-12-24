@@ -63,6 +63,8 @@
     {"name": "mohr_general_finance", "contractId": "urn:dad-data:contract:mohr_general_finance", "version": "1.0.0"},
     {"name": "mohr_mit_opcap_finance", "contractId": "urn:dad-data:contract:mohr_mit_opcap_finance", "version": "1.0.0"},
     {"name": "purcell_litigation_cases", "contractId": "urn:dad-data:contract:purcell_litigation_cases", "version": "1.0.0"},
+    {"name": "spae_2024_state", "contractId": "urn:dad-data:contract:spae_2024_state", "version": "1.0.0"},
+    {"name": "spae_2024_county", "contractId": "urn:dad-data:contract:spae_2024_county", "version": "1.0.0"},
     {"name": "supreme_court_voting_cases", "contractId": "urn:dad-data:contract:supreme_court_voting_cases", "version": "1.0.0"},
     {"name": "verified_voting_2024", "contractId": "urn:dad-data:contract:verified_voting_2024", "version": "1.0.0"},
     {"name": "verified_voting_audit_recount_laws", "contractId": "urn:dad-data:contract:verified_voting_audit_recount_laws", "version": "1.0.0"},

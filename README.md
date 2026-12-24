@@ -53,6 +53,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **An XML file**, such as a tax return, uses the format `xml`. `"rows"` is the name of the part that holds one record, and `"columns"` are the parts to read, with dots as above.
 - **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for. `"search": {"COLUMN": "LIST.csv"}` asks only for rows that hold any of the `words` on a list in `sources/`, such as `election_companies.csv`.
 - **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`. For ballots that rank candidates, `ranked_votes` counts how many hold the same choices in the same order, from the same system's JSON files.
+- **A csv file whose quote marks are part of its text**, not marks around a value, needs `"quote": false`.
 - **A csv file with a few broken rows** can say how many may be left out, in `"bad_rows"`.
 - **Two tables on one sheet** are read as two servers. `"last_row"` stops the first one.
 - **Federal grants** use the format `usaspending`, with `"filters"` in USAspending's own terms and the `"columns"` to ask for.
@@ -75,7 +76,7 @@ Each row it names needs an answer:
 
 ## Privacy
 
-Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"` and leave it out of `"columns"`. To keep it, list every value it may hold, as in `"only_values": {"voter_id": ["none", "strict_photo"]}`. Any other value stops the build. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
+Some public files list single voters. `read.py` refuses any file or query with a column such as a birth date, a voter ID or a last name. If a refused column turns out not to be about a voter, such as a flag for voter ID laws, list it under `"not_personal"` and leave it out of `"columns"`. The same setting opens a public survey that has a column such as a birth year, once the owner of this repository has agreed to use that file. The column is left out of `"columns"`, so it is never read. To keep it, list every value it may hold, as in `"only_values": {"voter_id": ["none", "strict_photo"]}`. Any other value stops the build. For data services that hold voter rows, the contract must say what to group by, so the publisher's server sends only totals. `"where"` keeps only some of its rows.
 
 ## Test
 

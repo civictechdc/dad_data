@@ -72,7 +72,7 @@ SELECT 2024 AS "Year", c."State_Abbr", c.county_fips_2022, c.active AS eavs_acti
        w.freezing AS noaa_ed_freeze_flag, w.early_rainy_share AS noaa_ev_rainy_day_share,
        y.vv_turnout_rate AS ces_vv_turnout_rate, y.educ_ba_plus_share AS ces_educ_ba_plus_share, y.effective_n AS ces_effective_n, y.is_split AS ces_geo_bridged_ct_flag,
        v.has_paperless_dre AS has_paperless_dre_2024, r.registry_polling_site_count AS registry_live_site_count, e.wait_valid_n AS spae_wait_valid_n, e.effective_n AS spae_effective_n,
-       unless(e.wait_valid_n < 10, e.wait_over_30m_share) AS spae_wait_over_30m_share
+       e.wait_over_30m_share AS spae_wait_over_30m_share
 FROM counties c
 LEFT JOIN election_weather w ON w.county_fips_2022 = c.county_fips_2022 AND w."Year" = 2024
 LEFT JOIN study_counties y ON y.county_fips_2022 = c.county_fips_2022
