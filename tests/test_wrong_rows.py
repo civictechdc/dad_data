@@ -6,11 +6,11 @@ import pyarrow.parquet as pq
 import answers
 
 ARROW = {
-    "int32": pa.int32(),
-    "int64": pa.int64(),
-    "double": pa.float64(),
-    "bool": pa.bool_(),
-    "string": pa.string(),
+    "Int32": pa.int32(),
+    "Int64": pa.int64(),
+    "Float64": pa.float64(),
+    "Boolean": pa.bool_(),
+    "Utf8": pa.string(),
 }
 
 
@@ -32,8 +32,10 @@ def test_a_missing_county_is_named_until_it_is_answered(tmp_path, monkeypatch) -
             county | {"Year": 2024, "election_id": "2024_general", "mail_channel": "mail"}
         ],
     }
-    for name, output in answers.OUTPUTS.items():
-        schema = pa.schema([(column, ARROW[kind]) for column, kind in output["schema"].items()])
+    for name in answers.CONTRACTS:
+        schema = pa.schema(
+            [(c["name"], ARROW[c["physicalType"]]) for c in answers.contract_columns(name)]
+        )
         table = pa.Table.from_pylist(rows.get(name, []), schema=schema)
         pq.write_table(table, tmp_path / f"{name}.parquet")
 

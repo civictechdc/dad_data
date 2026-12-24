@@ -8,6 +8,8 @@ from ddk.odcs_sql_runner import evaluate_catalog_quality
 import duckdb
 import pytest
 
+import answers
+
 HERE = Path(__file__).resolve().parents[1] / "answers"
 CONTRACTS = {path.stem: json.loads(path.read_text()) for path in (HERE / "contracts").glob("*")}
 MAIL = "mart_2_mail_rejection_lost_votes"
@@ -15,13 +17,6 @@ LISTS = "mart_3_list_maintenance_policy"
 VOTERS = "mart_4_polling_access_voter_exp"
 TOWNS = "mart_9_vcu_jurisdictions"
 FUNNEL = "mail_lifecycle_funnel_7state"
-TYPES = {
-    "Int32": "int32",
-    "Int64": "int64",
-    "Float64": "double",
-    "Boolean": "bool",
-    "Utf8": "string",
-}
 
 
 def row_rules(table: str) -> list[dict]:
@@ -117,21 +112,13 @@ def test_a_doubled_total_is_a_real_change(tmp_path):
     assert broken_rules(tmp_path, change) == {}
 
 
-def test_contracts_have_the_columns_and_key_of_their_table():
-    outputs = json.loads((HERE / "outputs.json").read_text())
-    assert CONTRACTS.keys() == outputs.keys() | {"checked_answers"}
-    for name, output in outputs.items():
-        columns, key = {}, {}
-        for column in CONTRACTS[name]["schema"][0]["properties"]:
-            for link in column.get("authoritativeDefinitions", []):
-                shared = json.loads((HERE / "contracts" / link["url"]).read_text())
-                column = shared | column
-            assert column["description"], (name, column["name"])
-            columns[column["name"]] = TYPES[column["physicalType"]]
-            if column.get("primaryKey"):
-                key[column["primaryKeyPosition"]] = column["name"]
-        assert columns == output["schema"], name
-        assert [key[i] for i in sorted(key)] == output["order"], name
+def test_every_contract_is_listed_and_describes_its_columns():
+    listed = json.loads((HERE.parent / "answers.ddk.json").read_text())["artifacts"].values()
+    assert {Path(artifact["path"]).stem for artifact in listed} == CONTRACTS.keys()
+    assert answers.CONTRACTS.keys() | {"checked_answers"} == CONTRACTS.keys()
+    for name in answers.CONTRACTS:
+        for column in answers.contract_columns(name):
+            assert column["description"] and column["physicalType"], (name, column["name"])
 
 
 def test_each_answer_names_a_rule_and_gives_a_reason():
