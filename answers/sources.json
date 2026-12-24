@@ -991,7 +991,6 @@
     }
   },
   "tn_sixmonth_purge": {
-    "made_by": "scripts/pdf_extract/tn_sixmonth.py",
     "files": [
       "tn_sixmonth_reg_purge*.parquet"
     ],
