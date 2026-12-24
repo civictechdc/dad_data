@@ -76,8 +76,8 @@ WITH index_rows AS (
   UNION ALL
   SELECT "State_Abbr", 'shadow_docket', coalesce(TRY_CAST(date AS DATE), TRY_CAST(effective_date AS DATE)), false, NULL FROM scotus_shadow_docket_elections
   UNION ALL
-  SELECT "State_Abbr", 'purcell_citation', coalesce(TRY_CAST(date_filed AS DATE), TRY_CAST(effective_date AS DATE)), false, NULL
-  FROM courtlistener_purcell_citations WHERE is_purcell_citation
+  SELECT "State_Abbr", 'purcell_citation', CAST(date_filed AS DATE), false, NULL
+  FROM (SELECT DISTINCT "State_Abbr", decision_id, date_filed FROM landmark_voting_citations WHERE is_about_late_changes) d
   UNION ALL
   SELECT "State_Abbr", 'rule_change', TRY_CAST(effective_date AS DATE), false, NULL FROM law_in_force_events WHERE is_judicial_override
 ), courts AS (

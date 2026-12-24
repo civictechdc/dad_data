@@ -1,0 +1,40 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:voter_list_changes",
+  "version": "1.0.0",
+  "name": "What happened to the voters on two copies of a voter list",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters in each North Carolina county, and in Washoe County, Nevada, stayed on the list, became inactive, were removed or joined between two dates. For North Carolina also by the race that voters gave themselves.",
+    "limitations": "Totals only, with no row for a voter. A number under 11, or one that would give such a number away, is hidden. Washoe County's rows follow mail ballots from the primary to the general election, not the voter list. Read from the table that eavs_clc published."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.ncsbe.gov/results-data/voter-registration-data"}],
+  "servers": [
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/external/companions_local/state_admin/sentinel_churn/sentinel_voter_churn_k11.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["county_fips_2022", "snapshot_t0_date", "snapshot_t1_date", "cohort_group", "status_transition", "stratification_dim", "stratum_value", "voter_count", "voter_churn_rate", "is_suppressed", "data_license"], "sha256": "9db1f7e8ab7dec02239cde35e69411736d90af6cbfc7deafc21fe0fde7b36b51"}}]}
+  ],
+  "schema": [
+    {
+      "id": "voter_list_changes",
+      "name": "voter_list_changes",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county_fips_2022"}}, "where": "raw.stratification_dim IN ('overall', 'self_reported_race')"}}],
+      "quality": [
+        {"id": "hidden_numbers_stay_hidden", "description": "A hidden number is empty, and so is its share.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT county_fips_2022 FROM ${object} WHERE is_hidden AND (voters IS NOT NULL OR share IS NOT NULL)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "first_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day of the first copy, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.snapshot_t0_date"},
+        {"name": "last_date", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "physicalType": "Utf8", "description": "The day of the last copy, as year-month-day.", "required": true, "primaryKey": true, "primaryKeyPosition": 3, "transformLogic": "raw.snapshot_t1_date"},
+        {"name": "race", "logicalType": "string", "physicalType": "Utf8", "description": "The race that voters gave themselves, or ALL.", "required": true, "primaryKey": true, "primaryKeyPosition": 4, "transformLogic": "raw.stratum_value"},
+        {"name": "change", "logicalType": "string", "physicalType": "Utf8", "description": "The voter's status on the first copy and on the last one, such as active_to_removed. new_registrant is on the last copy only.", "required": true, "primaryKey": true, "primaryKeyPosition": 5, "transformLogic": "raw.status_transition"},
+        {"name": "voters", "logicalType": "integer", "logicalTypeOptions": {"minimum": 11}, "physicalType": "Int64", "description": "Voters with this change. Empty where it is hidden.", "transformLogic": "whole(raw.voter_count)"},
+        {"name": "share", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Their share of the voters on the first copy. Empty where it is hidden.", "transformLogic": "number(raw.voter_churn_rate)"},
+        {"name": "is_hidden", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the number is hidden because few people are behind it.", "required": true, "transformLogic": "yes(raw.is_suppressed)"},
+        {"name": "license", "logicalType": "string", "physicalType": "Utf8", "description": "The terms the publisher sets for the list.", "required": true, "transformLogic": "raw.data_license"}
+      ]
+    }
+  ]
+}
