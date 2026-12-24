@@ -69,7 +69,7 @@
         {"name": "ces_effective_n", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'ces_effective_n' (ces effective n; unit/scale: count)."},
         {"name": "ces_geo_bridged_ct_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Connecticut legacy county CES/shock rows were bridged onto 2022+ PRs."},
         {"name": "has_paperless_dre_2024", "logicalType": "boolean", "physicalType": "Boolean", "description": "county_polling_shock_features column 'has_paperless_dre_2024' (has paperless dre 2024; unit/scale: boolean)."},
-        {"name": "registry_live_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "county_polling_shock_features column 'registry_live_site_count' (registry live site count; unit/scale: count)."},
+        {"name": "registry_live_site_count", "logicalType": "integer", "physicalType": "Int64", "description": "Places to vote in person on Election Day, vote centers included, on the county's 2026 list. Empty where no list gives them."},
         {"name": "spae_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "county_polling_shock_features column 'spae_wait_valid_n' (spae wait valid n; unit/scale: count)."},
         {"name": "spae_effective_n", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'spae_effective_n' (spae effective n; unit/scale: count)."},
         {"name": "spae_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "county_polling_shock_features column 'spae_wait_over_30m_share' (spae wait over 30m share; unit/scale: proportion [0, 1]).", "logicalTypeOptions": {"maximum": 1}}

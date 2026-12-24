@@ -1,16 +1,20 @@
--- Polling places in the national registry. Some feeds cover one city, not the whole county.
-WITH partial_feeds AS (
-  SELECT column1 AS feed, column2 AS place
-  FROM (VALUES ('ma_cambridge_ed', 'Cambridge'), ('ma_boston_ed', 'Boston'),
-               ('mi_detroit_ed', 'Detroit'), ('wi_milwaukee_ed', 'Milwaukee')) v
+-- Places on the 2026 lists of voting places and drop boxes, one row per county. A place that is on two
+-- lists of one kind counts once. A county whose lists don't cover a kind of place has no count for it.
+WITH places AS (
+  SELECT county_fips_2022, kind, place, is_accessible FROM voting_places_2026
+  UNION ALL SELECT county_fips_2022, 'election_day', place, NULL FROM nc_polling_places WHERE "Year" = 2026
+  UNION ALL SELECT county_fips_2022, 'drop_box', place, NULL FROM md_dropbox_pdf WHERE "Year" = 2026
+), city_lists AS (
+  SELECT column1 AS county_fips_2022, column2 AS city
+  FROM (VALUES ('25017', 'Cambridge'), ('26163', 'Detroit'), ('55079', 'Milwaukee')) v
 )
-SELECT r.county_fips_2022,
-       count(r.site_type) AS registry_polling_site_count,
-       count(*) FILTER (WHERE code(r.site_type) LIKE '%drop%') AS registry_dropbox_count,
-       count(*) FILTER (WHERE regexp_like(code(r.site_type), 'early|vote.?center')) AS registry_early_vote_site_count,
-       avg(r.ada_accessible) AS registry_ada_accessible_share,
-       count(r.feed) > 0 AND count(r.feed) = count(p.place) AS registry_is_partial_county_feed,
-       CASE WHEN count(r.feed) = count(p.place) THEN string_agg(DISTINCT p.place, '; ' ORDER BY p.place) END AS registry_covered_jurisdiction_name
-FROM polling_registry r
-LEFT JOIN partial_feeds p ON p.feed = code(r.feed)
-GROUP BY r.county_fips_2022
+SELECT p.county_fips_2022,
+       nullif(count(DISTINCT CASE WHEN kind IN ('election_day', 'vote_center') THEN place END), 0) AS registry_polling_site_count,
+       nullif(count(DISTINCT CASE WHEN kind = 'drop_box' THEN place END), 0) AS registry_dropbox_count,
+       nullif(count(DISTINCT CASE WHEN kind IN ('early_voting', 'vote_center') THEN place END), 0) AS registry_early_vote_site_count,
+       avg(CASE WHEN is_accessible THEN 1.0 WHEN NOT is_accessible THEN 0.0 END) AS registry_ada_accessible_share,
+       CASE WHEN count(*) FILTER (WHERE kind IN ('election_day', 'vote_center')) > 0 THEN max(c.city) IS NOT NULL END AS registry_is_partial_county_feed,
+       max(c.city) AS registry_covered_jurisdiction_name
+FROM places p
+LEFT JOIN city_lists c ON c.county_fips_2022 = p.county_fips_2022
+GROUP BY p.county_fips_2022
