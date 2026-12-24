@@ -8,6 +8,9 @@
   "type": "sourceAligned",
   "domain": "elections",
   "outputPorts": [
+    {"name": "county_district_people", "contractId": "urn:dad-data:contract:county_district_people", "version": "1.0.0"},
+    {"name": "census_block_districts", "contractId": "urn:dad-data:contract:census_block_districts", "version": "1.0.0"},
+    {"name": "census_blocks_2020", "contractId": "urn:dad-data:contract:census_blocks_2020", "version": "1.0.0"},
     {"name": "election_weather", "contractId": "urn:dad-data:contract:election_weather", "version": "1.0.0"},
     {"name": "weather_by_day", "contractId": "urn:dad-data:contract:weather_by_day", "version": "1.0.0"},
     {"name": "election_official_survey", "contractId": "urn:dad-data:contract:election_official_survey", "version": "1.0.0"},
@@ -37,7 +40,6 @@
     {"name": "ct_general_government_spending", "contractId": "urn:dad-data:contract:ct_general_government_spending", "version": "1.0.0"},
     {"name": "wi_general_government_spending", "contractId": "urn:dad-data:contract:wi_general_government_spending", "version": "1.0.0"},
     {"name": "polling_places_2012_2020", "contractId": "urn:dad-data:contract:polling_places_2012_2020", "version": "1.0.0"},
-    {"name": "census_block_districts_120", "contractId": "urn:dad-data:contract:census_block_districts_120", "version": "1.0.0"},
     {"name": "audit_laws", "contractId": "urn:dad-data:contract:audit_laws", "version": "1.0.0"},
     {"name": "eac_testing_labs", "contractId": "urn:dad-data:contract:eac_testing_labs", "version": "1.0.0"},
     {"name": "covi_raw_statutory_1996_2024", "contractId": "urn:dad-data:contract:covi_raw_statutory_1996_2024", "version": "1.0.0"},

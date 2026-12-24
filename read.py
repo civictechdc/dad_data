@@ -222,7 +222,7 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     """Every value stays text. `columns` keeps only some columns of a very wide file.
 
     `names` lists the columns, in order, of a file with no header, or of one whose `header` they
-    replace. `bad_rows` is how many rows with too many or too few values may be left out. More than
+    replace. To keep only some columns, it gives the place of each, such as {"8": "record"}. `bad_rows` is how many rows with too many or too few values may be left out. More than
     that stops the build.
     """
     bad = []
@@ -231,9 +231,14 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
         bad.append(row.number)
         return "skip" if len(bad) <= read.get("bad_rows", 0) else "error"
 
+    names = read.get("names")
+    places = (
+        {f"f{int(n) - 1}": name for n, name in names.items()} if isinstance(names, dict) else {}
+    )
     options = pc.ReadOptions(
         encoding=read.get("encoding", "utf8"),
-        column_names=read["names"] + stacked(read) if "names" in read else None,
+        column_names=[*names, *stacked(read)] if names and not places else None,
+        autogenerate_column_names=bool(places),
         skip_rows=max(read.get("header", [0])),
     )
     parse = pc.ParseOptions(
@@ -243,13 +248,14 @@ def read_csv(content: bytes, read: dict) -> pa.Table:
     )
     header = pc.open_csv(unpacked(content, read), options, parse).schema.names
     bad.clear()
-    checked = [column_name(name) for name in header]
+    checked = [column_name(places.get(name, name)) for name in header]
     refuse_private_file(checked, read)
-    names = read.get("columns", header)
+    kept = list(places) or read.get("columns", header)
     convert = pc.ConvertOptions(
-        column_types=dict.fromkeys(names, pa.string()), include_columns=names, null_values=[]
+        column_types=dict.fromkeys(kept, pa.string()), include_columns=kept, null_values=[]
     )
-    return pc.read_csv(unpacked(content, read), options, parse, convert)
+    table = pc.read_csv(unpacked(content, read), options, parse, convert)
+    return table.rename_columns(places) if places else table
 
 
 def read_cast_votes(content: bytes, read: dict) -> pa.Table:
@@ -594,6 +600,24 @@ READERS = {
 STREAMED = ("csv", "cast_votes", "fixed")
 
 
+def rows_inside(content: bytes, read: dict) -> pa.Table:
+    tables = []
+    for one in files_inside(content, read):
+        file = content if read["format"] in STREAMED else unpacked(content, one).read()
+        tables.append(READERS[read["format"]](file, one))
+    return pa.concat_tables(tables)
+
+
+def beside(tables: list[pa.Table]) -> pa.Table:
+    """Files that hold different columns of the same rows. A column in both must be the same."""
+    columns: dict[str, pa.ChunkedArray] = {}
+    for table in tables:
+        for name, column in zip(table.column_names, table.columns, strict=True):
+            if not columns.setdefault(name, column).equals(column):
+                raise ValueError(f"{name} differs between the files, so their rows don't match")
+    return pa.table(columns)
+
+
 def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     """The file as text. Codes in `missing` become empty and `add` holds facts about the file.
 
@@ -601,11 +625,7 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
     `stack` turns columns such as one for each day into rows with a `day` and a `value`.
     """
     try:
-        tables = []
-        for one in files_inside(content, read):
-            file = content if read["format"] in STREAMED else unpacked(content, one).read()
-            tables.append(READERS[read["format"]](file, one))
-        table = pa.concat_tables(tables)
+        table = beside([rows_inside(content, read | part) for part in read.get("beside", [{}])])
     except (pa.ArrowException, ValueError) as error:
         raise ValueError(f"{address}: {error}") from error
     names = [column_name(name) for name in table.column_names]

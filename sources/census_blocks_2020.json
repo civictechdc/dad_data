@@ -1,0 +1,36 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:census_blocks_2020",
+  "version": "1.0.0",
+  "name": "People in each census block, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "How many people, and how many aged 18 or over, the 2020 census counted in each block, the smallest area it reports.",
+    "limitations": "The Census Bureau moves small numbers of people between nearby blocks to protect privacy, so the count for one block is not exact. State totals are. Leaves out Puerto Rico and the territories."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/rdo/summary-files.html"}],
+  "servers": [
+    {"server": "redistricting-files", "type": "api", "location": "https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "file": "{place}2020.pl.zip", "each": {"place": ["Alabama/al", "Alaska/ak", "Arizona/az", "Arkansas/ar", "California/ca", "Colorado/co", "Connecticut/ct", "Delaware/de", "District_of_Columbia/dc", "Florida/fl", "Georgia/ga", "Hawaii/hi", "Idaho/id", "Illinois/il", "Indiana/in", "Iowa/ia", "Kansas/ks", "Kentucky/ky", "Louisiana/la", "Maine/me", "Maryland/md", "Massachusetts/ma", "Michigan/mi", "Minnesota/mn", "Mississippi/ms", "Missouri/mo", "Montana/mt", "Nebraska/ne", "Nevada/nv", "New_Hampshire/nh", "New_Jersey/nj", "New_Mexico/nm", "New_York/ny", "North_Carolina/nc", "North_Dakota/nd", "Ohio/oh", "Oklahoma/ok", "Oregon/or", "Pennsylvania/pa", "Rhode_Island/ri", "South_Carolina/sc", "South_Dakota/sd", "Tennessee/tn", "Texas/tx", "Utah/ut", "Vermont/vt", "Virginia/va", "Washington/wa", "West_Virginia/wv", "Wisconsin/wi", "Wyoming/wy"]}, "delimiter": "|", "encoding": "latin1", "beside": [{"member": "*geo2020.pl", "names": {"3": "level", "8": "record", "10": "block", "18": "town", "91": "people"}}, {"member": "*000022020.pl", "names": {"5": "record", "6": "adults"}}]}}]}
+  ],
+  "schema": [
+    {
+      "id": "census_blocks_2020",
+      "name": "census_blocks_2020",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.level = '750'"}}],
+      "quality": [
+        {"id": "rows", "metric": "rowCount", "type": "library", "mustBe": 8132968},
+        {"id": "national_total", "description": "The blocks add up to the national count: 331,449,281 people.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT sum(people) AS people FROM ${object} HAVING sum(people) <> 331449281) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "no_more_adults_than_people", "description": "No block has more adults than people.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE adults > people) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "block_geoid_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{15}$"}, "physicalType": "Utf8", "description": "The block's 15-digit Census code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.block"},
+        {"name": "town_fips_2020", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{10}$"}, "physicalType": "Utf8", "description": "The ten-digit Census code of the town, or of the part of a county, that the block lies in. The first five digits are the county's code.", "required": true, "transformLogic": "left(raw.block, 5) || raw.town"},
+        {"name": "people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Everyone counted.", "required": true, "transformLogic": "whole(raw.people)"},
+        {"name": "adults", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 or over.", "required": true, "transformLogic": "whole(raw.adults)"}
+      ]
+    }
+  ]
+}

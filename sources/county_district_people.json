@@ -1,0 +1,35 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:county_district_people",
+  "version": "1.0.0",
+  "name": "How each county's people divide among congressional districts",
+  "status": "active",
+  "description": {
+    "purpose": "How many people, and how many aged 18 or over, live in each part of a county that lies in one congressional district, for the 118th Congress (elected in 2022), the 119th (2024) and the 120th (2026).",
+    "limitations": "Counted in 2020, block by block. A block that a district line cuts in two counts in one district only. Leaves out areas in no district, Puerto Rico and the territories."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/programs-surveys/decennial-census/about/rdo.html"}],
+  "schema": [
+    {
+      "id": "county_district_people",
+      "name": "county_district_people",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "county_district_people.sql", "from": ["census_blocks_2020", "census_block_districts", "ct_towns", "states"]}}],
+      "quality": [
+        {"id": "everyone_once", "description": "Each Congress's districts hold everyone counted in 2020: 331,449,281 people.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT congress, sum(people) AS people FROM ${object} GROUP BY congress HAVING sum(people) <> 331449281) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "all_districts", "description": "Each Congress has 435 districts, and one for Washington, DC.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT congress FROM ${object} GROUP BY congress HAVING count(DISTINCT cd_geoid) <> 436) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+      ],
+      "properties": [
+        {"name": "congress", "logicalType": "integer", "physicalType": "Int64", "description": "The number of the Congress.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "cd_geoid", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{4}$"}, "physicalType": "Utf8", "description": "The district's four-digit Census code: two digits for the state and two for the district.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
+        {"name": "people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Everyone counted.", "required": true},
+        {"name": "adults", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People aged 18 or over.", "required": true},
+        {"name": "share_of_adults", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the county's adults who live in this district.", "required": true}
+      ]
+    }
+  ]
+}

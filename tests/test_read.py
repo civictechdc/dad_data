@@ -63,6 +63,32 @@ def test_a_column_for_each_day_becomes_a_row_for_each_day():
     ]
 
 
+def test_a_wide_file_with_no_header_keeps_only_the_columns_named_by_place():
+    how = {"format": "csv", "names": {"3": "people", "1": "block"}}
+    assert read.raw_table("a", how, b"7,x,20\n").to_pylist() == [{"people": "20", "block": "7"}]
+
+
+def test_files_with_the_same_rows_are_put_side_by_side():
+    def packed(ages):
+        file = io.BytesIO()
+        with zipfile.ZipFile(file, "w") as inside:
+            inside.writestr("places.txt", "1,Lee\n2,Ada\n")
+            inside.writestr("ages.txt", ages)
+        return file.getvalue()
+
+    parts = [
+        {"member": "places.txt", "names": ["record", "place"]},
+        {"member": "ages.txt", "names": ["record", "adults"]},
+    ]
+    how = {"format": "csv", "beside": parts}
+    assert read.raw_table("a", how, packed("1,5\n2,6\n")).to_pylist() == [
+        {"record": "1", "place": "Lee", "adults": "5"},
+        {"record": "2", "place": "Ada", "adults": "6"},
+    ]
+    with pytest.raises(ValueError, match="rows don't match"):
+        read.raw_table("a", how, packed("2,6\n1,5\n"))
+
+
 def test_uneven_rows_are_refused():
     with pytest.raises(ValueError, match="Expected 2 columns"):
         read.raw_table("a", {"format": "csv"}, b"a,b\n1\n")
