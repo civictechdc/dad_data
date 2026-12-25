@@ -1,1 +1,1211 @@
-{}
+{
+ "county_polling_shock_features": {
+  "base": "3fe8ec4e07ce1ce727e20cf92dc3972b4a7dff975e10f345b6eb0cb20e4466d8",
+  "file": "88cd3e60d8c5d90a5ae385041daaafe1f59c93a4c62c2199768a288610bf9ba5",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot_2024",
+    "group": {
+     "State_Abbr": "TN",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: TN_2024_FILED_AGAIN)"
+   }
+  ]
+ },
+ "mart_1_turnout_residual_votes": {
+  "base": "f937d446b6ef8f6a7d0396b8cfca5b79a764830ee53841892540e170423d2333",
+  "file": "4ed3b9129c1b1ff7e346ceda3fd402cc1c02b630881b0062c4f853fa090fe187",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_2_mail_rejection_lost_votes": {
+  "base": "5c5c75c2167a66d7f5734064381de5cfeed03b34b1084b28157b3ac6525b72a9",
+  "file": "b5a9dc3499c1d41ea5f362216b31606bbc6a6d38e1dfb518db7cfe11a1bae5f7",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_late",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2016_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_late",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2018_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_late",
+    "group": {
+     "State_Abbr": "AR",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: AR_2024_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_late",
+    "group": {
+     "State_Abbr": "UT",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: UT_2024_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_3_list_maintenance_policy": {
+  "base": "da0baedfe0f3d94a02620a671f3f8f59dfda5c1e03f8e59e6ee16b0ad50d8b19",
+  "file": "3ee0fa5c125bac2461e7b9d88b40e7ef7bc3af5d6d9e7bf5e18fdf26046ff6f7",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_tot",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_udeliv",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In all 169 towns the notices sent and the voters who confirmed their address are both the number of voters taken off the list (180,431 in all). In 2016 the state filed 39,757 who confirmed it. (Known errors: CT_2014_NOTICES_ARE_REMOVALS)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_rate_of_registered",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_undeliverable_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_tot",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_udeliv",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "CA",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: CA_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unret",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2018_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "IL",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: IL_2010_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In all 169 towns the notices sent and the voters who confirmed their address are both the number of voters taken off the list (180,431 in all). In 2016 the state filed 39,757 who confirmed it. (Known errors: CT_2014_NOTICES_ARE_REMOVALS)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2018_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_rate_of_registered",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "CA",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: CA_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_unreturned_share",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2018_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_undeliverable_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "IL",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: IL_2010_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "NE",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The counties seem to have counted only part of the two years. They filed 103,919 registration forms and 38,266 notices. In 2012 they filed 452,455 forms and 152,028 notices, and in 2016 799,056 and 150,449. (Known errors: NE_2014_FORMS_AND_NOTICES_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2016
+    },
+    "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The state seems to have traded two answers. It filed 297,983 voters who confirmed their address and 38,781 who never answered. In 2018 it filed 36,340 who confirmed and 185,729 who never answered, and all other years look like 2018. (Known errors: SC_2016_NOTICE_ANSWERS_TRADED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_confnotc_nochange_share",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: TX_2018_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_4_polling_access_voter_exp": {
+  "base": "e9e95d9f1e99e91fa1038e9d29d37994c32a0273eb27cc90929a77f386063657",
+  "file": "7c6eaa148a07ee00503527307b3d574faaa6b78a27351826fabcf777c5e77dc0",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_turnout_ed",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_turnout_ed",
+    "group": {
+     "State_Abbr": "MT",
+     "Year": 2008
+    },
+    "reason": "2008: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. Voters and ballots can't be fractions, so these numbers were worked out, not counted. (Known errors: MT_2008_DEER_LODGE_DANIELS_FRACTIONS)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_turnout_ed",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot",
+    "group": {
+     "State_Abbr": "OH",
+     "Year": 2012
+    },
+    "reason": "2012: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: OH_2012_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot",
+    "group": {
+     "State_Abbr": "NC",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: NC_2014_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot",
+    "group": {
+     "State_Abbr": "OH",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: OH_2014_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot",
+    "group": {
+     "State_Abbr": "SC",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. Poll workers can't be fractions, so these numbers were worked out, not counted. (Known errors: SC_2014_POLL_WORKERS_ARE_AVERAGES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_pworker_tot",
+    "group": {
+     "State_Abbr": "TN",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: TN_2024_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_new_pollworker_share",
+    "group": {
+     "State_Abbr": "TN",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: TN_2024_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "OH",
+     "Year": 2012
+    },
+    "reason": "2012: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: OH_2012_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "NC",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: NC_2014_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "OH",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: OH_2014_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "TN",
+     "Year": 2024
+    },
+    "reason": "2024: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. A whole section has the numbers of the survey before, which is hardly chance with this many. (Known errors: TN_2024_FILED_AGAIN)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_6_governance_finance_shocks": {
+  "base": "72f4e3f0aaecca7a486a2df16804d3afcc0a27e63044de560832e99c99af10f2",
+  "file": "364f2b860fe64aad86be6a3791b7c68ace454bb2676bfbed3d78d9f2e3381f61",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_7_equity_disability_tribal_litigation": {
+  "base": "1c7865fa8eb1a9677ba606e35238ad20b853ba94d4f2be418a5f40435d79c59f",
+  "file": "df596a2421a86a1f7128d1a7eba47449ca5cb1624545e214d0cb2319c1426503",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "mart_8_cd_rollups_cvr_forensics": {
+  "base": "cd2e5179e95d50449bf266b2de83980dc11bf4132670fedf3bf1cc65094b992d",
+  "file": "e593ade5b69cdd1a5c9ebe86856d6cb1898c180d51ea5eaf785b76d431242db2",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-ROWS",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. Where too few usable places are left, the estimate is gone. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-ZERO",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-KEY-LOST",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. Where too few usable places are left, the estimate is gone. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2004
+    },
+    "reason": "2004: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. In 158 of 159 counties the rejected mail ballots are all ballots that were sent and not counted, so they include those that never came back. The counties filed 23,046 as rejected, but only 1,317 more came back than were counted. (Known errors: GA_2004_REJECTED_INCLUDE_NOT_RETURNED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The rejected mail ballots include ballots that nobody could deliver and spoiled ones, which were never votes. In Kootenai County 146 more ballots came back than were counted, 20 could not be delivered and 173 were spoiled, which makes the 339 that the county filed as rejected. In nearly every county the numbers add up this way. By the county's own labels, that is true of 153 of the 330 rejected ballots in Ada County, 65 of 100 in Bingham County and 57 of 107 in Canyon County. (Known errors: ID_2010_MAIL_REJECTED_NOT_VOTES)"
+   }
+  ]
+ },
+ "mart_9_vcu_jurisdictions": {
+  "base": "cd61d8d7ed17e505f07644c6a2549fac4adc0c4704a6005a4131f4f00b6bc75b",
+  "file": "3e3cf7742a397ed769d33c5df767189589235c8cfb88d92ba6e0e71f6d9debb1",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_turnout_ed",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2012
+    },
+    "reason": "2012: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2012_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_turnout_ed",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "eavs_voters_per_pollworker",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2014
+    },
+    "reason": "2014: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. One part of a count is the same number as the whole, although there are other parts too. The total was probably filed as that part. (Known errors: VT_2014_PART_IS_THE_TOTAL)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "has_upstream_errata_flag",
+    "reason": "The flag follows the list of known errors. The eleventh review round found more of them, so more places have the flag."
+   }
+  ]
+ },
+ "survey_inconsistent_numbers": {
+  "base": "633be54f959f3d52ed4efa12f485a35d0ce6e939af0450bd67f51e9c479df90b",
+  "file": "1ab3f0ca93d2c76deb739cd72b6ed92c5b442b5cfcc4c9dab24e4fba6125387f",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "evidence",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2014
+    },
+    "reason": "2014: The number of voters who confirmed their address has the same mistake as the notices sent, so the text names both now. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "evidence",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2010
+    },
+    "reason": "2010: A second error is known about this number now, so the list names both. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "evidence",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The mistake was known for three counties and is marked in 34 now, so the text explains it for the whole state. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "evidence",
+    "group": {
+     "State_Abbr": "VT",
+     "Year": 2020
+    },
+    "reason": "2020: The numbers for voters abroad have the same mistake, so the text says how it shows there too. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "erratum_ids",
+    "group": {
+     "State_Abbr": "GA",
+     "Year": 2010
+    },
+    "reason": "2010: A second error is known about this number now, so the list names both. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "erratum_ids",
+    "group": {
+     "State_Abbr": "ID",
+     "Year": 2010
+    },
+    "reason": "2010: The mistake was known for three counties and is marked in 34 now, so the text explains it for the whole state. The number itself is as before."
+   },
+   {
+    "rule": "IMPACT-DATA-ROWS",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed."
+   },
+   {
+    "rule": "IMPACT-DATA-FILLED",
+    "column": "eavs_row_id",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed. Shares and averages of the whole table move with the new rows."
+   },
+   {
+    "rule": "IMPACT-DATA-FILLED",
+    "column": "place_name",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed. Shares and averages of the whole table move with the new rows."
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "filed_number",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed. Shares and averages of the whole table move with the new rows."
+   },
+   {
+    "rule": "IMPACT-DATA-ZERO",
+    "column": "filed_number",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed. Shares and averages of the whole table move with the new rows."
+   },
+   {
+    "rule": "IMPACT-DATA-KEY-NEW",
+    "reason": "The eleventh review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. No row is gone, and no number that was there changed."
+   }
+  ]
+ }
+}
