@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { StateDetailResponse } from '../../server/types';
-import { HeldBackNote } from '../components/HeldBack';
+import { Count, InconsistentBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -112,17 +112,18 @@ export function StatePage() {
             <div className="dd-card p-4">
               <div className="eyebrow">Registered voters</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.shown.registered}
+                <Count>{data.kpis.shown.registered}</Count>
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">On the list in {data.year}</div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
               <div className="font-serif text-[28px] font-semibold text-[var(--ink)] mt-1">
-                {data.kpis.shown.ballots}
+                <Count>{data.kpis.shown.ballots}</Count>
               </div>
               <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                {data.kpis.turnoutRateCvap !== null
+                {/* The share comes from another count where the federal file's total is inconsistent, so it doesn't belong under it. */}
+                {data.kpis.turnoutRateCvap !== null && data.kpis.turnoutTotal !== null
                   ? `${(data.kpis.turnoutRateCvap * 100).toFixed(1)}% of eligible voters`
                   : `In the ${data.year} election`}
               </div>
@@ -138,7 +139,7 @@ export function StatePage() {
             </div>
           </div>
 
-          {data.heldBack && <HeldBackNote note={data.heldBack.note} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
 
           {data.governanceBanner && (
             <div

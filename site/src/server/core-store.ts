@@ -13,7 +13,7 @@ import {
 import type { DdkCatalogState } from './catalog.js';
 import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
-import { addUp, isChecked, isRateKey, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -263,7 +263,7 @@ export interface CountyYearRecord {
   pworkerStatutoryFloorFlag: boolean;
   registryIsPartialCountyFeed: boolean;
   registryCoveredJurisdictionName: string | null;
-  /** Set when the federal file's numbers for this county-year are wrong and left out. */
+  /** Set when the federal file's numbers for this county-year conflict with other records. */
   heldBack: HeldBack | null;
   /**
    * Voters used to pick similar counties: registered voters, or ballots cast where the county gave no such count.
@@ -540,7 +540,7 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     return noMetric(whyUnusable(counts, rate, new Set(v.heldBack?.counts)) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch'));
   }
   if (key === 'voters_per_pollworker') {
-    return one(v.votersPerPollworker, v.pworkerStatutoryFloorFlag || v.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'left_out' : 'not_reported');
+    return one(v.votersPerPollworker, whyNoWorkerRate(v) ?? 'not_reported');
   }
   return noMetric('not_reported');
 }
@@ -717,8 +717,10 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
 export const peerGroupOf = (c: CountyYearRecord) =>
   computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
 
-/** Leaving out any of these also leaves out the voters per poll worker. */
+/** A mistake in any of these spoils the voters per poll worker. */
 const POLL_WORKER_COUNTS: readonly HeldCount[] = ['ballots', 'election_day', 'poll_workers'];
+const whyNoWorkerRate = (r: { pworkerStatutoryFloorFlag: boolean; heldBack: HeldBack | null }): Missing | null =>
+  r.pworkerStatutoryFloorFlag ? 'legal_minimum' : r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'inconsistent' : null;
 
 export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
   if (isRateKey(key)) return r.rates[key] ?? noMetric('not_reported');
@@ -726,8 +728,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
     case 'wait_minutes':
       return one(r.waitMinutes, 'few_answers');
     case 'voters_per_pollworker': {
-      const held = r.pworkerStatutoryFloorFlag || r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c));
-      return one(r.votersPerPollworker, held ? 'left_out' : (r.pollWorkersMissing ?? 'not_reported'));
+      return one(r.votersPerPollworker, whyNoWorkerRate(r) ?? r.pollWorkersMissing ?? 'not_reported');
     }
     case 'spending_per_voter':
       return one(r.spendingPerVoter);
@@ -776,7 +777,7 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
   if (isRateKey(key)) {
     if (!isChecked(key, year)) return noMetric('other_years');
     const offices = usableIn(store, stateAbbr, year, key);
-    return offices ? addUp(offices, key, 'state') : noMetric('left_out');
+    return offices ? addUp(offices, key, 'state') : noMetric('inconsistent');
   }
   const m1 = store.mart1ByStateYear.get(`${year}:${stateAbbr}`);
   if (key === 'turnout_rate') {
@@ -785,7 +786,7 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
     const surveyTotal = offices.some((o) => o.official.has('ballots')) ? null : offices.reduce((sum, o) => sum + (o.ballots ?? 0), 0);
     const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== surveyTotal;
-    if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('left_out');
+    if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('inconsistent');
     if (m1?.uf_vep_turnout_rate != null) {
       return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), cleanNumeric(m1.uf_vep));
     }
@@ -822,9 +823,11 @@ function untraceable(store: CoreStore, stateAbbr: string, year: number): Readonl
   return new Set([...unexplainedInState(year, stateAbbr)].filter((count) => !leftBlank(count)));
 }
 
-/** The state totals that the site leaves out, and why. */
+/** The state totals that conflict with other records, and why. */
 export function stateHeldBack(store: CoreStore, stateAbbr: string, year: number): Omit<HeldBack, 'erratumIds'> | null {
-  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year));
+  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), (kinds) =>
+    filedCounts(store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], kinds),
+  );
 }
 
 /** A state's offices, or null when its total is wrong and nothing shows which offices are to blame. */

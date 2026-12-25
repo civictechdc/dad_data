@@ -168,7 +168,7 @@ test('a county is compared with the same kind of county in every year', async ()
   assert.equal(then.peerGroupLabel, now.peerGroupLabel);
   // It reported more ballots than voters that year.
   assert.equal(then.turnoutTotal, null);
-  assert.match(then.heldBack!.note, /left out its count of ballots cast/);
+  assert.match(then.heldBack!.note, /show its count of ballots cast as the file has it/);
 });
 
 test('Milwaukee County has the whole city of Milwaukee in its numbers, and says so', async () => {

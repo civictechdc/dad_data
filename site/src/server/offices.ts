@@ -2,7 +2,7 @@
 // survey rates here: one office's own rate, or the offices of a county, a state or the country added up.
 
 import { cleanNumeric } from './analytics.js';
-import type { HeldCount } from './held-back.js';
+import type { FiledCounts, HeldCount, OfficialCounts } from './held-back.js';
 
 /** One office's answers, by survey column. Null means blank. */
 export const OFFICE_COLUMNS = {
@@ -21,6 +21,7 @@ export const OFFICE_COLUMNS = {
   provisionalRejected: 'prov_rej',
   dropBoxes: 'dropbox_tot',
   pollingPlaces: 'pollplace_ed_tot',
+  pollWorkers: 'pworker_tot',
 } as const;
 
 type Count = keyof typeof OFFICE_COLUMNS;
@@ -89,8 +90,10 @@ export const isRateKey = (key: string): key is RateKey => key in RATES;
 /** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in. */
 export type Missing =
   | 'not_reported'
-  /** Reported, and left out by the list of known errors. */
-  | 'left_out'
+  /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
+  | 'inconsistent'
+  /** The office filed the legal minimum of poll workers, not a count. */
+  | 'legal_minimum'
   /** Reported, but the numbers contradict each other. */
   | 'mismatch'
   /** Reported as zero of the thing the rate divides by, such as no mail ballots sent back. */
@@ -135,6 +138,8 @@ export interface Office extends OfficeCounts {
   heldInState: ReadonlySet<HeldCount>;
   /** Numbers where the state's own count takes the place of the survey's. */
   official: ReadonlySet<HeldCount>;
+  /** The survey's own numbers in those places. */
+  replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
   /** Voters, for weighing offices against each other. */
@@ -155,11 +160,43 @@ export function readCounts(row: Record<string, unknown>): OfficeCounts {
 const kindOf = (count: Count) =>
   (count.startsWith('provisional') ? 'provisional' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
 
+/** The answer behind each kind of number. "mail" and "polling" are groups, and their parts are here one by one. */
+const FILED: ReadonlyArray<[HeldCount, Count]> = [
+  ['registered', 'registered'],
+  ['active', 'active'],
+  ['removed', 'removed'],
+  ['removed_not_voting', 'removedNotVoting'],
+  ['ballots', 'ballots'],
+  ['election_day', 'electionDay'],
+  ['mail_sent', 'mailSent'],
+  ['mail_returned', 'mailReturned'],
+  ['mail_rejected', 'mailRejected'],
+  ['polling_places', 'pollingPlaces'],
+  ['poll_workers', 'pollWorkers'],
+  ['drop_boxes', 'dropBoxes'],
+  ['provisional', 'provisionalRejected'],
+];
+
+/** In this election the federal file has 0 where an office gave no answer. */
+const ZERO_IS_BLANK = 2006;
+
+/** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
+export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
+  const filed: FiledCounts = {};
+  for (const [kind, count] of FILED) {
+    if (!kinds.includes(kind)) continue;
+    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
+    const total = answers.reduce((sum, n) => sum + n, 0);
+    if (answers.length && !(total === 0 && offices[0]!.year === ZERO_IS_BLANK)) filed[kind] = total;
+  }
+  return filed;
+}
+
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
   const { part, whole, isShare, tooFew, uses, clashes } = RATES[key];
   // Leaving out one count as wrong isn't why there is no rate where the other was never given.
-  if (held && uses.some((u) => held.has(u))) return [part, whole].some((x) => c[x] == null && !held.has(kindOf(x))) ? 'not_reported' : 'left_out';
+  if (held && uses.some((u) => held.has(u))) return [part, whole].some((x) => c[x] == null && !held.has(kindOf(x))) ? 'not_reported' : 'inconsistent';
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
   if (n == null || of == null) return 'not_reported';

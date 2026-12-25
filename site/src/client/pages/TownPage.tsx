@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
-import { HeldBackNote } from '../components/HeldBack';
+import { Count, InconsistentBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -120,12 +120,12 @@ export function TownPage() {
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>
-                <dd className="font-serif text-[26px] font-semibold m-0 mt-1">{value}</dd>
+                <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count>{value}</Count></dd>
               </div>
             ))}
           </dl>
 
-          {data.heldBack && <HeldBackNote note={data.heldBack.note} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
         </div>
       </header>
 
@@ -165,8 +165,8 @@ export function TownPage() {
                       {h.year}
                     </Link>
                   </td>
-                  <td className="font-mono-data">{h.shown.registered}</td>
-                  <td className="font-mono-data">{h.shown.ballots}</td>
+                  <td className="font-mono-data"><Count>{h.shown.registered}</Count></td>
+                  <td className="font-mono-data"><Count>{h.shown.ballots}</Count></td>
                   <td className="font-mono-data">{h.shown.mail_rejection_rate}</td>
                   <td className="font-mono-data">{h.shown.purge_rate}</td>
                 </tr>

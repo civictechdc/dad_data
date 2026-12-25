@@ -1,10 +1,14 @@
 // Survey counts that sit on the wrong place's row in the federal file, or that can't be right next to the elections
-// before and after. The site leaves them out, with every rate worked out from them, and says why.
+// before and after. The site shows them as the file has them, marked as inconsistent, with what they conflict with. It
+// keeps them out of every total, rate and ranking.
 // The list is answers/assets/corrections.csv. Each error has a line in
 // answers/assets/upstream_errata.csv with the evidence.
 
+import { INCONSISTENT } from '../inconsistent.js';
 import { erratumMatchesPlace } from './analytics.js';
-import { loadCorrections } from './sources.js';
+import { plainErratum } from './errata-text.js';
+import { evidenceFor, type ErrorPlace } from './erratum-parts.js';
+import { loadCorrections, loadErrata } from './sources.js';
 
 /** "removed", "ballots" and so on are one count each. "mail" and "polling" stand for a whole group of them. */
 export type HeldCount =
@@ -28,12 +32,15 @@ export interface HeldBack {
   /** The lines in the known-error list that hold the evidence. */
   erratumIds: string[];
   counts: HeldCount[];
-  /** Why the numbers are missing, in a sentence or two for the reader. */
+  /** What is wrong and what the page does about it, in a sentence or two for the reader. */
   note: string;
+  /** The wrong numbers as the federal file has them. A count that the file leaves blank isn't here. */
+  filed?: FiledCounts;
   /** The state's own counts, which the site shows in place of the survey's. The errata line names their source. */
   official?: OfficialCounts;
 }
 
+export type FiledCounts = Partial<Record<HeldCount, number>>;
 export type OfficialCounts = Partial<Record<'ballots' | 'mail_rejected', number>>;
 
 interface HeldBackRule {
@@ -47,6 +54,8 @@ interface HeldBackRule {
   places: string[];
   /** The same places by the survey's own code, or by name where the survey gives no code. */
   offices: string[];
+  /** The survey's names for the same places, in the same order. */
+  names: string[];
   /** Counties by 5-digit code whose total is wrong because of the towns above. */
   countyTotals: string[];
   /** Set when the errors move the state's totals of these counts by about 1% or more. */
@@ -114,6 +123,7 @@ function readRules(): HeldBackRule[] {
         counts: countsIn(line.columns!.split(';')),
         places: [],
         offices: [],
+        names: [],
         countyTotals: [],
         stateTotalWrong: false,
         official: new Map(),
@@ -125,6 +135,7 @@ function readRules(): HeldBackRule[] {
       rule.places.push(line.canonical_geo_id!);
       const office = line.FIPSCode || line.Jurisdiction_Name!;
       rule.offices.push(office);
+      rule.names.push(line.Jurisdiction_Name!);
       if (line.action === 'set') rule.official.set(office, Number(line.correct_value));
     } else if (line.level === 'county_total') rule.countyTotals.push(line.canonical_geo_id!);
     else rule.stateTotalWrong = true;
@@ -147,7 +158,7 @@ export function erratumAppliesTo(
     : erratumMatchesPlace(erratum, { ...where, fips });
 }
 
-const COUNT_WORDS: Record<HeldCount, string> = {
+export const COUNT_WORDS: Record<HeldCount, string> = {
   registered: 'registered voters',
   removed: 'people taken off the voter list',
   ballots: 'ballots cast',
@@ -169,12 +180,31 @@ export function listOf(words: string[]): string {
   return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]!}`;
 }
 
-function leftOut(all: HeldCount[]): string {
+const MARKED = `marked “${INCONSISTENT.toLowerCase()}”`;
+
+/** Looks up the numbers of these kinds in the federal file. */
+export type FiledLookup = (kinds: readonly HeldCount[]) => FiledCounts;
+
+const isGroup = (count: HeldCount) => COUNT_COLUMNS[count].length > 1;
+const partsOf = (group: HeldCount) => COUNT_COLUMNS[group].map((column) => (Object.keys(COUNT_COLUMNS) as HeldCount[]).find((c) => !isGroup(c) && COUNT_COLUMNS[c][0] === column)!);
+
+/** What the page does with the wrong counts: it shows the ones that the file has. */
+function shownAsFiled(all: HeldCount[], filed: FiledCounts | undefined): string {
+  const has = (count: HeldCount): boolean => !filed || (isGroup(count) ? partsOf(count).every(has) : filed[count] !== undefined);
+  const blank = all.filter((count) => !isGroup(count) && !has(count));
+  return [
+    countsShown(all.filter(has)),
+    blank.length ? `The file has no usable number of ${listOf(widest(blank).map((c) => COUNT_WORDS[c]))}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
+function countsShown(all: HeldCount[]): string {
   const counts = widest(all);
+  if (!counts.length) return '';
   const what = listOf(counts.map((c) => COUNT_WORDS[c]));
   return counts.length === 1
-    ? `We left out its count of ${what}, and every rate that uses it.`
-    : `We left out its counts of ${what}, and every rate that uses them.`;
+    ? `We show its count of ${what} as the file has it, ${MARKED}, and don't work out any rate from it.`
+    : `We show its counts of ${what} as the file has them, ${MARKED}, and don't work out any rate from them.`;
 }
 
 const HELD_BY_YEAR = new Map<string, HeldBackRule[]>();
@@ -227,55 +257,58 @@ export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet
 const officialCount = (counts: HeldCount[]) => `We use the state's own count of ${listOf(counts.map((c) => COUNT_WORDS[c]))} instead.`;
 
 /** One place can have several errors in a year, such as wrong registered voters and wrong ballots. */
-function combine(id: string, all: Array<{ rule: HeldBackRule; problem: string }>): HeldBack | null {
+function combine(id: string, all: Array<{ rule: HeldBackRule; problem: string }>, lookUp?: FiledLookup): HeldBack | null {
   // An error in a count that no page shows leaves nothing out.
   const errors = all.filter((e) => e.rule.counts.length > 0);
   if (!errors.length) return null;
   const official = officialFor(id, errors.map((e) => e.rule));
+  const kinds = [...new Set(errors.flatMap((e) => e.rule.counts))];
+  const filed = lookUp?.(kinds);
   return {
     erratumIds: [...new Set(errors.map((e) => e.rule.erratumId))],
-    counts: [...new Set(errors.flatMap((e) => e.rule.counts))],
+    counts: kinds,
     note: [...new Set(errors.map((e) => e.problem))]
       .flatMap((problem) => {
         const counts = (isOfficial: boolean) => [
           ...new Set(errors.filter((e) => e.problem === problem && e.rule.official.has(id) === isOfficial).flatMap((e) => e.rule.counts)),
         ];
         const [replaced, left] = [counts(true), counts(false)];
-        return [problem, replaced.length ? officialCount(replaced) : '', left.length ? leftOut(left) : ''];
+        return [problem, replaced.length ? officialCount(replaced) : '', left.length ? shownAsFiled(left, filed) : ''];
       })
       .filter(Boolean)
       .join(' '),
     ...(Object.keys(official).length && { official }),
+    ...(filed && { filed }),
   };
 }
 
 function rowProblem(rule: HeldBackRule, kind: 'town' | 'county', name: string): string {
   return rule.cause === 'rows'
     ? `The federal survey file for ${rule.year} puts another ${kind}'s numbers on ${name}'s row.`
-    : `The federal survey file has numbers for ${name} in ${rule.year} that can't be right.`;
+    : `The federal survey file has numbers for ${name} in ${rule.year} that conflict with other records.`;
 }
 
-/** The numbers to leave out for one town, or null when there are none. */
-export function heldBackForTown(year: number, stateAbbr: string, id: string, name: string): HeldBack | null {
+/** The inconsistent numbers of one town, or null when there are none. */
+export function heldBackForTown(year: number, stateAbbr: string, id: string, name: string, lookUp?: FiledLookup): HeldBack | null {
   const rules = HELD_BY_PLACE.get(`${year}:${stateAbbr}:${id}`) ?? [];
-  return combine(id, rules.map((rule) => ({ rule, problem: rowProblem(rule, 'town', name) })));
+  return combine(id, rules.map((rule) => ({ rule, problem: rowProblem(rule, 'town', name) })), lookUp);
 }
 
 /** The one place whose only county is the whole of it, so an error in one total is an error in the other. */
 const ONE_COUNTY = 'DC';
 
-/** The numbers to leave out for one county, or null when there are none. */
-export function heldBackForCounty(year: number, stateAbbr: string, fips: string, name: string): HeldBack | null {
+/** The inconsistent numbers of one county, or null when there are none. */
+export function heldBackForCounty(year: number, stateAbbr: string, fips: string, name: string, lookUp?: FiledLookup): HeldBack | null {
   const key = `${year}:${stateAbbr}:${fips}`;
   const fromTowns = (HELD_BY_COUNTY_TOTAL.get(key) ?? []).map((rule) => ({
     rule,
-    problem: `The federal survey file has numbers for ${year} that can't be right for at least one town in ${name}, so its totals are wrong.`,
+    problem: `The federal survey file has numbers for ${year} that conflict with other records for at least one town in ${name}, and its totals include them.`,
   }));
   const own = (HELD_BY_PLACE.get(key) ?? []).map((rule) => ({ rule, problem: rowProblem(rule, 'county', name) }));
   const whole = (stateAbbr === ONE_COUNTY ? rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong && !own.some((o) => o.rule === r)) : []).map(
     (rule) => ({ rule, problem: rowProblem(rule, 'county', name) }),
   );
-  return combine(fips, [...fromTowns, ...own, ...whole]);
+  return combine(fips, [...fromTowns, ...own, ...whole], lookUp);
 }
 
 /** The state totals that local errors throw off, with the reason, or null when they all stand. */
@@ -285,6 +318,7 @@ export function heldBackForState(
   stateName: string,
   /** Totals where nothing shows which offices sent the wrong numbers. */
   unknown: ReadonlySet<HeldCount>,
+  lookUp: FiledLookup,
 ): Omit<HeldBack, 'erratumIds'> | null {
   const rules = rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong);
   const wrong = new Set(rules.flatMap((r) => r.counts));
@@ -297,16 +331,38 @@ export function heldBackForState(
   const counts = all.filter((c) => !replaced.includes(c));
   const [lost, kept] = [counts.filter((c) => unknown.has(c)), counts.filter((c) => !unknown.has(c))];
   const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
+  const filed = lookUp(all);
   return {
     counts: all,
+    filed,
     ...(replaced.length && { official }),
     note: [
       replaced.length ? `${problem(replaced)} ${officialCount(replaced)}` : '',
-      counts.length ? `${problem(counts)} We left the total${counts.length > 1 ? 's' : ''} out.` : '',
+      counts.length ? `${problem(counts)} ${counts.some((c) => filed[c] !== undefined) ? `We show what the file adds up to, ${MARKED}.` : 'The file has no usable total.'}` : '',
       kept.length ? `Rates that use ${names(kept)} leave out the offices with missing or wrong numbers.` : '',
-      lost.length ? `Nothing shows which offices sent wrong numbers of ${names(lost)}, so we also left out every rate that uses them.` : '',
+      lost.length ? `Nothing shows which offices sent wrong numbers of ${names(lost)}, so we don't work out any rate from them.` : '',
     ]
       .filter(Boolean)
       .join(' '),
   };
+}
+
+let evidence: Map<string, string> | null = null;
+
+/** What the inconsistent numbers of a town or a county conflict with, from the list of known errors. */
+export function reasonsFor(year: number, stateAbbr: string, id: string, heldBack: HeldBack): string[] {
+  evidence ??= new Map(loadErrata().map((e) => [e.erratum_id!, e.evidence_summary ?? '']));
+  const rules = rulesFor(year, stateAbbr);
+  return heldBack.erratumIds.flatMap((erratumId) => {
+    const places: ErrorPlace[] = rules
+      .filter((r) => r.erratumId === erratumId)
+      .flatMap((r) =>
+        r.places.flatMap((place, i) =>
+          // A town's id starts with its county's code. A county's total is wrong because of its towns.
+          place === id || (r.countyTotals.includes(id) && place.startsWith(id)) ? [{ office: r.offices[i]!, name: r.names[i]! }] : [],
+        ),
+      );
+    const text = evidence!.get(erratumId);
+    return text ? [plainErratum(evidenceFor(text, year, stateAbbr, places))] : [];
+  });
 }

@@ -84,6 +84,11 @@ export function plainErratum(text: string): string {
     .replace(/ == 4 \* precinct_tot/g, ' as exactly 4 for each precinct')
     .replace(/ \(Election-Day-only statutory minimum floor[^)]*\), inflating[^;]*(?=\.$)/g, ', the legal minimum, not a count')
     .replace(/, remov_oth1=[\d,]+/g, '')
+    // The list was written when wrong counts were not shown. Now they are, with a mark.
+    .replace(/\bcounts left out\b/g, 'inconsistent counts')
+    .replace(/\b(The one) left out\b/g, '$1 marked inconsistent')
+    .replace(/\bleft out: /g, 'inconsistent: ')
+    .replace(/\b(is|are) left out\b/g, '$1 marked inconsistent')
     .replace(COLUMN, (name) => COLUMN_WORDS[name]!)
     // The survey's codes for no answer.
     .replace(/ ?= ?-99\b(?: \(Data not available\))?/g, ': not available')

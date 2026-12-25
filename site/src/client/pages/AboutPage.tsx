@@ -40,7 +40,7 @@ const WORDS = [
   { word: 'Higher than most', meaning: 'The number is well above what similar places have. That is not good or bad by itself.' },
   { word: 'Check', meaning: 'One way of testing a finding, such as comparing a county with its own past. More checks that agree make a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },
-  { word: 'Left out', meaning: "A number was reported, but it can't be right, so we don't show it." },
+  { word: 'Inconsistent', meaning: "A number was reported, but it conflicts with another record or with other years. We show it as the federal file has it, say what it conflicts with, and don't work out rates from it." },
 ];
 
 const LINK = 'font-semibold text-[var(--blue)] underline';
@@ -306,7 +306,7 @@ export function AboutPage() {
                 Yes. AI tools, mainly Claude and Google AI Studio, helped write the code and the wording, and
                 helped check the data. The numbers don't come from AI. They come from public records and
                 published research, and some are estimates. Nearly all of the code behind them is public, and so are
-                the lists of numbers we corrected or left out, with reasons. The sentences about each place and finding are filled in from those numbers by
+                the lists of numbers we corrected or marked as inconsistent, with reasons. The sentences about each place and finding are filled in from those numbers by
                 fixed rules. No AI writes anything on these pages while you read.
               </p>
             </div>

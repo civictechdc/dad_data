@@ -1,4 +1,4 @@
-import type { CountyDetailResponse, StateDetailResponse, StateMeasureCompare } from '../server/types';
+import type { CountyDetailResponse, InconsistentNumbers, StateDetailResponse, StateMeasureCompare } from '../server/types';
 import { countyPath, statePath } from '../places';
 
 /** What an AI assistant needs to know about one place. Every number comes from the place's own page. */
@@ -33,8 +33,15 @@ export function countyFacts(c: CountyDetailResponse): PlaceFacts {
       overTime.length > 0
         ? c.history.map((h) => `${h.year}: ${overTime.map((key) => `${label(key)}: ${h.shown[key] ?? 'No number'}`).join('; ')}`)
         : [],
-    notes: [c.heldBack?.note, ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
+    notes: [...inconsistentNotes(c.inconsistent), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
   };
+}
+
+/** The inconsistent numbers, next to what they conflict with. */
+function inconsistentNotes(data: InconsistentNumbers | null): string[] {
+  if (!data) return [];
+  const numbers = data.numbers.map((n) => `${n.label}: ${[`${n.filed} in the federal file`, ...n.others.map((o) => `${o.label}: ${o.value}`)].join('; ')}`);
+  return [data.note, ...numbers, ...data.reasons];
 }
 
 export function stateFacts(s: StateDetailResponse): PlaceFacts {
@@ -49,7 +56,7 @@ export function stateFacts(s: StateDetailResponse): PlaceFacts {
     stateName: s.stateName,
     rules: s.rules,
     history: [],
-    notes: s.heldBack ? [s.heldBack.note] : [],
+    notes: inconsistentNotes(s.inconsistent),
   };
 }
 
@@ -68,7 +75,8 @@ export function aiMessage(place: PlaceFacts, question: string, siteAddress: stri
       'Use plain, everyday words, and keep it short. I may be new to this.',
       "Use only the facts below. If they can't answer my question, say so instead of guessing.",
       'Say which numbers you used.',
-      'Some facts have words where a number should be, such as “No number” or “Left out”. That means there is no number we can use. It does not mean zero.',
+      'Some facts have words where a number should be, such as “No number” or “Inconsistent”. That means there is no number we can use. It does not mean zero.',
+      'A number marked “inconsistent” is what the federal file has, but it conflicts with other records. Say so if you use it, and never work anything out from it.',
       '“Higher than most” and “lower than most” are not good or bad by themselves. They are a reason to ask why, not proof that anyone did something wrong.',
     ]) +
     list(`Facts about ${place.name} in the ${place.year} election, from ${siteAddress}${place.path}`, [
