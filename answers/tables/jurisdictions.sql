@@ -13,7 +13,7 @@
 -- to unanswered ballots. Notices are sent everywhere or nowhere, so a 0 is unanswered where at most one
 -- place in twenty has more.
 -- Nor are poll workers when 94% of a state's places file the same multiple of their precincts or
--- polling places, such as 4 each: that is the legal minimum, not a count. Reasons for removals that add up
+-- polling places, such as 4 each: that was worked out, not counted. Reasons for removals that add up
 -- to more than the removals can't be right either.
 -- No voters on Election Day or by mail is real where every voter gets a mail ballot, and those are
 -- counted apart. No early voters is real in many states, but not in Indiana or South Dakota.
