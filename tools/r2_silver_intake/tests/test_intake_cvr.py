@@ -1031,3 +1031,153 @@ def test_oracle_blocks_part_suffix_variants() -> None:
     )
     with pytest.raises(ValueError, match="quarantined"):
         assert_cvr_source_allowed(part_key)
+
+
+def test_hart_verity_precinctsplit_and_ballot_party_labels() -> None:
+    # Empty BallotType -> ballot_type="Green"; Measure D keeps party="" and PrimaryNoVote adds 0.
+    hart_empty_btype = b"""<?xml version="1.0" encoding="utf-8"?>
+<Cvr xmlns="http://tempuri.org/CVRDesign.xsd">
+  <PrecinctSplit>
+    <Name>City of Eaton Rapids, Precinct 1</Name>
+    <Id>c0d4ddb4-1111-2222-3333-444444444444</Id>
+  </PrecinctSplit>
+  <BallotType />
+  <Party>
+    <Name>Green</Name>
+    <Id>876ee1dd-5555-6666-7777-888888888888</Id>
+  </Party>
+  <Contests>
+    <Contest>
+      <Name>Measure D</Name>
+      <Party><Name>ShouldNotLeak</Name></Party>
+      <Options>
+        <Option><Name>Yes</Name><Value>1</Value></Option>
+      </Options>
+    </Contest>
+    <Contest>
+      <Name>Republican Primary Only</Name>
+      <Options />
+      <PrimaryNoVote />
+    </Contest>
+  </Contests>
+</Cvr>"""
+    df_empty = aggregate_nist_or_hart_xml(hart_empty_btype, source_r2_key="raw/mi/eaton_1.xml")
+    assert len(df_empty) == 1
+    row = df_empty.iloc[0]
+    assert row["precinct_name"] == "City of Eaton Rapids, Precinct 1"
+    assert row["ballot_type"] == "Green"
+    assert row["contest_name"] == "Measure D"
+    assert row["selection_name"] == "Yes"
+    assert row["party"] == ""
+    assert int(row["votes"]) == 1
+    assert not bool(row["is_undervote"])
+
+    # Populated BallotType + Party -> "ABS|Green"; nonpartisan measure keeps party="".
+    hart_with_btype = b"""<?xml version="1.0" encoding="utf-8"?>
+<Cvr xmlns="http://tempuri.org/CVRDesign.xsd">
+  <PrecinctSplit>
+    <Id>c0d4ddb4-fallback-id</Id>
+    <Name>City of Eaton Rapids, Precinct 2</Name>
+  </PrecinctSplit>
+  <BallotType>ABS</BallotType>
+  <Party>
+    <Name>Green</Name>
+    <Id>876ee1dd-5555-6666-7777-888888888888</Id>
+  </Party>
+  <Contests>
+    <Contest>
+      <Name>Measure D</Name>
+      <Options>
+        <Option><Name>No</Name><Value>1</Value></Option>
+      </Options>
+    </Contest>
+  </Contests>
+</Cvr>"""
+    df_btype = aggregate_nist_or_hart_xml(hart_with_btype, source_r2_key="raw/mi/eaton_2.xml")
+    assert len(df_btype) == 1
+    row_b = df_btype.iloc[0]
+    assert row_b["precinct_name"] == "City of Eaton Rapids, Precinct 2"
+    assert row_b["ballot_type"] == "ABS|Green"
+    assert row_b["party"] == ""
+    assert int(row_b["votes"]) == 1
+
+    # Fallback: PrecinctSplit with only <Id> (no <Name> or <Description>) uses <Id>;
+    # duplicate BallotType matching Party (case-insensitive) does not double-append.
+    hart_id_only = b"""<?xml version="1.0" encoding="utf-8"?>
+<Cvr xmlns="http://tempuri.org/CVRDesign.xsd">
+  <PrecinctSplit>
+    <Id>c0d4ddb4-only-id</Id>
+  </PrecinctSplit>
+  <BallotType>Green</BallotType>
+  <Party>
+    <Name>green</Name>
+  </Party>
+  <Contests>
+    <Contest>
+      <Name>Measure E</Name>
+      <Options>
+        <Option><Name>Yes</Name><Value>1</Value></Option>
+      </Options>
+    </Contest>
+  </Contests>
+</Cvr>"""
+    df_id = aggregate_nist_or_hart_xml(hart_id_only, source_r2_key="raw/mi/eaton_3.xml")
+    assert len(df_id) == 1
+    assert df_id.iloc[0]["precinct_name"] == "c0d4ddb4-only-id"
+    assert df_id.iloc[0]["ballot_type"] == "Green"
+    assert df_id.iloc[0]["party"] == ""
+
+    # Contest/option <Name> and <Party> must not leak into empty ballot metadata.
+    hart_no_meta = b"""<?xml version="1.0" encoding="utf-8"?>
+<Cvr xmlns="http://tempuri.org/CVRDesign.xsd">
+  <Contests>
+    <Contest>
+      <Name>Governor</Name>
+      <PrecinctSplit><Name>ShouldNotLeakPrec</Name></PrecinctSplit>
+      <Party><Name>ShouldNotLeakParty</Name></Party>
+      <Options>
+        <Option>
+          <Name>Alice</Name>
+          <BallotType>ShouldNotLeakType</BallotType>
+          <Value>1</Value>
+        </Option>
+      </Options>
+    </Contest>
+  </Contests>
+</Cvr>"""
+    df_no_meta = aggregate_nist_or_hart_xml(hart_no_meta, source_r2_key="raw/mi/eaton_4.xml")
+    assert len(df_no_meta) == 1
+    assert df_no_meta.iloc[0]["precinct_name"] == ""
+    assert df_no_meta.iloc[0]["ballot_type"] == ""
+    assert df_no_meta.iloc[0]["party"] == ""
+    assert int(df_no_meta.iloc[0]["votes"]) == 1
+
+
+def test_nist_cvrsnapshot_direct_text_metadata_no_contest_leak() -> None:
+    xml_data = b"""<?xml version="1.0"?>
+<CastVoteRecordReport>
+  <CVR>
+    <CurrentSnapshotId>snap-1</CurrentSnapshotId>
+    <CVRSnapshot ObjectId="snap-1">
+      <Type>original</Type>
+      <GpUnitId>PCT-04</GpUnitId>
+      <BallotStyleId>STYLE-A</BallotStyleId>
+      <CVRContest>
+        <ContestId>Mayor</ContestId>
+        <Party><Name>ContestPartyMustNotLeak</Name></Party>
+        <CVRContestSelection>
+          <SelectionId>Alice</SelectionId>
+        </CVRContestSelection>
+      </CVRContest>
+    </CVRSnapshot>
+  </CVR>
+</CastVoteRecordReport>"""
+    df = aggregate_nist_or_hart_xml(xml_data, source_r2_key="raw/nist/snap_meta.xml")
+    assert len(df) == 1
+    row = df.iloc[0]
+    assert row["precinct_name"] == "PCT-04"
+    assert row["ballot_type"] == "STYLE-A"
+    assert row["contest_name"] == "Mayor"
+    assert row["selection_name"] == "Alice"
+    assert row["party"] == ""
+    assert int(row["votes"]) == 1

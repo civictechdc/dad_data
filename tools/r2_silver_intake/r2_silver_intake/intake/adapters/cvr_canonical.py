@@ -1144,6 +1144,62 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
     return s_name, is_wi, 0
 
 
+_XML_METADATA_SKIP_TAGS = frozenset(
+    {"contests", "cvrcontest", "contest", "cvrcontestselection", "selection", "option"}
+)
+_XML_CVR_DIRECT_SKIP_TAGS = _XML_METADATA_SKIP_TAGS | {"cvrsnapshot"}
+
+
+def _extract_xml_node_label(node: ET.Element) -> str:
+    """Extract a label from direct text, direct Name/Description child, or fallback Id child."""
+    direct = (node.text or "").strip()
+    if direct:
+        return direct
+    fallback_id = ""
+    for ch in node:
+        ct = _strip_ns(ch.tag).lower()
+        txt = (ch.text or "").strip()
+        if not txt:
+            continue
+        if ct in ("name", "description"):
+            return txt
+        if ct == "id" and not fallback_id:
+            fallback_id = txt
+    return fallback_id
+
+
+def _extract_xml_ballot_metadata(
+    root: ET.Element,
+    *,
+    skip_direct_tags: frozenset[str],
+    prec: str,
+    btype: str,
+    ballot_party: str,
+) -> tuple[str, str, str]:
+    """Scan non-contest metadata children of ``root`` for precinct, ballot type, and party."""
+    for child in root:
+        ct = _strip_ns(child.tag).lower()
+        if ct in skip_direct_tags:
+            continue
+        stack = [child]
+        while stack:
+            node = stack.pop()
+            t = _strip_ns(node.tag).lower()
+            if t in _XML_METADATA_SKIP_TAGS:
+                continue
+            if not prec and t in ("precinct", "gpunitid", "precinctsplit"):
+                prec = _extract_xml_node_label(node)
+            elif not btype and t in ("ballottype", "ballotstyleid", "batchid"):
+                btype = _extract_xml_node_label(node)
+            elif not ballot_party and t == "party":
+                ballot_party = _extract_xml_node_label(node)
+            if prec and btype and ballot_party:
+                return prec, btype, ballot_party
+            if len(node):
+                stack.extend(reversed(node))
+    return prec, btype, ballot_party
+
+
 def accumulate_nist_or_hart_xml_into(
     xml_bytes: bytes,
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]],
@@ -1153,26 +1209,30 @@ def accumulate_nist_or_hart_xml_into(
     for cvr in root.iter():
         if _strip_ns(cvr.tag).lower() not in ("cvr", "castvoterecord"):
             continue
-        prec = ""
-        btype = ""
-        for child in cvr:
-            ct = _strip_ns(child.tag).lower()
-            if ct == "cvrsnapshot":
-                continue
-            for node in child.iter():
-                t = _strip_ns(node.tag).lower()
-                if t in ("precinct", "gpunitid", "precinctsplit") and (node.text or "").strip():
-                    prec = prec or node.text.strip()
-                elif t in ("ballottype", "ballotstyleid", "batchid") and (node.text or "").strip():
-                    btype = btype or node.text.strip()
+        prec, btype, ballot_party = _extract_xml_ballot_metadata(
+            cvr,
+            skip_direct_tags=_XML_CVR_DIRECT_SKIP_TAGS,
+            prec="",
+            btype="",
+            ballot_party="",
+        )
         active_snap = _select_active_cvr_snapshot(cvr)
         if active_snap is not cvr:
-            for node in active_snap.iter():
-                t = _strip_ns(node.tag).lower()
-                if t in ("precinct", "gpunitid", "precinctsplit") and (node.text or "").strip():
-                    prec = prec or node.text.strip()
-                elif t in ("ballottype", "ballotstyleid", "batchid") and (node.text or "").strip():
-                    btype = btype or node.text.strip()
+            prec, btype, ballot_party = _extract_xml_ballot_metadata(
+                active_snap,
+                skip_direct_tags=_XML_METADATA_SKIP_TAGS,
+                prec=prec,
+                btype=btype,
+                ballot_party=ballot_party,
+            )
+        if ballot_party:
+            eff_btype = (
+                f"{btype}|{ballot_party}"
+                if (btype and ballot_party.lower() != btype.lower())
+                else (btype or ballot_party)
+            )
+        else:
+            eff_btype = btype
         for contest in active_snap.iter():
             if _strip_ns(contest.tag).lower() not in ("cvrcontest", "contest"):
                 continue
@@ -1199,7 +1259,7 @@ def accumulate_nist_or_hart_xml_into(
                         sels.append(("UNDERVOTE", False, True, False, n_under))
             c_name = c_display or c_id
             for s_name, is_over, is_under, is_wi, n_votes in sels:
-                counts[(prec, btype, c_name, s_name, "", is_over, is_under, is_wi)] += n_votes
+                counts[(prec, eff_btype, c_name, s_name, "", is_over, is_under, is_wi)] += n_votes
 
 
 def finalize_nist_or_hart_xml_counts(
