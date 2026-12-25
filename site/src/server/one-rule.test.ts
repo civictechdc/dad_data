@@ -99,6 +99,20 @@ test('states that file one report have state rates', async () => {
   assert.match(alaska.measures.find((m) => m.key === 'voters_per_pollworker')!.plainSentence, /worked out from county reports/);
 });
 
+test('a state is not said to have sent no poll workers when its offices did', async () => {
+  for (const { year, abbr, where } of everyStateYear()) {
+    const key = 'voters_per_pollworker';
+    if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
+    const [counties, towns] = [(store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr), store.vcuByStateYear.get(`${year}:${abbr}`) ?? []];
+    // Places where almost everyone votes by mail take nothing away from the state's number.
+    for (const c of counties) assert.match(getMetricFromCounty(c, key).missing!, /not_reported|none_to_count/, `${where} ${c.fips}`);
+    for (const v of towns) assert.match(getMetricFromVcu(v, key).missing!, /not_reported|none_to_count/, `${where} ${v.canonicalGeoId}`);
+  }
+  const mississippi = (await getStateDetail('MS', 2022))!.measures.find((m) => m.key === 'voters_per_pollworker')!;
+  assert.equal(mississippi.formattedValue, 'Not a real count');
+  assert.match(mississippi.plainSentence, /seem to be worked out/);
+});
+
 test('D.C. has one county, and both pages show the same rates', () => {
   for (const year of store.availableYears) {
     const dc = store.countyYearMap.get(`${year}:11001`);

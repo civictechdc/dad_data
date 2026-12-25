@@ -97,7 +97,7 @@ const PROBLEMS: Record<string, (year: number) => string> = {
   parts_above_zero: zeros,
   other_numbers: zeros,
   above_total: (year) => `The federal survey file for ${year} has reasons for taking voters off the list that add up to more than everyone taken off.`,
-  legal_minimum: (year) => `The federal survey file for ${year} has the same number of poll workers for each precinct or polling place in nearly all of the state, which looks like the legal minimum and not a count.`,
+  legal_minimum: (year) => `The federal survey file for ${year} has the same number of poll workers for each precinct or polling place in nearly all of the state, so it seems to be worked out and not counted.`,
   other_row: (year) => `The federal survey file for ${year} has some offices' numbers on other offices' rows.`,
   added_up_again: (year) => `The federal survey file for ${year} has totals that were added up with another office's numbers.`,
   zero_2006: (year) => `The federal survey file mixes up 0 and no answer in ${year}.`,
