@@ -116,6 +116,8 @@ export interface Metric {
   /** The share of the area's voters whose offices are in the value. */
   coverage: number;
   missing: Missing | null;
+  /** What about all the offices did file, where only the number that the rate divides by is missing. */
+  filed?: number;
 }
 
 export const noMetric = (missing: Missing, coverage = 0): Metric => ({ value: null, numerator: null, denominator: null, coverage, missing });
@@ -194,11 +196,13 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
   const { part, whole, isShare, tooFew, uses, within } = RATES[key];
+  const absent = (x: Count) => c[x] == null && !held?.has(kindOf(x));
   // Leaving out one count as wrong isn't why there is no rate where the other was never given.
-  if (held && uses.some((u) => held.has(u))) return [part, whole].some((x) => c[x] == null && !held.has(kindOf(x))) ? 'not_reported' : 'inconsistent';
+  if (held && uses.some((u) => held.has(u))) return absent(part) ? 'not_reported' : absent(whole) ? 'incomplete' : 'inconsistent';
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
-  if (n == null || of == null) return 'not_reported';
+  if (n == null) return 'not_reported';
+  if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
   if (isShare && n > of) return 'mismatch';
   if (within && !held?.has(kindOf(within)) && n > (c[within] ?? Infinity)) return 'mismatch';
@@ -216,9 +220,13 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   const { part, whole, scale } = RATES[key];
   const without = new Map<Missing, number>();
   let [numerator, denominator, used, unused, all] = [0, 0, 0, 0, false];
+  let [filed, filedBy, voters] = [0, 0, 0];
   for (const o of offices) {
     if (!isChecked(key, o.year)) return noMetric('other_years');
-    const why = whyUnusable(o, key, area === 'state' ? o.heldInState : o.held, o.rejected);
+    const held = area === 'state' ? o.heldInState : o.held;
+    const why = whyUnusable(o, key, held, o.rejected);
+    voters += o.size;
+    if (o[part] != null && !held.has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (why === null) {
       numerator += o[part]!;
       denominator += o[whole]!;
@@ -234,7 +242,8 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   if (denominator > 0 && coverage >= MIN_COVERAGE) {
     return { value: (numerator / denominator) * scale, numerator, denominator, coverage, missing: null };
   }
-  return noMetric(mainReason(without, denominator > 0), coverage);
+  const missing = mainReason(without, denominator > 0);
+  return { ...noMetric(missing, coverage), ...(missing === 'incomplete' && filedBy > 0 && filedBy >= voters * MIN_FULL_COVERAGE && { filed }) };
 }
 
 /** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */

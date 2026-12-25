@@ -22,14 +22,14 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await page.locator('main a.state-tile').count(), 51, 'The map must link 50 states and D.C.');
     assert.equal(await alaska.getAttribute('aria-label'), 'Alaska: 1.76%', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
-    assert.equal(alabama, 'Alabama: No number');
+    assert.equal(alabama, 'Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
     const [plain, hatched] = await page
       .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
       .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
     assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
-    await page.locator('main a.state-tile[href="/places/al"]:not([aria-label*="No number"])').waitFor({ timeout: 10_000 });
+    await page.locator('main a.state-tile[href="/places/al"][aria-label$="%"]').waitFor({ timeout: 10_000 });
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();

@@ -616,7 +616,7 @@ function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.confNotcTot = null;
   if (held.has('removed_not_voting')) c.removA12e = null;
   for (const key of Object.keys(RATES) as RateKey[]) {
-    if (!isChecked(key, c.year) || c.rates[key]?.missing === 'not_reported') continue;
+    if (!isChecked(key, c.year) || ['not_reported', 'incomplete'].includes(c.rates[key]?.missing ?? '')) continue;
     if (RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('inconsistent');
   }
   if (held.has('ballots')) {
@@ -1775,7 +1775,7 @@ function measureLine(store: CoreStore, key: string, year: number, metric: Metric
       metric.value === null
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
           ? `We have no number from any state for ${year}.`
-          : whyMissing(metric.missing ?? 'not_reported', key, year, place, filedBehind(key, held)).sentence
+          : whyMissing(metric.missing ?? 'not_reported', key, year, place, metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)).sentence
         : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place)].filter(Boolean).join(' '),
     wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
   };

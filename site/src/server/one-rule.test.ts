@@ -64,9 +64,9 @@ test('a state counts exactly the counties whose own pages show the rate', () => 
   for (const { year, abbr, where } of everyStateYear()) {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     const counties = (store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr);
+    // Offices that cross county lines, or whose numbers only traded rows, are in the state's rate and in no county's.
     if (!counties.length || offices.some((o) => !o.countyFips)) continue;
     for (const key of RATE_KEYS) {
-      // Offices that cross county lines, or whose numbers only traded rows, are in the state's rate and in no county's.
       const { uses } = RATES[key];
       if (offices.some((o) => uses.some((count) => o.held.has(count))) || counties.some((c) => c.heldBack?.counts.some((count) => uses.includes(count)))) continue;
       const m = computeStateMetric(store, abbr, year, key);
@@ -86,10 +86,16 @@ test('a number that an office sent in is never called "not reported"', () => {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     for (const key of RATE_KEYS) {
       if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
-      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole]);
+      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole] !== 0);
       assert.equal(sent.length, 0, `${where} ${key}`);
     }
   }
+});
+
+test('where only the number that a rate divides by is missing, the page shows the other one', async () => {
+  const alabama = (await getStateDetail('AL', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(alabama.formattedValue, 'Not reported in full');
+  assert.match(alabama.plainSentence, /^We have a count of rejected mail ballots in Alabama in 2024 \([\d,]+\), but no usable count of mail ballots sent back\./);
 });
 
 test('states that file one report have state rates', async () => {
