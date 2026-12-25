@@ -81,9 +81,16 @@ readings AS (
   SELECT numbers.eavs_row_id, 'more_than_the_voters', numbers.question, numbers.number, voters.registered
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
   JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
-  WHERE voters.registered >= 1000 AND numbers.number >= 3 * usual.number AND usual.years >= 2
-    AND ((numbers.question IN ('confnotc_tot', 'confnotc_unret') AND numbers.number >= 2 * voters.registered)
-      OR (numbers.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * numbers.number >= 5 * voters.registered))
+  WHERE usual.years >= 2 AND (
+    (voters.registered >= 1000 AND numbers.number >= 3 * usual.number
+      AND ((numbers.question IN ('confnotc_tot', 'confnotc_unret') AND numbers.number >= 2 * voters.registered)
+        OR (numbers.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * numbers.number >= 5 * voters.registered)))
+    -- Mail ballots, ways of voting and notices can really jump, and so can a state's own reasons for removals.
+    OR (numbers.number >= 300 AND numbers.number >= 10 * (usual.number + 1) AND voters.registered > 0 AND voters.registered >= coalesce(voters.ballots, 0)
+      AND numbers.section NOT IN ('mail', 'confnotc', 'turnout') AND numbers.question NOT LIKE 'remov_oth%'
+      AND (numbers.number >= voters.registered
+        OR (2 * numbers.number >= voters.registered AND numbers.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr'))))
+  )
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,

@@ -90,6 +90,7 @@ def other_office(where: str, other: str) -> str:
         (f"UPDATE survey_numbers SET number = number * 700 WHERE {OFFICE} = 'pollplace_ed_tot'", 0, ("voters_as_places", "pollplace_ed_tot")),
         (f"UPDATE survey_numbers SET number = number * 55 WHERE {OFFICE} = 'turnout_uocava'", 0, ("not_overseas_voters", "turnout_uocava")),
         (f"UPDATE survey_numbers SET number = number * 30 WHERE {OFFICE} = 'confnotc_tot'", 0, ("more_than_the_voters", "confnotc_tot")),
+        (f"UPDATE survey_numbers SET number = number * 60 WHERE {OFFICE} = 'reg_dup'", 0, ("more_than_the_voters", "reg_dup")),
         (f"UPDATE survey_numbers SET number = number / 1000 WHERE {IN_2016} = 'mail_ret'", 1, ("in_thousands", "mail_ret")),
         ("""DELETE FROM survey_numbers WHERE "Year" = 2016 AND number = 0""", 1, ("zeros_left_out", "all")),
         (
