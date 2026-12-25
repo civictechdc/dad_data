@@ -35,7 +35,7 @@ const QUIET = UNUSUAL.toLowerCase();
 
 /** Whether a measure is worked out from one of the place's unusual numbers. */
 const uses = (key: string, unusual: UnusualNumbers | null) =>
-  (isRateKey(key) ? [RATES[key].part, RATES[key].whole] : key === 'voters_per_pollworker' ? (['pollWorkers'] as const) : []).some((count) =>
+  (isRateKey(key) ? [RATES[key].part, RATES[key].whole] : key === 'voters_per_pollworker' ? (['pollWorkers', 'electionDay', 'earlyVoting', 'ballots'] as const) : []).some((count) =>
     unusual?.counts.includes(count),
   );
 
