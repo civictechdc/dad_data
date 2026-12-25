@@ -49,6 +49,7 @@ _BANNER_PLACEHOLDER_RE = re.compile(
 )
 _NO_DATA_HEADER_RE = re.compile(r"^no[\s_]?data(?:[_\s.]*\d+)?$", re.IGNORECASE)
 _SYNTH_HEADER_RE = re.compile(r"^(?:col_\d+|unnamed:\s*\d+)$", re.IGNORECASE)
+_PHANTOM_EXCEL_COL_RE = re.compile(r"^column\d+$", re.IGNORECASE)
 _HEX64_HEADER_RE = re.compile(r"^[0-9a-f]{64}(?:[_\s.-]|$)", re.IGNORECASE)
 _SHA_COMMENT_HEADER_RE = re.compile(r"^#[\s_]*sha[\s_]*256(?:sums?)?\b", re.IGNORECASE)
 _EMAIL_HEADER_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$", re.IGNORECASE)
@@ -1195,11 +1196,15 @@ def _normalize_excel_sheet_with_stats(
             ),
         )
 
-    # Drop trailing/phantom Unnamed or "No Data" columns holding only blanks/placeholders/spacers.
+    # Drop phantom Unnamed, "No Data", or Excel ColumnN columns holding only blanks/spacers.
     keep_cols: list[str] = []
     for col in data.columns:
         col_s = str(col).strip()
-        if col_s.startswith("Unnamed:") or _NO_DATA_HEADER_RE.match(col_s):
+        if (
+            col_s.startswith("Unnamed:")
+            or _NO_DATA_HEADER_RE.match(col_s)
+            or _PHANTOM_EXCEL_COL_RE.match(col_s)
+        ):
             vals = [_cell_str(v) for v in data[col].tolist()]
             if not any(
                 v and not _is_placeholder_cell(v) and not _ASTERISK_SPACER_RE.match(v) for v in vals

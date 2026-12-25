@@ -160,12 +160,17 @@ _META_COLS = frozenset(
         "choice_name",
         "contestid",
         "contest id",
+        "contest",
         "contestname",
         "contest name",
         "contest_name",
+        "county",
         "county_name",
         "county name",
         "countyname",
+        "discrepancy_reason",
+        "discrepancy reason",
+        "discrepancyreason",
         "storage_location",
         "storage location",
         "storagelocation",
@@ -273,8 +278,9 @@ CVR_META_CONTEST_RE = re.compile(
     r"ballots?|"
     r"ballot[\s_]?type(?:[\s_]?id)?|"
     r"choice[\s_]?name|"
-    r"contest[\s_]?name|"
-    r"county[\s_]?name|"
+    r"contest(?:[\s_]?name)?|"
+    r"county(?:[\s_]?name)?|"
+    r"discrepancy[\s_]?reason|"
     r"precinct[\s_]?name|"
     r"party[\s_]?id|"
     r"device[\s_]?serial|"

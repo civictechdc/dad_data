@@ -1271,3 +1271,21 @@ def test_nealmcb_co_rla_routing_serial_strip_and_xlsx_cvr_rejection(tmp_path: Pa
     )
     assert batch_res.silver_rows == 1
     assert "scanner_id" in pq.read_schema(batch_pq).names
+
+
+def test_excel_phantom_column_n_trim_and_cvr_meta_tokens() -> None:
+    """Trim empty ColumnN Excel padding while keeping data-bearing ColumnN and real titles."""
+    hdr = ["county_name", "Column1"] + [f"Column{i}" for i in range(2, 51)]
+    r1 = ["Adams", "kept_val"] + [""] * 49
+    r2 = ["Boulder", ""] + ["   "] * 49
+    raw_df = pd.DataFrame([hdr, r1, r2])
+    cleaned, receipt = _normalize_excel_sheet_with_stats(raw_df, sheet_name="Discrepancies")
+    assert list(cleaned.columns) == ["county_name", "Column1"]
+    assert cleaned["Column1"].tolist() == ["kept_val", ""]
+    assert receipt.col_count == 2
+
+    # Tight CVR meta token coverage (positive & negative controls).
+    for meta_tok in ("contest", "county", "Discrepancy Reason", "discrepancy_reason"):
+        assert is_cvr_meta_column(meta_tok) is True
+    for real_tok in ("County Commissioner", "District Contest", "Governor"):
+        assert is_cvr_meta_column(real_tok) is False
