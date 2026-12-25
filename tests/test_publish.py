@@ -243,6 +243,28 @@ def test_a_column_description_made_from_its_name_is_no_description():
     ]
 
 
+def test_a_column_is_described_only_when_its_contract_does_not():
+    columns = [{"name": "votes", "description": "Votes counted."}, {"name": "sites"}]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    publish.describe_columns(tables, {"t": {"votes": "Other text.", "sites": "Voting places."}})
+    assert [column["description"] for column in columns] == ["Votes counted.", "Voting places."]
+    for unknown in ({"t": {"gone": "Text."}}, {"gone": {"votes": "Text."}}):
+        with pytest.raises(KeyError, match="gone"):
+            publish.describe_columns(tables, unknown)
+
+
+def test_column_descriptions_are_sentences_about_known_tables():
+    columns = json.loads((publish.ROOT / "columns.json").read_text())
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    assert columns.keys() <= words.keys()
+    for name, texts in columns.items():
+        for column, text in texts.items():
+            assert not text[0].islower() and text.endswith((".", '."')), f"{name}.{column}"
+        if name in publish.CONTRACTS:
+            schema = json.loads(publish.CONTRACTS[name].read_text())["schema"][0]
+            assert texts.keys() <= {column["name"] for column in schema["properties"]}, name
+
+
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     words = json.loads((publish.ROOT / "wording.json").read_text())
     sources = json.loads((publish.ROOT / "publishers.json").read_text())

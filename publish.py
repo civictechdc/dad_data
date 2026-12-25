@@ -15,7 +15,8 @@ live file it was written for and its `file` the new one, so a reason never cover
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives. `wording.json` holds the plain text of each table, and
-`publishers.json` the publishers and licenses that it names. `--publish` and `--restore` need the storage keys
+`publishers.json` the publishers and licenses that it names. `columns.json` describes the columns whose
+own contract doesn't. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
@@ -247,6 +248,17 @@ def drop_placeholders(tables: list[dict]) -> None:
                 del column["description"]
             elif text:
                 column["description"] = UNIT.sub("", text)
+
+
+def describe_columns(tables: list[dict], columns: dict[str, dict[str, str]]) -> None:
+    """Describe the columns that `columns.json` names, unless their contract already does."""
+    published = {table["contract_object"]: table for table in tables}
+    for name, texts in columns.items():
+        properties = published[name]["contract"]["schema"][0]["properties"]
+        found = {column["name"]: column for column in properties}
+        for column, text in texts.items():
+            if not found[column].get("description"):
+                found[column]["description"] = text
 
 
 def replace_file(table: dict, file: Path) -> dict[str, Path]:
@@ -513,6 +525,7 @@ def publish_copies(
     add_wording(descriptor["tables"], wording)
     add_sources(descriptor, wording, json.loads((ROOT / "publishers.json").read_text()))
     drop_placeholders(descriptor["tables"])
+    describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
     bundle = build_external_generation_bundle(
         descriptor=descriptor,
