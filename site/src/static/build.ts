@@ -99,6 +99,11 @@ async function saveAnswers(): Promise<Page[]> {
     { path: '/explore', title: 'Chart and compare' },
     { path: '/wait-times', title: 'Live wait times' },
     { path: '/how-we-know', title: 'How we know' },
+    {
+      path: '/about',
+      title: 'About this site and how to use it',
+      description: 'Who this site is for, how to look up your county, and how to ask an AI assistant about it, step by step. No experience needed.',
+    },
     { path: '/search', title: 'Search' },
   );
 

@@ -8,7 +8,7 @@ import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { MIN_COVERAGE, MIN_FULL_COVERAGE } from '../../server/offices';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
-import { CONTACT_EMAIL, ERRATA_EDIT_URL, MADE_BY, REPO_URL, SITE_NAME, SPONSOR, usePageTitle } from '../site';
+import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
 /** The list of known errors is over a thousand lines long, so the page opens with the first few. */
@@ -286,21 +286,12 @@ export function MethodPage() {
           <section id="about" aria-labelledby="about-heading" className="dd-card p-6">
             <h2 id="about-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">About us</h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              {SITE_NAME} was made by{' '}
-              <a href={MADE_BY.url} className="text-[var(--blue)] underline">
-                {MADE_BY.name}
-              </a>{' '}
-              and sponsored by{' '}
-              <a href={SPONSOR.url} className="text-[var(--blue)] underline">
-                {SPONSOR.name}
-              </a>
-              .
-              It is not a government site. Who won plays no part in choosing the findings. The code,
-              the cleaning steps and the list of known errors are public.
+              Who made this site, who it is for, how to use it and how AI helped build it are all on one page.
+              Who won plays no part in choosing the findings.
             </p>
-            <a href={REPO_URL} className="inline-flex items-center min-h-[44px] text-[15px] font-semibold text-[var(--blue)] underline">
-              See the code on GitHub
-            </a>
+            <Link to="/about" className="inline-flex items-center min-h-[44px] text-[15px] font-semibold text-[var(--blue)] underline">
+              About this site
+            </Link>
           </section>
         </div>
       </div>
