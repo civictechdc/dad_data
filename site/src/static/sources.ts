@@ -67,7 +67,7 @@ export function loadParquetTable<T extends Row = Row>(
   columns?: string[],
   options?: LoadParquetOptions,
 ): Promise<T[]> {
-  const file = tableFile(__BUILD_ID__, tableKey(tableName, columns, options?.year));
+  const file = tableFile(__BUILD_ID__, tableKey(tableName, columns, options));
   return once(file, async () => {
     const saved = await getJson<SavedTable>(file);
     if (columns && columns.length > 0) {

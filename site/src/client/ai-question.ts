@@ -33,12 +33,12 @@ export function countyFacts(c: CountyDetailResponse): PlaceFacts {
       overTime.length > 0
         ? c.history.map((h) => `${h.year}: ${overTime.map((key) => `${label(key)}: ${h.shown[key] ?? 'No number'}`).join('; ')}`)
         : [],
-    notes: [...inconsistentNotes(c.inconsistent), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
+    notes: [...filedNotes(c.inconsistent), ...filedNotes(c.changed), ...(c.unknowns ?? [])].filter((n): n is string => Boolean(n)),
   };
 }
 
-/** The inconsistent numbers, next to what they conflict with. */
-function inconsistentNotes(data: InconsistentNumbers | null): string[] {
+/** The inconsistent or changed numbers, next to what they conflict with or what we use. */
+function filedNotes(data: InconsistentNumbers | null): string[] {
   if (!data) return [];
   const numbers = data.numbers.map((n) => `${n.label}: ${[`${n.filed} in the federal file`, ...n.others.map((o) => `${o.label}: ${o.value}`)].join('; ')}`);
   return [data.note, ...numbers, ...data.reasons];
@@ -56,7 +56,7 @@ export function stateFacts(s: StateDetailResponse): PlaceFacts {
     stateName: s.stateName,
     rules: s.rules,
     history: [],
-    notes: inconsistentNotes(s.inconsistent),
+    notes: [...filedNotes(s.inconsistent), ...filedNotes(s.changed)],
   };
 }
 

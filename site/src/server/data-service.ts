@@ -1,6 +1,7 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, listOf, reasonsFor, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
 import { addUp, filedCounts, isChecked, isRateKey, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
+import { changedInCounty, changedInState, changedInTown } from './changed-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -518,6 +519,7 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
       year,
       stateAbbr,
       code,
+      surveyRow: `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`,
       name: formatVcuDisplayName(name, { stateAbbr }).replace(/ - .* County$/, ''),
       countyFips: townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty,
       statewide: !inCounty && /^\d\d0*$/.test(code),
@@ -1168,6 +1170,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const officesByStateYear = new Map<string, Office[]>();
   const officesByCounty = new Map<string, Office[]>();
   const officeByCode = new Map<string, Office>();
+  const officeOfTown = new Map<VcuJurisdictionRow, Office>();
   for (const o of offices) {
     push(officesByStateYear, `${o.year}:${o.stateAbbr}`, o);
     if (o.countyFips) push(officesByCounty, `${o.year}:${o.countyFips}`, o);
@@ -1179,6 +1182,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     finishTown(row, rates);
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
+    officeOfTown.set(row, office);
     // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
     rejectWithTables(office, rates);
@@ -1276,6 +1280,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     vcuByStateYear,
     vcuByCountyYear,
     officesByStateYear,
+    officeOfTown,
     mart1ByStateYear,
     mart5ByStateYear,
     scoreStateByStateYear,
@@ -2008,6 +2013,7 @@ export async function getStateDetail(
       reportingTier: str(sc?.completeness_tier) || 'unscored',
     },
     heldBack: heldBack && { counts: heldBack.counts, note: heldBack.note },
+    changed: await changedInState(store, abbr, st.name, year),
     inconsistent: heldBack && {
       note: heldBack.note,
       numbers: describeFiled(heldBack, { years: new Map([year - 4, year - 2, year + 2, year + 4].map((y) => [y, stateNumbers(store, abbr, y)])), year }, { ballots: outsideBallots(store, abbr, year) }),
@@ -2289,6 +2295,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     districtCongress: await newestCongress(store),
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
+    changed: await changedInCounty(store, rec),
     inconsistent: inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))),
     shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
@@ -2463,6 +2470,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     canCompare,
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
+    changed: await changedInTown(store, town),
     inconsistent: inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))),
     shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,

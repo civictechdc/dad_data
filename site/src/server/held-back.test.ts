@@ -3,6 +3,7 @@ import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
+import { loadChanges } from './changed-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { loadErrata } from './sources.js';
@@ -286,4 +287,33 @@ test('The evidence for many places is cut down to the place on the page', () => 
   );
   assert.equal(evidenceFor(text, 2012, 'TX', []), 'Too many ballots, vs. the votes. The state adds up to 14.');
   assert.equal(evidenceFor('One place (5 vs 4).', 2012, 'TX', []), 'One place (5 vs 4).');
+});
+
+test('A page shows the numbers we changed, as the federal file has them, with the reason', async () => {
+  // Peru's 1,286 voters are on Norway's row in the 2012 file, and Peru's row has 230.
+  const peru = (await getTownDetail('2301758270', 2012))!.changed!;
+  const voters = peru.numbers.find((n) => n.label === 'Registered voters')!;
+  assert.equal(voters.filed, '230');
+  assert.deepEqual(voters.others, [{ label: 'What we use', value: '1,286' }]);
+  assert.ok(peru.reasons.some((r) => /^Registered voters: .*on the row of Norway/.test(r)));
+
+  const oxford = (await getCountyDetail('23017', 2012))!;
+  const total = oxford.changed!.numbers.find((n) => n.label === 'Registered voters')!;
+  assert.equal(total.others[0]!.value, oxford.shown.registered);
+  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.id === '2301758270'));
+
+  assert.equal((await getTownDetail('2301758270', 2016))!.changed, null, 'nothing changed there that year');
+});
+
+test('Every changed number belongs to an office that the site knows', async () => {
+  const store = await getCoreStore();
+  const rows = new Set([...store.officesByStateYear.values()].flat().map((o) => o.surveyRow));
+  let changed = 0;
+  for (const year of store.availableYears) {
+    for (const row of (await loadChanges(year)).keys()) {
+      assert.ok(rows.has(row), row);
+      changed += 1;
+    }
+  }
+  assert.ok(changed > 1000, `${changed} rows`);
 });
