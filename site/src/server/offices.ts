@@ -24,7 +24,7 @@ export const OFFICE_COLUMNS = {
   pollWorkers: 'pworker_tot',
 } as const;
 
-type Count = keyof typeof OFFICE_COLUMNS;
+export type Count = keyof typeof OFFICE_COLUMNS;
 export type OfficeCounts = Partial<Record<Count, number | null>>;
 
 export type RateKey =
@@ -125,6 +125,8 @@ export interface Office extends OfficeCounts {
   stateAbbr: string;
   /** The survey's code for the office. */
   code: string;
+  /** The survey table's name for the row, without the number at its end. */
+  surveyRow: string;
   name: string;
   /** Null where the office covers more than one county, or its county isn't known. */
   countyFips: string | null;
@@ -155,7 +157,7 @@ export function readCounts(row: Record<string, unknown>): OfficeCounts {
 }
 
 /** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
-const kindOf = (count: Count) =>
+export const kindOf = (count: Count) =>
   (count.startsWith('provisional') ? 'provisional' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
 
 /** The answer behind each kind of number. "mail" and "polling" are groups, and their parts are here one by one. */
@@ -174,6 +176,9 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['drop_boxes', 'dropBoxes'],
   ['provisional', 'provisionalRejected'],
 ];
+
+/** An office's number as the survey table has it, even where the state's own count takes its place. */
+export const surveyNumber = (o: Office, count: Count): number | null => o.replaced[kindOf(count) as keyof OfficialCounts] ?? o[count] ?? null;
 
 /** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
 export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {

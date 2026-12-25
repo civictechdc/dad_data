@@ -14,6 +14,7 @@ import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
 import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { townPath } from '../places.js';
+import { loadChanges } from '../server/changed-numbers.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
 import { catalogFile, savedAnswer, tableFile, type SavedTable } from './files.js';
@@ -137,6 +138,8 @@ async function saveAnswers(): Promise<Page[]> {
     '/api/places/states',
   );
   for (const year of map.availableYears) {
+    // Pages for older elections are put together in the browser, from the tables read here.
+    await loadChanges(year);
     await save(`/api/places/states?year=${year}`);
     for (const m of map.measureOptions) await save(`/api/places/states?year=${year}&measure=${m.key}`);
   }

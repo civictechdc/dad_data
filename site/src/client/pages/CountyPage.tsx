@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
 import type { CountyDetailResponse } from '../../server/types';
-import { Count, InconsistentBox } from '../components/Inconsistent';
+import { ChangedBox, Count, InconsistentBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -153,6 +153,7 @@ export function CountyPage() {
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
 
           {data.crossingCity && (
             <p className="mt-5 mb-0 text-[15px] text-[var(--ink-soft)]">

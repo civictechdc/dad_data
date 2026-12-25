@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
-import { Count, InconsistentBox } from '../components/Inconsistent';
+import { ChangedBox, Count, InconsistentBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -126,6 +126,7 @@ export function TownPage() {
           </dl>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
         </div>
       </header>
 

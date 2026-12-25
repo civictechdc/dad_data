@@ -536,6 +536,12 @@ export interface InconsistentNumbers {
   reasons: string[];
 }
 
+/** What a place's page says about the numbers that our tables changed. */
+export interface ChangedNumbers extends InconsistentNumbers {
+  /** The cities and towns behind a county's changed totals. */
+  places: Array<{ name: string; id: string }>;
+}
+
 export interface StateMeasureCompare {
   key: string;
   topicSlug: string;
@@ -625,6 +631,7 @@ export interface TownDetailResponse {
   summarySentence: string;
   heldBack: HeldBack | null;
   inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   measures: StateMeasureCompare[];
@@ -680,6 +687,7 @@ export interface StateDetailResponse {
   /** The totals that conflict with other records, and why. */
   heldBack: { counts: HeldCount[]; note: string } | null;
   inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
   findings: FindingCardSummary[];
@@ -739,6 +747,7 @@ export interface CountyDetailResponse {
   pworkerStatutoryFloorFlag?: boolean;
   heldBack: HeldBack | null;
   inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   unknowns?: string[];

@@ -89,8 +89,16 @@ export function catalogRecords(catalog: Json): (id: string, alias: string, limit
   };
 }
 
-/** Names one read of a table: the table, the columns and, if only one was asked for, the year. */
-export function tableKey(tableName: string, columns?: string[], year?: number): string {
+/** Which rows of a table to read. The columns must include the ones named here. */
+export interface RowChoice {
+  /** Only this year's rows. */
+  year?: number;
+  /** Only the rows about these survey questions. */
+  questions?: readonly string[];
+}
+
+/** Names one read of a table: the table, the columns and, if only some were asked for, the rows. */
+export function tableKey(tableName: string, columns?: string[], { year, questions }: RowChoice = {}): string {
   const key = columns && columns.length > 0 ? `${tableName}::${columns.join(',')}` : tableName;
-  return year === undefined ? key : `${key}::${year}`;
+  return [key, ...(year === undefined ? [] : [year]), ...(questions ? [questions.join(',')] : [])].join('::');
 }

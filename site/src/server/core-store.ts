@@ -382,6 +382,8 @@ export interface CoreStore {
   vcuByCountyYear: Map<string, VcuJurisdictionRow[]>;
   /** Every survey row, by year and state. State and national rates add these up. */
   officesByStateYear: Map<string, Office[]>;
+  /** The survey's own row for each city or town. */
+  officeOfTown: Map<VcuJurisdictionRow, Office>;
   mart1ByStateYear: Map<string, Record<string, any>>;
   mart5ByStateYear: Map<string, Record<string, any>>;
   scoreStateByStateYear: Map<string, Record<string, any>>;
