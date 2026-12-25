@@ -64,6 +64,7 @@ from r2_silver_intake.intake.adapters.tabular import (
 from r2_silver_intake.intake.oracle import detect_pii_zip_members, extract_election_years
 from r2_silver_intake.intake.registry import detect_pii_columns, normalize_col_name
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text, sniff_csv_header_and_dialect
+from r2_silver_intake.io_utils import detect_bomless_utf16
 
 # Re-export canonical GIS/GeoJSON schema alias matching silver/v1/geojson/.
 GEOJSON_CANONICAL_COLUMNS: tuple[str, ...] = GEOJSON_FEATURES_COLUMNS
@@ -771,25 +772,33 @@ def _iter_decoded_text_lines_from_path(path: Path) -> tuple[list[str], Iterable[
 
     with _open_bin() as bfh:
         max_lines = 10
-        max_bytes = 524_288
         line_limit = 16_384
         max_drain_per_line = 2_097_152
-        magic2 = bfh.read(2)
-        if not magic2:
+        try:
+            probe = bfh.read(4096)
+        except (EOFError, OSError, zlib.error):
+            probe = b""
+        if not probe:
             sample = b""
-        elif magic2 in (b"\xff\xfe", b"\xfe\xff"):
-            try:
-                sample = magic2 + bfh.read(max(max_bytes - len(magic2), 0))
-            except (EOFError, OSError, zlib.error):
-                sample = magic2
         else:
-            sample = _read_bounded_lines_fh(
-                bfh,
-                prefix=magic2,
-                max_lines=max_lines,
-                line_limit=line_limit,
-                max_drain_per_line=max_drain_per_line,
-            )
+            utf16_enc = _detect_utf16_encoding(probe)
+            if utf16_enc is not None:
+                sample = _read_bounded_utf16_lines_fh(
+                    bfh,
+                    encoding=utf16_enc,
+                    prefix=probe,
+                    max_lines=max_lines,
+                    line_limit=line_limit,
+                    max_drain_per_line=max_drain_per_line,
+                )
+            else:
+                sample = _read_bounded_lines_fh(
+                    bfh,
+                    prefix=probe,
+                    max_lines=max_lines,
+                    line_limit=line_limit,
+                    max_drain_per_line=max_drain_per_line,
+                )
 
     # Validate non-binary & decode sample via shared strict guard.
     sample_text = decode_text_bytes(sample)
@@ -797,6 +806,8 @@ def _iter_decoded_text_lines_from_path(path: Path) -> tuple[list[str], Iterable[
 
     if sample[:2] in (b"\xff\xfe", b"\xfe\xff"):
         enc = "utf-16"
+    elif (bomless_enc := detect_bomless_utf16(sample)) is not None:
+        enc = bomless_enc
     elif sample[:3] == b"\xef\xbb\xbf":
         enc = "utf-8-sig"
     else:
@@ -1903,6 +1914,142 @@ class _DecompressLineReader:
         return data
 
 
+def _trim_incomplete_utf8_tail(data: bytes) -> bytes:
+    """Drop 1..3 trailing bytes of a split multi-byte UTF-8 sequence at a byte cut."""
+    if not data:
+        return data
+    for trim in range(min(4, len(data))):
+        cand = data[: len(data) - trim] if trim else data
+        try:
+            cand.decode("utf-8")
+            return cand
+        except UnicodeDecodeError as exc:
+            if exc.end == len(cand) and exc.reason == "unexpected end of data":
+                continue
+            return data
+    return data
+
+
+def _detect_utf16_encoding(prefix: bytes) -> str | None:
+    """Detect UTF-16LE/BE from BOM or alternating-NUL BOM-less heuristic."""
+    if prefix[:2] == b"\xff\xfe":
+        return "utf-16-le"
+    if prefix[:2] == b"\xfe\xff":
+        return "utf-16-be"
+    return detect_bomless_utf16(prefix)
+
+
+def _find_aligned_seq(buf: bytes | bytearray, needle: bytes, start: int = 0) -> int:
+    """Find ``needle`` strictly at an even byte offset inside UTF-16 byte buffers."""
+    pos = start if (start % 2 == 0) else start + 1
+    while True:
+        idx = buf.find(needle, pos)
+        if idx < 0:
+            return -1
+        if idx % 2 == 0:
+            return idx
+        pos = idx + 1
+
+
+def _read_bounded_utf16_lines_fh(
+    bfh: Any,
+    *,
+    encoding: str,
+    prefix: bytes = b"",
+    max_lines: int = 10,
+    line_limit: int = 16_384,
+    max_drain_per_line: int = 2_097_152,
+) -> bytes:
+    """Read up to ``max_lines`` 2-byte-aligned UTF-16LE/BE lines with bounded draining."""
+    nl = b"\n\x00" if encoding == "utf-16-le" else b"\x00\n"
+    cr = b"\r\x00" if encoding == "utf-16-le" else b"\x00\r"
+    even_limit = max(2, line_limit - (line_limit % 2))
+    out: list[bytes] = []
+    carry = b""
+    buf = bytearray()
+
+    if prefix[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        out.append(prefix[:2])
+        rem = prefix[2:]
+    else:
+        rem = prefix
+    if len(rem) % 2 == 1:
+        carry = rem[-1:]
+        buf.extend(rem[:-1])
+    else:
+        buf.extend(rem)
+
+    eof = False
+
+    def _refill() -> bool:
+        nonlocal carry, eof
+        if eof:
+            return False
+        try:
+            chunk = bfh.read(65_536)
+        except (EOFError, OSError, zlib.error):
+            eof = True
+            return False
+        if not chunk:
+            eof = True
+            return False
+        data = carry + chunk
+        if len(data) % 2 == 1:
+            carry = data[-1:]
+            buf.extend(data[:-1])
+        else:
+            carry = b""
+            buf.extend(data)
+        return True
+
+    lines_done = 0
+    while lines_done < max_lines:
+        kept = bytearray()
+        drained = 0
+        hit_nl = False
+        while True:
+            if not buf and not _refill():
+                break
+            nl_idx = _find_aligned_seq(buf, nl)
+            if nl_idx >= 0:
+                seg_end = nl_idx + 2
+                if len(kept) < even_limit:
+                    need = even_limit - len(kept)
+                    if seg_end <= need:
+                        kept.extend(buf[:seg_end])
+                    else:
+                        kept.extend(buf[:need])
+                del buf[:seg_end]
+                hit_nl = True
+                break
+            # No newline yet: consume whole even-aligned buffer into kept / drain counter.
+            take_bytes = len(buf)
+            if len(kept) < even_limit:
+                need = even_limit - len(kept)
+                if take_bytes <= need:
+                    kept.extend(buf)
+                else:
+                    kept.extend(buf[:need])
+                    drained += take_bytes - need
+            else:
+                drained += take_bytes
+            buf.clear()
+            if drained >= max_drain_per_line:
+                break
+        if kept:
+            if hit_nl and not (len(kept) >= 2 and kept[-2:] == nl):
+                while len(kept) >= 2 and kept[-2:] in (cr, nl):
+                    del kept[-2:]
+                kept.extend(nl)
+            out.append(bytes(kept))
+            lines_done += 1
+        elif eof:
+            break
+        if not hit_nl:
+            break
+    return b"".join(out)
+
+
 def _read_bounded_lines_fh(
     bfh: Any,
     *,
@@ -1915,6 +2062,8 @@ def _read_bounded_lines_fh(
 
     Drains any remainder of an ultra-wide line in bounded chunks (capped at
     ``max_drain_per_line``) so subsequent header rows are always reached.
+    Trims incomplete trailing UTF-8 sequences when truncating mid-line so
+    ``sample.decode("utf-8")`` never falls back to ``cp1252`` mojibake.
     """
     out: list[bytes] = []
     buf = prefix
@@ -1925,7 +2074,8 @@ def _read_bounded_lines_fh(
             raw_line = buf[: nl_idx + 1]
             buf = buf[nl_idx + 1 :]
             if len(raw_line) > line_limit:
-                raw_line = raw_line[:line_limit].rstrip(b"\r\n") + b"\n"
+                trimmed = _trim_incomplete_utf8_tail(raw_line[:line_limit].rstrip(b"\r\n"))
+                raw_line = trimmed + b"\n"
             out.append(raw_line)
             lines_done += 1
             continue
@@ -1961,7 +2111,10 @@ def _read_bounded_lines_fh(
                 break
         if kept:
             if hit_nl and not kept.endswith(b"\n"):
-                out.append(bytes(kept).rstrip(b"\r\n") + b"\n")
+                trimmed = _trim_incomplete_utf8_tail(bytes(kept).rstrip(b"\r\n"))
+                out.append(trimmed + b"\n")
+            elif not hit_nl and len(kept) >= line_limit:
+                out.append(_trim_incomplete_utf8_tail(bytes(kept)))
             else:
                 out.append(bytes(kept))
             lines_done += 1
@@ -1981,31 +2134,38 @@ def read_zip_member_head_bytes(
 ) -> bytes:
     """Read up to ``max_lines`` logical lines (``line_limit`` bytes each) from a ZIP member.
 
-    Handles plain, gzip, bz2, and UTF-16 streams safely so ultra-wide multi-row Dominion CVR
-    headers (>260 KiB per line) always reach Row 3 without raising ``EOFError``.
+    Handles plain, gzip, bz2, and UTF-16LE/BE (BOM and BOM-less) streams safely so
+    ultra-wide multi-row Dominion CVR headers (>260 KiB per line) always reach Row 3
+    without raising ``EOFError`` or shifting UTF-16 byte alignment.
     """
+    del max_bytes  # Kept in signature for backwards compatibility.
     with zf.open(member_name, "r") as raw_fh:
         magic = raw_fh.read(3)
         if not magic:
             return b""
         if magic[:2] == b"\x1f\x8b" or magic[:3] == b"BZh":
             kind = "gzip" if magic[:2] == b"\x1f\x8b" else "bz2"
-            reader = _DecompressLineReader(raw_fh, kind=kind, initial=magic)
-            lead = reader.read(2)
-            if lead in (b"\xff\xfe", b"\xfe\xff"):
-                return lead + reader.read(max(max_bytes - len(lead), 0))
-            return _read_bounded_lines_fh(
-                reader,
-                prefix=lead,
+            reader: Any = _DecompressLineReader(raw_fh, kind=kind, initial=magic)
+            probe = reader.read(4096)
+            stream: Any = reader
+        else:
+            probe = magic + raw_fh.read(4093)
+            stream = raw_fh
+        if not probe:
+            return b""
+        utf16_enc = _detect_utf16_encoding(probe)
+        if utf16_enc is not None:
+            return _read_bounded_utf16_lines_fh(
+                stream,
+                encoding=utf16_enc,
+                prefix=probe,
                 max_lines=max_lines,
                 line_limit=line_limit,
                 max_drain_per_line=max_drain_per_line,
             )
-        if magic[:2] in (b"\xff\xfe", b"\xfe\xff"):
-            return magic + raw_fh.read(max(max_bytes - len(magic), 0))
         return _read_bounded_lines_fh(
-            raw_fh,
-            prefix=magic,
+            stream,
+            prefix=probe,
             max_lines=max_lines,
             line_limit=line_limit,
             max_drain_per_line=max_drain_per_line,

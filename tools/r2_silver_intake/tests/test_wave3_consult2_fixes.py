@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 
 from r2_silver_intake.cli._runner_common import (
+    _census_fips_pack_expr,
     duckdb_spatial_to_geojson_parquet,
     sniff_cvr_format_from_lines,
     sniff_cvr_zip_vendor_format,
@@ -23,7 +24,10 @@ from r2_silver_intake.cli._runner_common import (
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_json_and_rescues import run_phase_a_json_structured
 from r2_silver_intake.cli.normalize_r2_private_enclave import _process_single_private_file
-from r2_silver_intake.cli.normalize_r2_silver import run_geojson_family
+from r2_silver_intake.cli.normalize_r2_silver import (
+    run_geojson_family,
+    run_tabular_cluster_family,
+)
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     _iter_decoded_text_lines_from_path,
     _looks_dominion_4row_lines,
@@ -38,14 +42,17 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
+    parse_geojson_features,
     validate_state_bbox,
 )
+from r2_silver_intake.intake.adapters.json_structured import parse_structured_json_table
 from r2_silver_intake.intake.adapters.tabular import (
     _normalize_excel_sheet_with_stats,
     detect_excel_header_row,
     drop_subtotal_rows,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
+from r2_silver_intake.io_utils import decode_text_bytes
 
 
 def _make_burlington_versionless_lines(n_contests: int = 5840, n_ballots: int = 60) -> list[str]:
@@ -615,3 +622,255 @@ def test_m5_multistate_shard_superset_vs_single_state_swap() -> None:
     res_swap = validate_state_bbox(swap_2_states, state_abbr="WY")
     assert res_swap["valid"] is False
     assert res_swap["reason"] == "zero_state_match_swap:WY"
+
+    # Mid-Atlantic tight cluster (>=5 overlapping state bboxes, <8 deg lon & <6 deg lat)
+    # tagged WY MUST STILL hard-fail zero_state_match_swap:WY!
+    mid_atlantic_points = [
+        _geo_row(-77.03, 38.90, "raw/wy/midatl.geojson", "dc"),  # DC/MD/VA
+        _geo_row(-75.80, 39.65, "raw/wy/midatl.geojson", "de"),  # DE/MD/PA
+        _geo_row(-75.20, 39.90, "raw/wy/midatl.geojson", "nj"),  # NJ/PA
+        _geo_row(-76.50, 39.30, "raw/wy/midatl.geojson", "md"),  # MD
+        _geo_row(-75.55, 39.74, "raw/wy/midatl.geojson", "pa"),  # DE/PA/NJ
+    ]
+    res_midatl = validate_state_bbox(pd.DataFrame(mid_atlantic_points), state_abbr="WY")
+    assert len(res_midatl["distinct_states_hit"]) >= 5
+    assert res_midatl["valid"] is False
+    assert res_midatl["reason"] == "zero_state_match_swap:WY"
+
+
+# ---------------------------------------------------------------------------
+# Blind Reviewer Finding 7: Comprehensive edge-case regression suite
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "enc,bom",
+    [
+        ("utf-16-le", b"\xff\xfe"),
+        ("utf-16-be", b"\xfe\xff"),
+        ("utf-16-le", b""),
+        ("utf-16-be", b""),
+    ],
+)
+@pytest.mark.parametrize("compressed", [False, True])
+def test_r1_ultrawide_utf16_bom_and_bomless_readers(
+    tmp_path: Path, enc: str, bom: bytes, compressed: bool
+) -> None:
+    lines = _make_burlington_versionless_lines(n_contests=5848, n_ballots=6)
+    text = "\n".join(lines) + "\n"
+    raw_u16 = bom + text.encode(enc)
+    assert len(raw_u16) > 600_000
+    payload = gzip.compress(raw_u16) if compressed else raw_u16
+    ext = ".csv.gz" if compressed else ".csv"
+
+    # Disk reader (_iter_decoded_text_lines_from_path)
+    fpath = tmp_path / f"u16_{enc}_{bool(bom)}_{compressed}{ext}"
+    fpath.write_bytes(payload)
+    head_lines, stream = _iter_decoded_text_lines_from_path(fpath)
+    assert len(head_lines) >= 6
+    assert is_dominion_4row_header_lines(head_lines) is True
+    # Confirm line generator yields valid decoded text with zero replacement corruption.
+    first_gen_line = next(iter(stream))
+    assert "Burlington General Election 2024" in first_gen_line
+
+    # ZIP member reader (read_zip_member_head_bytes)
+    zp = tmp_path / f"u16_{enc}_{bool(bom)}_{compressed}.zip"
+    member = f"burl{ext}"
+    with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(member, payload)
+    with zipfile.ZipFile(zp, "r") as zf:
+        head_bytes = read_zip_member_head_bytes(zf, member)
+    decoded_lines = decode_text_bytes(head_bytes).splitlines()
+    assert len(decoded_lines) >= 6
+    assert is_dominion_4row_header_lines(decoded_lines) is True
+
+
+def test_r1_utf8_multibyte_straddling_line_limit_no_mojibake(tmp_path: Path) -> None:
+    # Place 2-byte UTF-8 'é' and 'ñ' right across byte offset 16_384.
+    prefix_ascii = "A" * 16_383
+    line0 = f"{prefix_ascii}éñ_tail\n"
+    line1 = "Precinct,Candidate\n"
+    line2 = "San José,Peña\n"
+    fpath = tmp_path / "utf8_cut.csv"
+    fpath.write_bytes((line0 + line1 + line2).encode("utf-8"))
+
+    head_lines, stream = _iter_decoded_text_lines_from_path(fpath)
+    assert len(head_lines) == 3
+    all_lines = list(stream)
+    assert "San José,Peña" in all_lines[2]
+    assert "Ã©" not in all_lines[2]
+    assert "Ã±" not in all_lines[2]
+
+
+def test_r1_standard_versioned_dominion_sniff() -> None:
+    lines = [
+        '"Election","5.7.17.9","","","","",""',
+        '"","","","President (Vote For=1)","President (Vote For=1)","",""',
+        '"","","","Alice","Bob","",""',
+        '"CvrNumber","TabulatorNum","BatchId","RecordId","ImprintedId","CountingGroup","BallotType"',
+        '"1","1","1","1","IMP1","Mail","BT1"',
+    ]
+    vfmt, delim = sniff_cvr_format_from_lines(lines, r2_key="raw/co/dom_v57.csv")
+    assert vfmt == "dominion_csv_4row"
+    assert delim == ","
+
+
+def test_r1_yes_no_measures_and_floor_boundary_parity(tmp_path: Path) -> None:
+    contract_path = (
+        Path(__file__).resolve().parents[1]
+        / "r2_silver_intake"
+        / "intake"
+        / "contracts"
+        / "silver_cvr_canonical.odcs.json"
+    )
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    quality = {q["id"]: q["query"] for q in contract["schema"][0]["quality"]}
+    sql = quality["cvr-no-binary-selection-collapse"]
+
+    # Boundary: total_votes=5050, bin_votes=50.
+    # FLOOR(5050 * 0.01) = 50 -> GREATEST(50, 50) = 50 -> 50 >= 50 => FAIL in BOTH ODCS and audit!
+    # Also 'Yes'/'No' ballot measure with 5000 votes must PASS cleanly!
+    df = pd.DataFrame(
+        [
+            _cvr_row("raw/nj/boundary.csv", "1", 50),
+            _cvr_row("raw/nj/boundary.csv", "Alice", 5000),
+            _cvr_row("raw/nj/yesno.csv", "Yes", 3000),
+            _cvr_row("raw/nj/yesno.csv", "No", 2000),
+        ]
+    )
+    con = duckdb.connect()
+    con.register("cvr_b", df)
+    hits = con.execute(sql.replace("${table}", "cvr_b")).fetchall()[0][0]
+    assert hits == 1
+
+    silver_root = tmp_path / "silver" / "v1"
+    write_silver_parquet(
+        df,
+        silver_root / "cvr_canonical" / "parity.parquet",
+        expected_columns=CVR_CANONICAL_COLUMNS,
+        arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
+        source_urls=["r2://bucket/raw/nj/boundary.csv"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/nj/boundary.csv": "b" * 64, "raw/nj/yesno.csv": "c" * 64},
+    )
+    audit = audit_silver_directory(silver_root)
+    bin_fails = [f for f in audit["p0_failures"] if f["gate"] == "cvr_binary_selection_collapse"]
+    assert [f["source_r2_key"] for f in bin_fails] == ["raw/nj/boundary.csv"]
+
+
+def test_r1_census_fips_no_truncation_and_double_nan_safe() -> None:
+    con = duckdb.connect()
+    expr_str = _census_fips_pack_expr("COUNTYFP20", "VARCHAR")
+    expr_dbl = _census_fips_pack_expr("COUNTYFP20", "DOUBLE")
+    expr_num = _census_fips_pack_expr("COUNTYFP20", "BIGINT")
+
+    # VARCHAR wider than 3 chars must NOT right-truncate ('08001' -> '08001').
+    res_str = con.execute(
+        f"SELECT {expr_str} FROM (VALUES ('08001'), ('1'), ('')) t(COUNTYFP20)"
+    ).fetchall()
+    assert [r[0] for r in res_str] == ["08001", "001", None]
+
+    # DOUBLE NaN / Inf must yield NULL cleanly instead of ConversionException.
+    res_dbl = con.execute(
+        f"SELECT {expr_dbl} FROM "
+        "(VALUES (1.0::DOUBLE), ('NaN'::DOUBLE), ('Inf'::DOUBLE)) t(COUNTYFP20)"
+    ).fetchall()
+    assert [r[0] for r in res_dbl] == ["001", None, None]
+
+    # BIGINT wider than 3 digits must NOT right-truncate.
+    res_num = con.execute(
+        f"SELECT {expr_num} FROM (VALUES (8001::BIGINT), (7::BIGINT)) t(COUNTYFP20)"
+    ).fetchall()
+    assert [r[0] for r in res_num] == ["8001", "007"]
+
+
+def test_r1_excel_header_row_18_leading_blanks_no_value_error() -> None:
+    rows = [["", "", ""]] * 18 + [["Precinct", "Candidate A", "Candidate B"], ["P01", "10", "20"]]
+    raw_df = pd.DataFrame(rows)
+    assert detect_excel_header_row(raw_df) == 18
+
+
+def test_r1_run_tabular_cluster_family_excel_per_sheet_subtotals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "Sheet1"
+    ws1.append(["County", "Votes"])
+    ws1.append(["Alpha", 10])
+    ws1.append(["Alpha - Total", 10])
+    ws2 = wb.create_sheet("Sheet2")
+    ws2.append(["Precinct", "Ballots"])
+    ws2.append(["P01", 5])
+    ws2.append(["Cumulative", 5])
+    ws2.append(["Totals", 5])
+    ws2.append(["P02", 7])
+    xlsx_path = tmp_path / "slco.xlsx"
+    wb.save(xlsx_path)
+    raw = xlsx_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    import r2_silver_intake.cli.normalize_r2_silver as mod_sil
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(raw)
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_sil, "_fetch_or_reuse_raw", _fake_fetch)
+    stage = tmp_path / "stage_xl"
+    stage.mkdir(parents=True, exist_ok=True)
+    rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": "raw/ut/slco.xlsx",
+                "sha256": sha,
+                "stored_bytes": len(raw),
+                "source_group": "ut_slco",
+                "header_sig": "sig1",
+                "license_class": "open_academic_civic",
+            }
+        ],
+        family="excel",
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 1
+    pq_path = stage / "silver" / "v1" / "excel" / "ut_slco__sig1.parquet"
+    assert pq_path.is_file()
+    df = pd.read_parquet(pq_path)
+    assert len(df) == 3
+    assert "Alpha - Total" not in set(df["county"].dropna().astype(str))
+    assert "Cumulative" not in set(df["precinct"].dropna().astype(str))
+    assert "Totals" not in set(df["precinct"].dropna().astype(str))
+    rec = json.loads(pq_path.with_name(pq_path.name + ".sha256.json").read_text(encoding="utf-8"))
+    assert rec["extra_meta"]["subtotals_dropped"] == 3
+
+
+def test_r1_geojson_and_structured_json_truncation_attrs() -> None:
+    gj_payload = {
+        "type": "FeatureCollection",
+        "exceededTransferLimit": True,
+        "features": [
+            {
+                "type": "Feature",
+                "id": "1",
+                "properties": {"name": "P01"},
+                "geometry": {"type": "Point", "coordinates": [-104.99, 39.74]},
+            }
+        ],
+    }
+    gdf = parse_geojson_features(gj_payload, source_r2_key="raw/co/gj_trunc.geojson")
+    assert gdf.attrs.get("exceeded_transfer_limit") is True
+    assert gdf.attrs["source_gaps"][0]["source_r2_key"] == "raw/co/gj_trunc.geojson"
+
+    tab_payload = {
+        "exceededTransferLimit": True,
+        "features": [{"attributes": {"OBJECTID": 1, "NAME": "P01"}}],
+    }
+    tdf = parse_structured_json_table(tab_payload, source_r2_key="raw/co/tab_trunc.json")
+    assert tdf.attrs.get("exceeded_transfer_limit") is True
+    assert tdf.attrs["source_gaps"][0]["source_r2_key"] == "raw/co/tab_trunc.json"

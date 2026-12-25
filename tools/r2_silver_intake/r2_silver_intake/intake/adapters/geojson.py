@@ -470,6 +470,10 @@ def validate_state_bbox(
     in_state = 0
     in_us = 0
     states_hit: set[str] = set()
+    us_lon_min: float | None = None
+    us_lat_min: float | None = None
+    us_lon_max: float | None = None
+    us_lat_max: float | None = None
     samples: list[dict[str, float]] = []
     samples_out_of_us: list[dict[str, float]] = []
     for rec in df[["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]].to_dict("records"):
@@ -485,6 +489,10 @@ def validate_state_bbox(
         if us_ok:
             in_us += 1
             states_hit.update(_matching_us_states(lo0, la0, lo1, la1))
+            us_lon_min = lo0 if us_lon_min is None else min(us_lon_min, lo0)
+            us_lat_min = la0 if us_lat_min is None else min(us_lat_min, la0)
+            us_lon_max = lo1 if us_lon_max is None else max(us_lon_max, lo1)
+            us_lat_max = la1 if us_lat_max is None else max(us_lat_max, la1)
         elif len(samples_out_of_us) < 5:
             samples_out_of_us.append(
                 {"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1}
@@ -528,11 +536,18 @@ def validate_state_bbox(
     multi_state_superset = False
     warning = ""
     reason = ""
+    lon_span = (
+        (us_lon_max - us_lon_min) if (us_lon_min is not None and us_lon_max is not None) else 0.0
+    )
+    lat_span = (
+        (us_lat_max - us_lat_min) if (us_lat_min is not None and us_lat_max is not None) else 0.0
+    )
+    is_wide_multistate = len(states_hit) >= 5 and (lon_span >= 8.0 or lat_span >= 6.0)
     if in_us_ratio < min_in_bbox_ratio:
         valid = False
         reason = "out_of_us_bbox"
     elif norm_state and in_state == 0:
-        if len(states_hit) >= 5:
+        if is_wide_multistate:
             valid = True
             multi_state_superset = True
             warning = f"multi_state_superset:{norm_state}"
@@ -614,6 +629,28 @@ def deduplicate_gis_features(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     return out.loc[:, list(GEOJSON_FEATURES_COLUMNS)], removed
 
 
+def detect_arcgis_truncation(
+    obj: Any,
+    *,
+    source_r2_key: str,
+    feature_count: int,
+) -> dict[str, Any] | None:
+    """Return a ``ddk.source_gaps``-compatible record when ArcGIS sets ``exceededTransferLimit``."""
+    if not isinstance(obj, dict) or obj.get("exceededTransferLimit") is not True:
+        return None
+    return {
+        "source_r2_key": source_r2_key,
+        "gap_reason": "incomplete_acquisition",
+        "observed_status": "incomplete_acquisition",
+        "expected_count": None,
+        "observed_count": int(feature_count),
+        "exceeded_transfer_limit": True,
+        "detail": (
+            f"ArcGIS response reported exceededTransferLimit=true after {feature_count} features."
+        ),
+    }
+
+
 def parse_geojson_features(
     payload: bytes | dict[str, Any],
     *,
@@ -676,7 +713,14 @@ def parse_geojson_features(
         )
     if not rows:
         return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-    return pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    truncation_gap = detect_arcgis_truncation(
+        obj, source_r2_key=source_r2_key, feature_count=len(out_df)
+    )
+    if truncation_gap is not None:
+        out_df.attrs["source_gaps"] = [truncation_gap]
+        out_df.attrs["exceeded_transfer_limit"] = True
+    return out_df
 
 
 __all__ = [
@@ -686,6 +730,7 @@ __all__ = [
     "_iter_geom_coords",
     "compute_antimeridian_safe_centroid",
     "deduplicate_gis_features",
+    "detect_arcgis_truncation",
     "extract_geojson_crs",
     "extract_source_crs_from_meta",
     "normalize_crs_string",

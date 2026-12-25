@@ -37,6 +37,7 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
     _iter_geom_coords,
     compute_antimeridian_safe_centroid,
+    detect_arcgis_truncation,
     extract_geojson_crs,
     normalize_crs_string,
     reproject_geojson_geometries_duckdb,
@@ -1125,28 +1126,6 @@ def topojson_to_geojson(obj: dict[str, Any]) -> dict[str, Any]:
     return fc
 
 
-def detect_arcgis_truncation(
-    obj: Any,
-    *,
-    source_r2_key: str,
-    feature_count: int,
-) -> dict[str, Any] | None:
-    """Return a ``ddk.source_gaps``-compatible record when ArcGIS sets ``exceededTransferLimit``."""
-    if not isinstance(obj, dict) or obj.get("exceededTransferLimit") is not True:
-        return None
-    return {
-        "source_r2_key": source_r2_key,
-        "gap_reason": "incomplete_acquisition",
-        "observed_status": "incomplete_acquisition",
-        "expected_count": None,
-        "observed_count": int(feature_count),
-        "exceeded_transfer_limit": True,
-        "detail": (
-            f"ArcGIS response reported exceededTransferLimit=true after {feature_count} features."
-        ),
-    }
-
-
 def _scrub_nested_drop_keys(value: Any, drop_norm: frozenset[str]) -> Any:
     if not drop_norm:
         return value
@@ -1741,7 +1720,14 @@ def parse_structured_json_table(
     existing_prov = [c for c in prov.columns if c in df.columns]
     if existing_prov:
         df = df.drop(columns=existing_prov)
-    return pd.concat([df.reset_index(drop=True), prov], axis=1)
+    out_df = pd.concat([df.reset_index(drop=True), prov], axis=1)
+    truncation_gap = detect_arcgis_truncation(
+        obj, source_r2_key=source_r2_key, feature_count=len(out_df)
+    )
+    if truncation_gap is not None:
+        out_df.attrs["source_gaps"] = [truncation_gap]
+        out_df.attrs["exceeded_transfer_limit"] = True
+    return out_df
 
 
 def _is_arcgis_service_catalog(obj: Any) -> bool:

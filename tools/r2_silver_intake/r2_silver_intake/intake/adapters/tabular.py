@@ -639,6 +639,8 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 20) ->
         return first_non_blank
 
     candidate_end = min(n_scan, 18)
+    if first_non_blank >= candidate_end:
+        return first_non_blank
     max_text_in_window = max(stats[i][1] for i in range(first_non_blank, candidate_end))
     first_non_empty, first_text, _, _ = stats[first_non_blank]
 

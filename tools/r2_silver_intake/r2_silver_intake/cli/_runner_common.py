@@ -1054,15 +1054,18 @@ def _census_fips_pack_expr(col_name: str, col_type: str) -> str:
     width = _CENSUS_FIPS_PAD_WIDTHS[m.group(1).upper()]
     ct = (col_type or "").upper()
     if any(tok in ct for tok in _NUMERIC_DUCKDB_TYPES):
+        val_expr = f"CAST(TRY_CAST({ident} AS BIGINT) AS VARCHAR)"
         return (
-            f"CASE WHEN {ident} IS NULL THEN NULL "
-            f"ELSE LPAD(CAST(CAST({ident} AS BIGINT) AS VARCHAR), {width}, '0') END"
+            f"CASE WHEN TRY_CAST({ident} AS BIGINT) IS NULL THEN NULL "
+            f"ELSE LPAD({val_expr}, CAST(GREATEST(length({val_expr}), {width}) AS INTEGER), '0') "
+            f"END"
         )
     if "VARCHAR" in ct or "CHAR" in ct or "TEXT" in ct:
+        trimmed = f"trim(CAST({ident} AS VARCHAR))"
         return (
-            f"CASE WHEN {ident} IS NULL OR trim(CAST({ident} AS VARCHAR)) = '' THEN NULL "
-            f"WHEN regexp_matches(trim(CAST({ident} AS VARCHAR)), '^[0-9]+$') "
-            f"THEN LPAD(trim(CAST({ident} AS VARCHAR)), {width}, '0') "
+            f"CASE WHEN {ident} IS NULL OR {trimmed} = '' THEN NULL "
+            f"WHEN regexp_matches({trimmed}, '^[0-9]+$') "
+            f"THEN LPAD({trimmed}, CAST(GREATEST(length({trimmed}), {width}) AS INTEGER), '0') "
             f"ELSE CAST({ident} AS VARCHAR) END"
         )
     return ident
