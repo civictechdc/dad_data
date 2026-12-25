@@ -2416,3 +2416,415 @@ def test_archives_json_zip_only_stale_resumes_cleanly(tmp_path: Path) -> None:
     )
     assert rep2["summary"]["archives_resumed"] == 1
     assert rep2["summary"]["archives_processed"] == 0
+
+
+def _make_hart_verity_xml(
+    precinct: str, ballot_type: str, choice: str, *, overvotes: int = 0
+) -> bytes:
+    over_xml = f"<Overvotes>{overvotes}</Overvotes>" if overvotes else ""
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<Cvr xmlns="http://tempuri.org/CVRDesign.xsd">'
+        f"<PrecinctSplit>{precinct}</PrecinctSplit>"
+        f"<BallotType>{ballot_type}</BallotType>"
+        "<Contests>"
+        "<Contest>"
+        "<Name>President</Name>"
+        "<Options>"
+        f"<Option><Name>{choice}</Name><Value>1</Value></Option>"
+        "</Options>"
+        f"{over_xml}"
+        "</Contest>"
+        "</Contests>"
+        "</Cvr>"
+    ).encode("utf-8")
+
+
+def _sort_cvr_df(df: Any) -> Any:
+    key_cols = [c for c in CVR_CANONICAL_COLUMNS if c != "votes"]
+    return df.loc[:, list(CVR_CANONICAL_COLUMNS)].sort_values(key_cols).reset_index(drop=True)
+
+
+def test_cvr_zip_hart_xml_parity_and_corrupt_skip(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import _sanitize_cvr_frame, parse_cvr_zip
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        aggregate_cvr_zip_bytes,
+        aggregate_nist_or_hart_xml,
+    )
+
+    xml_items = [
+        ("ballot_001.xml", _make_hart_verity_xml("P1", "Mail", "Alice")),
+        ("ballot_002.xml", _make_hart_verity_xml("P1", "Mail", "Bob")),
+        ("ballot_003.xml", _make_hart_verity_xml("P2", "InPerson", "Alice", overvotes=1)),
+    ]
+    gz_xml = _make_hart_verity_xml("P2", "InPerson", "Alice")
+
+    zip_with_gz_and_corrupt = tmp_path / "hart_mixed.zip"
+    with zipfile.ZipFile(zip_with_gz_and_corrupt, "w") as zf:
+        for name, raw in xml_items:
+            zf.writestr(name, raw)
+        zf.writestr("ballot_004.xml.gz", gzip.compress(gz_xml))
+        zf.writestr("ballot_bad.xml", b"<Cvr><broken")
+
+    expected_parts = [
+        aggregate_nist_or_hart_xml(
+            raw,
+            source_r2_key="raw/tx/hart_mixed.zip",
+            source_sha256="1" * 64,
+            jurisdiction_name="TX",
+            election_label="2024",
+            reconciled_vs_official=False,
+        )
+        for _, raw in [*xml_items, ("ballot_004.xml", gz_xml)]
+    ]
+    expected_df = _sanitize_cvr_frame(
+        pd.concat(expected_parts, ignore_index=True),
+        source_trust="unverified_third_party_mirror",
+    )
+
+    got_df = parse_cvr_zip(
+        zip_with_gz_and_corrupt,
+        source_r2_key="raw/tx/hart_mixed.zip",
+        source_sha256="1" * 64,
+        state_abbr="TX",
+        cycle=2024,
+    )
+    pd.testing.assert_frame_equal(_sort_cvr_df(got_df), _sort_cvr_df(expected_df))
+    assert int(got_df["votes"].sum()) == 5
+
+    plain_buf = io.BytesIO()
+    with zipfile.ZipFile(plain_buf, "w") as zf:
+        for name, raw in xml_items:
+            zf.writestr(name, raw)
+    expected_plain = _sanitize_cvr_frame(
+        pd.concat(
+            [
+                aggregate_nist_or_hart_xml(
+                    raw,
+                    source_r2_key="raw/tx/hart_plain.zip",
+                    source_sha256="2" * 64,
+                    jurisdiction_name="TX",
+                    election_label="2024",
+                    reconciled_vs_official=False,
+                )
+                for _, raw in xml_items
+            ],
+            ignore_index=True,
+        ),
+        source_trust="unverified_third_party_mirror",
+    )
+    got_bytes_df = aggregate_cvr_zip_bytes(
+        plain_buf.getvalue(),
+        source_r2_key="raw/tx/hart_plain.zip",
+        vendor_format="hart_or_nist_xml",
+        source_sha256="2" * 64,
+        jurisdiction_name="TX",
+        election_label="2024",
+    )
+    pd.testing.assert_frame_equal(_sort_cvr_df(got_bytes_df), _sort_cvr_df(expected_plain))
+
+
+def test_cvr_zip_dominion_json_cross_file_rcv_manifest_and_macomb(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+    from r2_silver_intake.intake.adapters.cvr_canonical import aggregate_cvr_zip_bytes
+
+    manifests = {
+        "ContestManifest.json": {"List": [{"Id": 10, "Description": "City Council"}]},
+        "CandidateManifest.json": {
+            "List": [
+                {"Id": 101, "Description": "Alice"},
+                {"Id": 102, "Description": "Bob"},
+            ]
+        },
+        "PrecinctPortionManifest.json": {"List": [{"Id": 1, "Description": "Ward 1"}]},
+        "CountingGroupManifest.json": {"List": [{"Id": 9, "Description": "Mail"}]},
+    }
+    event_manifest = {
+        "List": [
+            {
+                "Description": "Sample County 2022 General",
+                "Jurisdiction": "Sample County",
+                "ElectionDate": "20221108",
+            }
+        ]
+    }
+    # Ballot 1 only contains Rank 1; Ballot 2 contains Rank 2 for the SAME contest.
+    # Shared ranks_by_contest promotes Rank 1 on Ballot 1 to Mail|rcv_rank_1!
+    ballot_1 = {
+        "ElectionDate": "20221108",
+        "Sessions": [
+            {
+                "CountingGroupId": "9",
+                "Original": {
+                    "PrecinctPortionId": "1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {
+                                    "Id": 10,
+                                    "Marks": [{"CandidateId": 101, "IsVote": True, "Rank": 1}],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    ballot_2 = {
+        "Sessions": [
+            {
+                "CountingGroupId": "9",
+                "Original": {
+                    "PrecinctPortionId": "1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {
+                                    "Id": 10,
+                                    "Marks": [{"CandidateId": 102, "IsVote": True, "Rank": 2}],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    macomb_jsonl = "\n".join(
+        [
+            json.dumps(
+                {
+                    "_record_type": "event_header",
+                    "election_date": "2024-11-05",
+                    "contests": [
+                        {
+                            "id": "C1",
+                            "name": "Mayor",
+                            "candidates": [{"id": "K1", "displayName": "Carol"}],
+                        }
+                    ],
+                }
+            ),
+            json.dumps(
+                {
+                    "ballotInternalUuid": "2024-11-05_PCT01_0001",
+                    "votes": [
+                        {
+                            "contestId": "C1",
+                            "votedFor": [
+                                {"candidateInContest": {"id": "K1", "displayName": "Carol"}}
+                            ],
+                        }
+                    ],
+                }
+            ),
+        ]
+    )
+
+    dom_zip = tmp_path / "dom_rcv_mixed.zip"
+    with zipfile.ZipFile(dom_zip, "w") as zf:
+        for name, doc in manifests.items():
+            zf.writestr(name, json.dumps(doc))
+        zf.writestr("ElectionEventManifest.json", json.dumps(event_manifest))
+        zf.writestr("CvrExport_0.json", json.dumps(ballot_1))
+        zf.writestr("CvrExport_1.json.gz", gzip.compress(json.dumps(ballot_2).encode("utf-8")))
+        zf.writestr("macomb_sample.json", macomb_jsonl)
+
+    got_zip = parse_cvr_zip(
+        dom_zip, source_r2_key="raw/test/dom_rcv_mixed.zip", source_sha256="3" * 64
+    )
+    assert set(got_zip["vendor_format"]) == {"dominion_json_cvr", "macomb_ballot_verifier_jsonl"}
+    dom_rows = got_zip.loc[got_zip["vendor_format"] == "dominion_json_cvr"]
+    assert set(dom_rows["contest_name"]) == {"City Council"}
+    assert set(dom_rows["precinct_name"]) == {"Ward 1"}
+    assert set(dom_rows["ballot_type"]) == {"Mail|rcv_rank_1", "Mail|rcv_rank_2"}
+    assert set(dom_rows["election_label"]) == {"2022"}
+    assert int(dom_rows["votes"].sum()) == 2
+    mac_rows = got_zip.loc[got_zip["vendor_format"] == "macomb_ballot_verifier_jsonl"]
+    assert int(mac_rows["votes"].sum()) == 1
+
+    # Also verify aggregate_cvr_zip_bytes uses ElectionEventManifest + shared RCV ranks.
+    dom_only_buf = io.BytesIO()
+    with zipfile.ZipFile(dom_only_buf, "w") as zf:
+        for name, doc in manifests.items():
+            zf.writestr(name, json.dumps(doc))
+        zf.writestr("ElectionEventManifest.json", json.dumps(event_manifest))
+        zf.writestr("CvrExport_0.json", json.dumps(ballot_1))
+        zf.writestr("CvrExport_1.json", json.dumps(ballot_2))
+
+    got_bytes = aggregate_cvr_zip_bytes(
+        dom_only_buf.getvalue(),
+        source_r2_key="raw/test/dom_rcv_only.zip",
+        vendor_format="dominion_json_cvr",
+        source_sha256="4" * 64,
+    )
+    assert set(got_bytes["ballot_type"]) == {"Mail|rcv_rank_1", "Mail|rcv_rank_2"}
+    assert set(got_bytes["jurisdiction_name"]) == {"Sample County"}
+    assert set(got_bytes["election_label"]) == {"2022"}
+    assert int(got_bytes["votes"].sum()) == 2
+    assert pd.api.types.is_integer_dtype(got_bytes["votes"])
+
+
+def test_cvr_zip_and_tar_path_traversal_blocked(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+
+    evil_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("../evil.xml", _make_hart_verity_xml("P1", "Mail", "Alice"))
+    with pytest.raises(ValueError, match="Unsafe"):
+        parse_cvr_zip(evil_zip, source_r2_key="raw/test/evil.zip")
+
+    evil_tar = tmp_path / "evil.tar.xz"
+    raw = _make_hart_verity_xml("P1", "Mail", "Alice")
+    with tarfile.open(evil_tar, "w:xz") as tf:
+        info = tarfile.TarInfo(name="../evil.xml")
+        info.size = len(raw)
+        tf.addfile(info, io.BytesIO(raw))
+    with pytest.raises(ValueError, match="Unsafe"):
+        parse_rcv_tar_xz(evil_tar, source_r2_key="raw/test/evil.tar.xz")
+
+
+def test_chunked_and_private_cvr_stream_xml_and_dominion_parity(tmp_path: Path) -> None:
+    from r2_silver_intake.cli.normalize_r2_chunked import _stream_cvr_tar_path, _stream_cvr_zip_path
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _parse_private_cvr_zip
+
+    manifests = {
+        "ContestManifest.json": {"List": [{"Id": 5, "Description": "School Board"}]},
+        "CandidateManifest.json": {
+            "List": [
+                {"Id": 51, "Description": "Dana"},
+                {"Id": 52, "Description": "Eli"},
+            ]
+        },
+    }
+    b1 = {
+        "ElectionDate": "20231107",
+        "Sessions": [
+            {
+                "CountingGroupId": "Early",
+                "Original": {
+                    "PrecinctPortionId": "P1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {"Id": 5, "Marks": [{"CandidateId": 51, "IsVote": True, "Rank": 1}]}
+                            ]
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    b2 = {
+        "Sessions": [
+            {
+                "CountingGroupId": "Early",
+                "Original": {
+                    "PrecinctPortionId": "P1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {"Id": 5, "Marks": [{"CandidateId": 52, "IsVote": True, "Rank": 2}]}
+                            ]
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+    xml_a = _make_hart_verity_xml("P1", "Early", "Dana")
+    xml_b = _make_hart_verity_xml("P2", "Mail", "Eli")
+
+    zpath = tmp_path / "combo.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        for name, doc in manifests.items():
+            zf.writestr(name, json.dumps(doc))
+        zf.writestr("b1.json", json.dumps(b1))
+        zf.writestr("b2.json.gz", gzip.compress(json.dumps(b2).encode("utf-8")))
+        zf.writestr("h1.xml", xml_a)
+        zf.writestr("h2.xml.gz", gzip.compress(xml_b))
+
+    tpath = tmp_path / "combo.tar.gz"
+    with tarfile.open(tpath, "w:gz") as tf:
+        for name, doc in manifests.items():
+            raw = json.dumps(doc).encode("utf-8")
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(raw)
+            tf.addfile(ti, io.BytesIO(raw))
+        for name, raw in (
+            ("b1.json", json.dumps(b1).encode("utf-8")),
+            ("b2.json.gz", gzip.compress(json.dumps(b2).encode("utf-8"))),
+            ("h1.xml", xml_a),
+            ("h2.xml.gz", gzip.compress(xml_b)),
+        ):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(raw)
+            tf.addfile(ti, io.BytesIO(raw))
+
+    tmp_work = tmp_path / "work"
+    tmp_work.mkdir()
+
+    for df in (
+        _stream_cvr_zip_path(
+            zpath,
+            source_r2_key="raw/test/combo.zip",
+            source_sha256="5" * 64,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_work,
+            jurisdiction_name="Test County",
+        ),
+        _stream_cvr_tar_path(
+            tpath,
+            source_r2_key="raw/test/combo.tar.gz",
+            source_sha256="5" * 64,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_work,
+            jurisdiction_name="Test County",
+        ),
+        _parse_private_cvr_zip(
+            zpath,
+            source_r2_key="raw/test/combo.zip",
+            source_sha256="5" * 64,
+            state_abbr="CO",
+            cycle=0,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_work,
+        ),
+    ):
+        assert int(df["votes"].sum()) == 4
+        dom = df.loc[df["vendor_format"] == "dominion_json_cvr"]
+        assert set(dom["ballot_type"]) == {"Early|rcv_rank_1", "Early|rcv_rank_2"}
+        assert set(dom["election_label"]) == {"2023"}
+        assert set(dom["contest_name"]) == {"School Board"}
+        xml = df.loc[df["vendor_format"] == "hart_or_nist_xml"]
+        assert int(xml["votes"].sum()) == 2
+
+
+def test_cvr_zip_5000_hart_xml_benchmark(tmp_path: Path) -> None:
+    import time
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+
+    payload_a = _make_hart_verity_xml("P1", "Mail", "Alice")
+    payload_b = _make_hart_verity_xml("P2", "InPerson", "Bob")
+    zip_path = tmp_path / "hart_5000.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        for i in range(5000):
+            zf.writestr(f"ballot_{i:05d}.xml", payload_a if i % 2 == 0 else payload_b)
+
+    t0 = time.perf_counter()
+    df = parse_cvr_zip(
+        zip_path,
+        source_r2_key="raw/tx/hart_5000.zip",
+        source_sha256="9" * 64,
+        state_abbr="TX",
+        cycle=2024,
+    )
+    elapsed = time.perf_counter() - t0
+    assert int(df["votes"].sum()) == 5000
+    assert elapsed < 3.0, f"Expected 5000-member Hart XML ZIP in <3.0s, took {elapsed:.2f}s"

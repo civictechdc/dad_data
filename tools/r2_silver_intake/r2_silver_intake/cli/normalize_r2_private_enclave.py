@@ -126,14 +126,17 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    accumulate_dominion_json_cvr_into,
+    accumulate_nist_or_hart_xml_into,
     aggregate_dominion_4row_csv,
-    aggregate_dominion_json_cvr,
     aggregate_ess_flat_csv,
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     apply_candidacy_id_lookup,
     decode_text_bytes,
+    finalize_dominion_json_counts,
+    finalize_nist_or_hart_xml_counts,
     is_cvr_lookup_member,
     load_candidacy_id_lookup,
 )
@@ -1920,6 +1923,13 @@ def _parse_private_cvr_zip(
     precincts: dict[str, str] = dict(outer_lookups[2]) if outer_lookups else {}
     groups: dict[str, str] = dict(outer_lookups[3]) if outer_lookups else {}
     eff_label = str(cycle) if cycle > 0 else ""
+    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+        Counter()
+    )
+    dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    dom_election_hint = ""
+    dom_jur_hint = ""
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         clean_names = [m for m in zf.namelist() if not is_macos_junk_member(m)]
@@ -2023,15 +2033,8 @@ def _parse_private_cvr_zip(
                         raw_xml = gzip.decompress(raw_xml)
                     elif raw_xml[:3] == b"BZh":
                         raw_xml = bz2.decompress(raw_xml)
-                    part = aggregate_nist_or_hart_xml(
-                        raw_xml,
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_trust=source_trust,
-                        jurisdiction_name=state_abbr,
-                        election_label=eff_label,
-                        reconciled_vs_official=False,
-                    )
+                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                    continue
                 elif base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
                     raw_j = zf.read(name)
                     if raw_j[:2] == b"\x1f\x8b":
@@ -2054,19 +2057,20 @@ def _parse_private_cvr_zip(
                             reconciled_vs_official=False,
                         )
                     else:
-                        part = aggregate_dominion_json_cvr(
+                        hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                             raw_j,
-                            source_r2_key=source_r2_key,
-                            source_sha256=source_sha256,
-                            source_trust=source_trust,
-                            jurisdiction_name=state_abbr,
-                            election_label=eff_label,
+                            dom_raw_counts,
+                            dom_ranks_by_contest,
                             contest_lookup=contests,
                             candidate_lookup=candidates,
                             precinct_lookup=precincts,
                             counting_group_lookup=groups,
-                            reconciled_vs_official=False,
                         )
+                        if not dom_election_hint and hint_label:
+                            dom_election_hint = hint_label
+                        if not dom_jur_hint and hint_jur:
+                            dom_jur_hint = hint_jur
+                        continue
                 elif base_no_comp.endswith((".csv", ".tsv", ".txt", ".cvr")):
                     with zf.open(name, "r") as zfh:
                         tmp_member = _write_stream_to_safe_path(
@@ -2093,6 +2097,31 @@ def _parse_private_cvr_zip(
                 if tmp_member is not None:
                     tmp_member.unlink(missing_ok=True)
 
+    if xml_counts:
+        xml_df = finalize_nist_or_hart_xml_counts(
+            xml_counts,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=state_abbr,
+            election_label=eff_label,
+            reconciled_vs_official=False,
+        )
+        if not xml_df.empty:
+            frames.append(xml_df)
+    if dom_raw_counts:
+        dom_df = finalize_dominion_json_counts(
+            dom_raw_counts,
+            dom_ranks_by_contest,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=state_abbr or dom_jur_hint,
+            election_label=eff_label or dom_election_hint,
+            reconciled_vs_official=False,
+        )
+        if not dom_df.empty:
+            frames.append(dom_df)
     if not frames:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     collapsed = _collapse_cvr_frames(frames)

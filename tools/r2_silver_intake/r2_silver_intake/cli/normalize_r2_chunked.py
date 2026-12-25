@@ -90,6 +90,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _load_dominion_zip_lookups,
     _sheet_looks_dominion_4row,
+    accumulate_dominion_json_cvr_into,
+    accumulate_nist_or_hart_xml_into,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
     aggregate_ess_flat_csv,
@@ -97,6 +99,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
+    finalize_dominion_json_counts,
+    finalize_nist_or_hart_xml_counts,
     is_cvr_meta_column,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -1105,6 +1109,13 @@ def _stream_cvr_zip_path(
 ) -> pd.DataFrame:
     """Stream one CVR ZIP archive from disk (including nested ZIPs) with bounded RAM & disk."""
     frames: list[pd.DataFrame] = []
+    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+        Counter()
+    )
+    dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    dom_election_hint = ""
+    dom_jur_hint = ""
     try:
         zf_ctx = zipfile.ZipFile(zip_path, "r")
     except zipfile.BadZipFile:
@@ -1169,18 +1180,14 @@ def _stream_cvr_zip_path(
                         )
                     finally:
                         xls_path.unlink(missing_ok=True)
-                elif nl.endswith((".xml", ".xml.gz")):
+                elif nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
                     raw_xml = zf.read(info)
                     if raw_xml[:2] == b"\x1f\x8b":
                         raw_xml = gzip.decompress(raw_xml)
-                    part_df = aggregate_nist_or_hart_xml(
-                        raw_xml,
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_trust=source_trust,
-                        jurisdiction_name=jurisdiction_name,
-                        reconciled_vs_official=False,
-                    )
+                    elif raw_xml[:3] == b"BZh":
+                        raw_xml = bz2.decompress(raw_xml)
+                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                    continue
                 elif nl.endswith((".jsonl", ".jsonl.gz")):
                     with zf.open(info, "r") as member_fh:
                         part_df = _aggregate_cvr_delimited_stream(
@@ -1190,10 +1197,12 @@ def _stream_cvr_zip_path(
                             source_trust=source_trust,
                             jurisdiction_name=jurisdiction_name,
                         )
-                elif nl.endswith((".json", ".json.gz")):
+                elif nl.endswith((".json", ".json.gz", ".json.bz2")):
                     raw_json = zf.read(info)
                     if raw_json[:2] == b"\x1f\x8b":
                         raw_json = gzip.decompress(raw_json)
+                    elif raw_json[:3] == b"BZh":
+                        raw_json = bz2.decompress(raw_json)
                     if (
                         b'"_record_type"' in raw_json[:2048]
                         or b'"ballotInternalUuid"' in raw_json[:2048]
@@ -1207,18 +1216,20 @@ def _stream_cvr_zip_path(
                             reconciled_vs_official=False,
                         )
                     else:
-                        part_df = aggregate_dominion_json_cvr(
+                        hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                             raw_json,
-                            source_r2_key=source_r2_key,
-                            source_sha256=source_sha256,
-                            source_trust=source_trust,
-                            jurisdiction_name=jurisdiction_name,
+                            dom_raw_counts,
+                            dom_ranks_by_contest,
                             contest_lookup=c_map,
                             candidate_lookup=cand_map,
                             precinct_lookup=p_map,
                             counting_group_lookup=cg_map,
-                            reconciled_vs_official=False,
                         )
+                        if not dom_election_hint and hint_label:
+                            dom_election_hint = hint_label
+                        if not dom_jur_hint and hint_jur:
+                            dom_jur_hint = hint_jur
+                        continue
                 elif nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
                     with zf.open(info, "r") as member_fh:
                         part_df = _aggregate_cvr_delimited_stream(
@@ -1236,6 +1247,30 @@ def _stream_cvr_zip_path(
                 if len(frames) >= 64:
                     frames = [_collapse_cvr_frames(frames)]
 
+    if xml_counts:
+        xml_df = finalize_nist_or_hart_xml_counts(
+            xml_counts,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name,
+            reconciled_vs_official=False,
+        )
+        if not xml_df.empty:
+            frames.append(xml_df)
+    if dom_raw_counts:
+        dom_df = finalize_dominion_json_counts(
+            dom_raw_counts,
+            dom_ranks_by_contest,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name or dom_jur_hint,
+            election_label=dom_election_hint,
+            reconciled_vs_official=False,
+        )
+        if not dom_df.empty:
+            frames.append(dom_df)
     return _collapse_cvr_frames(frames)
 
 
@@ -1250,6 +1285,28 @@ def _stream_cvr_tar_path(
 ) -> pd.DataFrame:
     """Stream one `.tar` / `.tar.gz` CVR archive member-by-member."""
     frames: list[pd.DataFrame] = []
+    c_map: dict[str, str] = {}
+    cand_map: dict[str, str] = {}
+    p_map: dict[str, str] = {}
+    cg_map: dict[str, str] = {}
+    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+        Counter()
+    )
+    dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    dom_election_hint = ""
+    dom_jur_hint = ""
+
+    def _merge_manifest(raw_m: bytes, target: dict[str, str]) -> None:
+        try:
+            doc = json.loads(raw_m.decode("utf-8-sig", errors="replace"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return
+        items = doc.get("List") if isinstance(doc, dict) else (doc if isinstance(doc, list) else [])
+        for it in items or ():
+            if isinstance(it, dict) and it.get("Id") is not None:
+                target[str(it["Id"])] = str(it.get("Description") or it.get("Name") or it["Id"])
+
     with tarfile.open(tar_path, "r:*") as tf:
         for idx, member in enumerate(tf):
             if not member.isfile():
@@ -1258,10 +1315,88 @@ def _stream_cvr_tar_path(
             base = nl.rsplit("/", 1)[-1]
             if base.startswith(".") or detect_pii_zip_members([member.name]):
                 continue
+            if base in (
+                "contestmanifest.json",
+                "candidatemanifest.json",
+                "precinctportionmanifest.json",
+                "countinggroupmanifest.json",
+                "ballottypemanifest.json",
+            ):
+                fh = tf.extractfile(member)
+                if fh is not None:
+                    raw_m = fh.read()
+                    if base == "contestmanifest.json":
+                        _merge_manifest(raw_m, c_map)
+                    elif base == "candidatemanifest.json":
+                        _merge_manifest(raw_m, cand_map)
+                    elif base == "precinctportionmanifest.json":
+                        _merge_manifest(raw_m, p_map)
+                    else:
+                        _merge_manifest(raw_m, cg_map)
+                continue
             if any(m in base for m in _CVR_SKIP_MEMBER_MARKERS) and not nl.endswith(".zip"):
                 continue
             ext = Path(base).suffix
             if ext in _SKIP_ARCHIVE_MEMBER_EXTS:
+                continue
+            if nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
+                try:
+                    fh = tf.extractfile(member)
+                    if fh is None:
+                        continue
+                    raw_xml = fh.read()
+                    if raw_xml[:2] == b"\x1f\x8b":
+                        raw_xml = gzip.decompress(raw_xml)
+                    elif raw_xml[:3] == b"BZh":
+                        raw_xml = bz2.decompress(raw_xml)
+                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                except Exception:
+                    continue
+                continue
+            if nl.endswith((".json", ".json.gz", ".json.bz2")) and not nl.endswith(
+                (".jsonl", ".jsonl.gz", ".jsonl.bz2")
+            ):
+                try:
+                    fh = tf.extractfile(member)
+                    if fh is None:
+                        continue
+                    raw_json = fh.read()
+                    if raw_json[:2] == b"\x1f\x8b":
+                        raw_json = gzip.decompress(raw_json)
+                    elif raw_json[:3] == b"BZh":
+                        raw_json = bz2.decompress(raw_json)
+                    if (
+                        b'"_record_type"' in raw_json[:2048]
+                        or b'"ballotInternalUuid"' in raw_json[:2048]
+                    ):
+                        part_df = aggregate_macomb_jsonl_cvr(
+                            raw_json.decode("utf-8-sig", errors="replace").splitlines(),
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=jurisdiction_name,
+                            reconciled_vs_official=False,
+                        )
+                        if not part_df.empty:
+                            frames.append(part_df)
+                            if len(frames) >= 64:
+                                frames = [_collapse_cvr_frames(frames)]
+                    else:
+                        hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+                            raw_json,
+                            dom_raw_counts,
+                            dom_ranks_by_contest,
+                            contest_lookup=c_map,
+                            candidate_lookup=cand_map,
+                            precinct_lookup=p_map,
+                            counting_group_lookup=cg_map,
+                        )
+                        if not dom_election_hint and hint_label:
+                            dom_election_hint = hint_label
+                        if not dom_jur_hint and hint_jur:
+                            dom_jur_hint = hint_jur
+                except Exception:
+                    continue
                 continue
             extracted = tmp_root / f"tar_cvr_{idx}{ext or '.bin'}"
             try:
@@ -1287,6 +1422,30 @@ def _stream_cvr_tar_path(
                 continue
             finally:
                 extracted.unlink(missing_ok=True)
+    if xml_counts:
+        xml_df = finalize_nist_or_hart_xml_counts(
+            xml_counts,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name,
+            reconciled_vs_official=False,
+        )
+        if not xml_df.empty:
+            frames.append(xml_df)
+    if dom_raw_counts:
+        dom_df = finalize_dominion_json_counts(
+            dom_raw_counts,
+            dom_ranks_by_contest,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name or dom_jur_hint,
+            election_label=dom_election_hint,
+            reconciled_vs_official=False,
+        )
+        if not dom_df.empty:
+            frames.append(dom_df)
     return _collapse_cvr_frames(frames)
 
 

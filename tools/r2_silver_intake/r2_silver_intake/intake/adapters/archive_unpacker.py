@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import bz2
 import codecs
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 import csv
 import gzip
@@ -33,6 +33,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _detect_delimiter,
     _safe_parse_csv_prefix_line,
+    accumulate_dominion_json_cvr_into,
+    accumulate_nist_or_hart_xml_into,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
     aggregate_ess_flat_csv,
@@ -41,6 +43,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
     decode_text_bytes,
+    finalize_dominion_json_counts,
+    finalize_nist_or_hart_xml_counts,
     has_dominion_version_header_cue,
     is_cvr_meta_column,
     is_dominion_4row_header_lines,
@@ -406,6 +410,27 @@ def _safe_rel_path(member_name: str) -> Path:
         return Path("member.bin")
     safe_parts = [re.sub(r"[^A-Za-z0-9._\- ]+", "_", p) or "_" for p in parts]
     return Path(*safe_parts)
+
+
+def _validate_archive_member_path(dest_dir: Path, member_name: str) -> None:
+    """Reject traversal segments before reading or streaming an archive member."""
+    norm = member_name.replace("\\", "/")
+    if norm.startswith("/") or ".." in norm.split("/"):
+        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
+    rel = _safe_rel_path(member_name)
+    out = (dest_dir / rel).resolve()
+    root = dest_dir.resolve()
+    if root not in out.parents and out != root:
+        raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
+
+
+def _decompress_member_bytes(raw: bytes) -> bytes:
+    """Decompress gzip or bzip2 member bytes when magic bytes match."""
+    if raw[:2] == b"\x1f\x8b":
+        return gzip.decompress(raw)
+    if raw[:3] == b"BZh":
+        return bz2.decompress(raw)
+    return raw
 
 
 def _write_stream_to_safe_path(src_fh: Any, dest_dir: Path, member_name: str) -> Path:
@@ -1091,6 +1116,18 @@ def parse_cvr_zip(
     candidates: dict[str, str] = {}
     precincts: dict[str, str] = {}
     groups: dict[str, str] = {}
+    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
+    eff_label = str(int(cycle)) if cycle > 0 else ""
+    eff_reconciled = (
+        False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
+    )
+    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+        Counter()
+    )
+    dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    dom_election_hint = ""
+    dom_jur_hint = ""
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         all_names = [n for n in zf.namelist() if not is_macos_junk_member(n)]
@@ -1163,6 +1200,48 @@ def parse_cvr_zip(
 
                 tmp_member: Path | None = None
                 try:
+                    _validate_archive_member_path(td_root, name)
+                    if base_no_comp.endswith(".xml"):
+                        raw_xml = _decompress_member_bytes(zf.read(name))
+                        accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                        continue
+                    if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
+                        if "manifest" in base_no_comp:
+                            continue
+                        raw_j = _decompress_member_bytes(zf.read(name))
+                        head_txt = raw_j[:8192].decode("utf-8-sig", errors="replace")
+                        if (
+                            base_no_comp.endswith((".jsonl", ".ndjson"))
+                            or "ballotInternalUuid" in head_txt
+                            or '"_record_type"' in head_txt
+                        ):
+                            part = aggregate_macomb_jsonl_cvr(
+                                decode_text_bytes(raw_j).splitlines(),
+                                source_r2_key=source_r2_key,
+                                source_sha256=source_sha256,
+                                source_trust=source_trust,
+                                jurisdiction_name=eff_jur or "Macomb County, MI",
+                                election_label=eff_label,
+                                reconciled_vs_official=eff_reconciled,
+                            )
+                            if not part.empty:
+                                frames.append(part)
+                        else:
+                            hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+                                raw_j,
+                                dom_raw_counts,
+                                dom_ranks_by_contest,
+                                contest_lookup=contests,
+                                candidate_lookup=candidates,
+                                precinct_lookup=precincts,
+                                counting_group_lookup=groups,
+                            )
+                            if not dom_election_hint and hint_label:
+                                dom_election_hint = hint_label
+                            if not dom_jur_hint and hint_jur:
+                                dom_jur_hint = hint_jur
+                        continue
+
                     with zf.open(name, "r") as zfh:
                         tmp_member = _write_stream_to_safe_path(zfh, td_root, name)
                     part = parse_cvr_path(
@@ -1194,6 +1273,31 @@ def parse_cvr_zip(
                     if tmp_member is not None:
                         tmp_member.unlink(missing_ok=True)
 
+    if xml_counts:
+        xml_df = finalize_nist_or_hart_xml_counts(
+            xml_counts,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=eff_reconciled,
+        )
+        if not xml_df.empty:
+            frames.append(xml_df)
+    if dom_raw_counts:
+        dom_df = finalize_dominion_json_counts(
+            dom_raw_counts,
+            dom_ranks_by_contest,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur or dom_jur_hint,
+            election_label=eff_label or dom_election_hint,
+            reconciled_vs_official=eff_reconciled,
+        )
+        if not dom_df.empty:
+            frames.append(dom_df)
     if not frames:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     return _sanitize_cvr_frame(pd.concat(frames, ignore_index=True), source_trust=source_trust)
@@ -1221,6 +1325,18 @@ def parse_rcv_tar_xz(
     candidates: dict[str, str] = {}
     precincts: dict[str, str] = {}
     groups: dict[str, str] = {}
+    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
+    eff_label = str(int(cycle)) if cycle > 0 else ""
+    eff_reconciled = (
+        False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
+    )
+    xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+        Counter()
+    )
+    dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    dom_election_hint = ""
+    dom_jur_hint = ""
 
     open_mode = "r:xz" if str(tar_xz_path).lower().endswith(".xz") else "r:*"
     with (
@@ -1308,6 +1424,48 @@ def parse_rcv_tar_xz(
                 continue
             tmp_member: Path | None = None
             try:
+                _validate_archive_member_path(td_root, member.name)
+                if base_no_comp.endswith(".xml"):
+                    raw_xml = _decompress_member_bytes(fh.read())
+                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                    continue
+                if base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
+                    if "manifest" in base_no_comp:
+                        continue
+                    raw_j = _decompress_member_bytes(fh.read())
+                    head_txt = raw_j[:8192].decode("utf-8-sig", errors="replace")
+                    if (
+                        base_no_comp.endswith((".jsonl", ".ndjson"))
+                        or "ballotInternalUuid" in head_txt
+                        or '"_record_type"' in head_txt
+                    ):
+                        part = aggregate_macomb_jsonl_cvr(
+                            decode_text_bytes(raw_j).splitlines(),
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=eff_jur or "Macomb County, MI",
+                            election_label=eff_label,
+                            reconciled_vs_official=eff_reconciled,
+                        )
+                        if not part.empty:
+                            frames.append(part)
+                    else:
+                        hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+                            raw_j,
+                            dom_raw_counts,
+                            dom_ranks_by_contest,
+                            contest_lookup=contests,
+                            candidate_lookup=candidates,
+                            precinct_lookup=precincts,
+                            counting_group_lookup=groups,
+                        )
+                        if not dom_election_hint and hint_label:
+                            dom_election_hint = hint_label
+                        if not dom_jur_hint and hint_jur:
+                            dom_jur_hint = hint_jur
+                    continue
+
                 tmp_member = _write_stream_to_safe_path(fh, td_root, member.name)
                 part = parse_cvr_path(
                     tmp_member,
@@ -1338,6 +1496,31 @@ def parse_rcv_tar_xz(
                 if tmp_member is not None:
                     tmp_member.unlink(missing_ok=True)
 
+    if xml_counts:
+        xml_df = finalize_nist_or_hart_xml_counts(
+            xml_counts,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=eff_reconciled,
+        )
+        if not xml_df.empty:
+            frames.append(xml_df)
+    if dom_raw_counts:
+        dom_df = finalize_dominion_json_counts(
+            dom_raw_counts,
+            dom_ranks_by_contest,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur or dom_jur_hint,
+            election_label=eff_label or dom_election_hint,
+            reconciled_vs_official=eff_reconciled,
+        )
+        if not dom_df.empty:
+            frames.append(dom_df)
     if not frames:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     return _sanitize_cvr_frame(pd.concat(frames, ignore_index=True), source_trust=source_trust)

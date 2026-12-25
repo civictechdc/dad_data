@@ -3,6 +3,8 @@
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    accumulate_dominion_json_cvr_into,
+    accumulate_nist_or_hart_xml_into,
     aggregate_cvr_zip_bytes,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
@@ -11,6 +13,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
+    finalize_dominion_json_counts,
+    finalize_nist_or_hart_xml_counts,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -49,6 +53,8 @@ __all__ = [
     "PDF_TABLE_ROWS_ARROW_SCHEMA",
     "PDF_TABLE_ROWS_COLUMNS",
     "PdfExtractionResult",
+    "accumulate_dominion_json_cvr_into",
+    "accumulate_nist_or_hart_xml_into",
     "aggregate_cvr_zip_bytes",
     "aggregate_dominion_4row_csv",
     "aggregate_dominion_json_cvr",
@@ -58,6 +64,8 @@ __all__ = [
     "aggregate_nist_or_hart_xml",
     "assert_cvr_source_allowed",
     "extract_pdf_document",
+    "finalize_dominion_json_counts",
+    "finalize_nist_or_hart_xml_counts",
     "infer_pdf_doc_category",
     "parse_az_cdn_json",
     "parse_clarity_detail_xml",

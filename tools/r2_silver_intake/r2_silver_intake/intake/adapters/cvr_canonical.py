@@ -1132,18 +1132,11 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
     return s_name, is_wi, 0
 
 
-def aggregate_nist_or_hart_xml(
+def accumulate_nist_or_hart_xml_into(
     xml_bytes: bytes,
-    *,
-    source_r2_key: str,
-    source_sha256: str = "",
-    source_trust: str = "unverified_third_party_mirror",
-    jurisdiction_name: str = "",
-    election_label: str = "",
-    reconciled_vs_official: bool = False,
-) -> pd.DataFrame:
-    """Aggregate NIST SP 1500-103 / Hart Verity CVR XML into canonical Silver counts."""
-    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]],
+) -> None:
+    """Parse NIST SP 1500-103 / Hart Verity CVR XML and accumulate directly into ``counts``."""
     root = ET.fromstring(xml_bytes)
     for cvr in root.iter():
         if _strip_ns(cvr.tag).lower() not in ("cvr", "castvoterecord"):
@@ -1196,9 +1189,45 @@ def aggregate_nist_or_hart_xml(
             for s_name, is_over, is_under, is_wi, n_votes in sels:
                 counts[(prec, btype, c_name, s_name, "", is_over, is_under, is_wi)] += n_votes
 
+
+def finalize_nist_or_hart_xml_counts(
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Materialize accumulated NIST / Hart XML vote counts into canonical Silver rows."""
     return _rows_from_counter(
         counts,
         vendor_format="hart_or_nist_xml",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def aggregate_nist_or_hart_xml(
+    xml_bytes: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate NIST SP 1500-103 / Hart Verity CVR XML into canonical Silver counts."""
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    accumulate_nist_or_hart_xml_into(xml_bytes, counts)
+    return finalize_nist_or_hart_xml_counts(
+        counts,
         source_r2_key=source_r2_key,
         source_sha256=source_sha256,
         source_trust=source_trust,
@@ -1277,22 +1306,22 @@ def _load_dominion_event_metadata(zf: zipfile.ZipFile) -> tuple[str, str]:
     return "", ""
 
 
-def aggregate_dominion_json_cvr(
-    payload: bytes | dict[str, Any] | list[Any],
+def accumulate_dominion_json_cvr_into(
+    payload: bytes | dict[str, Any] | list[Any] | str,
+    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]],
+    ranks_by_contest: dict[str, set[int]],
     *,
-    source_r2_key: str,
-    source_sha256: str = "",
-    source_trust: str = "unverified_third_party_mirror",
-    jurisdiction_name: str = "",
-    election_label: str = "",
     contest_lookup: dict[str, str] | None = None,
     candidate_lookup: dict[str, str] | None = None,
     precinct_lookup: dict[str, str] | None = None,
     counting_group_lookup: dict[str, str] | None = None,
     election_event_manifest: bytes | dict[str, Any] | list[Any] | str | None = None,
-    reconciled_vs_official: bool = False,
-) -> pd.DataFrame:
-    """Aggregate Dominion Democracy Suite JSON CVR exports (``Sessions``) into Silver counts."""
+) -> tuple[str, str]:
+    """Parse one Dominion JSON CVR payload and accumulate into shared counters.
+
+    Returns ``(election_hint, jurisdiction_hint)`` extracted from ``election_event_manifest``
+    or root ``ElectionDate`` / ``ElectionEvent`` fields when present.
+    """
     if isinstance(payload, (bytes, bytearray)):
         if payload[:2] == b"\x1f\x8b":
             payload = gzip.decompress(payload)
@@ -1302,33 +1331,23 @@ def aggregate_dominion_json_cvr(
     else:
         obj = payload
 
-    eff_election = election_label
-    eff_jurisdiction = jurisdiction_name
+    election_hint = ""
+    jurisdiction_hint = ""
     if election_event_manifest is not None:
-        manifest_label, manifest_jur = parse_dominion_election_event_manifest(
+        election_hint, jurisdiction_hint = parse_dominion_election_event_manifest(
             election_event_manifest
         )
-        if manifest_label:
-            eff_election = manifest_label
-        if manifest_jur and not eff_jurisdiction:
-            eff_jurisdiction = manifest_jur
     elif isinstance(obj, dict) and (obj.get("ElectionDate") or obj.get("ElectionEvent")):
         manifest_src = (
             obj.get("ElectionEvent") if isinstance(obj.get("ElectionEvent"), dict) else obj
         )
-        manifest_label, manifest_jur = parse_dominion_election_event_manifest(manifest_src)
-        if manifest_label and not eff_election:
-            eff_election = manifest_label
-        if manifest_jur and not eff_jurisdiction:
-            eff_jurisdiction = manifest_jur
+        election_hint, jurisdiction_hint = parse_dominion_election_event_manifest(manifest_src)
 
     c_map = contest_lookup or {}
     cand_map = candidate_lookup or {}
     p_map = precinct_lookup or {}
     cg_map = counting_group_lookup or {}
 
-    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = Counter()
-    ranks_by_contest: dict[str, set[int]] = defaultdict(set)
     sessions: list[dict[str, Any]] = []
     if isinstance(obj, dict):
         if isinstance(obj.get("Sessions"), list):
@@ -1403,6 +1422,21 @@ def aggregate_dominion_json_cvr(
                         (prec, btype, cname, sel_name, "", False, False, is_wi, rank_val)
                     ] += 1
 
+    return election_hint, jurisdiction_hint
+
+
+def finalize_dominion_json_counts(
+    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]],
+    ranks_by_contest: dict[str, set[int]],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Materialize accumulated Dominion JSON vote counts (with cross-file RCV ranks)."""
     multi_rank_contests = {
         cname
         for cname, rset in ranks_by_contest.items()
@@ -1429,6 +1463,59 @@ def aggregate_dominion_json_cvr(
     return _rows_from_counter(
         counts,
         vendor_format="dominion_json_cvr",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def aggregate_dominion_json_cvr(
+    payload: bytes | dict[str, Any] | list[Any],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    contest_lookup: dict[str, str] | None = None,
+    candidate_lookup: dict[str, str] | None = None,
+    precinct_lookup: dict[str, str] | None = None,
+    counting_group_lookup: dict[str, str] | None = None,
+    election_event_manifest: bytes | dict[str, Any] | list[Any] | str | None = None,
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate Dominion Democracy Suite JSON CVR exports (``Sessions``) into Silver counts."""
+    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = Counter()
+    ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+    hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+        payload,
+        raw_counts,
+        ranks_by_contest,
+        contest_lookup=contest_lookup,
+        candidate_lookup=candidate_lookup,
+        precinct_lookup=precinct_lookup,
+        counting_group_lookup=counting_group_lookup,
+        election_event_manifest=election_event_manifest,
+    )
+    eff_election = election_label
+    eff_jurisdiction = jurisdiction_name
+    if election_event_manifest is not None:
+        if hint_label:
+            eff_election = hint_label
+        if hint_jur and not eff_jurisdiction:
+            eff_jurisdiction = hint_jur
+    else:
+        if hint_label and not eff_election:
+            eff_election = hint_label
+        if hint_jur and not eff_jurisdiction:
+            eff_jurisdiction = hint_jur
+
+    return finalize_dominion_json_counts(
+        raw_counts,
+        ranks_by_contest,
         source_r2_key=source_r2_key,
         source_sha256=source_sha256,
         source_trust=source_trust,
@@ -1818,6 +1905,13 @@ def aggregate_cvr_zip_bytes(
         manifest_label, manifest_jur = _load_dominion_event_metadata(zf)
         eff_dom_label = manifest_label or election_label
         eff_dom_jur = jurisdiction_name or manifest_jur
+        xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+        dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
+            Counter()
+        )
+        dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
+        dom_election_hint = ""
+        dom_jur_hint = ""
         candidacy_lookup: dict[str, str] = {}
         for name in zf.namelist():
             nl = name.lower()
@@ -1854,36 +1948,24 @@ def aggregate_cvr_zip_bytes(
                 finally:
                     tmp_xlsx.unlink(missing_ok=True)
             elif vendor_format == "hart_or_nist_xml" and nl.endswith(".xml"):
-                frames.append(
-                    aggregate_nist_or_hart_xml(
-                        zf.read(name),
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_trust=source_trust,
-                        jurisdiction_name=jurisdiction_name,
-                        election_label=election_label,
-                        reconciled_vs_official=reconciled_vs_official,
-                    )
-                )
+                accumulate_nist_or_hart_xml_into(zf.read(name), xml_counts)
             elif vendor_format == "dominion_json_cvr" and nl.endswith(".json"):
                 base = nl.rsplit("/", 1)[-1]
                 if "manifest" in base:
                     continue
-                frames.append(
-                    aggregate_dominion_json_cvr(
-                        zf.read(name),
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_trust=source_trust,
-                        jurisdiction_name=eff_dom_jur,
-                        election_label=eff_dom_label,
-                        contest_lookup=c_map,
-                        candidate_lookup=cand_map,
-                        precinct_lookup=p_map,
-                        counting_group_lookup=cg_map,
-                        reconciled_vs_official=reconciled_vs_official,
-                    )
+                hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+                    zf.read(name),
+                    dom_raw_counts,
+                    dom_ranks_by_contest,
+                    contest_lookup=c_map,
+                    candidate_lookup=cand_map,
+                    precinct_lookup=p_map,
+                    counting_group_lookup=cg_map,
                 )
+                if not dom_election_hint and hint_label:
+                    dom_election_hint = hint_label
+                if not dom_jur_hint and hint_jur:
+                    dom_jur_hint = hint_jur
             elif nl.endswith(
                 (
                     ".csv",
@@ -1930,6 +2012,31 @@ def aggregate_cvr_zip_bytes(
                             reconciled_vs_official=reconciled_vs_official,
                         )
                     )
+    if xml_counts:
+        frames.append(
+            finalize_nist_or_hart_xml_counts(
+                xml_counts,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_trust=source_trust,
+                jurisdiction_name=jurisdiction_name,
+                election_label=election_label,
+                reconciled_vs_official=reconciled_vs_official,
+            )
+        )
+    if dom_raw_counts:
+        frames.append(
+            finalize_dominion_json_counts(
+                dom_raw_counts,
+                dom_ranks_by_contest,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_trust=source_trust,
+                jurisdiction_name=eff_dom_jur or dom_jur_hint,
+                election_label=eff_dom_label or dom_election_hint,
+                reconciled_vs_official=reconciled_vs_official,
+            )
+        )
     non_empty = [f for f in frames if not f.empty]
     if not non_empty:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
