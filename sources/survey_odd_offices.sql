@@ -1,4 +1,4 @@
--- Numbers of one office that can't be right, whatever the question. Each reading compares a number with another one
+-- Numbers of one office that contradict its other answers, whatever the question. Each reading compares a number with another one
 -- of the same office: its usual number, one of its parts, or the voters it has.
 WITH numbers AS (
   SELECT * FROM survey_unmarked_numbers
@@ -55,8 +55,7 @@ readings AS (
   SELECT total.eavs_row_id, 'total_below_a_part', total.question, max(total.number), max(part.number)
   FROM totals JOIN numbers total ON total.question = totals.total
   JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
-  -- Before 2008 a 0 can also mean no answer.
-  WHERE 10 * part.number > 13 * total.number + 200 OR (total.number = 0 AND part.number > 0 AND total."Year" >= 2008)
+  WHERE part.number > total.number
   GROUP BY total.eavs_row_id, total.question
   UNION ALL
   SELECT numbers.eavs_row_id, 'voters_as_places', numbers.question, numbers.number, voters.ballots
@@ -84,9 +83,12 @@ readings AS (
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
   readings.number, readings.other_number,
+  -- A part a little above its total is listed, not judged. Before 2008 a 0 can also mean no answer.
+  readings.reading <> 'total_below_a_part' OR 10 * readings.other_number > 13 * readings.number + 200
+    OR (readings.number = 0 AND CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) >= 2008) AS clearly_wrong,
   EXISTS (
-    SELECT 1 FROM survey_answers answer LEFT JOIN survey_place_codes code ON code.eavs_row_id = readings.eavs_row_id
+    SELECT 1 FROM survey_answers answer
     WHERE answer.rule = concat('number_can_be_right.', readings.question) AND answer."State_Abbr" = split_part(readings.eavs_row_id, '|', 2)
       AND answer.years = split_part(readings.eavs_row_id, '|', 1) AND answer.place_id IN ('all', code.place_id)
   ) AS answered
-FROM readings
+FROM readings LEFT JOIN survey_place_codes code ON code.eavs_row_id = readings.eavs_row_id
