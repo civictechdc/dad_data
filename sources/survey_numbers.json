@@ -19,7 +19,7 @@
     {
       "server": "published",
       "type": "api",
-      "location": "https://dad.spicygov.ai/data/objects/b6176f1f0b326179af24cc64f39892c3b1b605a1252d3df98d5aa7a2433f2912/timeseries.parquet",
+      "location": "https://dad.spicygov.ai/data/objects/7ae9d4405e5410f1f2bd523eb92ed84a1ba59bc75b014aa61525f57d09309910/timeseries.parquet",
       "customProperties": [
         {
           "vendor": "ddk",

@@ -14,7 +14,7 @@
     {
       "server": "published",
       "type": "api",
-      "location": "https://dad.spicygov.ai/data/objects/f531a445a781296a8a2179eb5e82703197a293f547d48d4be3e8a6c0956f816b/survey_changed_values.parquet",
+      "location": "https://dad.spicygov.ai/data/objects/46c5112367bc2b85e4bd18ae153c9ad7c8bd472ec27073dce5001785306d3b1b/survey_changed_values.parquet",
       "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "Year", "State_Abbr", "question", "filed_number", "number", "reason", "filed_on", "evidence"]}}]
     }
   ],

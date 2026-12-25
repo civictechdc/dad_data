@@ -151,3 +151,5 @@ same_as_original,2006,AK,02000,ALASKA,"The 2006 file has Alaska twice, and the c
 same_as_original,2012,NH,3300776580,THOMPSON & MESERVE'S PURCHASE 00,"The 2012 file has a 0 for these questions, and the 2004 to 2024 file has no answer."
 same_as_original.removals,2006,IL,1714000000,CHICAGO CITY,"The 2006 file has a 0, and the 2004 to 2024 file has no answer. Neither one is a count: the city sent 294,028 notices that year."
 same_as_original.notices,2014,WA,53003,ASOTIN COUNTY,"The 2014 file leaves out the county's notices. The 2004 to 2024 file has a 0."
+totals_keep_their_parts.reg_tot,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
+totals_keep_their_parts.reg_valid,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
