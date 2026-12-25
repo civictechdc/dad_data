@@ -9,8 +9,9 @@
 -- is never real, and neither is nobody taken off a list of more than 20,000 voters, no mail ballot counted
 -- where 100 came back and weren't all turned away, none turned away out of more than 10,000, or no poll
 -- worker or polling place for 300 voters in person. When ballots were cast in no way at all, or 100 mail
--- ballots were counted and nobody voted by mail, the 0 is unanswered too. Notices are sent everywhere or
--- nowhere, so a 0 is unanswered where at most one place in twenty has more.
+-- ballots were counted and nobody voted by mail, the 0 is unanswered too, and so are no poll workers next
+-- to unanswered ballots. Notices are sent everywhere or nowhere, so a 0 is unanswered where at most one
+-- place in twenty has more.
 -- Nor are poll workers when 94% of a state's places file the same multiple of their precincts or
 -- polling places, such as 4 each: that is the legal minimum, not a count. Reasons for removals that add up
 -- to more than the removals can't be right either.
@@ -73,7 +74,7 @@ WITH worker_ratios AS (
            -- Everyone may vote a regular ballot in these three states, so there no provisional ballots is a count.
            unless(prov_tot = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_tot) AS prov_tot,
            unless(prov_rej = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_rej) AS prov_rej,
-           unless(workers_are_minimum OR pworker_tot = 0 AND (coalesce(turnout_ed, 0) + coalesce(turnout_ev, 0) >= 300 OR count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1), pworker_tot) AS pworker_tot,
+           unless(workers_are_minimum OR pworker_tot = 0 AND (coalesce(turnout_ed, 0) + coalesce(turnout_ev, 0) >= 300 OR turnout_tot = 0 AND regist_tot >= 30 OR count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1), pworker_tot) AS pworker_tot,
            unless(workers_are_minimum, pworker_ed) AS pworker_ed,
            unless(pollplace_ed_tot = 0 AND turnout_ed >= 300, pollplace_ed_tot) AS pollplace_ed_tot),
          (regist_tot = 0) IS TRUE AS filed_no_voters,

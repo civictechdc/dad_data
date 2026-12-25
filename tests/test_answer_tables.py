@@ -174,6 +174,7 @@ def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
             {"place": "01005", "regist_tot": 20_001, "remov_tot": 0},
             {"place": "01007", "turnout_ed": 200, "turnout_ev": 100, "pworker_tot": 0},
             {"place": "01009", "turnout_ed": 200, "turnout_mail": 800, "pworker_tot": 0},
+            {"place": "01011", "regist_tot": 30, "turnout_tot": 0, "pworker_tot": 0},
         ]
     )
     found = con.sql("SELECT mail_count, remov_tot, pworker_tot FROM jurisdictions ORDER BY 1, 2, 3")
@@ -181,6 +182,7 @@ def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
         (0, None, None),
         (None, 0, None),
         (None, None, 0),
+        (None, None, None),
         (None, None, None),
         (None, None, None),
     ]

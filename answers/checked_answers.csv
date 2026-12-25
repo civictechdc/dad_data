@@ -38,7 +38,7 @@ state_total_fits,mart_2_mail_rejection_lost_votes,2004 2010,GA,eavs_mail_rej_tot
 state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As all 15 counties filed it. Counts rose to 394,317 in 2008."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
 state_total_fits,mart_4_polling_access_voter_exp,2006,LA,eavs_turnout_mail,As 63 of the 64 parishes filed it. The survey has no other count to check it against.
-state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only four counties answered.
+state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only three counties gave a number above 0.
 state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only two counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
