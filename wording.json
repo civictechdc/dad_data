@@ -487,7 +487,7 @@
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
       "Rates are left out where the reported numbers conflict with other records.",
-      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -507,7 +507,7 @@
       "Some counties reported more ballots accepted than returned. Rates are left out there.",
       "The late mail risk and the county mail scores are estimates.",
       "State laws and state averages are repeated on every county's row. Don't add them up.",
-      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -540,7 +540,7 @@
       "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
       "State figures are repeated on every county's row. Don't add them up.",
       "Rates are left out where the reported numbers conflict with other records.",
-      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -570,7 +570,7 @@
       "People tend to say they voted when they didn't, so use the turnout checked against voter records.",
       "More voters per polling place doesn't prove longer lines.",
       "In some cities the list of polling places covers only the city, not the whole county.",
-      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -706,7 +706,7 @@
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
       "Rates are left out for offices with fewer than 30 voters or ballots.",
       "Votes for president by precinct come from two sources. A column says which one each row uses.",
-      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
+      "An empty survey number can be one that conflicts with other records, or a 0 that stands for no answer. The tables survey_inconsistent_numbers and survey_unanswered_numbers have them as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -1057,6 +1057,16 @@
       "eavs",
       "mit_county",
       "uf_turnout"
+    ]
+  },
+  "survey_unanswered_numbers": {
+    "limitations": [
+      "We judged from the numbers alone and didn't ask the offices, so a few of these could be real counts.",
+      "This starts from the survey table (timeseries). A few of its numbers were first moved from another office's row. The table of changed numbers (survey_changed_values) shows those as the government's file has them.",
+      "Poll workers and reasons for removals are here with numbers above 0. The reason says why we don't use them."
+    ],
+    "publishers": [
+      "eavs"
     ]
   },
   "tenex_hourly_checkins_2024_2026": {

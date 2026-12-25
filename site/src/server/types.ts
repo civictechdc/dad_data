@@ -540,7 +540,11 @@ export interface InconsistentNumbers {
 export interface ChangedNumbers extends InconsistentNumbers {
   /** The cities and towns behind a county's changed totals. */
   places: Array<{ name: string; id: string }>;
+  /** The public tables that list these numbers. */
+  tables: ChangeList[];
 }
+
+export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers';
 
 export interface StateMeasureCompare {
   key: string;

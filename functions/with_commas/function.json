@@ -1,0 +1,47 @@
+{
+  "name": "with_commas",
+  "version": "1",
+  "description": "A count as text, with a comma between the thousands.",
+  "kind": "scalar",
+  "expression": "CASE WHEN amount < 1000 THEN CAST(CAST(amount AS BIGINT) AS VARCHAR) WHEN amount < 1000000 THEN CAST(CAST(amount AS BIGINT) / 1000 AS VARCHAR) || ',' || lpad(CAST(CAST(amount AS BIGINT) % 1000 AS VARCHAR), 3, '0') ELSE CAST(CAST(amount AS BIGINT) / 1000000 AS VARCHAR) || ',' || lpad(CAST(CAST(amount AS BIGINT) / 1000 % 1000 AS VARCHAR), 3, '0') || ',' || lpad(CAST(CAST(amount AS BIGINT) % 1000 AS VARCHAR), 3, '0') END",
+  "arguments": [
+    {
+      "name": "amount",
+      "type": "Float64"
+    }
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "separates the thousands",
+      "arguments": [
+        [
+          0
+        ],
+        [
+          999
+        ],
+        [
+          1000
+        ],
+        [
+          45012
+        ],
+        [
+          1002003
+        ],
+        [
+          null
+        ]
+      ],
+      "expected": [
+        "0",
+        "999",
+        "1,000",
+        "45,012",
+        "1,002,003",
+        null
+      ]
+    }
+  ]
+}
