@@ -21688,7 +21688,6 @@ TX_2008_TOTAL_DOES_NOT_FIT_ITS_PARTS,2008,TX,state_total,,,TX,size,blank,mail_re
 CT_2010_TOTAL_DOES_NOT_FIT_ITS_PARTS,2010,CT,county_total,,,09160,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_uocava,
 MA_2010_TOTAL_DOES_NOT_FIT_ITS_PARTS,2010,MA,county_total,,,25015,size,blank,remov_death;remov_moved;remov_novote,
 VT_2010_TOTAL_DOES_NOT_FIT_ITS_PARTS,2010,VT,county_total,,,50015,size,blank,remov_death;remov_moved;remov_novote,
-VT_2010_TOTAL_DOES_NOT_FIT_ITS_PARTS,2010,VT,county_total,,,50023,size,blank,regist_tot,
 TX_2010_LOCAL_REMOVALS_TOO_HIGH,2010,TX,state_total,,,TX,size,blank,remov_convic,
 VT_2012_TOTAL_DOES_NOT_FIT_ITS_PARTS,2012,VT,county_total,,,50001,size,blank,confnotc_nochange;confnotc_udeliv,
 VT_2012_TOTAL_DOES_NOT_FIT_ITS_PARTS,2012,VT,county_total,,,50007,size,blank,confnotc_nochange;confnotc_udeliv;confnotc_unret;turnout_ed;turnout_ev;turnout_mail;turnout_uocava,
