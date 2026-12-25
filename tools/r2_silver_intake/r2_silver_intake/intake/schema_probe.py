@@ -604,6 +604,21 @@ def probe_csv_dialect_and_header(
     # Deterministic tie-break prefers delimiter order (",", "\t", "|", ";").
     scored.sort(key=lambda item: item[3], reverse=True)
     best_delim, best_p, best_t, best_q, parsed_rows = scored[0]
+    if not parsed_rows:
+        return CsvDialectProbe(
+            delimiter=best_delim,
+            header_row_index=0,
+            header_row_span=0,
+            has_header=False,
+            columns=(),
+            vendor_hint="multi_section_csv" if is_multi_section else "",
+            pattern_score=0.0,
+            type_score=0.0,
+            runner_up_margin=0.0,
+            is_ambiguous=True,
+            is_multi_section=is_multi_section,
+            has_trailing_comma=False,
+        )
     if delimiter is not None:
         runner_up_margin = 1.0 if best_q > 0.0 else 0.0
         is_ambiguous = best_q <= 0.0

@@ -850,6 +850,20 @@ def test_wave1a_review_p0_p1_b7_nits_regressions(tmp_path: Path) -> None:
     assert st_desync["banner_rows"] == 1
     assert st_desync["bad_rows"] == 0
 
+    # Delimiter-only CSVs and Arlo sections must not raise IndexError.
+    p_delims_only = probe_csv_dialect_and_header(",,,\n,,,\n")
+    assert p_delims_only.has_header is False
+    assert p_delims_only.columns == ()
+    assert p_delims_only.is_ambiguous is True
+    p_arlo_delims = probe_csv_dialect_and_header("######## SEC ########\n,,,\n,,,\n")
+    assert p_arlo_delims.has_header is False
+    assert p_arlo_delims.is_multi_section is True
+    assert p_arlo_delims.vendor_hint == "multi_section_csv"
+    df_delims_only, st_delims_only = read_csv_text_strict(",,,\n,,,\n")
+    assert df_delims_only.empty
+    assert st_delims_only["silver_rows"] == 0
+    assert st_delims_only["bad_rows"] == 0
+
     # P0-3: Bannerless and titled 2-row merged Excel headers with all-text subheaders.
     # Also P1-5: Slash-date final row ("11/05/2024") preserved while real footnote "1/ ..." trimmed.
     # Also Nit-3: Multi-word "Registration Sources" data sheet preserved.
