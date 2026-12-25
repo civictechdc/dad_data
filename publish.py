@@ -14,10 +14,11 @@ each change that is meant, by table, in the form that `ddk compare --accept` rea
 live file it was written for and its `file` the new one, so a reason never covers a later release or a
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
-`catalog.json` says where the catalog lives. `wording.json` holds the plain text of each table, and
-`publishers.json` the publishers and licenses that it names. `columns.json` describes the columns whose
-own contract doesn't. `--publish` and `--restore` need the storage keys
-in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+`catalog.json` says where the catalog lives, which tables are retired, and where a new table belongs:
+which table it is like, its topics, its links and what it was made from. `wording.json` holds the plain
+text of each table, and `publishers.json` the publishers and licenses that it names. `columns.json`
+describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
+R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
 import argparse
@@ -49,7 +50,7 @@ from ddk.table_compare import compare_tables, comparison_diagnostics
 import httpx
 import pyarrow.parquet as pq
 
-from answers import CONTRACTS, FINISHED, ROOT, contract_columns, finished, wrong_rows
+from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
@@ -64,7 +65,11 @@ ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
 SURVEY_RUN = ROOT / "out" / "data"
 # The survey's own files, and the contract in `sources/` that reads each one.
-SURVEY_FILES = {"timeseries": "survey_counts", "eavs_geo_bridge": "survey_place_codes"}
+SURVEY_FILES = {
+    "timeseries": "survey_counts",
+    "eavs_geo_bridge": "survey_place_codes",
+    "survey_changed_values": "survey_changed_values",
+}
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
 
 
@@ -300,31 +305,117 @@ def replace_carried(descriptor: dict, files: Iterable[Path]) -> dict[str, Path]:
     return new
 
 
+def public_contract(name: str) -> dict:
+    """The contract of a table, as the catalog shows it.
+
+    The catalog has the shared definitions in place, so it needs no links. How `ddk run` reads a
+    source is of no use to a reader of the table, and neither is a rule that compares two sources.
+    """
+    contract = json.loads(contract_path(name).read_text())
+    schema = contract["schema"][0]
+    schema["businessName"] = contract["name"]
+    schema["properties"] = [
+        {k: v for k, v in column.items() if k not in ("authoritativeDefinitions", "transformLogic")}
+        for column in contract_columns(name)
+    ]
+    if contract.pop("servers", None):
+        for key in ("quality", "customProperties"):
+            schema.pop(key, None)
+    return contract
+
+
+def described_by(contract: dict) -> dict:
+    """What the catalog says about a table, from its contract."""
+    return {
+        "contract": contract,
+        "title": contract["name"],
+        "description": contract["description"]["purpose"],
+        "row_meaning": contract["schema"][0]["dataGranularityDescription"],
+    }
+
+
 def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     """Put the tables in `folder` in the descriptor. Returns the new files by address."""
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
     new = {}
-    for name, path in CONTRACTS.items():
+    for name in CONTRACTS:
         table, file = tables[name], folder / f"{name}.parquet"
-        contract = json.loads(path.read_text())
-        schema = contract["schema"][0]
-        # The catalog shows the shared definitions in place, so the contract needs no links.
-        schema["properties"] = [
-            {key: value for key, value in column.items() if key != "authoritativeDefinitions"}
-            for column in contract_columns(name)
-        ]
+        contract = public_contract(name)
         # Readers and products know the table by the contract it had, so its name stays.
         contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
         contract["tags"] = table["contract"].get("tags", [])
-        schema["businessName"] = contract["name"]
-        table |= {
-            "contract": contract,
-            "title": contract["name"],
-            "description": contract["description"]["purpose"],
-            "row_meaning": schema["dataGranularityDescription"],
-        }
+        table |= described_by(contract)
         new |= replace_file(table, file)
     return new
+
+
+def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -> None:
+    """Make room for the tables that the catalog doesn't have yet. Their files are put in later.
+
+    What a contract can't say, such as the years that a table covers, comes from the table it is `like`.
+    """
+    tables = {table["contract_object"]: table for table in descriptor["tables"]}
+    records = descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"]
+    topics = {topic["id"]: topic for record in records for topic in record["topics"]}
+    for name, place in added.items():
+        if name in tables:
+            continue  # an earlier release added it
+        like, alias = tables[place["like"]], name.replace("_", "-")
+        contract = public_contract(name) | {"tags": place["topics"]}
+        table = like | {
+            "table_name": alias,
+            "catalog_id": like["catalog_id"].removesuffix(like["table_name"]) + alias,
+            "contract_object": name,
+            "partition_keys": [],
+            "members": [{"sha256": None}],
+        }
+        table |= described_by(contract)
+        descriptor["tables"].append(table)
+        [record] = [r for r in records if r["target"]["datasetId"] == like["catalog_id"]]
+        records.append(
+            {key: record[key] for key in ("coverage", "updateFrequency")}
+            | {"target": {"datasetId": table["catalog_id"], "kind": "dataset"}}
+            | {"topics": [topics[topic] for topic in place["topics"]]}
+        )
+        columns = contract_columns(name)
+        key = sorted(
+            (c for c in columns if c.get("primaryKey")), key=lambda c: c["primaryKeyPosition"]
+        )
+        [identity, *_] = [i for i in descriptor["identities"] if i["dataset"] == like["table_name"]]
+        fields = [
+            {"path": [{"field": c["name"]}], "physicalType": c["physicalType"], "virtual": False}
+            for c in key
+        ]
+        descriptor["identities"].append(identity | {"dataset": alias, "fields": fields})
+        for column, target in place["links"].items():
+            descriptor["relationships"].append(
+                {
+                    "id": f"{descriptor['project_id'].removesuffix(':project')}:relationship:"
+                    f"{alias}-to-{tables[target]['table_name']}-{column.replace('_', '-').lower()}",
+                    "cardinality": "many_to_one",
+                    "match": "equal",
+                    "meaning": f"The row's match in the table {tables[target]['title']!r}.",
+                    "nulls": "skip",
+                    "resolution": "unresolved_allowed",
+                    "scope": "version_pair",
+                    "source": {"dataset": alias, "paths": [[{"field": column}]]},
+                    "target": {
+                        "dataset": tables[target]["table_name"],
+                        "paths": [[{"field": column}]],
+                    },
+                }
+            )
+        descriptor["derivations"] += [
+            {"downstream": alias, "upstream": tables[source]["table_name"]}
+            for source in place["made_from"]
+        ]
+        for concept in concepts:  # a column means the same as in the table that it is like
+            concept["fields"] += [
+                field | {"dataset": alias}
+                for field in concept["fields"]
+                if field["dataset"] == like["table_name"]
+                and field["path"][0]["field"] in {c["name"] for c in columns}
+            ]
 
 
 def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
@@ -389,6 +480,9 @@ def unexpected_changes(
     lines = []
     with tempfile.TemporaryDirectory() as folder:
         for file in files:
+            if file.stem not in live:
+                print(f"{file.stem} is a new table with {pq.read_metadata(file).num_rows:,} rows.")
+                continue
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
             names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
@@ -563,6 +657,7 @@ def publish_copies(
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
+    add_tables(descriptor, catalog["concepts"], SETTINGS["added"])
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
     if found := old_sources((table["members"] for table in descriptor["tables"]), read):
         sys.exit(

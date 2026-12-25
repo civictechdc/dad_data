@@ -299,9 +299,15 @@ PHYSICAL_TO_SQL = {
 }
 
 
+def contract_path(name: str) -> Path:
+    """Where a table's contract is: with the answer tables, or with the sources that ddk reads."""
+    built = HERE / "contracts" / f"{name}.json"
+    return built if built.exists() else ROOT / "sources" / built.name
+
+
 def contract_columns(name: str) -> list[dict]:
     """The columns in a table's contract, each with the shared definition that it links to."""
-    path = HERE / "contracts" / f"{name}.json"
+    path = contract_path(name)
     columns = json.loads(path.read_text())["schema"][0]["properties"]
     for column in columns:
         for link in column.get("authoritativeDefinitions", []):
