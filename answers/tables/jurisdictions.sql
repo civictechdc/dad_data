@@ -22,10 +22,32 @@
 -- ballots. An office that gave neither has its last survey's number, or its next one's. It has none if
 -- it's gone: it never gave a number again, or in the newest survey a place of the same name did, as when
 -- a town becomes a village.
-WITH worker_ratios AS (
+WITH filed AS (
+  -- The federal file has 2006 the wrong way around: a 0 where an office gave no answer, and nothing where it gave 0.
+  SELECT * REPLACE (
+           unless("Year" = 2006 AND regist_inctv = 0, regist_inctv) AS regist_inctv,
+           unless("Year" = 2006 AND confnotc_tot = 0, confnotc_tot) AS confnotc_tot,
+           unless("Year" = 2006 AND confnotc_nochange = 0, confnotc_nochange) AS confnotc_nochange,
+           unless("Year" = 2006 AND remov_tot = 0, remov_tot) AS remov_tot,
+           unless("Year" = 2006 AND remov_moved = 0, remov_moved) AS remov_moved,
+           unless("Year" = 2006 AND remov_death = 0, remov_death) AS remov_death,
+           unless("Year" = 2006 AND remov_convic = 0, remov_convic) AS remov_convic,
+           unless("Year" = 2006 AND remov_novote = 0, remov_novote) AS remov_novote,
+           unless("Year" = 2006 AND mail_rej_late = 0, mail_rej_late) AS mail_rej_late,
+           unless("Year" = 2006 AND mail_rej_novotersign = 0, mail_rej_novotersign) AS mail_rej_novotersign,
+           unless("Year" = 2006 AND mail_rej_nomatchsign = 0, mail_rej_nomatchsign) AS mail_rej_nomatchsign,
+           unless("Year" = 2006 AND precinct_tot = 0, precinct_tot) AS precinct_tot,
+           unless("Year" = 2006 AND pollplace_tot = 0, pollplace_tot) AS pollplace_tot,
+           unless("Year" = 2006 AND pworker_tot = 0, pworker_tot) AS pworker_tot,
+           unless("Year" = 2006 AND prov_rej = 0, prov_rej) AS prov_rej,
+           unless("Year" = 2006 AND turnout_ed = 0, turnout_ed) AS turnout_ed,
+           unless("Year" = 2006 AND turnout_ev = 0, turnout_ev) AS turnout_ev,
+           unless("Year" = 2006 AND turnout_mail = 0, turnout_mail) AS turnout_mail)
+  FROM timeseries
+), worker_ratios AS (
   SELECT "Year", "State_Abbr", nullif(pworker_tot, 0) / nullif(precinct_tot, 0) AS per_precinct,
          nullif(pworker_tot, 0) / nullif(coalesce(pollplace_ed_tot, pollplace_tot), 0) AS per_place
-  FROM timeseries
+  FROM filed
 ), worker_minimums AS (
   SELECT "Year", "State_Abbr",
          count(per_precinct) >= 10 AND percentile_cont(0.03) WITHIN GROUP (ORDER BY per_precinct) = percentile_cont(0.97) WITHIN GROUP (ORDER BY per_precinct)
@@ -43,7 +65,7 @@ WITH worker_ratios AS (
          greatest(t.prov_tot, t.prov_countfull, t.prov_countpart, t.prov_rej) AS provisional_most,
          (coalesce(t.remov_moved, 0) + coalesce(t.remov_death, 0) + coalesce(t.remov_convic, 0) + coalesce(t.remov_novote, 0)
            > 1.05 * nullif(t.remov_tot, 0) + 20) IS TRUE AS reasons_above_total
-  FROM timeseries t
+  FROM filed t
   LEFT JOIN worker_minimums m ON m."Year" = t."Year" AND m."State_Abbr" = t."State_Abbr"
   LEFT JOIN eavs_geo_bridge b ON b.eavs_row_id = t.eavs_row_id
   LEFT JOIN split_cities c ON c.place_id = b.canonical_geo_id AND c.is_main

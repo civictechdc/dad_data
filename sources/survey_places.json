@@ -53,11 +53,11 @@
         },
         {
           "id": "ballots_match_president",
-          "description": "A county's ballots are between 90% and 125% of its certified votes for president. A county is the sum of its towns.",
+          "description": "A county's ballots are between 95% and 110% of its certified votes for president. A county is the sum of its towns. Leaves out Wisconsin counties that share a large city with a neighbor.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.county_fips_2022, sum(place.ballots) AS ballots, max(president.votes) AS votes_for_president FROM ${object} place JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = place.county_fips_2022 GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered) AND sum(place.ballots) NOT BETWEEN 0.9 * max(president.votes) AND 1.25 * max(president.votes)) AS wrong_rows",
-          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes"]}}]
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", president.county_fips_2022, sum(place.ballots) AS ballots, max(president.votes) AS votes_for_president FROM ${object} place LEFT JOIN split_cities city ON city.place_id = place.place_id AND city.is_main JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = coalesce(place.county_fips_2022, city.county_fips_2022) LEFT JOIN survey_answers answer ON answer.rule = 'ballots_match_president' AND answer.place_id = president.county_fips_2022 AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND president.county_fips_2022 NOT IN (SELECT county_fips_2022 FROM split_cities WHERE total_is_off) GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered) AND sum(place.ballots) NOT BETWEEN 0.95 * max(president.votes) AND 1.1 * max(president.votes)) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "split_cities", "survey_answers"]}}]
         },
         {
           "id": "every_row_placed",
