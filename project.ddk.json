@@ -134,6 +134,7 @@
     "survey-odd-states": {"kind": "dataset", "path": "sources/survey_odd_states.json", "object": "survey_odd_states", "catalogId": "urn:dad-data:dataset:survey_odd_states", "role": "derived", "origin": "rule"},
     "survey-same-order": {"kind": "dataset", "path": "sources/survey_same_order.json", "object": "survey_same_order", "catalogId": "urn:dad-data:dataset:survey_same_order", "role": "derived", "origin": "rule"},
     "survey-moved-lists": {"kind": "dataset", "path": "sources/survey_moved_lists.json", "object": "survey_moved_lists", "catalogId": "urn:dad-data:dataset:survey_moved_lists", "role": "derived", "origin": "rule"},
+    "survey-proven-totals": {"kind": "dataset", "path": "sources/survey_proven_totals.json", "object": "survey_proven_totals", "catalogId": "urn:dad-data:dataset:survey_proven_totals", "role": "derived", "origin": "rule"},
     "survey-usual-numbers": {"kind": "dataset", "path": "sources/survey_usual_numbers.json", "object": "survey_usual_numbers", "catalogId": "urn:dad-data:dataset:survey_usual_numbers", "role": "derived", "origin": "rule"},
     "survey-counts": {"kind": "dataset", "path": "sources/survey_counts.json", "object": "survey_counts", "catalogId": "urn:dad-data:dataset:survey_counts", "role": "source_record", "origin": "publisher"},
     "survey-place-codes": {"kind": "dataset", "path": "sources/survey_place_codes.json", "object": "survey_place_codes", "catalogId": "urn:dad-data:dataset:survey_place_codes", "role": "source_record", "origin": "publisher"},

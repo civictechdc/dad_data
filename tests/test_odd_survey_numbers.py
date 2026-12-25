@@ -30,7 +30,13 @@ SHARES = {
     "remov_moved": 30,
     "remov_novote": 20,
 }
-CHECKS = ("survey_odd_offices", "survey_odd_states", "survey_same_order", "survey_moved_lists")
+CHECKS = (
+    "survey_odd_offices",
+    "survey_odd_states",
+    "survey_same_order",
+    "survey_moved_lists",
+    "survey_proven_totals",
+)
 IN_2016 = """"Year" = 2016 AND question"""
 OFFICE = f"""place = 30 AND {IN_2016}"""
 
@@ -69,7 +75,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
 
 def test_a_state_without_mistakes_passes():
     con = state()
-    assert [wrong_rows(con, check) for check in CHECKS] == [[], [], [], []]
+    assert [wrong_rows(con, check) for check in CHECKS] == [[]] * len(CHECKS)
 
 
 def other_office(where: str, other: str) -> str:
@@ -129,3 +135,30 @@ def test_a_written_reason_counts_only_for_its_own_year(year, still_wrong):
     mistake = f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'"
     mark = f"INSERT INTO survey_answers VALUES ('number_can_be_right.remov_tot', 'AL', '01001', '{year}')"
     assert bool(found(state(mistake, mark), "survey_odd_offices")) == still_wrong
+
+
+@pytest.mark.parametrize(
+    ("marked", "wrong"), [("mail_rej_tot", {("mail_rej_tot",)}), ("mail_rej_late", set())]
+)
+def test_the_part_is_marked_and_not_a_total_that_other_answers_prove(marked, wrong):
+    # What came back less what was counted is the total, so the larger number of late ballots is the mistake.
+    mistake = f"""UPDATE survey_numbers SET number = number * 40 WHERE {OFFICE} = 'mail_rej_late';
+        UPDATE survey_numbers SET number = (
+          SELECT sum(CASE question WHEN 'mail_ret' THEN number ELSE -number END) FROM filed
+          WHERE {OFFICE} IN ('mail_ret', 'mail_count')
+        ) WHERE {OFFICE} = 'mail_rej_tot'"""
+    mark = (
+        f"INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
+    )
+    assert found(state(mistake, mark), "survey_proven_totals") == wrong
+
+
+def test_a_fitting_sum_proves_nothing_against_all_other_years():
+    # The total of 1 fits what was counted, but the late ballots alone are as many as in any other year.
+    mistake = f"""UPDATE survey_numbers SET number = 1 WHERE {OFFICE} = 'mail_rej_tot';
+        UPDATE survey_numbers SET number = (SELECT number - 1 FROM filed WHERE {OFFICE} = 'mail_ret') WHERE {OFFICE} = 'mail_count'"""
+    mark = "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(mail_rej_tot)$')"
+    con = state(mistake, mark)
+    assert found(con, "survey_proven_totals") == set()
+    seen = con.sql("SELECT is_marked, other_years_disagree FROM survey_proven_totals").fetchall()
+    assert (True, True) in seen
