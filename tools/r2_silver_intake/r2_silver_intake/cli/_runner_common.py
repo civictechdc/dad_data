@@ -1617,3 +1617,31 @@ def sniff_cvr_zip_vendor_format(
     except zipfile.BadZipFile:
         pass
     return "ess_cvr_csv"
+
+
+def merge_pdf_receipt_shas(
+    existing_parquet_path: Path,
+    pdf_results: Sequence[Any],
+    retained_keys: set[str],
+    *,
+    resume: bool,
+) -> dict[str, str]:
+    """Merge prior receipt ``raw_sha256`` with uncapped new PDF digests across ``--resume``."""
+    merged: dict[str, str] = {}
+    if resume:
+        rp = receipt_path_for(existing_parquet_path)
+        if rp.is_file():
+            try:
+                prior = json.loads(rp.read_text(encoding="utf-8")).get("raw_sha256")
+                if isinstance(prior, Mapping):
+                    merged.update({str(k): str(v) for k, v in prior.items() if k and v})
+            except Exception:
+                pass
+    for r in pdf_results:
+        rk = str(r.summary.get("source_r2_key") or "")
+        sha = str(r.summary.get("source_sha256") or "")
+        if rk and sha:
+            merged[rk] = sha
+    if retained_keys:
+        return {k: v for k, v in merged.items() if k in retained_keys}
+    return merged

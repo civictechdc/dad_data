@@ -76,6 +76,7 @@ from r2_silver_intake.cli._runner_common import (
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
+    merge_pdf_receipt_shas,
     parse_clusters_arg,
     read_delimited_text_checked,
     resolve_override,
@@ -4213,15 +4214,14 @@ def _flush_private_pdf_accumulator(
         except Exception:
             pass
 
+    all_sum_keys = set(df_sum["source_r2_key"].astype(str)) if not df_sum.empty else set()
+    all_tbl_keys = set(df_rows["source_r2_key"].astype(str)) if not df_rows.empty else set()
     src_urls = [
         f"r2://{bucket}/{k.split('::', 1)[0]}"
-        for k in sorted({str(r.summary["source_r2_key"]) for r in pdf_results})[:200]
+        for k in sorted(all_sum_keys | {str(r.summary["source_r2_key"]) for r in pdf_results})[:200]
     ]
-    raw_shas = {
-        str(r.summary["source_r2_key"]): str(r.summary["source_sha256"])
-        for r in pdf_results[:200]
-        if r.summary.get("source_sha256")
-    }
+    sum_raw_shas = merge_pdf_receipt_shas(sum_path, pdf_results, all_sum_keys, resume=resume)
+    tbl_raw_shas = merge_pdf_receipt_shas(tbl_path, pdf_results, all_tbl_keys, resume=resume)
 
     artifacts: list[dict[str, Any]] = []
     if not df_sum.empty:
@@ -4233,7 +4233,7 @@ def _flush_private_pdf_accumulator(
             arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
             source_urls=src_urls,
             entity_grain="voter_aggregate",
-            raw_sha256=raw_shas,
+            raw_sha256=sum_raw_shas,
             visibility="private",
             parser_version=adapter_parser_version("pdf_report"),
             adapter_id="pdf_report",
@@ -4270,7 +4270,7 @@ def _flush_private_pdf_accumulator(
             arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
             source_urls=src_urls,
             entity_grain="voter_aggregate",
-            raw_sha256=raw_shas,
+            raw_sha256=tbl_raw_shas,
             visibility="private",
             parser_version=adapter_parser_version("pdf_report"),
             adapter_id="pdf_report",

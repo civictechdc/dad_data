@@ -922,3 +922,87 @@ def test_chunked_only_stale_rejects_missing_raw_sha_and_bad_rows_conservation(
     assert cons_rec["conservation"]["bad_rows"] == 2
     assert cons_rec["conservation"]["bad_rows_allowed"] == 5
     assert cons_rec["conservation"]["banner_rows"] == 1
+
+
+def test_flush_canvass_pdf_accumulator_preserves_over_200_shas_and_merges_on_resume(
+    tmp_path: Path,
+) -> None:
+    from r2_silver_intake.cli.normalize_r2_chunked import _flush_canvass_pdf_accumulator
+    from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
+
+    def _make_pdf_res(idx: int) -> PdfExtractionResult:
+        rk = f"raw/arch.zip::doc_{idx:03d}.pdf"
+        sha = f"{idx:064x}"
+        has_tbl = idx % 10 == 0
+        return PdfExtractionResult(
+            summary={
+                "source_r2_key": rk,
+                "source_sha256": sha,
+                "source_group": "test_grp",
+                "source_trust": "official_or_primary",
+                "doc_category": "canvass_or_reconciliation",
+                "page_count": 1,
+                "extracted_pages": 1,
+                "mean_chars_per_page": 250.0,
+                "needs_ocr": False,
+                "pii_flagged": False,
+                "detected_years_json": "[2024]",
+                "table_rows_extracted": 1 if has_tbl else 0,
+                "title_preview": f"Doc {idx}",
+                "extractor_version": "pdf_tables@1.0.0",
+                "extractor_tool": "pdftotext",
+            },
+            table_rows=(
+                [
+                    {
+                        "source_r2_key": rk,
+                        "source_sha256": sha,
+                        "source_group": "test_grp",
+                        "source_trust": "official_or_primary",
+                        "doc_category": "canvass_or_reconciliation",
+                        "page_num": 1,
+                        "row_index": 0,
+                        "label_col": "Total",
+                        "cells_json": '["Total", "10"]',
+                        "numeric_values_json": "[10]",
+                        "is_subtotal_row": True,
+                    }
+                ]
+                if has_tbl
+                else []
+            ),
+            needs_ocr=False,
+            pii_flagged=False,
+        )
+
+    stage = tmp_path / "stage"
+    batch1 = [_make_pdf_res(i) for i in range(215)]
+    _flush_canvass_pdf_accumulator(
+        batch1,
+        stage_dir=stage,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=False,
+    )
+    sum_pq = stage / "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet"
+    rec1 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    assert len(rec1["raw_sha256"]) == 215
+    assert len(rec1["source_urls"]) <= 200
+
+    # Resuming with additional PDFs preserves all 215 prior digests + new ones.
+    batch2 = [_make_pdf_res(215 + i) for i in range(15)]
+    _flush_canvass_pdf_accumulator(
+        batch2,
+        stage_dir=stage,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=True,
+    )
+    rec2 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    assert len(rec2["raw_sha256"]) == 230
+    assert rec2["raw_sha256"]["raw/arch.zip::doc_000.pdf"] == f"{0:064x}"
+    assert rec2["raw_sha256"]["raw/arch.zip::doc_229.pdf"] == f"{229:064x}"

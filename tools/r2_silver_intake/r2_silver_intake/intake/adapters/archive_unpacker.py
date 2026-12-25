@@ -23,6 +23,7 @@ import subprocess
 import tarfile
 import tempfile
 from typing import Any
+import warnings
 import zipfile
 import zlib
 
@@ -2491,6 +2492,85 @@ def _zip_txt_member_looks_tabular(zf: zipfile.ZipFile, member_name: str) -> bool
     return len(detect_fixed_width_colspecs(lines)) >= 2
 
 
+_DOMINION_MANIFEST_BASENAMES = frozenset(
+    {
+        "contestmanifest.json",
+        "candidatemanifest.json",
+        "precinctportionmanifest.json",
+        "countinggroupmanifest.json",
+        "ballottypemanifest.json",
+        "electioneventmanifest.json",
+        "manifest.json",
+    }
+)
+_CVR_JSON_MARKERS = (
+    '"Sessions"',
+    '"CastVoteRecords"',
+    '"PrecinctPortionId"',
+    '"ballotInternalUuid"',
+)
+_CVR_XML_MARKERS = ("<CastVoteRecord", "<CVR", "<HartCVR")
+
+
+def _nested_zip_looks_like_cvr(raw_zip_bytes: bytes) -> tuple[bool, bool]:
+    """Return ``(has_cvr_payload, has_dominion_manifest)`` for 1-level nested ZIP bytes."""
+    has_cvr = False
+    has_manifest = False
+    delim_peeks = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_zip_bytes), "r") as nzf:
+            inner_clean = [m for m in nzf.namelist() if not is_macos_junk_member(m)]
+            for iname in inner_clean[:40]:
+                ibase = _member_basename_lower(iname)
+                ibase_nc = re.sub(r"\.(?:gz|bz2)$", "", ibase)
+                if ibase in _DOMINION_MANIFEST_BASENAMES:
+                    has_manifest = True
+                elif ibase_nc.endswith((".json", ".jsonl", ".ndjson")):
+                    if "cvrexport" in ibase or "cvr" in ibase:
+                        has_cvr = True
+                    else:
+                        try:
+                            with nzf.open(iname, "r") as fh:
+                                head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
+                            if any(tok in head_s for tok in _CVR_JSON_MARKERS):
+                                has_cvr = True
+                        except Exception:
+                            pass
+                elif ibase_nc.endswith(".xml"):
+                    if "cvr" in ibase or "castvote" in ibase:
+                        has_cvr = True
+                    else:
+                        try:
+                            with nzf.open(iname, "r") as fh:
+                                head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
+                            if any(tok in head_s for tok in _CVR_XML_MARKERS):
+                                has_cvr = True
+                        except Exception:
+                            pass
+                elif any(ibase_nc.endswith(pe) for pe in PREFLIB_EXTS) or ibase.endswith(".cvr"):
+                    has_cvr = True
+                elif (
+                    any(ibase.endswith(te) for te in TABULAR_EXTS)
+                    or any(ibase.endswith(ce) for ce in COMPRESSED_TABULAR_SUFFIXES)
+                    or ibase.endswith(".txt")
+                ) and delim_peeks < 5:
+                    if not ibase.endswith((".xlsx", ".xls")):
+                        delim_peeks += 1
+                        try:
+                            txt = decode_text_bytes(read_zip_member_head_bytes(nzf, iname))
+                            if _text_sample_looks_cvr(txt) and not is_non_cvr_summary_or_log_csv(
+                                txt.splitlines(keepends=True)
+                            ):
+                                has_cvr = True
+                        except Exception:
+                            pass
+                if has_cvr and has_manifest:
+                    break
+    except Exception:
+        return False, False
+    return has_cvr, has_manifest
+
+
 def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     """Inspect a ZIP archive cleanly and classify it into one canonical Wave 4A route.
 
@@ -2516,6 +2596,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         xml_members: list[str] = []
         preflib_members: list[str] = []
         cvr_members: list[str] = []
+        nested_zip_members: list[str] = []
         has_dominion_manifest = False
 
         for name in clean_members:
@@ -2570,6 +2651,8 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
             elif base.endswith(".txt"):
                 if _zip_txt_member_looks_tabular(zf, name):
                     tabular_members.append(name)
+            elif base.endswith(".zip"):
+                nested_zip_members.append(name)
             elif ext not in _KNOWN_NON_TABULAR_EXTS:
                 # Truncated POSIX 100-char names / unknown exts: sniff magic bytes (incl. gz/bz2).
                 if base in _NON_TABULAR_BASENAMES or base_no_comp in _NON_TABULAR_BASENAMES:
@@ -2666,10 +2749,29 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
             try:
                 with zf.open(name, "r") as fh:
                     head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
-                if any(tok in head_s for tok in ("<CastVoteRecord", "<CVR", "<HartCVR")):
+                if any(tok in head_s for tok in _CVR_XML_MARKERS):
                     cvr_members.append(name)
             except Exception:
                 continue
+
+        if nested_zip_members:
+            nested_has_cvr = False
+            for nname in nested_zip_members[:6]:
+                try:
+                    info = zf.getinfo(nname)
+                    if info.file_size > 200 * 1024 * 1024:
+                        continue
+                    ncvr, nman = _nested_zip_looks_like_cvr(zf.read(nname))
+                    if nman:
+                        has_dominion_manifest = True
+                    if ncvr:
+                        nested_has_cvr = True
+                    if nested_has_cvr and has_dominion_manifest:
+                        break
+                except Exception:
+                    continue
+            if nested_has_cvr or has_dominion_manifest:
+                cvr_members.extend(nested_zip_members)
 
     is_cvr_key = any(tok in low_key for tok in _CVR_PATH_MARKERS) and not any(
         tok in low_key.rsplit("/", 1)[-1] for tok in ("guide", "readme", "codebook")
@@ -2830,19 +2932,21 @@ def _parse_delimited_strict(
     """
     if bad_rows_allowed == 0:
         try:
-            df = pd.read_csv(
-                io.StringIO(text),
-                sep=sep,
-                header=0 if has_header else None,
-                skiprows=skiprows,
-                dtype=str,
-                keep_default_na=False,
-                index_col=False,
-                on_bad_lines="error",
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", pd.errors.ParserWarning)
+                df = pd.read_csv(
+                    io.StringIO(text),
+                    sep=sep,
+                    header=0 if has_header else None,
+                    skiprows=skiprows,
+                    dtype=str,
+                    keep_default_na=False,
+                    index_col=False,
+                    on_bad_lines="error",
+                )
         except pd.errors.EmptyDataError:
             return pd.DataFrame(), 0
-        except pd.errors.ParserError as exc:
+        except (pd.errors.ParserError, pd.errors.ParserWarning) as exc:
             raise ValueError(f"csv_bad_rows_exceeded:parser_error:{exc}") from exc
         if not has_header and len(df.columns) > 0:
             df.columns = [f"col_{i}" for i in range(len(df.columns))]

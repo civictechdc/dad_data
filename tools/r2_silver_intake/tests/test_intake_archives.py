@@ -2996,3 +2996,61 @@ def test_cvr_dominion_malformed_counts_windows_paths_and_corrupt_tar_manifest(
         source_sha256="7" * 64,
     )
     assert int(got_rcv_tar["votes"].sum()) == 1
+
+
+def test_inspect_nested_cvr_zip_and_strict_parser_warning_trap(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _parse_delimited_strict,
+        parse_cvr_zip,
+    )
+
+    inner_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_buf, "w") as izf:
+        izf.writestr(
+            "CvrExport_100.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "IsCurrent": True,
+                            "CountingGroupId": 1,
+                            "Original": {
+                                "Cards": [
+                                    {
+                                        "PrecinctPortionId": 1,
+                                        "Contests": [
+                                            {
+                                                "Id": 10,
+                                                "Marks": [{"CandidateId": 101, "IsVote": True}],
+                                            }
+                                        ],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+    outer_zip = tmp_path / "Attachments-10_11.zip"
+    with zipfile.ZipFile(outer_zip, "w") as ozf:
+        ozf.writestr("Archive 10.zip", inner_buf.getvalue())
+
+    cls = inspect_and_classify_zip(
+        outer_zip,
+        r2_key="raw/ca/pre2024__san_bernardino__Attachments-10_11.zip",
+    )
+    assert cls["kind"] == "cvr_zip"
+    assert cls["selected_members"] == ["Archive 10.zip"]
+    parsed_cvr = parse_cvr_zip(
+        outer_zip,
+        source_r2_key="raw/ca/pre2024__san_bernardino__Attachments-10_11.zip",
+        members=cls["selected_members"],
+        external_dominion_lookups=({"10": "Mayor"}, {"101": "Alice"}, {}, {}),
+    )
+    assert int(parsed_cvr["votes"].sum()) == 1
+    assert set(parsed_cvr["selection_name"]) == {"Alice"}
+
+    ragged = "h1\nval1,extra_dropped_if_untrapped,more\nval2\n"
+    with pytest.raises(ValueError, match="csv_bad_rows_exceeded:parser_error"):
+        _parse_delimited_strict(ragged, sep=",", has_header=True, bad_rows_allowed=0)
