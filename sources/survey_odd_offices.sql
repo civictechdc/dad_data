@@ -73,6 +73,11 @@ readings AS (
     AND usual.years >= 4 AND numbers.number >= 50 AND numbers.number >= 20 * (usual.number + 1) AND numbers.number >= 3 * coalesce(sent.number, 0)
     AND ((numbers.number >= 100 AND 100 * numbers.number >= voters.ballots) OR numbers.number IN (voters.mail_counted, voters.mail_returned))
   UNION ALL
+  -- In two years someone dies or moves.
+  SELECT numbers.eavs_row_id, 'nobody_removed', numbers.question, numbers.number, voters.registered
+  FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
+  WHERE numbers.question = 'remov_tot' AND numbers.number = 0 AND voters.registered >= 5000
+  UNION ALL
   SELECT numbers.eavs_row_id, 'more_than_the_voters', numbers.question, numbers.number, voters.registered
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
   JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question

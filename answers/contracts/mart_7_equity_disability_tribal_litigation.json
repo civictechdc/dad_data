@@ -31,7 +31,7 @@
         {"name": "is_statistical_county_rollup", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_statistical_county_rollup.json"}]},
         {"name": "excluded_errata_voter_share", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/excluded_errata_voter_share.json"}]},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_mail_rej_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Count of rejected mail/absentee ballots (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_prov_rej", "logicalType": "number", "physicalType": "Float64", "description": "Provisional ballots rejected (EAVS Section E).", "logicalTypeOptions": {"minimum": 0}},

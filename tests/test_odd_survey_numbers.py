@@ -83,6 +83,8 @@ def other_office(where: str, other: str) -> str:
     [
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'mail_ret'", 0, ("far_below_usual", "mail_ret")),
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'", 0, ("total_below_a_part", "remov_tot")),
+        # Nobody removed for any reason, so no part gives the total away.
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} LIKE 'remov_%'", 0, ("nobody_removed", "remov_tot")),
         # A total that is too small, but not 0.
         (f"UPDATE survey_numbers SET number = number / 9 WHERE {OFFICE} = 'confnotc_tot'", 0, ("total_below_a_part", "confnotc_tot")),
         (f"UPDATE survey_numbers SET number = number * 700 WHERE {OFFICE} = 'pollplace_ed_tot'", 0, ("voters_as_places", "pollplace_ed_tot")),

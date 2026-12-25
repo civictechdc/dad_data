@@ -20,7 +20,6 @@
     "EAC EAVS reporting jurisdiction name.": "The election office's area, such as a county, city or town.",
     "Count of rejected mail/absentee ballots.": "Mail ballots that were rejected.",
     "Total ballots cast reported in EAVS Section F.": "Everyone who voted, as reported in the federal survey.",
-    "Total registered voters (active + inactive) in EAVS Section A.": "Registered voters, both active and inactive, as reported in the federal survey.",
     "Active registered voters reported in EAVS Section A.": "Registered voters with active status, as reported in the federal survey.",
     "True when a county row has incomplete within-county jurisdiction reporting or belongs to a state-year with dropped municipalities (dropped_muni_voter_share > 0).": "Whether some of the county's election offices are missing from its numbers.",
     "State-year share of registered/turnout voter weight excluded from the county spine due to null county_fips_2022 (e.g., multi-county MCDs).": "Share of the state's voters that no county's numbers include, because their city or town could not be placed in one county. From 0 to 1.",

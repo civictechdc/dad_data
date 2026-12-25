@@ -23,7 +23,7 @@
         {"name": "eavs_jurisdiction_count", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_jurisdiction_count.json"}]},
         {"name": "eavs_county_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of distinct 2022+ county/equivalent FIPS codes represented in this state-year.", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_regist_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null regist_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
         {"name": "eavs_turnout_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null turnout_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
