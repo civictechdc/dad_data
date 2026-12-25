@@ -337,3 +337,244 @@ def test_clarity_summary_csv_maps_area_precinct_counts() -> None:
     assert list(df["precincts_reported"]) == [55, 54]
     assert int(df["votes"].sum()) == 266772 + 173656
     assert reconcile_vote_type_totals(df) == []
+
+
+def test_enhancedvoting_mixed_grain_summary_flag_new_england_and_strip() -> None:
+    """Statewide results emit is_summary=True; subordinate localResults stay is_summary=False."""
+    ga_payload = {
+        "electionName": "  2024 General Election  ",
+        "electionDate": " 2024-11-05 ",
+        "results": {
+            "name": "Georgia ",
+            "ballotItems": [
+                {
+                    "id": "1",
+                    "name": "President",
+                    "ballotOptions": [
+                        {"id": "10", "name": "Alice", "politicalParty": "DEM", "voteCount": 100}
+                    ],
+                }
+            ],
+        },
+        "localResults": [
+            {
+                "name": "Fulton ",
+                "ballotItems": [
+                    {
+                        "id": "1",
+                        "name": "President",
+                        "ballotOptions": [
+                            {"id": "10", "name": "Alice", "politicalParty": "DEM", "voteCount": 60}
+                        ],
+                    }
+                ],
+            },
+            {
+                "name": "DeKalb",
+                "ballotItems": [
+                    {
+                        "id": "1",
+                        "name": "President",
+                        "ballotOptions": [
+                            {"id": "10", "name": "Alice", "politicalParty": "DEM", "voteCount": 40}
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+    df_ga = parse_enhancedvoting_json(
+        ga_payload,
+        source_r2_key="raw/ev/ga.json.gz",
+        state_abbr="GA",
+    )
+    assert len(ELECTION_RESULTS_COLUMNS) == 24
+    assert list(df_ga.columns) == list(ELECTION_RESULTS_COLUMNS)
+    assert set(df_ga["election_name"]) == {"2024 General Election"}
+    assert set(df_ga["election_date"]) == {"2024-11-05"}
+    summary_rows = df_ga[df_ga["is_summary"]]
+    detail_rows = df_ga[~df_ga["is_summary"]]
+    assert set(summary_rows["jurisdiction_level"]) == {"statewide"}
+    assert set(summary_rows["jurisdiction_name"]) == {"Georgia"}
+    assert int(summary_rows["votes"].sum()) == 100
+    assert set(detail_rows["jurisdiction_level"]) == {"county"}
+    assert set(detail_rows["jurisdiction_name"]) == {"Fulton", "DeKalb"}
+    assert int(detail_rows["votes"].sum()) == 100
+    assert reconcile_vote_type_totals(df_ga) == []
+
+    # New England localResults represent MCDs/towns (jurisdiction_level='local').
+    ri_payload = {
+        "electionName": "RI 2026 General",
+        "electionDate": "2026-11-03",
+        "results": {
+            "name": "Rhode Island",
+            "ballotItems": [
+                {
+                    "id": "1",
+                    "name": "Governor",
+                    "ballotOptions": [{"id": "1", "name": "Alice", "voteCount": 50}],
+                }
+            ],
+        },
+        "localResults": [
+            {
+                "name": "Providence",
+                "ballotItems": [
+                    {
+                        "id": "1",
+                        "name": "Governor",
+                        "ballotOptions": [{"id": "1", "name": "Alice", "voteCount": 50}],
+                    }
+                ],
+            }
+        ],
+    }
+    df_ri = parse_enhancedvoting_json(
+        ri_payload,
+        source_r2_key="raw/ev/ri.json.gz",
+        state_abbr="RI",
+    )
+    assert set(df_ri.loc[df_ri["is_summary"], "jurisdiction_level"]) == {"statewide"}
+    assert set(df_ri.loc[~df_ri["is_summary"], "jurisdiction_level"]) == {"local"}
+
+    # County-only feed without localResults must NOT be marked is_summary=True.
+    county_only = {
+        "electionName": "Kent 2024",
+        "electionDate": "2024-11-05",
+        "results": {
+            "name": "Kent County",
+            "ballotItems": [
+                {
+                    "id": "1",
+                    "name": "Sheriff",
+                    "ballotOptions": [{"id": "1", "name": "Bob", "voteCount": 25}],
+                }
+            ],
+        },
+    }
+    df_county = parse_enhancedvoting_json(
+        county_only,
+        source_r2_key="raw/ev/kent.json.gz",
+        state_abbr="MI",
+    )
+    assert bool(df_county.loc[0, "is_summary"]) is False
+    assert df_county.loc[0, "jurisdiction_level"] == "county"
+
+
+def test_empty_choice_id_synthesis_prevents_collisions_and_finalize_defaults() -> None:
+    from r2_silver_intake.intake.adapters.enr import finalize_enr_frame
+
+    payload = {
+        "electionName": "Write-in Collision Check",
+        "electionDate": "2024-11-05",
+        "results": {
+            "name": "Test County",
+            "ballotItems": [
+                {
+                    "id": "9",
+                    "name": "Mayor",
+                    "ballotOptions": [
+                        {"id": "", "name": "Write-in: Alice", "voteCount": 12},
+                        {"id": None, "name": "Write-in: Bob", "voteCount": 7},
+                        {"id": "", "name": "Write-in", "politicalParty": "DEM", "voteCount": 3},
+                        {"id": "", "name": "Write-in", "politicalParty": "REP", "voteCount": 4},
+                    ],
+                }
+            ],
+        },
+    }
+    df = parse_enhancedvoting_json(payload, source_r2_key="raw/ev/wi.json", state_abbr="UT")
+    assert (df["choice_id"] != "").all()
+    assert df["choice_id"].nunique() == 4
+    assert reconcile_vote_type_totals(df) == []
+
+    # Legacy 22-col dict rows default gracefully in finalize_enr_frame.
+    legacy_rows = [
+        {
+            "vendor": "clarity_summary_json",
+            "source_r2_key": "raw/legacy.json",
+            "source_sha256": "abc",
+            "source_trust": "official_or_primary",
+            "election_name": " Legacy ",
+            "election_date": " 2024-11-05 ",
+            "state_abbr": "CO",
+            "jurisdiction_name": " Denver ",
+            "precinct_name": "",
+            "contest_id": "1",
+            "contest_name": "Race",
+            "contest_type": "Candidate",
+            "vote_for": 1,
+            "choice_id": "",
+            "choice_name": "Alice",
+            "party": "DEM",
+            "vote_type": "TOTAL",
+            "votes": 42,
+            "precincts_participating": 1,
+            "precincts_reported": 1,
+            "vendor_total_votes": 42,
+            "is_virtual_precinct": False,
+        }
+    ]
+    df_leg = finalize_enr_frame(legacy_rows)
+    assert list(df_leg.columns) == list(ELECTION_RESULTS_COLUMNS)
+    assert df_leg.loc[0, "jurisdiction_level"] == "unknown"
+    assert bool(df_leg.loc[0, "is_summary"]) is False
+    assert df_leg.loc[0, "election_name"] == "Legacy"
+    assert df_leg.loc[0, "jurisdiction_name"] == "Denver"
+    assert df_leg.loc[0, "choice_id"] != ""
+
+
+def test_enr_odcs_contract_duckdb2() -> None:
+    import duckdb
+
+    contract_path = (
+        Path(__file__).resolve().parents[1]
+        / "r2_silver_intake"
+        / "intake"
+        / "contracts"
+        / "silver_enr.odcs.json"
+    )
+    contract = json.loads(contract_path.read_text())
+    props = {p["name"]: p for p in contract["schema"][0]["properties"]}
+    assert len(props) == 24
+    assert props["jurisdiction_level"]["required"] is True
+    assert props["is_summary"]["required"] is True
+    quality = {q["id"]: q["query"] for q in contract["schema"][0]["quality"]}
+    assert "enr-jurisdiction-level-and-summary-not-null" in quality
+    assert "jurisdiction_level" in quality["enr-vote-type-conservation"]
+    assert "is_summary" in quality["enr-vote-type-conservation"]
+
+    con = duckdb.connect()
+    df_ok = parse_enhancedvoting_json(
+        {
+            "electionName": "GA 2024",
+            "electionDate": "2024-11-05",
+            "results": {
+                "name": "Georgia",
+                "ballotItems": [
+                    {
+                        "id": "1",
+                        "name": "Gov",
+                        "ballotOptions": [{"id": "10", "name": "Alice", "voteCount": 100}],
+                    }
+                ],
+            },
+            "localResults": [
+                {
+                    "name": "Fulton",
+                    "ballotItems": [
+                        {
+                            "id": "1",
+                            "name": "Gov",
+                            "ballotOptions": [{"id": "10", "name": "Alice", "voteCount": 100}],
+                        }
+                    ],
+                }
+            ],
+        },
+        source_r2_key="raw/ev/ga.json",
+        state_abbr="GA",
+    )
+    con.register("enr_ok", df_ok)
+    for qid, sql in quality.items():
+        assert con.execute(sql.replace("${table}", "enr_ok")).fetchall()[0][0] == 0, qid

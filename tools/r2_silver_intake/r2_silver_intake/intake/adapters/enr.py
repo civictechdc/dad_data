@@ -8,6 +8,7 @@ verify internal sum-to-total vote conservation before writing.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import hashlib
 import io
 import json
 import re
@@ -17,6 +18,8 @@ import zipfile
 
 import pandas as pd
 import pyarrow as pa
+
+from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 
 ELECTION_RESULTS_COLUMNS: tuple[str, ...] = (
     "vendor",
@@ -41,6 +44,8 @@ ELECTION_RESULTS_COLUMNS: tuple[str, ...] = (
     "precincts_reported",
     "vendor_total_votes",
     "is_virtual_precinct",
+    "jurisdiction_level",
+    "is_summary",
 )
 
 ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
@@ -67,10 +72,31 @@ ELECTION_RESULTS_ARROW_SCHEMA: pa.Schema = pa.schema(
         ("precincts_reported", pa.int64()),
         ("vendor_total_votes", pa.int64()),
         ("is_virtual_precinct", pa.bool_()),
+        ("jurisdiction_level", pa.string()),
+        ("is_summary", pa.bool_()),
     ]
 )
 
 _TRAILING_PARTY_RE = re.compile(r"\s*\(([A-Z]{2,5})\)\s*$")
+_NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "MA", "ME", "NH", "RI", "VT"})
+_VALID_JURISDICTION_LEVELS: frozenset[str] = frozenset(
+    {"statewide", "county", "local", "precinct", "unknown"}
+)
+_LOCAL_JUR_PREFIXES: tuple[str, ...] = ("city of ", "town of ", "village of ", "borough of ")
+_ENR_STRIP_COLS: tuple[str, ...] = (
+    "vendor",
+    "source_r2_key",
+    "election_name",
+    "election_date",
+    "state_abbr",
+    "jurisdiction_name",
+    "precinct_name",
+    "contest_id",
+    "contest_name",
+    "choice_id",
+    "choice_name",
+    "party",
+)
 
 
 def _opt_int(val: Any) -> int | None:
@@ -96,6 +122,123 @@ def _empty_results_df() -> pd.DataFrame:
     return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
 
 
+def _synthesize_choice_id(choice_name: str, party: str = "") -> str:
+    """Synthesize a deterministic non-empty choice_id when upstream omits an option ID."""
+    cname = (choice_name or "").strip()
+    pnorm = (party or "").strip()
+    low = cname.lower()
+    if "write" in low and ("in" in low or low.startswith("write")):
+        slug = re.sub(r"[^a-z0-9]+", "-", low).strip("-") or "writein"
+        if pnorm:
+            pslug = re.sub(r"[^a-z0-9]+", "-", pnorm.lower()).strip("-")
+            if pslug:
+                return f"writein:{slug}:{pslug}"
+        return f"writein:{slug}"
+    digest = hashlib.sha256(f"{cname}|{pnorm}".encode("utf-8")).hexdigest()[:12]
+    return f"synth:{digest}"
+
+
+def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> pd.DataFrame:
+    """Normalize, fill fallback IDs, strip whitespace, dedup blank zeros, and align to 24 cols."""
+    if isinstance(rows_or_df, pd.DataFrame):
+        if rows_or_df.empty:
+            return _empty_results_df()
+        df = rows_or_df.copy()
+    else:
+        if not rows_or_df:
+            return _empty_results_df()
+        df = pd.DataFrame(rows_or_df)
+
+    for col in ELECTION_RESULTS_COLUMNS:
+        if col not in df.columns:
+            if col == "jurisdiction_level":
+                df[col] = "unknown"
+            elif col in ("is_summary", "is_virtual_precinct"):
+                df[col] = False
+            elif col in (
+                "vote_for",
+                "precincts_participating",
+                "precincts_reported",
+                "vendor_total_votes",
+            ):
+                df[col] = None
+            elif col == "votes":
+                df[col] = 0
+            else:
+                df[col] = ""
+
+    for col in _ENR_STRIP_COLS:
+        df[col] = df[col].fillna("").astype(str).str.strip()
+
+    df["jurisdiction_level"] = (
+        df["jurisdiction_level"]
+        .fillna("unknown")
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .map(lambda v: v if v in _VALID_JURISDICTION_LEVELS else "unknown")
+    )
+    df["is_summary"] = df["is_summary"].fillna(False).astype(bool)
+    df["is_virtual_precinct"] = df["is_virtual_precinct"].fillna(False).astype(bool)
+
+    empty_choice_id = df["choice_id"] == ""
+    if empty_choice_id.any():
+        df.loc[empty_choice_id, "choice_id"] = [
+            _synthesize_choice_id(cn, pt)
+            for cn, pt in zip(
+                df.loc[empty_choice_id, "choice_name"],
+                df.loc[empty_choice_id, "party"],
+                strict=False,
+            )
+        ]
+
+    df = df.reindex(columns=list(ELECTION_RESULTS_COLUMNS))
+    dup_key = [
+        "source_r2_key",
+        "jurisdiction_name",
+        "jurisdiction_level",
+        "is_summary",
+        "contest_id",
+        "choice_id",
+        "choice_name",
+    ]
+    is_blank_zero = (df["choice_name"] == "") & (df["votes"] == 0)
+    if is_blank_zero.any():
+        df = pd.concat(
+            [
+                df.loc[~is_blank_zero],
+                df.loc[is_blank_zero].drop_duplicates(subset=dup_key, keep="first"),
+            ],
+            ignore_index=True,
+        )
+    return df
+
+
+def _infer_enhancedvoting_grain(
+    *,
+    section_key: str,
+    has_local_results: bool,
+    state_abbr: str,
+    jurisdiction_name: str,
+    precinct_name: str = "",
+) -> tuple[str, bool]:
+    if precinct_name.strip():
+        return "precinct", False
+    if section_key == "results":
+        if has_local_results:
+            return "statewide", True
+        jlow = jurisdiction_name.strip().lower()
+        if jlow in STATE_NAME_TO_ABBR:
+            return "statewide", False
+        if jlow.startswith(_LOCAL_JUR_PREFIXES):
+            return "local", False
+        return "county", False
+    # localResults entries are subordinate to statewide results rollups.
+    if state_abbr.strip().upper() in _NEW_ENGLAND_STATES:
+        return "local", False
+    return "county", False
+
+
 def parse_enhancedvoting_json(
     payload: bytes | dict[str, Any],
     *,
@@ -110,8 +253,15 @@ def parse_enhancedvoting_json(
     if not isinstance(obj, dict):
         return _empty_results_df()
 
-    e_name = str(obj.get("electionName") or "")
-    e_date = str(obj.get("electionDate") or "")
+    e_name = str(obj.get("electionName") or "").strip()
+    e_date = str(obj.get("electionDate") or "").strip()
+    local_raw = obj.get("localResults")
+    if isinstance(local_raw, dict):
+        has_local_results = bool(local_raw)
+    elif isinstance(local_raw, list):
+        has_local_results = any(isinstance(sec, dict) for sec in local_raw)
+    else:
+        has_local_results = False
     rows: list[dict[str, Any]] = []
 
     for section_key in ("results", "localResults"):
@@ -125,7 +275,14 @@ def parse_enhancedvoting_json(
         for sec in sections:
             if not isinstance(sec, dict):
                 continue
-            jname = jurisdiction_name or str(sec.get("name") or "")
+            jname = (jurisdiction_name or str(sec.get("name") or "")).strip()
+            j_level, is_summary = _infer_enhancedvoting_grain(
+                section_key=section_key,
+                has_local_results=has_local_results,
+                state_abbr=state_abbr,
+                jurisdiction_name=jname,
+                precinct_name="",
+            )
             for item in sec.get("ballotItems") or []:
                 if not isinstance(item, dict):
                     continue
@@ -138,9 +295,11 @@ def parse_enhancedvoting_json(
                 for opt in item.get("ballotOptions") or []:
                     if not isinstance(opt, dict):
                         continue
-                    ch_id = str(opt.get("id") or "")
-                    ch_name = str(opt.get("name") or "")
-                    party = str(opt.get("politicalParty") or "")
+                    ch_id = str(opt.get("id") or "").strip()
+                    ch_name = str(opt.get("name") or "").strip()
+                    party = str(opt.get("politicalParty") or "").strip()
+                    if not ch_id:
+                        ch_id = _synthesize_choice_id(ch_name, party)
                     total_v = _opt_int(opt.get("voteCount"))
                     group_res = opt.get("groupResults") or []
                     group_sum = sum(
@@ -178,6 +337,8 @@ def parse_enhancedvoting_json(
                                     "precincts_reported": p_rep,
                                     "vendor_total_votes": total_v,
                                     "is_virtual_precinct": bool(gr.get("isFromVirtualPrecinct")),
+                                    "jurisdiction_level": j_level,
+                                    "is_summary": is_summary,
                                 }
                             )
                     else:
@@ -205,23 +366,11 @@ def parse_enhancedvoting_json(
                                 "precincts_reported": p_rep,
                                 "vendor_total_votes": total_v,
                                 "is_virtual_precinct": False,
+                                "jurisdiction_level": j_level,
+                                "is_summary": is_summary,
                             }
                         )
-    if not rows:
-        return _empty_results_df()
-    df = pd.DataFrame(rows, columns=list(ELECTION_RESULTS_COLUMNS))
-    # Drop exact duplicate zero-vote blank-choice rows sometimes emitted on AZ retention races.
-    dup_key = ["source_r2_key", "jurisdiction_name", "contest_id", "choice_id", "choice_name"]
-    is_blank_zero = (df["choice_name"] == "") & (df["votes"] == 0)
-    if is_blank_zero.any():
-        df = pd.concat(
-            [
-                df.loc[~is_blank_zero],
-                df.loc[is_blank_zero].drop_duplicates(subset=dup_key, keep="first"),
-            ],
-            ignore_index=True,
-        )
-    return df
+    return finalize_enr_frame(rows)
 
 
 def parse_clarity_detail_xml(
@@ -318,21 +467,7 @@ def parse_clarity_detail_xml(
                         "is_virtual_precinct": False,
                     }
                 )
-    if not rows:
-        return _empty_results_df()
-    df = pd.DataFrame(rows, columns=list(ELECTION_RESULTS_COLUMNS))
-    # Drop exact duplicate zero-vote blank-choice rows sometimes emitted on AZ retention races.
-    dup_key = ["source_r2_key", "jurisdiction_name", "contest_id", "choice_id", "choice_name"]
-    is_blank_zero = (df["choice_name"] == "") & (df["votes"] == 0)
-    if is_blank_zero.any():
-        df = pd.concat(
-            [
-                df.loc[~is_blank_zero],
-                df.loc[is_blank_zero].drop_duplicates(subset=dup_key, keep="first"),
-            ],
-            ignore_index=True,
-        )
-    return df
+    return finalize_enr_frame(rows)
 
 
 def parse_clarity_summary_csv(
@@ -352,7 +487,7 @@ def parse_clarity_summary_csv(
                 return _empty_results_df()
             csv_bytes = zf.read(cname)
     try:
-        df = pd.read_csv(io.BytesIO(csv_bytes), dtype=str, keep_default_na=False)
+        df = pd.read_csv(io.BytesIO(csv_bytes), dtype=str, keep_default_na=False, index_col=False)
     except Exception:
         return _empty_results_df()
     norm_map = {
@@ -405,9 +540,7 @@ def parse_clarity_summary_csv(
                 "is_virtual_precinct": False,
             }
         )
-    if not rows:
-        return _empty_results_df()
-    return pd.DataFrame(rows, columns=list(ELECTION_RESULTS_COLUMNS))
+    return finalize_enr_frame(rows)
 
 
 _AZ_VOTE_MODE_FIELDS: tuple[tuple[str, str], ...] = (
@@ -565,21 +698,7 @@ def parse_az_cdn_json(
                 "is_virtual_precinct": False,
             }
         )
-    if not rows:
-        return _empty_results_df()
-    df = pd.DataFrame(rows, columns=list(ELECTION_RESULTS_COLUMNS))
-    # Drop exact duplicate zero-vote blank-choice rows sometimes emitted on AZ retention races.
-    dup_key = ["source_r2_key", "jurisdiction_name", "contest_id", "choice_id", "choice_name"]
-    is_blank_zero = (df["choice_name"] == "") & (df["votes"] == 0)
-    if is_blank_zero.any():
-        df = pd.concat(
-            [
-                df.loc[~is_blank_zero],
-                df.loc[is_blank_zero].drop_duplicates(subset=dup_key, keep="first"),
-            ],
-            ignore_index=True,
-        )
-    return df
+    return finalize_enr_frame(rows)
 
 
 def reconcile_vote_type_totals(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -593,12 +712,15 @@ def reconcile_vote_type_totals(df: pd.DataFrame) -> list[dict[str, Any]]:
         "vendor",
         "source_r2_key",
         "jurisdiction_name",
+        "jurisdiction_level",
+        "is_summary",
         "contest_id",
         "contest_name",
         "choice_id",
         "choice_name",
         "party",
     ]
+    key_cols = [c for c in key_cols if c in df.columns]
     sub = df.dropna(subset=["vendor_total_votes"])
     if sub.empty:
         return []

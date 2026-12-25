@@ -300,6 +300,54 @@ KNOWN_MISLABELED_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
             "starting with Tuolumne 2020 General CVR."
         ),
     ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip": (
+        "MISLABELED_STATE",
+        "quarantine_remap_state",
+        (
+            "Filed under WI Sauk, content is Taylor County, TX CVR "
+            "(Abilene City Council, Blackwell C.I.S.D., Wylie I.S.D.)."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/mi/"
+        "Oakland-CVRExport-7-5-2022_09-27-25_AM.zip"
+    ): (
+        "MISLABELED_STATE",
+        "quarantine_remap_state",
+        "Filed under MI Oakland, content is CA 2021 Gavin Newsom Recall election CVR.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Erath__CVR_November_2020.zip": (
+        "MISLABELED_COUNTY",
+        "quarantine_remap_county",
+        (
+            "Filed under TX Erath, content is Galveston County, TX CVR "
+            "(Bacliff MUD, Dickinson, League City, Tiki Island)."
+        ),
+    ),
+    "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz": (
+        "MISLABELED_COUNTY",
+        "quarantine_remap_county",
+        (
+            "Named mo_boone_cvr.csv.gz, content is Greene County, MO CVR "
+            "(US Rep District 7, 31st Judicial Circuit)."
+        ),
+    ),
+    "raw/fetched-tier-bc/tier4_serp_wy/wy_rds_precinct_school_districts.geojson.gz": (
+        "MISLABELED_STATE",
+        "quarantine_remap_state",
+        (
+            "Filed under WY, content is Minnesota school districts "
+            "(Braham ISD 314 and neighboring MN districts)."
+        ),
+    ),
+    "raw/fetched-tier-bc/tier4_serp_ar/cvr_mirror/ar_faulkner_2020_manifest.csv": (
+        "NON_CVR_MANIFEST",
+        "quarantine_exclude_non_cvr",
+        (
+            "Non-CVR manifest CSV mixed into ar_faulkner CVR folder "
+            "(Type, Print Version (Official), Print Version (Facsimile) columns)."
+        ),
+    ),
 }
 
 KNOWN_MANUAL_REVIEW_GATES: dict[str, tuple[str, str, str]] = {

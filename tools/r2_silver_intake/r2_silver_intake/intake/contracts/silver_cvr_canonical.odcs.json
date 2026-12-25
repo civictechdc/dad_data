@@ -214,14 +214,35 @@
           "id": "cvr-no-metadata-contest-leak",
           "type": "sql",
           "description": "Ballot, tabulator, serial, and Unnamed:* metadata columns must never leak into contest_name.",
-          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_like(lower(trim(contest_name)), '^(unnamed[:\\s_]*[0-9]*|col_?[0-9]+|cid|count|status|ballots?|cast vote record|cvr|tabulator|batch|precinct|machine|sheet|version|disposition|.*(ballot[\\s_]?id|cvr[\\s_]?(num|number|id)|tabulator[\\s_]?(cvr|num|id)|row[\\s_]?num(ber)?|audit[\\s_]?num(ber)?|record[\\s_]?id|imprinted[\\s_]?id|serial[\\s_]?num(ber)?|box[\\s_]?(id|pos)|image[\\s_]?(path|mask)|pdf[\\s_]?name|voting[\\s_]?(id|session)|unique[\\s_]?voting|timestamp|uuid))$')",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_matches(lower(trim(contest_name)), '^(unnamed[:\\s_]*[0-9]*|col_?[0-9]+|cid|count|status|ballots?|cast vote record|cvr|tabulator|batch|precinct|machine|sheet|version|disposition|.*(ballot[\\s_]?id|cvr[\\s_]?(num|number|id)|tabulator[\\s_]?(cvr|num|id)|row[\\s_]?num(ber)?|audit[\\s_]?num(ber)?|record[\\s_]?id|imprinted[\\s_]?id|serial[\\s_]?num(ber)?|box[\\s_]?(id|pos)|image[\\s_]?(path|mask)|pdf[\\s_]?name|voting[\\s_]?(id|session)|unique[\\s_]?voting|timestamp|uuid))$')",
           "mustBe": 0
         },
         {
           "id": "cvr-no-binary-corruption",
           "type": "sql",
           "description": "contest_name and selection_name must contain zero U+FFFD replacement characters or ASCII control bytes.",
-          "query": "SELECT COUNT(*) FROM ${table} WHERE (contest_name IS NOT NULL AND regexp_like(contest_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (selection_name IS NOT NULL AND regexp_like(selection_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]'))",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE (contest_name IS NOT NULL AND regexp_matches(contest_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (selection_name IS NOT NULL AND regexp_matches(selection_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]'))",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-excel-formula-selection",
+          "type": "sql",
+          "description": "selection_name must never contain unparsed Excel formula wrappers such as =\"17\".",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE selection_name IS NOT NULL AND regexp_matches(trim(selection_name), '^=\\s*\"')",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-dominion-version-contest",
+          "type": "sql",
+          "description": "contest_name must never contain Dominion software version strings (e.g. 5.7.17.9) promoted from Row 0.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_matches(trim(contest_name), '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$')",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-all-undervote-source",
+          "type": "sql",
+          "description": "No source_r2_key may consist solely of is_undervote = TRUE rows (zero candidate selections).",
+          "query": "SELECT COUNT(*) FROM (SELECT source_r2_key FROM ${table} GROUP BY source_r2_key HAVING COUNT(*) > 0 AND SUM(CASE WHEN COALESCE(is_undervote, FALSE) = FALSE THEN 1 ELSE 0 END) = 0) AS _cvr_all_undervote",
           "mustBe": 0
         }
       ]
