@@ -78,13 +78,14 @@ def _call_audit_silver_directory(
 ) -> dict[str, Any]:
     """Call ``audit_silver_directory`` passing Wave 2C kwargs only when supported."""
     params = inspect.signature(audit_silver_directory).parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     kwargs: dict[str, Any] = {
         "schema_catalog_path": schema_catalog_path,
         "audit_json_path": audit_json_path,
     }
-    if "visibility" in params:
+    if "visibility" in params or has_var_kw:
         kwargs["visibility"] = visibility
-    if "require_receipts" in params:
+    if "require_receipts" in params or has_var_kw:
         kwargs["require_receipts"] = require_receipts
     return audit_silver_directory(silver_root, **kwargs)
 
@@ -121,23 +122,24 @@ def _try_build_verified_s3_cas_adapter(
     Never reads ``REFSPEC_R2_*`` or falls back to ambient ``AWS_*`` credentials.
     """
     file_env = _read_env_file_map(env_file)
+    sources: list[dict[str, str]] = [dict(os.environ)]
+    if file_env:
+        sources.append(file_env)
 
-    def _get(name: str) -> str:
-        val = os.environ.get(name, "").strip()
-        if val:
-            return val
-        return file_env.get(name, "").strip()
-
-    access_key = _get("DAD_RAW_R2_ACCESS_KEY_ID")
-    secret_key = _get("DAD_RAW_R2_SECRET_ACCESS_KEY")
-    if not (access_key and secret_key):
-        r2_bucket_name = _get("R2_BUCKET_NAME")
-        if r2_bucket_name == bucket:
-            access_key = _get("R2_ACCESS_KEY_ID")
-            secret_key = _get("R2_SECRET_ACCESS_KEY")
-        else:
-            access_key = ""
-            secret_key = ""
+    access_key = ""
+    secret_key = ""
+    for src in sources:
+        ak = src.get("DAD_RAW_R2_ACCESS_KEY_ID", "").strip()
+        sk = src.get("DAD_RAW_R2_SECRET_ACCESS_KEY", "").strip()
+        if ak and sk:
+            access_key, secret_key = ak, sk
+            break
+        if src.get("R2_BUCKET_NAME", "").strip() == bucket:
+            ak = src.get("R2_ACCESS_KEY_ID", "").strip()
+            sk = src.get("R2_SECRET_ACCESS_KEY", "").strip()
+            if ak and sk:
+                access_key, secret_key = ak, sk
+                break
 
     if not (access_key and secret_key):
         if require_s3_cas:
@@ -205,6 +207,30 @@ def _base_unsharded_key(silver_r2_key: str) -> str | None:
     return f"{m.group(1)}.parquet"
 
 
+def _compute_staged_base_keys(staged_keys: set[str]) -> set[str]:
+    """Return canonical unsharded base keys for all non-index staged Parquet keys."""
+    return {(_base_unsharded_key(k) or k) for k in staged_keys if not Path(k).name.startswith("_")}
+
+
+def _compute_superseded_live_keys(
+    *,
+    candidate_keys: Sequence[str] | set[str],
+    staged_keys: set[str],
+    staged_base_keys: set[str],
+) -> set[str]:
+    """Return non-staged live Parquet keys replaced via shard transitions.
+
+    Handles ``unsharded -> sharded``, ``sharded -> unsharded``, and ``N -> M < N`` shards.
+    """
+    superseded: set[str] = set()
+    for key in candidate_keys:
+        if key.endswith(".sha256.json") or key in staged_keys or Path(key).name.startswith("_"):
+            continue
+        if (_base_unsharded_key(key) or key) in staged_base_keys:
+            superseded.add(key)
+    return superseded
+
+
 def _load_prune_keys_file(path: Path | None, *, allowed_prefix: str) -> set[str]:
     """Load explicit orphan-prune R2 keys (newline text or JSON) scoped to ``allowed_prefix``."""
     if path is None:
@@ -241,17 +267,17 @@ def _fetch_live_catalog(
     client: R2Client,
     catalog_key: str,
     pre_manifests: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Fetch and parse the live catalog JSON if present in ``pre_manifests``."""
+) -> tuple[dict[str, Any] | None, bytes | None]:
+    """Fetch raw bytes and parsed JSON for the live catalog if present in ``pre_manifests``."""
     if catalog_key not in pre_manifests:
-        return None
+        return None, None
     res = client.stream_verify_object(catalog_key, capture_max_bytes=50 * 1024 * 1024)
     if res.body is None:
         raise RuntimeError(f"Live catalog {catalog_key} exceeded 50 MiB capture bound.")
     doc = json.loads(res.body.decode("utf-8"))
     if not isinstance(doc, dict):
         raise RuntimeError(f"Live catalog {catalog_key} is not a JSON object.")
-    return doc
+    return doc, res.body
 
 
 def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
@@ -287,9 +313,8 @@ def _merge_live_catalog_entries(
     live_catalog: dict[str, Any] | None,
     existing_objects: dict[str, Any],
     staged_keys: set[str],
-    superseded_unsharded_keys: set[str],
+    staged_base_keys: set[str],
     explicit_prune_keys: set[str],
-    prune_orphans: bool,
 ) -> list[str]:
     """Carry forward untouched verified live catalog artifacts into ``catalog``."""
     if live_catalog is None:
@@ -301,9 +326,12 @@ def _merge_live_catalog_entries(
             ark = str(art.get("silver_r2_key") or "")
             if not ark:
                 continue
-            if ark in staged_keys or ark in superseded_unsharded_keys:
+            if ark in staged_keys or ark in explicit_prune_keys:
                 continue
-            if prune_orphans and ark in explicit_prune_keys:
+            if (
+                not Path(ark).name.startswith("_")
+                and (_base_unsharded_key(ark) or ark) in staged_base_keys
+            ):
                 continue
             live_obj = existing_objects.get(ark)
             if live_obj is None:
@@ -340,9 +368,8 @@ def _merge_live_cluster_indexes(
     client: R2Client,
     existing_objects: dict[str, Any],
     staged_keys: set[str],
-    superseded_unsharded_keys: set[str],
+    staged_base_keys: set[str],
     explicit_prune_keys: set[str],
-    prune_orphans: bool,
 ) -> list[str]:
     """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files."""
     merged_families: list[str] = []
@@ -365,11 +392,15 @@ def _merge_live_cluster_indexes(
             )
             live_df = pd.read_parquet(live_idx_path)
         local_df = pd.read_parquet(idx_pq)
-        drop_keys = set(staged_keys) | set(superseded_unsharded_keys)
-        if prune_orphans:
-            drop_keys |= explicit_prune_keys
         if "silver_r2_key" in live_df.columns:
-            kept_live = live_df[~live_df["silver_r2_key"].astype(str).isin(drop_keys)].copy()
+            live_keys = live_df["silver_r2_key"].astype(str)
+            superseded_in_idx = _compute_superseded_live_keys(
+                candidate_keys=live_keys.tolist(),
+                staged_keys=staged_keys,
+                staged_base_keys=staged_base_keys,
+            )
+            drop_keys = set(staged_keys) | set(superseded_in_idx) | set(explicit_prune_keys)
+            kept_live = live_df[~live_keys.isin(drop_keys)].copy()
         else:
             kept_live = live_df.iloc[0:0].copy()
         if kept_live.empty:
@@ -399,31 +430,66 @@ def _compute_orphan_keys(
     *,
     existing_objects: dict[str, Any],
     expected_keys: set[str],
-    superseded_unsharded_keys: set[str],
+    superseded_keys: set[str],
     explicit_prune_keys: set[str],
     merge_live: bool,
     prune_orphans: bool,
 ) -> list[str]:
     """Compute sorted orphan R2 keys eligible for deletion strictly post-commit."""
     candidates: set[str] = set()
-    for unsharded in superseded_unsharded_keys:
-        if unsharded in existing_objects and unsharded not in expected_keys:
-            candidates.add(unsharded)
-        rec = f"{unsharded}.sha256.json"
-        if rec in existing_objects and rec not in expected_keys:
-            candidates.add(rec)
+    for key in explicit_prune_keys:
+        if key in existing_objects and key not in expected_keys:
+            candidates.add(key)
+        if key.endswith(".parquet"):
+            rec = f"{key}.sha256.json"
+            if rec in existing_objects and rec not in expected_keys:
+                candidates.add(rec)
     if prune_orphans:
-        if merge_live:
-            for key in explicit_prune_keys:
-                if key in existing_objects and key not in expected_keys:
-                    candidates.add(key)
-                if key.endswith(".parquet"):
-                    rec = f"{key}.sha256.json"
-                    if rec in existing_objects and rec not in expected_keys:
-                        candidates.add(rec)
-        else:
+        for superseded in superseded_keys:
+            if superseded in existing_objects and superseded not in expected_keys:
+                candidates.add(superseded)
+            if superseded.endswith(".parquet"):
+                rec = f"{superseded}.sha256.json"
+                if rec in existing_objects and rec not in expected_keys:
+                    candidates.add(rec)
+        if not merge_live:
             candidates |= set(existing_objects.keys()) - expected_keys
     return sorted(candidates)
+
+
+def _assert_live_catalog_unchanged(
+    *,
+    client: R2Client,
+    s3_adapter: Any | None,
+    catalog_key: str,
+    prior_etag: str | None,
+) -> None:
+    """Abort before mutating supporting manifests if live ``catalog_key`` drifted."""
+    if s3_adapter is not None:
+        try:
+            raw_cur = s3_adapter.head_object(catalog_key).get("etag")
+            cur_s3_etag = str(raw_cur).strip() or None if raw_cur is not None else None
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
+                cur_s3_etag = None
+            else:
+                raise
+        if cur_s3_etag != prior_etag:
+            raise RuntimeError(
+                f"Concurrent S3 CAS conflict detected on {catalog_key} "
+                f"(expected etag={prior_etag!r}, found {cur_s3_etag!r})."
+            )
+        return
+    mid_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+    cur_etag = (
+        _normalize_etag(mid_manifests[catalog_key].etag) if catalog_key in mid_manifests else None
+    )
+    if cur_etag != _normalize_etag(prior_etag):
+        raise RuntimeError(
+            f"Concurrent modification detected on {catalog_key}: "
+            f"expected etag={prior_etag!r}, found {cur_etag!r}"
+        )
 
 
 def _commit_catalog_manifest(
@@ -433,10 +499,11 @@ def _commit_catalog_manifest(
     catalog_key: str,
     catalog: dict[str, Any],
     prior_etag: str | None,
+    prior_catalog_bytes: bytes | None,
     pre_manifests: dict[str, Any],
     label: str,
-) -> tuple[str, str, bytes, str]:
-    """Commit an immutable catalog snapshot and live catalog pointer using Mode A or Mode B."""
+) -> tuple[str, str, str | None, bytes, str]:
+    """Archive prior live catalog (if any), write immutable snapshot, and commit live pointer."""
     assert_no_private_leaks(catalog, label=label)
     catalog_bytes = (json.dumps(catalog, indent=2, sort_keys=True) + "\n").encode("utf-8")
     cat_sha = hashlib.sha256(catalog_bytes).hexdigest()
@@ -446,7 +513,55 @@ def _commit_catalog_manifest(
     if snapshot_key in pre_manifests:
         snapshot_key = f"manifests/snapshots/{catalog_stem}.{_utc_compact()}.{cat_sha[:8]}.json"
 
+    has_prior_live = (
+        prior_catalog_bytes is not None or prior_etag is not None or catalog_key in pre_manifests
+    )
+    prior_snapshot_key: str | None = None
+    prior_bytes: bytes | None = prior_catalog_bytes
+    if has_prior_live and prior_bytes is None:
+        res = client.stream_verify_object(catalog_key, capture_max_bytes=50 * 1024 * 1024)
+        if res.body is None:
+            raise RuntimeError(f"Live catalog {catalog_key} exceeded 50 MiB capture bound.")
+        prior_bytes = res.body
+
+    if prior_bytes is not None:
+        prior_sha = hashlib.sha256(prior_bytes).hexdigest()
+        prior_tag = (_normalize_etag(prior_etag) or prior_sha)[:8]
+        prior_snapshot_key = (
+            f"manifests/snapshots/{catalog_stem}.prior.{prior_tag}.{_utc_compact()}.json"
+        )
+        if prior_snapshot_key in pre_manifests:
+            prior_snapshot_key = (
+                f"manifests/snapshots/{catalog_stem}.prior.{prior_tag}."
+                f"{_utc_compact()}.{prior_sha[:8]}.json"
+            )
+
     if s3_adapter is not None:
+        if prior_snapshot_key is not None and prior_bytes is not None:
+            try:
+                s3_adapter.put_bytes(
+                    prior_snapshot_key,
+                    prior_bytes,
+                    content_type="application/json",
+                    if_none_match=True,
+                )
+            except Exception as exc:
+                err_code = getattr(exc, "code", None)
+                if err_code == "CATALOG-REMOTE-CONFLICT" or "CATALOG-REMOTE-CONFLICT" in str(exc):
+                    prior_sha = hashlib.sha256(prior_bytes).hexdigest()
+                    prior_tag = (_normalize_etag(prior_etag) or prior_sha)[:8]
+                    prior_snapshot_key = (
+                        f"manifests/snapshots/{catalog_stem}.prior.{prior_tag}."
+                        f"{_utc_compact()}.{prior_sha[:8]}.json"
+                    )
+                    s3_adapter.put_bytes(
+                        prior_snapshot_key,
+                        prior_bytes,
+                        content_type="application/json",
+                        if_none_match=True,
+                    )
+                else:
+                    raise
         try:
             s3_adapter.put_bytes(
                 snapshot_key,
@@ -501,9 +616,11 @@ def _commit_catalog_manifest(
                 f"Live catalog readback SHA-256 mismatch for {catalog_key}: "
                 f"{readback.sha256} != {cat_sha}"
             )
-        return "s3_cas", snapshot_key, catalog_bytes, cat_md5
+        return "s3_cas", snapshot_key, prior_snapshot_key, catalog_bytes, cat_md5
 
-    # Mode B: REST v4 immutable snapshot + pre-write ETag guard (never send fake If-Match).
+    # Mode B: REST v4 immutable snapshots + pre-write ETag guard (never send fake If-Match).
+    if prior_snapshot_key is not None and prior_bytes is not None:
+        client.put_bytes(prior_snapshot_key, prior_bytes, content_type="application/json")
     client.put_json(snapshot_key, catalog)
     mid_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
     cur_etag = (
@@ -535,7 +652,13 @@ def _commit_catalog_manifest(
             f"Live catalog readback SHA-256 mismatch for {catalog_key}: "
             f"{readback.sha256} != {written_sha}"
         )
-    return "rest_v4_snapshot_etag_guard", snapshot_key, written_bytes, written_md5
+    return (
+        "rest_v4_snapshot_etag_guard",
+        snapshot_key,
+        prior_snapshot_key,
+        written_bytes,
+        written_md5,
+    )
 
 
 def _has_odcs_family_parquets(silver_v1_root: Path) -> bool:
@@ -744,7 +867,11 @@ def shard_oversized_parquets(
     }
 
 
-def rebuild_cluster_indexes(silver_v1_root: Path) -> dict[str, int]:
+def rebuild_cluster_indexes(
+    silver_v1_root: Path,
+    *,
+    bucket: str = DEFAULT_RAW_BUCKET,
+) -> dict[str, int]:
     """Rebuild clean ``_<family>_cluster_index.parquet`` files matching exact disk Parquets."""
     rebuilt: dict[str, int] = {}
     for family in ("tabular", "excel", "tar_bundle"):
@@ -808,7 +935,7 @@ def rebuild_cluster_indexes(silver_v1_root: Path) -> dict[str, int]:
                 idx_pq,
                 expected_columns=TABULAR_INDEX_COLUMNS,
                 arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/manifests/schema_catalog.parquet"],
+                source_urls=[f"r2://{bucket}/manifests/schema_catalog.parquet"],
                 entity_grain="voter_aggregate",
                 extra_meta={"family": family, "cluster_count": len(rows)},
             )
@@ -1023,7 +1150,7 @@ def publish_silver_release(
         sharding_report = shard_oversized_parquets(silver_v1_root)
     rebuilt: dict[str, int] = {}
     if auto_rebuild_indexes:
-        rebuilt = rebuild_cluster_indexes(silver_v1_root)
+        rebuilt = rebuild_cluster_indexes(silver_v1_root, bucket=bucket)
 
     # 4. Inline visibility-aware blind audit.
     inline_audit = _call_audit_silver_directory(
@@ -1085,12 +1212,15 @@ def publish_silver_release(
         require_s3_cas=require_s3_cas,
     )
     pre_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
-    prior_etag = (
-        _normalize_etag(pre_manifests[catalog_key].etag) if catalog_key in pre_manifests else None
+    prior_etag: str | None = (
+        str(pre_manifests[catalog_key].etag).strip() or None
+        if catalog_key in pre_manifests
+        else None
     )
     if s3_adapter is not None:
         try:
-            prior_etag = _normalize_etag(s3_adapter.head_object(catalog_key).get("etag"))
+            raw_etag = s3_adapter.head_object(catalog_key).get("etag")
+            prior_etag = str(raw_etag).strip() or None if raw_etag is not None else None
         except Exception as exc:
             err_code = getattr(exc, "code", None)
             if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
@@ -1103,23 +1233,21 @@ def publish_silver_release(
         f"silver/v1/{p.relative_to(silver_v1_root).as_posix()}"
         for p in sorted(silver_v1_root.rglob("*.parquet"))
     }
-    superseded_unsharded_keys = {
-        base for k in staged_keys if (base := _base_unsharded_key(k)) is not None
-    }
+    staged_base_keys = _compute_staged_base_keys(staged_keys)
 
     live_catalog: dict[str, Any] | None = None
+    prior_catalog_bytes: bytes | None = None
     merged_index_families: list[str] = []
     if merge_live:
-        live_catalog = _fetch_live_catalog(client, catalog_key, pre_manifests)
+        live_catalog, prior_catalog_bytes = _fetch_live_catalog(client, catalog_key, pre_manifests)
         if auto_rebuild_indexes:
             merged_index_families = _merge_live_cluster_indexes(
                 silver_v1_root,
                 client=client,
                 existing_objects=existing,
                 staged_keys=staged_keys,
-                superseded_unsharded_keys=superseded_unsharded_keys,
+                staged_base_keys=staged_base_keys,
                 explicit_prune_keys=explicit_prune_keys,
-                prune_orphans=prune_orphans,
             )
 
     catalog = build_final_silver_catalog(
@@ -1137,9 +1265,8 @@ def publish_silver_release(
             live_catalog=live_catalog,
             existing_objects=existing,
             staged_keys=staged_keys,
-            superseded_unsharded_keys=superseded_unsharded_keys,
+            staged_base_keys=staged_base_keys,
             explicit_prune_keys=explicit_prune_keys,
-            prune_orphans=prune_orphans,
         )
 
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1221,22 +1348,7 @@ def publish_silver_release(
                 ):
                     print(f"[publish_silver] uploaded {uploaded_count}/{total_tasks}", flush=True)
 
-    # Publish supporting manifests AFTER all silver/v1/ Parquets are uploaded.
-    sc_sha, sc_md5, sc_sz = client.put_file(
-        "manifests/schema_catalog.parquet",
-        schema_catalog_path,
-        content_type="application/octet-stream",
-    )
-
-    inv_bytes: bytes | None = None
-    inv_md5 = ""
-    if invalid_audit_path is not None and invalid_audit_path.is_file():
-        inv_payload = json.loads(invalid_audit_path.read_text(encoding="utf-8"))
-        assert_no_private_leaks(inv_payload, label="raw_invalid_data_audit.v1.json")
-        inv_bytes = client.put_json("manifests/raw_invalid_data_audit.v1.json", inv_payload)
-        inv_md5 = hashlib.md5(inv_bytes).hexdigest()
-
-    # Verify uploaded Silver objects exist with matching size/ETag BEFORE committing catalog.
+    # Verify uploaded Silver objects exist with matching size/ETag BEFORE touching live manifests.
     post_silver = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
     missing_silver = sorted(set(expected_silver) - set(post_silver))
     if missing_silver:
@@ -1253,30 +1365,72 @@ def publish_silver_release(
             actual_md5=exp_md5,
         )
 
-    post_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
-    verify_etag_and_size(
-        key="manifests/schema_catalog.parquet",
-        expected_size=sc_sz,
-        actual_size=post_manifests["manifests/schema_catalog.parquet"].size,
-        expected_etag=post_manifests["manifests/schema_catalog.parquet"].etag,
-        actual_md5=sc_md5,
+    # Check whether supporting live manifests need uploading; skip redundant identical uploads.
+    sc_sha, sc_md5, sc_sz = sha256_and_md5_file(schema_catalog_path)
+    live_sc = pre_manifests.get("manifests/schema_catalog.parquet")
+    sc_needs_upload = not (
+        live_sc and live_sc.size == sc_sz and _normalize_etag(live_sc.etag) == sc_md5
     )
-    if inv_bytes is not None:
-        verify_etag_and_size(
-            key="manifests/raw_invalid_data_audit.v1.json",
-            expected_size=len(inv_bytes),
-            actual_size=post_manifests["manifests/raw_invalid_data_audit.v1.json"].size,
-            expected_etag=post_manifests["manifests/raw_invalid_data_audit.v1.json"].etag,
-            actual_md5=inv_md5,
+
+    inv_payload: Any = None
+    inv_bytes: bytes | None = None
+    inv_md5 = ""
+    inv_needs_upload = False
+    if invalid_audit_path is not None and invalid_audit_path.is_file():
+        inv_payload = json.loads(invalid_audit_path.read_text(encoding="utf-8"))
+        assert_no_private_leaks(inv_payload, label="raw_invalid_data_audit.v1.json")
+        inv_bytes = (json.dumps(inv_payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        inv_md5 = hashlib.md5(inv_bytes).hexdigest()
+        live_inv = pre_manifests.get("manifests/raw_invalid_data_audit.v1.json")
+        inv_needs_upload = not (
+            live_inv
+            and live_inv.size == len(inv_bytes)
+            and _normalize_etag(live_inv.etag) == inv_md5
         )
 
-    # Dual-mode immutable snapshot + live catalog commit (Mode A S3 CAS or Mode B REST v4).
-    commit_mode, snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
+    # Guard live catalog state BEFORE mutating any supporting live manifest.
+    if sc_needs_upload or inv_needs_upload:
+        _assert_live_catalog_unchanged(
+            client=client,
+            s3_adapter=s3_adapter,
+            catalog_key=catalog_key,
+            prior_etag=prior_etag,
+        )
+        if sc_needs_upload:
+            sc_sha, sc_md5, sc_sz = client.put_file(
+                "manifests/schema_catalog.parquet",
+                schema_catalog_path,
+                content_type="application/octet-stream",
+            )
+        if inv_needs_upload:
+            inv_bytes = client.put_json("manifests/raw_invalid_data_audit.v1.json", inv_payload)
+            inv_md5 = hashlib.md5(inv_bytes).hexdigest()
+
+        post_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+        verify_etag_and_size(
+            key="manifests/schema_catalog.parquet",
+            expected_size=sc_sz,
+            actual_size=post_manifests["manifests/schema_catalog.parquet"].size,
+            expected_etag=post_manifests["manifests/schema_catalog.parquet"].etag,
+            actual_md5=sc_md5,
+        )
+        if inv_bytes is not None:
+            verify_etag_and_size(
+                key="manifests/raw_invalid_data_audit.v1.json",
+                expected_size=len(inv_bytes),
+                actual_size=post_manifests["manifests/raw_invalid_data_audit.v1.json"].size,
+                expected_etag=post_manifests["manifests/raw_invalid_data_audit.v1.json"].etag,
+                actual_md5=inv_md5,
+            )
+
+    # Dual-mode prior archive + immutable snapshot + live catalog commit.
+    commit_mode, snapshot_key, prior_snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
         client=client,
         s3_adapter=s3_adapter,
         catalog_key=catalog_key,
         catalog=catalog,
         prior_etag=prior_etag,
+        prior_catalog_bytes=prior_catalog_bytes,
         pre_manifests=pre_manifests,
         label="silver_catalog.v1.json",
     )
@@ -1305,10 +1459,15 @@ def publish_silver_release(
         )
 
     # Delete orphaned/superseded keys STRICTLY AFTER snapshot + live catalog commit succeed.
+    superseded_keys = _compute_superseded_live_keys(
+        candidate_keys=set(existing.keys()) | set(post_silver.keys()),
+        staged_keys=staged_keys,
+        staged_base_keys=staged_base_keys,
+    )
     orphan_keys = _compute_orphan_keys(
         existing_objects=post_silver,
         expected_keys=expected_catalog_keys,
-        superseded_unsharded_keys=superseded_unsharded_keys,
+        superseded_keys=superseded_keys,
         explicit_prune_keys=explicit_prune_keys,
         merge_live=merge_live,
         prune_orphans=prune_orphans,
@@ -1322,6 +1481,7 @@ def publish_silver_release(
         "dry_run": False,
         "commit_mode": commit_mode,
         "snapshot_r2_key": snapshot_key,
+        "prior_snapshot_r2_key": prior_snapshot_key,
         "sharding": sharding_report,
         "rebuilt_indexes": rebuilt,
         "merged_index_families": merged_index_families,
@@ -1512,11 +1672,14 @@ def publish_silver_private_enclave(
     )
     pre_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
     prior_etag = (
-        _normalize_etag(pre_manifests[catalog_key].etag) if catalog_key in pre_manifests else None
+        str(pre_manifests[catalog_key].etag).strip() or None
+        if catalog_key in pre_manifests
+        else None
     )
     if s3_adapter is not None:
         try:
-            prior_etag = _normalize_etag(s3_adapter.head_object(catalog_key).get("etag"))
+            raw_etag = s3_adapter.head_object(catalog_key).get("etag")
+            prior_etag = str(raw_etag).strip() or None if raw_etag is not None else None
         except Exception as exc:
             err_code = getattr(exc, "code", None)
             if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
@@ -1526,20 +1689,18 @@ def publish_silver_private_enclave(
 
     existing = {obj.key: obj for obj in client.list_objects(prefix="silver_private/v1/")}
     staged_keys = {sk for _, sk, _, _, _, _, _ in upload_plan}
-    superseded_unsharded_keys = {
-        base for k in staged_keys if (base := _base_unsharded_key(k)) is not None
-    }
+    staged_base_keys = _compute_staged_base_keys(staged_keys)
+    prior_catalog_bytes: bytes | None = None
     carried_forward_keys: list[str] = []
     if merge_live:
-        live_catalog = _fetch_live_catalog(client, catalog_key, pre_manifests)
+        live_catalog, prior_catalog_bytes = _fetch_live_catalog(client, catalog_key, pre_manifests)
         carried_forward_keys = _merge_live_catalog_entries(
             catalog,
             live_catalog=live_catalog,
             existing_objects=existing,
             staged_keys=staged_keys,
-            superseded_unsharded_keys=superseded_unsharded_keys,
+            staged_base_keys=staged_base_keys,
             explicit_prune_keys=explicit_prune_keys,
-            prune_orphans=prune_orphans,
         )
         out_catalog_path.write_text(
             json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -1616,12 +1777,13 @@ def publish_silver_private_enclave(
             actual_md5=exp_md5,
         )
 
-    commit_mode, snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
+    commit_mode, snapshot_key, prior_snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
         client=client,
         s3_adapter=s3_adapter,
         catalog_key=catalog_key,
         catalog=catalog,
         prior_etag=prior_etag,
+        prior_catalog_bytes=prior_catalog_bytes,
         pre_manifests=pre_manifests,
         label="silver_private_catalog.v1.json",
     )
@@ -1650,10 +1812,15 @@ def publish_silver_private_enclave(
             }
         )
 
+    superseded_keys = _compute_superseded_live_keys(
+        candidate_keys=set(existing.keys()) | set(post_priv.keys()),
+        staged_keys=staged_keys,
+        staged_base_keys=staged_base_keys,
+    )
     orphan_keys = _compute_orphan_keys(
         existing_objects=post_priv,
         expected_keys=expected_catalog_keys,
-        superseded_unsharded_keys=superseded_unsharded_keys,
+        superseded_keys=superseded_keys,
         explicit_prune_keys=explicit_prune_keys,
         merge_live=merge_live,
         prune_orphans=prune_orphans,
@@ -1667,6 +1834,7 @@ def publish_silver_private_enclave(
         "dry_run": False,
         "commit_mode": commit_mode,
         "snapshot_r2_key": snapshot_key,
+        "prior_snapshot_r2_key": prior_snapshot_key,
         "sharding": sharding_report,
         "carried_forward_count": len(carried_forward_keys),
         "pruned_orphan_keys": pruned_orphan_keys,
@@ -1698,6 +1866,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--merge-live", action="store_true")
     p.add_argument("--prune-orphans", action="store_true")
     p.add_argument("--prune-keys-file", type=Path, default=None)
+    p.add_argument("--private-prune-keys-file", type=Path, default=None)
     p.add_argument("--no-auto-shard", action="store_true")
     p.add_argument("--no-auto-rebuild-indexes", action="store_true")
     p.add_argument("--workers", type=int, default=4)
@@ -1750,7 +1919,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             auto_shard=not args.no_auto_shard,
             merge_live=args.merge_live,
             prune_orphans=args.prune_orphans,
-            prune_keys_file=args.prune_keys_file,
+            prune_keys_file=args.private_prune_keys_file,
             require_s3_cas=args.require_s3_cas,
             env_file=args.env_file,
             s3_endpoint_url=args.s3_endpoint_url,

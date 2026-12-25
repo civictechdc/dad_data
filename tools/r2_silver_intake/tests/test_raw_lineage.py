@@ -619,3 +619,37 @@ def test_r2_client_fetch_prefix_stream_416_truncation_and_probe_delegation() -> 
 
     assert _fetch_r2_prefix_stream(_DelegateClient(), "raw/x.csv", 32) == b"delegated"
     assert called == [("raw/x.csv", 32)]
+
+
+def test_r2_client_fetch_prefix_stream_retries_429_5xx_and_fails_fast_on_403(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("r2_silver_intake.cli.time.sleep", lambda s: sleeps.append(s))
+
+    attempts = {"retry": 0, "forbidden": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/retry.csv"):
+            attempts["retry"] += 1
+            if attempts["retry"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "2"}, text="slow down")
+            if attempts["retry"] == 2:
+                return httpx.Response(503, text="upstream unavailable")
+            return httpx.Response(200, content=b"ok-after-retries")
+        attempts["forbidden"] += 1
+        return httpx.Response(403, text="forbidden")
+
+    client = R2Client(token="tok-test", max_rps=0)
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as http_client:
+        out = client.fetch_prefix_stream("raw/retry.csv", 16, http_client=http_client)
+        assert out == b"ok-after-retries"
+        assert attempts["retry"] == 3
+        assert sleeps == [2.0, 2.0]
+
+        sleeps.clear()
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            client.fetch_prefix_stream("raw/forbidden.csv", 16, http_client=http_client)
+        assert exc_info.value.response.status_code == 403
+        assert attempts["forbidden"] == 1
+        assert sleeps == []

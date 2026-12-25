@@ -662,6 +662,9 @@ def test_publish_s3_cas_credential_scoping_and_mode_a_commit(
     s3_calls: list[dict[str, Any]] = []
     s3_mode = {"head": "missing", "put_conflict": False}
 
+    def _fake_head_etag() -> str:
+        return '"Prior-ETag-AbC123"'
+
     class _FakeS3Adapter:
         def __init__(self, **kwargs: Any) -> None:
             self.bucket = kwargs["bucket"]
@@ -671,7 +674,7 @@ def test_publish_s3_cas_credential_scoping_and_mode_a_commit(
                 raise _FakeErr("CATALOG-OBJECT-MISSING", "not found")
             if s3_mode["head"] == "denied":
                 raise _FakeErr("CATALOG-STORAGE-IO", "403 AccessDenied")
-            return {"key": key, "etag": '"prior-etag-123"'}
+            return {"key": key, "etag": _fake_head_etag()}
 
         def put_bytes(
             self,
@@ -735,6 +738,7 @@ def test_publish_s3_cas_credential_scoping_and_mode_a_commit(
         client=client,  # type: ignore[arg-type]
     )
     assert res["commit_mode"] == "s3_cas"
+    assert res["prior_snapshot_r2_key"] is None
     assert res["snapshot_r2_key"].startswith("manifests/snapshots/silver_catalog.v1.")
     assert len(s3_calls) == 2
     assert s3_calls[0]["key"] == res["snapshot_r2_key"]
@@ -742,9 +746,41 @@ def test_publish_s3_cas_credential_scoping_and_mode_a_commit(
     assert s3_calls[1]["key"] == "manifests/silver_catalog.v1.json"
     assert s3_calls[1]["if_none_match"] is True
 
+    # Mode A overwrite passes exact raw quoted S3 ETag (preserving quotes & case)
+    # and archives prior live catalog under manifests/snapshots/ BEFORE overwriting live pointer.
+    prior_live_bytes = client.objects["manifests/silver_catalog.v1.json"]
+    s3_mode["head"] = "present"
+    s3_mode["put_conflict"] = False
+    s3_calls.clear()
+    stage_v2 = tmp_path / "stage_s3_v2"
+    _write_tabular_with_receipt(
+        stage_v2, "grp__sig1.parquet", pd.DataFrame({"county": ["Ada"], "votes": ["11"]})
+    )
+    res_v2 = publish_silver_release(
+        silver_v1_root=stage_v2,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "cat_v2.json",
+        client=client,  # type: ignore[arg-type]
+    )
+    assert res_v2["commit_mode"] == "s3_cas"
+    assert res_v2["prior_snapshot_r2_key"] is not None
+    assert res_v2["prior_snapshot_r2_key"].startswith(
+        "manifests/snapshots/silver_catalog.v1.prior."
+    )
+    assert client.objects[res_v2["prior_snapshot_r2_key"]] == prior_live_bytes
+    assert [c["key"] for c in s3_calls] == [
+        res_v2["prior_snapshot_r2_key"],
+        res_v2["snapshot_r2_key"],
+        "manifests/silver_catalog.v1.json",
+    ]
+    assert s3_calls[0]["if_none_match"] is True
+    assert s3_calls[1]["if_none_match"] is True
+    assert s3_calls[2]["if_match"] == '"Prior-ETag-AbC123"'
+
     # Conditional PUT conflict (HTTP 412) aborts cleanly without overwriting.
     s3_mode["head"] = "present"
     s3_mode["put_conflict"] = True
+    pre_conflict_bytes = client.objects["manifests/silver_catalog.v1.json"]
     with pytest.raises(RuntimeError, match="S3 CAS conflict"):
         publish_silver_release(
             silver_v1_root=stage,
@@ -752,6 +788,7 @@ def test_publish_s3_cas_credential_scoping_and_mode_a_commit(
             out_catalog_path=tmp_path / "cat.json",
             client=client,  # type: ignore[arg-type]
         )
+    assert client.objects["manifests/silver_catalog.v1.json"] == pre_conflict_bytes
 
 
 def test_publish_rest_v4_concurrent_etag_abort_merge_live_and_post_commit_prune(
@@ -997,5 +1034,369 @@ def test_publish_inline_odcs_gate_and_private_enclave_guards(
         client=client,  # type: ignore[arg-type]
     )
     assert priv_res["commit_mode"] == "rest_v4_snapshot_etag_guard"
+    assert priv_res["prior_snapshot_r2_key"] is None
     assert priv_res["snapshot_r2_key"].startswith("manifests/snapshots/silver_private_catalog.v1.")
     assert "manifests/silver_private_catalog.v1.json" in client.objects
+
+
+def test_publish_main_separate_private_prune_keys_and_enclave_merge_prune(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from r2_silver_intake.cli.publish_silver_release import main, publish_silver_private_enclave
+
+    for var in ("DAD_RAW_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID", "R2_BUCKET_NAME"):
+        monkeypatch.delenv(var, raising=False)
+
+    sc_path = _write_clean_schema_catalog(tmp_path / "sc.parquet")
+    client = _StatefulFakeR2Client()
+
+    # Seed public & private releases.
+    pub_stage1 = tmp_path / "pub1"
+    _write_tabular_with_receipt(
+        pub_stage1, "pub_keep__sig1.parquet", pd.DataFrame({"county": ["Ada"], "votes": ["1"]})
+    )
+    _write_tabular_with_receipt(
+        pub_stage1, "pub_drop__sig1.parquet", pd.DataFrame({"county": ["Canyon"], "votes": ["2"]})
+    )
+    priv_stage1 = tmp_path / "priv1"
+    _write_tabular_with_receipt(
+        priv_stage1,
+        "priv_keep__sig1.parquet",
+        pd.DataFrame({"county": ["Ada"], "count": ["3"]}),
+        prefix="silver_private/v1",
+        enclave=True,
+    )
+    _write_tabular_with_receipt(
+        priv_stage1,
+        "priv_drop__sig1.parquet",
+        pd.DataFrame({"county": ["Boise"], "count": ["4"]}),
+        prefix="silver_private/v1",
+        enclave=True,
+    )
+
+    monkeypatch.setattr(
+        "r2_silver_intake.cli.publish_silver_release.load_r2_token", lambda **_: "t"
+    )
+    monkeypatch.setattr("r2_silver_intake.cli.publish_silver_release.R2Client", lambda **_: client)
+
+    rc = main(
+        [
+            "--silver-root",
+            str(pub_stage1),
+            "--schema-catalog",
+            str(sc_path),
+            "--out-catalog",
+            str(tmp_path / "pub_cat1.json"),
+            "--silver-private-root",
+            str(priv_stage1),
+            "--out-private-catalog",
+            str(tmp_path / "priv_cat1.json"),
+        ]
+    )
+    assert rc == 0
+    assert "silver/v1/tabular/pub_drop__sig1.parquet" in client.objects
+    assert "silver_private/v1/tabular/priv_drop__sig1.parquet" in client.objects
+
+    # Run main() with BOTH --prune-keys-file and --private-prune-keys-file under --merge-live.
+    pub_prune = tmp_path / "pub_prune.txt"
+    pub_prune.write_text("silver/v1/tabular/pub_drop__sig1.parquet\n", encoding="utf-8")
+    priv_prune = tmp_path / "priv_prune.txt"
+    priv_prune.write_text("silver_private/v1/tabular/priv_drop__sig1.parquet\n", encoding="utf-8")
+    pub_stage2 = tmp_path / "pub2"
+    _write_tabular_with_receipt(
+        pub_stage2, "pub_new__sig1.parquet", pd.DataFrame({"county": ["Kootenai"], "votes": ["5"]})
+    )
+    priv_stage2 = tmp_path / "priv2"
+    _write_tabular_with_receipt(
+        priv_stage2,
+        "priv_new__sig1.parquet",
+        pd.DataFrame({"county": ["Twin"], "count": ["6"]}),
+        prefix="silver_private/v1",
+        enclave=True,
+    )
+    prior_pub_cat = client.objects["manifests/silver_catalog.v1.json"]
+    prior_priv_cat = client.objects["manifests/silver_private_catalog.v1.json"]
+
+    rc2 = main(
+        [
+            "--silver-root",
+            str(pub_stage2),
+            "--schema-catalog",
+            str(sc_path),
+            "--out-catalog",
+            str(tmp_path / "pub_cat2.json"),
+            "--silver-private-root",
+            str(priv_stage2),
+            "--out-private-catalog",
+            str(tmp_path / "priv_cat2.json"),
+            "--merge-live",
+            "--prune-orphans",
+            "--prune-keys-file",
+            str(pub_prune),
+            "--private-prune-keys-file",
+            str(priv_prune),
+        ]
+    )
+    assert rc2 == 0
+    assert "silver/v1/tabular/pub_keep__sig1.parquet" in client.objects
+    assert "silver/v1/tabular/pub_new__sig1.parquet" in client.objects
+    assert "silver/v1/tabular/pub_drop__sig1.parquet" not in client.objects
+    assert "silver_private/v1/tabular/priv_keep__sig1.parquet" in client.objects
+    assert "silver_private/v1/tabular/priv_new__sig1.parquet" in client.objects
+    assert "silver_private/v1/tabular/priv_drop__sig1.parquet" not in client.objects
+
+    # Verify prior catalog snapshots exist for both public and private overwrites.
+    pub_prior_snaps = [
+        k for k in client.objects if k.startswith("manifests/snapshots/silver_catalog.v1.prior.")
+    ]
+    priv_prior_snaps = [
+        k
+        for k in client.objects
+        if k.startswith("manifests/snapshots/silver_private_catalog.v1.prior.")
+    ]
+    assert pub_prior_snaps and client.objects[pub_prior_snaps[0]] == prior_pub_cat
+    assert priv_prior_snaps and client.objects[priv_prior_snaps[0]] == prior_priv_cat
+
+    # Explicit private enclave test with merge_live, prune_orphans, and unsharded->sharded.
+    priv_stage3 = tmp_path / "priv3"
+    _write_tabular_with_receipt(
+        priv_stage3,
+        "priv_new__sig1__part000.parquet",
+        pd.DataFrame({"county": ["Twin"], "count": ["3"]}),
+        prefix="silver_private/v1",
+        enclave=True,
+    )
+    priv_stage3_res = publish_silver_private_enclave(
+        silver_private_v1_root=priv_stage3,
+        out_catalog_path=tmp_path / "priv_cat3.json",
+        client=client,  # type: ignore[arg-type]
+        auto_shard=False,
+        merge_live=True,
+        prune_orphans=True,
+    )
+    assert priv_stage3_res["carried_forward_count"] == 1
+    assert priv_stage3_res["prior_snapshot_r2_key"] is not None
+    assert (
+        "silver_private/v1/tabular/priv_new__sig1.parquet" in priv_stage3_res["pruned_orphan_keys"]
+    )
+    assert "silver_private/v1/tabular/priv_new__sig1.parquet" not in client.objects
+    assert "silver_private/v1/tabular/priv_keep__sig1.parquet" in client.objects
+
+
+def test_publish_shard_transitions_and_default_no_deletes(tmp_path: Path, monkeypatch: Any) -> None:
+    from r2_silver_intake.cli.publish_silver_release import publish_silver_release
+
+    for var in ("DAD_RAW_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID", "R2_BUCKET_NAME"):
+        monkeypatch.delenv(var, raising=False)
+
+    sc_path = _write_clean_schema_catalog(tmp_path / "sc.parquet")
+    client = _StatefulFakeR2Client()
+
+    # 1. Seed unsharded `big_grp__sig1.parquet` + untouched `keep_grp__sig1.parquet`.
+    s1 = tmp_path / "s1"
+    _write_tabular_with_receipt(
+        s1, "keep_grp__sig1.parquet", pd.DataFrame({"county": ["Ada"], "votes": ["10"]})
+    )
+    _write_tabular_with_receipt(
+        s1,
+        "big_grp__sig1.parquet",
+        pd.DataFrame({"county": ["A", "B", "C"], "votes": ["1", "2", "3"]}),
+    )
+    publish_silver_release(
+        silver_v1_root=s1,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "c1.json",
+        client=client,  # type: ignore[arg-type]
+        auto_shard=False,
+    )
+
+    # 2. unsharded -> 3 shards with prune_orphans=False: ZERO deletes, catalog & index updated.
+    s2 = tmp_path / "s2"
+    for i in range(3):
+        _write_tabular_with_receipt(
+            s2,
+            f"big_grp__sig1__part{i:03d}.parquet",
+            pd.DataFrame({"county": [f"P{i}"], "votes": [str(i)]}),
+        )
+    client.ops.clear()
+    r2 = publish_silver_release(
+        silver_v1_root=s2,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "c2.json",
+        client=client,  # type: ignore[arg-type]
+        auto_shard=False,
+        merge_live=True,
+        prune_orphans=False,
+    )
+    assert r2["pruned_orphan_keys"] == []
+    assert not any(op == "delete" for op, _ in client.ops)
+    assert "silver/v1/tabular/big_grp__sig1.parquet" in client.objects
+    cat2 = json.loads(client.objects["manifests/silver_catalog.v1.json"])
+    cat2_keys = {a["silver_r2_key"] for a in cat2["families"]["tabular"]["artifacts"]}
+    assert "silver/v1/tabular/big_grp__sig1.parquet" not in cat2_keys
+    assert "silver/v1/tabular/keep_grp__sig1.parquet" in cat2_keys
+    assert {f"silver/v1/tabular/big_grp__sig1__part{i:03d}.parquet" for i in range(3)} <= cat2_keys
+
+    # 3. N=3 shards -> M=2 shards with prune_orphans=True: part002 pruned from R2, catalog & index.
+    s3 = tmp_path / "s3"
+    for i in range(2):
+        _write_tabular_with_receipt(
+            s3,
+            f"big_grp__sig1__part{i:03d}.parquet",
+            pd.DataFrame({"county": [f"Q{i}"], "votes": [str(i + 10)]}),
+        )
+    r3 = publish_silver_release(
+        silver_v1_root=s3,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "c3.json",
+        client=client,  # type: ignore[arg-type]
+        auto_shard=False,
+        merge_live=True,
+        prune_orphans=True,
+    )
+    assert "silver/v1/tabular/big_grp__sig1__part002.parquet" in r3["pruned_orphan_keys"]
+    assert "silver/v1/tabular/big_grp__sig1__part002.parquet" not in client.objects
+    idx3_p = tmp_path / "idx3.parquet"
+    idx3_p.write_bytes(client.objects["silver/v1/tabular/_tabular_cluster_index.parquet"])
+    idx3_keys = set(pd.read_parquet(idx3_p)["silver_r2_key"].astype(str))
+    assert "silver/v1/tabular/big_grp__sig1__part002.parquet" not in idx3_keys
+    assert "silver/v1/tabular/big_grp__sig1__part000.parquet" in idx3_keys
+    assert "silver/v1/tabular/big_grp__sig1__part001.parquet" in idx3_keys
+    assert "silver/v1/tabular/keep_grp__sig1.parquet" in idx3_keys
+
+    # 4. sharded (2 shards) -> unsharded with prune_orphans=True: part000 & part001 pruned.
+    s4 = tmp_path / "s4"
+    _write_tabular_with_receipt(
+        s4,
+        "big_grp__sig1.parquet",
+        pd.DataFrame({"county": ["Final"], "votes": ["99"]}),
+    )
+    r4 = publish_silver_release(
+        silver_v1_root=s4,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "c4.json",
+        client=client,  # type: ignore[arg-type]
+        auto_shard=False,
+        merge_live=True,
+        prune_orphans=True,
+    )
+    assert "silver/v1/tabular/big_grp__sig1__part000.parquet" in r4["pruned_orphan_keys"]
+    assert "silver/v1/tabular/big_grp__sig1__part001.parquet" in r4["pruned_orphan_keys"]
+    assert "silver/v1/tabular/big_grp__sig1__part000.parquet" not in client.objects
+    assert "silver/v1/tabular/big_grp__sig1__part001.parquet" not in client.objects
+    cat4 = json.loads(client.objects["manifests/silver_catalog.v1.json"])
+    cat4_keys = {a["silver_r2_key"] for a in cat4["families"]["tabular"]["artifacts"]}
+    assert "silver/v1/tabular/big_grp__sig1.parquet" in cat4_keys
+    assert "silver/v1/tabular/keep_grp__sig1.parquet" in cat4_keys
+    assert not any("big_grp__sig1__part" in k for k in cat4_keys)
+    idx4_p = tmp_path / "idx4.parquet"
+    idx4_p.write_bytes(client.objects["silver/v1/tabular/_tabular_cluster_index.parquet"])
+    idx4_keys = set(pd.read_parquet(idx4_p)["silver_r2_key"].astype(str))
+    assert "silver/v1/tabular/big_grp__sig1.parquet" in idx4_keys
+    assert not any("big_grp__sig1__part" in k for k in idx4_keys)
+
+
+def test_publish_p2_supporting_manifest_guard_env_isolation_and_audit_kwargs(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import pytest
+
+    from r2_silver_intake.cli.publish_silver_release import (
+        _call_audit_silver_directory,
+        _try_build_verified_s3_cas_adapter,
+        publish_silver_release,
+        rebuild_cluster_indexes,
+    )
+
+    # 1. Supporting manifests are NOT overwritten when live catalog drifts concurrently.
+    for var in ("DAD_RAW_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID", "R2_BUCKET_NAME"):
+        monkeypatch.delenv(var, raising=False)
+    sc1 = _write_clean_schema_catalog(tmp_path / "sc1.parquet")
+    inv1 = tmp_path / "inv1.json"
+    inv1.write_text(json.dumps({"issues": []}), encoding="utf-8")
+    stage = tmp_path / "stage_p2"
+    _write_tabular_with_receipt(
+        stage, "grp__sig1.parquet", pd.DataFrame({"county": ["Ada"], "votes": ["1"]})
+    )
+    client = _StatefulFakeR2Client()
+    publish_silver_release(
+        silver_v1_root=stage,
+        schema_catalog_path=sc1,
+        invalid_audit_path=inv1,
+        out_catalog_path=tmp_path / "c1.json",
+        client=client,  # type: ignore[arg-type]
+    )
+    orig_sc = client.objects["manifests/schema_catalog.parquet"]
+    orig_inv = client.objects["manifests/raw_invalid_data_audit.v1.json"]
+
+    sc2 = tmp_path / "sc2.parquet"
+    pd.DataFrame(
+        {
+            "r2_key": ["raw/id/results_v2.csv"],
+            "route": ["tabular"],
+            "license_class": ["public_domain_state"],
+            "declared_ext": [".csv"],
+            "detected_format": ["csv"],
+        }
+    ).to_parquet(sc2, index=False)
+    inv2 = tmp_path / "inv2.json"
+    inv2.write_text(json.dumps({"issues": ["new"]}), encoding="utf-8")
+    client._manifest_list_count = 0
+
+    def _drift(count: int, c: _StatefulFakeR2Client) -> None:
+        if count == 2:
+            c.objects["manifests/silver_catalog.v1.json"] = b'{"drifted": true}\n'
+
+    client.on_list_manifests = _drift
+    with pytest.raises(RuntimeError, match="Concurrent modification detected"):
+        publish_silver_release(
+            silver_v1_root=stage,
+            schema_catalog_path=sc2,
+            invalid_audit_path=inv2,
+            out_catalog_path=tmp_path / "c2.json",
+            client=client,  # type: ignore[arg-type]
+        )
+    assert client.objects["manifests/schema_catalog.parquet"] == orig_sc
+    assert client.objects["manifests/raw_invalid_data_audit.v1.json"] == orig_inv
+
+    # 2. _call_audit_silver_directory forwards visibility & require_receipts to **kwargs wrappers.
+    seen_kw: dict[str, Any] = {}
+
+    def _kwargs_audit(root: Path, **kw: Any) -> dict[str, Any]:
+        seen_kw.update(kw)
+        return {"verdict": "PASS", "p0_failure_count": 0}
+
+    monkeypatch.setattr(
+        "r2_silver_intake.cli.publish_silver_release.audit_silver_directory", _kwargs_audit
+    )
+    _call_audit_silver_directory(stage, visibility="private", require_receipts=True)
+    assert seen_kw["visibility"] == "private"
+    assert seen_kw["require_receipts"] is True
+
+    # 3. _try_build_verified_s3_cas_adapter never mixes env_file and os.environ credentials.
+    env_file = tmp_path / ".env"
+    env_file.write_text("R2_BUCKET_NAME=dad-spicygov-raw\n", encoding="utf-8")
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "ambient-key")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "ambient-secret")
+    assert (
+        _try_build_verified_s3_cas_adapter(
+            bucket="dad-spicygov-raw",
+            account_id="acct",
+            catalog_key="manifests/silver_catalog.v1.json",
+            env_file=env_file,
+        )
+        is None
+    )
+
+    # 4. rebuild_cluster_indexes threads custom bucket into parquet metadata source_urls.
+    custom_stage = tmp_path / "custom_bucket"
+    _write_tabular_with_receipt(
+        custom_stage, "grp__sig1.parquet", pd.DataFrame({"county": ["Ada"], "votes": ["1"]})
+    )
+    rebuild_cluster_indexes(custom_stage, bucket="custom-test-bucket")
+    idx_rec = json.loads(
+        (custom_stage / "tabular" / "_tabular_cluster_index.parquet.sha256.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert idx_rec["source_urls"] == ["r2://custom-test-bucket/manifests/schema_catalog.parquet"]
