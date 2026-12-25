@@ -84,10 +84,16 @@ test('a number that an office sent in is never called "not reported"', () => {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     for (const key of RATE_KEYS) {
       if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
-      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole]);
+      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole] !== 0);
       assert.equal(sent.length, 0, `${where} ${key}`);
     }
   }
+});
+
+test('where only the number that a rate divides by is missing, the page shows the other one', async () => {
+  const alabama = (await getStateDetail('AL', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(alabama.formattedValue, 'Not reported in full');
+  assert.match(alabama.plainSentence, /^We have a count of rejected mail ballots in Alabama in 2024 \([\d,]+\), but no usable count of mail ballots sent back\./);
 });
 
 test('states that file one report have state rates', async () => {
