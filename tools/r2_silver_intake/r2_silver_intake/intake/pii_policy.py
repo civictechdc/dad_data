@@ -242,10 +242,7 @@ _EAVS_NVRA_DL_AGG_RE = re.compile(
     re.IGNORECASE,
 )
 _MOBILE_HOME_COL_RE = re.compile(r"(^|_)mobile_homes?($|_)", re.IGNORECASE)
-_OTHER_CONTACT_OR_ID_RE = re.compile(
-    r"(^|_)(phone|tel|telephone|cell|email|e_mail|ssn\d*|dob|date_of_birth|birth_year)($|_)",
-    re.IGNORECASE,
-)
+_NON_GIS_ONLY_CONTACT_RE = re.compile(r"(?:e_?mail|campaign_)", re.IGNORECASE)
 
 # Election-metadata full-name columns that never identify individual voters/filers.
 _BENIGN_ELECTION_META_COLS: frozenset[str] = frozenset(
@@ -326,12 +323,9 @@ def _is_pii_candidate(raw_col: str, col_norm: str) -> bool:
     return False
 
 
-def _match_hard_block_path(r2_key: str, source_group: str) -> str:
+def _match_hard_block_paths(r2_key: str, source_group: str) -> list[str]:
     hay = f"{r2_key} {source_group}".lower()
-    for pat in HARD_BLOCK_PATH_PATTERNS:
-        if pat in hay:
-            return pat
-    return ""
+    return [pat for pat in HARD_BLOCK_PATH_PATTERNS if pat in hay]
 
 
 def _has_any_marker(hay: str, markers: Sequence[str]) -> bool:
@@ -344,8 +338,14 @@ def classify_pii_columns(
     r2_key: str,
     license_class: str = "",
     source_group: str = "",
+    allowlist_key: str | None = None,
 ) -> dict[str, Any]:
     """Classify dataset columns under a fail-closed audited PII policy.
+
+    ``r2_key`` (and ``source_group``) are ALWAYS checked against hard license and path blocks.
+    When ``allowlist_key`` is provided (e.g., a tar member path), context-scoped allowlists
+    (candidate/directory/EAVS/GIS/law/name-prior markers) evaluate strictly against
+    ``allowlist_key`` so a parent tarball name cannot leak exemptions onto unrelated members.
 
     Returns a dict with exact keys:
     ``{"admissible": bool, "real_pii_cols": list[str], "benign_cols": list[str],
@@ -366,13 +366,15 @@ def classify_pii_columns(
         }
 
     # 2. Hard path/key block for individual voter/provisional/repair/donor/filer records.
-    # Exception: RI aggregate municipality provisional ballot reports with zero PII columns.
-    blocked_path = _match_hard_block_path(r2_key, source_group)
-    if blocked_path:
+    # Evaluate ALL matching patterns (never short-circuit) so combined paths like
+    # voter_file_provisional_ballot_report stay strictly blocked.
+    matched_hard_blocks = _match_hard_block_paths(r2_key, source_group)
+    if matched_hard_blocks:
+        r2_low = r2_key.lower()
         is_ri_agg_provisional = (
-            blocked_path == "provisional_"
-            and "provisional_ballot_report" in r2_key.lower()
+            matched_hard_blocks == ["provisional_"]
             and not all_pii_candidates
+            and ("ri/provisional/" in r2_low or "provisional_ballot_report" in r2_low)
         )
         if not is_ri_agg_provisional:
             return {
@@ -380,12 +382,13 @@ def classify_pii_columns(
                 "real_pii_cols": all_pii_candidates,
                 "benign_cols": [],
                 "drop_cols": [],
-                "reason": f"blocked_path:{blocked_path}",
+                "reason": f"blocked_path:{','.join(matched_hard_blocks)}",
             }
 
-    hay = f"{r2_key} {source_group}".lower()
+    eff_key = allowlist_key if allowlist_key is not None else r2_key
+    hay = eff_key.lower() if allowlist_key is not None else f"{eff_key} {source_group}".lower()
     is_law_dataset = _has_any_marker(hay, _LAW_DATASET_MARKERS)
-    is_gis_or_polling = _has_any_marker(hay, _GIS_OR_POLLING_MARKERS) or r2_key.lower().endswith(
+    is_gis_or_polling = _has_any_marker(hay, _GIS_OR_POLLING_MARKERS) or eff_key.lower().endswith(
         (".geojson", ".geojson.gz", ".esri.json", ".esri.json.gz")
     )
     is_public_office_or_dir = _has_any_marker(hay, _PUBLIC_OFFICE_OR_DIR_MARKERS)
@@ -433,9 +436,13 @@ def classify_pii_columns(
             continue
 
         # 4a-bis. Benign property-tax "mobile_home(s)" and election metadata full-name columns.
-        if _MOBILE_HOME_COL_RE.search(norm) and not _OTHER_CONTACT_OR_ID_RE.search(norm):
-            benign_cols.append(raw)
-            continue
+        # Strip mobile_home(s) and verify no other PII token remains (blocks e.g.
+        # mobile_home_owner_first_name, mobile_home_street_address, mobile_home_mobile).
+        if _MOBILE_HOME_COL_RE.search(norm):
+            remainder = _MULTI_US_RE.sub("_", _MOBILE_HOME_COL_RE.sub("_", norm)).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
         if norm in _BENIGN_ELECTION_META_COLS:
             benign_cols.append(raw)
             continue
@@ -480,12 +487,9 @@ def classify_pii_columns(
         if (is_public_office_or_dir or is_gis_or_polling) and _CONTEXT_PUBLIC_CONTACT_RE.match(
             norm
         ):
-            # Never allow generic email/campaign fields on GIS-only precinct polygons unless
-            # it's also a public office/polling/directory/candidate dataset.
-            if (
-                norm in ("email", "email_address", "e_mail", "campaign_telephone", "campaign_email")
-                and not is_public_office_or_dir
-            ):
+            # Never allow email/campaign contact fields on GIS-only datasets unless it is also
+            # an explicit public office/polling/directory dataset.
+            if not is_public_office_or_dir and _NON_GIS_ONLY_CONTACT_RE.search(norm):
                 real_pii_cols.append(raw)
                 continue
             benign_cols.append(raw)

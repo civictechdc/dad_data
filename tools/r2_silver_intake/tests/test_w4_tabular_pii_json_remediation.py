@@ -20,8 +20,10 @@ from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_exce
 from r2_silver_intake.intake.adapters.json_structured import (
     classify_json_payload,
     extract_json_property_keys,
+    is_enhancedvoting_payload,
     parse_esri_json_to_geojson_df,
     parse_structured_json_table,
+    parse_tally_enr_json,
 )
 from r2_silver_intake.intake.adapters.tabular import (
     _dedupe_excel_header_names,
@@ -513,3 +515,196 @@ def test_ragged_csv_repairs_and_madison_override() -> None:
     assert ov is not None and ov.format == "geojson_allow_null_geometries"
     with pytest.raises(ValueError):
         read_csv_text_strict("a,b\n1,2,3\n", r2_key="unexpected_ragged.csv", max_bad_rows=0)
+
+
+def test_review_round1_p0_pii_regressions(tmp_path: Path) -> None:
+    # 1. Combined hard-block paths MUST stay blocked (never short-circuit on provisional_).
+    assert (
+        classify_pii_columns(
+            ["County", "Total"],
+            r2_key="raw/voter_file_provisional_ballot_report.xlsx",
+        )["admissible"]
+        is False
+    )
+    assert (
+        classify_pii_columns(
+            ["County", "Total"],
+            r2_key="raw/absentee_list/0d8599e3_provisional_ballot_report.xlsx",
+        )["admissible"]
+        is False
+    )
+
+    # 2. mobile_home residual PII checks must block combined personal-ID columns.
+    for bad_col in (
+        "mobile_home_owner_first_name",
+        "mobile_home_street_address",
+        "mobile_home_mailing_address",
+        "mobile_home_mobile",
+    ):
+        pol = classify_pii_columns([bad_col], r2_key="fy2023-comparative-report.xlsx")
+        assert pol["admissible"] is False, f"expected blocked for {bad_col}"
+
+    # 3. GIS-only maps must block email_1 / tc_email / deputy_email when not office directory.
+    # (Explicit office column clerk_email stays governed by preexisting 4d rule.)
+    for email_col in ("email_1", "TC_Email", "deputy_email", "email_address", "campaign_email"):
+        pol_gis = classify_pii_columns([email_col, "GEOID"], r2_key="county_precincts.geojson")
+        assert pol_gis["admissible"] is False, f"expected GIS-only block for {email_col}"
+
+    # 4. Parent tarball slug must NOT leak candidate/directory exemptions onto unrelated members.
+    attendees_xlsx = _make_ooxml_xlsx(
+        tmp_path / "attendees.xlsx",
+        {"Sheet1": [["First Name", "Last Name", "City"], ["Jane", "Doe", "Boston"]]},
+    )
+    bundle = tmp_path / "fec_2026_bundle.tar.gz"
+    with tarfile.open(bundle, "w:gz") as tf:
+        tf.add(attendees_xlsx, arcname="attendees.csv.xlsx")
+    df_blk, sk_blk = stream_tar_csv_bundle(bundle, source_r2_key="raw/fec_2026_bundle.tar.gz")
+    assert df_blk.empty
+    assert any(s["reason"] == "pii_member_blocked" for s in sk_blk)
+
+    # Direct classify_pii_columns allowlist_key isolation
+    pol_iso = classify_pii_columns(
+        ["First Name", "Last Name"],
+        r2_key="raw/fec_2026_bundle.tar.gz::attendees.csv",
+        allowlist_key="attendees.csv",
+    )
+    assert pol_iso["admissible"] is False
+
+
+def test_review_round1_p1_parquet_and_arlo_tar_member_checks(tmp_path: Path) -> None:
+    # Parquet tar member PII check + CVR basename check
+    pii_pq = tmp_path / "voters.parquet"
+    pd.DataFrame({"SSN": ["123-45-6789"], "County": ["X"]}).to_parquet(pii_pq, index=False)
+    cvr_pq = tmp_path / "CVR_Export_2026.parquet"
+    pd.DataFrame({"Precinct": ["P1"], "Race": ["Mayor"]}).to_parquet(cvr_pq, index=False)
+    bundle = tmp_path / "mixed.tar.gz"
+    with tarfile.open(bundle, "w:gz") as tf:
+        tf.add(pii_pq, arcname="voters.parquet")
+        tf.add(cvr_pq, arcname="CVR_Export_2026.parquet")
+    df, skipped = stream_tar_csv_bundle(bundle, source_r2_key="raw/mixed.tar.gz")
+    assert df.empty
+    reasons = {s["member"]: s["reason"] for s in skipped}
+    assert reasons["voters.parquet"] == "pii_member_blocked"
+    assert reasons["CVR_Export_2026.parquet"] == "ballot_level_cvr_parquet_blocked"
+
+    # Arlo multi-section CSV where all sections are PII-blocked reports pii_member_blocked
+    arlo_txt = (
+        "######## SECTION ONE ########\nSSN,County\n123-45-6789,Ada\n"
+        "######## SECTION TWO ########\nSSN,County\n987-65-4321,Boise\n"
+    ).encode("utf-8")
+    arlo_tar = tmp_path / "arlo_pii.tar.gz"
+    with tarfile.open(arlo_tar, "w:gz") as tf:
+        import io as _io
+
+        info = tarfile.TarInfo(name="audit.csv")
+        info.size = len(arlo_txt)
+        tf.addfile(info, _io.BytesIO(arlo_txt))
+    df_a, sk_a = stream_tar_csv_bundle(arlo_tar, source_r2_key="raw/arlo_pii.tar.gz")
+    assert df_a.empty
+    assert any(s["reason"] == "pii_member_blocked" for s in sk_a)
+
+
+def test_review_round1_p1_ordinal_banner_formula_envelope_and_ev_json() -> None:
+    # Leading-zero codes ("01", "02", "03") must NOT be treated as ordinal headers.
+    assert (
+        is_sequential_ordinal_header(
+            ["County", "01", "02", "03"],
+            row1=["Adams", "10", "20", "30"],
+        )
+        is False
+    )
+    # Date-containing rows must NOT bypass headerless detection.
+    assert (
+        _is_headerless_data_as_header(
+            ["2024-11-05", "2024-11-06", "1", "2", "3", "total"],
+            row1=["2024-11-07", "2024-11-08", "4", "5", "6", "total"],
+        )
+        is True
+    )
+    # Single-int row with repeated literal values in row1 must NOT be treated as header.
+    assert (
+        is_sequential_ordinal_header(
+            ["Alameda", "Democratic", "General", "Total", "0"],
+            row1=["Alpine", "Democratic", "General", "Total", "12"],
+        )
+        is False
+    )
+    # Legitimate ordinal headers still pass.
+    assert (
+        _is_headerless_data_as_header(
+            ["round_summary", "1", "2", "3", "4", "total"],
+            row1=["votes", "10", "20", "30", "40", "100"],
+        )
+        is False
+    )
+    assert (
+        _is_headerless_data_as_header(
+            ["ballot_number", "1", "2", "3", "4", "5", "6", "7"],
+            row1=["1", "a", "b", "c", "d", "e", "f", "g"],
+        )
+        is False
+    )
+    assert (
+        _is_headerless_data_as_header(
+            ["unnamed:_0", "democratic", "republican", "undeclared", "total", "1", "2", "3"],
+            row1=["adams", "10", "20", "30", "60", "1", "2", "3"],
+        )
+        is False
+    )
+    assert (
+        _is_headerless_data_as_header(
+            ["al", "b", "0", "name", "txt_name", "text", "info_supp", "c"],
+            row1=["x", "y", "1", "z", "w", "v", "u", "t"],
+        )
+        is False
+    )
+
+    # Formula concatenation MUST be left untouched.
+    assert unwrap_excel_formula_literal('="foo" & "bar"') == '="foo" & "bar"'
+    assert unwrap_excel_formula_literal('="foo""bar"') == 'foo"bar'
+
+    # Dict-of-envelopes 5c must group by schema Jaccard >= 0.5.
+    mixed_env = {
+        "states": {
+            "AZ": {"results": [{"id": "1", "title": "A", "session": "2026"}]},
+            "CO": {"results": [{"id": "2", "title": "B", "session": "2026"}]},
+            "ZZ": {"results": [{"foo": "x", "bar": "y", "baz": "z", "qux": "w"}]},
+        }
+    }
+    df_env = parse_structured_json_table(
+        json.dumps(mixed_env).encode("utf-8"),
+        source_r2_key="mixed_env.json",
+    )
+    assert set(df_env["partition_key"]) == {"AZ", "CO"}
+
+    # EnhancedVoting standalone JSON / .json.gz dispatches to tally_enr -> parse_enhancedvoting_json
+    ev_obj = {
+        "electionDate": "2026-05-05",
+        "electionName": "May 2026",
+        "results": {
+            "id": "1",
+            "name": "Countywide",
+            "ballotItems": [
+                {
+                    "id": "10",
+                    "name": "Prop 1",
+                    "voteFor": 1,
+                    "ballotOptions": [
+                        {"id": "1", "name": "Yes", "voteCount": 100},
+                        {"id": "2", "name": "No", "voteCount": 50},
+                    ],
+                }
+            ],
+        },
+        "localResults": [],
+    }
+    ev_raw = json.dumps(ev_obj).encode("utf-8")
+    assert is_enhancedvoting_payload(ev_obj) is True
+    assert classify_json_payload(ev_raw, r2_key="monroe_may2026_export.json.gz") == "tally_enr"
+    df_ev = parse_tally_enr_json(
+        ev_raw,
+        source_r2_key="tier11_highroi_ev/monroe-county-mi_May2026Election_export.json.gz",
+        state_abbr="MI",
+    )
+    assert len(df_ev) == 2
+    assert int(df_ev["votes"].sum()) == 150

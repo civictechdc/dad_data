@@ -44,7 +44,9 @@ from r2_silver_intake.intake.adapters.tabular import (
     _is_pure_number_cell,
     _is_year_header_token,
     is_headerless_first_row,
+    read_csv_text_strict,
     strip_leading_hash_header,
+    unwrap_dataframe_formula_literals,
 )
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
@@ -553,6 +555,35 @@ def read_delimited_text_checked(
     use_quote_none = eff_delim == "\t" and not sample_has_quoted_fields(head_txt, eff_delim)
     quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
 
+    def _fallback_strict(
+        orig_exc: BaseException,
+    ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
+        strict_delim = (
+            eff_delim if ((ov is not None and ov.delimiter is not None) or delimiter) else None
+        )
+        strict_has_hdr = ov.has_header if ov is not None else None
+        try:
+            df_s, stats_s = read_csv_text_strict(
+                text,
+                r2_key=r2_key,
+                delimiter=strict_delim,
+                has_header=strict_has_hdr,
+                max_bad_rows=bad_rows_allowed,
+            )
+        except ValueError:
+            if isinstance(orig_exc, ValueError) and "csv_bad_lines_blocked" in str(orig_exc):
+                raise orig_exc from None
+            raise
+        stats_s.setdefault("bad_rows_allowed", bad_rows_allowed)
+        df_s = unwrap_dataframe_formula_literals(df_s)
+        return (df_s, stats_s) if return_stats else df_s
+
+    def _is_ragged_or_empty_err(exc: BaseException) -> bool:
+        if isinstance(exc, pd.errors.EmptyDataError):
+            return True
+        err_s = str(exc)
+        return "csv_bad_lines_blocked" in err_s or "Expected " in err_s or "saw " in err_s
+
     # Handle Arlo multi-section ######## exports cleanly.
     if probe.is_multi_section:
         blocks = _split_multi_section_blocks(text)
@@ -596,8 +627,10 @@ def read_delimited_text_checked(
         out_df = (
             pd.concat(sec_frames, ignore_index=True, sort=False) if sec_frames else pd.DataFrame()
         )
+        out_df = unwrap_dataframe_formula_literals(out_df)
         stats = {
             "bad_rows": total_bad,
+            "bad_rows_allowed": bad_rows_allowed,
             "header_rows": total_hdr,
             "banner_rows": max(len(blocks) - 1, 0),
             "raw_rows": len(out_df) + total_bad + total_hdr,
@@ -675,19 +708,26 @@ def read_delimited_text_checked(
                 stats = {"bad_rows": 0, "header_rows": 0, "banner_rows": 0, "raw_rows": 0}
                 return (empty, stats) if return_stats else empty
             names = [f"col_{i}" for i in range(max_cols)]
-        df, bad_rows = _read_csv_checked_once(
-            text,
-            sep=eff_delim,
-            header=None,
-            names=names,
-            skiprows=0,
-            quoting=quoting_mode,
-            bad_rows_allowed=bad_rows_allowed,
-        )
+        try:
+            df, bad_rows = _read_csv_checked_once(
+                text,
+                sep=eff_delim,
+                header=None,
+                names=names,
+                skiprows=0,
+                quoting=quoting_mode,
+                bad_rows_allowed=bad_rows_allowed,
+            )
+        except (ValueError, pd.errors.EmptyDataError) as exc:
+            if _is_ragged_or_empty_err(exc):
+                return _fallback_strict(exc)
+            raise
         if names is None:
             df.columns = [f"col_{i}" for i in range(len(df.columns))]
+        df = unwrap_dataframe_formula_literals(df)
         stats = {
             "bad_rows": bad_rows,
+            "bad_rows_allowed": bad_rows_allowed,
             "header_rows": 0,
             "banner_rows": 0,
             "raw_rows": len(df) + bad_rows,
@@ -713,22 +753,29 @@ def read_delimited_text_checked(
                     df = pd.DataFrame(columns=hdr_cols)
                     stats = {
                         "bad_rows": 0,
+                        "bad_rows_allowed": bad_rows_allowed,
                         "header_rows": 1,
                         "banner_rows": hdr_idx,
                         "raw_rows": 0,
                     }
                     return (df, stats) if return_stats else df
-                df, bad_rows = _read_csv_checked_once(
-                    body_txt,
-                    sep=eff_delim,
-                    header=None,
-                    names=[*hdr_cols, synth_col],
-                    skiprows=0,
-                    quoting=quoting_mode,
-                    bad_rows_allowed=bad_rows_allowed,
-                )
+                try:
+                    df, bad_rows = _read_csv_checked_once(
+                        body_txt,
+                        sep=eff_delim,
+                        header=None,
+                        names=[*hdr_cols, synth_col],
+                        skiprows=0,
+                        quoting=quoting_mode,
+                        bad_rows_allowed=bad_rows_allowed,
+                    )
+                except (ValueError, pd.errors.EmptyDataError) as exc:
+                    if _is_ragged_or_empty_err(exc):
+                        return _fallback_strict(exc)
+                    raise
                 if synth_col in df.columns and df[synth_col].astype(str).str.strip().eq("").all():
                     df = df.drop(columns=[synth_col])
+                df = unwrap_dataframe_formula_literals(df)
                 stats = {
                     "bad_rows": bad_rows,
                     "bad_rows_allowed": bad_rows_allowed,
@@ -738,15 +785,21 @@ def read_delimited_text_checked(
                 }
                 return (df, stats) if return_stats else df
 
-    df, bad_rows = _read_csv_checked_once(
-        text,
-        sep=eff_delim,
-        header=0,
-        names=None,
-        skiprows=eff_skip,
-        quoting=quoting_mode,
-        bad_rows_allowed=bad_rows_allowed,
-    )
+    try:
+        df, bad_rows = _read_csv_checked_once(
+            text,
+            sep=eff_delim,
+            header=0,
+            names=None,
+            skiprows=eff_skip,
+            quoting=quoting_mode,
+            bad_rows_allowed=bad_rows_allowed,
+        )
+    except (ValueError, pd.errors.EmptyDataError) as exc:
+        if _is_ragged_or_empty_err(exc):
+            return _fallback_strict(exc)
+        raise
+    df = unwrap_dataframe_formula_literals(df)
     stats = {
         "bad_rows": bad_rows,
         "bad_rows_allowed": bad_rows_allowed,

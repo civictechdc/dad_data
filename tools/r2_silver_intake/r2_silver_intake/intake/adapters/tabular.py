@@ -48,8 +48,12 @@ _NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
 _PURE_NUMBER_RE = re.compile(
     r"^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$"
 )
-_PLAIN_NONNEG_INT_RE = re.compile(r"^\d+$")
-_EXCEL_FORMULA_STR_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
+_PLAIN_NONNEG_INT_RE = re.compile(r"^(?:0|[1-9]\d*)$")
+_EXCEL_FORMULA_STR_RE = re.compile(r'^=\s*"((?:[^"]|"")*)"$', re.DOTALL)
+_DATE_CELL_RE = re.compile(
+    r"^(?:\d{4}[-_/]\d{2}[-_/]\d{2}|\d{1,2}[-_/]\d{1,2}[-_/]\d{4}|"
+    r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$"
+)
 _NUMBERED_FORM_ITEM_RE = re.compile(r"^\d+[.)]$")
 _STATE_ZIP_TAIL_RE = re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$")
 _SC_PRECINCT_CONT_RE = re.compile(r"^\s*(?:ward|box)\b", re.IGNORECASE)
@@ -251,7 +255,11 @@ def is_sequential_ordinal_header(
     num_cells = [c for c in non_empty if _is_pure_number_cell(c)]
     if not num_cells:
         return False
-    # All numeric cells in an ordinal header must be plain non-negative integers <= 200.
+    # Reject any row containing date-formatted cells (e.g., data rows with dates + counts).
+    if any(_DATE_CELL_RE.match(c) for c in non_empty):
+        return False
+    # All numeric cells in an ordinal header must be plain non-negative integers <= 200
+    # without leading zeroes ("01", "02", "03" are typically data codes, not ordinal headers).
     if not all(_PLAIN_NONNEG_INT_RE.match(c) for c in num_cells):
         return False
     int_vals = [int(c) for c in num_cells]
@@ -262,15 +270,39 @@ def is_sequential_ordinal_header(
     if not text_cells:
         return False
 
+    r1_cells: list[str] | None = None
     if row1 is not None and len(row1) > 0:
-        r1_0 = "" if (row1[0] is None or pd.isna(row1[0])) else str(row1[0]).strip()
-        if r0[0] and not _is_pure_number_cell(r0[0]) and r0[0].lower() == r1_0.lower():
+        r1_cells = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
+        if r0[0] and r0[0].lower() == r1_cells[0].lower():
+            return False
+        m_cmp = min(len(r0), len(r1_cells))
+        repeated_non_num = sum(
+            1
+            for i in range(m_cmp)
+            if r0[i] and not _is_pure_number_cell(r0[i]) and r0[i].lower() == r1_cells[i].lower()
+        )
+        if repeated_non_num >= 2:
             return False
 
-    if len(int_vals) >= 2 and all(b - a == 1 for a, b in zip(int_vals, int_vals[1:], strict=False)):
+    if len(int_vals) >= 3 and all(b - a == 1 for a, b in zip(int_vals, int_vals[1:], strict=False)):
+        return True
+
+    if (
+        len(int_vals) == 2
+        and int_vals[1] - int_vals[0] == 1
+        and bool(r0[0])
+        and not _is_pure_number_cell(r0[0])
+    ):
         return True
 
     if len(int_vals) == 1 and int_vals[0] <= 10:
+        if r1_cells is not None:
+            m_cmp = min(len(r0), len(r1_cells))
+            if any(
+                r0[i] and not _is_pure_number_cell(r0[i]) and r0[i].lower() == r1_cells[i].lower()
+                for i in range(m_cmp)
+            ):
+                return False
         norm_tokens = {normalize_policy_col_name(c) for c in text_cells}
         if norm_tokens & _SEMANTIC_HEADER_TOKENS:
             return True
@@ -1531,9 +1563,9 @@ def read_csv_text_strict(
                     data_rows = data_rows[1:]
                     header_rows += 1
     else:
-        banner_rows = 0
+        banner_rows = hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0
         header_rows = 0
-        data_rows = non_blank_rows
+        data_rows = non_blank_rows[banner_rows:]
         expected_width = len(data_rows[0])
         col_names = [f"col_{i}" for i in range(expected_width)]
 
@@ -1714,6 +1746,15 @@ def stream_tar_csv_bundle(
                 continue
 
             if is_parquet:
+                base_name = member.name.replace("\\", "/").rsplit("/", 1)[-1]
+                if _CVR_MEMBER_BASENAME_RE.search(base_name):
+                    skipped.append(
+                        {
+                            "member": member.name,
+                            "reason": "ballot_level_cvr_parquet_blocked",
+                        }
+                    )
+                    continue
                 try:
                     pf = pq.ParquetFile(io.BytesIO(raw))
                     col_norm = {normalize_policy_col_name(c) for c in pf.schema_arrow.names}
@@ -1748,6 +1789,19 @@ def stream_tar_csv_bundle(
                         skipped.append({"member": member.name, "reason": "zero_rows"})
                         continue
                     str_df = _frame_to_str_cells(pdf)
+                    member_ctx = f"{source_r2_key}::{member.name}"
+                    pol = classify_pii_columns(
+                        list(str_df.columns),
+                        r2_key=member_ctx,
+                        allowlist_key=member.name,
+                    )
+                    if not pol["admissible"]:
+                        skipped.append({"member": member.name, "reason": "pii_member_blocked"})
+                        continue
+                    if pol["benign_cols"] or pol["drop_cols"]:
+                        str_df, _ = sanitize_dataframe_for_silver(
+                            str_df, pol, entity_grain="voter_aggregate", context=member_ctx
+                        )
                 except Exception as exc:
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
@@ -1791,13 +1845,17 @@ def stream_tar_csv_bundle(
                         ):
                             blocked_excel_reason = "ballot_level_cvr_excel_blocked"
                             continue
-                        had_excel_rows = True
                         str_df = _frame_to_str_cells(sdf)
                         member_ctx = f"{source_r2_key}::{member.name}::{sname}"
-                        pol = classify_pii_columns(list(str_df.columns), r2_key=member_ctx)
+                        pol = classify_pii_columns(
+                            list(str_df.columns),
+                            r2_key=member_ctx,
+                            allowlist_key=f"{member.name}::{sname}",
+                        )
                         if not pol["admissible"]:
                             blocked_excel_reason = "pii_member_blocked"
                             continue
+                        had_excel_rows = True
                         if pol["benign_cols"] or pol["drop_cols"]:
                             str_df, _ = sanitize_dataframe_for_silver(
                                 str_df, pol, entity_grain="voter_aggregate", context=member_ctx
@@ -1847,6 +1905,7 @@ def stream_tar_csv_bundle(
                     sections = split_arlo_sections(text)
                     sec_frames: list[pd.DataFrame] = []
                     had_sec_rows = False
+                    blocked_sec_reason = ""
                     for sec_name, sec_text in sections:
                         sec_df, _ = read_csv_text_strict(
                             sec_text,
@@ -1856,10 +1915,16 @@ def stream_tar_csv_bundle(
                         if sec_df.empty:
                             continue
                         if _is_cvr_member_name_or_cols(member.name, list(sec_df.columns)):
+                            blocked_sec_reason = "ballot_level_cvr_csv_blocked"
                             continue
                         sec_ctx = f"{source_r2_key}::{member.name}::{sec_name}"
-                        pol = classify_pii_columns(list(sec_df.columns), r2_key=sec_ctx)
+                        pol = classify_pii_columns(
+                            list(sec_df.columns),
+                            r2_key=sec_ctx,
+                            allowlist_key=f"{member.name}::{sec_name}",
+                        )
                         if not pol["admissible"]:
+                            blocked_sec_reason = "pii_member_blocked"
                             continue
                         if pol["benign_cols"] or pol["drop_cols"]:
                             sec_df, _ = sanitize_dataframe_for_silver(
@@ -1876,7 +1941,11 @@ def stream_tar_csv_bundle(
                         if prepared is not None:
                             sec_frames.append(prepared)
                     if not sec_frames:
-                        reason = "only_subtotal_rows" if had_sec_rows else "zero_rows"
+                        reason = (
+                            "only_subtotal_rows"
+                            if had_sec_rows
+                            else (blocked_sec_reason or "zero_rows")
+                        )
                         skipped.append({"member": member.name, "reason": reason})
                         continue
                     frames.extend(sec_frames)
@@ -1898,7 +1967,11 @@ def stream_tar_csv_bundle(
                 skipped.append({"member": member.name, "reason": "ballot_level_cvr_csv_blocked"})
                 continue
             member_ctx = f"{source_r2_key}::{member.name}"
-            pol = classify_pii_columns(list(df.columns), r2_key=member_ctx)
+            pol = classify_pii_columns(
+                list(df.columns),
+                r2_key=member_ctx,
+                allowlist_key=member.name,
+            )
             if not pol["admissible"]:
                 skipped.append({"member": member.name, "reason": "pii_member_blocked"})
                 continue

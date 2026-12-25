@@ -29,6 +29,7 @@ from r2_silver_intake.intake.adapters.enr import (
     _opt_int,
     _split_trailing_party,
     finalize_enr_frame,
+    parse_enhancedvoting_json,
     reconcile_vote_type_totals,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -552,6 +553,17 @@ def _parse_clarity_summary_list(
     return _finalize_enr_df(rows)
 
 
+def is_enhancedvoting_payload(obj: Any) -> bool:
+    """Return True when ``obj`` matches EnhancedVoting ``export.json`` (``results.ballotItems``)."""
+    if not isinstance(obj, dict):
+        return False
+    res = _extract_dict_ci(obj, "results")
+    if not isinstance(res, dict):
+        return False
+    ballot_items = _extract_dict_ci(res, "ballotItems", "ballot_items")
+    return isinstance(ballot_items, list)
+
+
 def parse_tally_enr_json(
     raw: bytes | dict[str, Any] | list[Any],
     *,
@@ -560,8 +572,27 @@ def parse_tally_enr_json(
     state_abbr: str = "",
     source_trust: str = "official_or_primary",
 ) -> pd.DataFrame:
-    """Parse MO/AR Tally ENR, Clarity ``summary.json``, VT/CA/generic ENR JSON into Silver ENR."""
+    """Parse EnhancedVoting, MO/AR Tally, Clarity, VT/CA, or generic ENR JSON into Silver ENR."""
     obj = _load_json_payload(raw)
+
+    # 0. EnhancedVoting export.json (results.ballotItems)
+    if is_enhancedvoting_payload(obj):
+        ev_raw = (
+            json.dumps(obj).encode("utf-8")
+            if isinstance(raw, (dict, list))
+            else (
+                _decompress_and_decode(raw).encode("utf-8")
+                if isinstance(raw, (bytes, bytearray))
+                else str(raw).encode("utf-8")
+            )
+        )
+        return parse_enhancedvoting_json(
+            ev_raw,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            state_abbr=state_abbr,
+            source_trust=source_trust,
+        )
 
     # 1. Clarity summary.json: top-level list of {"C", "CH", "V"} or {"sum": [...]}
     if isinstance(obj, list) and obj and isinstance(obj[0], dict):
@@ -1668,11 +1699,11 @@ def _extract_tabular_records(
             return cols, merged_rows, False
 
     # 5c. Dict-of-envelopes unwinding (e.g. OpenStates {"states": {"Arizona": {"results": [...]}}})
+    # Groups compatible envelopes by schema Jaccard >= 0.5 (matching 5b).
     for outer_k, outer_v in cleaned_obj.items():
         if not isinstance(outer_v, dict) or len(outer_v) < 2:
             continue
-        env_rows: list[dict[str, Any]] = []
-        matched_envs = 0
+        env_entries: list[tuple[str, list[dict[str, Any]]]] = []
         for part_k, env_v in outer_v.items():
             if not isinstance(env_v, dict):
                 continue
@@ -1684,15 +1715,37 @@ def _extract_tabular_records(
                     if dict_l and len(dict_l) >= len(cand_l) // 2:
                         inner_list = dict_l
                         break
-            if inner_list is None:
+            if inner_list is not None:
+                env_entries.append((str(part_k), inner_list))
+        if len(env_entries) < 2:
+            continue
+        env_groups: list[tuple[set[str], list[tuple[str, list[dict[str, Any]]]]]] = []
+        for entry in env_entries:
+            ekeys = set(entry[1][0].keys())
+            if not ekeys:
                 continue
-            matched_envs += 1
-            for rec in _flatten_row_dicts(inner_list, drop_norm=drop_norm):
-                if "_partition_key" not in rec:
-                    env_rows.append({"_partition_key": str(part_k), **rec})
-                else:
-                    env_rows.append(rec)
-        if matched_envs >= 2 and env_rows:
+            placed = False
+            for ref_keys, grp in env_groups:
+                jacc = len(ref_keys & ekeys) / max(len(ref_keys | ekeys), 1)
+                if jacc >= 0.5:
+                    grp.append(entry)
+                    placed = True
+                    break
+            if not placed:
+                env_groups.append((ekeys, [entry]))
+        best_env_grp = max(
+            (grp for _, grp in env_groups),
+            key=lambda g: (len(g), sum(len(r) for _, r in g)),
+            default=[],
+        )
+        if len(best_env_grp) >= 2:
+            env_rows: list[dict[str, Any]] = []
+            for part_k, inner_list in best_env_grp:
+                for rec in _flatten_row_dicts(inner_list, drop_norm=drop_norm):
+                    if "_partition_key" not in rec:
+                        env_rows.append({"_partition_key": part_k, **rec})
+                    else:
+                        env_rows.append(rec)
             _ = outer_k
             cols = list(dict.fromkeys(k for r in env_rows for k in r))
             return cols, env_rows, False
@@ -1905,6 +1958,9 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
                 for f in feats[:25]
             ):
                 return "esri_gis"
+        # EnhancedVoting export.json (results.ballotItems)
+        if is_enhancedvoting_payload(obj):
+            return "tally_enr"
         # Tally / Clarity / CA SOS / VT ElectionResults ENR checks
         root = obj
         for wrap in ("FullDataFile", "ElectionResults", "ElectionResult"):
@@ -1991,6 +2047,7 @@ __all__ = [
     "detect_arcgis_truncation",
     "extract_json_property_keys",
     "is_control_metadata_json",
+    "is_enhancedvoting_payload",
     "parse_esri_json_to_geojson_df",
     "parse_structured_json_table",
     "parse_tally_enr_json",

@@ -243,19 +243,19 @@ def _is_headerless_data_as_header(
         return False
     if all(_SYNTH_COL_RE.match(c.strip()) for c in data_cols):
         return False
-    if is_sequential_ordinal_header(data_cols, row1=row1):
-        return False
     has_noaa_station = any(_NOAA_STATION_COL_RE.match(c.strip()) for c in data_cols)
     has_yyyymmdd = any(_YYYYMMDD_COL_RE.match(c.strip()) for c in data_cols)
     if has_noaa_station and has_yyyymmdd:
-        return True
-    if is_headerless_first_row(data_cols, row1=row1):
         return True
     date_cols = sum(1 for c in data_cols if _FULL_DATE_COL_RE.match(c.strip()))
     non_year_num_cols = sum(
         1 for c in data_cols if _PURE_NUM_COL_RE.match(c.strip()) and not _is_year_token(c.strip())
     )
-    return date_cols >= 2 and non_year_num_cols >= 2
+    if date_cols >= 2 and non_year_num_cols >= 2:
+        return True
+    if is_sequential_ordinal_header(data_cols, row1=row1):
+        return False
+    return is_headerless_first_row(data_cols, row1=row1)
 
 
 def _matching_overrides(

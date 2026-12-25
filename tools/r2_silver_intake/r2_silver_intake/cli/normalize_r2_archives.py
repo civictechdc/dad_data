@@ -87,6 +87,7 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
 )
+from r2_silver_intake.intake.adapters.json_structured import is_enhancedvoting_payload
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
     PDF_DOCUMENT_SUMMARY_COLUMNS,
@@ -439,11 +440,7 @@ def _try_parse_enhancedvoting_zip_enr(
                 probe = json.loads(raw.decode("utf-8-sig", errors="replace"))
             except json.JSONDecodeError:
                 continue
-            if (
-                isinstance(probe, dict)
-                and isinstance(probe.get("results"), dict)
-                and isinstance(probe["results"].get("ballotItems"), list)
-            ):
+            if is_enhancedvoting_payload(probe):
                 df_enr = parse_enhancedvoting_json(
                     raw,
                     source_r2_key=f"{source_r2_key}::{mname}",
@@ -679,6 +676,8 @@ def _process_one_archive(
                 )
                 if "/cvr_canonical/" in skey:
                     exp_pver = adapter_parser_version("cvr_canonical")
+                elif "/enr/" in skey:
+                    exp_pver = adapter_parser_version("json_enr")
                 elif "/geojson/" in skey:
                     exp_pver = adapter_parser_version("geojson")
                 elif "/pdf_reports/" in skey:
@@ -1349,6 +1348,7 @@ def run_archive_normalization(
 
     artifacts_by_family: dict[str, list[dict[str, Any]]] = {
         "cvr_canonical": [],
+        "enr": [],
         "geojson": [],
         "tabular": [],
         "pdf_reports": [],
@@ -1429,6 +1429,7 @@ def run_archive_normalization(
             print(
                 f"[silver:archives] {done}/{total} "
                 f"cvr={len(artifacts_by_family['cvr_canonical'])} "
+                f"enr={len(artifacts_by_family['enr'])} "
                 f"gis={len(artifacts_by_family['geojson'])} "
                 f"tab={len(artifacts_by_family['tabular'])} "
                 f"pdfs={len(all_pdf_results)} "

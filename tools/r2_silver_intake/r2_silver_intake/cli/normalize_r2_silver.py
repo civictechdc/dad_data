@@ -98,7 +98,6 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
-    read_csv_text_strict,
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
     unwrap_dataframe_formula_literals,
@@ -973,36 +972,14 @@ def run_tabular_cluster_family(
                         corpora_root=corpora_root,
                     )
                     if family == "tabular":
-                        raw_bytes = raw_path.read_bytes()
-                        try:
-                            df, read_stats = _read_delimited_bytes(
-                                raw_bytes,
-                                delimiter=str(row.get("delimiter") or ""),
-                                header_row_index=int(row.get("header_row_index") or 0),
-                                encoding=str(row.get("encoding") or ""),
-                                r2_key=rk,
-                                return_stats=True,
-                            )
-                        except ValueError as exc:
-                            err_s = str(exc)
-                            if (
-                                "csv_bad_lines_blocked" in err_s
-                                or "Expected " in err_s
-                                or "saw " in err_s
-                            ):
-                                text = decode_text_bytes(
-                                    raw_bytes,
-                                    hint_encoding=str(row.get("encoding") or ""),
-                                )
-                                df, read_stats = read_csv_text_strict(
-                                    text,
-                                    r2_key=rk,
-                                    delimiter=str(row.get("delimiter") or "") or None,
-                                    max_bad_rows=0,
-                                )
-                            else:
-                                raise
-                        df = unwrap_dataframe_formula_literals(df)
+                        df, read_stats = _read_delimited_bytes(
+                            raw_path.read_bytes(),
+                            delimiter=str(row.get("delimiter") or ""),
+                            header_row_index=int(row.get("header_row_index") or 0),
+                            encoding=str(row.get("encoding") or ""),
+                            r2_key=rk,
+                            return_stats=True,
+                        )
                         c_bad_rows += int(read_stats.get("bad_rows") or 0)
                     elif family == "excel":
                         sheets = read_excel_workbook_calamine(raw_path)
