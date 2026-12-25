@@ -1,7 +1,7 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, listOf, reasonsFor, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
-import { changedInCounty, changedInState, changedInTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -2023,12 +2023,11 @@ export async function getStateDetail(
       reportingTier: str(sc?.completeness_tier) || 'unscored',
     },
     heldBack: heldBack && { counts: heldBack.counts, note: heldBack.note },
-    changed: await changedInState(store, abbr, st.name, year),
-    inconsistent: heldBack && {
+    ...(await boxesOfState(store, abbr, st.name, year, heldBack && {
       note: heldBack.note,
       numbers: describeFiled(heldBack, { years: new Map([year - 4, year - 2, year + 2, year + 4].map((y) => [y, stateNumbers(store, abbr, y)])), year }, { ballots: outsideBallots(store, abbr, year) }),
       reasons: [],
-    },
+    })),
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
@@ -2163,7 +2162,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
+      issue: reasonsFor(rec.year, rec.stateAbbr, fips, { erratumIds: [e.erratum_id ?? ''] })[0] ?? plainErratum(e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
     }));
 
@@ -2305,8 +2304,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     districtCongress: await newestCongress(store),
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
-    changed: await changedInCounty(store, rec),
-    inconsistent: inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))),
+    ...(await boxesOfCounty(store, rec, inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))))),
     shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
@@ -2480,8 +2478,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     canCompare,
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
-    changed: await changedInTown(store, town),
-    inconsistent: inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))),
+    ...(await boxesOfTown(store, town, inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))))),
     shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
