@@ -11790,15 +11790,6 @@
     "rule": "IMPACT-DATA-CHANGED",
     "column": "evidence",
     "group": {
-     "State_Abbr": "MA",
-     "Year": 2010
-    },
-    "reason": "2010: The evidence names the state's total of rejected mail ballots now too, because it is marked as well."
-   },
-   {
-    "rule": "IMPACT-DATA-CHANGED",
-    "column": "evidence",
-    "group": {
      "State_Abbr": "CA",
      "Year": 2008
     },
