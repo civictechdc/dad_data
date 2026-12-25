@@ -307,7 +307,7 @@
   },
   "eric_exit_multistate_panel_2009_2026": {
     "title": "Voter roll changes after leaving ERIC",
-    "description": "Voter list changes in Florida and Virginia, which left the voter list sharing group ERIC, compared with Maryland and Colorado, which stayed. Covers 2009 to 2026.",
+    "description": "Voter list changes in Florida and Virginia, which left the voter list sharing group ERIC, compared with Maryland and Colorado, which stayed. Covers 2017 to 2026.",
     "row_meaning": "One place in one time period.",
     "limitations": [
       "The states count different things. Virginia's numbers are for the whole state and a year, while Florida's are by county and month.",

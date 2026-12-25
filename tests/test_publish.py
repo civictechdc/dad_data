@@ -265,6 +265,36 @@ def test_column_descriptions_are_sentences_about_known_tables():
             assert texts.keys() <= {column["name"] for column in schema["properties"]}, name
 
 
+def test_plain_words_replace_only_the_descriptions_that_they_know():
+    columns = [
+        {"name": "wait", "description": "Mean wait (min)."},
+        {"name": "wait_p90", "description": "Mean wait (min)."},
+        {"name": "votes", "description": "Votes counted."},
+        {"name": "sites"},
+    ]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    plain = {
+        "texts": {"Mean wait (min).": "The average wait in minutes."},
+        "columns": {"t": {"wait_p90": "The longest wait.", "votes": "Not used."}},
+    }
+    publish.use_plain_words(tables, plain)
+    texts = [column.get("description") for column in columns]
+    assert texts == ["The average wait in minutes.", "The longest wait.", "Votes counted.", None]
+
+
+def test_plain_words_are_sentences_and_replace_each_text_once():
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    assert plain["columns"].keys() <= words.keys()
+    texts = [
+        *plain["texts"].values(),
+        *(t for own in plain["columns"].values() for t in own.values()),
+    ]
+    for text in texts:
+        assert not text[0].islower() and text.endswith((".", '."')), text
+    assert plain["texts"].keys().isdisjoint(texts)
+
+
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     words = json.loads((publish.ROOT / "wording.json").read_text())
     sources = json.loads((publish.ROOT / "publishers.json").read_text())

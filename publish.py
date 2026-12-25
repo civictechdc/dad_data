@@ -261,6 +261,15 @@ def describe_columns(tables: list[dict], columns: dict[str, dict[str, str]]) -> 
                 found[column]["description"] = text
 
 
+def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
+    """Replace the analysts' descriptions that `plain_words.json` lists. Newer descriptions stay."""
+    for table in tables:
+        own = plain["columns"].get(table["contract_object"], {})
+        for column in table["contract"]["schema"][0]["properties"]:
+            if text := plain["texts"].get(column.get("description")):
+                column["description"] = own.get(column["name"], text)
+
+
 def replace_file(table: dict, file: Path) -> dict[str, Path]:
     """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
     digest = sha256(file.read_bytes()).hexdigest()
@@ -526,6 +535,7 @@ def publish_copies(
     add_sources(descriptor, wording, json.loads((ROOT / "publishers.json").read_text()))
     drop_placeholders(descriptor["tables"])
     describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
+    use_plain_words(descriptor["tables"], json.loads((ROOT / "plain_words.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
     bundle = build_external_generation_bundle(
         descriptor=descriptor,
