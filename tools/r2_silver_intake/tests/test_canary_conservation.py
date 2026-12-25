@@ -866,7 +866,7 @@ def test_overrides_json_seed_validates_and_matches_all_categories() -> None:
         ("raw/ny/2024_general_edlevel.csv", False, ","),
         ("raw/co/arlo_audit_export.csv", True, ","),
         ("raw/mi/rla_2024_ballot_manifest.csv", True, ","),
-        ("raw/fl/ALA_PctResults_20241105.txt", False, "\t"),
+        ("raw/fl/ALA_PctResults_20241105.txt", None, "\t"),
         ("raw/census/dc2020.cd19.zip", False, "|"),
         ("raw/census/ga2020.pl.zip", False, "|"),
         ("raw/ny/2021_CandidacyID_To_Name.xlsx", None, None),

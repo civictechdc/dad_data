@@ -67,9 +67,8 @@
     "match_glob": "*PctResults*.txt*",
     "format": "tsv",
     "delimiter": "\t",
-    "has_header": false,
     "bad_rows_allowed": 0,
-    "reason": "FL DOE county precinct-level result files omit the 19-column header row on individual county members while recount members include it."
+    "reason": "FL DOE precinct-level TSV archives mix headerless county files with headered recount files; pin tab delimiter while running per-member header detection automatically."
   },
   {
     "match_glob": "*2020.cd*.zip",

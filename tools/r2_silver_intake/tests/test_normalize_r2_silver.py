@@ -1012,7 +1012,7 @@ def test_publish_inline_odcs_gate_and_private_enclave_guards(
         prefix="silver/v1",
         enclave=True,
     )
-    with pytest.raises(ValueError, match="public silver/v1/ prefix leak"):
+    with pytest.raises(ValueError, match="public_prefix_leak_in_private"):
         publish_silver_private_enclave(
             silver_private_v1_root=priv_bad,
             out_catalog_path=tmp_path / "priv_cat.json",
