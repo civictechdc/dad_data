@@ -1,0 +1,100 @@
+[
+  {
+    "match_glob": "*ghcn*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "NOAA GHCN-Daily station observation files ship without a header row (station_id, yyyymmdd, element, value, mflag, qflag, sflag, obs_time)."
+  },
+  {
+    "match_glob": "*EDLevel*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "NYC BOE EDLevel CSVs use headerless repeated key-value rows (AD, ED, County, ..., Unit Name, Tally) with no header line."
+  },
+  {
+    "match_glob": "*edlevel*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "NYC BOE EDLevel CSVs use headerless repeated key-value rows (AD, ED, County, ..., Unit Name, Tally) with no header line."
+  },
+  {
+    "match_glob": "*arlo*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": true,
+    "bad_rows_allowed": 0,
+    "reason": "Arlo RLA exports contain ######## multi-section boundaries requiring section-aware tabular splitting."
+  },
+  {
+    "match_glob": "*rla*ballot_manifest*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": true,
+    "bad_rows_allowed": 0,
+    "reason": "Arlo RLA exports contain ######## multi-section boundaries requiring section-aware tabular splitting."
+  },
+  {
+    "match_glob": "*PctResults*.txt*",
+    "format": "tsv",
+    "delimiter": "\t",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "FL DOE county precinct-level result files omit the 19-column header row on individual county members while recount members include it."
+  },
+  {
+    "match_glob": "*2020.cd*.zip",
+    "format": "census_cd_pl_zip",
+    "delimiter": "|",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "Census 2020 Redistricting PL/CD118/CD119 archives contain 45 pipe-delimited headerless files (geo2020 + segments 00001..00044) requiring single-segment DuckDB streaming."
+  },
+  {
+    "match_glob": "*2020.pl.zip",
+    "format": "census_cd_pl_zip",
+    "delimiter": "|",
+    "has_header": false,
+    "bad_rows_allowed": 0,
+    "reason": "Census 2020 Redistricting PL/CD118/CD119 archives contain 45 pipe-delimited headerless files (geo2020 + segments 00001..00044) requiring single-segment DuckDB streaming."
+  },
+  {
+    "match_glob": "*CandidacyID_To_Name*.xlsx",
+    "format": "excel_lookup",
+    "sheet_roles": {
+      "*": "data"
+    },
+    "bad_rows_allowed": 0,
+    "reason": "NYC BOE RCV candidacy lookup table mapping numeric CandidacyID strings to candidate names; read with dtype=str and join to sibling RCV ballots."
+  },
+  {
+    "match_glob": "*/LICENSE.txt",
+    "format": "text_doc",
+    "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  },
+  {
+    "match_glob": "*/README.txt",
+    "format": "text_doc",
+    "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  },
+  {
+    "match_glob": "*partial_movie_file_list.txt",
+    "format": "text_doc",
+    "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  },
+  {
+    "match_glob": "*ENR_PR26.txt",
+    "format": "text_doc",
+    "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  },
+  {
+    "match_glob": "*harvest_summary*.json",
+    "format": "text_doc",
+    "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  }
+]

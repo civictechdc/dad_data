@@ -3,38 +3,60 @@
 
 Streams PyArrow row groups with strict column projection so 700M+ row releases audit
 exhaustively in seconds under bounded RAM while enforcing all fail-closed gates:
-1. Quarantine & private-license zero-leak across every Silver Parquet.
+1. Visibility-aware quarantine, private-license, enclave stamp, and prefix isolation gates.
 2. Entity-grain PII column + SSN value + schema_catalog private-path leak gates.
-3. ENR vote-type conservation + negative-vote guard.
-4. CVR zero-ballot-row, metadata-as-contest, binary/UTF-16 corruption, high-`votes=1`
-   ballot-ID ratio, and mirror trust provenance gates.
-5. Tabular/Excel/Tar-bundle ballot-level CVR leak (incl. shifted row 0..4 Dominion
-   headers), UTF-16 `\ufffd` header corruption, and subtotal residual checks.
-6. Stratified seeded blind sample guaranteeing coverage across ALL Silver families.
+3. ENR vote-type conservation (P0) + negative-vote guard (P0).
+4. CVR zero-ballot-row, metadata-as-contest, binary/UTF-16 corruption, 100% undervote
+   collapse (P0), numeric ID warning (P1), high-`votes=1` ratio, and mirror trust gates.
+5. GeoJSON non-empty `coords_valid=False` (P0), excessive null-geometry >5%/100% (P0),
+   and two-tier US/state bbox guard (P0 swap/out-of-US, P1 multi-state superset).
+6. Tabular/Excel/Tar-bundle ballot-level CVR leak (incl. shifted row 0..4 Dominion
+   headers), UTF-16 ``\\ufffd`` header corruption, Excel formula literal ``="…"`` (P0),
+   oversized 1-row JSON blob (P0), headerless data-as-header (P0), and subtotal residuals.
+7. Receipt conservation gates: ``bad_rows`` vs declarative override threshold (P0) and
+   archive member conservation arithmetic consistency (P0).
+8. Stratified seeded blind sample guaranteeing coverage across ALL Silver families.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 import random
 import re
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks, find_forbidden_tokens
+from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS, _infer_state_abbr
 from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
-from r2_silver_intake.common import assert_entity_grain_pii_clean
+from r2_silver_intake.common import (
+    ENCLAVE_CLASSIFICATION,
+    assert_entity_grain_pii_clean,
+    receipt_path_for,
+)
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS, is_cvr_meta_column
 from r2_silver_intake.intake.adapters.enr import reconcile_vote_type_totals
+from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
+from r2_silver_intake.intake.adapters.tabular import is_headerless_first_row
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.overrides import (
+    IntakeOverride,
+    load_intake_overrides,
+    match_intake_override,
+)
 
+AuditVisibility = Literal["public", "private"]
+
+_PRIVATE_HARD_BLOCK_VERDICTS: frozenset[str] = frozenset(
+    {"MISLABELED_STATE", "MISLABELED_CYCLE", "EMPTY_OR_CORRUPT"}
+)
 _SUBTOTAL_EXACT = frozenset({"total", "grand total", "subtotal", "county total", "state total"})
 _US_STATE_TERR_ABBRS = frozenset(
     {
@@ -98,6 +120,17 @@ _US_STATE_TERR_ABBRS = frozenset(
 )
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _CTRL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]")
+_EXCEL_FORMULA_LITERAL_RE = re.compile(r'^=".*"$', re.DOTALL)
+_NOAA_STATION_COL_RE = re.compile(r"^us(?=.*\d)[a-z0-9]{9}$", re.IGNORECASE)
+_YYYYMMDD_COL_RE = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
+_FULL_DATE_COL_RE = re.compile(r"^(?:\d{4}[-_/]\d{2}[-_/]\d{2}|\d{1,2}[-_/]\d{1,2}[-_/]\d{4})$")
+_PURE_NUM_COL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
+_SYNTH_COL_RE = re.compile(r"^(?:col_\d+|unnamed:\s*\d+)$", re.IGNORECASE)
+_PURE_INT_ID_RE = re.compile(r"^\d+(?:\.0+)?$")
+_JSON_BLOB_MIN_BYTES = 10_240
+_GEOJSON_MAX_NULL_RATIO = 0.05
+_CVR_MIN_TOTAL_VOTES_FOR_UV_COLLAPSE = 20
+
 _FORBIDDEN_CVR_BALLOT_COLS = frozenset(
     {
         "cast_vote_record",
@@ -117,6 +150,8 @@ _FORBIDDEN_CVR_BALLOT_COLS = frozenset(
         "remaining_ballot_exception",
     }
 )
+# In private enclave voter-roll tables, `voter_id` is expected; ballot-ID columns stay forbidden.
+_FORBIDDEN_PRIVATE_TABULAR_BALLOT_COLS = _FORBIDDEN_CVR_BALLOT_COLS - {"voter_id"}
 _BALLOT_ID_COOCCUR_COLS = frozenset(
     {"ballot_style", "ballot_style_id", "precinct_id", "tabulator", "batch", "choice_1_1"}
 )
@@ -172,6 +207,253 @@ def _sample_rows_from_parquet(
     return out
 
 
+def _is_year_token(token: str) -> bool:
+    s = token.strip()
+    return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
+
+
+def _is_headerless_data_as_header(data_cols: Sequence[str]) -> bool:
+    if len(data_cols) < 4:
+        return False
+    if all(_SYNTH_COL_RE.match(c.strip()) for c in data_cols):
+        return False
+    has_noaa_station = any(_NOAA_STATION_COL_RE.match(c.strip()) for c in data_cols)
+    has_yyyymmdd = any(_YYYYMMDD_COL_RE.match(c.strip()) for c in data_cols)
+    if has_noaa_station and has_yyyymmdd:
+        return True
+    if is_headerless_first_row(data_cols):
+        return True
+    date_cols = sum(1 for c in data_cols if _FULL_DATE_COL_RE.match(c.strip()))
+    non_year_num_cols = sum(
+        1 for c in data_cols if _PURE_NUM_COL_RE.match(c.strip()) and not _is_year_token(c.strip())
+    )
+    return date_cols >= 2 and non_year_num_cols >= 2
+
+
+def _matching_overrides(
+    keys: Sequence[str],
+    overrides: Sequence[IntakeOverride],
+) -> list[IntakeOverride]:
+    out: list[IntakeOverride] = []
+    for k in keys:
+        ov = match_intake_override(k, overrides)
+        if ov is not None:
+            out.append(ov)
+    return out
+
+
+def _collect_receipt_source_keys(
+    receipt: Mapping[str, Any],
+    parquet_source_keys: set[str],
+) -> list[str]:
+    keys: list[str] = list(parquet_source_keys)
+    for field_name in ("raw_input_sha256", "raw_sha256"):
+        raw_val = receipt.get(field_name)
+        if isinstance(raw_val, Mapping):
+            keys.extend(str(k) for k in raw_val.keys() if k)
+    extra = receipt.get("extra_meta")
+    if isinstance(extra, Mapping):
+        single = extra.get("source_r2_key")
+        if isinstance(single, str) and single.strip():
+            keys.append(single.strip())
+        many = extra.get("source_r2_keys")
+        if isinstance(many, (list, tuple)):
+            keys.extend(str(k) for k in many if k)
+    return sorted(set(keys))
+
+
+def _audit_parquet_receipt(
+    *,
+    rel: str,
+    pq_path: Path,
+    visibility: AuditVisibility,
+    require_receipts: bool,
+    parquet_source_keys: set[str],
+    overrides: Sequence[IntakeOverride],
+    p0_failures: list[dict[str, Any]],
+) -> None:
+    rp = receipt_path_for(pq_path)
+    if not rp.is_file():
+        if visibility == "private":
+            p0_failures.append(
+                {
+                    "gate": "missing_private_enclave_stamp",
+                    "file": rel,
+                    "detail": "Missing sibling .sha256.json receipt in private enclave.",
+                }
+            )
+        elif require_receipts:
+            p0_failures.append(
+                {
+                    "gate": "missing_parquet_receipt",
+                    "file": rel,
+                    "detail": "Missing sibling .sha256.json receipt.",
+                }
+            )
+        return
+
+    try:
+        receipt = json.loads(rp.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        p0_failures.append({"gate": "invalid_parquet_receipt", "file": rel, "detail": str(exc)})
+        return
+    if not isinstance(receipt, Mapping):
+        p0_failures.append(
+            {
+                "gate": "invalid_parquet_receipt",
+                "file": rel,
+                "detail": "Receipt payload is not a JSON object.",
+            }
+        )
+        return
+
+    leak_hits = find_forbidden_tokens(receipt, path=f"$.receipt[{rel}]")
+    if leak_hits:
+        p0_failures.append(
+            {"gate": "receipt_private_path_leak", "file": rel, "hits": leak_hits[:5]}
+        )
+
+    enclave_cls = str(receipt.get("enclave_classification") or "").strip()
+    silver_key = str(receipt.get("silver_r2_key") or "").strip()
+    receipt_vis = str(receipt.get("visibility") or "").strip()
+
+    if visibility == "public":
+        if (
+            enclave_cls == ENCLAVE_CLASSIFICATION
+            or receipt_vis == "private"
+            or silver_key.startswith("silver_private/")
+            or "silver_private/" in silver_key
+        ):
+            p0_failures.append(
+                {
+                    "gate": "private_enclave_leak_in_public",
+                    "file": rel,
+                    "enclave_classification": enclave_cls,
+                    "silver_r2_key": silver_key,
+                }
+            )
+    else:
+        if enclave_cls != ENCLAVE_CLASSIFICATION:
+            p0_failures.append(
+                {
+                    "gate": "missing_private_enclave_stamp",
+                    "file": rel,
+                    "enclave_classification": enclave_cls,
+                }
+            )
+        if "silver/v1/" in silver_key:
+            p0_failures.append(
+                {
+                    "gate": "public_prefix_leak_in_private",
+                    "file": rel,
+                    "silver_r2_key": silver_key,
+                }
+            )
+        elif not silver_key.startswith("silver_private/v1/"):
+            p0_failures.append(
+                {
+                    "gate": "missing_private_enclave_stamp",
+                    "file": rel,
+                    "silver_r2_key": silver_key,
+                    "detail": "silver_r2_key must start with silver_private/v1/.",
+                }
+            )
+
+    conservation = receipt.get("conservation")
+    if isinstance(conservation, Mapping):
+        bad_rows = int(conservation.get("bad_rows") or 0)
+        cand_keys = _collect_receipt_source_keys(receipt, parquet_source_keys)
+        matched_ovs = _matching_overrides(cand_keys, overrides)
+        allowed = max((ov.bad_rows_allowed for ov in matched_ovs), default=0)
+        if bad_rows > allowed:
+            p0_failures.append(
+                {
+                    "gate": "receipt_bad_rows_exceeded",
+                    "file": rel,
+                    "bad_rows": bad_rows,
+                    "allowed": allowed,
+                }
+            )
+
+        m_total = conservation.get("archive_members_total")
+        m_ing = conservation.get("archive_members_ingested")
+        m_skip = conservation.get("archive_members_skipped")
+        if any(v is not None for v in (m_total, m_ing, m_skip)):
+            if (
+                m_total is None
+                or m_ing is None
+                or m_skip is None
+                or (int(m_ing) + int(m_skip) != int(m_total))
+            ):
+                p0_failures.append(
+                    {
+                        "gate": "receipt_member_conservation_mismatch",
+                        "file": rel,
+                        "archive_members_total": m_total,
+                        "archive_members_ingested": m_ing,
+                        "archive_members_skipped": m_skip,
+                    }
+                )
+
+
+def _check_tabular_formula_literals(
+    pf: pq.ParquetFile,
+    *,
+    data_cols: Sequence[str],
+    rel: str,
+    p0_failures: list[dict[str, Any]],
+) -> None:
+    if not data_cols or pf.num_row_groups == 0:
+        return
+    str_cols = [
+        name
+        for name in data_cols
+        if str(pf.schema_arrow.field(name).type) in ("string", "large_string", "string_view")
+    ]
+    if not str_cols:
+        return
+
+    # Bounded sample: up to 256 rows from row group 0 plus small slices across later row groups.
+    chunks: list[dict[str, list[Any]]] = []
+    rg0 = pf.read_row_group(0, columns=str_cols)
+    chunks.append(rg0.slice(0, min(256, rg0.num_rows)).to_pydict())
+    if pf.num_row_groups > 1:
+        extra_rgs = list(range(1, pf.num_row_groups))
+        step = max(len(extra_rgs) // 8, 1)
+        for rg_idx in extra_rgs[::step][:8]:
+            tbl = pf.read_row_group(rg_idx, columns=str_cols)
+            if tbl.num_rows > 0:
+                chunks.append(tbl.slice(0, min(32, tbl.num_rows)).to_pydict())
+
+    for col in str_cols:
+        non_empty = 0
+        hits = 0
+        sample = ""
+        for chunk in chunks:
+            for val in chunk.get(col) or ():
+                if val is None:
+                    continue
+                s = str(val).strip()
+                if not s:
+                    continue
+                non_empty += 1
+                if _EXCEL_FORMULA_LITERAL_RE.match(s):
+                    hits += 1
+                    if not sample:
+                        sample = s[:60]
+        if hits >= 3 or (non_empty > 0 and (hits / non_empty) >= 0.05):
+            p0_failures.append(
+                {
+                    "gate": "tabular_excel_formula_literal",
+                    "file": rel,
+                    "col": col,
+                    "hits": hits,
+                    "sampled_non_empty": non_empty,
+                    "sample": sample,
+                }
+            )
+
+
 def audit_silver_directory(
     silver_root: Path,
     *,
@@ -179,12 +461,27 @@ def audit_silver_directory(
     audit_json_path: Path | None = None,
     sample_size: int = 100,
     seed: int = 42,
+    visibility: Literal["public", "private"] = "public",
+    require_receipts: bool = False,
 ) -> dict[str, Any]:
     """Run all fail-closed invariant gates + stratified blind sample across staged Silver files."""
-    extra_quarantine = load_extra_quarantine_keys(audit_json_path)
-    blocked_keys = (
-        set(KNOWN_MISLABELED_MIRROR_KEYS) | set(KNOWN_MANUAL_REVIEW_GATES) | set(extra_quarantine)
-    )
+    if visibility not in ("public", "private"):
+        raise ValueError(f"Invalid visibility {visibility!r}; expected 'public' or 'private'.")
+
+    overrides = load_intake_overrides()
+    extra_quarantine_map = load_extra_quarantine_keys(audit_json_path)
+    if visibility == "public":
+        blocked_keys = (
+            set(KNOWN_MISLABELED_MIRROR_KEYS)
+            | set(KNOWN_MANUAL_REVIEW_GATES)
+            | set(extra_quarantine_map.keys())
+        )
+    else:
+        blocked_keys = set(KNOWN_MISLABELED_MIRROR_KEYS) | {
+            rk
+            for rk, verdict in extra_quarantine_map.items()
+            if verdict in _PRIVATE_HARD_BLOCK_VERDICTS
+        }
 
     p0_failures: list[dict[str, Any]] = []
     p1_warnings: list[dict[str, Any]] = []
@@ -239,28 +536,45 @@ def audit_silver_directory(
         num_rows = int(pf.metadata.num_rows)
         col_names = list(pf.schema_arrow.names)
         fstat["rows"] += num_rows
+
+        # Collect source keys early so receipt override resolution and quarantine checks share them.
+        src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
+        keys_present: set[str] = set()
+        if src_col is not None and num_rows > 0:
+            for batch in pf.iter_batches(columns=[src_col], batch_size=262_144):
+                keys_present.update(str(x) for x in batch.column(0).unique().to_pylist() if x)
+
+        # Receipt visibility, enclave stamp, prefix isolation, and conservation checks.
+        _audit_parquet_receipt(
+            rel=rel,
+            pq_path=pq_path,
+            visibility=visibility,
+            require_receipts=require_receipts,
+            parquet_source_keys=keys_present,
+            overrides=overrides,
+            p0_failures=p0_failures,
+        )
+
         if num_rows == 0:
             p1_warnings.append({"file": rel, "warning": "empty_parquet"})
             continue
 
         grain = "public_facility" if family == "geojson" else "voter_aggregate"
+        check_pii = visibility == "public" or family == "cvr_canonical"
 
-        # Gate 2: Entity-grain PII column check
-        try:
-            assert_entity_grain_pii_clean(
-                pd.DataFrame(columns=col_names),
-                entity_grain=grain,
-                context=rel,
-            )
-        except ValueError as exc:
-            p0_failures.append({"gate": "pii_column_gate", "file": rel, "detail": str(exc)})
+        # Gate 2: Entity-grain PII column check (public always; private skips non-CVR tables)
+        if visibility == "public":
+            try:
+                assert_entity_grain_pii_clean(
+                    pd.DataFrame(columns=col_names),
+                    entity_grain=grain,
+                    context=rel,
+                )
+            except ValueError as exc:
+                p0_failures.append({"gate": "pii_column_gate", "file": rel, "detail": str(exc)})
 
         # Gate 1 & 2b: Blocked quarantine keys & private_browser_or_terms_restricted keys
-        src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
-        if src_col is not None:
-            keys_present: set[str] = set()
-            for batch in pf.iter_batches(columns=[src_col], batch_size=262_144):
-                keys_present.update(str(x) for x in batch.column(0).unique().to_pylist() if x)
+        if keys_present:
             leaked_q = sorted(keys_present & blocked_keys)
             if leaked_q:
                 p0_failures.append(
@@ -270,22 +584,29 @@ def audit_silver_directory(
                         "keys": leaked_q[:10],
                     }
                 )
-            leaked_priv = sorted(keys_present & restricted_keys)
-            if leaked_priv:
-                p0_failures.append(
-                    {
-                        "gate": "private_restricted_license_leak",
-                        "file": rel,
-                        "keys": leaked_priv[:10],
-                    }
-                )
+            if visibility == "public":
+                leaked_priv = sorted(keys_present & restricted_keys)
+                if leaked_priv:
+                    p0_failures.append(
+                        {
+                            "gate": "private_restricted_license_leak",
+                            "file": rel,
+                            "keys": leaked_priv[:10],
+                        }
+                    )
             mismatched = sorted(keys_present & ext_mismatch_keys)
             for mk in mismatched[:5]:
                 adversarial_slices["extension_mismatches"].append(
                     {"file": rel, "source_r2_key": mk}
                 )
 
-        # Gate 3: ENR vote conservation + negative vote guard
+        matched_file_ovs = _matching_overrides(sorted(keys_present), overrides)
+        allow_null_geom = any(
+            ov.format == "geojson_allow_null_geometries" for ov in matched_file_ovs
+        )
+        allow_json_blob = any(ov.format == "json_blob_allowlisted" for ov in matched_file_ovs)
+
+        # Gate 3: ENR vote conservation (P0) + negative vote guard (P0)
         if family == "enr" and "votes" in col_names:
             df = pd.read_parquet(pq_path)
             neg_n = int((df["votes"] < 0).sum())
@@ -294,7 +615,7 @@ def audit_silver_directory(
             if "vendor_total_votes" in df.columns:
                 mismatches = reconcile_vote_type_totals(df)
                 if mismatches:
-                    p1_warnings.append(
+                    p0_failures.append(
                         {
                             "gate": "enr_vote_conservation",
                             "file": rel,
@@ -314,7 +635,7 @@ def audit_silver_directory(
                     }
                 )
 
-        # Gate 4: CVR zero-ballot-row, metadata-as-contest, binary corruption & mirror trust guard
+        # Gate 4: CVR ballot-ID, undervote collapse, numeric ID, metadata, corruption & trust
         if family == "cvr_canonical":
             bad_cols = sorted(set(col_names) & _FORBIDDEN_CVR_BALLOT_COLS)
             if bad_cols:
@@ -327,6 +648,8 @@ def audit_silver_directory(
                 c
                 for c in (
                     "votes",
+                    "is_undervote",
+                    "is_overvote",
                     "source_trust",
                     "reconciled_vs_official",
                     "contest_name",
@@ -341,14 +664,44 @@ def audit_silver_directory(
                 bad_trust_rows = 0
                 ones_rows = 0
                 corrupt_rows = 0
+                numeric_id_rows = 0
                 meta_contests: set[str] = set()
                 cross_state_hits: list[dict[str, str]] = []
                 seen_state_pairs: set[tuple[str, str]] = set()
+                uv_totals_by_key: dict[str, list[int]] = defaultdict(lambda: [0, 0])
                 for batch in pf.iter_batches(columns=req_cvr, batch_size=262_144):
                     bdf = batch.to_pandas()
                     if "votes" in bdf.columns:
                         neg_votes += int((bdf["votes"] < 0).sum())
                         ones_rows += int((bdf["votes"] == 1).sum())
+                    if {"votes", "is_undervote"}.issubset(bdf.columns):
+                        votes_ser = (
+                            pd.to_numeric(bdf["votes"], errors="coerce").fillna(0).astype("int64")
+                        )
+                        is_uv = bdf["is_undervote"].fillna(False).astype(bool)
+                        if "selection_name" in bdf.columns:
+                            sel_up = (
+                                bdf["selection_name"].fillna("").astype(str).str.strip().str.upper()
+                            )
+                            is_uv = is_uv | sel_up.eq("UNDERVOTE")
+                        rk_ser = (
+                            bdf["source_r2_key"].fillna("").astype(str)
+                            if "source_r2_key" in bdf.columns
+                            else pd.Series([rel] * len(bdf), index=bdf.index)
+                        )
+                        grp_df = pd.DataFrame(
+                            {
+                                "rk": rk_ser,
+                                "tot": votes_ser,
+                                "non_uv": votes_ser.where(~is_uv, 0),
+                            }
+                        )
+                        for rk_key, row_agg in (
+                            grp_df.groupby("rk", dropna=False)[["tot", "non_uv"]].sum().iterrows()
+                        ):
+                            entry = uv_totals_by_key[str(rk_key or rel)]
+                            entry[0] += int(row_agg["tot"])
+                            entry[1] += int(row_agg["non_uv"])
                     if {"source_trust", "reconciled_vs_official"}.issubset(bdf.columns):
                         bad_trust_rows += int(
                             (
@@ -379,20 +732,37 @@ def audit_silver_directory(
                                         "source_r2_key": rk_s,
                                     }
                                 )
+                    c_num_mask: pd.Series | None = None
                     if "contest_name" in bdf.columns:
-                        c_uniq = bdf["contest_name"].dropna().astype(str).unique()
+                        c_str = bdf["contest_name"].fillna("").astype(str).str.strip()
+                        c_uniq = c_str[c_str != ""].unique()
                         for cn in c_uniq:
                             if is_cvr_meta_column(cn):
                                 meta_contests.add(cn)
                             if _CTRL_OR_REPL_RE.search(cn):
                                 corrupt_rows += 1
+                        c_num_mask = c_str.str.match(_PURE_INT_ID_RE)
                     if "selection_name" in bdf.columns:
-                        s_ser = bdf["selection_name"].dropna().astype(str)
-                        corrupt_rows += int(s_ser.str.contains(_CTRL_OR_REPL_RE, regex=True).sum())
+                        s_str = bdf["selection_name"].fillna("").astype(str).str.strip()
+                        corrupt_rows += int(s_str.str.contains(_CTRL_OR_REPL_RE, regex=True).sum())
+                        s_num_mask = s_str.str.match(_PURE_INT_ID_RE)
+                        c_num_mask = s_num_mask if c_num_mask is None else (c_num_mask | s_num_mask)
+                    if c_num_mask is not None:
+                        numeric_id_rows += int(c_num_mask.sum())
                 if neg_votes > 0:
                     p0_failures.append(
                         {"gate": "cvr_negative_votes", "file": rel, "count": neg_votes}
                     )
+                for rk_key, (tot_v, non_uv_v) in sorted(uv_totals_by_key.items()):
+                    if tot_v >= _CVR_MIN_TOTAL_VOTES_FOR_UV_COLLAPSE and non_uv_v == 0:
+                        p0_failures.append(
+                            {
+                                "gate": "cvr_all_undervote_collapse",
+                                "file": rel,
+                                "source_r2_key": rk_key,
+                                "total_votes": tot_v,
+                            }
+                        )
                 if bad_trust_rows > 0:
                     p0_failures.append(
                         {
@@ -425,6 +795,16 @@ def audit_silver_directory(
                             "mismatches": cross_state_hits[:5],
                         }
                     )
+                if num_rows > 0 and (numeric_id_rows / num_rows) > 0.50:
+                    p1_warnings.append(
+                        {
+                            "gate": "cvr_numeric_id_names",
+                            "file": rel,
+                            "numeric_rows": numeric_id_rows,
+                            "total_rows": num_rows,
+                            "ratio": round(numeric_id_rows / num_rows, 4),
+                        }
+                    )
                 if num_rows >= 5000 and (ones_rows / num_rows) > 0.35:
                     p1_warnings.append(
                         {
@@ -436,24 +816,129 @@ def audit_silver_directory(
                         }
                     )
 
-        # Gate 5: GeoJSON coordinate bounds
+        # Gate 5: GeoJSON invalid coords (P0), excessive null geometry (P0), 2-tier bbox guard
         if family == "geojson" and "coords_valid" in col_names:
-            inv_n = 0
-            for batch in pf.iter_batches(columns=["coords_valid"], batch_size=262_144):
-                s = batch.column(0).to_pandas()
-                inv_n += int((~s.fillna(False)).sum())
-            if inv_n > 0:
-                p1_warnings.append(
-                    {"gate": "geojson_invalid_coords", "file": rel, "invalid_rows": inv_n}
+            proj_cols = [
+                c for c in ("coords_valid", "lon_min", "lat_min", "geometry_type") if c in col_names
+            ]
+            has_geom_cols = any(c in col_names for c in ("lon_min", "lat_min", "geometry_type"))
+            invalid_nonempty_n = 0
+            null_geom_n = 0
+            total_invalid_n = 0
+            for batch in pf.iter_batches(columns=proj_cols, batch_size=262_144):
+                bdf = batch.to_pandas()
+                is_valid = bdf["coords_valid"].fillna(False).astype(bool)
+                if has_geom_cols:
+                    has_geom = pd.Series(False, index=bdf.index)
+                    if "lon_min" in bdf.columns:
+                        has_geom = has_geom | bdf["lon_min"].notna()
+                    if "lat_min" in bdf.columns:
+                        has_geom = has_geom | bdf["lat_min"].notna()
+                    if "geometry_type" in bdf.columns:
+                        has_geom = has_geom | bdf["geometry_type"].fillna("").astype(
+                            str
+                        ).str.strip().ne("")
+                else:
+                    has_geom = pd.Series(True, index=bdf.index)
+                invalid_nonempty_n += int((has_geom & ~is_valid).sum())
+                null_geom_n += int((~has_geom & ~is_valid).sum())
+                total_invalid_n += int((~is_valid).sum())
+            if invalid_nonempty_n > 0:
+                p0_failures.append(
+                    {
+                        "gate": "geojson_invalid_coords",
+                        "file": rel,
+                        "invalid_rows": invalid_nonempty_n,
+                        "total_rows": num_rows,
+                    }
                 )
                 adversarial_slices["invalid_geojson_coords"].append(
-                    {"file": rel, "invalid_rows": inv_n, "total_rows": num_rows}
+                    {"file": rel, "invalid_rows": invalid_nonempty_n, "total_rows": num_rows}
+                )
+            if not allow_null_geom and (
+                total_invalid_n == num_rows or (null_geom_n / num_rows) > _GEOJSON_MAX_NULL_RATIO
+            ):
+                p0_failures.append(
+                    {
+                        "gate": "geojson_excessive_null_geometries",
+                        "file": rel,
+                        "null_geometry_rows": null_geom_n,
+                        "total_rows": num_rows,
+                        "ratio": round(null_geom_n / num_rows, 4),
+                    }
+                )
+            elif null_geom_n > 0:
+                adversarial_slices["invalid_geojson_coords"].append(
+                    {
+                        "file": rel,
+                        "null_geometry_rows": null_geom_n,
+                        "total_rows": num_rows,
+                    }
                 )
 
-        # Gate 3b: Ballot-level CVR leak, UTF-16 header corruption & subtotal check
+        if family == "geojson" and {
+            "lon_min",
+            "lat_min",
+            "lon_max",
+            "lat_max",
+            "geometry_type",
+        }.issubset(col_names):
+            bbox_cols = ["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]
+            if "source_r2_key" in col_names:
+                bbox_cols.append("source_r2_key")
+            bbox_df = pd.read_parquet(pq_path, columns=bbox_cols)
+            if "source_r2_key" in bbox_df.columns:
+                for rk_val, sub_df in bbox_df.groupby("source_r2_key", dropna=False):
+                    rk_s = str(rk_val or "")
+                    inferred_state = _infer_state_abbr(rk_s)
+                    bb_res = validate_state_bbox(sub_df, state_abbr=inferred_state)
+                    if not bb_res["valid"]:
+                        p0_failures.append(
+                            {
+                                "gate": "geojson_wrong_state_swap",
+                                "file": rel,
+                                "source_r2_key": rk_s,
+                                "state_abbr": bb_res["state_abbr"],
+                                "reason": bb_res["reason"],
+                                "in_state_rows": bb_res["in_state_rows"],
+                                "in_us_ratio": bb_res["in_us_ratio"],
+                            }
+                        )
+                    elif bb_res.get("multi_state_superset"):
+                        p1_warnings.append(
+                            {
+                                "gate": "geojson_multi_state_superset",
+                                "file": rel,
+                                "source_r2_key": rk_s,
+                                "state_abbr": bb_res["state_abbr"],
+                                "warning": bb_res["warning"],
+                                "distinct_states_hit": bb_res["distinct_states_hit"],
+                            }
+                        )
+            else:
+                bb_res = validate_state_bbox(bbox_df, state_abbr="")
+                if not bb_res["valid"]:
+                    p0_failures.append(
+                        {
+                            "gate": "geojson_wrong_state_swap",
+                            "file": rel,
+                            "source_r2_key": "",
+                            "state_abbr": bb_res["state_abbr"],
+                            "reason": bb_res["reason"],
+                            "in_state_rows": bb_res["in_state_rows"],
+                            "in_us_ratio": bb_res["in_us_ratio"],
+                        }
+                    )
+
+        # Gate 3b: Tabular ballot-ID, UTF-16 header, formula literals, JSON blobs & headerless
         if family in ("tabular", "excel", "tar_bundle") and not pq_path.name.startswith("_"):
             col_set = set(col_names)
-            bad_ballot_cols = sorted(col_set & _FORBIDDEN_CVR_BALLOT_COLS)
+            forbidden_tab = (
+                _FORBIDDEN_CVR_BALLOT_COLS
+                if visibility == "public"
+                else _FORBIDDEN_PRIVATE_TABULAR_BALLOT_COLS
+            )
+            bad_ballot_cols = sorted(col_set & forbidden_tab)
             if "ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS):
                 bad_ballot_cols.append("ballot_id")
             if bad_ballot_cols:
@@ -473,6 +958,19 @@ def audit_silver_directory(
                         "cols": bad_utf_cols[:5],
                     }
                 )
+
+            data_cols = [
+                c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS
+            ]
+            if _is_headerless_data_as_header(data_cols):
+                p0_failures.append(
+                    {
+                        "gate": "tabular_headerless_data_as_header",
+                        "file": rel,
+                        "cols": data_cols[:8],
+                    }
+                )
+
             # Inspect rows 0..4 for shifted Dominion/ES&S CVR headers
             head_tbl = pf.read_row_group(0).slice(0, min(5, num_rows))
             for hrow in head_tbl.to_pylist():
@@ -480,6 +978,26 @@ def audit_silver_directory(
                 if sum(1 for tok in _SHIFTED_CVR_TOKENS if tok in cells) >= 2:
                     p0_failures.append({"gate": "tabular_shifted_cvr_header_leak", "file": rel})
                     break
+
+            _check_tabular_formula_literals(
+                pf, data_cols=data_cols, rel=rel, p0_failures=p0_failures
+            )
+
+            if num_rows == 1 and not allow_json_blob:
+                row0 = head_tbl.slice(0, 1).to_pylist()[0]
+                for col_k in data_cols:
+                    val = row0.get(col_k)
+                    if isinstance(val, str):
+                        nbytes = len(val.encode("utf-8"))
+                        if nbytes > _JSON_BLOB_MIN_BYTES and val.lstrip().startswith(("{", "[")):
+                            p0_failures.append(
+                                {
+                                    "gate": "tabular_oversized_json_blob_row",
+                                    "file": rel,
+                                    "col": col_k,
+                                    "cell_bytes": nbytes,
+                                }
+                            )
 
             first_col = col_names[0]
             sub_hits = 0
@@ -497,9 +1015,12 @@ def audit_silver_directory(
         # Gate 2c: Spot-check sampled rows across row groups + collect stratified sample pool
         n_pick = 15 if family in ("enr", "pdf_reports") else 4
         for idx, row_dict in _sample_rows_from_parquet(pf, n_pick=n_pick, rng=rng):
-            for col_k, val_s in row_dict.items():
-                if _SSN_RE.search(val_s):
-                    p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
+            if check_pii:
+                for col_k, val_s in row_dict.items():
+                    if _SSN_RE.search(val_s):
+                        p0_failures.append(
+                            {"gate": "ssn_pattern_in_values", "file": rel, "col": col_k}
+                        )
             sample_by_family[family].append(
                 {"family": family, "file": rel, "row_index": idx, "row": row_dict}
             )
@@ -522,6 +1043,7 @@ def audit_silver_directory(
     receipt = {
         "schema_version": "eavs_silver_blind_audit.v1",
         "generated_at_utc": _utc_now(),
+        "visibility": visibility,
         "seed": seed,
         "parquets_audited": len(pq_files),
         "p0_failure_count": len(p0_failures),
@@ -550,6 +1072,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--sample-size", type=int, default=100)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--visibility", choices=("public", "private"), default="public")
+    p.add_argument("--require-receipts", action="store_true")
     return p
 
 
@@ -561,6 +1085,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         audit_json_path=args.audit_json,
         sample_size=args.sample_size,
         seed=args.seed,
+        visibility=args.visibility,
+        require_receipts=args.require_receipts,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -568,6 +1094,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         json.dumps(
             {
                 "verdict": receipt["verdict"],
+                "visibility": receipt["visibility"],
                 "parquets_audited": receipt["parquets_audited"],
                 "p0_failure_count": receipt["p0_failure_count"],
                 "p1_warning_count": receipt["p1_warning_count"],
