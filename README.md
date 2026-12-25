@@ -4,6 +4,16 @@ Election data tables built from contracts, SQL and settings.
 
 Tables that use only the federal election survey (EAVS) are built in [eavs_clc](https://github.com/mikewolfd/eavs_clc). Tables that use any other source belong here.
 
+## Show the data, and show where it is inconsistent
+
+This rule comes before every other one here, for the tables and the website alike.
+
+1. **Show what was filed.** A number that conflicts with another record stays visible as its source has it, marked as inconsistent, next to what it conflicts with and why. An empty cell means that the source has no number. It never means that we took one out.
+2. **Normalize freely, and never change a value without explaining it.** Writing the same thing the same way is fine: a county's code, a state's name, a dash read as empty. Anything that gives a reader another value than the source has is a change: a corrected number, one moved to another row, a 0 read as no answer. Each change needs the value as filed, the new one, the reason and the evidence, where a reader can see them.
+3. **Don't build on an inconsistent number.** It stays out of rates, totals, rankings and findings, and the page or table says so.
+
+The website follows the first and third parts. The tables don't yet: they leave an inconsistent number empty and explain it only in `corrections.csv` and `upstream_errata.csv`.
+
 ## How a table is made
 
 1. A **contract** in `sources/` describes one source: where its files are, how to open them, and each column's meaning and SQL. It is an [ODCS](https://github.com/bitol-io/open-data-contract-standard) file, so the documentation is the thing that runs.
@@ -72,7 +82,7 @@ Some mistakes only show next to other rows: a count that doesn't fit the years a
 
 Each row it names needs an answer:
 
-- **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
+- **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then shows it as filed, marked as inconsistent, with the evidence for that place, and the tables keep it out of rates and totals. Write the evidence as one general sentence, then `Place (what was filed, what it conflicts with)` for each place, separated by semicolons, so that each page can show its own part.
 - **The federal file lost the number**, because another place's sits on its row. Add a line in `upstream_errata.csv` with the mark `answers_lost`. The scorecards then don't count it as left out.
 - **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
@@ -187,7 +197,7 @@ Each has its own README, settings and tests.
 
 ## Known wrong survey numbers
 
-`answers/assets/corrections.csv` lists survey numbers that can't be right. To leave one out, add a line there. The tables and the website read the same file. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
+`answers/assets/corrections.csv` lists survey numbers that conflict with other records. To mark one, add a line there. The tables and the website read the same file. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
 
 - `town_offices` for one office
 - `county_rows` for a county

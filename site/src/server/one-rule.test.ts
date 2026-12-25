@@ -190,7 +190,8 @@ test("a county lists its own reporting errors, not another county's, and names a
   assert.doesNotMatch(JSON.stringify(pierce.errata), /Trempealeau/);
   assert.equal(pierce.turnoutTotal, null);
   assert.match(pierce.heldBack!.note, /at least one town in Pierce County/);
-  assert.match(JSON.stringify((await getCountyDetail('55121', 2024))!.errata), /Trempealeau/);
+  assert.doesNotMatch(JSON.stringify(pierce.inconsistent), /Trempealeau/);
+  assert.match(JSON.stringify((await getCountyDetail('55121', 2024))!.inconsistent!.reasons), /Trempealeau/);
   assert.match((await getCountyDetail('23003', 2016))!.unknowns!.join(' '), /total of ballots cast leaves out Connor Twp, which sent no usable number/);
 });
 

@@ -518,6 +518,24 @@ export interface QuestionDetailResponse {
   };
 }
 
+/** A number that conflicts with another record, as the federal file has it. */
+export interface InconsistentNumber {
+  /** What it counts. */
+  label: string;
+  filed: string;
+  /** Numbers to hold it against: another source's, or the same place's in other years. */
+  others: Array<{ label: string; value: string }>;
+}
+
+/** What a place's page says about its inconsistent numbers. */
+export interface InconsistentNumbers {
+  /** What is wrong, and what the page does about it. */
+  note: string;
+  numbers: InconsistentNumber[];
+  /** What each conflicts with, from the public list of known errors. */
+  reasons: string[];
+}
+
 export interface StateMeasureCompare {
   key: string;
   topicSlug: string;
@@ -578,7 +596,7 @@ export interface VcuJurisdictionRow {
   reportingPct?: number | null;
   reportingTier?: string | null;
   hasUpstreamErrataFlag?: boolean;
-  /** Set when the federal file's numbers for this office are wrong and left out. */
+  /** Set when the federal file's numbers for this office conflict with other records. */
   heldBack: HeldBack | null;
   smallNSuppressedFlag: boolean;
   pworkerStatutoryFloorFlag: boolean;
@@ -606,6 +624,7 @@ export interface TownDetailResponse {
   reportingPct: number | null;
   summarySentence: string;
   heldBack: HeldBack | null;
+  inconsistent: InconsistentNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   measures: StateMeasureCompare[];
@@ -658,8 +677,9 @@ export interface StateDetailResponse {
     reportingPct: number | null;
     reportingTier: string;
   };
-  /** The totals that are left out, and why. */
+  /** The totals that conflict with other records, and why. */
   heldBack: { counts: HeldCount[]; note: string } | null;
+  inconsistent: InconsistentNumbers | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
   findings: FindingCardSummary[];
@@ -718,6 +738,7 @@ export interface CountyDetailResponse {
   registryCoveredJurisdictionName?: string | null;
   pworkerStatutoryFloorFlag?: boolean;
   heldBack: HeldBack | null;
+  inconsistent: InconsistentNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   unknowns?: string[];

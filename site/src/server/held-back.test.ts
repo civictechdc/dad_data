@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
+import { INCONSISTENT, splitMark } from '../inconsistent.js';
+import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { loadErrata } from './sources.js';
 
@@ -50,7 +52,7 @@ test("A place shows the state's own count in place of a wrong one", async () => 
 test('One problem with several counts is told once', () => {
   for (const [id, year, state] of [['04019', 2024, 'AZ'], ['17031', 2022, 'IL'], ['36061', 2012, 'NY']] as const) {
     const note = heldBackForCounty(year, state, id, 'The county')!.note;
-    assert.equal(note.split("that can't be right.").length, 2, note);
+    assert.equal(note.split("that conflict with other records.").length, 2, note);
   }
 });
 
@@ -148,10 +150,10 @@ test('District pages leave out rates built on a county count that the site leave
   const ny3 = await getDistrictDetail('NY', '3', 2016);
   const turnout = ny3!.measures.find((m) => m.key === 'turnout_of_registered')!;
   assert.equal(turnout.value, null);
-  assert.equal(turnout.statusLabel, 'Left out');
+  assert.equal(turnout.statusLabel, 'Inconsistent');
   assert.match(turnout.plainSentence, /Nassau County.*in 2016/);
   const later = await getDistrictDetail('NY', '3', 2022);
-  assert.notEqual(later!.measures.find((m) => m.key === 'turnout_of_registered')!.statusLabel, 'Left out');
+  assert.notEqual(later!.measures.find((m) => m.key === 'turnout_of_registered')!.statusLabel, 'Inconsistent');
 });
 
 test('A district whose counties left ballots blank does not show 0% turnout', async () => {
@@ -167,7 +169,7 @@ test('Leaving out rejected mail ballots keeps the other mail numbers', async () 
   const value = (key: string) => pima!.measures.find((m) => m.key === key)?.value ?? null;
   assert.equal(value('mail_rejection_rate'), null);
   assert.ok(value('mail_return_rate'));
-  assert.match(pima!.heldBack!.note, /left out its counts of .*rejected mail ballots/);
+  assert.match(pima!.heldBack!.note, /show its counts of .*rejected mail ballots as the file has them/);
 });
 
 test("The state's own count takes the place of a wrong one, and the note says so", async () => {
@@ -217,7 +219,7 @@ test('A district rate that its county totals contradict is not shown', async () 
 
 test('A missing number of voters per poll worker says why', async () => {
   const label = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.measures.find((m) => m.key === 'voters_per_pollworker')!.statusLabel;
-  assert.equal(await label('48001', 2012), 'Left out');
+  assert.equal(await label('48001', 2012), 'Inconsistent');
 });
 
 test('A state with more ballots than registered voters says how that can happen', async () => {
@@ -236,4 +238,52 @@ test('Every note about left-out numbers names them', async () => {
 test("New Hampshire's cities count in their counties in 2004", async () => {
   const hillsborough = await getCountyDetail('33011', 2004);
   assert.ok(hillsborough!.registeredVoters! > 240_000, 'with Manchester and Nashua');
+});
+
+test('A page shows an inconsistent number as filed, marked, next to what it conflicts with', async () => {
+  const ellis = (await getCountyDetail('20051', 2004))!;
+  assert.equal(ellis.turnoutTotal, null, 'nothing is worked out from it');
+  assert.deepEqual(splitMark(ellis.shown.ballots!), { text: '14,029', marked: true });
+  const ballots = ellis.inconsistent!.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.equal(ballots.filed, '14,029');
+  assert.ok(ballots.others.some((o) => o.label === 'In 2008'));
+  assert.ok(ellis.inconsistent!.reasons.some((r) => /12,187 votes/.test(r)));
+  assert.ok(ellis.inconsistent!.reasons.every((r) => !/Phillips/.test(r)), 'only this county');
+  const turnout = (await getCountyDetail('20051', 2008))!.history.find((h) => h.year === 2004)!;
+  assert.ok(splitMark(turnout.shown.ballots!).marked, 'the table of past elections shows it too');
+});
+
+test('A state shows the total of the federal file next to an outside count', async () => {
+  const alabama = (await getStateDetail('AL', 2014))!;
+  assert.equal(alabama.kpis.shown.ballots, '2,986,782 (inconsistent)');
+  assert.ok(alabama.inconsistent!.numbers[0]!.others.some((o) => o.label === "UF Election Lab's count" && o.value === '1,191,274'));
+});
+
+test('Every inconsistent count is shown, unless the federal file has none', async () => {
+  const store = await getCoreStore();
+  const places = [...store.countyYearMap.values(), ...store.vcuRows].flatMap((p) => p.heldBack ?? []);
+  let shown = 0;
+  for (const p of places) {
+    assert.ok(p.filed, p.erratumIds.join());
+    shown += Object.keys(p.filed).length;
+    if (!Object.keys(p.filed).length) assert.match(p.note, /The file has no usable number|use the state's own count/);
+    assert.doesNotMatch(p.note, /[Ll]eft out|undefined/);
+  }
+  assert.ok(shown > 2000, String(shown));
+});
+
+test('A rate that cannot be worked out names the numbers behind it', async () => {
+  const pima = (await getCountyDetail('04019', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(pima.statusLabel, INCONSISTENT);
+  assert.match(pima.plainSentence, /has [\d,]+ for .*rejected mail ballots/);
+});
+
+test('The evidence for many places is cut down to the place on the page', () => {
+  const text = 'Too many ballots, vs. the votes: Ash County (2012|TX|4800100000: 5 vs 4 votes); St. Elm County (2012|TX|4800300000: 9 (all) vs 7 votes). The state adds up to 14.';
+  assert.equal(
+    evidenceFor(text, 2012, 'TX', [{ office: '4800300000', name: 'ST. ELM COUNTY' }]),
+    'Too many ballots, vs. the votes: St. Elm County (2012|TX|4800300000: 9 (all) vs 7 votes). The state adds up to 14.',
+  );
+  assert.equal(evidenceFor(text, 2012, 'TX', []), 'Too many ballots, vs. the votes. The state adds up to 14.');
+  assert.equal(evidenceFor('One place (5 vs 4).', 2012, 'TX', []), 'One place (5 vs 4).');
 });

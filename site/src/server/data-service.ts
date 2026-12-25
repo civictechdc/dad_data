@@ -1,6 +1,6 @@
-import { erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, listOf, reasonsFor, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
-import { addUp, isChecked, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -116,6 +116,8 @@ import type {
   VcuJurisdictionRow,
   VcuListResponse,
   TownDetailResponse,
+  InconsistentNumber,
+  InconsistentNumbers,
   ZipAreaResponse,
 } from './types.js';
 
@@ -509,7 +511,8 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
     const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
-    const counts = { ...readCounts(r), ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
+    const survey = readCounts(r);
+    const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const office: Office = {
       ...counts,
       year,
@@ -520,6 +523,10 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
       statewide: !inCounty && /^\d\d0*$/.test(code),
       ...wrong,
       official: new Set(Object.keys(official) as HeldCount[]),
+      replaced: {
+        ...(official.ballots && survey.ballots && { ballots: survey.ballots }),
+        ...(official.mail_rejected !== undefined && survey.mailRejected != null && { mail_rejected: survey.mailRejected }),
+      },
       rejected: new Set(),
       size: counts.registered ?? counts.ballots ?? 0,
     };
@@ -589,8 +596,8 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
 }
 
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
-function holdBackCounty(c: CountyYearRecord): void {
-  c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName);
+function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
+  c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName, (kinds) => filedCounts(offices, kinds));
   const held = new Set(c.heldBack?.counts);
   if (held.has('registered')) c.registTot = null;
   if (held.has('active')) c.registActv = null;
@@ -598,7 +605,7 @@ function holdBackCounty(c: CountyYearRecord): void {
   if (held.has('removed_not_voting')) c.removA12e = null;
   for (const key of Object.keys(RATES) as RateKey[]) {
     if (!isChecked(key, c.year) || c.rates[key]?.missing === 'not_reported') continue;
-    if (RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('left_out');
+    if (RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('inconsistent');
   }
   if (held.has('ballots')) {
     c.turnoutTot = c.heldBack?.official?.ballots ?? null;
@@ -1170,6 +1177,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     const { code, rates } = townTables[i]!;
     const office = officeByCode.get(`${row.year}:${row.stateAbbr}:${code}`);
     finishTown(row, rates);
+    if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
     // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
@@ -1192,7 +1200,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     // No county has zero voters or holds a federal election with zero ballots: the question was left blank.
     rec.registTot ||= null;
     rec.turnoutTot ||= null;
-    holdBackCounty(rec);
+    holdBackCounty(rec, officesByCounty.get(`${rec.year}:${rec.fips}`) ?? []);
     // The tables set removals against what moves and deaths would explain. Keep that in step with the rate shown.
     const [removed, before] = [rec.rates.purge_rate?.value ?? null, tableRates.get(`${rec.year}:${rec.fips}`)?.purge_rate];
     rec.purgeChurnRatio = rec.purgeChurnRatio !== null && removed !== null && before ? (rec.purgeChurnRatio * removed) / before : null;
@@ -1572,6 +1580,80 @@ function stateTotals(store: CoreStore, stateAbbr: string, year: number) {
   };
 }
 
+type HeldBackNumbers = Pick<HeldBack, 'counts' | 'filed' | 'official'>;
+
+/** The same place's number in the elections before and after, where that number isn't inconsistent too. */
+interface OtherYears {
+  years: ReadonlyMap<number, Partial<Record<HeldCount, number | null>>>;
+  year: number;
+}
+
+/** Counts that follow the voter list or the budget. The rest go up and down between presidential and other elections. */
+const STEADY_COUNTS: ReadonlySet<HeldCount> = new Set(['registered', 'active', 'polling_places', 'poll_workers', 'drop_boxes']);
+
+/** Each inconsistent number of a place, as the federal file has it, next to what the same place reported in other years. */
+function describeFiled(held: HeldBackNumbers, { years, year }: OtherYears, outside: Partial<Record<HeldCount, InconsistentNumber['others']>> = {}): InconsistentNumber[] {
+  return (Object.entries(held.filed ?? {}) as Array<[HeldCount, number]>).map(([count, filed]) => {
+    const near = (STEADY_COUNTS.has(count) ? [-2, 2] : [-4, 4]).flatMap((step) => {
+      const other = years.get(year + step)?.[count];
+      return other ? [{ label: `In ${year + step}`, value: other.toLocaleString('en-US') }] : [];
+    });
+    const official = held.official?.[count as keyof OfficialCounts];
+    return {
+      label: capitalize(COUNT_WORDS[count]),
+      filed: filed.toLocaleString('en-US'),
+      others: [
+        ...(official !== undefined ? [{ label: "The state's own count", value: official.toLocaleString('en-US') }] : []),
+        ...(outside[count] ?? []),
+        ...near,
+      ],
+    };
+  });
+}
+
+const countyNumbers = (c: CountyYearRecord): Partial<Record<HeldCount, number | null>> => ({
+  registered: c.registTot,
+  active: c.registActv,
+  removed: c.removTot,
+  removed_not_voting: c.removA12e,
+  ballots: c.turnoutTot,
+  election_day: c.electionDayVoters,
+  mail_sent: c.mailTrans,
+  mail_returned: c.mailRet,
+  mail_rejected: c.mailRej,
+  polling_places: c.pollingPlaces,
+  drop_boxes: c.dropboxes,
+  provisional: c.provRej,
+});
+
+const townNumbers = (v: VcuJurisdictionRow): Partial<Record<HeldCount, number | null>> => ({
+  registered: v.registeredVoters,
+  removed: v.removTot ?? null,
+  removed_not_voting: v.removA12e ?? null,
+  ballots: v.turnoutTotal,
+  mail_sent: v.mailTrans,
+  mail_returned: v.mailRet,
+  mail_rejected: v.mailRej,
+  provisional: v.provRej,
+});
+
+const stateNumbers = (store: CoreStore, stateAbbr: string, year: number): Partial<Record<HeldCount, number | null>> => {
+  const { registeredVoters, turnoutTotal } = stateTotals(store, stateAbbr, year);
+  return { registered: registeredVoters, ballots: turnoutTotal };
+};
+
+/** The state's ballots as the UF Election Lab counted them, unless that number is only the survey's own total again. */
+function outsideBallots(store: CoreStore, stateAbbr: string, year: number): InconsistentNumber['others'] {
+  const count = cleanNumeric(store.mart1ByStateYear.get(`${year}:${stateAbbr}`)?.uf_total_ballots_counted);
+  const survey = stateHeldBack(store, stateAbbr, year)?.filed?.ballots;
+  return count && count !== survey ? [{ label: "UF Election Lab's count", value: count.toLocaleString('en-US') }] : [];
+}
+
+/** What a place's page says about its inconsistent numbers. */
+function inconsistentIn(heldBack: HeldBack | null, place: { year: number; stateAbbr: string; id: string }, others: OtherYears['years']): InconsistentNumbers | null {
+  return heldBack && { note: heldBack.note, numbers: describeFiled(heldBack, { years: others, year: place.year }), reasons: reasonsFor(place.year, place.stateAbbr, place.id, heldBack) };
+}
+
 /** Counties in the same year, in any state, with about as many voters and about as rural or urban. */
 function similarCounties(store: CoreStore, rec: CountyYearRecord): CountyYearRecord[] {
   const group = peerGroupOf(rec);
@@ -1640,8 +1722,14 @@ function describeMeasure(spec: MeasureSpec, value: number, cmp: PeerComparison, 
   return `${say(value)}.${typical}`;
 }
 
+/** The inconsistent numbers that a rate would be worked out from, as "14,029 for ballots cast". */
+function filedBehind(key: string, held: HeldBackNumbers | null | undefined): string {
+  if (!held?.filed || !isRateKey(key)) return '';
+  return listOf(RATES[key].uses.flatMap((count) => (held.filed![count] === undefined || held.official?.[count as keyof OfficialCounts] !== undefined ? [] : [`${held.filed![count]!.toLocaleString('en-US')} for ${COUNT_WORDS[count]}`])));
+}
+
 /** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
-function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string): StateMeasureCompare {
+function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string, held?: HeldBackNumbers | null): StateMeasureCompare {
   const spec = MEASURE_SPECS[key]!;
   return {
     key,
@@ -1657,7 +1745,7 @@ function measureLine(store: CoreStore, key: string, year: number, metric: Metric
       metric.value === null
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
           ? `We have no number from any state for ${year}.`
-          : whyMissing(metric.missing ?? 'not_reported', key, year, place).sentence
+          : whyMissing(metric.missing ?? 'not_reported', key, year, place, filedBehind(key, held)).sentence
         : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place)].filter(Boolean).join(' '),
     wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
   };
@@ -1678,9 +1766,9 @@ function comparedNumber(key: string, year: number, metric: Metric, cmp: PeerComp
 }
 
 /** The totals as tables write them. */
-const shownTotals = (registered: number | null, ballots: number | null, held: readonly HeldCount[] | undefined) => ({
-  registered: showCount(registered, Boolean(held?.includes('registered'))),
-  ballots: showCount(ballots, Boolean(held?.includes('ballots'))),
+const shownTotals = (registered: number | null, ballots: number | null, held: Pick<HeldBack, 'filed'> | null) => ({
+  registered: showCount(registered, held?.filed?.registered),
+  ballots: showCount(ballots, held?.filed?.ballots),
 });
 
 const TABLE_RATES = ['mail_rejection_rate', 'mail_return_rate', 'purge_rate'];
@@ -1689,12 +1777,12 @@ const shownRates = (year: number, metric: (key: string) => Metric): Record<strin
 
 /** The numbers of a county or a town as tables write them, with the reason where one is missing. */
 const shownInCounty = (c: CountyYearRecord) => ({
-  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack?.counts),
+  ...shownTotals(c.registTot, c.turnoutTot, c.heldBack),
   ...shownRates(c.year, (key) => getMetricFromCounty(c, key)),
 });
 const shownInTown = (v: VcuJurisdictionRow) => ({
-  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack?.counts),
-  mailReturned: showCount(v.mailRet, Boolean(v.heldBack?.counts.includes('mail_returned'))),
+  ...shownTotals(v.registeredVoters, v.turnoutTotal, v.heldBack),
+  mailReturned: showCount(v.mailRet, v.heldBack?.filed?.mail_returned),
   ...shownRates(v.year, (key) => getMetricFromVcu(v, key)),
 });
 
@@ -1863,6 +1951,7 @@ export async function getStateDetail(
   changeLog.sort((a, b) => b.date.localeCompare(a.date));
 
   const totals = stateTotals(store, abbr, year);
+  const heldBack = stateHeldBack(store, abbr, year);
   const reportingPct = cleanNumeric(sc?.reported_of_applicable_share, { maxRate: 1 });
   const isStatisticalCountyRollupState =
     eavsStateCounties.length > 0
@@ -1912,13 +2001,18 @@ export async function getStateDetail(
     vcuCount: stateVcus.length,
     kpis: {
       ...totals,
-      shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, stateHeldBack(store, abbr, year)?.counts),
+      shown: shownTotals(totals.registeredVoters, totals.turnoutTotal, heldBack),
       turnoutRateCvap: computeStateMetric(store, abbr, year, 'turnout_rate').value,
       countyCount: stateCounties.length,
       reportingPct,
       reportingTier: str(sc?.completeness_tier) || 'unscored',
     },
-    heldBack: stateHeldBack(store, abbr, year),
+    heldBack: heldBack && { counts: heldBack.counts, note: heldBack.note },
+    inconsistent: heldBack && {
+      note: heldBack.note,
+      numbers: describeFiled(heldBack, { years: new Map([year - 4, year - 2, year + 2, year + 4].map((y) => [y, stateNumbers(store, abbr, y)])), year }, { ballots: outsideBallots(store, abbr, year) }),
+      reasons: [],
+    },
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
@@ -2025,7 +2119,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   ];
 
   const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
-    const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName);
+    const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
     return line;
@@ -2048,7 +2142,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   // Errors in other counties of the state don't belong here
   const countyErrata = (store.errataByState.get(rec.stateAbbr) ?? [])
-    .filter((e) => erratumAppliesTo(e, rec))
+    // The box about inconsistent numbers tells the ones that it covers.
+    .filter((e) => erratumAppliesTo(e, rec) && !rec.heldBack?.erratumIds.includes(e.erratum_id ?? ''))
     .map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
@@ -2085,7 +2180,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   if (rec.townsMovedNote) unknowns.push(rec.townsMovedNote);
   if (rec.pworkerStatutoryFloorFlag) {
     unknowns.push(
-      `Voters per poll worker is left out. In ${rec.year}, ${st?.name ?? rec.stateAbbr} reported the legal minimum number of poll workers, not how many really worked.`,
+      `We don't work out voters per poll worker. In ${rec.year}, ${st?.name ?? rec.stateAbbr} reported the legal minimum number of poll workers, not how many really worked.`,
     );
   }
   if (rec.registryIsPartialCountyFeed) {
@@ -2194,6 +2289,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     districtCongress: await newestCongress(store),
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
+    inconsistent: inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))),
     shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
@@ -2330,12 +2426,9 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const offices = store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? [];
   const canCompare = offices.length >= MIN_PEERS;
 
-  const measures: StateMeasureCompare[] = TOWN_MEASURES.map((key) => {
-    const line = measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName);
-    return key === 'voters_per_pollworker' && town.pworkerStatutoryFloorFlag
-      ? { ...line, plainSentence: `Left out. ${stateName} reported the legal minimum number of poll workers, not how many really worked.` }
-      : line;
-  });
+  const measures: StateMeasureCompare[] = TOWN_MEASURES.map((key) =>
+    measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName, town.heldBack),
+  );
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
@@ -2370,6 +2463,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     canCompare,
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
+    inconsistent: inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))),
     shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
