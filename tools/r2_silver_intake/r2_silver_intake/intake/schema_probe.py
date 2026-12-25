@@ -49,7 +49,8 @@ _DOMINION_4ROW_TOKENS = ("cast vote record", "tabulator", "batch", "record id", 
 _ESS_HEADER_TOKENS = ("cast vote record", "precinct", "ballot style")
 _SUBTOTAL_RE = re.compile(r"^(total|subtotal|grand\s+total)\b", re.I)
 _ARLO_SECTION_RE = re.compile(r"^\s*#{4,}")
-_NOAA_STATION_RE = re.compile(r"^US[A-Z0-9]{9}$")
+_NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
+_CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
 _YYYYMMDD_RE = re.compile(r"^(?:18|19|20|21)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SLASH_DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{2,4}$")
@@ -59,7 +60,7 @@ _COMMA_NUM_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
 _BOOL_CELL_RE = re.compile(r"^(?:true|false|yes|no|y|n)$", re.I)
 _CODE_CELL_RE = re.compile(r"^[A-Za-z0-9_\-\.]+$")
 _DATA_TYPES_FOR_HEADER_CHECK: frozenset[str] = frozenset(
-    {"int", "float", "comma_num", "date", "station_id", "bool"}
+    {"int", "float", "comma_num", "date", "station_id"}
 )
 _CANDIDATE_DELIMITERS: tuple[str, ...] = (",", "\t", "|", ";")
 
@@ -295,7 +296,7 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     ):
         return "text_doc"
 
-    if b"," in sample_head or b"\t" in sample_head or b"|" in sample_head:
+    if b"," in sample_head or b"\t" in sample_head or b"|" in sample_head or b";" in sample_head:
         if sample_head.count(b"\t") > sample_head.count(b",") and sample_head.count(b"\t") >= 2:
             return "tsv"
         return "csv"
@@ -335,14 +336,20 @@ def _parse_sample_rows(
     *,
     max_rows: int = 30,
 ) -> list[list[str]]:
-    """Parse sample lines with ``csv.reader`` handling quoted fields cleanly."""
+    """Parse non-empty sample lines with ``csv.reader`` handling quoted fields cleanly."""
     rows: list[list[str]] = []
-    for ln in lines[:max_rows]:
+    for ln in lines:
+        if not ln.strip():
+            continue
         try:
             row = next(csv.reader([ln], delimiter=delimiter))
         except csv.Error:
             row = []
+        if not any(c.strip() for c in row):
+            continue
         rows.append(row)
+        if len(rows) >= max_rows:
+            break
     return rows
 
 
@@ -479,7 +486,12 @@ def _detect_headerless_row0(
         if repeated_literals >= 3 and (aligned_nums >= 1 or repeated_literals >= (m * 0.5)):
             return True
 
-    # Type-signature match against rows 1..k (requires >=1 non-year data-typed cell in row 0).
+    # Census 2-3 column headerless exports (e.g., HI Block Equivalency "150010201001000,2").
+    if 2 <= len(r0) <= 3 and _CENSUS_GEOID_RE.match(r0[0]) and _CENSUS_GEOID_RE.match(r1[0]):
+        return True
+
+    # Type-signature match against rows 1..k (requires >=1 non-year data-typed cell in row 0
+    # matching its actual column's modal body type).
     has_non_year_data_cell = any(
         t in _DATA_TYPES_FOR_HEADER_CHECK and not (t == "int" and _is_year_header_token(v))
         for v, t in zip(r0, types0, strict=True)
@@ -488,6 +500,7 @@ def _detect_headerless_row0(
         sample_body = data_rows[:10]
         compared = 0
         matched = 0
+        matched_data_cols = 0
         for col_idx in range(len(r0)):
             t0 = types0[col_idx]
             if t0 == "empty":
@@ -503,7 +516,11 @@ def _detect_headerless_row0(
             compared += 1
             if t0 == modal_t:
                 matched += 1
-        if compared >= 2 and (matched / float(compared)) >= 0.80:
+                if t0 in _DATA_TYPES_FOR_HEADER_CHECK and not (
+                    t0 == "int" and _is_year_header_token(r0[col_idx])
+                ):
+                    matched_data_cols += 1
+        if compared >= 2 and matched_data_cols >= 1 and (matched / float(compared)) >= 0.80:
             return True
 
     return False
@@ -523,7 +540,12 @@ def _detect_trailing_comma(header_row: Sequence[str], data_rows: Sequence[Sequen
     return (matches / float(len(non_empty_data))) >= 0.80
 
 
-def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectProbe:
+def probe_csv_dialect_and_header(
+    text: str,
+    *,
+    r2_key: str = "",
+    delimiter: str | None = None,
+) -> CsvDialectProbe:
     """Probe CSV/TSV/pipe dialect, header presence, multi-section banners, and trailing commas.
 
     Uses pure-Python CleverCSV pattern×type scoring (``Q = P * max(1e-10, T)``) plus García
@@ -531,10 +553,10 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
     """
     _ = r2_key
     sample_head = text[:65_536]
-    all_lines = [ln for ln in sample_head.splitlines()[:40] if ln != ""]
+    all_lines = [ln for ln in sample_head.splitlines() if ln.strip()]
     if not all_lines:
         return CsvDialectProbe(
-            delimiter=",",
+            delimiter=delimiter if delimiter is not None else ",",
             header_row_index=0,
             header_row_span=0,
             has_header=False,
@@ -548,7 +570,7 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
             has_trailing_comma=False,
         )
 
-    is_multi_section = any(_ARLO_SECTION_RE.match(ln) for ln in all_lines)
+    is_multi_section = any(_ARLO_SECTION_RE.match(ln) for ln in all_lines[:40])
     scoring_lines = (
         [ln for ln in all_lines if not _ARLO_SECTION_RE.match(ln)]
         if is_multi_section
@@ -556,7 +578,7 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
     )
     if not scoring_lines:
         return CsvDialectProbe(
-            delimiter=",",
+            delimiter=delimiter if delimiter is not None else ",",
             header_row_index=0,
             header_row_span=0,
             has_header=False,
@@ -570,8 +592,11 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
             has_trailing_comma=False,
         )
 
+    candidate_delims: tuple[str, ...] = (
+        (delimiter,) if delimiter is not None else _CANDIDATE_DELIMITERS
+    )
     scored: list[tuple[str, float, float, float, list[list[str]]]] = []
-    for delim in _CANDIDATE_DELIMITERS:
+    for delim in candidate_delims:
         rows = _parse_sample_rows(scoring_lines, delim, max_rows=30)
         p_score, t_score, q_score = _clevercsv_scores(rows)
         scored.append((delim, p_score, t_score, q_score, rows))
@@ -579,16 +604,34 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
     # Deterministic tie-break prefers delimiter order (",", "\t", "|", ";").
     scored.sort(key=lambda item: item[3], reverse=True)
     best_delim, best_p, best_t, best_q, parsed_rows = scored[0]
-    second_q = scored[1][3] if len(scored) > 1 else 0.0
-    runner_up_margin = ((best_q - second_q) / best_q) if best_q > 0.0 else 0.0
-    is_ambiguous = best_q <= 0.0 or runner_up_margin < 0.05
+    if delimiter is not None:
+        runner_up_margin = 1.0 if best_q > 0.0 else 0.0
+        is_ambiguous = best_q <= 0.0
+    else:
+        second_q = scored[1][3] if len(scored) > 1 else 0.0
+        runner_up_margin = ((best_q - second_q) / best_q) if best_q > 0.0 else 0.0
+        is_ambiguous = best_q <= 0.0 or runner_up_margin < 0.05
 
     # Map parsed rows back to line indices in all_lines when multi-section banners are present.
+    # Both whitespace-only and all-empty-cell (delimiter-only, e.g. ",,,") lines are excluded
+    # consistently with read_csv_text_strict so header_row_index never desyncs.
     header_source_rows = parsed_rows[:15]
     if is_multi_section:
-        non_banner_indices = [i for i, ln in enumerate(all_lines) if not _ARLO_SECTION_RE.match(ln)]
+        non_banner_indices: list[int] = []
+        filtered_line_idx = 0
+        for ln in all_lines:
+            if _ARLO_SECTION_RE.match(ln):
+                filtered_line_idx += 1
+                continue
+            try:
+                parsed = next(csv.reader([ln], delimiter=best_delim))
+            except csv.Error:
+                parsed = []
+            if any(c.strip() for c in parsed):
+                non_banner_indices.append(filtered_line_idx)
+                filtered_line_idx += 1
     else:
-        non_banner_indices = list(range(len(all_lines)))
+        non_banner_indices = list(range(len(parsed_rows)))
 
     # Detect Dominion 4-row CVR CSV export across rows 2..5 (some exports start CvrNumber on row 3
     # or row 4, e.g., NV Clark/Washoe/Mariposa CA). Guard against Clarity summary CSVs.
@@ -638,15 +681,15 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
             )
 
     # First check whether row 0 itself is unambiguously headerless data (RC1).
-    if parsed_rows and not is_multi_section:
+    # Skip narrow 1-cell date/numeric banners above wider tables so they fall through
+    # to header selection instead of locking expected_width=1.
+    modal_len = Counter(len(r) for r in parsed_rows if r).most_common(1)[0][0] if parsed_rows else 0
+    if parsed_rows and not is_multi_section and (modal_len < 2 or len(parsed_rows[0]) >= modal_len):
         row0 = parsed_rows[0]
         body_rows = parsed_rows[1:]
         if _detect_headerless_row0(row0, body_rows):
             width = max((len(r) for r in parsed_rows if r), default=len(row0))
             synth_cols = tuple(f"col_{i}" for i in range(width))
-            has_trailing = False
-            if width >= 2 and all(len(r) == width and r[-1].strip() == "" for r in parsed_rows):
-                has_trailing = False
             return CsvDialectProbe(
                 delimiter=best_delim,
                 header_row_index=0,
@@ -659,7 +702,7 @@ def probe_csv_dialect_and_header(text: str, *, r2_key: str = "") -> CsvDialectPr
                 runner_up_margin=runner_up_margin,
                 is_ambiguous=is_ambiguous,
                 is_multi_section=False,
-                has_trailing_comma=has_trailing,
+                has_trailing_comma=False,
             )
 
     # Otherwise pick the best-scoring header row in lines 0..11 (for multi-section, skip banners).

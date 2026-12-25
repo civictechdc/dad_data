@@ -31,6 +31,7 @@ from r2_silver_intake.intake import (
 from r2_silver_intake.intake.adapters.tabular import (
     classify_excel_sheet_role,
     detect_excel_header_row,
+    drop_subtotal_rows,
     group_excel_sheets_by_schema,
     is_headerless_first_row,
     parse_excel_workbook_tabular,
@@ -393,8 +394,14 @@ def test_is_headerless_first_row_and_year_header_guard() -> None:
         is False
     )
 
-    # Rows with fewer than 4 columns stay conservative (False).
-    assert is_headerless_first_row(["1", "2", "3"], ["4", "5", "6"]) is False
+    # 2-3 column headerless rows (B7): HI Census Block Equivalency & numeric rows match row1.
+    assert is_headerless_first_row(["150010201001000", "2"], ["150010201001001", "2"]) is True
+    assert is_headerless_first_row(["1", "2", "3"], ["4", "5", "6"]) is True
+    # 2-3 column text or distinct-year headers and 1-column rows stay False.
+    assert is_headerless_first_row(["County", "Votes"], ["Ada", "100"]) is False
+    assert is_headerless_first_row(["2020", "2024"], ["100", "200"]) is False
+    assert is_headerless_first_row(["150010201001000", "2"]) is False
+    assert is_headerless_first_row(["100"], ["200"]) is False
 
 
 def test_read_excel_workbook_calamine_skips_blank_and_banner_headers(tmp_path: Path) -> None:
@@ -798,3 +805,228 @@ def test_excel_usda_ers_fips_str_doc_sheet_separation_merged_header_and_receipts
     # Schema grouper separates mismatched data sheets instead of blindly concatenating.
     grouped = group_excel_sheets_by_schema(sheets)
     assert len(grouped) == 2
+
+
+def test_wave1a_review_p0_p1_b7_nits_regressions(tmp_path: Path) -> None:
+    """Regressions for Wave 1A P0/P1 findings, Consultation 1 B7/M4, and Nits 1-4."""
+    # P0-1: Pure-letter "USPRESIDENT" must not match NOAA station ID; Yes/No ballot-measure
+    # header must not trigger headerless via bool.
+    uspres_csv = "County,Precinct,USPRESIDENT,Votes\nAda,P01,Alice,120\nAda,P01,Bob,95\n"
+    p_usp = probe_csv_dialect_and_header(uspres_csv)
+    assert p_usp.has_header is True
+    assert p_usp.columns == ("County", "Precinct", "USPRESIDENT", "Votes")
+    df_usp, st_usp = read_csv_text_strict(uspres_csv)
+    assert len(df_usp) == 2
+    assert st_usp["bad_rows"] == 0
+
+    yesno_csv = "County,Precinct,Yes,No\nAda,P01,450,320\nBoise,P02,120,85\n"
+    p_yn = probe_csv_dialect_and_header(yesno_csv)
+    assert p_yn.has_header is True
+    assert p_yn.columns == ("County", "Precinct", "Yes", "No")
+
+    yesno_bool_csv = "County,Precinct,Yes,No\nAda,P01,true,false\nBoise,P02,false,true\n"
+    assert probe_csv_dialect_and_header(yesno_bool_csv).has_header is True
+
+    # P0-1 (matched_data_cols >= 1): date-like header over numeric body must stay a header.
+    date_hdr_mismatch = "County,State,01/01/2024,Notes\nAda,ID,100,ok\nBoise,ID,200,ok\n"
+    assert probe_csv_dialect_and_header(date_hdr_mismatch).has_header is True
+
+    # P0-2: Whitespace-only and delimiter-only (",,,") blank lines before header must not desync.
+    desync_csv = (
+        "   \n"
+        ",,,\n"
+        "Title Banner,,,\n"
+        ",,,\n"
+        "County,Precinct,Office,Votes\n"
+        "Ada,P01,Gov,100\n"
+        "Boise,P02,Gov,200\n"
+    )
+    p_desync = probe_csv_dialect_and_header(desync_csv)
+    assert p_desync.has_header is True
+    assert p_desync.header_row_index == 1
+    df_desync, st_desync = read_csv_text_strict(desync_csv)
+    assert list(df_desync.columns) == ["County", "Precinct", "Office", "Votes"]
+    assert len(df_desync) == 2
+    assert st_desync["banner_rows"] == 1
+    assert st_desync["bad_rows"] == 0
+
+    # P0-3: Bannerless and titled 2-row merged Excel headers with all-text subheaders.
+    # Also P1-5: Slash-date final row ("11/05/2024") preserved while real footnote "1/ ..." trimmed.
+    # Also Nit-3: Multi-word "Registration Sources" data sheet preserved.
+    wb_bytes = _make_minimal_xlsx_bytes(
+        {
+            "BannerlessMerged": [
+                ["Location", "", "Votes", ""],
+                ["County", "Precinct", "Early", "Election"],
+                ["Ada", "P01", "100", "200"],
+                ["Boise", "P02", "50", "75"],
+            ],
+            "TitledMergedText": [
+                ["2024 Election Summary", "", "", "", "", ""],
+                ["", "", "Registration", "", "Turnout", ""],
+                ["FIPS", "County", "Active", "Inactive", "Mail", "InPerson"],
+                ["01001", "Autauga", "1000", "100", "500", "400"],
+            ],
+            "BannerlessAllText": [
+                ["Geography", "", "Schedule", ""],
+                ["County", "Site", "Open", "Close"],
+                ["Ada", "Library", "8am", "8pm"],
+            ],
+            "MetadataBanner": [
+                ["State", "Virginia", "", ""],
+                ["County", "Precinct", "Office", "Votes"],
+                ["Accomack", "P01", "Gov", "321"],
+            ],
+            "SlashDateEnd": [
+                ["Event", "ElectionDate", "County", "Votes"],
+                ["Primary", "05/21/2024", "Ada", "100"],
+                ["11/05/2024", "", "", ""],
+            ],
+            "RealFootnote": [
+                ["County", "Votes"],
+                ["Ada", "100"],
+                ["1/ Revised count", ""],
+            ],
+            "Registration Sources": [
+                ["County", "Source", "Active", "Inactive"],
+                ["Ada", "DMV", "50000", "5000"],
+                ["Boise", "Online", "4000", "300"],
+            ],
+            "Data Dictionary": [
+                ["Field", "Type", "Description"],
+                ["FIPS", "text", "Five-digit county identifier"],
+                ["Active", "int", "Active registered voters"],
+            ],
+        }
+    )
+    wb_path = tmp_path / "wave1a_excel_fixes.xlsx"
+    wb_path.write_bytes(wb_bytes)
+    sheets, receipt = read_excel_workbook_with_receipts(wb_path)
+    assert "Registration Sources" in sheets
+    assert "Data Dictionary" in receipt["doc_sheets_skipped"]
+    assert classify_excel_sheet_role("Registration Sources") == "doc_sheet"
+    assert list(sheets["BannerlessMerged"].columns) == [
+        "Location - County",
+        "Location - Precinct",
+        "Votes - Early",
+        "Votes - Election",
+    ]
+    assert list(sheets["TitledMergedText"].columns) == [
+        "FIPS",
+        "County",
+        "Registration - Active",
+        "Registration - Inactive",
+        "Turnout - Mail",
+        "Turnout - InPerson",
+    ]
+    assert list(sheets["BannerlessAllText"].columns) == [
+        "Geography - County",
+        "Geography - Site",
+        "Schedule - Open",
+        "Schedule - Close",
+    ]
+    assert len(sheets["BannerlessAllText"]) == 1
+    assert list(sheets["MetadataBanner"].columns) == ["County", "Precinct", "Office", "Votes"]
+    assert len(sheets["SlashDateEnd"]) == 2
+    assert sheets["SlashDateEnd"].iloc[-1]["Event"] == "11/05/2024"
+    assert len(sheets["RealFootnote"]) == 1
+
+    # P0-4: All-NUL and sparse mixed-NUL payloads must NOT match detect_bomless_utf16.
+    assert detect_bomless_utf16(b"\x00" * 100) is None
+    assert sniff_magic_format(b"\x00" * 100, "zero.bin") == "binary"
+    sparse_mixed = (b"\x00A\x00\x00\x00B\x00\x00") * 20
+    assert detect_bomless_utf16(sparse_mixed) is None
+
+    # P1-6: Single-cell date/numeric banner above wider CSV falls through to header selection.
+    banner_csv = "20241105\nCounty,Precinct,Votes\nAda,P01,100\nBoise,P02,200\n"
+    p_ban = probe_csv_dialect_and_header(banner_csv)
+    assert p_ban.has_header is True
+    assert p_ban.header_row_index == 1
+    df_ban, st_ban = read_csv_text_strict(banner_csv)
+    assert list(df_ban.columns) == ["County", "Precinct", "Votes"]
+    assert len(df_ban) == 2
+    assert st_ban["bad_rows"] == 0
+
+    # P1-7: Generic hint_encoding="utf-16" on BOM-less UTF-16BE must not mojibake.
+    sample_be = "County,Precinct,Votes\nHonolulu,P01,123\n"
+    assert decode_text_bytes(sample_be.encode("utf-16-be"), hint_encoding="utf-16") == sample_be
+
+    # UTF-16LE headerless + trailing comma CSV.
+    u16_hdrless_tr = "150010201001000,2,\n150010201001001,2,\n".encode("utf-16-le")
+    txt_u16 = decode_text_bytes(u16_hdrless_tr)
+    p_u16 = probe_csv_dialect_and_header(txt_u16)
+    assert p_u16.has_header is False
+    df_u16, st_u16 = read_csv_text_strict(txt_u16, probe=p_u16)
+    assert len(df_u16) == 2
+    assert list(df_u16.columns) == ["col_0", "col_1", "col_2"]
+    assert st_u16["bad_rows"] == 0
+
+    # Single-column CSV (with header and headerless).
+    df_1c_hdr, st_1c_hdr = read_csv_text_strict("Votes\n100\n200\n")
+    assert list(df_1c_hdr.columns) == ["Votes"]
+    assert len(df_1c_hdr) == 2
+    assert st_1c_hdr["has_header"] is True
+    df_1c_nohdr, st_1c_nohdr = read_csv_text_strict("100\n200\n300\n")
+    assert list(df_1c_nohdr.columns) == ["col_0"]
+    assert len(df_1c_nohdr) == 3
+    assert st_1c_nohdr["has_header"] is False
+
+    # Consultation 1 B7: 2-column HI Census Block Equivalency CSV.
+    hi_bef = "150010201001000,2\n150010201001001,2\n150010201001002,3\n"
+    p_hi = probe_csv_dialect_and_header(hi_bef, r2_key="hi/block_equiv.csv")
+    assert p_hi.has_header is False
+    df_hi, st_hi = read_csv_text_strict(hi_bef, probe=p_hi)
+    assert len(df_hi) == 3
+    assert df_hi.iloc[0]["col_0"] == "150010201001000"
+    assert st_hi["bad_rows"] == 0
+
+    # Consultation 1 B7: drop_subtotal_rows preserves metric labels like "Total Population".
+    metrics_df = pd.DataFrame(
+        {
+            "Metric": ["Total Population", "Total Registered Voters", "Total", "Turnout"],
+            "Value": ["1000", "700", "1700", "0.7"],
+        }
+    )
+    kept_m, drop_m = drop_subtotal_rows(metrics_df)
+    assert drop_m == 1
+    assert list(kept_m["Metric"]) == ["Total Population", "Total Registered Voters", "Turnout"]
+
+    dim_df = pd.DataFrame(
+        {"County": ["Ada", "Total Votes", "Grand Total"], "Votes": ["100", "100", "100"]}
+    )
+    kept_d, drop_d = drop_subtotal_rows(dim_df)
+    assert drop_d == 2
+    assert list(kept_d["County"]) == ["Ada"]
+
+    # Nit-2 & Nit-4: Semicolon format sniff and explicit delimiter= override.
+    semi_bytes = b"County;Precinct;Votes\nAda;P01;100\nBoise;P02;200\n"
+    assert sniff_magic_format(semi_bytes, "eu/results.txt") == "csv"
+    df_semi, st_semi = read_csv_text_strict(
+        "County;Precinct;Votes\nAda;P01;100;\nBoise;P02;200;\n",
+        delimiter=";",
+    )
+    assert list(df_semi.columns) == ["County", "Precinct", "Votes"]
+    assert len(df_semi) == 2
+    assert st_semi["delimiter"] == ";"
+    assert st_semi["has_trailing_comma"] is True
+
+    # P1-8: Arlo section atomicity & list-typed Parquet cells in stream_tar_csv_bundle.
+    bad_arlo = "######## GOOD ########\nA,B\n1,2\n######## BAD ########\nX,Y,Z\n1,2,3\n4,5\n"
+    list_pq = io.BytesIO()
+    pd.DataFrame({"county": ["Ada"], "tags": [["a", "b"]]}).to_parquet(list_pq, index=False)
+    tar_path = tmp_path / "atomicity_and_list.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for name, data in (
+            ("bad_arlo.csv", bad_arlo.encode("utf-8")),
+            ("list_cells.parquet", list_pq.getvalue()),
+        ):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+    df_atom, skipped_atom = stream_tar_csv_bundle(tar_path, source_r2_key="raw/test/atom.tar.gz")
+    assert set(df_atom["_source_member"]) == {"list_cells.parquet"}
+    assert df_atom.iloc[0]["tags"] == '["a", "b"]'
+    assert len(skipped_atom) == 1
+    assert skipped_atom[0]["member"] == "bad_arlo.csv"
+    assert "csv_bad_rows_exceeded" in skipped_atom[0]["reason"]

@@ -24,7 +24,20 @@ from r2_silver_intake.intake.schema_probe import (
 )
 from r2_silver_intake.io_utils import decode_text_bytes
 
-_SUBTOTAL_LABEL_RE = ("total", "grand total", "subtotal", "county total", "state total")
+_SUBTOTAL_EXACT: tuple[str, ...] = (
+    "total",
+    "grand total",
+    "subtotal",
+    "county total",
+    "state total",
+)
+_SUBTOTAL_LABEL_RE = _SUBTOTAL_EXACT
+_DIM_COL_NAME_RE = re.compile(
+    r"(?:county|precinct|jurisdiction|candidate|office|party|unnamed|col_\d+)",
+    re.I,
+)
+_CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
+_NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
 _PURE_NUMBER_RE = re.compile(
     r"^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$"
 )
@@ -46,7 +59,7 @@ _FOOTER_TOTAL_RE = re.compile(
 )
 _FOOTER_NOTE_RE = re.compile(
     r"^(?:sources?|notes?|footnotes?|data\s+source|prepared\s+by|"
-    r"(?:last\s+)?updated\b|https?://|\*+|†|‡|\d+/)",
+    r"(?:last\s+)?updated\b|https?://|\*+|†|‡|\d+/\s+\S)",
     re.I,
 )
 _NON_TABULAR_TAR_EXTS: tuple[str, ...] = (
@@ -144,24 +157,64 @@ def _is_year_header_token(token: str) -> bool:
     return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
 
 
+def _coarse_val_type(cell: str) -> str:
+    s = cell.strip()
+    if not s:
+        return "empty"
+    if _CENSUS_GEOID_RE.match(s):
+        return "geoid"
+    if _NOAA_STATION_RE.match(s):
+        return "station"
+    if _is_pure_number_cell(s):
+        return "num"
+    return "text"
+
+
 def is_headerless_first_row(
     row0: Sequence[Any],
     row1: Sequence[Any] | None = None,
 ) -> bool:
     """Conservatively detect when ``row0`` is data rather than a column header row.
 
-    Returns ``True`` when ``len(row0) >= 4`` (with at least 4 non-empty cells) and either:
-    - ``>= 40%`` of ``row0`` cells parse as pure numbers (e.g., ``7562464``, ``0000001``,
-      ``.``, ``-12.3``), or
-    - ``row0`` contains numeric cells whose column positions match ``row1``'s numeric columns
-      (or match ``row1``'s numeric columns alongside repeated literal code tokens).
+    Returns ``True`` when:
+    - ``2 <= len(row0) <= 3``, ``row1`` is provided, col 0 is a Census GEOID
+      (``^\\d{11,15}$`` or ``^\\d{5}$``), pure number (excluding distinct 4-digit year headers),
+      or NOAA station token, and ``row1`` shares ``row0``'s column type signature; or
+    - ``len(row0) >= 4`` (with at least 4 non-empty cells) and either ``>= 40%`` of ``row0``
+      cells parse as pure numbers, or ``row0`` contains numeric cells whose positions match
+      ``row1``'s numeric columns (alongside repeated literal code tokens).
 
     Guards against false positives on year-indexed column headers like
     ``County, State, 2018, 2020, 2022, 2024``.
     """
     r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
-    if len(r0) < 4:
+    if len(r0) < 2:
         return False
+
+    r1: list[str] | None = None
+    if row1 is not None:
+        r1 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
+
+    if len(r0) < 4:
+        if r1 is None or len(r1) < 2 or not r0[0]:
+            return False
+        t0_first = _coarse_val_type(r0[0])
+        if t0_first not in ("geoid", "num", "station"):
+            return False
+        num_cells_short = [c for c in r0 if _is_pure_number_cell(c)]
+        if (
+            num_cells_short
+            and all(_is_year_header_token(c) for c in num_cells_short)
+            and len(set(num_cells_short)) == len(num_cells_short)
+        ):
+            return False
+        m_s = min(len(r0), len(r1))
+        types0 = [_coarse_val_type(r0[i]) for i in range(m_s)]
+        types1 = [_coarse_val_type(r1[i]) for i in range(m_s)]
+        return types0[0] == types1[0] and all(
+            a == b for a, b in zip(types0, types1, strict=True) if a != "empty" and b != "empty"
+        )
+
     if sum(1 for c in r0 if c) < 4:
         return False
 
@@ -170,10 +223,6 @@ def is_headerless_first_row(
     num_count0 = len(num_cells0)
     if num_count0 == 0:
         return False
-
-    r1: list[str] | None = None
-    if row1 is not None:
-        r1 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row1]
 
     # Guard against year-column headers (e.g., County, State, 2018, 2020, 2022, 2024).
     all_distinct_years = all(_is_year_header_token(c) for c in num_cells0) and len(
@@ -244,19 +293,24 @@ def _cell_str(value: Any) -> str:
     return str(value).strip()
 
 
+def _is_multi_word_sheet_name(sheet_name: str) -> bool:
+    return len(re.findall(r"[A-Za-z0-9]+", sheet_name)) >= 2
+
+
 def classify_excel_sheet_role(
     sheet_name: str,
     raw_df: pd.DataFrame | None = None,
 ) -> Literal["data", "doc_sheet"]:
     """Classify an Excel worksheet as ``"data"`` or ``"doc_sheet"`` (Pytheas/Koci gate)."""
     name = str(sheet_name).strip()
-    if _DOC_SHEET_NAME_RE.search(name):
+    name_matches_doc = bool(_DOC_SHEET_NAME_RE.search(name))
+    if name_matches_doc and not _is_multi_word_sheet_name(name):
         return "doc_sheet"
     if raw_df is None or raw_df.empty:
-        return "data"
+        return "doc_sheet" if name_matches_doc else "data"
 
-    # Structural prose check: sheets with <= 2 populated columns and long prose sentences
-    # (no numeric data columns) are documentation/notes sheets, not tabular datasets.
+    # Compute structural density over the first 40 rows for prose detection and
+    # multi-word doc-name overrides (e.g. "Registration Sources" holding real tabular data).
     non_empty_rows: list[list[str]] = []
     populated_cols: set[int] = set()
     for i in range(min(len(raw_df), 40)):
@@ -266,13 +320,26 @@ def classify_excel_sheet_role(
             for j, c in enumerate(cells):
                 if c:
                     populated_cols.add(j)
+
+    all_vals = [c for r in non_empty_rows for c in r if c]
+    avg_len = (sum(len(v) for v in all_vals) / float(len(all_vals))) if all_vals else 0.0
+    num_count = sum(1 for v in all_vals if _is_pure_number_cell(v))
+
+    if name_matches_doc:
+        if (
+            len(populated_cols) >= 3
+            and len(non_empty_rows) >= 2
+            and avg_len < 60.0
+            and (num_count >= 1 or len(populated_cols) >= 4)
+        ):
+            return "data"
+        return "doc_sheet"
+
+    # Structural prose check: sheets with <= 2 populated columns and long prose sentences
+    # (no numeric data columns) are documentation/notes sheets, not tabular datasets.
     if len(populated_cols) <= 2 and len(non_empty_rows) >= 3:
-        all_vals = [c for r in non_empty_rows for c in r if c]
-        if all_vals:
-            avg_len = sum(len(v) for v in all_vals) / float(len(all_vals))
-            num_count = sum(1 for v in all_vals if _is_pure_number_cell(v))
-            if avg_len >= 60.0 and num_count == 0:
-                return "doc_sheet"
+        if all_vals and avg_len >= 60.0 and num_count == 0:
+            return "doc_sheet"
     return "data"
 
 
@@ -346,10 +413,16 @@ def detect_excel_header_span(
         below = _row_cells(below_idx)
         cand_non_empty = sum(1 for c in cand if c)
         below_non_empty = sum(1 for c in below if c)
+        prev_non_empty_idx = [j for j, c in enumerate(prev_cells) if c]
         below_has_data_num = any(
             _is_pure_number_cell(c) and not _is_year_header_token(c) for c in below if c
         )
-        if not (below_has_data_num or below_non_empty > cand_non_empty):
+        parent_fans_out = (
+            len(prev_non_empty_idx) >= 2
+            and cand_non_empty > len(prev_non_empty_idx)
+            and not (len(prev_non_empty_idx) == 2 and prev_non_empty_idx == [0, 1])
+        )
+        if not (below_has_data_num or below_non_empty > cand_non_empty or parent_fans_out):
             break
         span += 1
         prev_cells = cand
@@ -499,13 +572,36 @@ def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
     return False
 
 
+def _is_parent_merged_header_row(prev: Sequence[str], curr: Sequence[str]) -> bool:
+    """Return True when ``prev`` is a merged parent header row spanning slots over ``curr``."""
+    prev_non_empty = [j for j, c in enumerate(prev) if c]
+    if len(prev_non_empty) < 2:
+        return False
+    if not _is_subheader_like_row(prev):
+        return False
+    if any(prev[j].endswith(":") for j in prev_non_empty):
+        return False
+    # Reject 2-cell left-aligned metadata banners like ["State", "Virginia", "", ""].
+    if len(prev_non_empty) == 2 and prev_non_empty == [0, 1]:
+        return False
+    width = min(len(prev), len(curr))
+    fills_parent_blank = any((not prev[j]) and bool(curr[j]) for j in range(width))
+    if not fills_parent_blank:
+        return False
+    # Require at least one parent label spanning into a blank right-neighbor subheader slot.
+    return any(
+        prev[j] and (j + 1 < width) and (not prev[j + 1]) and curr[j + 1] for j in range(width)
+    )
+
+
 def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 10) -> int:
     """Detect the true table header row in a raw (``header=None``) Excel sheet.
 
     Scans up to the first ``max_scan_rows`` rows, skipping leading blank rows and
     single-cell or sparse merged title banner rows when a subsequent row in rows ``0..8``
     has ``>= 2x`` as many non-empty non-numeric header strings, preferring the densest
-    unique-text header row above data.
+    unique-text header row above data. Walks upward 1..2 rows to retain merged parent
+    header rows with ``>= 2`` aligned/spanning labels.
     """
     if raw_df.empty:
         return 0
@@ -556,10 +652,23 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 10) ->
     if not candidates:
         return first_non_blank
 
-    return max(
+    hdr_idx = max(
         candidates,
         key=lambda i: (stats[i][2], stats[i][1], -stats[i][3], -i),
     )
+
+    # Walk upward 1..2 rows so merged parent headers (>= 2 aligned/spanning labels)
+    # are never discarded as sparse title banners.
+    for _ in range(2):
+        if hdr_idx <= 0:
+            break
+        prev_cells = [_cell_str(v) for v in raw_df.iloc[hdr_idx - 1].tolist()]
+        curr_cells = [_cell_str(v) for v in raw_df.iloc[hdr_idx].tolist()]
+        if _is_parent_merged_header_row(prev_cells, curr_cells):
+            hdr_idx -= 1
+        else:
+            break
+    return hdr_idx
 
 
 def _dedupe_excel_header_names(raw_row: Sequence[Any]) -> list[str]:
@@ -674,12 +783,20 @@ def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
 
 
 def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple[pd.DataFrame, int]:
-    """Remove trailing/inline aggregate subtotal rows cleanly while returning count removed."""
+    """Remove trailing/inline aggregate subtotal rows cleanly while returning count removed.
+
+    Always trims exact subtotal labels (``"total"``, ``"grand total"``, ``"subtotal"``,
+    ``"county total"``, ``"state total"``). Only strips ``startswith("total ")`` when the
+    key column header looks like a dimension (not metric/codebook labels such as
+    ``"Total Population"`` or ``"Total Registered Voters"``).
+    """
     if df.empty:
         return df, 0
     col = key_col if key_col and key_col in df.columns else df.columns[0]
     norm = df[col].astype(str).str.strip().str.lower()
-    mask = norm.isin(_SUBTOTAL_LABEL_RE) | norm.str.startswith("total ")
+    mask = norm.isin(_SUBTOTAL_EXACT)
+    if _DIM_COL_NAME_RE.search(str(col)):
+        mask = mask | norm.str.startswith("total ")
     dropped = int(mask.sum())
     if dropped == 0:
         return df, 0
@@ -715,7 +832,11 @@ def read_excel_workbook_calamine(
     for sname in targets:
         if sname not in available:
             continue
-        if not include_doc_sheets and classify_excel_sheet_role(sname) == "doc_sheet":
+        if (
+            not include_doc_sheets
+            and not _is_multi_word_sheet_name(sname)
+            and classify_excel_sheet_role(sname) == "doc_sheet"
+        ):
             doc_sheets_skipped.append(sname)
             sheet_receipts.append(
                 asdict(
@@ -873,7 +994,10 @@ def read_csv_text_strict(
     - Uniform trailing-comma alignment (``N+1`` data rows ending in empty field vs ``N`` headers).
     - Exact ``bad_rows`` conservation; raises ``ValueError`` when ``bad_rows > max_bad_rows``.
     """
-    info = probe if probe is not None else probe_csv_dialect_and_header(text, r2_key=r2_key)
+    if probe is not None and (delimiter is None or delimiter == probe.delimiter):
+        info = probe
+    else:
+        info = probe_csv_dialect_and_header(text, r2_key=r2_key, delimiter=delimiter)
     eff_delim = delimiter if delimiter is not None else info.delimiter
     eff_has_header = info.has_header if has_header is None else has_header
     hdr_idx = info.header_row_index if eff_has_header else 0
@@ -963,11 +1087,24 @@ def read_csv_text_strict(
     return df, stats
 
 
+def _cell_to_str(value: Any) -> str:
+    """Safely convert scalar or nested Parquet values (list/tuple/dict/ndarray) to str."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, dict)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    if hasattr(value, "ndim"):
+        return json.dumps(value.tolist(), ensure_ascii=False, default=str)
+    if pd.isna(value):
+        return ""
+    return str(value)
+
+
 def _frame_to_str_cells(df: pd.DataFrame) -> pd.DataFrame:
     """Coerce every cell of a DataFrame to plain string (``""`` for NaN/None)."""
     out = df.copy()
     for col in out.columns:
-        out[col] = out[col].map(lambda v: "" if pd.isna(v) else str(v))
+        out[col] = out[col].map(_cell_to_str)
     return out
 
 
@@ -1035,13 +1172,13 @@ def stream_tar_csv_bundle(
             if is_parquet:
                 try:
                     pdf = pq.read_table(io.BytesIO(raw)).to_pandas()
+                    if pdf.empty:
+                        skipped.append({"member": member.name, "reason": "zero_rows"})
+                        continue
+                    str_df = _frame_to_str_cells(pdf)
                 except Exception as exc:
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
-                if pdf.empty:
-                    skipped.append({"member": member.name, "reason": "zero_rows"})
-                    continue
-                str_df = _frame_to_str_cells(pdf)
                 str_df["_source_bundle_key"] = source_r2_key
                 str_df["_source_member"] = member.name
                 str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
@@ -1055,24 +1192,24 @@ def stream_tar_csv_bundle(
                 try:
                     tmp_xlsx.write_bytes(raw)
                     sheets = read_excel_workbook_calamine(tmp_xlsx)
+                    sheet_frames: list[pd.DataFrame] = []
+                    for sname, sdf in sheets.items():
+                        if sdf.empty:
+                            continue
+                        str_df = _frame_to_str_cells(sdf)
+                        str_df["_source_bundle_key"] = source_r2_key
+                        str_df["_source_member"] = f"{member.name}::{sname}"
+                        str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
+                        sheet_frames.append(str_df)
                 except Exception as exc:
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
                 finally:
                     tmp_xlsx.unlink(missing_ok=True)
-                added_any = False
-                for sname, sdf in sheets.items():
-                    if sdf.empty:
-                        continue
-                    str_df = _frame_to_str_cells(sdf)
-                    str_df["_source_bundle_key"] = source_r2_key
-                    str_df["_source_member"] = f"{member.name}::{sname}"
-                    str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
-                    frames.append(str_df)
-                    added_any = True
-                if not added_any:
+                if not sheet_frames:
                     skipped.append({"member": member.name, "reason": "zero_rows"})
                     continue
+                frames.extend(sheet_frames)
                 seen += 1
                 continue
 
@@ -1084,7 +1221,7 @@ def stream_tar_csv_bundle(
                     continue
                 if probe.is_multi_section:
                     sections = split_arlo_sections(text)
-                    added_sec = False
+                    sec_frames: list[pd.DataFrame] = []
                     for sec_name, sec_text in sections:
                         sec_df, _ = read_csv_text_strict(
                             sec_text,
@@ -1096,11 +1233,11 @@ def stream_tar_csv_bundle(
                         sec_df["_source_bundle_key"] = source_r2_key
                         sec_df["_source_member"] = f"{member.name}::{sec_name}"
                         sec_df["_source_cols_json"] = json.dumps(list(sec_df.columns))
-                        frames.append(sec_df)
-                        added_sec = True
-                    if not added_sec:
+                        sec_frames.append(sec_df)
+                    if not sec_frames:
                         skipped.append({"member": member.name, "reason": "zero_rows"})
                         continue
+                    frames.extend(sec_frames)
                     seen += 1
                     continue
                 df, _ = read_csv_text_strict(

@@ -46,8 +46,12 @@ def detect_bomless_utf16(raw: bytes, *, scan_bytes: int = 4096) -> str | None:
     even_nulls = sum(1 for i in range(0, len(sample), 2) if sample[i] == 0)
     odd_nulls = sum(1 for i in range(1, len(sample), 2) if sample[i] == 0)
     half = max(len(sample) // 2, 1)
-    if (even_nulls / half) > 0.7 or (odd_nulls / half) > 0.7:
-        return "utf-16-be" if even_nulls > odd_nulls else "utf-16-le"
+    even_ratio = even_nulls / half
+    odd_ratio = odd_nulls / half
+    if even_ratio > 0.7 and odd_ratio < 0.1:
+        return "utf-16-be"
+    if odd_ratio > 0.7 and even_ratio < 0.1:
+        return "utf-16-le"
     return None
 
 
@@ -79,7 +83,7 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
         elif "be" in hint_low:
             enc = "utf-16-be"
         else:
-            enc = "utf-16"
+            enc = detect_bomless_utf16(raw) or "utf-16"
         text = raw.decode(enc, errors="replace").lstrip("\ufeff")
     elif raw[:3] == b"\xef\xbb\xbf":
         text = raw.decode("utf-8-sig", errors="replace")
