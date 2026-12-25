@@ -1,4 +1,4 @@
-"""Fail-fast Silver Parquet writer with PARQUET_TABLE_COLUMNS, PII, and receipt enforcement."""
+"""Fail-fast Silver Parquet writer with PARQUET_TABLE_COLUMNS, PII, and receipt v2 enforcement."""
 
 from __future__ import annotations
 
@@ -12,15 +12,24 @@ import pyarrow as pa
 from r2_silver_intake.common import (
     ConnectorTier,
     EntityGrain,
+    ReceiptVisibility,
     assert_entity_grain_pii_clean,
+    stamp_parquet_receipt,
     write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.registry import SCHEMA_CATALOG_ARROW_SCHEMA, SCHEMA_CATALOG_COLUMNS
 from r2_silver_intake.io_utils import apply_arrow_schema, write_parquet_atomic
 
+__all__ = [
+    "stamp_parquet_receipt",
+    "validate_table_columns",
+    "write_schema_catalog",
+    "write_silver_parquet",
+]
+
 
 def validate_table_columns(
-    df: pd.DataFrame,
+    df: pd.DataFrame | pa.Table,
     expected_columns: Sequence[str],
     *,
     context: str,
@@ -30,7 +39,7 @@ def validate_table_columns(
     Prevents silent degradation where backward-compatible readers turn typoed
     columns into all-NULL features downstream.
     """
-    actual = list(df.columns)
+    actual = list(df.column_names) if isinstance(df, pa.Table) else list(df.columns)
     expected = list(expected_columns)
     missing = [c for c in expected if c not in actual]
     extra = [c for c in actual if c not in expected]
@@ -49,7 +58,7 @@ def write_schema_catalog(df: pd.DataFrame, out_path: Path) -> Path:
 
 
 def write_silver_parquet(
-    df: pd.DataFrame,
+    df: pd.DataFrame | pa.Table,
     out_path: Path,
     *,
     expected_columns: Sequence[str],
@@ -59,12 +68,22 @@ def write_silver_parquet(
     tier: ConnectorTier = "C",
     raw_sha256: str | Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
+    visibility: ReceiptVisibility = "public",
+    parser_version: str = "",
+    adapter_id: str = "",
+    conservation: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    enclave_classification: str | None = None,
 ) -> tuple[Path, Path]:
-    """Validate column contract + PII gate, enforce Arrow schema, and emit Parquet + receipt."""
+    """Validate columns + PII (public only), enforce Arrow schema, and emit receipt v2."""
     validate_table_columns(df, expected_columns, context=str(out_path))
-    ordered = df.loc[:, list(expected_columns)].copy()
-    assert_entity_grain_pii_clean(ordered, entity_grain=entity_grain, context=str(out_path))
-    if arrow_schema is not None:
+    if isinstance(df, pa.Table):
+        ordered: pd.DataFrame | pa.Table = df.select(list(expected_columns))
+    else:
+        ordered = df.loc[:, list(expected_columns)].copy()
+    if visibility == "public":
+        assert_entity_grain_pii_clean(ordered, entity_grain=entity_grain, context=str(out_path))
+    if arrow_schema is not None and isinstance(ordered, pd.DataFrame):
         ordered = apply_arrow_schema(ordered, arrow_schema)
     return write_parquet_with_receipt(
         ordered,
@@ -74,4 +93,10 @@ def write_silver_parquet(
         tier=tier,
         raw_sha256=raw_sha256,
         extra_meta=extra_meta,
+        visibility=visibility,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
     )

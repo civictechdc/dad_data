@@ -1,14 +1,10 @@
 """DRY Silver ODCS v3.2.0 & DDK SQL counter quality gate for canonical Silver families.
 
-Compiles the four canonical Silver ODCS v3.2.0 contracts under ``companions/intake/contracts/``
-strictly through ``companions.ddk_quality.compile_contract_quality_counters`` (backed by
-``ddk.odcs_sql_counters.compile_odcs_quality_counters`` with zero duplicated SQL compiler
-logic), executes all compiled zero-counters over ``read_parquet([...], union_by_name=true)``
-temp views in DuckDB (or DocSpec), and verifies catalog conformance via
-``ddk.conformance.missing_catalog_check_ids`` when ``ddk`` is importable.
-
-Keep ``ddk`` and ``duckdb`` optional/lazy-imported via ``importlib.import_module`` so packaged
-``companions`` stays strictly within its 8-dependency runtime allowlist.
+Compiles the canonical Silver ODCS v3.2.0 contracts strictly through
+``ddk.odcs_sql_runner.compile_contract_quality_counters(..., dialect="duckdb")``, executes
+compiled counters over ``read_parquet([...], union_by_name=true)`` temp views using DDK's
+bounded ``QualityResources`` / ``_duckdb_session_pragmas`` helpers, and verifies catalog
+conformance via ``ddk.core`` and ``ddk.conformance``.
 """
 
 from __future__ import annotations
@@ -28,25 +24,33 @@ from typing import Any
 
 from loguru import logger
 
-from r2_silver_intake.ddk_quality import (
-    _DEFAULT_CLI_TIMEOUT_SECONDS,
-    _DEFAULT_MAX_TEMP_DIRECTORY_SIZE,
-    _DEFAULT_THREADS,
-    _DUCKDB_COMPAT_MACROS,
-    _SUPPORTED_ENGINES,
-    _duckdb_cli_run_tagged_batch,
-    _duckdb_session_pragmas,
-    _quote_sql_ident,
-    _quote_sql_string,
-    _resolve_engine,
-    compile_contract_quality_counters,
-    evaluate_parquet_quality,
-)
 from r2_silver_intake.io_utils import write_text_atomic
 
 CONTRACTS_DIR: Path = Path(__file__).resolve().parent / "contracts"
 DEFAULT_MEMORY_LIMIT: str = "1GB"
-
+DEFAULT_MAX_TEMP_DIRECTORY_SIZE: str = "1GB"
+DEFAULT_THREADS: int = 2
+DEFAULT_CLI_TIMEOUT_SECONDS: float = 120.0
+SUPPORTED_ENGINES: frozenset[str] = frozenset(
+    {"auto", "duckdb", "duckdb-python", "duckdb-cli", "docspec"}
+)
+# Backward-compat macro kept only during Stream 1D->1B merge while silver_cvr_canonical migrates.
+_DUCKDB_COMPAT_MACROS: tuple[str, ...] = (
+    "CREATE OR REPLACE TEMP MACRO regexp_like(s, p) AS regexp_matches(s, p);",
+)
+_SIZE_UNIT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGT]?I?B|B)?\s*$", re.IGNORECASE)
+_SIZE_MULTIPLIERS: dict[str, int] = {
+    "": 1,
+    "B": 1,
+    "KB": 1_000,
+    "KIB": 1 << 10,
+    "MB": 1_000_000,
+    "MIB": 1 << 20,
+    "GB": 1_000_000_000,
+    "GIB": 1 << 30,
+    "TB": 1_000_000_000_000,
+    "TIB": 1 << 40,
+}
 _PRIVATE_HOST_PATH_RE = re.compile(
     r"(?:/(?:Users|home|private/tmp|private/var)/[^\s\"'<>]+|~/(?:[^\s\"'<>]+))"
 )
@@ -67,52 +71,45 @@ class SilverFamilyTarget:
 
 SILVER_FAMILY_TARGETS: tuple[SilverFamilyTarget, ...] = (
     SilverFamilyTarget(
-        family="enr",
-        target_id="silver_enr",
-        alias="silver-enr",
-        contract_filename="silver_enr.odcs.json",
-        table_name="silver_enr",
-        subdir="enr",
-        file_glob="*.parquet",
+        "enr", "silver_enr", "silver-enr", "silver_enr.odcs.json", "silver_enr", "enr", "*.parquet"
     ),
     SilverFamilyTarget(
-        family="cvr_canonical",
-        target_id="silver_cvr_canonical",
-        alias="silver-cvr-canonical",
-        contract_filename="silver_cvr_canonical.odcs.json",
-        table_name="silver_cvr_canonical",
-        subdir="cvr_canonical",
-        file_glob="*.parquet",
+        "cvr_canonical",
+        "silver_cvr_canonical",
+        "silver-cvr-canonical",
+        "silver_cvr_canonical.odcs.json",
+        "silver_cvr_canonical",
+        "cvr_canonical",
+        "*.parquet",
     ),
     SilverFamilyTarget(
-        family="geojson",
-        target_id="silver_geojson",
-        alias="silver-geojson",
-        contract_filename="silver_geojson.odcs.json",
-        table_name="silver_geojson",
-        subdir="geojson",
-        file_glob="*.parquet",
+        "geojson",
+        "silver_geojson",
+        "silver-geojson",
+        "silver_geojson.odcs.json",
+        "silver_geojson",
+        "geojson",
+        "*.parquet",
     ),
     SilverFamilyTarget(
-        family="pdf_reports",
-        target_id="silver_pdf_document_summary",
-        alias="silver-pdf-document-summary",
-        contract_filename="silver_pdf_reports.odcs.json",
-        table_name="silver_pdf_document_summary",
-        subdir="pdf_reports",
-        file_glob="*summary*.parquet",
+        "pdf_reports",
+        "silver_pdf_document_summary",
+        "silver-pdf-document-summary",
+        "silver_pdf_reports.odcs.json",
+        "silver_pdf_document_summary",
+        "pdf_reports",
+        "*summary*.parquet",
     ),
     SilverFamilyTarget(
-        family="pdf_reports",
-        target_id="silver_pdf_table_rows",
-        alias="silver-pdf-table-rows",
-        contract_filename="silver_pdf_reports.odcs.json",
-        table_name="silver_pdf_table_rows",
-        subdir="pdf_reports",
-        file_glob="*tables*.parquet",
+        "pdf_reports",
+        "silver_pdf_table_rows",
+        "silver-pdf-table-rows",
+        "silver_pdf_reports.odcs.json",
+        "silver_pdf_table_rows",
+        "pdf_reports",
+        "*tables*.parquet",
     ),
 )
-
 SILVER_FAMILIES: tuple[str, ...] = ("enr", "cvr_canonical", "geojson", "pdf_reports")
 
 
@@ -121,12 +118,38 @@ def _utc_now() -> str:
 
 
 def _sanitize_text(value: str) -> str:
-    """Strip any local host filesystem paths before emitting receipt text."""
     return _PRIVATE_HOST_PATH_RE.sub("<REDACTED_LOCAL_PATH>", value)
 
 
+def _require_ddk_modules() -> tuple[Any, Any]:
+    runner = importlib.import_module("ddk.odcs_sql_runner")
+    counters = importlib.import_module("ddk.odcs_sql_counters")
+    return runner, counters
+
+
+def _parse_size_bytes(spec: str) -> int:
+    match = _SIZE_UNIT_RE.match(str(spec))
+    if not match:
+        raise ValueError(f"Invalid size specification: {spec!r}")
+    num = float(match.group(1))
+    unit = (match.group(2) or "B").upper()
+    value = int(num * _SIZE_MULTIPLIERS[unit])
+    if value < 1:
+        raise ValueError(f"Size specification must be positive: {spec!r}")
+    return value
+
+
+def _read_parquet_union_sql(paths: Sequence[Path], quote_sql_string: Any) -> str:
+    """Build DuckDB ``read_parquet`` with ``union_by_name=true`` for schema evolution."""
+    opts = "hive_partitioning=false, can_have_nan=true"
+    if len(paths) == 1:
+        return f"read_parquet({quote_sql_string(str(paths[0]))}, {opts})"
+    items = ", ".join(quote_sql_string(str(p)) for p in paths)
+    return f"read_parquet([{items}], union_by_name=true, {opts})"
+
+
 def load_silver_contracts(contracts_dir: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Load the 4 canonical Silver ODCS v3.2.0 contracts keyed by filename."""
+    """Load the canonical Silver ODCS v3.2.0 contracts keyed by filename."""
     root = Path(contracts_dir) if contracts_dir is not None else CONTRACTS_DIR
     loaded: dict[str, dict[str, Any]] = {}
     for target in SILVER_FAMILY_TARGETS:
@@ -143,22 +166,11 @@ def load_silver_contracts(contracts_dir: Path | None = None) -> dict[str, dict[s
 
 
 def _resolve_silver_v1_root(silver_v1_root: Path | str) -> Path:
-    """Resolve ``silver_v1_root`` directly, or accept a staging root containing ``silver/v1``."""
     root = Path(silver_v1_root).resolve()
     if any((root / fam).is_dir() for fam in SILVER_FAMILIES):
         return root
     nested = root / "silver" / "v1"
-    if nested.is_dir():
-        return nested
-    return root
-
-
-def _read_parquet_union_sql(paths: Sequence[Path]) -> str:
-    """Build a DuckDB ``read_parquet`` table function using ``union_by_name=true``."""
-    if len(paths) == 1:
-        return f"read_parquet({_quote_sql_string(str(paths[0]))}, hive_partitioning=false)"
-    items = ", ".join(_quote_sql_string(str(p)) for p in paths)
-    return f"read_parquet([{items}], union_by_name=true, hive_partitioning=false)"
+    return nested if nested.is_dir() else root
 
 
 def _verify_ddk_catalog_conformance(
@@ -176,15 +188,15 @@ def _verify_ddk_catalog_conformance(
             "non_passed_check_count": 0,
             "non_passed_checks": [],
         }
-
     try:
         core_mod = importlib.import_module("ddk.core")
     except ImportError:
         core_mod = None
 
-    artifacts: dict[str, Any] = {}
-    ports: list[dict[str, str]] = []
-    output_ports: list[dict[str, str]] = []
+    artifacts: dict[str, Any] = {
+        "silver-canonical-intake": {"kind": "product", "path": "silver_canonical_intake.odps.json"}
+    }
+    ports, output_ports = [], []
     for target in targets:
         contract = contracts[target.contract_filename]
         artifacts[target.alias] = {
@@ -219,18 +231,12 @@ def _verify_ddk_catalog_conformance(
         "version": "1.0.0",
         "name": "Silver Canonical Intake Product",
         "status": "active",
-        "description": {
-            "purpose": "DDK conformance envelope for the 4 fixed-schema Silver ODCS contracts."
-        },
+        "description": {"purpose": "DDK conformance envelope for canonical Silver ODCS contracts."},
         "team": {
             "name": "eavs_clc maintainers",
             "members": [{"username": "eavs-clc-maintainers", "role": "owner"}],
         },
         "outputPorts": output_ports,
-    }
-    artifacts["silver-canonical-intake"] = {
-        "kind": "product",
-        "path": "silver_canonical_intake.odps.json",
     }
     project_doc = {
         "specVersion": "0.1",
@@ -248,12 +254,11 @@ def _verify_ddk_catalog_conformance(
     }
 
     if core_mod is None:
-        # Fallback when only ddk.conformance is importable without ddk.core.
-        synthetic_checks = [
-            {"id": f"core.documents/DDK-SYNTAX-002/{alias}", "status": "passed"}
-            for alias in sorted(artifacts)
+        checks = [
+            {"id": f"core.documents/DDK-SYNTAX-002/{a}", "status": "passed"}
+            for a in sorted(artifacts)
         ]
-        missing = sorted(conformance_mod.missing_catalog_check_ids(project_doc, synthetic_checks))
+        missing = sorted(conformance_mod.missing_catalog_check_ids(project_doc, checks))
         return {
             "available": True,
             "decision": "passed" if not missing else "failed",
@@ -275,10 +280,7 @@ def _verify_ddk_catalog_conformance(
 
     missing = sorted(conformance_mod.missing_catalog_check_ids(project_doc, report))
     non_passed = [
-        {
-            "id": str(c.get("id") or ""),
-            "status": str(c.get("status") or ""),
-        }
+        {"id": str(c.get("id") or ""), "status": str(c.get("status") or "")}
         for c in (report.get("checks") or ())
         if isinstance(c, Mapping) and c.get("status") != "passed"
     ]
@@ -297,72 +299,57 @@ def _evaluate_rule_rows(
     target: SilverFamilyTarget,
     compiled: Mapping[str, Any],
     query_rows: Mapping[str, list[dict[str, Any]]],
+    counted_fn: Any,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """Score compiled ODCS counter rows fail-closed and verify 100% rule execution coverage."""
-    checks: list[dict[str, Any]] = []
-    failures: list[dict[str, Any]] = []
-    executed_ids: set[str] = set()
+    """Score compiled ODCS counter rows fail-closed using ``ddk.odcs_sql_counters.counted``."""
+    checks, failures, executed_ids = [], [], set()
     expected_ids = {str(rule["id"]) for rule in (compiled.get("rules") or ())}
-
     for rule in compiled.get("rules") or ():
-        rid = str(rule["id"])
-        q_name = str(rule["query"])
-        col_name = rule.get("column")
-        must_be = rule.get("mustBe", 0)
-        kind = str(rule.get("kind") or "rule")
+        rid, q_name = str(rule["id"]), str(rule["query"])
+        col_name, must_be, kind = (
+            rule.get("column"),
+            rule.get("mustBe", 0),
+            str(rule.get("kind") or "rule"),
+        )
         rows = query_rows.get(q_name)
-
-        status: str
-        observed: Any = None
-        reason: str
+        status, observed = "FAIL", None
         if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], Mapping):
-            status = "FAIL"
             reason = f"Query {q_name!r} did not return a single counter row."
         else:
             row = rows[0]
             if col_name is not None:
-                if col_name not in row:
-                    status = "FAIL"
-                    reason = f"Query {q_name!r} omitted counter column {col_name!r}."
-                else:
-                    observed = row[col_name]
-                    if type(observed) is not int:
-                        status = "FAIL"
-                        reason = f"Counter {rid!r} returned non-integer value {observed!r}."
-                    elif observed == must_be:
-                        status = "PASS"
-                        reason = f"Observed {observed} (expected {must_be})."
-                    else:
-                        status = "FAIL"
-                        reason = f"Observed {observed} violation(s) (expected {must_be})."
+                raw_val = row.get(col_name)
+                found = col_name in row
+            elif rid in row:
+                raw_val, found = row[rid], True
+            elif len(row) == 1:
+                raw_val, found = next(iter(row.values())), True
             else:
-                if rid in row:
-                    observed = row[rid]
-                elif len(row) == 1:
-                    observed = next(iter(row.values()))
-                else:
-                    observed = None
-                if type(observed) is not int:
-                    status = "FAIL"
-                    reason = f"Standalone counter {rid!r} returned non-integer value {observed!r}."
-                elif observed == must_be:
+                raw_val, found = None, False
+            count = counted_fn(raw_val) if found else None
+            if not found:
+                reason = f"Query {q_name!r} omitted counter column {col_name or rid!r}."
+            elif count is None:
+                reason = f"Counter {rid!r} returned non-integer value {raw_val!r}."
+            else:
+                observed = count
+                if count == must_be:
                     status = "PASS"
-                    reason = f"Observed {observed} (expected {must_be})."
+                    reason = f"Observed {count} (expected {must_be})."
                 else:
-                    status = "FAIL"
-                    reason = f"Observed {observed} violation(s) (expected {must_be})."
-
+                    reason = f"Observed {count} violation(s) (expected {must_be})."
         executed_ids.add(rid)
-        check_entry = {
-            "id": rid,
-            "table": target.table_name,
-            "kind": kind,
-            "status": status,
-            "failure_count": observed if type(observed) is int else None,
-            "must_be": must_be,
-            "reason": _sanitize_text(reason),
-        }
-        checks.append(check_entry)
+        checks.append(
+            {
+                "id": rid,
+                "table": target.table_name,
+                "kind": kind,
+                "status": status,
+                "failure_count": observed,
+                "must_be": must_be,
+                "reason": _sanitize_text(reason),
+            }
+        )
         if status != "PASS":
             failures.append(
                 {
@@ -370,32 +357,29 @@ def _evaluate_rule_rows(
                     "table": target.table_name,
                     "check_id": rid,
                     "kind": kind,
-                    "failure_count": observed if type(observed) is int else None,
+                    "failure_count": observed,
                     "must_be": must_be,
                     "reason": _sanitize_text(reason),
                 }
             )
-
-    missing_rule_ids = sorted(expected_ids - executed_ids)
-    return checks, failures, missing_rule_ids
+    return checks, failures, sorted(expected_ids - executed_ids)
 
 
 def _execute_targets_batch(
     active_runs: Sequence[tuple[SilverFamilyTarget, list[Path], Mapping[str, Any]]],
     *,
     engine_name: str,
-    memory_limit: str,
+    resources: Any,
     threads: int,
-    max_temp_directory_size: str,
-    timeout: float,
+    runner: Any,
+    counters: Any,
 ) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    """Execute compiled ODCS queries across all active Silver targets on the chosen engine."""
-    if not active_runs:
-        return {}
-
+    """Execute compiled ODCS queries via DuckDB using ``union_by_name=true`` views."""
     per_target_rows: dict[str, dict[str, list[dict[str, Any]]]] = {
-        target.target_id: {} for target, _, _ in active_runs
+        t.target_id: {} for t, _, _ in active_runs
     }
+    if not active_runs:
+        return per_target_rows
 
     if engine_name == "duckdb-python":
         duckdb = importlib.import_module("duckdb")
@@ -405,31 +389,28 @@ def _execute_targets_batch(
             )
             conn = duckdb.connect(":memory:")
             stack.callback(conn.close)
-            for pragma in _duckdb_session_pragmas(
-                temp_dir,
-                memory_limit=memory_limit,
-                threads=threads,
-                max_temp_directory_size=max_temp_directory_size,
+            for pragma in runner._duckdb_session_pragmas(
+                temp_dir, resources=resources, threads=threads
             ):
-                conn.execute(pragma)
+                runner._duckdb_execute_all(conn, pragma)
             for macro_sql in _DUCKDB_COMPAT_MACROS:
-                conn.execute(macro_sql)
-
+                runner._duckdb_execute_all(conn, macro_sql)
             for target, paths, compiled in active_runs:
-                view_ident = _quote_sql_ident(target.table_name)
-                conn.execute(
-                    f"CREATE OR REPLACE TEMP VIEW {view_ident} "
-                    f"AS SELECT * FROM {_read_parquet_union_sql(paths)};"
+                view_ident = counters.quote_sql_ident(target.table_name)
+                union_expr = _read_parquet_union_sql(paths, runner._quote_sql_string)
+                runner._duckdb_execute_all(
+                    conn, f"CREATE OR REPLACE TEMP VIEW {view_ident} AS SELECT * FROM {union_expr};"
                 )
                 try:
                     for q in compiled.get("queries") or ():
-                        cur = conn.execute(str(q["sql"]))
-                        cols = [desc[0] for desc in (cur.description or ())]
+                        cols, rows = runner._duckdb_execute_all(
+                            conn, runner._bounded_single_row_sql(str(q["sql"]))
+                        )
                         per_target_rows[target.target_id][str(q["name"])] = [
-                            dict(zip(cols, row)) for row in cur.fetchall()
+                            dict(zip(cols, row)) for row in rows
                         ]
                 finally:
-                    conn.execute(f"DROP VIEW IF EXISTS {view_ident};")
+                    runner._duckdb_execute_all(conn, f"DROP VIEW IF EXISTS {view_ident};")
         return per_target_rows
 
     if engine_name == "duckdb-cli":
@@ -437,37 +418,26 @@ def _execute_targets_batch(
         if not duckdb_bin:
             raise RuntimeError("'duckdb' CLI not found on PATH.")
         with tempfile.TemporaryDirectory(prefix="eavs_silver_duckdb_") as tmp:
-            temp_dir = Path(tmp)
-            preamble_lines = [
-                *_duckdb_session_pragmas(
-                    temp_dir,
-                    memory_limit=memory_limit,
-                    threads=threads,
-                    max_temp_directory_size=max_temp_directory_size,
-                ),
+            preamble = [
+                *runner._duckdb_session_pragmas(Path(tmp), resources=resources, threads=threads),
                 *_DUCKDB_COMPAT_MACROS,
             ]
-            query_blocks: list[tuple[str, Sequence[str], str, Sequence[str]]] = []
+            blocks: list[tuple[str, Sequence[str], str, Sequence[str]]] = []
             key_to_pair: dict[str, tuple[str, str]] = {}
             for target, paths, compiled in active_runs:
-                view_ident = _quote_sql_ident(target.table_name)
-                preamble_lines.append(
-                    f"CREATE OR REPLACE TEMP VIEW {view_ident} "
-                    f"AS SELECT * FROM {_read_parquet_union_sql(paths)};"
+                view_ident = counters.quote_sql_ident(target.table_name)
+                union_expr = _read_parquet_union_sql(paths, runner._quote_sql_string)
+                preamble.append(
+                    f"CREATE OR REPLACE TEMP VIEW {view_ident} AS SELECT * FROM {union_expr};"
                 )
                 for q in compiled.get("queries") or ():
                     q_name = str(q["name"])
                     batch_key = f"{target.target_id}::{q_name}"
                     key_to_pair[batch_key] = (target.target_id, q_name)
-                    query_blocks.append((batch_key, (), str(q["sql"]), ()))
-
-            batch_out = _duckdb_cli_run_tagged_batch(
-                preamble_lines,
-                query_blocks,
-                duckdb_bin,
-                timeout=timeout,
-            )
-            for batch_key, rows in batch_out.items():
+                    blocks.append((batch_key, (), str(q["sql"]), ()))
+            for batch_key, rows in runner._duckdb_cli_run_tagged_batch(
+                preamble, blocks, duckdb_bin, resources=resources
+            ).items():
                 tid, q_name = key_to_pair[batch_key]
                 per_target_rows[tid][q_name] = rows
         return per_target_rows
@@ -480,46 +450,45 @@ def run_silver_odcs_quality_gate(
     *,
     engine: str = "auto",
     memory_limit: str = DEFAULT_MEMORY_LIMIT,
-    threads: int = _DEFAULT_THREADS,
-    max_temp_directory_size: str = _DEFAULT_MAX_TEMP_DIRECTORY_SIZE,
-    timeout: float = _DEFAULT_CLI_TIMEOUT_SECONDS,
+    threads: int = DEFAULT_THREADS,
+    max_temp_directory_size: str = DEFAULT_MAX_TEMP_DIRECTORY_SIZE,
+    timeout: float = DEFAULT_CLI_TIMEOUT_SECONDS,
     families: Sequence[str] | None = None,
     require_all_families: bool = False,
     contracts_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run all compiled ODCS v3.2.0 quality counters across canonical Silver v1 Parquet families.
-
-    Returns a structured JSON-serializable receipt containing ``verdict`` (``"PASS"`` or
-    ``"FAIL"``), ``failed_rule_count``, per-family ``checks`` with exact failure counts and
-    check IDs, and zero private host filesystem paths.
-    """
+    """Run compiled ODCS v3.2.0 quality counters across canonical Silver v1 Parquet families."""
     if families is not None:
-        unknown_fams = sorted(set(families) - set(SILVER_FAMILIES))
-        if unknown_fams:
+        unknown = sorted(set(families) - set(SILVER_FAMILIES))
+        if unknown:
             raise ValueError(
-                f"Unknown Silver family filter(s): {unknown_fams} (valid: {list(SILVER_FAMILIES)})"
+                f"Unknown Silver family filter(s): {unknown} (valid: {list(SILVER_FAMILIES)})"
             )
-        selected_families = tuple(f for f in SILVER_FAMILIES if f in set(families))
+        selected = tuple(f for f in SILVER_FAMILIES if f in set(families))
     else:
-        selected_families = SILVER_FAMILIES
+        selected = SILVER_FAMILIES
 
-    targets = tuple(t for t in SILVER_FAMILY_TARGETS if t.family in selected_families)
+    runner, counters = _require_ddk_modules()
+    resources = runner.QualityResources(
+        engineMemoryBytes=_parse_size_bytes(memory_limit),
+        scratchBytes=_parse_size_bytes(max_temp_directory_size),
+        readTimeoutSeconds=float(timeout),
+    )
+    targets = tuple(t for t in SILVER_FAMILY_TARGETS if t.family in selected)
     contracts = load_silver_contracts(contracts_dir=contracts_dir)
     conformance = _verify_ddk_catalog_conformance(contracts, targets)
-
     effective_root = _resolve_silver_v1_root(silver_v1_root)
-    engine_name = _resolve_engine(engine)
+    engine_name = runner._resolve_engine(engine)
 
     compiled_by_target: dict[str, dict[str, Any]] = {}
     paths_by_target: dict[str, list[Path]] = {}
     unmapped_failures: list[dict[str, Any]] = []
-
     for target in targets:
-        contract = contracts[target.contract_filename]
-        compiled = compile_contract_quality_counters(
-            contract,
+        compiled = runner.compile_contract_quality_counters(
+            contracts[target.contract_filename],
             table_name=target.table_name,
             table_schema=None,
+            dialect="duckdb",
         )
         compiled_by_target[target.target_id] = compiled
         for item in compiled.get("unmapped") or ():
@@ -535,31 +504,21 @@ def run_silver_odcs_quality_gate(
                 }
             )
         fam_dir = effective_root / target.subdir
-        matched = (
+        paths_by_target[target.target_id] = (
             sorted(p.resolve() for p in fam_dir.glob(target.file_glob) if p.is_file())
             if fam_dir.is_dir()
             else []
         )
-        paths_by_target[target.target_id] = matched
 
     active_runs = [
-        (target, paths_by_target[target.target_id], compiled_by_target[target.target_id])
-        for target in targets
-        if paths_by_target[target.target_id]
+        (t, paths_by_target[t.target_id], compiled_by_target[t.target_id])
+        for t in targets
+        if paths_by_target[t.target_id]
     ]
-
-    all_failures: list[dict[str, Any]] = list(unmapped_failures)
-    all_missing_rule_ids: list[str] = []
-    total_rules = 0
-    passed_rules = 0
-    failed_rules = 0
-
-    family_reports: dict[str, dict[str, Any]] = {}
-    for fam in selected_families:
-        fam_targets = [t for t in targets if t.family == fam]
-        family_reports[fam] = {
+    family_reports: dict[str, dict[str, Any]] = {
+        fam: {
             "verdict": "SKIPPED",
-            "contract": fam_targets[0].contract_filename,
+            "contract": next(t.contract_filename for t in targets if t.family == fam),
             "parquet_files": [],
             "total_rule_count": 0,
             "passed_rule_count": 0,
@@ -568,22 +527,22 @@ def run_silver_odcs_quality_gate(
             "checks": [],
             "tables": {},
         }
+        for fam in selected
+    }
+    all_failures = list(unmapped_failures)
+    all_missing_rule_ids: list[str] = []
+    total_rules = passed_rules = failed_rules = 0
 
     if engine_name == "docspec":
         for target, paths, _ in active_runs:
-            contract = contracts[target.contract_filename]
-            rep = evaluate_parquet_quality(
+            rep = runner.evaluate_parquet_quality(
                 paths,
-                contract,
+                contracts[target.contract_filename],
                 engine="docspec",
                 table_name=target.table_name,
-                table_schema=None,
-                timeout=timeout,
-                memory_limit=memory_limit,
+                resources=resources,
                 threads=threads,
-                max_temp_directory_size=max_temp_directory_size,
             )
-            ds = rep["datasets"][0]
             checks = [
                 {
                     "id": str(r["id"]),
@@ -594,7 +553,7 @@ def run_silver_odcs_quality_gate(
                     "must_be": r.get("must_be", 0),
                     "reason": _sanitize_text(str(r.get("reason") or "")),
                 }
-                for r in ds["results"]
+                for r in rep["datasets"][0]["results"]
             ]
             t_fails = [
                 {
@@ -609,77 +568,56 @@ def run_silver_odcs_quality_gate(
                 for c in checks
                 if c["status"] != "PASS"
             ]
-            rel_files = [f"{target.subdir}/{p.name}" for p in paths]
-            frep = family_reports[target.family]
-            frep["parquet_files"].extend(rel_files)
-            frep["checks"].extend(checks)
-            frep["total_rule_count"] += len(checks)
-            frep["passed_rule_count"] += sum(1 for c in checks if c["status"] == "PASS")
-            frep["failed_rule_count"] += len(t_fails)
-            frep["tables"][target.table_name] = {
-                "verdict": "PASS" if not t_fails else "FAIL",
-                "parquet_files": rel_files,
-                "total_rule_count": len(checks),
-                "passed_rule_count": sum(1 for c in checks if c["status"] == "PASS"),
-                "failed_rule_count": len(t_fails),
-                "checks": checks,
-            }
+            _record_target(
+                family_reports[target.family], target, paths, checks, t_fails, missing_ids=[]
+            )
             all_failures.extend(t_fails)
             total_rules += len(checks)
-            passed_rules += sum(1 for c in checks if c["status"] == "PASS")
+            passed_rules += len(checks) - len(t_fails)
             failed_rules += len(t_fails)
     else:
         executed_rows = _execute_targets_batch(
             active_runs,
             engine_name=engine_name,
-            memory_limit=memory_limit,
+            resources=resources,
             threads=threads,
-            max_temp_directory_size=max_temp_directory_size,
-            timeout=timeout,
+            runner=runner,
+            counters=counters,
         )
         for target, paths, compiled in active_runs:
             checks, t_fails, missing_ids = _evaluate_rule_rows(
-                target,
-                compiled,
-                executed_rows[target.target_id],
+                target, compiled, executed_rows[target.target_id], counters.counted
             )
             all_missing_rule_ids.extend(f"{target.table_name}:{rid}" for rid in missing_ids)
-            rel_files = [f"{target.subdir}/{p.name}" for p in paths]
-            frep = family_reports[target.family]
-            frep["parquet_files"].extend(rel_files)
-            frep["checks"].extend(checks)
-            t_passed = sum(1 for c in checks if c["status"] == "PASS")
-            t_failed = len(t_fails)
-            frep["total_rule_count"] += len(checks)
-            frep["passed_rule_count"] += t_passed
-            frep["failed_rule_count"] += t_failed
-            frep["tables"][target.table_name] = {
-                "verdict": "PASS" if t_failed == 0 and not missing_ids else "FAIL",
-                "parquet_files": rel_files,
-                "total_rule_count": len(checks),
-                "passed_rule_count": t_passed,
-                "failed_rule_count": t_failed,
-                "checks": checks,
-            }
+            _record_target(
+                family_reports[target.family],
+                target,
+                paths,
+                checks,
+                t_fails,
+                missing_ids=missing_ids,
+            )
             all_failures.extend(t_fails)
             total_rules += len(checks)
-            passed_rules += t_passed
-            failed_rules += t_failed
+            passed_rules += len(checks) - len(t_fails)
+            failed_rules += len(t_fails)
 
     for target in targets:
         frep = family_reports[target.family]
-        unmapped_n = len(compiled_by_target[target.target_id].get("unmapped") or ())
-        frep["unmapped_rule_count"] += unmapped_n
-        if target.table_name not in frep["tables"]:
-            frep["tables"][target.table_name] = {
+        frep["unmapped_rule_count"] += len(
+            compiled_by_target[target.target_id].get("unmapped") or ()
+        )
+        frep["tables"].setdefault(
+            target.table_name,
+            {
                 "verdict": "SKIPPED",
                 "parquet_files": [],
                 "total_rule_count": 0,
                 "passed_rule_count": 0,
                 "failed_rule_count": 0,
                 "checks": [],
-            }
-
+            },
+        )
     for fam, frep in family_reports.items():
         frep["parquet_files"] = sorted(set(frep["parquet_files"]))
         if not frep["parquet_files"]:
@@ -697,10 +635,8 @@ def run_silver_odcs_quality_gate(
                     }
                 )
                 failed_rules += 1
-            elif frep["unmapped_rule_count"] > 0:
-                frep["verdict"] = "FAIL"
             else:
-                frep["verdict"] = "SKIPPED"
+                frep["verdict"] = "FAIL" if frep["unmapped_rule_count"] > 0 else "SKIPPED"
         else:
             frep["verdict"] = (
                 "PASS"
@@ -721,7 +657,6 @@ def run_silver_odcs_quality_gate(
             }
         )
         failed_rules += 1
-
     if conformance["available"] and conformance["decision"] != "passed":
         all_failures.append(
             {
@@ -729,10 +664,8 @@ def run_silver_odcs_quality_gate(
                 "table": "catalog",
                 "check_id": "ddk:conformance",
                 "kind": "conformance",
-                "failure_count": (
-                    len(conformance["missing_catalog_check_ids"])
-                    + int(conformance["non_passed_check_count"])
-                ),
+                "failure_count": len(conformance["missing_catalog_check_ids"])
+                + int(conformance["non_passed_check_count"]),
                 "must_be": 0,
                 "reason": "DDK catalog conformance reported missing or non-passed checks.",
             }
@@ -749,7 +682,6 @@ def run_silver_odcs_quality_gate(
         )
         else "FAIL"
     )
-
     return {
         "verdict": verdict,
         "engine": engine_name,
@@ -768,6 +700,32 @@ def run_silver_odcs_quality_gate(
     }
 
 
+def _record_target(
+    frep: dict[str, Any],
+    target: SilverFamilyTarget,
+    paths: Sequence[Path],
+    checks: list[dict[str, Any]],
+    t_fails: list[dict[str, Any]],
+    *,
+    missing_ids: Sequence[str],
+) -> None:
+    rel_files = [f"{target.subdir}/{p.name}" for p in paths]
+    t_passed = len(checks) - len(t_fails)
+    frep["parquet_files"].extend(rel_files)
+    frep["checks"].extend(checks)
+    frep["total_rule_count"] += len(checks)
+    frep["passed_rule_count"] += t_passed
+    frep["failed_rule_count"] += len(t_fails)
+    frep["tables"][target.table_name] = {
+        "verdict": "PASS" if not t_fails and not missing_ids else "FAIL",
+        "parquet_files": rel_files,
+        "total_rule_count": len(checks),
+        "passed_rule_count": t_passed,
+        "failed_rule_count": len(t_fails),
+        "checks": checks,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -777,14 +735,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to silver/v1/ directory (or staging root containing silver/v1/).",
     )
     parser.add_argument(
-        "--out",
-        type=Path,
-        help="Optional output path to write the structured JSON gate receipt.",
+        "--out", type=Path, help="Optional output path to write the structured JSON gate receipt."
     )
     parser.add_argument(
         "--engine",
         default="auto",
-        choices=sorted(_SUPPORTED_ENGINES),
+        choices=sorted(SUPPORTED_ENGINES),
         help="SQL execution engine (default: auto).",
     )
     parser.add_argument(
@@ -807,8 +763,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
     receipt = run_silver_odcs_quality_gate(
         args.silver_root,
         engine=args.engine,
@@ -821,14 +776,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         write_text_atomic(rendered, args.out, encoding="utf-8")
     else:
         print(rendered, end="")
-
     if receipt["verdict"] == "PASS":
         logger.success(
             f"Silver ODCS gate PASS ({receipt['engine']}): {receipt['targets_checked']} targets, "
             f"{receipt['passed_rule_count']}/{receipt['total_rule_count']} rules passed."
         )
         return
-
     logger.error(
         f"Silver ODCS gate FAIL ({receipt['engine']}): {receipt['failed_rule_count']} rule "
         f"failure(s), {receipt['unmapped_rule_count']} unmapped, "

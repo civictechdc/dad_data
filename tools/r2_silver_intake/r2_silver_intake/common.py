@@ -35,6 +35,13 @@ from r2_silver_intake.io_utils import (
 ConnectorTier = Literal["A", "B", "C"]
 EntityGrain = Literal["voter_aggregate", "public_facility", "election_office", "public_official"]
 ExpectedContentKind = Literal["csv", "json", "zip", "xlsx", "xls", "xml", "text", "binary"]
+ReceiptVisibility = Literal["public", "private"]
+
+RECEIPT_VERSION_V2: str = "silver_receipt.v2"
+ENCLAVE_CLASSIFICATION: str = "private_enclave_do_not_publish_public"
+_VALID_VISIBILITIES: frozenset[str] = frozenset({"public", "private"})
+_MAX_SKIPPED_SUMMARY_ITEMS: int = 50
+_MAX_SKIPPED_SUMMARY_CHARS: int = 200
 
 TIER_SUBDIR_NAMES: dict[ConnectorTier, str] = {
     "A": "companions",
@@ -219,18 +226,18 @@ def assert_tier_a_url_safe(url: str) -> None:
         raise ValueError(f"Tier A zero-key connector cannot request authenticated host {host!r}.")
 
 
-def assert_entity_grain_pii_clean(
-    df: pd.DataFrame,
+def _assert_columns_pii_clean(
+    columns: Sequence[Any],
     *,
     entity_grain: EntityGrain,
     context: str = "DataFrame",
 ) -> None:
-    """Enforce global hard PII block + grain-aware allowlist before any Parquet write."""
+    """Enforce global hard PII block + grain-aware allowlist over raw column names."""
     if entity_grain not in _GRAIN_ALLOWED_PREF_COLS:
         raise ValueError(f"Invalid entity_grain: {entity_grain!r}")
     allowed = _GRAIN_ALLOWED_PREF_COLS[entity_grain]
     violations: list[str] = []
-    for raw_col in df.columns:
+    for raw_col in columns:
         col = str(raw_col).strip()
         col_norm = _normalize_pii_column_name(raw_col)
         if _GLOBAL_PII_BLOCK_RE.search(col_norm):
@@ -246,6 +253,17 @@ def assert_entity_grain_pii_clean(
         raise ValueError(
             f"Entity-grain PII guard blocked {context} ({entity_grain}): {', '.join(violations)}"
         )
+
+
+def assert_entity_grain_pii_clean(
+    df: pd.DataFrame | pa.Table,
+    *,
+    entity_grain: EntityGrain,
+    context: str = "DataFrame",
+) -> None:
+    """Enforce global hard PII block + grain-aware allowlist before any Parquet write."""
+    cols = df.column_names if isinstance(df, pa.Table) else list(df.columns)
+    _assert_columns_pii_clean(cols, entity_grain=entity_grain, context=context)
 
 
 def project_allowlist_columns(
@@ -303,8 +321,222 @@ def receipt_path_for(parquet_path: Path) -> Path:
     return p.with_name(f"{p.name}.sha256.json")
 
 
+def _validate_visibility(visibility: str) -> ReceiptVisibility:
+    if visibility not in _VALID_VISIBILITIES:
+        raise ValueError(
+            f"Invalid receipt visibility {visibility!r}; expected 'public' or 'private'."
+        )
+    return visibility  # type: ignore[return-value]
+
+
+def _strict_nonneg_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"conservation.{name} must be a non-negative integer, got {value!r}.")
+    return value
+
+
+def _opt_nonneg_int(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    return _strict_nonneg_int(value, name)
+
+
+def _normalize_conservation(
+    conservation: Mapping[str, Any] | None,
+    *,
+    silver_rows: int,
+) -> dict[str, Any] | None:
+    """Normalize a ``silver_receipt.v2`` conservation block with bounded diagnostics."""
+    if conservation is None:
+        return None
+    if not isinstance(conservation, Mapping):
+        raise ValueError("conservation must be a mapping or None.")
+    raw_summary = conservation.get("skipped_members_summary")
+    if raw_summary is None:
+        summary: list[str] = []
+    elif isinstance(raw_summary, (str, bytes)) or not isinstance(raw_summary, Sequence):
+        raise ValueError("conservation.skipped_members_summary must be a sequence of strings.")
+    else:
+        summary = [
+            str(item)[:_MAX_SKIPPED_SUMMARY_CHARS]
+            for item in raw_summary[:_MAX_SKIPPED_SUMMARY_ITEMS]
+        ]
+    normalized: dict[str, Any] = {
+        "raw_rows": _opt_nonneg_int(conservation.get("raw_rows"), "raw_rows"),
+        "silver_rows": _strict_nonneg_int(
+            conservation.get("silver_rows", silver_rows), "silver_rows"
+        ),
+        "banner_rows": _strict_nonneg_int(conservation.get("banner_rows", 0), "banner_rows"),
+        "header_rows": _strict_nonneg_int(conservation.get("header_rows", 0), "header_rows"),
+        "footer_rows": _strict_nonneg_int(conservation.get("footer_rows", 0), "footer_rows"),
+        "blank_rows": _strict_nonneg_int(conservation.get("blank_rows", 0), "blank_rows"),
+        "bad_rows": _strict_nonneg_int(conservation.get("bad_rows", 0), "bad_rows"),
+        "archive_members_total": _opt_nonneg_int(
+            conservation.get("archive_members_total"), "archive_members_total"
+        ),
+        "archive_members_ingested": _opt_nonneg_int(
+            conservation.get("archive_members_ingested"), "archive_members_ingested"
+        ),
+        "archive_members_skipped": _opt_nonneg_int(
+            conservation.get("archive_members_skipped"), "archive_members_skipped"
+        ),
+        "skipped_members_summary": summary,
+    }
+    for key, val in conservation.items():
+        if key not in normalized:
+            normalized[str(key)] = val
+    return normalized
+
+
+def _write_pyarrow_table_atomic(
+    table: pa.Table,
+    path: Path,
+    *,
+    single_row_group: bool = True,
+) -> Path:
+    """Write a PyArrow Table atomically as ZSTD-3 Parquet (`0o644`)."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+        kwargs: dict[str, Any] = {
+            "compression": "zstd",
+            "compression_level": 3,
+            "write_statistics": True,
+        }
+        if single_row_group:
+            kwargs["row_group_size"] = max(table.num_rows, 1)
+        pq.write_table(table, tmp_path, **kwargs)
+        apply_default_file_mode(tmp_path)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def _emit_receipt_v2(
+    target: Path,
+    *,
+    source_urls: Sequence[str],
+    entity_grain: EntityGrain,
+    tier: ConnectorTier,
+    raw_sha256: str | Mapping[str, str] | None,
+    extra_meta: Mapping[str, Any] | None,
+    visibility: ReceiptVisibility,
+    parser_version: str,
+    adapter_id: str,
+    conservation: Mapping[str, Any] | None,
+    silver_r2_key: str | None,
+    enclave_classification: str | None,
+) -> Path:
+    """Build, leak-check, and atomically write a unified ``silver_receipt.v2`` sidecar."""
+    from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
+
+    meta = pq.read_metadata(target)
+    row_count = int(meta.num_rows)
+    col_count = int(meta.num_columns)
+    sha256_hex, md5_hex, size_bytes = sha256_and_md5_file(target)
+    raw_input = dict(raw_sha256) if isinstance(raw_sha256, Mapping) else raw_sha256
+
+    effective_enclave = enclave_classification
+    if visibility == "private":
+        if effective_enclave and effective_enclave != ENCLAVE_CLASSIFICATION:
+            raise ValueError(
+                f"Private receipt enclave_classification must be {ENCLAVE_CLASSIFICATION!r}, "
+                f"got {effective_enclave!r}."
+            )
+        effective_enclave = ENCLAVE_CLASSIFICATION
+
+    receipt: dict[str, Any] = {
+        "adapter_id": str(adapter_id),
+        "artifact": target.name,
+        "bytes": size_bytes,
+        "col_count": col_count,
+        "conservation": _normalize_conservation(conservation, silver_rows=row_count),
+        "entity_grain": entity_grain,
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+        "md5": md5_hex,
+        "parquet_sha256": sha256_hex,
+        "parser_version": str(parser_version),
+        "raw_input_sha256": raw_input,
+        "raw_sha256": raw_input,
+        "receipt_version": RECEIPT_VERSION_V2,
+        "row_count": row_count,
+        "rows": row_count,
+        "sha256": sha256_hex,
+        "size_bytes": size_bytes,
+        "source_urls": [str(u) for u in source_urls],
+        "tier": tier,
+        "visibility": visibility,
+    }
+    if silver_r2_key is not None and str(silver_r2_key).strip():
+        receipt["silver_r2_key"] = str(silver_r2_key)
+    if effective_enclave is not None and str(effective_enclave).strip():
+        receipt["enclave_classification"] = str(effective_enclave)
+    if extra_meta:
+        receipt["extra_meta"] = dict(extra_meta)
+
+    rec_path = receipt_path_for(target)
+    assert_no_private_leaks(receipt, label=rec_path.name)
+    write_text_atomic(json.dumps(receipt, indent=2, sort_keys=True) + "\n", rec_path)
+    return rec_path
+
+
+def stamp_parquet_receipt(
+    parquet_path: Path,
+    *,
+    source_urls: Sequence[str],
+    entity_grain: EntityGrain = "voter_aggregate",
+    tier: ConnectorTier = "C",
+    raw_sha256: str | Mapping[str, str] | None = None,
+    extra_meta: Mapping[str, Any] | None = None,
+    visibility: ReceiptVisibility = "public",
+    parser_version: str = "",
+    adapter_id: str = "",
+    conservation: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    enclave_classification: str | None = None,
+) -> tuple[Path, Path]:
+    """Validate and stamp a unified ``silver_receipt.v2`` onto an existing Parquet file.
+
+    Designed for PyArrow-streamed and DuckDB ``COPY`` Parquet outputs.
+    """
+    vis = _validate_visibility(visibility)
+    target = Path(parquet_path)
+    if not target.is_file():
+        raise FileNotFoundError(f"Cannot stamp missing Parquet file: {target}")
+    if vis == "public":
+        schema = pq.read_schema(target)
+        _assert_columns_pii_clean(schema.names, entity_grain=entity_grain, context=str(target))
+    rec_path = _emit_receipt_v2(
+        target,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility=vis,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
+    return target, rec_path
+
+
 def write_parquet_with_receipt(
-    df: pd.DataFrame,
+    df: pd.DataFrame | pa.Table,
     out_path: Path,
     *,
     source_urls: Sequence[str],
@@ -313,27 +545,35 @@ def write_parquet_with_receipt(
     raw_sha256: str | Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
     single_row_group: bool = True,
+    visibility: ReceiptVisibility = "public",
+    parser_version: str = "",
+    adapter_id: str = "",
+    conservation: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    enclave_classification: str | None = None,
 ) -> tuple[Path, Path]:
-    """Run PII guard, write atomic ZSTD-3 Parquet (`0o644`), and write sibling `.sha256.json`."""
-    assert_entity_grain_pii_clean(df, entity_grain=entity_grain, context=str(out_path))
-    target = write_parquet_atomic(df, Path(out_path), single_row_group=single_row_group)
-    meta = pq.read_metadata(target)
-    receipt: dict[str, Any] = {
-        "artifact": target.name,
-        "col_count": int(meta.num_columns),
-        "entity_grain": entity_grain,
-        "generated_at_utc": datetime.now(UTC).isoformat(),
-        "parquet_sha256": file_sha256(target),
-        "raw_sha256": raw_sha256,
-        "row_count": int(meta.num_rows),
-        "size_bytes": int(target.stat().st_size),
-        "source_urls": [str(u) for u in source_urls],
-        "tier": tier,
-    }
-    if extra_meta:
-        receipt["extra_meta"] = dict(extra_meta)
-    rec_path = receipt_path_for(target)
-    write_text_atomic(json.dumps(receipt, indent=2, sort_keys=True) + "\n", rec_path)
+    """Run PII guard (public only), write atomic ZSTD-3 Parquet (`0o644`), and emit receipt v2."""
+    vis = _validate_visibility(visibility)
+    if vis == "public":
+        assert_entity_grain_pii_clean(df, entity_grain=entity_grain, context=str(out_path))
+    if isinstance(df, pa.Table):
+        target = _write_pyarrow_table_atomic(df, Path(out_path), single_row_group=single_row_group)
+    else:
+        target = write_parquet_atomic(df, Path(out_path), single_row_group=single_row_group)
+    rec_path = _emit_receipt_v2(
+        target,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility=vis,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
     return target, rec_path
 
 
