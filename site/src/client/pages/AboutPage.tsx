@@ -289,7 +289,7 @@ export function AboutPage() {
                 . It is not a government site. Who won plays no part in choosing the findings.
               </p>
               <p className="text-[16px] text-[var(--ink-soft)] mt-3 mb-0">
-                The code, the cleaning steps and the list of known errors are public.{' '}
+                The site's code and the list of known errors are public.{' '}
                 <a href={REPO_URL} className={LINK}>
                   See the code on GitHub
                 </a>
@@ -304,8 +304,9 @@ export function AboutPage() {
               <h3 className="font-serif text-[20px] font-semibold m-0 mb-2">Was AI used to build it?</h3>
               <p className="text-[16px] text-[var(--ink-soft)] m-0">
                 Yes. AI tools, mainly Claude and Google AI Studio, helped write the code and the wording, and
-                helped check the data. The numbers don't come from AI. They come from the records, through code that
-                anyone can read. The sentences about each place and finding are filled in from those numbers by
+                helped check the data. The numbers don't come from AI. They come from public records and
+                published research, and some are estimates. Nearly all of the code behind them is public, and so are
+                the lists of numbers we corrected or left out, with reasons. The sentences about each place and finding are filled in from those numbers by
                 fixed rules. No AI writes anything on these pages while you read.
               </p>
             </div>
