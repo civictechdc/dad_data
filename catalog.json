@@ -4,6 +4,14 @@
     "pointer_key": "ddk-catalogs/eavs-clc/current.json",
     "properties": {"public_base_url": "https://dad.spicygov.ai"}
   },
+  "added": {
+    "survey_inconsistent_numbers": {
+      "like": "eavs_geo_bridge",
+      "topics": ["data-transparency"],
+      "links": {"eavs_row_id": "timeseries", "State_Abbr": "dim_state"},
+      "made_from": ["timeseries", "eavs_geo_bridge"]
+    }
+  },
   "retired": {
     "mail_lifecycle_late_risk": "Its model failed the accuracy test, so its predictions were always empty. The rest repeats an older copy of mail_lifecycle_funnel_7state, usps_spm_county_rollup and mart_2_mail_rejection_lost_votes."
   }

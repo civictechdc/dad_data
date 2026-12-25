@@ -314,6 +314,69 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     assert "url" in sources["licenses"][sources["own"]]
 
 
+def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
+    monkeypatch.setitem(publish.CONTRACTS, "new_table", publish.CONTRACTS["dim_state"])
+    monkeypatch.setattr(
+        publish,
+        "contract_columns",
+        lambda name: [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
+            {"name": "office", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1},
+            {"name": "votes", "physicalType": "Int64"},
+        ],
+    )
+    old = {"table_name": "old-table", "contract_object": "old_table", "title": "Old table"}
+    old |= {
+        "catalog_id": "urn:x:dataset:old-table",
+        "layer": "linked",
+        "members": [{"sha256": "0"}],
+    }
+    waits, turnout = {"id": "waits", "label": "Waits"}, {"id": "turnout", "label": "Turnout"}
+    record = {"target": {"datasetId": old["catalog_id"]}, "coverage": {"geography": "Ohio"}}
+    record |= {"updateFrequency": "Yearly", "topics": [waits, turnout], "cautions": ["Old."]}
+    descriptor = {
+        "project_id": "urn:x:project",
+        "tables": [old],
+        "identities": [{"dataset": "old-table", "kind": "key", "fields": []}],
+        "relationships": [],
+        "derivations": [],
+        "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+    }
+    fields = [{"dataset": "old-table", "path": [{"field": "Year"}]}]
+    concepts = [
+        {"fields": fields},
+        {"fields": [{"dataset": "old-table", "path": [{"field": "x"}]}]},
+    ]
+    place = {"like": "old_table", "topics": ["waits"], "links": {"office": "old_table"}}
+    added = {"new_table": place | {"made_from": ["old_table"]}}
+    publish.add_tables(descriptor, concepts, added)
+    table = descriptor["tables"][1]
+    assert (table["catalog_id"], table["layer"]) == ("urn:x:dataset:new-table", "linked")
+    assert table["contract"]["tags"] == ["waits"]
+    assert descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"][1] == {
+        "target": {"datasetId": "urn:x:dataset:new-table", "kind": "dataset"},
+        "coverage": {"geography": "Ohio"},
+        "updateFrequency": "Yearly",
+        "topics": [waits],
+    }
+    key = descriptor["identities"][1]
+    assert [part["path"][0]["field"] for part in key["fields"]] == ["office", "Year"]
+    [link] = descriptor["relationships"]
+    assert link["id"] == "urn:x:relationship:new-table-to-old-table-office"
+    assert descriptor["derivations"] == [{"downstream": "new-table", "upstream": "old-table"}]
+    assert [len(concept["fields"]) for concept in concepts] == [2, 1]
+    # The next release finds it in the catalog and leaves it there.
+    publish.add_tables(descriptor, concepts, added)
+    assert len(descriptor["tables"]) == len(descriptor["identities"]) == 2
+
+
+def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():
+    for name, place in publish.SETTINGS["added"].items():
+        columns = {column["name"] for column in publish.contract_columns(name)}
+        assert place["links"].keys() <= columns, name
+        assert name not in publish.SETTINGS["retired"], name
+
+
 def test_a_retired_table_leaves_nothing_behind():
     def table(name: str, *columns: str) -> dict:
         schema = {"properties": [{"name": column} for column in columns]}
@@ -513,8 +576,9 @@ def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monke
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     fakes = {
-        "release": lambda *args: ({}, {}),
+        "release": lambda *args: ({}, {"concepts": []}),
         "live_descriptor": lambda *args: {"tables": [], "identities": []},
+        "add_tables": lambda *args: None,
         "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
         "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
