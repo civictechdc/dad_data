@@ -171,7 +171,11 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
 )
-from r2_silver_intake.intake.pii_policy import classify_pii_columns
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    classify_pii_columns,
+    is_license_restricted,
+)
 from r2_silver_intake.intake.registry import canonical_header_sig, normalize_col_name
 from r2_silver_intake.intake.schema_probe import (
     probe_csv_dialect_and_header,
@@ -645,18 +649,22 @@ def _always_excluded_reason(
     return ""
 
 
-def _is_private_enclave_row(row: Mapping[str, Any]) -> tuple[bool, str]:
-    """Return ``(selected, reason)`` implementing the exact Wave 4E enclave inclusion policy."""
+def _is_private_enclave_row(
+    row: Mapping[str, Any],
+    *,
+    enforce_license_gate: bool = True,
+) -> tuple[bool, str]:
+    """Return ``(selected, reason)`` implementing the enclave inclusion policy."""
     rk = _clean_str(row.get("r2_key"))
     lic = _clean_str(row.get("license_class")).lower()
     route = _clean_str(row.get("route")).lower()
     s_group = _clean_str(row.get("source_group"))
     q_reason = _clean_str(row.get("quarantine_reason"))
 
-    if lic == "private_browser_or_terms_restricted":
-        return True, "private_browser_or_terms_restricted"
+    if enforce_license_gate and is_license_restricted(lic):
+        return True, PRIVATE_RESTRICTED_LICENSE
 
-    if route == "quarantine_pii_restricted":
+    if route == "quarantine_pii_restricted" or is_license_restricted(lic):
         if rk in KNOWN_MANUAL_REVIEW_GATES:
             return True, f"quarantine_pii_manual_gate:{KNOWN_MANUAL_REVIEW_GATES[rk][0]}"
         if q_reason:
@@ -667,6 +675,7 @@ def _is_private_enclave_row(row: Mapping[str, Any]) -> tuple[bool, str]:
             r2_key=rk,
             license_class=lic,
             source_group=s_group,
+            enforce_license_gate=enforce_license_gate,
         )
         if not policy["admissible"]:
             return True, f"quarantine_pii_inadmissible:{policy['reason']}"
@@ -686,6 +695,7 @@ def select_private_enclave_targets(
     max_archive_gib: float = DEFAULT_MAX_ARCHIVE_GIB,
     only: str = "all",
     limit: int = 0,
+    enforce_license_gate: bool = True,
 ) -> tuple[list[ChunkedArchive], list[dict[str, Any]], list[dict[str, Any]]]:
     """Select private-enclave targets and partition cleanly into chunked archives & single files."""
     extra_q = dict(extra_quarantine or {})
@@ -705,9 +715,7 @@ def select_private_enclave_targets(
         low = rk.lower()
         lic = _clean_str(row.get("license_class")).lower()
         route = _clean_str(row.get("route")).lower()
-        is_priv_or_pii = (
-            lic == "private_browser_or_terms_restricted" or route == "quarantine_pii_restricted"
-        )
+        is_priv_or_pii = is_license_restricted(lic) or route == "quarantine_pii_restricted"
 
         # Always ignore sidecar manifests/receipts.
         if low.endswith(_SIDECAR_SUFFIXES):
@@ -760,7 +768,9 @@ def select_private_enclave_targets(
                 excluded.append({"r2_key": rk, "kind": "single", "reason": excl_reason})
             continue
 
-        selected, sel_reason = _is_private_enclave_row(row)
+        selected, sel_reason = _is_private_enclave_row(
+            row, enforce_license_gate=enforce_license_gate
+        )
         if not selected:
             if sel_reason == "already_rescued_in_public_silver":
                 excluded.append({"r2_key": rk, "kind": "single", "reason": sel_reason})
@@ -781,7 +791,7 @@ def select_private_enclave_targets(
         any_enclave = False
         rescued_reason = ""
         for pr in part_rows:
-            ok_sel, rsn = _is_private_enclave_row(pr)
+            ok_sel, rsn = _is_private_enclave_row(pr, enforce_license_gate=enforce_license_gate)
             if ok_sel:
                 any_enclave = True
                 break
@@ -4515,6 +4525,7 @@ def run_private_enclave_normalization(
     corpora_root: Path | None = None,
     allowed_r2_keys: frozenset[str] | None = None,
     allowed_clusters: Sequence[str] = (),
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Normalize selected private-enclave archives and files into ``silver_private/v1/``."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -4527,6 +4538,7 @@ def run_private_enclave_normalization(
         max_archive_gib=max_archive_gib,
         only=only,
         limit=limit,
+        enforce_license_gate=enforce_license_gate,
     )
     unfiltered_single_rows = list(single_rows)
     if allowed_r2_keys is not None or allowed_clusters:
@@ -4952,6 +4964,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
+    p.add_argument(
+        "--allow-license-restricted-zero-pii",
+        action="store_true",
+        help=(
+            "Exclude zero-PII restricted-license inputs from private enclave "
+            "(route only true-PII items to Ring-P)."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -4969,6 +4989,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     extra_quarantine = load_extra_quarantine_keys(args.audit_json)
     skip_keys = load_skip_keys_json(args.skip_keys_json)
 
+    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
     chunked_preview, single_preview, _ = select_private_enclave_targets(
         records,
         extra_quarantine=extra_quarantine,
@@ -4976,6 +4997,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_archive_gib=float(args.max_archive_gib),
         only=str(args.only),
         limit=int(args.limit),
+        enforce_license_gate=enforce_license_gate,
     )
 
     needs_remote_r2 = bool(args.upload)
@@ -5039,6 +5061,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         corpora_root=args.corpora_root,
         allowed_r2_keys=allowed_r2_keys,
         allowed_clusters=allowed_clusters,
+        enforce_license_gate=enforce_license_gate,
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "private_enclave_silver_catalog.v1.json")

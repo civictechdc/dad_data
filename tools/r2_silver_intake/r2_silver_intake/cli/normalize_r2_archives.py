@@ -102,6 +102,10 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
 )
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    is_license_restricted,
+)
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text
 from r2_silver_intake.intake.writers import write_silver_parquet
@@ -194,6 +198,7 @@ def is_archive_row_admissible(
     *,
     extra_quarantine: dict[str, str],
     max_bytes: int,
+    enforce_license_gate: bool = True,
 ) -> tuple[bool, str]:
     """Fail-closed admission check applied BEFORE fetching any archive bytes."""
     rk = _clean_str(row.get("r2_key"))
@@ -207,8 +212,8 @@ def is_archive_row_admissible(
         return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
     if rk in extra_quarantine:
         return False, extra_quarantine[rk]
-    if lic == "private_browser_or_terms_restricted":
-        return False, "private_browser_or_terms_restricted"
+    if enforce_license_gate and is_license_restricted(lic):
+        return False, PRIVATE_RESTRICTED_LICENSE
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
         return False, route
     if q_reason:
@@ -747,6 +752,7 @@ def _process_one_archive(
     max_pdf_pages: int,
     min_free_gib: float,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Process one archive inside an immediately cleaned per-archive TemporaryDirectory."""
     rk = _clean_str(row.get("r2_key"))
@@ -761,6 +767,7 @@ def _process_one_archive(
         row,
         extra_quarantine=extra_quarantine,
         max_bytes=max_bytes,
+        enforce_license_gate=enforce_license_gate,
     )
     if not ok:
         return {
@@ -857,6 +864,7 @@ def _process_one_archive(
                     license_class=_clean_str(row.get("license_class")) or "open_academic_civic",
                     quarantine_reason=_clean_str(row.get("quarantine_reason")),
                     extra_quarantine_keys=extra_quarantine,
+                    enforce_license_gate=enforce_license_gate,
                 )
                 cvr_df = parse_rcv_tar_xz(
                     archive_path,
@@ -1471,6 +1479,7 @@ def run_archive_normalization(
     max_pdf_pages: int = 80,
     min_free_gib: float = MIN_ARCHIVE_FREE_DISK_GIB,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Run streaming Wave 4A archive normalization across selected catalog records."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -1518,6 +1527,7 @@ def run_archive_normalization(
             max_pdf_pages=max_pdf_pages,
             min_free_gib=min_free_gib,
             only_stale=only_stale,
+            enforce_license_gate=enforce_license_gate,
         )
 
     done = 0
@@ -1658,6 +1668,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--min-free-gib", type=float, default=MIN_ARCHIVE_FREE_DISK_GIB)
     p.add_argument("--max-pdf-pages", type=int, default=80)
+    p.add_argument(
+        "--allow-license-restricted-zero-pii",
+        action="store_true",
+        help=(
+            "Allow zero-PII restricted-license archives into public Ring-0 "
+            "(hard path/PII checks still fail closed)."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -1723,6 +1741,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_pdf_pages=int(args.max_pdf_pages),
         min_free_gib=float(args.min_free_gib),
         only_stale=bool(args.only_stale),
+        enforce_license_gate=not bool(args.allow_license_restricted_zero_pii),
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "silver_archives_catalog.v1.json")

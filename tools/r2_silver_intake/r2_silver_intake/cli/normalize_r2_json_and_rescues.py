@@ -7,8 +7,9 @@ skipping control-plane metadata (``.odcs.json``, ``*_receipt.json``, ``*Manifest
 - Esri ArcGIS JSON & GeoJSON  -> ``silver/v1/geojson/json_gis_{slug}.parquet``
 - Tabular JSON / JSONL        -> ``silver/v1/tabular/json_tab_{slug}.parquet``
 
-Phase B audits ``route == "quarantine_pii_restricted"`` rows whose ``license_class`` is NOT
-``private_browser_or_terms_restricted`` via ``companions.intake.pii_policy.classify_pii_columns``:
+Phase B audits ``route == "quarantine_pii_restricted"`` rows (excluding restricted-license
+rows by default unless ``--allow-license-restricted-zero-pii`` is enabled) via
+``r2_silver_intake.intake.pii_policy.classify_pii_columns``:
 - Every inadmissible row stays quarantined and is explicitly logged in ``still_quarantined_pii``.
 - Every audited false-positive row is re-checked on its full parsed columns, stripped of
   ``drop_cols``, safely aliased where needed for Silver audit compliance, and emitted to
@@ -96,7 +97,12 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     detect_pii_zip_members,
 )
-from r2_silver_intake.intake.pii_policy import classify_pii_columns, sanitize_dataframe_for_silver
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    classify_pii_columns,
+    is_license_restricted,
+    sanitize_dataframe_for_silver,
+)
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.writers import write_silver_parquet
 
@@ -300,6 +306,7 @@ def run_phase_a_json_structured(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Phase A: Normalize all eligible non-EV/non-AZ ``json_enr`` rows into ENR/GIS/Tabular."""
     assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
@@ -339,7 +346,9 @@ def run_phase_a_json_structured(
                 control_meta_skipped += 1
                 skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
                 continue
-            ok, reason = _is_row_admissible(row, extra_quarantine)
+            ok, reason = _is_row_admissible(
+                row, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
             if not ok:
                 skipped.append({"r2_key": rk, "reason": reason})
                 continue
@@ -453,7 +462,11 @@ def run_phase_a_json_structured(
                     skipped.append({"r2_key": rk, "reason": f"gis_keys_err:{str(exc)[:90]}"})
                     continue
                 policy = classify_pii_columns(
-                    prop_keys, r2_key=rk, license_class=lic, source_group=s_group
+                    prop_keys,
+                    r2_key=rk,
+                    license_class=lic,
+                    source_group=s_group,
+                    enforce_license_gate=enforce_license_gate,
                 )
                 if not policy["admissible"]:
                     pii_blocked.append(
@@ -524,7 +537,11 @@ def run_phase_a_json_structured(
 
             data_cols = [c for c in df_tab.columns if not str(c).startswith("_source_")]
             policy = classify_pii_columns(
-                data_cols, r2_key=rk, license_class=lic, source_group=s_group
+                data_cols,
+                r2_key=rk,
+                license_class=lic,
+                source_group=s_group,
+                enforce_license_gate=enforce_license_gate,
             )
             if not policy["admissible"]:
                 pii_blocked.append(
@@ -919,6 +936,7 @@ def run_phase_b_pii_rescues(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Phase B: Audit ``quarantine_pii_restricted`` rows and rescue verified false positives."""
     assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
@@ -946,13 +964,13 @@ def run_phase_b_pii_rescues(
             q_reason = str(row.get("quarantine_reason") or "")
             fmt = str(row.get("detected_format") or "")
 
-            # Hard fail-closed checks: private license, oracle blocks, manual review gates.
-            if lic == "private_browser_or_terms_restricted":
+            # Fail-closed checks: license gate (when enforced), oracle blocks, manual review gates.
+            if enforce_license_gate and is_license_restricted(lic):
                 still_quarantined_pii.append(
                     {
                         "r2_key": rk,
                         "source_group": s_group,
-                        "reason": "blocked_license:private_browser_or_terms_restricted",
+                        "reason": f"blocked_license:{PRIVATE_RESTRICTED_LICENSE}",
                         "real_pii_cols": [],
                     }
                 )
@@ -989,7 +1007,11 @@ def run_phase_b_pii_rescues(
                 continue
 
             pre_policy = classify_pii_columns(
-                catalog_cols, r2_key=rk, license_class=lic, source_group=s_group
+                catalog_cols,
+                r2_key=rk,
+                license_class=lic,
+                source_group=s_group,
+                enforce_license_gate=enforce_license_gate,
             )
             if not pre_policy["admissible"]:
                 still_quarantined_pii.append(
@@ -1117,7 +1139,11 @@ def run_phase_b_pii_rescues(
                     skipped.append({"r2_key": rk, "reason": f"gis_keys_err:{str(exc)[:90]}"})
                     continue
                 post_policy = classify_pii_columns(
-                    full_prop_keys, r2_key=rk, license_class=lic, source_group=s_group
+                    full_prop_keys,
+                    r2_key=rk,
+                    license_class=lic,
+                    source_group=s_group,
+                    enforce_license_gate=enforce_license_gate,
                 )
                 if not post_policy["admissible"]:
                     still_quarantined_pii.append(
@@ -1189,7 +1215,11 @@ def run_phase_b_pii_rescues(
                 if not str(c).startswith("_source_") and str(c) not in _PROVENANCE_COLS
             ]
             post_policy = classify_pii_columns(
-                data_cols, r2_key=rk, license_class=lic, source_group=s_group
+                data_cols,
+                r2_key=rk,
+                license_class=lic,
+                source_group=s_group,
+                enforce_license_gate=enforce_license_gate,
             )
             if not post_policy["admissible"]:
                 still_quarantined_pii.append(
@@ -1340,6 +1370,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Comma-separated subset of 'a,b' or 'all'.",
     )
+    p.add_argument(
+        "--allow-license-restricted-zero-pii",
+        action="store_true",
+        help=(
+            "Allow zero-PII restricted-license inputs into public Ring-0 "
+            "(hard path/PII checks still fail closed)."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -1386,6 +1424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     max_bytes = int(args.max_file_mib) * 1024 * 1024
 
+    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
     phase_reports: dict[str, Any] = {}
 
     if "a" in selected_phases:
@@ -1409,6 +1448,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             extra_quarantine=extra_quarantine,
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,
+            enforce_license_gate=enforce_license_gate,
         )
 
     if "b" in selected_phases:
@@ -1416,7 +1456,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             r
             for r in records
             if str(r.get("route") or "") == "quarantine_pii_restricted"
-            and str(r.get("license_class") or "") != "private_browser_or_terms_restricted"
+            and (
+                not enforce_license_gate
+                or not is_license_restricted(str(r.get("license_class") or ""))
+            )
         ]
         if args.limit > 0:
             phase_b_rows = phase_b_rows[: args.limit]
@@ -1432,6 +1475,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             extra_quarantine=extra_quarantine,
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,
+            enforce_license_gate=enforce_license_gate,
         )
 
     all_artifacts = [art for rep in phase_reports.values() for art in (rep.get("artifacts") or ())]

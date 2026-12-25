@@ -50,6 +50,7 @@ from r2_silver_intake.intake.oracle import (
     lookup_known_mirror_entry,
     strip_part_suffix,
 )
+from r2_silver_intake.intake.pii_policy import is_license_restricted
 from r2_silver_intake.io_utils import decode_text_bytes
 
 CVR_CANONICAL_COLUMNS: tuple[str, ...] = (
@@ -437,6 +438,7 @@ def assert_cvr_source_allowed(
     quarantine_reason: str = "",
     allow_quarantined: bool = False,
     extra_quarantine_keys: dict[str, str] | None = None,
+    enforce_license_gate: bool = True,
 ) -> None:
     """Fail closed on known mislabeled mirrors or PII-restricted CVR inputs."""
     if allow_quarantined:
@@ -454,7 +456,7 @@ def assert_cvr_source_allowed(
         )
         if extra_reason is not None:
             raise ValueError(f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}")
-    if license_class == "private_browser_or_terms_restricted":
+    if enforce_license_gate and is_license_restricted(license_class):
         raise ValueError(f"Refusing PII-restricted CVR input {source_r2_key!r}")
     ql = (quarantine_reason or "").lower()
     if "mislabeled_" in ql or "pii_" in ql or "empty_or_corrupt" in ql:
@@ -3668,6 +3670,7 @@ def aggregate_cvr_zip_bytes(
     license_class: str = "open_academic_civic",
     quarantine_reason: str = "",
     extra_quarantine_keys: dict[str, str] | None = None,
+    enforce_license_gate: bool = True,
     reconciled_vs_official: bool = False,
     external_dominion_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
     | None = None,
@@ -3683,6 +3686,7 @@ def aggregate_cvr_zip_bytes(
             license_class=license_class,
             quarantine_reason=quarantine_reason,
             extra_quarantine_keys=extra_quarantine_keys,
+            enforce_license_gate=enforce_license_gate,
         )
     frames: list[pd.DataFrame] = []
     try:
@@ -3777,6 +3781,7 @@ def aggregate_cvr_zip_bytes(
                         license_class=license_class,
                         quarantine_reason=quarantine_reason,
                         extra_quarantine_keys=extra_quarantine_keys,
+                        enforce_license_gate=enforce_license_gate,
                         reconciled_vs_official=reconciled_vs_official,
                         _depth=_depth + 1,
                         _outer_lookups=merged_lookups,

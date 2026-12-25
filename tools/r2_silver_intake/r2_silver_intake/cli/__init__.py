@@ -18,6 +18,8 @@ import urllib.request
 
 import httpx
 
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
+
 DEFAULT_ACCOUNT_ID = "174055408ff1560e60601c4d12c561c4"
 DEFAULT_RAW_BUCKET = "dad-spicygov-raw"
 DEFAULT_PUBLIC_BASE_URL = "https://dad.spicygov.ai"
@@ -288,7 +290,7 @@ def classify_license(rel_key: str) -> str:
     if any(rel_key.startswith(pref) for pref in COUNTY_PUBLIC_PREFIXES):
         return "public_domain_county"
     if any(marker in low for marker in PRIVATE_LICENSE_MARKERS):
-        return "private_browser_or_terms_restricted"
+        return PRIVATE_RESTRICTED_LICENSE
     if any(marker in low for marker in ACADEMIC_LICENSE_MARKERS):
         return "open_academic_civic"
     return "public_domain_federal"
