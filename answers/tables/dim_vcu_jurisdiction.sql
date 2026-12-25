@@ -52,7 +52,6 @@ SELECT n.canonical_geo_id, n."State_Abbr", n.name AS "Jurisdiction_Name", place_
        d.county_fips_2022, n.county_2020 AS county_fips_2020, n.geo_resolution,
        coalesce(n.kind, vcu_admin_grain(n."State_Abbr", n.name, n.geo_resolution)) AS vcu_admin_grain,
        n.geo_resolution = 'multi_county' AS is_multi_county_vcu, n.is_sub_county AS is_sub_county_vcu,
-       n."State_Abbr" = 'VT' AND n.is_sub_county AND array_has_any(n.years, make_array(2014, 2016, 2020, 2024)) AS vt_shift_quarantine_flag,
        n.years[1] AS first_eavs_year, n.years[-1] AS last_eavs_year, coalesce(array_to_string(n.years, ','), '') AS reporting_years_csv
 FROM named n
 LEFT JOIN dim_county_2022 d ON d.county_fips_2022 = n.county_2022

@@ -1,0 +1,340 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:eavs-clc:odcs:silver_pdf_reports",
+  "version": "1.0.0",
+  "name": "Silver Canonical Official PDF Reports (Summaries & Extracted Tables)",
+  "status": "active",
+  "domain": "election-administration",
+  "dataProduct": "eavs-silver-intake",
+  "description": {
+    "purpose": "Canonical Silver Parquet contract for public-safe official PDF report summaries (*summary*.parquet) and extracted numeric layout/OCR tables (*tables*.parquet) enforcing zero pii_flagged leaks, valid page extraction bounds, non-null extractor metadata, and zero control/replacement-character corruption."
+  },
+  "tags": [
+    "silver",
+    "pdf-reports",
+    "official-documents"
+  ],
+  "customProperties": [
+    {
+      "vendor": "ddk",
+      "property": "mappingProfile",
+      "value": "urn:ddk:odcs:arrow-declaration:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "observerProfile",
+      "value": "urn:ddk:metadata:arrow-odcs:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "layer",
+      "value": "extracted"
+    },
+    {
+      "vendor": "eavs",
+      "property": "silver_family",
+      "value": "pdf_reports"
+    },
+    {
+      "vendor": "eavs",
+      "property": "entity_grain",
+      "value": "voter_aggregate"
+    },
+    {
+      "vendor": "eavs",
+      "property": "visibility",
+      "value": "public"
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_pdf_document_summary",
+      "name": "silver_pdf_document_summary",
+      "physicalName": "silver/v1/pdf_reports/*summary*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Per-document PDF extraction metadata rows emitted by companions/intake/adapters/pdf_tables.py and pdf_ocr.py (PDF_DOCUMENT_SUMMARY_COLUMNS).",
+      "properties": [
+        {
+          "name": "source_r2_key",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Raw R2 provenance key for the source PDF document."
+        },
+        {
+          "name": "source_sha256",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "SHA-256 hex digest of the source PDF document."
+        },
+        {
+          "name": "source_group",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Intake source group slug."
+        },
+        {
+          "name": "source_trust",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "official_or_primary"
+            },
+            {
+              "value": "civic_or_academic_reference"
+            },
+            {
+              "value": "unverified_third_party_mirror"
+            }
+          ],
+          "description": "Provenance trust classification of the PDF source."
+        },
+        {
+          "name": "doc_category",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Analytical document category inferred from path and text preview."
+        },
+        {
+          "name": "page_count",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Total page count reported for the PDF document."
+        },
+        {
+          "name": "extracted_pages",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Number of pages extracted during layout or OCR processing."
+        },
+        {
+          "name": "mean_chars_per_page",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64",
+            "minimum": 0.0
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Average non-whitespace character density per extracted page."
+        },
+        {
+          "name": "needs_ocr",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True when the PDF lacked selectable text and required OCR."
+        },
+        {
+          "name": "pii_flagged",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "Must always be FALSE in public-safe silver/v1/pdf_reports/ outputs."
+        },
+        {
+          "name": "detected_years_json",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "JSON array of election years detected in the PDF preview."
+        },
+        {
+          "name": "table_rows_extracted",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Count of structured numeric table rows emitted for this PDF."
+        },
+        {
+          "name": "title_preview",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Sanitized text preview of the document opening lines."
+        },
+        {
+          "name": "extractor_tool",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Identifier of the Poppler or OCR extractor used."
+        }
+      ],
+      "quality": [
+        {
+          "id": "pdf-summary-no-pii-flagged",
+          "type": "sql",
+          "description": "Zero pii_flagged = TRUE (or NULL) documents may be emitted into public-safe silver/v1/pdf_reports/.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE pii_flagged = TRUE OR pii_flagged IS NULL",
+          "mustBe": 0
+        },
+        {
+          "id": "pdf-summary-extracted-pages-lte-page-count",
+          "type": "sql",
+          "description": "extracted_pages must be non-negative and <= page_count.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE extracted_pages < 0 OR page_count < 0 OR extracted_pages > page_count",
+          "mustBe": 0
+        },
+        {
+          "id": "pdf-summary-no-control-or-replacement-chars",
+          "type": "sql",
+          "description": "title_preview must contain zero ASCII control characters or U+FFFD replacement characters.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE title_preview IS NOT NULL AND regexp_like(title_preview, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
+          "mustBe": 0
+        }
+      ]
+    },
+    {
+      "id": "silver_pdf_table_rows",
+      "name": "silver_pdf_table_rows",
+      "physicalName": "silver/v1/pdf_reports/*tables*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Structured numeric table rows extracted from official PDF reports (PDF_TABLE_ROWS_COLUMNS).",
+      "properties": [
+        {
+          "name": "source_r2_key",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Raw R2 provenance key for the source PDF document."
+        },
+        {
+          "name": "source_sha256",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "SHA-256 hex digest of the source PDF document."
+        },
+        {
+          "name": "source_group",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Intake source group slug."
+        },
+        {
+          "name": "source_trust",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "official_or_primary"
+            },
+            {
+              "value": "civic_or_academic_reference"
+            },
+            {
+              "value": "unverified_third_party_mirror"
+            }
+          ],
+          "description": "Provenance trust classification of the PDF source."
+        },
+        {
+          "name": "doc_category",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Analytical document category inferred from path and text preview."
+        },
+        {
+          "name": "page_num",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "1-based page number from which the table row was extracted."
+        },
+        {
+          "name": "row_index",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "1-based row index within the page."
+        },
+        {
+          "name": "label_col",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "Leading non-numeric row label extracted from the PDF table."
+        },
+        {
+          "name": "cells_json",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "JSON array of raw cell strings in the extracted row."
+        },
+        {
+          "name": "numeric_values_json",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "JSON array of parsed numeric values in the extracted row."
+        },
+        {
+          "name": "is_subtotal_row",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True when label_col matches a total or subtotal pattern."
+        }
+      ],
+      "quality": [
+        {
+          "id": "pdf-tables-no-control-or-replacement-chars",
+          "type": "sql",
+          "description": "label_col must contain zero ASCII control characters or U+FFFD replacement characters.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE label_col IS NOT NULL AND regexp_like(label_col, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
+          "mustBe": 0
+        }
+      ]
+    }
+  ]
+}

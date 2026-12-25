@@ -47,8 +47,11 @@ WITH rates AS (
          q.dropbox_mail_return_share AS state_dropbox_mail_return_share,
          q.dropboxes_per_100k_registered AS state_dropboxes_per_100k_registered,
          p.* EXCEPT ("Year", "State_Abbr"), g.* EXCEPT (county_fips_2022), f.* EXCEPT ("Year", county_fips_2022),
-         a.* EXCEPT ("Year", "State_Abbr"), b.* EXCEPT ("Year", county_fips_2022), h.* EXCEPT ("Year", county_fips_2022),
-         i.* EXCEPT ("Year", "State_Abbr"), w.* EXCEPT ("Year", county_fips_2022), l.* EXCEPT (county_fips_2022),
+         a.* EXCEPT ("Year", "State_Abbr"), b.* EXCEPT ("Year", county_fips_2022), h.* EXCEPT ("Year", county_fips_2022, ces_county_vv_turnout_rate),
+         -- A state where the study found under 20% of people on the voter file wasn't matched to it.
+         unless(coalesce(i.ces_state_vv_turnout_rate, 0) < 0.2, h.ces_county_vv_turnout_rate) AS ces_county_vv_turnout_rate,
+         unless(i.ces_state_vv_turnout_rate < 0.2, i.ces_state_vv_turnout_rate) AS ces_state_vv_turnout_rate,
+         i.* EXCEPT ("Year", "State_Abbr", ces_state_vv_turnout_rate), w.* EXCEPT ("Year", county_fips_2022), l.* EXCEPT (county_fips_2022),
          k.* EXCEPT ("Year", county_fips_2022), t.* EXCEPT ("Year", county_fips_2022),
          CASE WHEN h.ces_is_split IS NOT NULL OR k.shock_is_split IS NOT NULL
               THEN h.ces_is_split IS TRUE OR k.shock_is_split IS TRUE END AS ces_geo_bridged_ct_flag,

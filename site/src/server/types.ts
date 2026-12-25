@@ -1,3 +1,4 @@
+import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
@@ -295,6 +296,8 @@ export interface TableSummary {
   rows: number;
   sizeBytes: number;
   columnCount: number;
+  /** Who released the original data. */
+  publishers: string[];
 }
 
 export interface DataLibraryResponse {
@@ -306,7 +309,15 @@ export interface DataLibraryResponse {
 
 export interface TableDetailResponse extends TableSummary {
   releaseId: string;
-  limitations: string;
+  rowMeaning: string;
+  warnings: string[];
+  technicalNotes: string[];
+  sources: CatalogPublisher[];
+  /** Tables in this library that it was made from. */
+  madeFrom: Array<{ alias: string; name: string }>;
+  geography: string;
+  years: string;
+  citation: string;
   origin: string;
   columns: Array<{ name: string; type: string; description: string }>;
   /** True when a column in the table states the license of each row. */
@@ -565,7 +576,6 @@ export interface VcuJurisdictionRow {
   reportingPct?: number | null;
   reportingTier?: string | null;
   hasUpstreamErrataFlag?: boolean;
-  vtShiftQuarantineFlag: boolean;
   /** Set when the federal file's numbers for this office are wrong and left out. */
   heldBack: HeldBack | null;
   smallNSuppressedFlag: boolean;
@@ -705,13 +715,12 @@ export interface CountyDetailResponse {
   registryIsPartialCountyFeed?: boolean;
   registryCoveredJurisdictionName?: string | null;
   pworkerStatutoryFloorFlag?: boolean;
-  vtShiftQuarantineFlag?: boolean;
   heldBack: HeldBack | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   unknowns?: string[];
   /** The largest place whose voters the county's numbers miss, because it crosses county lines. */
-  leftOut: { id: string; name: string; registeredVoters: number; others: number } | null;
+  crossingCity: { id: string; name: string; registeredVoters: number; others: number } | null;
   constituentVcus?: Array<VcuJurisdictionRow & { shown: Record<string, string> }>;
   /** Set when the reader asked for a year this county has no data for. */
   missingYear: number | null;

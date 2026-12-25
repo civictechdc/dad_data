@@ -344,7 +344,7 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
                           </td>
                           <td className="font-mono-data">
                             {d.eavsPaperless !== null ? d.eavsPaperless : (
-                              <span className="text-[var(--ink-muted)]">Not reported</span>
+                              <span className="text-[var(--ink-muted)]">No number</span>
                             )}
                           </td>
                           <td

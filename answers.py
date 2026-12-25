@@ -27,6 +27,7 @@ import fnmatch
 from functools import cache
 from hashlib import sha256
 from importlib import resources
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -64,8 +65,10 @@ SQL_TYPES = {
 # What says which place a row is about. The first that a table has counts.
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
 TIME_LIMIT = 30 * 60  # seconds. A build takes 2 to 5 minutes, but DocSpec has hung once.
+UNUSED = "unused_corrections"
 FINISHED = "finished.json"  # written beside the tables when all of them are built and checked
 REASONS = HERE / "checked_answers.csv"
+TABLE_CORRECTIONS = HERE / "assets" / "table_corrections.csv"
 REASON_LISTS = ["table", "years", "state_abbr", "item"]
 READ = re.compile(r"(?<!DISTINCT )\b(?:FROM|JOIN)\s+([a-z]\w*)")
 
@@ -157,6 +160,61 @@ def source_sql(name: str, files: list[tuple[str, pa.Schema, Path]]) -> str:
     keep = " AND ".join(f'"{key}" IS NOT NULL' for key in SOURCES[name].get("keys", keys))
     body = "\nUNION ALL\n".join(selects)
     return f"SELECT * FROM (\n{body}\n) s WHERE {keep}" if keep else body
+
+
+def literal(value: str) -> str:
+    """The SQL for a value in `table_corrections.csv`. Empty means there is no value."""
+    if value in ("", "true", "false") or re.fullmatch(r"\d+", value):
+        return value or "NULL"
+    return "'" + value.replace("'", "''") + "'"
+
+
+@cache
+def corrections(name: str) -> list[tuple[str, dict[str, str], str]]:
+    """What `table_corrections.csv` fixes in a table: the wrong rows, the new values, the line.
+
+    A line for several years or states gives one fix for each, so that each is checked for use.
+    """
+    lines = pd.read_csv(TABLE_CORRECTIONS, dtype=str, keep_default_na=False)
+    if unknown := set(lines["table"]) - SOURCES.keys() - TABLES.keys():
+        raise ValueError(f"table_corrections.csv names unknown tables: {sorted(unknown)}")
+    fixes = []
+    for line in lines[lines["table"] == name].itertuples():
+        columns = line.column.split(";")
+        was, value = line.was.split(";"), line.value.split(";")
+        held = [
+            f'"{c}" IS NOT DISTINCT FROM {literal(v)}' for c, v in zip(columns, was, strict=True)
+        ]
+        new = {c: literal(v) for c, v in zip(columns, value, strict=True)}
+        keys = [key.split("=") for key in line.key.split(";")]
+        for values in product(*(listed.split("|") for _, listed in keys)):
+            row = list(zip((column for column, _ in keys), values, strict=True))
+            wrong = [f'"{c}" = {literal(v)}' for c, v in row] + held
+            place = ";".join(f"{c}={v}" for c, v in row)
+            fixes.append((" AND ".join(wrong), new, f"{place} {line.column}"))
+    return fixes
+
+
+def corrected(name: str) -> str:
+    """The SQL that puts the values from `table_corrections.csv` in a table."""
+    changes = {}
+    for wrong, new, _ in corrections(name):
+        for column, value in new.items():
+            changes.setdefault(column, []).append(f"WHEN {wrong} THEN {value}")
+    values = [f'CASE {" ".join(w)} ELSE "{c}" END AS "{c}"' for c, w in changes.items()]
+    columns = ", ".join(f'"{column}"' for column in changes)
+    return f"SELECT * EXCEPT ({columns}), {', '.join(values)} FROM uncorrected_{name}"
+
+
+def unused_corrections(names: list[str]) -> str:
+    """The SQL for the lines of `table_corrections.csv` that no row needs any more."""
+    lines = [
+        f"SELECT {literal(f'{name} {line}')} AS line WHERE NOT EXISTS "
+        f"(SELECT 1 FROM uncorrected_{name} WHERE {wrong})"
+        for name in names
+        for wrong, _, line in corrections(name)
+    ]
+    return "\nUNION ALL\n".join(lines)
 
 
 def matches(path: Path, pattern: str) -> bool:
@@ -252,8 +310,7 @@ def contract_columns(name: str) -> list[dict]:
     return columns
 
 
-def output(name: str, folder: Path) -> dict:
-    declared = contract_columns(name)
+def output(name: str, folder: Path, declared: list[dict]) -> dict:
     columns = []
     for column in declared:
         value = f'CAST("{column["name"]}" AS {PHYSICAL_TO_SQL[column["physicalType"]]})'
@@ -329,6 +386,9 @@ def job(
             raise ValueError(
                 f"{above[-1] if above else 'the request'} reads unknown table {name!r}"
             )
+        if corrections(name):
+            steps.append({**step, "name": f"uncorrected_{name}", "materialize": True})
+            step = {"name": name, "sql": corrected(name)}
         steps.append(step)
         done.add(name)
 
@@ -349,13 +409,18 @@ def job(
         reads = uses[step["name"]] + (step["name"] in names)
         if step["name"] in TABLES and "sql" in step and reads > 1:
             step["materialize"] = True
+    outputs = [output(name, folder, contract_columns(name)) for name in names]
+    if fixed := [name for name in done if corrections(name) and name not in missing]:
+        steps.append({"name": UNUSED, "sql": unused_corrections(sorted(fixed))})
+        line = {"name": "line", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1}
+        outputs.append(output(UNUSED, work, [line]))
     return {
         "id": "answers",
         "scratch": str(work.resolve()),
         "functions": [{"path": str(ROOT / "functions")}],
         "inputs": inputs,
         "steps": steps,
-        "outputs": [output(name, folder) for name in names],
+        "outputs": outputs,
     }
 
 
@@ -466,8 +531,9 @@ def recipe() -> str:
         HERE / "contracts",
         ROOT / "functions",
         ROOT / "shared",
+        ROOT / "sources",
     )
-    files = [ROOT / "answers.py", ROOT / "uv.lock", HERE / "sources.json"]
+    files = [ROOT / "answers.py", ROOT / "read.py", ROOT / "uv.lock", HERE / "sources.json"]
     files += [path for folder in folders for path in folder.rglob("*") if path.suffix != ".pyc"]
     digest = sha256()
     for path in sorted(path for path in files if path.is_file()):
@@ -479,6 +545,13 @@ def finished(folder: Path) -> dict:
     """What a finished build is made of: how it was made, and the checksum of each table."""
     tables = {n: sha256((folder / f"{n}.parquet").read_bytes()).hexdigest() for n in CONTRACTS}
     return {"recipe": recipe(), "tables": tables}
+
+
+def files_read(planned: dict) -> dict[str, str]:
+    """The checksum of each file that has one place in the published data, such as the survey."""
+    own = {f"{name}_file_0" for name, source in SOURCES.items() if "path" in source}
+    paths = [Path(table["path"]) for table in planned["inputs"] if table["name"] in own]
+    return {path.name: sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
@@ -560,8 +633,8 @@ def main() -> None:
     made_by = recipe()  # before the build, so an edit made during it doesn't count
     planned = job(args.data, folder, scratch, names, find_files, args.allow_missing)
     spec.write_text(json.dumps(planned, indent=1))
-    for name in names:
-        (folder / f"{name}.parquet").unlink(missing_ok=True)
+    for table in planned["outputs"]:
+        Path(table["path"]).unlink(missing_ok=True)
     command = [DOCSPEC, "--limits", str(HERE / "limits.json"), "job", "--spec", str(spec)]
     try:
         done = subprocess.run(
@@ -578,13 +651,15 @@ def main() -> None:
     if set(names) != set(CONTRACTS):
         print("The rules run only when every table is built.")
         return
-    if found := wrong_rows(folder):
+    unused = pq.read_table(scratch / f"{UNUSED}.parquet")["line"].to_pylist()
+    if found := wrong_rows(folder) + [f"table_corrections.csv: nothing needs {u}" for u in unused]:
         print("\nThese rows look wrong:", *found, sep="\n")
         # Numbers that need a missing file are empty, which can look wrong.
         if not args.allow_missing:
             sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
     if not args.allow_missing:
-        record.write_text(json.dumps(finished(folder) | {"recipe": made_by}, indent=1))
+        made = finished(folder) | {"recipe": made_by, "read": files_read(planned)}
+        record.write_text(json.dumps(made, indent=1))
 
 
 if __name__ == "__main__":

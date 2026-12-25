@@ -255,22 +255,19 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
   assert.ok(wi.vcuAvailable, 'WI must report vcuAvailable=true');
   const cityMke = mke.constituentVcus?.find((v) => v.canonicalGeoId === 'WI_53000');
   assert.ok(cityMke && cityMke.isMultiCountyVcu, 'Milwaukee County must surface multi-county City of Milwaukee');
-  assert.match((mke.unknowns ?? []).join(' '), /City of Milwaukee/i);
+  assert.match(mke.crossingCity!.name, /Milwaukee/i);
 });
 
-test('Invariant 6: Vermont 2024 keeps statewide rates intact via timeseries fallback while sub-state shift rows stay quarantined', async () => {
+test('Invariant 6: Vermont 2024 has a rate for the state and counts for its counties', async () => {
   const [vt, chittenden] = await Promise.all([
     getStateDetail('VT', 2024),
     getCountyDetail('50007', 2024),
   ]);
   assert.ok(vt && chittenden);
-  const mail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
+  const rejection = vt.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.ok(rejection.value! > 0.001 && rejection.value! < 0.005, 'the towns whose mail counts fit each other');
   const purge = vt.measures.find((m) => m.key === 'purge_rate');
-  assert.ok(mail && mail.value !== null && mail.value > 0, 'VT 2024 statewide mail_rejection_rate must be populated');
   assert.ok(purge && purge.value !== null && purge.value > 0, 'VT 2024 statewide purge_rate must be populated');
 
-  assert.equal(chittenden.vtShiftQuarantineFlag, true);
-  assert.equal(chittenden.registeredVoters, null);
-  assert.equal(chittenden.turnoutTotal, null);
-  assert.match((chittenden.unknowns ?? []).join(' '), /VT_S_TOWN_FIPS_SHIFT/);
+  assert.ok(chittenden.registeredVoters! > chittenden.turnoutTotal! && chittenden.turnoutTotal! > 0);
 });

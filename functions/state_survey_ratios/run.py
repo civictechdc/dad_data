@@ -12,6 +12,27 @@ from eavs.state_topic_metrics import (
 import pandas as pd
 
 KEYS = ["Year", "State_Abbr"]
+# Counts that are published as filed. The rules above only check how many offices are behind a rate.
+# They need nine tenths of the voters behind them, as every other total does (functions/few_answered).
+MIN_ANSWERED = 0.9
+COUNTS = ("pworker_tot", "pworker_new", "sdr_tot")
+RATES = ("uocava_return_rate", "uocava_count_rate", "uocava_rejection_rate")
+
+
+def without_partial_counts(result, survey):
+    """Leaves out a state's count when the offices that gave it hold too few of its voters."""
+    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1)
+    for name in COUNTS:
+        if name not in survey:
+            continue
+        answered = voters.where(survey[name].notna(), 0).groupby([survey[key] for key in KEYS])
+        share = answered.sum() / voters.groupby([survey[key] for key in KEYS]).sum()
+        # A state without any count of voters can't be judged.
+        behind = pd.Series(
+            pd.MultiIndex.from_frame(result[KEYS]).map(share), index=result.index
+        ).fillna(1)
+        result[name] = result[name].where(behind >= MIN_ANSWERED)
+    return result
 
 
 @table_function
@@ -43,4 +64,8 @@ def state_survey_ratios(tables, parameters):
     for part in parts:
         new = [name for name in part.columns if name not in result.columns]
         result = result.merge(part[[*KEYS, *new]], on=KEYS, how="left")
+    result = without_partial_counts(result, survey)
+    # More ballots can't come back than went out. One of the two counts is wrong.
+    for name in RATES:
+        result[name] = result[name].where(result[name] <= 1)
     return result.reindex(columns=columns)

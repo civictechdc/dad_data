@@ -31,6 +31,7 @@ import {
   str,
   type CoreStore,
   SURVEY_ITEM_YEAR,
+  usableIn,
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
 import type { RateKey } from './offices.js';
@@ -79,7 +80,7 @@ const CONFIGS: Record<string, PageConfig> = {
     sources: (years) => [
       `Federal election survey (EAVS), Section A, ${years}`,
       'ERIC membership records',
-      'Census moves and CDC death records',
+      'Moves from tax returns (IRS) and deaths (Census Bureau)',
       'State voting rules, year by year',
     ],
     limitations: [
@@ -87,7 +88,7 @@ const CONFIGS: Record<string, PageConfig> = {
       'States differ in when they mark a voter inactive before taking them off the list.',
     ],
     methodNote:
-      'We divide everyone taken off the list by everyone registered. Then we compare that with how many people we would expect to move or die, using Census and CDC records.',
+      'We divide everyone taken off the list by everyone registered. Then we compare that with how many people we would expect to move or die, using tax returns and Census Bureau records.',
   },
   provisional: {
     tileMeasure: 'provisional_rejection_per_1k',
@@ -175,7 +176,8 @@ export function nationalTotals(store: CoreStore) {
       .map(([, r]) => r);
   const abroad = forStates(store.mart1ByStateYear);
   const late = computeQuantiles(abroad.map((r) => cleanNumeric(r.eavs_uocava_late_rejection_share, { maxRate: 1 })));
-  const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null);
+  // The same places as in the national rate, so that a part is never counted where its whole is not.
+  const usable = (key: RateKey) => counties.filter((c) => getMetricFromCounty(c, key).value !== null && usableIn(store, c.stateAbbr, yr, key) !== null);
   const national = (key: RateKey) => {
     const { value, numerator, denominator, counties } = nationalRate(store, yr, key);
     return { rate: value, numerator: numerator ?? 0, denominator: denominator ?? 0, matchedCount: counties };
@@ -337,7 +339,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'People taken off the list',
         value: formatCompactNumber(t.removed.numerator),
-        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters` : 'No usable number',
+        detail: t.removed.rate !== null ? `${capitalize(perHundred(t.removed.rate))} registered voters, in the places with usable numbers` : 'No usable number',
         technical: `${n(t.removed.numerator)} of ${n(t.removed.denominator)} registered (EAVS ${SURVEY_ITEM_YEAR} A12a ÷ A1a)`,
       },
       {
@@ -349,7 +351,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'States that left ERIC',
         value: countOf(exits.length, 'state'),
-        detail: exits.length > 0 ? `Stopped sharing voter lists with other states, ${yearSpan(exits)}` : `By the end of ${t.yr}`,
+        detail: exits.length > 0 ? `Stopped sharing voter lists through ERIC, ${yearSpan(exits)}` : `By the end of ${t.yr}`,
         technical: `Effective exit dates to the end of ${t.yr}, eric_membership_timeline.csv`,
       },
       {

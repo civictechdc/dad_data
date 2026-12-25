@@ -6,7 +6,6 @@ export const COUNTY_AND_BOARD_EAVS_STATES = new Set(['IL', 'MO']);
 export const MUNICIPALITY_AND_COUNTY_ADMIN_STATES = new Set(['MI']);
 export const STATEWIDE_EAVS_STATES = new Set(['AK']);
 export const STATEWIDE_EAVS_ONLY_STATES = STATEWIDE_EAVS_STATES;
-export const VT_SHIFT_YEARS = new Set([2014, 2016, 2020, 2024]);
 export const KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS: Readonly<Record<string, string>> = {
   '25017': 'Cambridge',
   '25025': 'Boston',
@@ -15,75 +14,8 @@ export const KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS: Readonly<Record<string, string
 };
 
 /**
- * Primary county FIPS (largest resident population share) for Wisconsin's 58 multi-county
- * municipalities whose EAVS filings carry `county_fips_2022 = null` and are excluded from
- * single-county rollups. Used only to display multi-county cities on their primary county's
- * town table with an explicit "excluded from county rollup" badge — never folded into county sums.
- */
-export const WI_MULTI_COUNTY_PRIMARY_COUNTY: Readonly<Record<string, string>> = {
-  WI_53000: '55079', // City of Milwaukee -> Milwaukee County
-  WI_05450: '55079', // Village of Bayside -> Milwaukee County
-  WI_02375: '55087', // City of Appleton -> Outagamie County
-  WI_22300: '55035', // City of Eau Claire -> Eau Claire County
-  WI_35950: '55009', // Village of Howard -> Brown County
-  WI_83975: '55055', // City of Watertown -> Jefferson County
-  WI_26982: '55139', // Village of Fox Crossing -> Winnebago County
-  WI_38800: '55087', // City of Kaukauna -> Outagamie County
-  WI_49675: '55141', // City of Marshfield -> Wood County
-  WI_50825: '55139', // City of Menasha -> Winnebago County
-  WI_33000: '55131', // City of Hartford -> Washington County
-  WI_68275: '55093', // City of River Falls -> Pierce County
-  WI_32790: '55015', // Village of Harrison -> Calumet County
-  WI_11200: '55101', // City of Burlington -> Racine County
-  WI_86925: '55127', // City of Whitewater -> Walworth County
-  WI_55050: '55133', // Village of Mukwonago -> Waukesha County
-  WI_84425: '55027', // City of Waupun -> Dodge County
-  WI_03225: '55003', // City of Ashland -> Ashland County
-  WI_41525: '55017', // Village of Lake Hallie -> Chippewa County
-  WI_56925: '55135', // City of New London -> Waupaca County
-  WI_22575: '55105', // City of Edgerton -> Rock County
-  WI_16450: '55021', // City of Columbus -> Columbia County
-  WI_06925: '55047', // City of Berlin -> Green Lake County
-  WI_39300: '55131', // Village of Kewaskum -> Washington County
-  WI_39525: '55071', // City of Kiel -> Manitowoc County
-  WI_65675: '55009', // Village of Pulaski -> Brown County
-  WI_89150: '55009', // Village of Wrightstown -> Brown County
-  WI_06300: '55025', // Village of Belleville -> Dane County
-  WI_09925: '55045', // City of Brodhead -> Green County
-  WI_28675: '55127', // Village of Genoa City -> Walworth County
-  WI_88150: '55021', // City of Wisconsin Dells -> Columbia County
-  WI_12225: '55025', // Village of Cambridge -> Dane County
-  WI_17950: '55043', // City of Cuba City -> Grant County
-  WI_76625: '55017', // City of Stanley -> Chippewa County
-  WI_66150: '55027', // Village of Randolph -> Dodge County
-  WI_10075: '55025', // Village of Brooklyn -> Dane County
-  WI_76300: '55093', // Village of Spring Valley -> Pierce County
-  WI_16150: '55019', // City of Colby -> Clark County
-  WI_00100: '55019', // City of Abbotsford -> Clark County
-  WI_56450: '55131', // Village of Newburg -> Washington County
-  WI_49400: '55135', // City of Marion -> Waupaca County
-  WI_55200: '55043', // Village of Muscoda -> Grant County
-  WI_33500: '55043', // Village of Hazel Green -> Grant County
-  WI_81075: '55005', // Village of Turtle Lake -> Barron County
-  WI_08125: '55065', // Village of Blanchardville -> Lafayette County
-  WI_68900: '55063', // Village of Rockland -> La Crosse County
-  WI_07600: '55115', // Village of Birnamwood -> Shawano County
-  WI_82900: '55103', // Village of Viola -> Richland County
-  WI_53950: '55043', // Village of Montfort -> Grant County
-  WI_45325: '55043', // Village of Livingston -> Grant County
-  WI_20450: '55019', // Village of Dorchester -> Clark County
-  WI_56350: '55017', // Village of New Auburn -> Chippewa County
-  WI_60075: '55123', // Village of Ontario -> Vernon County
-  WI_40750: '55133', // Village of Lac La Belle -> Waukesha County
-  WI_13300: '55103', // Village of Cazenovia -> Richland County
-  WI_19850: '55123', // Village of De Soto -> Vernon County
-  WI_81850: '55073', // Village of Unity -> Marathon County
-  WI_51875: '55141', // Village of Milladore -> Wood County
-};
-
-/**
- * Distinguishes material missing-population partial county rollups (e.g., Wisconsin's
- * `partial_dropped_mcds_material` where 15.5% of voters live in excluded multi-county cities)
+ * Distinguishes material missing-population partial county rollups (such as New York's
+ * `partial_dropped_mcds_material` before 2010, when New York City reported as one office)
  * from minor intra-county sub-item NAs (`partial_intra_county` with `droppedMuniVoterShare === 0`,
  * such as Cook County IL or Jackson County MO) so healthy major counties are not hidden from
  * Explore `hideErrata` or `buildFindings`.
@@ -253,7 +185,7 @@ export function classifyVsPeers(
   if (value === null || !Number.isFinite(value)) {
     return {
       status: 'not_reported',
-      label: 'Not reported',
+      label: 'No number',
       value: null,
       peerMedian: q?.median ?? null,
       peerP25: q?.p25 ?? null,
@@ -647,7 +579,7 @@ export function formatMeasureValue(
   value: number | null,
   unit: MeasureUnit,
 ): string {
-  if (value === null || !Number.isFinite(value)) return 'Not reported';
+  if (value === null || !Number.isFinite(value)) return 'No number';
   switch (unit) {
     case 'percent': {
       const pct = value * 100;
@@ -778,7 +710,7 @@ export function normalizeVcuSearchBaseName(displayName: string): string {
 }
 
 export function formatCompactNumber(n: number | null): string {
-  if (n === null || !Number.isFinite(n)) return 'Not reported';
+  if (n === null || !Number.isFinite(n)) return 'No number';
   if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (Math.abs(n) >= 10_000) return `${Math.round(n / 1_000).toLocaleString('en-US')}k`;
   return Math.round(n).toLocaleString('en-US');

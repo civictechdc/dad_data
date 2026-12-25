@@ -11,13 +11,15 @@ contents, so nothing online is overwritten and every earlier release keeps worki
 A release stops when a rule in `answers/contracts` names a wrong row, or when a table lost or changed
 more than DDK's comparison allows against the live one. `expected_changes.json` gives the reason for
 each change that is meant, by table, in the form that `ddk compare --accept` reads. Its `base` is the
-live file it was written for, so a reason never covers a later release.
+live file it was written for and its `file` the new one, so a reason never covers a later release or a
+later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
 import argparse
+from collections import Counter
 from collections.abc import Callable, Iterable
 from hashlib import sha256
 import json
@@ -41,6 +43,7 @@ from ddk.publication import (
     verify_http_consumer_readback,
 )
 from ddk.table_compare import compare_tables, comparison_diagnostics
+import httpx
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, finished, wrong_rows
@@ -54,8 +57,22 @@ RELEASES = DESTINATION["release_prefix"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
+SURVEY_RUN = ROOT / "out" / "data"
+# The survey's own files, and the contract in `sources/` that reads each one.
+SURVEY_FILES = {"timeseries": "survey_counts", "eavs_geo_bridge": "survey_place_codes"}
 GROUPS = ("state_abbr", "state_po", "year")  # every value of these must survive, in any case
-ONLINE = CloudflareR2StorageAdapter(bucket="public", public_base_url=SITE)
+
+
+def whole_answer(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple:
+    """Ask the public site for a file. DDK's own reader cuts it off at 8 MiB and doesn't say so."""
+    headers = headers | {"Accept-Encoding": "identity"}
+    answer = httpx.request(method, url, headers=headers, content=body, timeout=timeout)
+    return answer.status_code, dict(answer.headers), answer.content
+
+
+ONLINE = CloudflareR2StorageAdapter(
+    bucket="public", public_base_url=SITE, http_transport=whole_answer, timeout_seconds=120
+)
 
 
 def release(storage: Any, release_id: str) -> tuple[dict, dict]:
@@ -261,7 +278,19 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     return new
 
 
-def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path]) -> list[str]:
+def live_keys(descriptor: dict) -> dict[str, list[str]]:
+    """What identifies a row in each published table, by the table's name."""
+    names = {table["table_name"]: table["contract_object"] for table in descriptor["tables"]}
+    keys: dict[str, list[str]] = {}
+    for key in descriptor["identities"]:
+        # Some tables have a second key, such as a district's name. The first is the contract's.
+        keys.setdefault(names[key["dataset"]], [part["path"][0]["field"] for part in key["fields"]])
+    return keys
+
+
+def unexpected_changes(
+    storage: Any, live: dict[str, list], files: Iterable[Path], live_keys: dict[str, list[str]]
+) -> list[str]:
     """What each new file lost or changed against the live one, whose address is in `live`."""
     expected = json.loads(EXPECTED.read_text())
     lines = []
@@ -269,21 +298,31 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
         for file in files:
             old = Path(folder) / file.name
             old.write_bytes(storage.get_bytes(live[file.stem][0]["remote_key"]))
-            # Tables made elsewhere don't say what identifies a row, so they get only the group checks.
-            built_here = file.stem in CONTRACTS
+            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
+            # Without a key, a table gets only the group checks.
             keys = (
                 [c["name"] for c in contract_columns(file.stem) if c.get("primaryKey")]
-                if built_here
-                else []
+                if file.stem in CONTRACTS
+                else live_keys.get(file.stem, [])
             )
-            names = [n for n in pq.read_schema(old).names if n in pq.read_schema(file).names]
+            reasons = expected.get(file.stem)
+            if reasons:
+                # A reason was written next to one new file. After any later change it is read again.
+                reasons, digest = dict(reasons), sha256(file.read_bytes()).hexdigest()
+                if reasons.pop("file", None) != digest:
+                    lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
             found = compare_tables(
                 old,
                 file,
                 groups=[name for name in names if name.lower() in GROUPS],
                 keys=keys,
-                acceptances=expected.get(file.stem),
+                acceptances=reasons,
             )
+            if found.accepted:
+                # A reason covers a column and a state, not a number, so say how much it covers.
+                covered = Counter(reason.reason for _, reason in found.accepted)
+                print(f"{file.stem}, changes that have a reason:")
+                print(*(f"  {n}: {reason}" for reason, n in covered.most_common()), sep="\n")
             if found.findings:
                 lines.append(f"{file.stem}, against the live file {found.base_sha256}:")
                 lines += [
@@ -291,6 +330,45 @@ def unexpected_changes(storage: Any, live: dict[str, list], files: Iterable[Path
                     for line in comparison_diagnostics(found, file)
                 ]
     return lines
+
+
+def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str]:
+    """What was made from another version of a table than the release has.
+
+    `read` holds the checksum of each published file that the answer tables were built from.
+    """
+    released = {Path(member["url"]).name: member for group in members for member in group}
+    lines = [
+        f"the answer tables: {name} {digest}, not {released[name]['sha256']}"
+        for name, digest in sorted(read.items())
+        if name in released and digest != released[name]["sha256"]
+    ]
+    for path in sorted((ROOT / "sources").glob("*.json")):
+        for server in json.loads(path.read_text()).get("servers", []):
+            address = server.get("location", "")
+            current = released.get(Path(address).name, {"url": address})["url"]
+            if address.startswith(f"{SITE}/") and current != address:
+                lines.append(f"{path.name}: {address}, not {current}")
+    return lines
+
+
+def unchecked_survey(survey: Path, data: Path) -> list[str]:
+    """What is missing from a run of the survey rules on this survey file.
+
+    `ddk run` leaves tables in `data` only when every rule passes.
+    """
+    record = data / f"{SURVEY_FILES[survey.stem]}.downloads.json"
+    read = json.loads(record.read_text()) if record.exists() else []
+    if sha256(survey.read_bytes()).hexdigest() not in {file["sha256"] for file in read}:
+        return [f"the last run read another {survey.name}"]
+    names = [path.stem for path in (ROOT / "sources").glob("survey_*.json")] + ["split_cities"]
+    tables = {name: data / f"{name}.parquet" for name in sorted(names)}
+    read_at = record.stat().st_mtime
+    return [
+        f"{name} was not built from it"
+        for name, table in tables.items()
+        if not table.exists() or table.stat().st_mtime < read_at
+    ]
 
 
 class Rehearsal(LocalFilesystemStorageAdapter):
@@ -366,25 +444,38 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
         for name in CONTRACTS:
             shutil.copy(folder / f"{name}.parquet", tables)
         record = folder / FINISHED
-        if not record.exists() or json.loads(record.read_text()) != finished(tables):
+        made = json.loads(record.read_text()) if record.exists() else {}
+        read = made.pop("read", {})
+        if made != finished(tables):
             sys.exit(
                 "Nothing was published. These tables aren't from a finished build of this version. "
                 "Run answers.py without --allow-missing."
             )
         files = [Path(shutil.copy(file, others)) for file in carried]
-        return publish_copies(storage, tables, output, files)
+        for file in files:
+            if file.stem in SURVEY_FILES and (found := unchecked_survey(file, SURVEY_RUN)):
+                sys.exit(
+                    "\n".join(["Nothing was published. Run the survey rules on this file:", *found])
+                )
+        return publish_copies(storage, tables, output, files, read)
 
 
-def publish_copies(storage: Any, folder: Path, output: Path, carried: Iterable[Path]) -> str:
+def publish_copies(
+    storage: Any, folder: Path, output: Path, carried: Iterable[Path], read: dict[str, str]
+) -> str:
     pointer = storage.get_bytes(POINTER)
     live = json.loads(pointer)
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
+    if found := old_sources((table["members"] for table in descriptor["tables"]), read):
+        sys.exit(
+            "\n".join(["Nothing was published. These read another version of a table:", *found])
+        )
     if found := wrong_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
-    if found := unexpected_changes(storage, before, new.values()):
+    if found := unexpected_changes(storage, before, new.values(), live_keys(descriptor)):
         advice = f"Correct each one, or give its reason in {EXPECTED.name}."
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])

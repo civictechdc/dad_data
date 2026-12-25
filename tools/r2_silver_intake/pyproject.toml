@@ -1,0 +1,41 @@
+[project]
+name = "r2-silver-intake"
+version = "0.1.0"
+description = "R2 raw-to-Silver election intake, ODCS v3.2.0 SQL quality gate, blind audit, private enclave, and provenance reconciliation toolkit"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@c299ddd27a1e8b3650c6cb631015586d98cc0434",
+    "duckdb>=1.1.0",
+    "httpx>=0.27.0",
+    "loguru>=0.7.0",
+    "pandas>=2.2,<3",
+    "pyarrow>=18.0.0",
+    "python-calamine>=0.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "openpyxl>=3.1.0",
+    "pytest>=8.0.0",
+    "ruff>=0.9.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["r2_silver_intake"]
+force-sort-within-sections = true

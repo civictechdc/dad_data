@@ -321,7 +321,7 @@ function mailRule(store: CoreStore): PlaceRule {
           'Federal election survey, ballot-fixing questions',
           fixDir === null ? null : fixDir === 'fell',
           c.mailCureSuccess === null || fixBase === null || fixDir === null
-            ? 'The county did not report how many voters fixed a problem with their ballot.'
+            ? 'The federal survey has no number from the county of voters who fixed a problem with their ballot.'
             : `${fixDir === 'fell' ? 'Fewer' : fixDir === 'rose' ? 'More' : 'About as many'} voters with a ballot problem got it fixed ${fixDir === 'steady' ? 'as' : 'than'} ${than}: ${perHundredShort(c.mailCureSuccess)}, compared with ${perHundredShort(fixBase)}.`,
           `eavs_mail_cure_success_rate=${formatMeasureValue(c.mailCureSuccess, 'percent')} vs ${formatMeasureValue(fixBase, 'percent')} (${before ? `same county, ${before.year}` : 'similar-county median'}).`,
         ),
@@ -420,7 +420,7 @@ function removalsRule(store: CoreStore): PlaceRule {
       return [
         makeCheck(
           'expected-moves',
-          'Census and death records',
+          'Moves from tax returns (IRS) and deaths (Census Bureau)',
           aboveChurn,
           c.purgeChurnRatio === null || !ratioQ
             ? 'We have no estimate of how many voters here moved or died.'
@@ -920,7 +920,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
     ),
     makeCheck(
       'expected-moves',
-      'Census and death records',
+      'Moves from tax returns (IRS) and deaths (Census Bureau)',
       higher(churnLeft, churnStayed),
       churnLeft === null || churnStayed === null
         ? 'We have no estimate of expected moves and deaths for one of the groups.'

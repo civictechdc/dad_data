@@ -1,0 +1,522 @@
+"""Unit tests for Wave 1A DRY schema extraction and Parquet writer core."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import time
+from xml.sax.saxutils import escape
+import zipfile
+
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+from r2_silver_intake.intake import (
+    SCHEMA_CATALOG_COLUMNS,
+    canonical_header_sig,
+    detect_pii_columns,
+    probe_bytes_sample,
+    probe_manifest_entries,
+    sniff_csv_header_and_dialect,
+    sniff_magic_format,
+    validate_table_columns,
+    write_silver_parquet,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    detect_excel_header_row,
+    is_headerless_first_row,
+    parse_excel_workbook_tabular,
+    parse_tar_bundle_tabular,
+    read_excel_workbook_calamine,
+    stream_tar_csv_bundle,
+)
+
+
+def test_magic_format_ignores_misleading_extensions() -> None:
+    # XLSX bytes disguised with .pdf filename (matches NV 2026 polling files).
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    assert sniff_magic_format(buf.getvalue(), "nv_2026_polls_20783.pdf") == "xlsx"
+
+    # TSV bytes disguised as .txt (matches MT 2026G precinct file).
+    tsv = b"County ID\tCounty\tPrecinct\tRace\tVotes\n01\tBEAVERHEAD\tP01\tSEN\t41\n"
+    assert sniff_magic_format(tsv, "mt_2026g.txt") == "tsv"
+
+    # GZIP-wrapped CSV with UTF-8 BOM (matches NV 2024 precinct file).
+    gz_csv = gzip.compress(
+        b"\xef\xbb\xbfJurisdiction,Precinct,Race,Candidate,Votes\nA,P1,Gov,X,1\n"
+    )
+    assert sniff_magic_format(gz_csv, "nv_2024_prec.csv.gz") == "csv"
+
+    # Binary PNG/XZ/null-heavy files and Quarto prose must NEVER misclassify as CSV/TSV.
+    assert sniff_magic_format(b"\x89PNG\r\n\x1a\n\x00\t\t\trest", "chart.png") == "png"
+    assert sniff_magic_format(b"\xfd7zXZ\x00\t\t\trest", "archive.xz") == "xz"
+    assert sniff_magic_format(b"# Title\nSome prose, with commas, here.\n", "doc.qmd") == "text_doc"
+
+    # Dominion JSON CVR containing both "Contests" and "Sessions" must route to cvr_canonical!
+    dom_json = json.dumps(
+        {"Version": "5.5", "Sessions": [{"TabulatorId": 1, "Original": {"Contests": []}}]}
+    ).encode("utf-8")
+    r_dom = probe_bytes_sample(dom_json, r2_key="mi/alcona_CvrExport_0.json.gz", sha256="e" * 64)
+    assert r_dom.vendor_hint == "dominion_json_cvr"
+    assert r_dom.route == "cvr_canonical"
+
+    # P0-6: Private local host paths in raw JSON previews must be redacted before storage.
+    leaked_json = ('{"output_dir": "/' + "Users" + '/alice/Work/data"}').encode("utf-8")
+    r_priv = probe_bytes_sample(leaked_json, r2_key="raw/status.json", sha256="f" * 64)
+    assert "REDACTED_LOCAL_PATH" in r_priv.sample_preview
+    assert "/Users/" not in r_priv.sample_preview
+
+    # P0-1: Dominion 4-row CSV with CvrNumber/TabulatorNum on row 3 must route to cvr_canonical.
+    dom_r3 = (
+        "Clark County 2026 Primary,,,,\n"
+        ",,President,,\n"
+        ",,Alice,,\n"
+        "CvrNumber,TabulatorNum,BatchId,PrecinctPortion,BallotType\n"
+        "1,10,2,P1,Mail\n"
+    )
+    _, _, span3, _, vend3 = sniff_csv_header_and_dialect(dom_r3)
+    assert vend3 == "dominion_csv_4row"
+    assert span3 >= 3
+
+
+def test_header_sig_order_and_case_invariant() -> None:
+    s1 = canonical_header_sig(["County Name", "Precinct_ID", "Votes"])
+    s2 = canonical_header_sig(["votes", "county_name", "Precinct ID"])
+    assert len(s1) == 16
+    assert s1 == s2
+
+
+def test_dominion_4row_header_detection() -> None:
+    raw = (
+        "County General 2024,5.17.18.1,,,,\n"
+        ",President (Vote For=1),President (Vote For=1),US Senate (Vote For=1),\n"
+        ",Alice,Bob,Carol,\n"
+        ",DEM,REP,DEM,\n"
+        "Cast Vote Record,Tabulator,Batch,Precinct,Ballot Type\n"
+        "1,100,1,P1,Mail\n"
+    )
+    delim, idx, span, cols, vendor = sniff_csv_header_and_dialect(raw)
+    assert delim == ","
+    assert idx == 0
+    assert span == 4
+    assert vendor == "dominion_csv_4row"
+    assert "President (Vote For=1)" in cols
+
+
+def test_probe_routes_clarity_az_pii_and_mislabels() -> None:
+    clarity_xml = b'<?xml version="1.0"?><ElectionResult><Region>Parker</Region></ElectionResult>'
+    r_xml = probe_bytes_sample(clarity_xml, r2_key="tx/parker/detail.xml", sha256="a" * 64)
+    assert r_xml.route == "clarity_xml"
+    assert r_xml.vendor_hint == "clarity_xml"
+
+    az_json = json.dumps(
+        [{"CountyName": "Apache", "ContestName": "President", "ChoiceTotalVotes": 100}]
+    ).encode()
+    r_az = probe_bytes_sample(az_json, r2_key="az/all_county_races.json", sha256="b" * 64)
+    assert r_az.route == "json_enr"
+    assert r_az.vendor_hint == "az_cdn_json"
+
+    pii_csv = b"voter_id,first_name,last_name,precinct,votes\n123,Jane,Doe,P1,1\n"
+    r_pii = probe_bytes_sample(pii_csv, r2_key="fl/port_st_lucie.csv", sha256="c" * 64)
+    assert r_pii.route == "quarantine_pii_restricted"
+    assert "voter_id" in json.loads(r_pii.pii_columns_json)
+    assert detect_pii_columns(["voter_id", "precinct"]) == ["voter_id"]
+
+    # Public ballot candidate columns (MT 2026G) must NOT trip voter PII quarantine.
+    mt_tsv = (
+        b"County ID\tCounty\tPrecinct\tRace\tCandidate Last Name\tVotes\tFull Name On Ballot\n"
+        b"01\tBEAVERHEAD\tP01\tSEN\tSMITH\t41\tALICE SMITH\n"
+    )
+    r_mt = probe_bytes_sample(mt_tsv, r2_key="mt/mt_2026g.txt.gz", sha256="d" * 64)
+    assert r_mt.route == "tabular"
+    assert json.loads(r_mt.pii_columns_json) == []
+
+    # Clarity summary CSV with "(Vote For 1)" + vote totals must NOT misclassify as Dominion 4-row.
+    clarity_sum = (
+        "line number,contest name,choice name,party name,total votes,percent\n"
+        "1,United States Senator (Vote For 1),Alice,DEM,3898,66.60\n"
+        "2,United States Senator (Vote For 1),Bob,REP,1955,33.40\n"
+        "3,Governor (Vote For 1),Carol,DEM,4000,70.00\n"
+        "4,Governor (Vote For 1),Dan,REP,1714,30.00\n"
+        "5,AG (Vote For 1),Eve,DEM,3500,60.00\n"
+    )
+    _, _, span, _, vendor = sniff_csv_header_and_dialect(clarity_sum)
+    assert span == 1
+    assert vendor != "dominion_csv_4row"
+
+
+def test_probe_manifest_dedups_sha_and_skips_cache_and_parts(tmp_path: Path) -> None:
+    fetches: list[str] = []
+
+    def fake_fetch(key: str, nbytes: int) -> bytes:
+        fetches.append(key)
+        return b"County,Precinct,Office,Votes\nA,P1,Gov,10\n"
+
+    entries = [
+        {"r2_key": "companions-cache/foo/bar.parquet", "sha256": "1" * 64, "bytes": 100},
+        {"r2_key": "raw/tarrant/ballots.zip.part000", "sha256": "2" * 64, "bytes": 100},
+        {"r2_key": "raw/openelections/a.csv", "sha256": "3" * 64, "bytes": 50},
+        {"r2_key": "raw/openelections/a_dup.csv", "sha256": "3" * 64, "bytes": 50},
+    ]
+    out_pq = tmp_path / "schema_catalog.parquet"
+    df, counts = probe_manifest_entries(
+        entries,
+        fetch_sample_fn=fake_fetch,
+        out_parquet=out_pq,
+        unmapped_json=tmp_path / "unmapped.json",
+        min_free_gib=1.0,
+    )
+    assert fetches == ["raw/openelections/a.csv"]
+    assert list(df.columns) == list(SCHEMA_CATALOG_COLUMNS)
+    assert counts["skip_already_parquet"] == 1
+    assert counts["skip_ballot_image_parts"] == 1
+    assert counts["tabular"] == 1
+    assert pq.read_metadata(out_pq).num_rows == 3
+
+
+def test_writers_fail_fast_on_column_drift_and_pii(tmp_path: Path) -> None:
+    df = pd.DataFrame({"state": ["GA"], "votes": [42]})
+    with pytest.raises(ValueError, match="missing="):
+        validate_table_columns(df, ["state", "vote_count"], context="unit_test")
+
+    bad_pii = pd.DataFrame({"voter_id": ["x"], "votes": [1]})
+    with pytest.raises(ValueError):
+        write_silver_parquet(
+            bad_pii,
+            tmp_path / "bad.parquet",
+            expected_columns=["voter_id", "votes"],
+            source_urls=["https://example.org/a.csv"],
+        )
+
+    out_pq, out_rec = write_silver_parquet(
+        df,
+        tmp_path / "good.parquet",
+        expected_columns=["state", "votes"],
+        source_urls=["https://example.org/good.csv"],
+    )
+    assert out_pq.is_file() and out_rec.is_file()
+    assert json.loads(out_rec.read_text())["row_count"] == 1
+
+
+@pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
+def test_duckdb_dark_mode_fast_startup() -> None:
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        ["duckdb", "-dark-mode", "-batch", "-noheader", "-c", "SELECT 42;"],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    elapsed = time.monotonic() - t0
+    assert "42" in proc.stdout
+    assert elapsed < 1.5
+
+
+def _make_minimal_xlsx_bytes(sheets: dict[str, list[list[str]]]) -> bytes:
+    """Build a valid OOXML .xlsx workbook using stdlib zipfile (no openpyxl dependency)."""
+    buf = io.BytesIO()
+    sheet_names = list(sheets.keys())
+    rels_ct = "application/vnd.openxmlformats-package.relationships+xml"
+    doc_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        ct_overrides = "".join(
+            f'<Override PartName="/xl/worksheets/sheet{i}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            for i in range(1, len(sheet_names) + 1)
+        )
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            f'<Default Extension="rels" ContentType="{rels_ct}"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            f"{ct_overrides}</Types>",
+        )
+        zf.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Id="rId1" Type="{doc_rel}" Target="xl/workbook.xml"/>'
+            "</Relationships>",
+        )
+        wb_sheets = "".join(
+            f'<sheet name="{escape(name)}" sheetId="{i}" r:id="rId{i}"/>'
+            for i, name in enumerate(sheet_names, start=1)
+        )
+        zf.writestr(
+            "xl/workbook.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f"<sheets>{wb_sheets}</sheets></workbook>",
+        )
+        wb_rels = "".join(
+            f'<Relationship Id="rId{i}" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            f'Target="worksheets/sheet{i}.xml"/>'
+            for i in range(1, len(sheet_names) + 1)
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f"{wb_rels}</Relationships>",
+        )
+        for s_idx, name in enumerate(sheet_names, start=1):
+            row_xmls: list[str] = []
+            for r_idx, row in enumerate(sheets[name], start=1):
+                cell_xmls: list[str] = []
+                for c_idx, val in enumerate(row):
+                    if val == "":
+                        continue
+                    col_lbl = chr(ord("A") + c_idx)
+                    cell_xmls.append(
+                        f'<c r="{col_lbl}{r_idx}" t="inlineStr"><is><t>{escape(val)}</t></is></c>'
+                    )
+                row_xmls.append(f'<row r="{r_idx}">{"".join(cell_xmls)}</row>')
+            zf.writestr(
+                f"xl/worksheets/sheet{s_idx}.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f"<sheetData>{''.join(row_xmls)}</sheetData></worksheet>",
+            )
+    return buf.getvalue()
+
+
+def test_stream_tar_csv_bundle_recovers_posix_truncated_csvs_and_xlsx(tmp_path: Path) -> None:
+    """BUG-3: Recover POSIX 100-char tar-truncated CSVs (.cs/.c/./none) and .xlsx members."""
+    xlsx_bytes = _make_minimal_xlsx_bytes(
+        {
+            "NoticeList": [
+                ["2022 RLA Public Notice", "", "", ""],
+                ["Locality", "Location", "Time", "Date"],
+                ["Bedford County", "Central Library", "09:00", "2022-11-28"],
+                ["Carroll County", "Gov Center", "12:30", "2022-11-28"],
+            ]
+        }
+    )
+    trunc_none = (
+        "160413__PD43+__2024_State_Representative_Special_Republican_Primary_"
+        "6th_Worcester_District_including"
+    )
+    trunc_cs = "a" * 97 + ".cs"
+    trunc_c = "b" * 98 + ".c"
+    trunc_dot = "c" * 99 + "."
+    assert len(trunc_none) == 100 and len(trunc_cs) == 100 and len(trunc_c) == 100
+
+    tar_path = tmp_path / "ma_va_bundle.tar.gz"
+    csv_body = b"City/Town,Ward,Pct,Votes\nBoston,1,1,120\n"
+    tsv_trunc = b"City/Town\tWard\tPct\tVotes\nCambridge\t2\t3\t85\n"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for name, data in (
+            ("normal.csv", csv_body),
+            (trunc_none, csv_body),
+            (trunc_cs, csv_body),
+            (trunc_c, tsv_trunc),
+            (trunc_dot, csv_body),
+            ("va_notice.xlsx", xlsx_bytes),
+            ("_manifest.json", b'{"captured_csvs": 5}\n'),
+            ("report.pdf", b"%PDF-1.7\n1 0 obj\n"),
+            ("._appledouble.csv", b"\x00\x05\x16\x07junk"),
+            ("__MACOSX/._normal.csv", b"\x00\x05\x16\x07junk"),
+            ("binary_blob_without_ext", b"\x00\x01\x02,a,b\n\x00\x03,c,d\n"),
+        ):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+    assert parse_tar_bundle_tabular is stream_tar_csv_bundle
+    df, skipped = stream_tar_csv_bundle(tar_path, source_r2_key="raw/ma/ma_va_bundle.tar.gz")
+    assert skipped == []
+    assert len(df) == 7  # 5 CSV/TSV rows + 2 XLSX rows
+    assert set(df["_source_member"]) == {
+        "normal.csv",
+        trunc_none,
+        trunc_cs,
+        trunc_c,
+        trunc_dot,
+        "va_notice.xlsx::NoticeList",
+    }
+    xlsx_rows = df.loc[df["_source_member"] == "va_notice.xlsx::NoticeList"]
+    assert list(xlsx_rows["Locality"]) == ["Bedford County", "Carroll County"]
+
+
+def test_is_headerless_first_row_and_year_header_guard() -> None:
+    """BUG-4a: Detect headerless numeric/code rows while avoiding year-header false positives."""
+    acs_r0 = ["ACSSF", "2019e1", "mi", "000", "0178", "0000001", "7562464", "1565440", "."]
+    acs_r1 = ["ACSSF", "2019e1", "mi", "000", "0178", "0000002", "5557024", "1256811", "-12.3"]
+    assert is_headerless_first_row(acs_r0, acs_r1) is True
+    assert is_headerless_first_row(acs_r0) is True
+
+    # Under 40% numeric in row0, but exact numeric column alignment with row1.
+    aligned_r0 = ["MI", "Wayne", "DistrictA", "P01", "1234", "56.7"]
+    aligned_r1 = ["MI", "Oakland", "DistrictB", "P02", "5678", "43.3"]
+    assert is_headerless_first_row(aligned_r0, aligned_r1) is True
+
+    # Normal text header MUST return False.
+    assert (
+        is_headerless_first_row(
+            ["County", "Precinct", "Office", "Votes"],
+            ["Ada", "P01", "Governor", "420"],
+        )
+        is False
+    )
+
+    # Year-indexed column headers MUST NOT be misclassified as headerless data.
+    assert (
+        is_headerless_first_row(
+            ["County", "State", "2018", "2020", "2022", "2024"],
+            ["Adams", "CO", "100", "200", "300", "400"],
+        )
+        is False
+    )
+
+    # Rows with fewer than 4 columns stay conservative (False).
+    assert is_headerless_first_row(["1", "2", "3"], ["4", "5", "6"]) is False
+
+
+def test_read_excel_workbook_calamine_skips_blank_and_banner_headers(tmp_path: Path) -> None:
+    """BUG-7: Skip leading blank rows and sparse merged title banners in Excel workbooks."""
+    wb_bytes = _make_minimal_xlsx_bytes(
+        {
+            "AuditDates": [
+                ["", ""],
+                ["COUNTY", "POST-ELECTION AUDIT DATE"],
+                ["Allen", "9:30am on November 5th"],
+                ["Anderson", "9am on November 6th"],
+            ],
+            "PollingPlaces": [
+                ["2026 General Early Voting Polling Locations", "", "", "", ""],
+                ["", "", "Week 1", "", ""],
+                ["County", "Location Name", "Address", "City", "Zip Code"],
+                ["", "", "", "", ""],
+                ["Lander", "Courthouse", "50 State Route 305", "Battle Mountain", "89820"],
+                ["Lander", "Community Bldg", "37 Mountain View Dr", "Battle Mountain", "89820"],
+            ],
+            "NormalTable": [
+                ["County", "Precinct", "Votes", "Turnout"],
+                ["Beaver", "P01", "1944", "0.702"],
+                ["Cache", "P02", "14427", "0.362"],
+            ],
+        }
+    )
+    xlsx_path = tmp_path / "mixed_headers.xlsx"
+    xlsx_path.write_bytes(wb_bytes)
+
+    assert parse_excel_workbook_tabular is read_excel_workbook_calamine
+    sheets = read_excel_workbook_calamine(xlsx_path)
+    assert set(sheets.keys()) == {"AuditDates", "PollingPlaces", "NormalTable"}
+
+    df_ks = sheets["AuditDates"]
+    assert list(df_ks.columns) == ["COUNTY", "POST-ELECTION AUDIT DATE"]
+    assert len(df_ks) == 2
+    assert list(df_ks["COUNTY"]) == ["Allen", "Anderson"]
+
+    df_nv = sheets["PollingPlaces"]
+    assert list(df_nv.columns) == ["County", "Location Name", "Address", "City", "Zip Code"]
+    assert len(df_nv) == 2
+    assert list(df_nv["Location Name"]) == ["Courthouse", "Community Bldg"]
+
+    df_norm = sheets["NormalTable"]
+    assert list(df_norm.columns) == ["County", "Precinct", "Votes", "Turnout"]
+    assert len(df_norm) == 2
+    banner_df = pd.DataFrame([["Title", "", ""], ["A", "B", "C"], ["1", "2", "3"]])
+    assert detect_excel_header_row(banner_df) == 1
+
+
+def test_probe_handles_manual_gates_receipts_manifest_json_and_checkpoint(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def fake_fetch(key: str, nbytes: int) -> bytes:
+        calls.append(key)
+        if key.endswith(".jsonl.gz"):
+            return gzip.compress(
+                b'{"_record_type":"event_header","expected_ballots":100,"contests":[]}\n'
+            )
+        return b"County,Precinct,Office,Votes\nA,P1,Gov,10\n"
+
+    entries = [
+        {
+            "r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/vt/Hubbardton_File_4.zip",
+            "sha256": "1" * 64,
+            "bytes": 1000,
+        },
+        {
+            "r2_key": "raw/fetched-tier-bc/tier4_serp_ma/cvr/ma_pelham_cvr.pdf",
+            "sha256": "2" * 64,
+            "bytes": 2000,
+        },
+        {
+            "r2_key": "raw/tier-bc-harvests/w1/file.parquet.sha256.json",
+            "sha256": "3" * 64,
+            "bytes": 300,
+        },
+        {
+            "r2_key": "raw/fetched-tier-bc/tier21c/sd_2024p_audits.tar.gz.manifest.json",
+            "sha256": "4" * 64,
+            "bytes": 769,
+            "chunked_manifest": True,
+        },
+        {
+            "r2_key": "raw/fetched-tier-bc/tier22c/macomb_mi_event89_cvr.jsonl.gz",
+            "sha256": "5" * 64,
+            "bytes": 5000,
+        },
+        {
+            "r2_key": "raw/fetched-tier-bc/tier1/results.csv",
+            "sha256": "6" * 64,
+            "bytes": 200,
+        },
+    ]
+    ckpt = tmp_path / "probe_ckpt.jsonl"
+    out_pq = tmp_path / "schema_catalog.parquet"
+    df, counts = probe_manifest_entries(
+        entries,
+        fetch_sample_fn=fake_fetch,
+        out_parquet=out_pq,
+        checkpoint_jsonl=ckpt,
+        max_workers=2,
+        min_free_gib=1.0,
+    )
+    assert sorted(calls) == [
+        "raw/fetched-tier-bc/tier1/results.csv",
+        "raw/fetched-tier-bc/tier22c/macomb_mi_event89_cvr.jsonl.gz",
+    ]
+    by_key = dict(zip(df["r2_key"], df["route"]))
+    assert (
+        by_key["raw/fetched-tier-bc/votedatabase_cvr_mirror/vt/Hubbardton_File_4.zip"]
+        == "quarantine_pii_restricted"
+    )
+    assert by_key["raw/fetched-tier-bc/tier4_serp_ma/cvr/ma_pelham_cvr.pdf"] == "pdf_needs_ocr"
+    assert by_key["raw/tier-bc-harvests/w1/file.parquet.sha256.json"] == "skip_control_plane"
+    assert (
+        by_key["raw/fetched-tier-bc/tier21c/sd_2024p_audits.tar.gz.manifest.json"]
+        == "skip_ballot_image_parts"
+    )
+    assert by_key["raw/fetched-tier-bc/tier22c/macomb_mi_event89_cvr.jsonl.gz"] == "cvr_canonical"
+    assert by_key["raw/fetched-tier-bc/tier1/results.csv"] == "tabular"
+
+    # Second run using checkpoint must perform ZERO network fetches!
+    calls.clear()
+    _, counts2 = probe_manifest_entries(
+        entries,
+        fetch_sample_fn=fake_fetch,
+        out_parquet=out_pq,
+        checkpoint_jsonl=ckpt,
+        max_workers=2,
+        min_free_gib=1.0,
+    )
+    assert calls == []
+    assert counts2 == counts

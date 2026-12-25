@@ -12,7 +12,7 @@ WITH estimates AS (
     ON abs(y."Year" - e.end_year) <= 2
 ), answers AS (
   -- An office that marked every question "does not apply" reports through its neighbor.
-  SELECT c."Year", c."State_Abbr", c.county_fips_2022, c.regist_tot, c.regist_actv, c.turnout_tot, c.geo_resolution,
+  SELECT c."Year", c."State_Abbr", c.county_fips_2022, c.regist_tot, c.regist_actv, c.turnout_tot,
          (coalesce(c.regist_tot, c.regist_actv, c.turnout_tot) IS NULL AND s.regist_tot IN (-88, -77) AND s.turnout_tot IN (-88, -77)
           AND (s.regist_tot = -88 OR s.turnout_tot = -88) AND (s.regist_actv = -99) IS NOT TRUE) IS TRUE AS is_elsewhere,
          (c.turnout_tot IS NULL AND s.turnout_tot = -88 AND c.regist_tot IS NOT NULL
@@ -21,7 +21,7 @@ WITH estimates AS (
   LEFT JOIN timeseries_sentinels s ON s.eavs_row_id = c.eavs_row_id
 ), counties AS (
   SELECT "Year", "State_Abbr", county_fips_2022,
-         bool_or("State_Abbr" = 'WI' AND geo_resolution = 'municipality_single_county') IS TRUE AS is_wisconsin_towns,
+         county_fips_2022 IN (SELECT county_fips_2022 FROM split_cities WHERE total_is_off) AS is_off,
          partly_reported(count(regist_tot), count(*) FILTER (WHERE NOT is_elsewhere))
            OR partly_reported(count(regist_actv), count(*) FILTER (WHERE NOT is_elsewhere))
            OR partly_reported(count(turnout_tot), count(*) FILTER (WHERE NOT is_elsewhere AND NOT votes_elsewhere)) AS is_partial
@@ -38,7 +38,7 @@ WITH estimates AS (
 )
 SELECT c."Year", c."State_Abbr", c.county_fips_2022, e.cvap_5yr_est AS county_cvap_5yr_est,
        round(e.moe) AS county_cvap_5yr_moe, (share(e.moe, e.cvap_5yr_est) > 0.2) IS TRUE AS county_cvap_high_moe_flag,
-       CASE WHEN c.is_wisconsin_towns THEN 'partial_wi_county_mcd_exclusion' WHEN s.reason IS NOT NULL THEN s.reason
+       CASE WHEN c.is_off THEN 'split_city_puts_total_off' WHEN s.reason IS NOT NULL THEN s.reason
             WHEN c.is_partial THEN 'partial_county_reporting' END AS county_cvap_suppression_reason,
        h.vintage AS county_cvap_5yr_vintage
 FROM counties c

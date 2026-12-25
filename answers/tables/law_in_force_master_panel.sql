@@ -93,7 +93,6 @@ WITH index_rows AS (
          count(*) FILTER (WHERE is_before AND kind = 'democracy_docket' AND is_emergency) AS dd_emergency,
          count(*) FILTER (WHERE is_before AND kind = 'healthy_elections_2020') AS he2020,
          count(*) FILTER (WHERE is_before AND kind = 'fjc_idb_nos_441') AS fjc,
-         count(*) FILTER (WHERE is_before AND kind = 'scdb_2026_01') AS scdb,
          count(DISTINCT purcell_case) FILTER (WHERE is_before) AS purcell,
          count(*) FILTER (WHERE is_before AND kind = 'shadow_docket') AS shadow,
          count(*) FILTER (WHERE is_before AND kind = 'purcell_citation') AS citations,
@@ -148,11 +147,14 @@ SELECT k."State_Abbr", k."Year", coalesce(e.election, CAST(k."Year" AS VARCHAR) 
        a.recount_candidate_initiated_flag AS vv_recount_candidate_initiated_flag, a.recount_voter_initiated_flag AS vv_recount_voter_initiated_flag,
        coalesce(x.court_rules, 0) AS active_judicial_override_count, coalesce(x.stays, 0) AS active_court_stay_count,
        coalesce(x.temporary_rules, 0) AS active_temporary_rule_count, coalesce(c.rule_changes, 0) AS pre_election_judicial_events_count,
-       coalesce(c.dd, 0) AS pre_election_dd_cases_count, coalesce(c.dd_emergency, 0) AS pre_election_dd_emergency_count,
-       coalesce(c.he2020, 0) AS pre_election_he2020_cases_count, coalesce(c.fjc, 0) AS pre_election_fjc_nos441_cases_count,
-       coalesce(c.scdb, 0) AS pre_election_scdb_cases_count, coalesce(c.purcell, 0) AS pre_election_purcell_cases_count,
+       -- Democracy Docket's list starts in 2020, and the Healthy Elections Project only covers 2020.
+       CASE WHEN k."Year" >= 2020 THEN coalesce(c.dd, 0) END AS pre_election_dd_cases_count,
+       CASE WHEN k."Year" >= 2020 THEN coalesce(c.dd_emergency, 0) END AS pre_election_dd_emergency_count,
+       CASE WHEN k."Year" = 2020 THEN coalesce(c.he2020, 0) END AS pre_election_he2020_cases_count, coalesce(c.fjc, 0) AS pre_election_fjc_nos441_cases_count,
+       coalesce(c.purcell, 0) AS pre_election_purcell_cases_count,
        coalesce(c.shadow, 0) AS pre_election_scotus_shadow_orders_count, coalesce(c.citations, 0) AS pre_election_courtlistener_purcell_cites_count,
-       coalesce(c.dd_after, 0) AS post_election_90d_dd_cases_count, coalesce(c.he2020_after, 0) AS post_election_90d_he2020_cases_count,
+       CASE WHEN k."Year" >= 2020 THEN coalesce(c.dd_after, 0) END AS post_election_90d_dd_cases_count,
+       CASE WHEN k."Year" = 2020 THEN coalesce(c.he2020_after, 0) END AS post_election_90d_he2020_cases_count,
        coalesce(c.fjc_after, 0) AS post_election_90d_fjc_nos441_cases_count, coalesce(c.shadow_after, 0) AS post_election_90d_scotus_shadow_orders_count,
        'CC-BY-4.0 / CC0-1.0 / Public Attribution' AS data_license
 FROM elections k
@@ -162,5 +164,4 @@ LEFT JOIN covid v ON v."State_Abbr" = k."State_Abbr" AND v."Year" = k."Year"
 LEFT JOIN context x ON x."State_Abbr" = k."State_Abbr" AND x."Year" = k."Year"
 LEFT JOIN agreement g ON g."State_Abbr" = k."State_Abbr" AND g."Year" = k."Year"
 LEFT JOIN court_counts c ON c."State_Abbr" = k."State_Abbr" AND c."Year" = k."Year"
--- Verified Voting lists today's audit and recount laws, so they only describe recent elections.
-LEFT JOIN verified_voting_audit_recount_laws a ON a."State_Abbr" = k."State_Abbr" AND k."Year" >= 2024
+LEFT JOIN audit_recount_laws a ON a."State_Abbr" = k."State_Abbr" AND a."Year" = k."Year"

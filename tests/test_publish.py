@@ -1,8 +1,11 @@
 """The parts of publishing that decide what changes, without a network."""
 
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+from threading import Thread
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import LocalFilesystemStorageAdapter
@@ -119,14 +122,15 @@ def built(tmp_path, monkeypatch) -> Path:
     folder = tmp_path / "built"
     folder.mkdir()
     (folder / "dim_state.parquet").write_bytes(b"rows")
-    (folder / answers.FINISHED).write_text(json.dumps(answers.finished(folder)))
+    made = answers.finished(folder) | {"read": {"timeseries.parquet": "digest"}}
+    (folder / answers.FINISHED).write_text(json.dumps(made))
     return folder
 
 
 def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
     seen = []
 
-    def upload(storage, folder, output, carried):
+    def upload(storage, folder, output, carried, read):
         (built / "dim_state.parquet").write_bytes(b"a build that runs meanwhile")
         seen.append((folder / "dim_state.parquet").read_bytes())
         return "id"
@@ -142,6 +146,34 @@ def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
     (built / "dim_state.parquet").unlink()
     with pytest.raises(FileNotFoundError, match="not built yet: dim_state"):
         publish.publish(None, built, tmp_path / "release")
+
+
+def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch):
+    survey = tmp_path / "timeseries.parquet"
+    survey.write_bytes(b"rows")
+    monkeypatch.setattr(publish, "SURVEY_RUN", tmp_path)
+    monkeypatch.setattr(publish, "publish_copies", lambda *_: "id")
+    with pytest.raises(SystemExit, match="another timeseries.parquet"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    digest = sha256(b"rows").hexdigest()
+    (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
+    for contract in (publish.ROOT / "sources").glob("survey_*.json"):
+        (tmp_path / f"{contract.stem}.parquet").touch()
+    with pytest.raises(SystemExit, match="split_cities was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "split_cities.parquet").touch()
+    assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
+    os.utime(tmp_path / "survey_totals.parquet", (0, 0))  # left by an earlier run
+    with pytest.raises(SystemExit, match="survey_totals was not built from it"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "survey_totals.parquet").touch()
+    places = tmp_path / "eavs_geo_bridge.parquet"
+    places.write_bytes(b"places")
+    with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
+        publish.publish(None, built, tmp_path / "release", [places])
+    (tmp_path / "survey_parts.parquet").unlink()
+    with pytest.raises(SystemExit, match="survey_parts was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
 
 
 def test_going_back_keeps_a_way_to_return(tmp_path, monkeypatch):
@@ -221,14 +253,17 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
 
     def found(expected: dict) -> list[str]:
         publish.EXPECTED.write_text(json.dumps(expected))
-        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new])
+        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
 
     place = {"State_Abbr": "PA", "Year": 2024}
     reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
     assert "ballots: State_Abbr PA, Year 2024" in found({})[1]
-    assert found({"t": {"base": table_sha256(old), "accept": [reason]}}) == []
-    assert found({"t": {"base": "an earlier file", "accept": [reason]}})
-    assert found({"t": {"base": table_sha256(old), "accept": [reason | {"group": {"Year": 2022}}]}})
+    held = {"base": table_sha256(old), "file": table_sha256(new)}
+    assert found({"t": held | {"accept": [reason]}}) == []
+    # The new file changed after the reason was written.
+    assert found({"t": held | {"file": "an earlier build", "accept": [reason]}})
+    assert found({"t": held | {"base": "an earlier file", "accept": [reason]}})
+    assert found({"t": held | {"accept": [reason | {"group": {"Year": 2022}}]}})
 
 
 def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
@@ -242,19 +277,81 @@ def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
             "places": [number] + [100] * 49
         }
         pq.write_table(pa.table(rows), path)
-    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new])
+    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new], {})
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
-@pytest.mark.parametrize("gate", ["wrong_rows", "unexpected_changes"])
+def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    descriptor = {
+        "tables": [{"table_name": "made-elsewhere", "contract_object": "made_elsewhere"}],
+        "identities": [
+            {"dataset": "made-elsewhere", "fields": [{"path": [{"field": name}]}]}
+            for name in ("eavs_row_id", "another_key")
+        ],
+    }
+    keys = publish.live_keys(descriptor)
+    assert keys == {"made_elsewhere": ["eavs_row_id"]}
+    new, old = tmp_path / "made_elsewhere.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    for path, ballots in ((old, [100, 90]), (new, [90, 100])):
+        rows = {"eavs_row_id": ["a", "b"], "State_Abbr": ["OH", "OH"], "Year": [2024, 2024]}
+        pq.write_table(pa.table(rows | {"ballots": ballots}), path)
+    live = {"made_elsewhere": [{"remote_key": "t"}]}
+    found = publish.unexpected_changes(storage, live, [new], keys)
+    assert "IMPACT-DATA-CHANGED: ballots" in found[1]
+
+
+def test_the_survey_checks_must_read_the_file_that_is_released():
+    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
+    checked = contract["servers"][0]["location"]
+    digest = checked.split("/")[-2]
+    read = {"timeseries.parquet": digest, "state_rates.parquet": "never published"}
+    assert publish.old_sources([[{"url": checked, "sha256": digest}]], read) == []
+    address = f"{publish.SITE}/data/objects/new/timeseries.parquet"
+    new = [[{"url": address, "sha256": "new"}]]
+    lines = publish.old_sources(new, read)
+    assert [line.split(":")[0] for line in lines] == ["the answer tables", "survey_counts.json"]
+
+
+def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():
+    released = [[{"url": f"{publish.SITE}/data/cleaned/policy_survey.parquet", "sha256": "same"}]]
+    assert publish.old_sources(released, {"policy_survey.parquet": "same"}) == []
+    assert len(publish.old_sources(released, {"policy_survey.parquet": "other"})) == 1
+
+
+def test_a_large_public_file_arrives_whole():
+    file = bytes(9 * 1024**2)
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(file)))
+            self.end_headers()
+            self.wfile.write(file)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        Thread(target=site.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{site.server_port}/file"
+        status, headers, content = publish.whole_answer("GET", address, {}, None, 10)
+        site.shutdown()
+    assert (status, headers["content-length"], content) == (200, str(len(file)), file)
+
+
+@pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])
 def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     fakes = {
         "release": lambda *args: ({}, {}),
-        "live_descriptor": lambda *args: {"tables": []},
+        "live_descriptor": lambda *args: {"tables": [], "identities": []},
         "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
+        "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
         "unexpected_changes": lambda *args: [],
         gate: lambda *args: ["Ohio is wrong"],
