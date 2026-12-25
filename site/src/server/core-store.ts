@@ -13,7 +13,7 @@ import {
 import type { DdkCatalogState } from './catalog.js';
 import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
-import { addUp, filedCounts, isChecked, isRateKey, mainReason, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, kindOf, mainReason, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -539,7 +539,9 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     const [rate, counts] = [key as keyof typeof TOWN_RATES, townCounts(v)];
     const [value, numerator, denominator] = [v[TOWN_RATES[rate]], counts[RATES[rate].part], counts[RATES[rate].whole]];
     if (value !== null) return { value, numerator: numerator!, denominator: denominator!, coverage: 1, missing: null };
-    return noMetric(whyUnusable(counts, rate, new Set(v.heldBack?.counts)) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch'));
+    const held = new Set(v.heldBack?.counts);
+    const missing = whyUnusable(counts, rate, held) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch');
+    return { ...noMetric(missing), ...(missing === 'incomplete' && !held.has(kindOf(RATES[rate].part)) && { filed: numerator! }) };
   }
   if (key === 'voters_per_pollworker') {
     return one(v.votersPerPollworker, whyNoWorkerRate(v));
