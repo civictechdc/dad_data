@@ -114,6 +114,20 @@
       ],
       "quality": [
         {
+          "id": "temperatures_in_celsius",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE ghcn_ed_tmax_mean_c > 45 OR ghcn_ed_tmin_mean_c < -45",
+          "mustBe": 0,
+          "description": "Election Day temperatures are in Celsius: none is above 45 or below -45."
+        },
+        {
+          "id": "voters_per_worker_fit",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE eavs_voters_per_pollworker > 0 AND NOT is_partial_county_reporting AND abs(eavs_voters_per_pollworker / nullif((coalesce(eavs_turnout_ed, 0) + coalesce(eavs_turnout_ev, 0)) / nullif(eavs_pworker_tot, 0), 0) - 1) > 0.05",
+          "mustBe": 0,
+          "description": "Voters per poll worker are the people who voted in person over the poll workers."
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",

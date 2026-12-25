@@ -108,6 +108,13 @@
       ],
       "quality": [
         {
+          "id": "disability_gap_fits_rates",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(cps_raked_disability_turnout_gap - (cps_raked_disability_turnout_rate - cps_raked_nondisability_turnout_rate)) > 0.002",
+          "mustBe": 0,
+          "description": "The turnout gap is the rate of voters with a disability less the rate of voters without one."
+        },
+        {
           "id": "same_eligible_voters",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE abs(county_cvap_5yr_est - tribal_total_cvap_est) > 0.2 * county_cvap_5yr_est + 200",

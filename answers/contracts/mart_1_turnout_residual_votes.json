@@ -100,6 +100,13 @@
       ],
       "quality": [
         {
+          "id": "rates_fit_their_counts",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(eavs_turnout_rate_registered - eavs_turnout_tot / nullif(eavs_regist_tot, 0)) > 0.03 OR abs(uf_vap_turnout_rate - uf_total_ballots_counted / nullif(uf_vap, 0)) > 0.005 OR abs(eavs_uocava_return_rate - eavs_uocava_retrn_tot / nullif(eavs_uocava_trans_tot, 0)) > 0.1",
+          "mustBe": 0,
+          "description": "Each rate is its count over the number it is a share of: ballots over registered voters, ballots over people of voting age, and overseas ballots returned over ballots sent. Offices that gave only one of the two numbers make a small difference."
+        },
+        {
           "id": "uf_rate_fits_ballots",
           "type": "sql",
           "query": "SELECT COUNT(*) FROM ${object} WHERE abs(uf_total_ballots_counted / nullif(uf_vep, 0) - uf_vep_turnout_rate) > 0.002",

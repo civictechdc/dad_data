@@ -57,6 +57,9 @@
   "law_in_force_master_panel.election_date:in_its_year": [
     {"row": {"Year": 1996, "election_date": "1996-11-05"}, "wrong": {"Year": -1, "election_date": "other"}}
   ],
+  "mail_lifecycle_funnel_7state.arrivals_only_grow": [
+    {"row": {"arrival_share_by_t7": 0.4, "arrival_share_by_t3": 0.7, "arrival_share_by_t1": 0.9, "arrival_share_by_t0": 1}, "wrong": {"arrival_share_by_t7": 0.95, "arrival_share_by_t1": 0.5, "arrival_share_by_t0": 0.8}}
+  ],
   "mail_lifecycle_funnel_7state.counted_rate_of_returned:fits_counts": [
     {"row": {"stage_4_returned": 1, "stage_7_counted": 1, "counted_rate_of_returned": 1.0}, "wrong": {"stage_4_returned": 3, "stage_7_counted": -1, "counted_rate_of_returned": 2.0}}
   ],
@@ -65,6 +68,9 @@
   ],
   "mail_lifecycle_funnel_7state.rejection_rate_of_returned:fits_counts": [
     {"row": {"stage_4_returned": 8985, "stage_8_rejected_total": 42, "rejection_rate_of_returned": 0.004674}, "wrong": {"stage_4_returned": -1, "stage_8_rejected_total": -1, "rejection_rate_of_returned": 0.0}}
+  ],
+  "mail_lifecycle_funnel_7state.return_rate_fits_counts": [
+    {"row": {"return_rate": 0.8, "stage_4_returned": 80, "stage_3_mailed": 100}, "wrong": {"return_rate": 0.7}}
   ],
   "mart_1_turnout_residual_votes.Year:even": [
     {"row": {"Year": 2004}, "wrong": {"Year": -1}}
@@ -124,6 +130,9 @@
     {"row": {"eavs_uocava_return_rate": 0.7935750121378864, "eavs_uocava_count_rate": 0.9800142755174875, "eavs_uocava_rejection_rate": 0.01998572448251249, "eavs_uocava_late_rejection_share": 0.2653061224489796, "eavs_uocava_signature_rejection_share": 0.09693877551020408, "eavs_fpca_rejection_rate": 0.023733455043359195, "eavs_uocava_rate_exceeds_one_flag": false, "eavs_sdr_share_of_turnout": 0.014390831160680507, "eavs_sdr_election_day_share": null, "eavs_sdr_non_election_day_share": null, "eavs_sdr_rate_exceeds_one_flag": false}, "wrong": {"eavs_sdr_share_of_turnout": null}},
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": 0.010062893081761006, "eavs_uocava_rate_exceeds_one_flag": false, "eavs_sdr_share_of_turnout": null, "eavs_sdr_election_day_share": null, "eavs_sdr_non_election_day_share": null, "eavs_sdr_rate_exceeds_one_flag": null}, "wrong": {"eavs_fpca_rejection_rate": null}},
     {"row": {"eavs_uocava_return_rate": null, "eavs_uocava_count_rate": null, "eavs_uocava_rejection_rate": null, "eavs_uocava_late_rejection_share": null, "eavs_uocava_signature_rejection_share": null, "eavs_fpca_rejection_rate": null, "eavs_uocava_rate_exceeds_one_flag": null, "eavs_sdr_share_of_turnout": 0.011978930020869753, "eavs_sdr_election_day_share": 0.9030858244937319, "eavs_sdr_non_election_day_share": 0.09691417550626807, "eavs_sdr_rate_exceeds_one_flag": false}, "wrong": {"eavs_uocava_rate_exceeds_one_flag": true}}
+  ],
+  "mart_1_turnout_residual_votes.rates_fit_their_counts": [
+    {"row": {"eavs_turnout_rate_registered": 0.6, "eavs_turnout_tot": 600, "eavs_regist_tot": 1000, "uf_vap_turnout_rate": 0.5, "uf_total_ballots_counted": 600, "uf_vap": 1200, "eavs_uocava_return_rate": 0.7, "eavs_uocava_retrn_tot": 7, "eavs_uocava_trans_tot": 10}, "wrong": {"eavs_turnout_rate_registered": 0.7, "uf_vap_turnout_rate": 0.55, "eavs_uocava_return_rate": 0.9}}
   ],
   "mart_1_turnout_residual_votes.uf_rate_fits_ballots": [
     {"row": {"uf_total_ballots_counted": 2442306.0, "uf_vep": 4569481, "uf_vep_turnout_rate": 0.5345}, "wrong": {"uf_total_ballots_counted": 3026028.0, "uf_vep_turnout_rate": 0.6549}}
@@ -242,6 +251,9 @@
   "mart_3_list_maintenance_policy.mart3-state-confnotc-exceeds-one-consistent": [
     {"row": {"state_confnotc_rate_of_registered": 0.0018856887902081196, "state_confnotc_rate_exceeds_one_flag": false}, "wrong": {"state_confnotc_rate_of_registered": 3.0, "state_confnotc_rate_exceeds_one_flag": true}}
   ],
+  "mart_3_list_maintenance_policy.removals_fit_expected_churn": [
+    {"row": {"purge_vs_expected_churn_ratio": 1.0, "eavs_purge_rate_tot": 0.0975, "expected_natural_churn_rate": 0.05}, "wrong": {"purge_vs_expected_churn_ratio": 1.95}}
+  ],
   "mart_3_list_maintenance_policy.voter_churn_rate:fits_counts": [
     {"row": {"county_fips_2022": "01001", "sentinel_data_source_tier": "eavs_a12_national", "eavs_purge_rate_tot": 0.06733718883580589, "voter_churn_rate": 0.06733718883580589}, "wrong": {"voter_churn_rate": 1.0}},
     {"row": {"county_fips_2022": "55025", "sentinel_data_source_tier": "eavs_a12_national", "eavs_purge_rate_tot": 0.12, "voter_churn_rate": 0.12}, "wrong": {"eavs_purge_rate_tot": null}}
@@ -275,13 +287,6 @@
     {"row": {"Year": 2004, "registry_polling_site_count": null, "registry_dropbox_count": null, "registry_early_vote_site_count": null, "acs_resident_workers": null, "acs_workers_at_jobs_in_county": null, "acs_commuting_end_year": null, "consolidation_shock_source": null}, "wrong": {"registry_polling_site_count": -1, "registry_dropbox_count": -1, "registry_early_vote_site_count": -1, "acs_resident_workers": 0.0, "acs_workers_at_jobs_in_county": 0.0, "acs_commuting_end_year": -1}},
     {"row": {"Year": 2024, "registry_polling_site_count": 17, "registry_dropbox_count": 17, "registry_early_vote_site_count": 0, "acs_resident_workers": 186280.0, "acs_workers_at_jobs_in_county": 195810.0, "acs_commuting_end_year": 2024, "consolidation_shock_source": "no_spike"}, "wrong": {"Year": -1, "consolidation_shock_source": "publici_2012_2020"}}
   ],
-  "mart_4_polling_access_voter_exp.ways_of_voting_fit": [
-    {"row": {"Year": 2012, "State_Abbr": "IL", "county_fips_2022": "17111", "eavs_turnout_tot": 138331.0, "eavs_turnout_ed": 103253.0, "eavs_turnout_ev": 26158.0, "eavs_turnout_mail": 6882.0}, "wrong": {"eavs_turnout_tot": 103253.0, "eavs_turnout_ed": 150000.0, "eavs_turnout_ev": 261158.0, "eavs_turnout_mail": 160000.0}}
-  ],
-  "mart_4_polling_access_voter_exp.study_matched_to_voter_file": [
-    {"row": {"ces_county_vv_turnout_rate": 0.55, "ces_state_vv_turnout_rate": 0.6}, "wrong": {"ces_state_vv_turnout_rate": null}},
-    {"row": {"ces_county_vv_turnout_rate": null, "ces_state_vv_turnout_rate": null}, "wrong": {"ces_county_vv_turnout_rate": 0.01}}
-  ],
   "mart_4_polling_access_voter_exp.mart4-spae-county-min-n": [
     {"row": {"spae_county_unweighted_n": 1, "spae_county_wait_mean_minutes": null, "spae_county_wait_over_30m_share": null, "spae_county_polling_difficult_share": null, "spae_county_equipment_problem_rate": null}, "wrong": {"spae_county_wait_mean_minutes": 0.0, "spae_county_wait_over_30m_share": 0.0, "spae_county_polling_difficult_share": 0.0, "spae_county_equipment_problem_rate": 0.0}},
     {"row": {"spae_county_unweighted_n": 10, "spae_county_wait_mean_minutes": 1.0009656715116664, "spae_county_wait_over_30m_share": 0.0, "spae_county_polling_difficult_share": 0.0, "spae_county_equipment_problem_rate": 0.0}, "wrong": {"spae_county_unweighted_n": -1}}
@@ -298,15 +303,25 @@
   "mart_4_polling_access_voter_exp.mart4-voters-per-pollworker-positive": [
     {"row": {"eavs_voters_per_pollworker": 1.4285714285714286}, "wrong": {"eavs_voters_per_pollworker": 0.0}}
   ],
+  "mart_4_polling_access_voter_exp.study_matched_to_voter_file": [
+    {"row": {"ces_county_vv_turnout_rate": 0.55, "ces_state_vv_turnout_rate": 0.6}, "wrong": {"ces_state_vv_turnout_rate": null}},
+    {"row": {"ces_county_vv_turnout_rate": null, "ces_state_vv_turnout_rate": null}, "wrong": {"ces_county_vv_turnout_rate": 0.01}}
+  ],
+  "mart_4_polling_access_voter_exp.temperatures_in_celsius": [
+    {"row": {"ghcn_ed_tmax_mean_c": 15, "ghcn_ed_tmin_mean_c": 2}, "wrong": {"ghcn_ed_tmax_mean_c": 59, "ghcn_ed_tmin_mean_c": -50}}
+  ],
+  "mart_4_polling_access_voter_exp.voters_per_worker_fit": [
+    {"row": {"eavs_voters_per_pollworker": 50, "eavs_turnout_ed": 400, "eavs_turnout_ev": 100, "eavs_pworker_tot": 10, "is_partial_county_reporting": false}, "wrong": {"eavs_voters_per_pollworker": 60}}
+  ],
+  "mart_4_polling_access_voter_exp.ways_of_voting_fit": [
+    {"row": {"Year": 2012, "State_Abbr": "IL", "county_fips_2022": "17111", "eavs_turnout_tot": 138331.0, "eavs_turnout_ed": 103253.0, "eavs_turnout_ev": 26158.0, "eavs_turnout_mail": 6882.0}, "wrong": {"eavs_turnout_tot": 103253.0, "eavs_turnout_ed": 150000.0, "eavs_turnout_ev": 261158.0, "eavs_turnout_mail": 160000.0}}
+  ],
   "mart_5_tech_audits_certification.mart5-dre-epb-cycle-null-gate": [
     {"row": {"Year": 2008, "eavs_paperless_dre_jurisdictions": 1, "eavs_epb_jurisdictions": null}, "wrong": {"Year": -1, "eavs_epb_jurisdictions": 2008}},
     {"row": {"Year": 2004, "eavs_paperless_dre_jurisdictions": null, "eavs_epb_jurisdictions": null}, "wrong": {"eavs_paperless_dre_jurisdictions": -1}}
   ],
   "mart_5_tech_audits_certification.mart5-eavs-dre-epb-le-jurisdictions": [
     {"row": {"eavs_jurisdiction_count": 1, "eavs_paperless_dre_jurisdictions": 0, "eavs_epb_jurisdictions": 0}, "wrong": {"eavs_jurisdiction_count": -1, "eavs_paperless_dre_jurisdictions": 1000, "eavs_epb_jurisdictions": 1000}}
-  ],
-  "mart_5_tech_audits_certification.voters_per_poll_worker_needs_voters": [
-    {"row": {"eavs_in_person_voters_per_pollworker": 80.0, "eavs_in_person_turnout": 8000}, "wrong": {"eavs_in_person_turnout": null}}
   ],
   "mart_5_tech_audits_certification.mart5-pworker-floor-masks-vpp": [
     {"row": {"eavs_in_person_voters_per_pollworker": null, "eavs_pworker_tot": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_pworker_tot": 8, "eavs_in_person_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
@@ -319,6 +334,12 @@
   ],
   "mart_5_tech_audits_certification.mart5-vvsg-2-0-post-2021-only": [
     {"row": {"Year": 2004, "eac_vvsg_2_0_systems_total": 0}, "wrong": {"eac_vvsg_2_0_systems_total": 1}}
+  ],
+  "mart_5_tech_audits_certification.paperless_share_fits_offices": [
+    {"row": {"eavs_paperless_dre_jurisdictions": 0, "eavs_paperless_dre_voter_share": 0}, "wrong": {"eavs_paperless_dre_voter_share": 1}}
+  ],
+  "mart_5_tech_audits_certification.voters_per_poll_worker_needs_voters": [
+    {"row": {"eavs_in_person_voters_per_pollworker": 80.0, "eavs_in_person_turnout": 8000}, "wrong": {"eavs_in_person_turnout": null}}
   ],
   "mart_6_governance_finance_shocks.election_spend_per_reg_voter_usd:fits_counts": [
     {"row": {"eavs_regist_tot": 325.0, "election_spend_total_usd": 3528.0, "election_spend_per_reg_voter_usd": 10.855384615384615}, "wrong": {"eavs_regist_tot": 1.0, "election_spend_total_usd": 0.0, "election_spend_per_reg_voter_usd": 0.0}}
@@ -377,6 +398,9 @@
   ],
   "mart_6_governance_finance_shocks.mart6-mohr-juris-count-matches-exp": [
     {"row": {"mohr_total_expenditure": 0.0, "mohr_reporting_jurisdiction_count": 1}, "wrong": {"mohr_total_expenditure": null, "mohr_reporting_jurisdiction_count": -1}}
+  ],
+  "mart_7_equity_disability_tribal_litigation.disability_gap_fits_rates": [
+    {"row": {"cps_raked_disability_turnout_gap": -0.1, "cps_raked_disability_turnout_rate": 0.5, "cps_raked_nondisability_turnout_rate": 0.6}, "wrong": {"cps_raked_disability_turnout_gap": 0.1}}
   ],
   "mart_7_equity_disability_tribal_litigation.mart7-county-cvap-high-moe-consistency": [
     {"row": {"county_cvap_5yr_est": 340.0, "county_cvap_5yr_moe": 51.0, "county_cvap_high_moe_flag": false}, "wrong": {"county_cvap_5yr_est": 1.0, "county_cvap_5yr_moe": 1000.0, "county_cvap_high_moe_flag": true}}

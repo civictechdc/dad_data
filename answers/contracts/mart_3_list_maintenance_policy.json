@@ -120,6 +120,13 @@
       ],
       "quality": [
         {
+          "id": "removals_fit_expected_churn",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE purge_vs_expected_churn_ratio > 0 AND abs(purge_vs_expected_churn_ratio / nullif(eavs_purge_rate_tot / nullif(expected_natural_churn_rate * (2 - expected_natural_churn_rate), 0), 0) - 1) > 0.01",
+          "mustBe": 0,
+          "description": "The ratio to expected removals is the removal rate over what two years of moves and deaths would give."
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",
