@@ -11,7 +11,9 @@ ASSETS = ROOT / "answers" / "assets"
 MARKS = {
     mark
     for path in (ROOT / "answers" / "tables").glob("*_errors.sql")
-    for mark in re.findall(r"array_has\(marks, '(\w+)'\)", path.read_text())
+    for mark in re.findall(
+        r"array_has\((?:marks|string_to_array\(marks, ';'\)), '(\w+)'\)", path.read_text()
+    )
 }
 KNOWN_ERROR = {
     "erratum_id": r"\w+",

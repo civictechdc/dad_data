@@ -73,6 +73,7 @@ Some mistakes only show next to other rows: a count that doesn't fit the years a
 Each row it names needs an answer:
 
 - **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
+- **The federal file lost the number**, because another place's sits on its row. Add a line in `upstream_errata.csv` with the mark `answers_lost`. The scorecards then don't count it as left out.
 - **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
 ## Privacy

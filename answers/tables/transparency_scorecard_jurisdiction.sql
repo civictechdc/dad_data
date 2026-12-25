@@ -1,4 +1,5 @@
 -- How completely each election office answered the survey's 42 main questions since 2020.
+-- An answer that the federal file lost counts as not asked, because the office may have given it.
 WITH cells AS (
   SELECT row, unnest(answers) AS answer, unnest(reasons) AS reason
   FROM (
@@ -31,9 +32,15 @@ WITH cells AS (
          count(*) FILTER (WHERE reason IS NULL AND answer IS NULL) AS n_blank
   FROM cells
   GROUP BY row
+), lost AS (
+  SELECT eavs_row_id AS row, count(*) AS n_lost FROM lost_answer_errors GROUP BY eavs_row_id
+), sorted AS (
+  SELECT c.* REPLACE (n_not_asked + coalesce(l.n_lost, 0) AS n_not_asked, n_blank - coalesce(l.n_lost, 0) AS n_blank)
+  FROM counted c
+  LEFT JOIN lost l ON l.row = c.row
 ), totals AS (
   SELECT *, cells - n_not_asked AS n_asked, cells - n_not_asked - n_not_applicable - n_valid_skip AS n_applicable
-  FROM counted
+  FROM sorted
 )
 SELECT t.eavs_row_id, t."Year", t."State_Full", t."State_Abbr", t."FIPSCode", t.county_fips, t."Jurisdiction_Name",
        n.* EXCEPT (row, cells),
