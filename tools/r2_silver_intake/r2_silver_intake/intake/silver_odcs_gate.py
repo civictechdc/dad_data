@@ -81,9 +81,16 @@ SILVER_FAMILY_TARGETS: tuple[SilverFamilyTarget, ...] = tuple(
             "pdf_reports",
             "*tables*.parquet",
         ),
+        (
+            "derived",
+            "silver_derived",
+            "silver_derived.odcs.json",
+            "derived",
+            "*.parquet",
+        ),
     )
 )
-SILVER_FAMILIES: tuple[str, ...] = ("enr", "cvr_canonical", "geojson", "pdf_reports")
+SILVER_FAMILIES: tuple[str, ...] = ("enr", "cvr_canonical", "geojson", "pdf_reports", "derived")
 
 
 def _sanitize(value: str) -> str:
@@ -490,7 +497,11 @@ def run_silver_odcs_quality_gate(
 
     # Discover files BEFORE compiling so multi-file column_types cover every matched Parquet.
     paths_by_target = {
-        t.target_id: sorted(p.resolve() for p in (root / t.subdir).glob(t.file_glob) if p.is_file())
+        t.target_id: sorted(
+            p.resolve()
+            for p in (root / t.subdir).glob(t.file_glob)
+            if p.is_file() and not p.name.startswith("_")
+        )
         if (root / t.subdir).is_dir()
         else []
         for t in targets

@@ -24,12 +24,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import random
 import re
 from typing import Any, Literal
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from r2_silver_intake.cli import assert_no_private_leaks, find_forbidden_tokens
@@ -214,6 +217,70 @@ _BALLOT_ID_COOCCUR_COLS = frozenset(
     {"ballot_style", "ballot_style_id", "precinct_id", "tabulator", "batch", "choice_1_1"}
 )
 _SHIFTED_CVR_TOKENS = ("cvrnumber", "tabulatornum", "imprintedid", "cast vote record")
+_SHA256_LOWER_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_DERIVED_K_MIN_FLOOR = 11
+_DERIVED_NON_COUNT_EXACT: frozenset[str] = frozenset(
+    {
+        "k_min",
+        "year",
+        "election_year",
+        "fiscal_year",
+        "p25",
+        "p50",
+        "p75",
+        "p90",
+        "version",
+        "fips",
+        "geoid",
+        "zip",
+        "zcta",
+        "cd",
+        "rank",
+        "index",
+        "ordinal",
+        "tier",
+    }
+)
+_DERIVED_NON_COUNT_GEO_RE = re.compile(r"^(?:zcta|cd)\d*$")
+_DERIVED_NON_COUNT_SUFFIXES: tuple[str, ...] = (
+    "_share",
+    "_rate",
+    "_pct",
+    "_ratio",
+    "_days",
+    "_flag",
+    "_year",
+    "_id",
+    "_fips",
+    "_code",
+    "_rank",
+    "_index",
+    "_ordinal",
+    "_tier",
+    "_version",
+    "_zip",
+)
+_DERIVED_FLOAT_COUNT_EXACT: frozenset[str] = frozenset({"count", "n", "votes", "ballots", "voters"})
+_DERIVED_FLOAT_COUNT_PREFIXES: tuple[str, ...] = (
+    "stage_",
+    "rej_",
+    "attrition_",
+    "excluded_",
+    "n_",
+    "ballots_",
+    "voters_",
+    "total_",
+)
+_DERIVED_FLOAT_COUNT_SUFFIXES: tuple[str, ...] = (
+    "_n",
+    "_count",
+    "_total",
+    "_tot",
+    "_votes",
+    "_ballots",
+    "_voters",
+    "_returns",
+)
 
 
 @dataclass
@@ -1399,22 +1466,268 @@ def _check_tabular_subtotals(ctx: ParquetInspectContext) -> None:
         )
 
 
+def _collect_present_values(sources: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> list[Any]:
+    vals: list[Any] = []
+    for src in sources:
+        for k in keys:
+            if k in src and src[k] is not None:
+                vals.append(src[k])
+    return vals
+
+
+def _parse_finite_number(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    if not math.isfinite(f):
+        return None
+    return f
+
+
+def _contains_silver_private(obj: Any) -> bool:
+    if isinstance(obj, str):
+        return "silver_private" in obj.lower()
+    if isinstance(obj, Mapping):
+        return any(
+            _contains_silver_private(k) or _contains_silver_private(v) for k, v in obj.items()
+        )
+    if isinstance(obj, (list, tuple, set)):
+        return any(_contains_silver_private(item) for item in obj)
+    return False
+
+
+def _is_string_like_arrow_type(ft: pa.DataType) -> bool:
+    if pa.types.is_string(ft) or pa.types.is_large_string(ft) or pa.types.is_string_view(ft):
+        return True
+    if pa.types.is_dictionary(ft):
+        vt = ft.value_type
+        return pa.types.is_string(vt) or pa.types.is_large_string(vt) or pa.types.is_string_view(vt)
+    return False
+
+
+def _is_derived_count_column(col_name: str, arrow_type: pa.DataType) -> bool:
+    low = col_name.strip().lower()
+    if not low or low in _DERIVED_NON_COUNT_EXACT or _DERIVED_NON_COUNT_GEO_RE.match(low):
+        return False
+    if low.startswith("is_") or low.endswith(_DERIVED_NON_COUNT_SUFFIXES):
+        return False
+    # Fail closed on all non-excluded integer columns in derived tables.
+    if pa.types.is_integer(arrow_type):
+        return True
+    if pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type):
+        return (
+            low in _DERIVED_FLOAT_COUNT_EXACT
+            or low.startswith(_DERIVED_FLOAT_COUNT_PREFIXES)
+            or low.endswith(_DERIVED_FLOAT_COUNT_SUFFIXES)
+        )
+    return False
+
+
+def _small_cell_mask_and_array(
+    arr: pa.Array | pa.ChunkedArray, threshold: int
+) -> tuple[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray]:
+    """Build typed PyArrow boolean mask for ``0 < val < threshold`` without int64 overflow."""
+    if pa.types.is_decimal(arr.type):
+        arr = pc.cast(arr, pa.float64())
+    if pa.types.is_floating(arr.type):
+        zero = pa.scalar(0.0, type=arr.type)
+        hi = pa.scalar(float(threshold), type=arr.type)
+        mask = pc.and_(pc.and_(pc.greater(arr, zero), pc.less(arr, hi)), pc.is_finite(arr))
+        return arr, mask
+    if pa.types.is_unsigned_integer(arr.type):
+        max_val = (1 << arr.type.bit_width) - 1
+        if threshold > max_val and arr.type.bit_width < 64:
+            arr = pc.cast(arr, pa.uint64())
+            max_val = (1 << 64) - 1
+        zero = pa.scalar(0, type=arr.type)
+        if threshold > max_val:
+            return arr, pc.greater(arr, zero)
+        hi = pa.scalar(threshold, type=arr.type)
+        return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
+    max_val = (1 << (arr.type.bit_width - 1)) - 1
+    if threshold > max_val and arr.type.bit_width < 64:
+        arr = pc.cast(arr, pa.int64())
+        max_val = (1 << 63) - 1
+    zero = pa.scalar(0, type=arr.type)
+    if threshold > max_val:
+        return arr, pc.greater(arr, zero)
+    hi = pa.scalar(threshold, type=arr.type)
+    return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
+
+
+def _has_valid_promoted_enclave_sha256(receipt: Mapping[str, Any] | None) -> bool:
+    """Return True iff sibling receipt carries a valid 64-hex ``promoted_from_enclave_sha256``."""
+    if not isinstance(receipt, Mapping):
+        return False
+    extra = receipt.get("extra_meta")
+    extra_map = extra if isinstance(extra, Mapping) else {}
+    top_val = receipt.get("promoted_from_enclave_sha256")
+    extra_val = extra_map.get("promoted_from_enclave_sha256")
+    if top_val is not None and extra_val is not None and top_val != extra_val:
+        return False
+    val = top_val if top_val is not None else extra_val
+    return isinstance(val, str) and bool(_SHA256_LOWER_HEX_RE.match(val))
+
+
 def _check_derived_family(ctx: ParquetInspectContext) -> None:
-    """Gate 6 placeholder guard for future Wave 6 ``silver/v1/derived/`` tables."""
+    """Gate 6 fail-closed disclosure-control & provenance checks for ``silver/v1/derived/``."""
     if ctx.family != "derived" or ctx.pq_path.name.startswith("_"):
         return
     rec = ctx.receipt or {}
     extra = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), Mapping) else {}
+    rec_has_asserted = "asserted" in rec and rec.get("asserted") is not None
+    extra_has_asserted = "asserted" in extra and extra.get("asserted") is not None
     rec_asserted = rec.get("asserted")
     extra_asserted = extra.get("asserted")
-    if (
-        rec_asserted is True
-        or extra_asserted is True
-        or (rec_asserted is not False and extra_asserted is not False)
-    ):
+    asserted_ok = (
+        (rec_has_asserted or extra_has_asserted)
+        and (not rec_has_asserted or rec_asserted is False)
+        and (not extra_has_asserted or extra_asserted is False)
+    )
+    if not asserted_ok:
         ctx.p0_failures.append({"gate": "derived_asserted_must_be_false", "file": ctx.rel})
-    if find_forbidden_tokens(rec, path=f"$.derived[{ctx.rel}]"):
-        ctx.p0_failures.append({"gate": "derived_provenance_path_leak", "file": ctx.rel})
+
+    dc_top = (
+        rec.get("disclosure_control") if isinstance(rec.get("disclosure_control"), Mapping) else {}
+    )
+    dc_extra = (
+        extra.get("disclosure_control")
+        if isinstance(extra.get("disclosure_control"), Mapping)
+        else {}
+    )
+    dc_sources = (dc_top, rec, extra, dc_extra)
+    reg_sources = (rec, extra, dc_top, dc_extra)
+
+    k_min_vals = _collect_present_values(dc_sources, ("k_min",))
+    k_min_parsed = [_parse_finite_number(v) for v in k_min_vals]
+    k_min_valid_nums = [v for v in k_min_parsed if v is not None]
+    k_min_meta_ok = (
+        bool(k_min_vals)
+        and all(v is not None for v in k_min_parsed)
+        and len(set(k_min_valid_nums)) == 1
+    )
+    k_min_num: float | None = k_min_valid_nums[0] if k_min_meta_ok else None
+
+    reg_vals = _collect_present_values(reg_sources, ("rule_registry", "rule_registry_version"))
+    rule_reg_ok = (
+        bool(reg_vals)
+        and all(isinstance(v, str) and bool(v.strip()) for v in reg_vals)
+        and len({v.strip() for v in reg_vals}) == 1
+    )
+
+    supp_vals = _collect_present_values(dc_sources, ("suppressed_record_share",))
+    supp_parsed = [_parse_finite_number(v) for v in supp_vals]
+    supp_ok = (
+        bool(supp_vals)
+        and all(v is not None and 0.0 <= v <= 1.0 for v in supp_parsed)
+        and len({v for v in supp_parsed if v is not None}) == 1
+    )
+
+    missing_meta: list[str] = []
+    if not k_min_meta_ok:
+        missing_meta.append("k_min")
+    if not rule_reg_ok:
+        missing_meta.append("rule_registry")
+    if not supp_ok:
+        missing_meta.append("suppressed_record_share")
+    if missing_meta:
+        ctx.p0_failures.append(
+            {
+                "gate": "derived_missing_disclosure_metadata",
+                "file": ctx.rel,
+                "missing_or_invalid": missing_meta,
+            }
+        )
+    low_k_mins = [
+        raw
+        for raw, parsed in zip(k_min_vals, k_min_parsed, strict=True)
+        if parsed is not None and parsed < _DERIVED_K_MIN_FLOOR
+    ]
+    if low_k_mins:
+        ctx.p0_failures.append(
+            {
+                "gate": "derived_k_min_below_11",
+                "file": ctx.rel,
+                "k_min": min(low_k_mins, key=float),
+            }
+        )
+
+    # Streaming small-cell disclosure scan across count columns (0 < val < effective_k_min).
+    effective_k_min = (
+        max(_DERIVED_K_MIN_FLOOR, int(math.ceil(k_min_num)))
+        if (k_min_num is not None and k_min_num >= _DERIVED_K_MIN_FLOOR)
+        else _DERIVED_K_MIN_FLOOR
+    )
+    count_cols = [
+        c for c in ctx.data_cols if _is_derived_count_column(c, ctx.pf.schema_arrow.field(c).type)
+    ]
+    if count_cols and ctx.num_rows > 0:
+        leak_count = 0
+        leak_samples: list[dict[str, Any]] = []
+        for batch in ctx.pf.iter_batches(columns=count_cols, batch_size=262_144):
+            for col_idx, col_name in enumerate(count_cols):
+                arr, mask = _small_cell_mask_and_array(batch.column(col_idx), effective_k_min)
+                hit_count = int(pc.sum(mask).as_py() or 0)
+                if hit_count > 0:
+                    leak_count += hit_count
+                    if len(leak_samples) < 5:
+                        bad_vals = pc.filter(arr, mask).slice(0, 5 - len(leak_samples)).to_pylist()
+                        for v in bad_vals:
+                            leak_samples.append({"col": col_name, "value": v})
+        if leak_count > 0:
+            ctx.p0_failures.append(
+                {
+                    "gate": "derived_small_cell_disclosure_leak",
+                    "file": ctx.rel,
+                    "k_min_threshold": effective_k_min,
+                    "leak_count": leak_count,
+                    "samples": leak_samples[:5],
+                }
+            )
+
+    # Zero forbidden tokens or "silver_private" substrings in receipt OR sampled string columns.
+    rec_leaks = find_forbidden_tokens(rec, path=f"$.derived[{ctx.rel}]")
+    rec_has_priv = _contains_silver_private(rec)
+    data_leaks: list[str] = []
+    data_has_priv = False
+    str_cols = [
+        name
+        for name in ctx.col_names
+        if _is_string_like_arrow_type(ctx.pf.schema_arrow.field(name).type)
+    ]
+    if str_cols and ctx.num_rows > 0 and ctx.pf.num_row_groups > 0:
+        sample_chunks: list[dict[str, list[Any]]] = []
+        rg0 = ctx.pf.read_row_group(0, columns=str_cols)
+        sample_chunks.append(rg0.slice(0, min(256, rg0.num_rows)).to_pydict())
+        if ctx.pf.num_row_groups > 1:
+            extra_rgs = list(range(1, ctx.pf.num_row_groups))
+            step = max(len(extra_rgs) // 8, 1)
+            for rg_idx in extra_rgs[::step][:8]:
+                tbl = ctx.pf.read_row_group(rg_idx, columns=str_cols)
+                if tbl.num_rows > 0:
+                    sample_chunks.append(tbl.slice(0, min(32, tbl.num_rows)).to_pydict())
+        for chunk in sample_chunks:
+            for col_name, vals in chunk.items():
+                for idx, val in enumerate(vals):
+                    if not isinstance(val, str) or not val:
+                        continue
+                    if "silver_private" in val.lower():
+                        data_has_priv = True
+                        if len(data_leaks) < 5:
+                            data_leaks.append(f"$.{col_name}[{idx}]:silver_private")
+                    toks = find_forbidden_tokens(val, path=f"$.{col_name}[{idx}]")
+                    if toks and len(data_leaks) < 5:
+                        data_leaks.extend(toks[: 5 - len(data_leaks)])
+    if rec_leaks or rec_has_priv or data_leaks or data_has_priv:
+        ctx.p0_failures.append(
+            {
+                "gate": "derived_provenance_path_leak",
+                "file": ctx.rel,
+                "receipt_silver_private": rec_has_priv,
+                "data_silver_private": data_has_priv,
+                "hits": (rec_leaks + data_leaks)[:5],
+            }
+        )
 
 
 def _inspect_one_parquet(
@@ -1516,68 +1829,75 @@ def _inspect_one_parquet(
 
     if num_rows == 0:
         ctx.p1_warnings.append({"file": rel, "warning": "empty_parquet"})
-    else:
-        grain = "public_facility" if family == "geojson" else "voter_aggregate"
-        check_pii = visibility == "public" or family == "cvr_canonical"
-        n_pick = 15 if family in ("enr", "pdf_reports") else 4
-        picked_rows = _sample_rows_from_parquet(pf, n_pick=n_pick, rng=file_rng)
-        sampled_dicts = [r for _, r in picked_rows]
 
-        all_keys = sorted(keys_present | set(receipt_keys))
-        keys_to_eval = all_keys if all_keys else [""]
-        agg_has_col_pii = False
-        agg_has_ssn = False
-        agg_pii_cols: list[str] = []
-        agg_ssn_cols: list[str] = []
-        agg_reasons: list[str] = []
-        for k_idx, eval_rk in enumerate(keys_to_eval):
-            pii_res = has_individual_pii(
-                col_names,
-                sample_rows=(sampled_dicts + head_rows) if (check_pii and k_idx == 0) else None,
-                r2_key=eval_rk,
-                source_group=source_group,
-                entity_grain=grain,
-            )
-            if pii_res["has_col_pii"]:
-                agg_has_col_pii = True
-                for c in pii_res["pii_columns"]:
-                    if c not in agg_pii_cols:
-                        agg_pii_cols.append(c)
-                if pii_res["reason"] not in agg_reasons:
-                    agg_reasons.append(pii_res["reason"])
-            if pii_res["has_ssn_values"]:
-                agg_has_ssn = True
-                for c in pii_res["ssn_columns"]:
-                    if c not in agg_ssn_cols:
-                        agg_ssn_cols.append(c)
+    grain = "public_facility" if family == "geojson" else "voter_aggregate"
+    check_pii = visibility == "public" or family == "cvr_canonical"
+    n_pick = 15 if family in ("enr", "pdf_reports") else 4
+    picked_rows = _sample_rows_from_parquet(pf, n_pick=n_pick, rng=file_rng) if num_rows > 0 else []
+    sampled_dicts = [r for _, r in picked_rows]
 
-        if visibility == "public" and agg_has_col_pii:
+    all_keys = sorted(keys_present | set(receipt_keys))
+    keys_to_eval = all_keys if all_keys else [""]
+    agg_has_col_pii = False
+    agg_has_ssn = False
+    agg_pii_cols: list[str] = []
+    agg_ssn_cols: list[str] = []
+    agg_reasons: list[str] = []
+    for k_idx, eval_rk in enumerate(keys_to_eval):
+        pii_res = has_individual_pii(
+            col_names,
+            sample_rows=(sampled_dicts + head_rows)
+            if (num_rows > 0 and check_pii and k_idx == 0)
+            else None,
+            r2_key=eval_rk,
+            source_group=source_group,
+            entity_grain=grain,
+            license_class="",
+        )
+        if pii_res["has_col_pii"]:
+            agg_has_col_pii = True
+            for c in pii_res["pii_columns"]:
+                if c not in agg_pii_cols:
+                    agg_pii_cols.append(c)
+            if pii_res["reason"] not in agg_reasons:
+                agg_reasons.append(pii_res["reason"])
+        if pii_res["has_ssn_values"]:
+            agg_has_ssn = True
+            for c in pii_res["ssn_columns"]:
+                if c not in agg_ssn_cols:
+                    agg_ssn_cols.append(c)
+
+    if visibility == "public" and agg_has_col_pii:
+        ctx.p0_failures.append(
+            {
+                "gate": "pii_column_gate",
+                "file": rel,
+                "detail": "; ".join(agg_reasons[:3]) or "pii_column_gate",
+                "cols": agg_pii_cols[:8],
+            }
+        )
+    if check_pii and agg_has_ssn:
+        for col_k in agg_ssn_cols:
+            ctx.p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
+
+    all_key_set = set(all_keys)
+    if all_key_set:
+        leaked_q = sorted(all_key_set & blocked_keys)
+        if leaked_q:
             ctx.p0_failures.append(
                 {
-                    "gate": "pii_column_gate",
+                    "gate": "mislabel_or_manual_quarantine_leak",
                     "file": rel,
-                    "detail": "; ".join(agg_reasons[:3]) or "pii_column_gate",
-                    "cols": agg_pii_cols[:8],
+                    "keys": leaked_q[:10],
                 }
             )
-        if check_pii and agg_has_ssn:
-            for col_k in agg_ssn_cols:
-                ctx.p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
-
-        all_key_set = set(all_keys)
-        if all_key_set:
-            leaked_q = sorted(all_key_set & blocked_keys)
-            if leaked_q:
-                ctx.p0_failures.append(
-                    {
-                        "gate": "mislabel_or_manual_quarantine_leak",
-                        "file": rel,
-                        "keys": leaked_q[:10],
-                    }
+        if visibility == "public":
+            leaked_priv = sorted(all_key_set & restricted_keys)
+            if leaked_priv:
+                promoted_ok = _has_valid_promoted_enclave_sha256(receipt) and not (
+                    agg_has_col_pii or agg_has_ssn
                 )
-            if visibility == "public":
-                leaked_priv = sorted(all_key_set & restricted_keys)
-                if leaked_priv:
+                if not promoted_ok:
                     ctx.p0_failures.append(
                         {
                             "gate": "private_restricted_license_leak",
@@ -1585,9 +1905,12 @@ def _inspect_one_parquet(
                             "keys": leaked_priv[:10],
                         }
                     )
-            for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
-                ctx.slices["extension_mismatches"].append({"file": rel, "source_r2_key": mk})
+        for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
+            ctx.slices["extension_mismatches"].append({"file": rel, "source_r2_key": mk})
 
+    _check_derived_family(ctx)
+
+    if num_rows > 0:
         _check_enr_family(ctx)
         _check_cvr_family(ctx)
         _check_geojson_family(ctx)
@@ -1622,7 +1945,6 @@ def _inspect_one_parquet(
                 )
 
         _check_tabular_family(ctx)
-        _check_derived_family(ctx)
 
         for idx, row_dict in picked_rows:
             ctx.samples.append({"family": family, "file": rel, "row_index": idx, "row": row_dict})
