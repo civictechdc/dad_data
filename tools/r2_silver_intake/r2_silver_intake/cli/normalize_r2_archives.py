@@ -74,6 +74,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
     assert_cvr_source_allowed,
+    load_dominion_manifest_bundle_from_zip,
     parse_dominion_election_event_manifest,
 )
 from r2_silver_intake.intake.adapters.enr import (
@@ -373,6 +374,119 @@ def _read_dominion_event_meta_from_zip(zip_path: Path) -> tuple[str, str]:
     return "", ""
 
 
+_SIBLING_DOMINION_MANIFEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "votedatabase_cvr_mirror/ca/pre2024__san_bernardino__Attachments-",
+        (
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+            "pre2024__san_bernardino__Attachments-2_3_-_CVRs_California_-"
+            "_San_Bernardino_County_public_records_request_22-2777.zip",
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+            "pre2024__san_bernardino__Attachments-55_56_57_-_CVRs_California_-"
+            "_San_Bernardino_County_public_records_request_22-2777.zip",
+        ),
+    ),
+)
+_SIBLING_MANIFEST_CACHE: dict[
+    str,
+    tuple[
+        tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]],
+        tuple[str, str],
+        tuple[str, ...],
+    ],
+] = {}
+_SIBLING_MANIFEST_LOCK = __import__("threading").Lock()
+
+
+def _load_sibling_dominion_manifests(
+    r2_key: str,
+    *,
+    client: R2Client | None,
+    stage_dir: Path,
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> tuple[
+    tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]] | None,
+    tuple[str, str] | None,
+    tuple[str, ...],
+]:
+    """Load and process-cache cross-attachment Dominion manifests for split FOIA bundles."""
+    match_group = next(
+        (
+            (prefix, sib_keys)
+            for prefix, sib_keys in _SIBLING_DOMINION_MANIFEST_GROUPS
+            if prefix in r2_key
+        ),
+        None,
+    )
+    if match_group is None:
+        return None, None, ()
+    prefix, sib_keys = match_group
+    with _SIBLING_MANIFEST_LOCK:
+        cached = _SIBLING_MANIFEST_CACHE.get(prefix)
+        if cached is not None:
+            return cached[0], cached[1], cached[2]
+
+        contests: dict[str, str] = {}
+        candidates: dict[str, str] = {}
+        precincts: dict[str, str] = {}
+        groups: dict[str, str] = {}
+        ev_label = ""
+        ev_jur = ""
+        loaded_keys: list[str] = []
+
+        with tempfile.TemporaryDirectory(dir=stage_dir, prefix="sib_manifest_") as td:
+            td_root = Path(td)
+            for idx, sib_key in enumerate(sib_keys):
+                if sib_key == r2_key:
+                    continue
+                local_sib = resolve_local_asset_path(
+                    sib_key, eavs_data_dir=eavs_data_dir, corpora_root=corpora_root
+                )
+                sib_path: Path | None = None
+                if local_sib is not None and local_sib.is_file():
+                    sib_path = local_sib
+                elif client is not None:
+                    dest = td_root / f"sib_{idx}.zip"
+                    try:
+                        client.download_to_file(sib_key, dest)
+                        sib_path = dest
+                    except Exception:
+                        continue
+                if sib_path is None:
+                    continue
+                try:
+                    with zipfile.ZipFile(sib_path, "r") as zf:
+                        (sc, scand, sp, scg), (sel, sej) = load_dominion_manifest_bundle_from_zip(
+                            zf, _max_depth=2
+                        )
+                    for src, dst in (
+                        (sc, contests),
+                        (scand, candidates),
+                        (sp, precincts),
+                        (scg, groups),
+                    ):
+                        for k, v in src.items():
+                            dst.setdefault(k, v)
+                    if sel and not ev_label:
+                        ev_label = sel
+                    if sej and not ev_jur:
+                        ev_jur = sej
+                    loaded_keys.append(sib_key)
+                except (zipfile.BadZipFile, OSError):
+                    continue
+
+        if not any((contests, candidates, precincts, groups)) and not ev_label:
+            return None, None, ()
+        bundle = (
+            (contests, candidates, precincts, groups),
+            (ev_label, ev_jur),
+            tuple(loaded_keys),
+        )
+        _SIBLING_MANIFEST_CACHE[prefix] = bundle
+        return bundle
+
+
 def _emit_cvr_parquet(
     df: pd.DataFrame,
     *,
@@ -385,11 +499,20 @@ def _emit_cvr_parquet(
     upload: bool,
     keep_local: bool,
     bucket: str,
+    extra_meta_updates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_pq = out_dir / f"arch_cvr_{slug}.parquet"
     silver_key = f"silver/v1/cvr_canonical/arch_cvr_{slug}.parquet"
+    extra_meta: dict[str, Any] = {
+        "source_group": source_group,
+        "source_file_count": 1,
+        "total_votes_aggregated": int(df["votes"].sum()),
+        "vendor_formats": sorted(set(df["vendor_format"].astype(str))),
+    }
+    if extra_meta_updates:
+        extra_meta.update(extra_meta_updates)
     pq_path, rec_path = write_silver_parquet(
         df,
         out_pq,
@@ -403,12 +526,7 @@ def _emit_cvr_parquet(
         adapter_id="cvr_canonical",
         silver_r2_key=silver_key,
         conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
-        extra_meta={
-            "source_group": source_group,
-            "source_file_count": 1,
-            "total_votes_aggregated": int(df["votes"].sum()),
-            "vendor_formats": sorted(set(df["vendor_format"].astype(str))),
-        },
+        extra_meta=extra_meta,
     )
     return _upload_silver_pair(
         client,
@@ -871,6 +989,13 @@ def _process_one_archive(
                     }
 
                 if zip_class == "cvr_zip":
+                    sib_lookups, sib_ev_meta, sib_manifest_keys = _load_sibling_dominion_manifests(
+                        rk,
+                        client=client,
+                        stage_dir=stage_dir,
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
+                    )
                     cvr_df = parse_cvr_zip(
                         archive_path,
                         source_r2_key=rk,
@@ -879,11 +1004,17 @@ def _process_one_archive(
                         cycle=cycle,
                         source_trust=source_trust,
                         extra_quarantine_keys=extra_quarantine,
+                        external_dominion_lookups=sib_lookups,
+                        external_election_meta=sib_ev_meta,
                     )
                     if not cvr_df.empty and "dominion_json_cvr" in set(
                         cvr_df["vendor_format"].astype(str)
                     ):
                         m_label, m_jur = _read_dominion_event_meta_from_zip(archive_path)
+                        if not m_label and sib_ev_meta:
+                            m_label = sib_ev_meta[0]
+                        if not m_jur and sib_ev_meta:
+                            m_jur = sib_ev_meta[1]
                         dom_mask = cvr_df["vendor_format"].astype(str) == "dominion_json_cvr"
                         if m_label:
                             cvr_df = cvr_df.copy()
@@ -906,6 +1037,11 @@ def _process_one_archive(
                             "status": "skipped",
                             "reason": "empty_cvr_zip",
                         }
+                    em_updates = (
+                        {"sibling_manifest_r2_keys": list(sib_manifest_keys)}
+                        if sib_manifest_keys
+                        else None
+                    )
                     art = _emit_cvr_parquet(
                         cvr_df,
                         stage_dir=stage_dir,
@@ -917,6 +1053,7 @@ def _process_one_archive(
                         upload=upload,
                         keep_local=keep_local,
                         bucket=bucket,
+                        extra_meta_updates=em_updates,
                     )
                     outputs.append(("cvr_canonical", art))
 

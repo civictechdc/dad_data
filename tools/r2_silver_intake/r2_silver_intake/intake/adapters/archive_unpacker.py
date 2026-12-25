@@ -50,6 +50,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     is_cvr_meta_column,
     is_dominion_4row_header_lines,
     is_non_cvr_summary_or_log_csv,
+    is_votekit_non_cvr_member,
+    load_dominion_manifest_bundle_from_zip,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
@@ -1109,6 +1111,9 @@ def parse_cvr_zip(
     reconciled_vs_official: bool = False,
     extra_quarantine_keys: dict[str, str] | None = None,
     members: Sequence[str] | None = None,
+    external_dominion_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
+    | None = None,
+    external_election_meta: tuple[str, str] | None = None,
     _depth: int = 0,
     _outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
     | None = None,
@@ -1120,12 +1125,25 @@ def parse_cvr_zip(
             extra_quarantine_keys=extra_quarantine_keys,
         )
     frames: list[pd.DataFrame] = []
-    contests: dict[str, str] = dict(_outer_lookups[0]) if _outer_lookups else {}
-    candidates: dict[str, str] = dict(_outer_lookups[1]) if _outer_lookups else {}
-    precincts: dict[str, str] = dict(_outer_lookups[2]) if _outer_lookups else {}
-    groups: dict[str, str] = dict(_outer_lookups[3]) if _outer_lookups else {}
-    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
-    eff_label = str(int(cycle)) if cycle > 0 else ""
+    contests: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    precincts: dict[str, str] = {}
+    groups: dict[str, str] = {}
+    if external_dominion_lookups is not None:
+        ec, ecand, ep, ecg = external_dominion_lookups
+        contests.update(ec)
+        candidates.update(ecand)
+        precincts.update(ep)
+        groups.update(ecg)
+    if _outer_lookups is not None:
+        oc, ocand, op, ocg = _outer_lookups
+        contests.update(oc)
+        candidates.update(ocand)
+        precincts.update(op)
+        groups.update(ocg)
+    ext_label, ext_jur = external_election_meta or ("", "")
+    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr) or ext_jur
+    eff_label = (str(int(cycle)) if cycle > 0 else "") or ext_label
     eff_reconciled = (
         False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
     )
@@ -1143,17 +1161,19 @@ def parse_cvr_zip(
         if pii_hits:
             raise ValueError(f"pii_zip_members_blocked:{','.join(pii_hits[:3])}")
 
-        # Pass 1: load tiny Dominion JSON manifest lookups first when present.
-        for name in all_names:
-            base = _member_basename_lower(name)
-            if base == "contestmanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), contests)
-            elif base == "candidatemanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), candidates)
-            elif base == "precinctportionmanifest.json":
-                _merge_dominion_manifest_dict(zf.read(name), precincts)
-            elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
-                _merge_dominion_manifest_dict(zf.read(name), groups)
+        # Pass 1: recursively load Dominion JSON manifest lookups across root & nested ZIPs
+        # so manifests in sibling nested archives (e.g., Archive 2/57.zip) resolve Archive 3/55!
+        (lc, lcand, lp, lcg), (ev_label, ev_jur) = load_dominion_manifest_bundle_from_zip(
+            zf, _depth=_depth, _max_depth=2
+        )
+        contests.update(lc)
+        candidates.update(lcand)
+        precincts.update(lp)
+        groups.update(lcg)
+        if ev_label and not dom_election_hint:
+            dom_election_hint = ev_label
+        if ev_jur and not dom_jur_hint:
+            dom_jur_hint = ev_jur
 
         target_names = list(members) if members is not None else all_names
         with tempfile.TemporaryDirectory(prefix="cvr_zip_mem_") as td:
@@ -1185,6 +1205,8 @@ def parse_cvr_zip(
                     )
                 ):
                     continue
+                if is_votekit_non_cvr_member(name):
+                    continue
                 if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
                     continue
                 if base_no_comp.endswith(".zip") and _depth < 2:
@@ -1205,6 +1227,10 @@ def parse_cvr_zip(
                             extra_quarantine_keys=extra_quarantine_keys,
                             _depth=_depth + 1,
                             _outer_lookups=(contests, candidates, precincts, groups),
+                            external_election_meta=(
+                                dom_election_hint or ext_label,
+                                dom_jur_hint or ext_jur,
+                            ),
                         )
                         if not nested_df.empty:
                             frames.append(nested_df)
@@ -2576,13 +2602,15 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 except Exception:
                     pass
 
-        # Peek up to 5 delimited tabular members to detect hidden Dominion/ES&S CVRs
-        # (and exclude non-CVR summaries/ENR/GEMS/adjudication logs/RLA sheets).
+        # Peek up to 5 delimited tabular members (including filename-matched cvr_members!)
+        # so non-CVR summaries/ENR/GEMS/adjudication logs/RLA sheets are dropped from cvr_members.
         peeked_tab = 0
         summary_tab_hits = 0
+        confirmed_tab_cvr: list[str] = []
+        cvr_set = set(cvr_members)
         for name in tabular_members:
-            if name in cvr_members or peeked_tab >= 5:
-                continue
+            if peeked_tab >= 5:
+                break
             low = name.lower()
             if low.endswith((".xlsx", ".xls")):
                 continue
@@ -2592,14 +2620,18 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 txt = decode_text_bytes(raw_head)
                 if is_non_cvr_summary_or_log_csv(txt.splitlines(keepends=True)):
                     summary_tab_hits += 1
+                    cvr_set.discard(name)
                     continue
                 if _text_sample_looks_cvr(txt):
-                    cvr_members.append(name)
+                    confirmed_tab_cvr.append(name)
+                    cvr_set.add(name)
             except Exception:
                 continue
-
+        cvr_members = [m for m in cvr_members if m in cvr_set] + [
+            m for m in confirmed_tab_cvr if m not in cvr_members
+        ]
         all_peeked_are_summary = (
-            peeked_tab > 0 and summary_tab_hits == peeked_tab and not cvr_members
+            peeked_tab > 0 and summary_tab_hits == peeked_tab and not confirmed_tab_cvr
         )
         # Drop filename-matched CVR candidates if every peeked tabular member is a summary/GEMS.
         if all_peeked_are_summary:

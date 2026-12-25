@@ -1546,7 +1546,12 @@ def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tu
     return "ess_cvr_csv", delim
 
 
-def sniff_cvr_zip_vendor_format(zip_path_or_bytes: Path | bytes) -> str:
+def sniff_cvr_zip_vendor_format(
+    zip_path_or_bytes: Path | bytes,
+    *,
+    _depth: int = 0,
+    _max_depth: int = 2,
+) -> str:
     """Re-sniff CVR archive member contents at intake time (ignores stale ``vendor_hint``)."""
     import zipfile
 
@@ -1569,32 +1574,40 @@ def sniff_cvr_zip_vendor_format(zip_path_or_bytes: Path | bytes) -> str:
                 return "dominion_json_cvr"
             if any(n.endswith(".xml") for n in low_names):
                 return "hart_or_nist_xml"
-            for name in names[:15]:
-                nl = name.lower()
-                if nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".csv.bz2")):
-                    try:
-                        sample = read_zip_member_head_bytes(zf, name)
-                        txt = decode_text_bytes(sample)
-                        vfmt, _ = sniff_cvr_format_from_lines(
-                            txt.splitlines(keepends=True), r2_key=name
-                        )
-                        if vfmt in (
-                            "dominion_csv_4row",
-                            "clearballot_csv",
-                            "clearballot_2row_csv",
-                            "dominion_long_csv",
-                            "hart_tx_5col_csv",
-                        ):
-                            return vfmt
-                    except Exception:
-                        continue
-            # Peek up to 3 nested ZIPs (e.g., San Bernardino Archive NN.zip -> Dominion JSON).
-            for name in names[:3]:
-                if name.lower().endswith(".zip"):
+            delim_names = [
+                n
+                for n in names
+                if n.lower().endswith((".csv", ".tsv", ".txt", ".csv.gz", ".csv.bz2"))
+            ]
+            for name in delim_names[:15]:
+                try:
+                    sample = read_zip_member_head_bytes(zf, name)
+                    txt = decode_text_bytes(sample)
+                    vfmt, _ = sniff_cvr_format_from_lines(
+                        txt.splitlines(keepends=True), r2_key=name
+                    )
+                    if vfmt in (
+                        "dominion_csv_4row",
+                        "clearballot_csv",
+                        "clearballot_2row_csv",
+                        "dominion_long_csv",
+                        "hart_tx_5col_csv",
+                    ):
+                        return vfmt
+                except Exception:
+                    continue
+            # Peek up to 3 nested ZIPs (filter by .zip BEFORE slicing!; bounded depth).
+            if _depth < _max_depth:
+                nested_zips = [n for n in names if n.lower().endswith(".zip")]
+                for name in nested_zips[:3]:
                     try:
                         info = zf.getinfo(name)
                         if info.file_size <= 64 * 1024 * 1024:
-                            nested_vfmt = sniff_cvr_zip_vendor_format(zf.read(name))
+                            nested_vfmt = sniff_cvr_zip_vendor_format(
+                                zf.read(name),
+                                _depth=_depth + 1,
+                                _max_depth=_max_depth,
+                            )
                             if nested_vfmt != "ess_cvr_csv":
                                 return nested_vfmt
                     except Exception:

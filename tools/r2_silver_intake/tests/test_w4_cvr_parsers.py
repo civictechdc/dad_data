@@ -549,3 +549,292 @@ def test_dominion_4row_roosevelt_alternating_all_comma_blank_rows() -> None:
     assert int(df["votes"].sum()) == 2
     assert set(df["selection_name"]) == {"MICHELLE LUJAN GRISHAM", "MARK RONCHETTI"}
     assert set(df["party"]) == {"DEM", "REP"}
+
+
+def test_p0_1_nested_sibling_manifests_external_lookups_and_unresolved_id_guard(
+    tmp_path: Path,
+) -> None:
+    # Archive 2 holds Contest/Candidate manifests, Archive 3 holds CVRs (sibling nested ZIPs).
+    arch2 = io.BytesIO()
+    with zipfile.ZipFile(arch2, "w") as z2:
+        z2.writestr(
+            "ContestManifest.json",
+            json.dumps({"List": [{"Id": 10, "Description": "Mayor"}]}),
+        )
+        z2.writestr(
+            "CandidateManifest.json",
+            json.dumps({"List": [{"Id": 101, "Description": "Alice"}]}),
+        )
+    arch3 = io.BytesIO()
+    with zipfile.ZipFile(arch3, "w") as z3:
+        z3.writestr(
+            "CvrExport_1.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "IsCurrent": True,
+                            "CountingGroupId": 1,
+                            "Original": {
+                                "Cards": [
+                                    {
+                                        "PrecinctPortionId": 9,
+                                        "Contests": [
+                                            {
+                                                "Id": 10,
+                                                "Marks": [{"CandidateId": 101, "IsVote": True}],
+                                            }
+                                        ],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+    # Put Archive 3 BEFORE Archive 2 so single-pass ordering would have failed!
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as oz:
+        oz.writestr("Archive 3.zip", arch3.getvalue())
+        oz.writestr("Archive 2.zip", arch2.getvalue())
+
+    df = aggregate_cvr_zip_bytes(
+        outer.getvalue(),
+        source_r2_key="raw/ca/sb_2_3.zip",
+        vendor_format="dominion_json_cvr",
+    )
+    assert set(df["contest_name"]) == {"Mayor"}
+    assert set(df["selection_name"]) == {"Alice"}
+
+    # External (split FOIA) lookups override unresolved numeric IDs via parse_cvr_zip.
+    arch3_outer = io.BytesIO()
+    with zipfile.ZipFile(arch3_outer, "w") as oz:
+        oz.writestr("Archive 3.zip", arch3.getvalue())
+    arch3_path = tmp_path / "sb_split.zip"
+    arch3_path.write_bytes(arch3_outer.getvalue())
+    df_ext = parse_cvr_zip(
+        arch3_path,
+        source_r2_key="raw/ca/sb_split.zip",
+        external_dominion_lookups=(
+            {"10": "Mayor"},
+            {"101": "Alice Ext"},
+            {"9": "PCT-09"},
+            {"1": "Mail Ballot"},
+        ),
+        external_election_meta=("2020", "County of San Bernardino"),
+    )
+    assert set(df_ext["selection_name"]) == {"Alice Ext"}
+    assert set(df_ext["precinct_name"]) == {"PCT-09"}
+    assert set(df_ext["ballot_type"]) == {"Mail Ballot"}
+    assert set(df_ext["election_label"]) == {"2020"}
+
+    # Unresolved CandidateId "0"/"1" must NOT emit raw binary "0"/"1" selection_name.
+    no_manifest = io.BytesIO()
+    with zipfile.ZipFile(no_manifest, "w") as nm:
+        nm.writestr(
+            "CvrExport_0.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "IsCurrent": True,
+                            "Original": {
+                                "Cards": [
+                                    {
+                                        "Contests": [
+                                            {
+                                                "Id": 5,
+                                                "Marks": [
+                                                    {"CandidateId": "0", "IsVote": True},
+                                                    {"CandidateId": "1", "IsVote": True},
+                                                ],
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+    df_unres = aggregate_cvr_zip_bytes(
+        no_manifest.getvalue(),
+        source_r2_key="raw/ca/unres.zip",
+        vendor_format="dominion_json_cvr",
+    )
+    assert "0" not in set(df_unres["selection_name"])
+    assert "1" not in set(df_unres["selection_name"])
+    assert set(df_unres["selection_name"]) == {"candidate_id:0", "candidate_id:1"}
+
+
+def test_p0_2_and_p2_1_clearballot_2row_over_under_single_contest_and_leading_blanks() -> None:
+    # Single contest with OVERVOTE, UNDERVOTE, and trailing Write-in + leading blank col.
+    lines = [
+        ',,,,,,"President","President","President","President","President"\n',
+        ",RowNumber,BoxID,PrecinctID,BallotStyleID,Status,Alice,Bob,OVERVOTE,UNDERVOTE,Write-in\n",
+        ",1,B1,P1,S1,0,1,0,0,0,0\n",
+        ",2,B1,P1,S1,0,0,1,0,0,0\n",
+        ",3,B1,P1,S1,0,0,0,1,0,0\n",
+        ",4,B1,P1,S1,0,0,0,0,1,0\n",
+        ",5,B1,P1,S1,0,0,0,0,0,1\n",
+        ",6,B1,P1,S1,0,1,0,0,0,0\n",
+    ]
+    df = aggregate_clearballot_2row_csv(lines, source_r2_key="cb_2row.csv")
+    assert int(df["votes"].sum()) == 6
+    assert int(df.loc[df["is_overvote"], "votes"].sum()) == 1
+    assert int(df.loc[df["is_undervote"], "votes"].sum()) == 1
+    assert int(df.loc[df["is_writein"], "votes"].sum()) == 1
+    assert set(df["precinct_name"]) == {"P1"}
+    assert set(df["ballot_type"]) == {"S1"}
+
+
+def test_p0_4_clearballot_1row_anchors_vote_for_and_rejects_mixed_case_party() -> None:
+    lines = [
+        "RowNumber,PrecinctStyleName,BallotStyleID,"
+        '"Choice_1:City of X: District 1:Vote For 1:Kamala:Harris",'
+        '"Choice_2:Mayor:Vote For 1:Alice:DEM",'
+        '"Choice_3:Measure A:Vote For 1:0"\n',
+        "1,PCT-1,BS1,1,1,1\n",
+    ]
+    df = aggregate_clearballot_1row_csv(lines, source_r2_key="cb_1row.csv")
+    assert int(df["votes"].sum()) == 2
+    assert "Kamala: Harris" in set(df["selection_name"])
+    assert "Harris" not in set(df["party"])
+    assert "City of X: District 1" in set(df["contest_name"])
+    assert "DEM" in set(df["party"])
+    assert "0" not in set(df["selection_name"])
+
+
+def test_p1_1_streaming_tsv_delimiter_redetection() -> None:
+    cb_tsv = [
+        "RowNumber\tPrecinctStyleName\tBallotStyleID\t"
+        "Choice_1:Mayor:Vote For 1:Alice:DEM\tChoice_2:Mayor:Vote For 1:Bob:REP\n",
+        "1\tPCT-1\tBS1\t1\t0\n",
+        "2\tPCT-1\tBS1\t0\t1\n",
+    ]
+    from r2_silver_intake.intake.adapters.cvr_canonical import aggregate_cvr_delimited_lines
+
+    df_cb = aggregate_cvr_delimited_lines(iter(cb_tsv), source_r2_key="cb.tsv")
+    assert set(df_cb["vendor_format"]) == {"clearballot_csv"}
+    assert int(df_cb["votes"].sum()) == 2
+
+    long_tsv = [
+        "CVRNumber\tPrecinctPortionId\tContest\tCandidate\tIsCurrent\tIsVote\n",
+        "1\tP1\tMayor\tAlice\ttrue\ttrue\n",
+        "2\tP1\tMayor\tBob\ttrue\ttrue\n",
+    ]
+    df_long = aggregate_cvr_delimited_lines(iter(long_tsv), source_r2_key="long.tsv")
+    assert set(df_long["vendor_format"]) == {"dominion_long_csv"}
+    assert int(df_long["votes"].sum()) == 2
+
+
+def test_p1_2_p1_3_p1_4_zip_sniff_and_summary_drop(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.adapters.cvr_canonical import is_votekit_non_cvr_member
+
+    assert is_votekit_non_cvr_member("VoteKit-main/tests/data/csv/malformed.csv")
+    assert not is_votekit_non_cvr_member("VoteKit-main/notebooks/Portland_D1_raw_from_city.csv")
+
+    # P1-3: filename-matched CVR member whose contents are actually a summary must be dropped.
+    zp = tmp_path / "fake_cvr.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr(
+            "cvr_export_summary.csv",
+            '"line number","contest name","choice name","total votes"\n1,"Gov","Alice",10\n',
+        )
+    assert inspect_and_classify_zip(zp, r2_key="raw/mi/fake_cvr.zip")["kind"] == "tabular_zip"
+
+    # P1-4: nested ZIP placed AFTER 3 non-zip files must still be sniffed!
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as iz:
+        iz.writestr("ContestManifest.json", json.dumps({"List": []}))
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as oz:
+        for i in range(5):
+            oz.writestr(f"README_{i}.md", "docs")
+        oz.writestr("Archive 10.zip", inner.getvalue())
+    assert sniff_cvr_zip_vendor_format(outer.getvalue()) == "dominion_json_cvr"
+
+
+def test_p1_5_dominion_party_row_lead_guard_and_streaming_tail() -> None:
+    # 4-row Dominion where Ballot #1 starts with non-blank IDs ("CVR-A,TAB-A,...,X,")
+    # must NOT be swallowed as a 5th header party_row.
+    dom4 = [
+        "County 2024,5.10.1.1,,,,,\n",
+        ",,,,President (Vote For=1),President (Vote For=1)\n",
+        ",,,,Alice,Bob\n",
+        "CvrNumber,TabulatorNum,BatchId,RecordId,DEM,REP\n",
+        "CVR-A,TAB-A,B-1,R-1,X,\n",
+        "CVR-B,TAB-A,B-1,R-2,,X\n",
+    ]
+    df4 = aggregate_dominion_4row_csv(dom4, source_r2_key="dom4.csv")
+    assert int(df4["votes"].sum()) == 2
+    assert set(df4["selection_name"]) == {"Alice", "Bob"}
+
+    # Tail-sorted 5-row Dominion preserves party row.
+    tail5 = [
+        "1,968,0,100,,Early,1,0\n",
+        "2,968,0,101,,Early,0,1\n",
+        "3,968,0,102,,Early,1,0\n",
+        "4,968,0,103,,Early,1,0\n",
+        "Chaves General 2020,5.4.17.5,,,,,,,\n",
+        ",,,,,,PRESIDENT (Vote For=1),PRESIDENT (Vote For=1)\n",
+        ",,,,,,JOSEPH R BIDEN,DONALD J TRUMP\n",
+        ",,,,,,DEM,REP\n",
+        "CvrNumber,TabulatorNum,BatchId,RecordId,ImprintedId,CountingGroup,ColA,ColB\n",
+    ]
+    df_t5 = aggregate_dominion_4row_csv(tail5, source_r2_key="chavez_5row_tail.csv")
+    assert int(df_t5["votes"].sum()) == 4
+    assert set(df_t5["party"]) == {"DEM", "REP"}
+
+    # Streaming iterator tail recovery (Chavez 2020 style).
+    tail4 = [
+        "34,968,0,385480,,Early,1,0\n",
+        "153,968,0,893664,,Early,0,1\n",
+        "496,968,0,256937,,Early,1,0\n",
+        "520,968,0,76716,,Early,1,0\n",
+        "CvrNumber,TabulatorNum,BatchId,RecordId,ImprintedId,CountingGroup,DEM,REP\n",
+        "Chaves General 2020,5.4.17.5,,,,,,\n",
+        ",,,,,,PRESIDENT (Vote For=1),PRESIDENT (Vote For=1)\n",
+        ",,,,,,JOSEPH R BIDEN,DONALD J TRUMP\n",
+    ]
+    df_stream_tail = aggregate_dominion_4row_csv(iter(tail4), source_r2_key="chavez_stream.csv")
+    assert int(df_stream_tail["votes"].sum()) == 4
+    assert set(df_stream_tail["selection_name"]) == {"JOSEPH R BIDEN", "DONALD J TRUMP"}
+
+
+def test_p2_2_and_p2_3_long_multiseat_tx_writein_and_leading_blank_lines() -> None:
+    # Dominion long multi-seat row with Undervotes=1 AND IsVote=true candidate + formula strings.
+    long_lines = [
+        "CVRNumber,Contest,Candidate,Undervotes,Overvotes,IsCurrent,IsVote\n",
+        '1,Council,Alice,1,0,="true",="true"\n',
+        '2,Council,Bob,0,0,="false",="true"\n',
+    ]
+    df_l = aggregate_dominion_long_csv(long_lines, source_r2_key="long.csv")
+    assert int(df_l["votes"].sum()) == 2
+    assert int(df_l.loc[df_l["selection_name"] == "Alice", "votes"].sum()) == 1
+    assert int(df_l.loc[df_l["is_undervote"], "votes"].sum()) == 1
+
+    # Hart TX 5-col preserves col2 write-in candidate name.
+    tx_lines = [
+        '"United States Senator","Write-in","DONNIE WAHLBERG",'
+        '"9/14/2022  1:57:19PM","Page -1 of 1"\n',
+        '"President","","BRIAN CARROLL","9/14/2022  1:57:19PM","Page -1 of 1"\n',
+    ]
+    df_tx = aggregate_hart_tx_5col_csv(tx_lines, source_r2_key="mclennan.csv")
+    assert set(df_tx["selection_name"]) == {
+        "Write-in: DONNIE WAHLBERG",
+        "Write-in: BRIAN CARROLL",
+    }
+    assert all(df_tx["is_writein"])
+
+    # P2-3: >= 4 leading blank lines must NOT drop the stream.
+    padded = "\n\n\n\n\n" + "".join(tx_lines)
+    df_pad = _aggregate_cvr_delimited_stream(
+        io.BytesIO(padded.encode("utf-8")),
+        source_r2_key="tx_padded.csv",
+        source_sha256="abc",
+        source_trust="unverified_third_party_mirror",
+    )
+    assert int(df_pad["votes"].sum()) == 2

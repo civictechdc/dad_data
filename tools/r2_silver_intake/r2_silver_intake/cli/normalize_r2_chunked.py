@@ -102,6 +102,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     finalize_nist_or_hart_xml_counts,
     is_cvr_meta_column,
     is_non_cvr_summary_or_log_csv,
+    is_votekit_non_cvr_member,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -1049,11 +1050,13 @@ def _aggregate_cvr_delimited_stream(
     """Stream-aggregate a CSV/TSV/JSONL CVR stream without materializing the full file in RAM."""
     line_iter = _iter_text_lines_from_binary_stream(raw_fh)
     head_lines: list[str] = []
-    for _ in range(4):
+    scanned = 0
+    while len(head_lines) < 4 and scanned < 64:
         try:
             ln = next(line_iter)
         except StopIteration:
             break
+        scanned += 1
         if ln.strip():
             head_lines.append(ln)
     if not head_lines:
@@ -1140,6 +1143,8 @@ def _stream_cvr_zip_path(
             if detect_pii_zip_members([name]):
                 continue
             if any(m in base for m in _CVR_SKIP_MEMBER_MARKERS) and not nl.endswith(".zip"):
+                continue
+            if is_votekit_non_cvr_member(name):
                 continue
 
             part_df: pd.DataFrame | None = None
@@ -1336,6 +1341,8 @@ def _stream_cvr_tar_path(
                     continue
                 continue
             if any(m in base for m in _CVR_SKIP_MEMBER_MARKERS) and not nl.endswith(".zip"):
+                continue
+            if is_votekit_non_cvr_member(member.name):
                 continue
             ext = Path(base).suffix
             if ext in _SKIP_ARCHIVE_MEMBER_EXTS:

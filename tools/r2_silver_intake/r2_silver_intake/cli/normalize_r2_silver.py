@@ -65,7 +65,6 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_cvr_zip_bytes,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
-    aggregate_ess_flat_csv,
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
@@ -1392,24 +1391,19 @@ def run_cvr_family(
                             df = pq_df.loc[:, list(CVR_CANONICAL_COLUMNS)].copy()
                         else:
                             csv_buf = pq_df.astype(str).to_csv(index=False)
-                            pq_lines = csv_buf.splitlines()
+                            pq_lines = csv_buf.splitlines(keepends=True)
+                            if is_non_cvr_summary_or_log_csv(pq_lines):
+                                return rk, sha, None, "non_cvr_summary_or_log"
                             vfmt, pq_delim = sniff_cvr_format_from_lines(pq_lines, r2_key=rk)
-                            if vfmt == "dominion_csv_4row":
-                                df = aggregate_dominion_4row_csv(
-                                    pq_lines,
-                                    source_r2_key=rk,
-                                    source_sha256=sha,
-                                    source_trust=trust,
-                                    delimiter=pq_delim,
-                                )
-                            else:
-                                df = aggregate_ess_flat_csv(
-                                    pq_lines,
-                                    source_r2_key=rk,
-                                    source_sha256=sha,
-                                    source_trust=trust,
-                                    delimiter=pq_delim,
-                                )
+                            if vfmt == "non_cvr_summary":
+                                return rk, sha, None, "non_cvr_summary_or_log"
+                            df = aggregate_cvr_delimited_lines(
+                                pq_lines,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_trust=trust,
+                                delimiter=pq_delim,
+                            )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
                         return rk, sha, None, "tar_cvr_deferred"
                     elif vhint == "dominion_json_cvr" or fmt == "json":
@@ -1844,6 +1838,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     def _slice_for(routes: tuple[str, ...]) -> list[dict[str, Any]]:
         if force_single_family:
+            if "cvr_canonical" in routes:
+                rerouted = (
+                    _NON_CVR_SUMMARY_REROUTE_TABULAR_KEYS | _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS
+                )
+                return _apply_limit(
+                    [r for r in records if str(r.get("r2_key") or "") not in rerouted]
+                )
             return _apply_limit(list(records))
         matched = [r for r in records if _effective_silver_route(r) in routes]
         return _apply_limit(matched)
