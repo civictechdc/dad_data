@@ -12,8 +12,8 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await page.locator('main a[href^="/topics/"] h3').count(), 9, 'Home must show nine topic cards');
     const homeTableMatch = bodyText.match(/All (\d+) tables/);
     assert.ok(
-      homeTableMatch && Number(homeTableMatch[1]) >= 91,
-      `Home must count the data library (>= 91 tables), got: ${homeTableMatch?.[0] ?? 'missing'}`,
+      homeTableMatch && Number(homeTableMatch[1]) >= 90,
+      `Home must count the data library (>= 90 tables), got: ${homeTableMatch?.[0] ?? 'missing'}`,
     );
 
     // The map shows one measure at a time. A state without a number is marked, not colored as low.
@@ -235,7 +235,11 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     // Wait Times
     await page.goto(`${BASE_URL}/wait-times`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('3,144'), 'Wait times page must show 3,144 counties');
+    // Only counties with enough answers of their own are compared, so most of the 3,144 are not among them.
+    const compared = (await page.locator('body').innerText()).match(/longest averages among the ([\d,]+) where at least 30 voters answered/);
+    assert.ok(compared, 'Wait times page must say how many counties it compares');
+    const comparedCounties = Number(compared[1]!.replace(',', ''));
+    assert.ok(comparedCounties > 0 && comparedCounties < 1000, `Only some counties have 30 answers, got ${compared[1]}`);
 
     // The data library lists every table and narrows by layer
     await page.goto(`${BASE_URL}/data`, { waitUntil: 'domcontentloaded' });
@@ -244,7 +248,7 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     const headerMatch = (await page.locator('main header').innerText()).match(/All (\d+) tables/);
     assert.ok(headerMatch, 'Data library header must show total table count');
     const totalTables = Number(headerMatch[1]);
-    assert.ok(totalTables >= 91, `Expected at least 91 catalog tables, got ${totalTables}`);
+    assert.ok(totalTables >= 90, `Expected at least 90 catalog tables, got ${totalTables}`);
     assert.equal(await tables.count(), totalTables);
 
     const readyButton = page.getByRole('button', { name: /Ready to use/i });

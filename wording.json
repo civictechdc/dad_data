@@ -307,7 +307,7 @@
   },
   "eric_exit_multistate_panel_2009_2026": {
     "title": "Voter roll changes after leaving ERIC",
-    "description": "Voter list changes in Florida and Virginia, which left the voter list sharing group ERIC, compared with Maryland and Colorado, which stayed. Covers 2009 to 2026.",
+    "description": "Voter list changes in Florida and Virginia, which left the voter list sharing group ERIC, compared with Maryland and Colorado, which stayed. Covers 2017 to 2026.",
     "row_meaning": "One place in one time period.",
     "limitations": [
       "The states count different things. Virginia's numbers are for the whole state and a year, while Florida's are by county and month.",
@@ -480,24 +480,6 @@
       "eavs"
     ]
   },
-  "mail_lifecycle_late_risk": {
-    "title": "Estimated risk of late mail ballots by county",
-    "description": "Mail delivery scores, postal changes and storms that could make mail ballots late in 2024 and 2026, by county. It also has the late and rejected ballots that some states reported.",
-    "row_meaning": "One county and way of returning ballots, in one election year.",
-    "limitations": [
-      "The model that predicts late ballots failed its accuracy test, so its predictions are empty for every county.",
-      "The risk levels that remain are based on mail scores, postal changes and storms. They don't count late ballots.",
-      "Don't compare the 2024 and 2026 mail scores directly. The 2024 scores cover larger postal areas."
-    ],
-    "publishers": [
-      "usps_scores",
-      "usps_routes",
-      "prc",
-      "hud",
-      "noaa_storms",
-      "eavs"
-    ]
-  },
   "mart_1_turnout_residual_votes": {
     "limitations": [
       "Sources count voters differently. Some rates use all adult citizens, and others leave out people who can't vote because of a felony.",
@@ -529,8 +511,8 @@
       "eavs",
       "usps_scores",
       "usps_routes",
-      "hud",
-      "noaa_storms",
+      "prc",
+      "census_relationships",
       "tpm",
       "covi",
       "nc_ballots",
@@ -840,18 +822,15 @@
     ]
   },
   "polling_wait_times_mrp_county": {
-    "title": "Voting wait times from a 2024 voter survey",
-    "description": "How long people waited to vote in 2024, from a national voter survey. It has model estimates for whole states, and weighted averages of the answers in each county. The model's county estimates weren't reliable enough to show.",
-    "row_meaning": "One county in 2024.",
     "limitations": [
-      "The model's county estimates failed the accuracy test, so all of them are empty. Its estimates for whole states remain.",
-      "An average of a county's own answers says little when only a few people answered. Check how many did (spae_direct_wait_valid_n), and don't rely on fewer than 10.",
-      "The survey asked voters how long they waited, so nobody measured the waits."
+      "The survey asked only 200 people in each state, so most counties have few answers or none. We leave out averages of fewer than 10.",
+      "Even with 10 answers or more, an average can be far off by chance. Check how many people answered (spae_direct_wait_valid_n and spae_state_wait_valid_n).",
+      "These are waits that voters remembered. Nobody measured them.",
+      "In states where most people vote by mail, few voters stood in line, so the state average rests on few answers too."
     ],
     "publishers": [
       "spae",
-      "hud",
-      "census_lodes"
+      "census_relationships"
     ]
   },
   "precinct_2026_rdh": {
@@ -968,12 +947,10 @@
     ]
   },
   "sentinel_churn_anomaly_scores": {
-    "title": "Counties with unusual voter roll changes",
-    "description": "Estimates of which counties changed their voter rolls more than expected. A statistical model produced the scores. A high score is a reason to look closer. It doesn't show anything was done wrong.",
-    "row_meaning": "One county in one year, from one type of source.",
     "limitations": [
       "A high score doesn't show that anything was done wrong. Reporting mistakes and one-time cleanups can cause it too.",
       "Expected changes are estimated from moves and deaths.",
+      "The scores were made from an older copy of the federal survey. Where a county's removal rate has been corrected since, its scores are left out.",
       "North Dakota has no voter registration and Alaska reports for the whole state, so their counties have no rates."
     ],
     "publishers": [
@@ -1228,7 +1205,7 @@
       "usps_routes",
       "usps_standards",
       "usps_reports",
-      "hud"
+      "census_relationships"
     ]
   },
   "usps_spm_county_rollup": {
@@ -1238,7 +1215,7 @@
     ],
     "publishers": [
       "usps_scores",
-      "hud"
+      "census_relationships"
     ]
   },
   "usps_spm_zcta3": {

@@ -12,6 +12,7 @@ import {
   formatPolicyRuleValue,
   hasBallotCuring,
   MIN_PEERS,
+  MIN_WAIT_ANSWERS,
   sumPairedRatio,
 } from './analytics.js';
 import {
@@ -26,7 +27,7 @@ import {
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
-  MIN_WAIT_RESPONSES,
+  getTypicalWait,
   nationalRate,
   str,
   type CoreStore,
@@ -419,8 +420,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     ];
   }
   if (slug === 'equipment') {
-    const universe = getCountyUniverseForMeasure(store, store.waitYear, 'wait_minutes');
-    const wait = computeQuantiles(universe.map((c) => c.waitMinutes))?.median ?? null;
+    const wait = getTypicalWait(store);
     const list = (rows: Array<{ stateAbbr: string }>) => rows.map((s) => s.stateAbbr).join(', ');
     return [
       {
@@ -444,8 +444,8 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
       {
         label: 'Typical wait to vote',
         value: wait !== null ? `${wait.toFixed(1)} min` : 'No usable number',
-        detail: `Estimate for the typical county, ${store.waitYear}`,
-        technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state estimate; ${n(universe.length)} counties`,
+        detail: `Average in the typical state, ${store.waitYear}`,
+        technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
       },
     ];
   }

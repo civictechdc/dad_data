@@ -17,7 +17,6 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   isMaterialPartialCounty,
-  resolveWaitTimeEstimate,
   wilsonInterval,
 } from './analytics.js';
 import {
@@ -25,6 +24,7 @@ import {
   buildStateReportingSummary,
   computeStateMetric,
   getMetricFromCounty,
+  getTypicalWait,
   peerGroupOf,
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
@@ -84,8 +84,6 @@ export const FINDING_RULES = {
   maxPlacesPerQuestion: 2,
   /** A pattern is shown only when at least this many checks agree. */
   minPatternChecks: 2,
-  /** Voters who have to answer the wait time survey in a county before it counts as a check. */
-  minWaitAnswersForCheck: 30,
   /** Overlap needed before two machine inventories count as naming the same places. */
   inventoryOverlap: 0.8,
 } as const;
@@ -571,7 +569,7 @@ function electionDayShare(c: CountyYearRecord): ContextNote[] {
 }
 
 function pollingRule(store: CoreStore): PlaceRule {
-  const typicalWait = median((store.countiesByYear.get(store.waitYear) ?? []).map((c) => c.waitMinutes));
+  const typicalWait = getTypicalWait(store);
   return {
     questionSlug: 'polling-places',
     idPrefix: 'polling',
@@ -597,14 +595,10 @@ function pollingRule(store: CoreStore): PlaceRule {
       const cut = !before || before.pollingPlaces === null || now === null ? null : now <= before.pollingPlaces * 0.9;
       const workers = computeQuantiles(p.peersNow.map((o) => o.votersPerPollworker));
       const stretched = c.votersPerPollworker === null || !workers ? null : c.votersPerPollworker > workers.p75;
-      const row = c.year === store.waitYear ? store.waitMrpByFips.get(c.fips) : undefined;
-      const wait = row ? resolveWaitTimeEstimate(row) : null;
-      // The state's estimate says nothing about this county, so only a county's own answers count.
-      const ownWait = wait && wait.source === 'spae_direct' ? wait.minutes : null;
-      // A few voters' answers can be far off, so they are shown but never counted.
-      const answers = ownWait === null ? 0 : (wait?.sampleN ?? 0);
-      const enough = answers >= FINDING_RULES.minWaitAnswersForCheck;
-      const slow = ownWait === null || typicalWait === null || !enough ? null : ownWait > typicalWait;
+      // The state's average says nothing about this county, so only a county's own answers count.
+      const found = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : null;
+      const wait = found?.of === 'county' ? found : null;
+      const slow = wait === null || typicalWait === null ? null : wait.minutes > typicalWait;
       return [
         makeCheck(
           'fewer-places',
@@ -628,12 +622,10 @@ function pollingRule(store: CoreStore): PlaceRule {
           'waits',
           'National voter survey, wait times',
           slow,
-          ownWait === null || typicalWait === null
+          wait === null || typicalWait === null
             ? 'Too few voters here answered the national survey to say how long they waited.'
-            : enough
-              ? `The ${answers} voters who answered here said they waited about ${Math.round(ownWait)} minutes on average. The typical county: ${Math.round(typicalWait)}.`
-              : `Only ${answers} voters here answered the national survey. That is too few to count as a check.`,
-          `SPAE county mean ${ownWait?.toFixed(1) ?? 'n/a'} min (n=${answers}); county median ${typicalWait?.toFixed(1) ?? 'n/a'} min.`,
+            : `The ${wait.answers} voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typicalWait)}.`,
+          `SPAE county mean ${wait?.minutes.toFixed(1) ?? 'n/a'} min (n=${wait?.answers ?? 'n/a'}); median of state means ${typicalWait?.toFixed(1) ?? 'n/a'} min.`,
         ),
       ];
     },

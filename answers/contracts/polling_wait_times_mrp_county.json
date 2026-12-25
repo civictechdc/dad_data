@@ -1,0 +1,55 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:polling_wait_times_mrp_county",
+  "version": "1.0.0",
+  "name": "How long people waited to vote, from a 2024 voter survey",
+  "status": "active",
+  "description": {
+    "purpose": "How long people waited to vote in person in 2024, from a national survey of 200 voters in each state. It has the average for each state, and for each county where at least 10 people answered."
+  },
+  "schema": [
+    {
+      "id": "polling_wait_times_mrp_county",
+      "name": "polling_wait_times_mrp_county",
+      "physicalName": "polling_wait_times_mrp_county.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county in 2024.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "spae_direct_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "People in the county who told the survey how long they waited. Someone whose ZIP code lies in several counties counts in each by the share of the ZIP code's people who live there, and the sum is rounded.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "spae_direct_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "Their weighted average wait, in minutes. Each answer counts as 0, 5, 20, 45 or 75 minutes, for the five spans of time that the survey offers. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_direct_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "Weighted share of them who waited more than 30 minutes, from 0 to 1. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "spae_state_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "People in the whole state who told the survey how long they waited.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "spae_state_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "The state's weighted average wait, in minutes, worked out in the same way. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_state_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "Weighted share of voters in the state who waited more than 30 minutes, from 0 to 1. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 3144,
+          "description": "Every county in the 50 states and DC."
+        },
+        {
+          "id": "few_waits",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (spae_direct_wait_valid_n < 10 AND coalesce(spae_direct_wait_mean_minutes, spae_direct_wait_over_30m_share) IS NOT NULL) OR (spae_state_wait_valid_n < 10 AND coalesce(spae_state_wait_mean_minutes, spae_state_wait_over_30m_share) IS NOT NULL)",
+          "mustBe": 0,
+          "description": "No average is about fewer than 10 people."
+        },
+        {
+          "id": "enough_waits",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (spae_direct_wait_valid_n >= 10 AND (spae_direct_wait_mean_minutes IS NULL OR spae_direct_wait_over_30m_share IS NULL)) OR (spae_state_wait_valid_n >= 10 AND (spae_state_wait_mean_minutes IS NULL OR spae_state_wait_over_30m_share IS NULL))",
+          "mustBe": 0,
+          "description": "Every county and state with 10 answers or more has its averages."
+        }
+      ]
+    }
+  ]
+}

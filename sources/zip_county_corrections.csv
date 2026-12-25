@@ -2,6 +2,7 @@ zip5,county_fips_2022,place,source
 20113,51685,"Manassas, VA",https://www.geonames.org/postalcode-search.html?q=20113&country=US
 22038,51600,"Fairfax, VA",https://www.geonames.org/postalcode-search.html?q=22038&country=US
 22649,51187,"Middletown, VA",https://www.geonames.org/postalcode-search.html?q=22649&country=US
+23154,51073,"Schley, VA",https://www.geonames.org/postal-codes/US/VA/073/gloucester.html
 23187,51830,"Williamsburg, VA",https://www.geonames.org/postalcode-search.html?q=23187&country=US
 25772,54011,"Huntington, WV",https://www.geonames.org/postalcode-search.html?q=25772&country=US
 25773,54011,"Huntington, WV",https://www.geonames.org/postalcode-search.html?q=25773&country=US
@@ -11,8 +12,10 @@ zip5,county_fips_2022,place,source
 25777,54011,"Huntington, WV",https://www.geonames.org/postalcode-search.html?q=25777&country=US
 25778,54011,"Huntington, WV",https://www.geonames.org/postalcode-search.html?q=25778&country=US
 25779,54011,"Huntington, WV",https://www.geonames.org/postalcode-search.html?q=25779&country=US
+26229,54097,"Lorentz, WV",https://www.geonames.org/postal-codes/US/WV/097/upshur.html
 27264,37081,"High Point, NC",https://www.geonames.org/postalcode-search.html?q=27264&country=US
 39404,28035,"Hattiesburg, MS",https://www.geonames.org/postalcode-search.html?q=39404&country=US
+43083,39021,"Westville, OH",https://www.geonames.org/postal-codes/US/OH/021/champaign.html
 47647,18051,"Buckskin, IN",https://www.geonames.org/postalcode-search.html?q=47647&country=US
 48175,26161,"Salem, MI",https://www.geonames.org/postalcode-search.html?q=48175&country=US
 49792,26031,"Tower, MI",https://www.geonames.org/postalcode-search.html?q=49792&country=US
@@ -34,4 +37,6 @@ zip5,county_fips_2022,place,source
 85144,04021,"San Tan Valley, AZ",https://www.geonames.org/postalcode-search.html?q=85144&country=US
 85738,04019,"Catalina, AZ",https://www.geonames.org/postalcode-search.html?q=85738&country=US
 86339,04005,"Sedona, AZ",https://www.geonames.org/postalcode-search.html?q=86339&country=US
+92809,06059,"Anaheim, CA",https://www.geonames.org/postal-codes/US/CA/059/orange.html
+92825,06059,"Anaheim, CA",https://www.geonames.org/postal-codes/US/CA/059/orange.html
 95724,06057,"Norden, CA",https://www.geonames.org/postalcode-search.html?q=95724&country=US

@@ -261,6 +261,15 @@ def describe_columns(tables: list[dict], columns: dict[str, dict[str, str]]) -> 
                 found[column]["description"] = text
 
 
+def use_plain_words(tables: list[dict], plain: dict[str, dict]) -> None:
+    """Replace the analysts' descriptions that `plain_words.json` lists. Newer descriptions stay."""
+    for table in tables:
+        own = plain["columns"].get(table["contract_object"], {})
+        for column in table["contract"]["schema"][0]["properties"]:
+            if text := plain["texts"].get(column.get("description")):
+                column["description"] = own.get(column["name"], text)
+
+
 def replace_file(table: dict, file: Path) -> dict[str, Path]:
     """Point a table at a new file. Returns the file by its address, or nothing if it is the same."""
     digest = sha256(file.read_bytes()).hexdigest()
@@ -316,6 +325,50 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
         }
         new |= replace_file(table, file)
     return new
+
+
+def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
+    """Leave out tables that we stopped publishing, and links to a table or column that is gone.
+
+    Their files stay online, so older releases and saved addresses keep working.
+    """
+    tables = {table["contract_object"]: table for table in descriptor["tables"]}
+    gone = [tables[name] for name in names if name in tables]
+    aliases = {table["table_name"] for table in gone}
+    datasets = {table["catalog_id"] for table in gone}
+    contracts = {table["contract"]["id"] for table in gone}
+    descriptor["tables"] = [table for table in descriptor["tables"] if table not in gone]
+    columns = {
+        (table["table_name"], column["name"])
+        for table in descriptor["tables"]
+        for column in table["contract"]["schema"][0]["properties"]
+    }
+    descriptor["identities"] = [
+        key for key in descriptor["identities"] if key["dataset"] not in aliases
+    ]
+    descriptor["relationships"] = [
+        link
+        for link in descriptor["relationships"]
+        if all(
+            (end["dataset"], path[0]["field"]) in columns
+            for end in (link["source"], link["target"])
+            for path in end["paths"]
+        )
+    ]
+    descriptor["derivations"] = [
+        step
+        for step in descriptor["derivations"]
+        if aliases.isdisjoint((step["upstream"], step["downstream"]))
+    ]
+    for item in descriptor["products"].values():
+        for ports in item.keys() & {"inputPorts", "outputPorts"}:
+            item[ports] = [port for port in item[ports] if port["contractId"] not in contracts]
+    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
+    discovery["records"] = [
+        record
+        for record in discovery["records"]
+        if record["target"].get("datasetId") not in datasets
+    ]
 
 
 def live_keys(descriptor: dict) -> dict[str, list[str]]:
@@ -386,6 +439,8 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
+            if Path(address).stem in CONTRACTS:
+                continue  # a table built here can start from the copy that it replaces
             current = released.get(Path(address).name, {"url": address})["url"]
             if address.startswith(f"{SITE}/") and current != address:
                 lines.append(f"{path.name}: {address}, not {current}")
@@ -520,12 +575,14 @@ def publish_copies(
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
+    retire_tables(descriptor, SETTINGS["retired"])
     with_concepts(descriptor["tables"], catalog["concepts"])
     wording = json.loads((ROOT / "wording.json").read_text())
     add_wording(descriptor["tables"], wording)
     add_sources(descriptor, wording, json.loads((ROOT / "publishers.json").read_text()))
     drop_placeholders(descriptor["tables"])
     describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
+    use_plain_words(descriptor["tables"], json.loads((ROOT / "plain_words.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
     bundle = build_external_generation_bundle(
         descriptor=descriptor,

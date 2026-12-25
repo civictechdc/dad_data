@@ -503,17 +503,18 @@ def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
             ) AS elections_ago{state}
             FROM {table} LEFT JOIN full_years USING ("Year") {joined}
         """)
-        for column in columns:
+        measures = [c for c in columns if c["name"] not in head and not c.get("primaryKey")]
+        # A table that shares no column gives its first, so that the rules see its places.
+        compared = [c for c in measures if uses[c["name"]] > 1] or measures[:1]
+        for column in measures:
             name = column["name"]
-            if name in head or column.get("primaryKey"):
-                continue
             is_number = column["physicalType"] not in ("Utf8", "Boolean")
             number = f"CAST({f'"{name}"' if is_number else 'NULL'} AS DOUBLE)"
             start = f"""SELECT '{table}' AS "table", "Year", elections_ago, "State_Abbr" """
             by_state.append(f"""{start}, '{name}' AS item, count(*) AS rows,
                 count("{name}") AS filled, sum({number}) AS total,
                 max(abs({number})) AS largest FROM dated_{table} GROUP BY ALL""")
-            if uses[name] > 1:
+            if column in compared:
                 value = number if is_number else f'"{name}"'
                 by_place.append(f"""{start}, '{place}' AS place_kind, "{place}" AS place,
                     concat_ws(' ', {", ".join(parts) or "''"}) AS part, '{name}' AS item,

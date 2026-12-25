@@ -11,8 +11,6 @@ every_county,2006,NY,36081,QUEENS COUNTY,The federal survey file has no row for 
 every_county,2004,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2006,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2008,OH,39119,MUSKINGUM COUNTY,The federal survey file has no row for the county in 2008.
-every_county,2020,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
-every_county,2024,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
 registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_MENASHA_WINNEBAGO_COUNTY,TOWN OF MENASHA - WINNEBAGO COUNTY,Most of the town became the Village of Fox Crossing in 2016.
 registered_voters_fit,2024,WI,WI_08275,TOWN OF BLOOMFIELD - WALWORTH COUNTY,"Registered voters and ballots (63) fell together, which fits a town that lost most of its area."
 ballots_fit,2020,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merged with the Town of Williamstown in 2018. Registered voters grew with it.
@@ -199,7 +197,7 @@ answers_agree.ways_of_voting,2016,TX,48329,MIDLAND COUNTY,"The county gave no an
 answers_agree.ways_of_voting,2016,TX,48397,ROCKWALL COUNTY,"The county gave no answer for early and mail voters, and most Texans vote early."
 answers_agree.ways_of_voting,2018,WV,54033,HARRISON COUNTY,"The ways of voting come to 17,740 of 22,947 ballots, and none of them is far from the county's other years."
 answers_agree.ways_of_voting,2020,CA,06065,RIVERSIDE COUNTY,"The county gave no answer for mail voters. It counted 907,868 mail ballots."
-answers_agree.ways_of_voting,2020,FL,12045,GULF COUNTY,"The county gave no answer for early and mail voters."
+answers_agree.ways_of_voting,2020,FL,12045,GULF COUNTY,The county gave no answer for early and mail voters.
 answers_agree.ways_of_voting,2020,KS,20189,STEVENS COUNTY,"The ways of voting come to 1,546 of 2,061 ballots, and nothing shows which one is wrong."
 answers_agree.ways_of_voting,2022,UT,49029,MORGAN COUNTY,"The county voted by mail. It counted 5,212 mail ballots, as many as its ballots."
 same_as_original,2020,CO,08039,ELBERT COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years."
@@ -227,7 +225,7 @@ same_as_original,2022,OK,40097,MAYES COUNTY,"The 2022 file has the polling place
 same_as_original,2020,SC,45065,MCCORMICK COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
 same_as_original,2020,SC,45067,MARION COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
 same_as_original,2020,SC,45069,MARLBORO COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
-every_row_in_a_county,2006,CT,all,CONNECTICUT COUNTIES,"The survey has the state's eight old counties that year. They can't be divided over the nine planning regions that replaced them."
+every_row_in_a_county,2006,CT,all,CONNECTICUT COUNTIES,The survey has the state's eight old counties that year. They can't be divided over the nine planning regions that replaced them.
 every_row_in_a_county,2004,NY,NY_MULTI_NYC,NEW YORK CITY,The survey has one row for the city's five counties. They are left out of the county tables.
 every_row_in_a_county,2006,NY,NY_MULTI_NYC,NEW YORK CITY,The survey has one row for the city's five counties. They are left out of the county tables.
 every_row_in_a_county,all,ME,ME_NAME_UOCAVA_ME,UOCAVA,Voters from overseas and the military that the state counts itself. They belong to no county.
@@ -251,3 +249,42 @@ answers_agree.inactive_voters,2008,CA,all,every county,"California counties keep
 answers_agree.inactive_voters,2010,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
 answers_agree.inactive_voters,2012,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
 answers_agree.inactive_voters,2014,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
+every_county_has_votes,all,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
+every_county_has_votes,all,MO,29095,JACKSON COUNTY,"Kansas City counts its own votes, so the county's votes before 2020 leave out most of its voters and can't be compared."
+every_county_has_votes,all,SD,46102,OGLALA LAKOTA COUNTY,"The vote file lists it as Shannon County, its name and code until 2015."
+every_county_has_votes,all,VA,51059,FAIRFAX COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Fairfax city, a place of the same name."
+every_county_has_votes,all,VA,51600,FAIRFAX CITY,"The vote file for 2004 to 2016 adds its votes to those of Fairfax County, a place of the same name."
+every_county_has_votes,all,VA,51067,FRANKLIN COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Franklin city, a place of the same name."
+every_county_has_votes,all,VA,51620,FRANKLIN CITY,"The vote file for 2004 to 2016 adds its votes to those of Franklin County, a place of the same name."
+every_county_has_votes,all,VA,51159,RICHMOND COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Richmond city, a place of the same name."
+every_county_has_votes,all,VA,51760,RICHMOND CITY,"The vote file for 2004 to 2016 adds its votes to those of Richmond County, a place of the same name."
+every_county_has_votes,all,VA,51161,ROANOKE COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Roanoke city, a place of the same name."
+every_county_has_votes,all,VA,51770,ROANOKE CITY,"The vote file for 2004 to 2016 adds its votes to those of Roanoke County, a place of the same name."
+ballots_match_president,2004,CA,06025,IMPERIAL COUNTY,"The vote file is missing votes. Another list of results has 34,274, within a tenth of the ballots."
+ballots_match_president,2004,CA,06033,LAKE COUNTY,"The vote file is missing votes. Another list of results has 24,719, within a tenth of the ballots."
+ballots_match_president,2004,ME,23005,CUMBERLAND COUNTY,"The vote file is missing votes. Another list of results has 162,962, within a tenth of the ballots."
+ballots_match_president,2004,ME,23013,KNOX COUNTY,"The vote file is missing votes. Another list of results has 23,247, within a tenth of the ballots."
+ballots_match_president,2004,ME,23019,PENOBSCOT COUNTY,"The vote file is missing votes. Another list of results has 82,112, within a tenth of the ballots."
+ballots_match_president,2004,MS,28011,BOLIVAR COUNTY,"The vote file is missing votes. Another list of results has 15,307, within a tenth of the ballots."
+ballots_match_president,2004,MS,28087,LOWNDES COUNTY,"The vote file is missing votes. Another list of results has 24,268, within a tenth of the ballots."
+ballots_match_president,2004,MS,28105,OKTIBBEHA COUNTY,"The vote file is missing votes. Another list of results has 16,279, within a tenth of the ballots."
+ballots_match_president,2004,MS,28143,TUNICA COUNTY,"The vote file is missing votes. Another list of results has 3,129, within a tenth of the ballots."
+ballots_match_president,2004,MS,28127,SIMPSON COUNTY,"The vote file is missing votes. Another list of results has 10,474, within a tenth of the ballots."
+ballots_match_president,2004,MS,28131,STONE COUNTY,"The vote file is missing votes. Another list of results has 5,735, within a tenth of the ballots."
+ballots_match_president,2004,WV,54013,CALHOUN COUNTY,"The vote file is missing votes. Another list of results has 2,889, within a tenth of the ballots."
+ballots_match_president,2008,MT,30011,CARTER COUNTY,"The vote file has too many votes. Another list of results has 722, just under the ballots."
+ballots_match_president,2008,MT,30025,FALLON COUNTY,"The vote file has too many votes. Another list of results has 1,433, just under the ballots."
+ballots_match_president,2008,MT,30067,PARK COUNTY,"The vote file has too many votes. Another list of results has 8,898, just under the ballots."
+ballots_match_president,2008,MT,30075,POWDER RIVER COUNTY,"The vote file has too many votes. Another list of results has 1,038, just under the ballots."
+ballots_match_president,2008,MT,30079,PRAIRIE COUNTY,"The vote file has too many votes. Another list of results has 735, just under the ballots."
+ballots_match_president,2008,MT,30085,ROOSEVELT COUNTY,"The vote file has too many votes. Another list of results has 4,153, just under the ballots."
+ballots_match_president,2008,MT,30097,SWEET GRASS COUNTY,"The vote file has too many votes. Another list of results has 2,083, just under the ballots."
+ballots_match_president,2008,MT,30105,VALLEY COUNTY,"The vote file has too many votes. Another list of results has 3,911, just under the ballots."
+ballots_match_president,2008,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,279, against 3,244 in 2004 and 2,840 in 2016. The ballots fit all other years."
+ballots_match_president,2012,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,123, and another list has 2,706. The ballots fit all other years."
+ballots_match_president,2016,KS,20187,STANTON COUNTY,"The votes are too few: 637, and another list has 742. The ballots fit the other years."
+ballots_match_president,2016,KS,20061,GEARY COUNTY,"Doubtful, so the count stays. The ballots fit the other years, and a later count of the votes is higher than the first."
+ballots_match_president,2012,LA,22025,CATAHOULA PARISH,"Doubtful, so the count stays. The votes fell by a fifth for one year only, and the ballots fit all other years."
+ballots_match_president,2012,LA,22035,EAST CARROLL PARISH,"The votes are too many: 4,008, and another list has 3,384. The ballots fit the other years."
+ballots_match_president,2024,TX,48301,LOVING COUNTY,"A county of about 100 voters, where 17 blank ballots make the difference."
+ballots_match_president,2004,WI,55043,GRANT COUNTY,"The county's total is left out. Nothing shows which of its towns is short, so their own numbers stay."

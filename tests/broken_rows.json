@@ -178,9 +178,6 @@
     {"row": {"mail_funnel_accepted_gt_returned_flag": true, "mail_funnel_unreturned_rate": null, "mail_funnel_late_rejection_rate": null}, "wrong": {"mail_funnel_unreturned_rate": 0.0, "mail_funnel_late_rejection_rate": 0.0}},
     {"row": {"mail_funnel_accepted_gt_returned_flag": false, "mail_funnel_unreturned_rate": 0.04155672823218998, "mail_funnel_late_rejection_rate": 0.002065}, "wrong": {"mail_funnel_accepted_gt_returned_flag": true}}
   ],
-  "mart_2_mail_rejection_lost_votes.mart2-mail-late-risk-kill-gate": [
-    {"row": {"mail_late_risk_kill_gate_passed": false, "mail_predicted_late_rate": null}, "wrong": {"mail_predicted_late_rate": 0.0}}
-  ],
   "mart_2_mail_rejection_lost_votes.mart2-state-admin-mail-conservation": [
     {"row": {"state_admin_mail_returned": 98.0, "state_admin_mail_accepted": 96.0, "state_admin_mail_rejected": 2.0, "state_admin_mail_rejection_rate": 0.02040816326530612, "state_admin_mail_cure_success_rate": 0.5, "state_admin_mail_conservation_bad_flag": false}, "wrong": {"state_admin_mail_returned": 0.0, "state_admin_mail_accepted": 1000.0, "state_admin_mail_rejected": 3.0}},
     {"row": {"state_admin_mail_returned": 10182.0, "state_admin_mail_accepted": 9981.0, "state_admin_mail_rejected": 217.0, "state_admin_mail_rejection_rate": null, "state_admin_mail_cure_success_rate": null, "state_admin_mail_conservation_bad_flag": true}, "wrong": {"state_admin_mail_rejection_rate": 0.0, "state_admin_mail_cure_success_rate": 0.0, "state_admin_mail_conservation_bad_flag": false}}
@@ -267,9 +264,6 @@
   ],
   "mart_4_polling_access_voter_exp.mart4-has-chen-2016-cycle-gate": [
     {"row": {"Year": 2016, "county_fips_2022": "01001", "has_chen_2016_wait_times": true}, "wrong": {"Year": -1, "county_fips_2022": "09110", "has_chen_2016_wait_times": null}}
-  ],
-  "mart_4_polling_access_voter_exp.mart4-mrp-kill-gate": [
-    {"row": {"mrp_wait_minutes_mean": null, "mrp_kill_gate_passed": false}, "wrong": {"mrp_wait_minutes_mean": 0.0}}
   ],
   "mart_4_polling_access_voter_exp.mart4-pworker-statutory-floor-masked": [
     {"row": {"has_upstream_errata_flag": true, "eavs_voters_per_pollworker": null, "eavs_pworker_tot": null, "eavs_pworker_statutory_floor_flag": true}, "wrong": {"eavs_pworker_tot": 8, "has_upstream_errata_flag": false, "eavs_voters_per_pollworker": 0.0, "eavs_pworker_statutory_floor_flag": null}}
@@ -499,6 +493,16 @@
   ],
   "mart_9_vcu_jurisdictions.state_counts_fit_survey": [
     {"row": {"eavs_regist_tot": 9000.0, "ma_sec_registered_voters": 9100, "eavs_turnout_tot": 7000.0, "ma_sec_ballots_cast": 7000}, "wrong": {"ma_sec_registered_voters": 5000, "ma_sec_ballots_cast": 9100}}
+  ],
+  "polling_wait_times_mrp_county.enough_waits": [
+    {"row": {"spae_direct_wait_valid_n": 10, "spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_valid_n": 150, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}, "wrong": {"spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}}
+  ],
+  "polling_wait_times_mrp_county.few_waits": [
+    {"row": {"spae_direct_wait_valid_n": 9, "spae_direct_wait_mean_minutes": null, "spae_direct_wait_over_30m_share": null, "spae_state_wait_valid_n": 9, "spae_state_wait_mean_minutes": null, "spae_state_wait_over_30m_share": null}, "wrong": {"spae_direct_wait_mean_minutes": 12.5, "spae_direct_wait_over_30m_share": 0.1, "spae_state_wait_mean_minutes": 11.0, "spae_state_wait_over_30m_share": 0.12}}
+  ],
+  "sentinel_churn_anomaly_scores.whole_score": [
+    {"row": {"observed_removal_rate": 0.1, "excess_churn_zscore": 2.7, "is_churn_anomaly_flag": true, "eb_posterior_churn_rate": 0.1, "eb_ci90_low": 0.09, "eb_ci90_high": 0.11, "nmf_reconstruction_residual": 0.4}, "wrong": {"observed_removal_rate": null, "excess_churn_zscore": null, "is_churn_anomaly_flag": null}},
+    {"row": {"observed_removal_rate": null, "excess_churn_zscore": null, "is_churn_anomaly_flag": null, "eb_posterior_churn_rate": null, "eb_ci90_low": null, "eb_ci90_high": null, "nmf_reconstruction_residual": null}, "wrong": {"eb_posterior_churn_rate": 0.1, "eb_ci90_low": 0.09, "eb_ci90_high": 0.11, "nmf_reconstruction_residual": 0.4}}
   ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}

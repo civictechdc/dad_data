@@ -4,7 +4,7 @@ every_state_and_year,mart_1_turnout_residual_votes mart_5_tech_audits_certificat
 every_state_and_year,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2006,GU,all,The territory has no row in the federal survey file for this year.
 every_state_and_year,mart_1_turnout_residual_votes mart_5_tech_audits_certification transparency_scorecard_jurisdiction transparency_scorecard_state,2006 2010 2014 2018 2022,PR,all,The territory has no row in the federal survey file for this year.
 every_state_and_year,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2010 2012,VI,all,The territory has no row in the federal survey file for this year.
-every_state_and_year,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation county_polling_shock_features,all,AS GU MP PR VI,all,The tables cover the counties of the states and D.C. only.
+every_state_and_year,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation county_polling_shock_features polling_wait_times_mrp_county sentinel_churn_anomaly_scores,all,AS GU MP PR VI,all,The tables cover the counties of the states and D.C. only.
 every_state_and_year,law_in_force_master_panel,all,AS GU MP PR VI,all,The studies of voting laws leave out the territories.
 every_state_and_year,mart_8_cd_rollups_cvr_forensics,all,AS GU MP PR VI,all,The table covers the districts of the states and D.C. only.
 every_state_and_year,law_in_force_master_panel,1996 2000 2004 2008 2012,DC,all,The study of voting laws before 2016 covers the 50 states only.
@@ -18,6 +18,7 @@ every_state_and_year,mart_8_cd_rollups_cvr_forensics,2006,ND NH NY,all,"The fede
 every_state_and_year,mart_8_cd_rollups_cvr_forensics,2006,IA VT WI,all,"The federal survey file has 0 voters taken off the lists in every county, which means no answer. It was the only rate these states had that year."
 every_county,mail_lifecycle_funnel_7state,2024 2026,NC,37177,The state's file lists no overseas ballots from the county.
 every_county,mail_lifecycle_funnel_7state,2026,GA,13007 13049 13079 13093 13101 13125 13161 13165 13229 13243 13249 13253 13265 13283 13301 13315 13319,The state's file lists no overseas ballots from the county.
+every_county,sentinel_churn_anomaly_scores,2026,NV,32001 32003 32005 32007 32009 32011 32013 32015 32017 32019 32021 32023 32027 32029 32033 32510,Washoe is the only Nevada county whose voter list was compared in 2026.
 every_county,usps_spm_county_rollup,2024 2026,MP,69085,"Almost nobody lives on the Northern Islands, and they have no ZIP code."
 every_county,usps_spm_county_rollup,2024 2026,AS,60030,"Nobody lives on Rose Island, and it has no ZIP code."
 every_county,mart_2_mail_rejection_lost_votes mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2004 2006,NY,36005 36047 36061 36081 36085,"The federal survey file has one row for New York City in 2004 and 2006, and none for its five counties."
@@ -34,26 +35,20 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on pur
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
 state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
 state_total_fits,mart_2_mail_rejection_lost_votes,2004 2010,GA,eavs_mail_rej_tot,"Only 34 of 159 counties report any rejected ballots in 2010, and 134 do in 2004."
-state_total_fits,mart_3_list_maintenance_policy,2006,AL,eavs_confnotc_tot eavs_remov_tot,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As all 15 counties filed it. Counts rose to 394,317 in 2008."
-state_total_fits,mart_4_polling_access_voter_exp,2006,DC,eavs_turnout_ev,There was no early voting yet. It began in 2010.
-state_total_fits,mart_4_polling_access_voter_exp,2006,GA,eavs_turnout_ev,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
-state_total_fits,mart_4_polling_access_voter_exp,2006,IN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2006,LA,eavs_turnout_mail,As 63 of the 64 parishes filed it. The survey has no other count to check it against.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MN,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
 state_total_fits,mart_3_list_maintenance_policy,2006,NC,eavs_remov_tot,Only four counties answered.
 state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only two counties answered.
-state_total_fits,mart_4_polling_access_voter_exp,2006,OR,eavs_turnout_mail,The federal survey file has 0 in every row with an answer. It means no answer.
-state_total_fits,mart_4_polling_access_voter_exp,2006 2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
+state_total_fits,mart_4_polling_access_voter_exp,2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,mart_3_list_maintenance_policy,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_ev,There was no early voting yet. It began in 2022.
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2014 2016 2020 2024,OR,eavs_turnout_mail,"Everyone votes by mail. Which of the two survey questions on mail voters holds them changes from year to year, so this one alone is not a trend."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2014 2016,WA,eavs_turnout_mail,The state votes by mail. Its voters are under the survey question on all-mail places from 2010.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,MA,eavs_mail_rej_tot,Only 27 of 351 towns report any rejected ballots.
-state_total_fits,mart_4_polling_access_voter_exp,2010,MI,eavs_turnout_ev,"The federal survey file has 0. The state had only absentee voting in person then, and counts it with absentee ballots."
-state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,Only one county answered.
+state_total_fits,mart_4_polling_access_voter_exp,2008,MS,eavs_turnout_ev,"Few offices answered, and they gave 0. The state had only absentee voting then."
+state_total_fits,mart_4_polling_access_voter_exp,2014,VA,eavs_turnout_ev,"The state had only absentee voting in person until 2019, so far fewer people voted early."
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
 state_total_fits,mart_3_list_maintenance_policy,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.
 state_total_fits,mart_4_polling_access_voter_exp,2012 2014,AZ,eavs_turnout_ev,Only one or two counties answered. Most count early voters with mail ballots.
@@ -88,7 +83,7 @@ not_far_above_before,mart_8_cd_rollups_cvr_forensics,2024,AK,cvr_residual_votes 
 not_far_above_before,county_election_budgets_harmonized,2020,CA,election_spend_debt_usd,"As filed: Riverside County paid $819,552 on debt, 5% of its election spending."
 not_far_above_before,county_election_budgets_harmonized,2020 2024,NY,election_spend_capital_usd,"As filed: Westchester County spent $3.5 million on equipment and buildings in 2020, and Erie County $5.2 million in 2024. The totals add up."
 not_far_above_before,county_election_budgets_harmonized,2025,NY,election_spend_capital_usd cycle4_capital_spend_usd,"As filed: Monroe County spent $14.4 million on equipment and buildings. The total adds up."
-not_far_above_before,mart_8_cd_rollups_cvr_forensics,2026,NV,cvr_residual_votes cvr_undervotes,"The ballot records cover every contest on the ballot in 2026, and only the top federal one in 2020."
+not_far_above_before,mart_8_cd_rollups_cvr_forensics,2026,NV,cvr_residual_votes,"The ballot records cover every contest on the ballot in 2026, and only the top federal one in 2020."
 numbers_still_there,county_election_budgets_harmonized,2016,PA,cycle4_total_spend_per_active_voter eavs_active_voters,The federal survey file has no active voters for any county in Pennsylvania in 2016.
 numbers_still_there,law_in_force_master_panel,2026,all,covi_absentee_excuse_req covi_early_voting_days covi_no_all_mail_voting covi_no_automatic_reg covi_no_early_vote covi_no_online_registration covi_no_permanent_absentee covi_no_same_day_reg covi_voter_identification_tier tpm_covi_agreed_rules_count tpm_covi_compared_rules_count tpm_covi_disagreement_count tpm_covi_disagreement_rules,The Cost of Voting Index file ends in 2024.
 numbers_still_there,mart_3_list_maintenance_policy,2024,all,sdi_democracy_additive sdi_democracy_mcmc,The State Democracy Index file ends in 2022.

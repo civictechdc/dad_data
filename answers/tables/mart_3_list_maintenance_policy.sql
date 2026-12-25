@@ -33,15 +33,6 @@ WITH rates AS (
   FROM notice_reason_shares
   WHERE meets_coverage_threshold AND share_of_notices IS NOT NULL
   GROUP BY "Year", "State_Abbr"
-), bills AS (
-  -- A two-year session counts toward the election in its last year.
-  SELECT CASE WHEN year_end % 2 = 0 THEN year_end ELSE year_start END AS "Year", "State_Abbr",
-         sum(coalesce(bills, 0.0)) AS legiscan_election_bills_count,
-         sum(coalesce(enacted, 0.0)) AS legiscan_enacted_election_bills
-  FROM legiscan
-  GROUP BY 1, 2
-), openstates_bills AS (
-  SELECT "Year", "State_Abbr", count(*) AS openstates_election_bill_count FROM openstates GROUP BY "Year", "State_Abbr"
 ), ky AS (
   SELECT "Year", "State_Abbr", sum(total_removals) AS state_nvra_removals_statewide
   FROM ky_removals_monthly GROUP BY "Year", "State_Abbr"
@@ -62,7 +53,7 @@ WITH rates AS (
          p."Year" IS NOT NULL AS has_policy_survey,
          v.* EXCEPT ("Year", "State_Abbr"), i.* EXCEPT ("Year", "State_Abbr"),
          g.overall AS map_overall_score, g.overall / g.most_possible AS map_overall_score_pct, g.year_read AS map_score_year,
-         j.* EXCEPT ("Year", "State_Abbr"), b.* EXCEPT ("Year", "State_Abbr"), o.* EXCEPT ("Year", "State_Abbr"),
+         j.* EXCEPT ("Year", "State_Abbr"),
          w.* EXCEPT ("Year", county_fips_2022, county_source), k.state_nvra_removals_statewide,
          coalesce(w.county_source, CASE WHEN k."Year" IS NOT NULL THEN 'ky_removals' END) AS state_nvra_source,
          CASE WHEN w."Year" IS NOT NULL THEN 'county' WHEN k."Year" IS NOT NULL THEN 'state' END AS state_nvra_geo_level,
@@ -88,8 +79,6 @@ WITH rates AS (
   LEFT JOIN sdi_2_0 i ON i."Year" = c."Year" AND i."State_Abbr" = c."State_Abbr"
   LEFT JOIN map_policy_scores g ON c."Year" >= 2024 AND g."State_Abbr" = c."State_Abbr"
   LEFT JOIN jloffredo j ON j."Year" = c."Year" AND j."State_Abbr" = c."State_Abbr"
-  LEFT JOIN bills b ON b."Year" = c."Year" AND b."State_Abbr" = c."State_Abbr"
-  LEFT JOIN openstates_bills o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"
   LEFT JOIN state_removals w ON w."Year" = c."Year" AND w.county_fips_2022 = c.county_fips_2022
   LEFT JOIN ky k ON k."Year" = c."Year" AND k."State_Abbr" = c."State_Abbr"
   LEFT JOIN expected_churn x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022

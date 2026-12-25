@@ -37,7 +37,8 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
           survey_row VARCHAR, official_ballots INTEGER, level VARCHAR DEFAULT 'row');
         CREATE TABLE survey_answers (rule VARCHAR, State_Abbr VARCHAR, place_id VARCHAR,
           years VARCHAR, place_name VARCHAR, reason VARCHAR);
-        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN,
+          total_is_off BOOLEAN);
     """)
     if answer:
         con.execute(
@@ -372,7 +373,8 @@ def survey(
           wrong_columns VARCHAR, "Year" INTEGER DEFAULT 2024, still_adds_up BOOLEAN DEFAULT false,
           official_ballots INTEGER, official_mail_rejected INTEGER);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
-        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN)""")
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN,
+          total_is_off BOOLEAN)""")
     for office in offices:
         place = office["place"]
         row = f"2024|AL|{place}|OFFICE|1"
@@ -428,7 +430,7 @@ def test_a_city_in_two_counties_is_part_of_its_main_one():
         "UPDATE survey_place_codes SET county_fips_2022 = NULL WHERE place_id = '0100300100'"
     )
     con.execute(
-        "INSERT INTO split_cities VALUES ('0100300100', '01001', false), ('0100300100', '01003', true)"
+        "INSERT INTO split_cities VALUES ('0100300100', '01001', false, false), ('0100300100', '01003', true, false)"
     )
     con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
     assert wrong_rows(con, "survey_totals") == [(2024, "01003", "turnout_tot", 1, 500, 5_000)]

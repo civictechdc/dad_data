@@ -265,6 +265,36 @@ def test_column_descriptions_are_sentences_about_known_tables():
             assert texts.keys() <= {column["name"] for column in schema["properties"]}, name
 
 
+def test_plain_words_replace_only_the_descriptions_that_they_know():
+    columns = [
+        {"name": "wait", "description": "Mean wait (min)."},
+        {"name": "wait_p90", "description": "Mean wait (min)."},
+        {"name": "votes", "description": "Votes counted."},
+        {"name": "sites"},
+    ]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    plain = {
+        "texts": {"Mean wait (min).": "The average wait in minutes."},
+        "columns": {"t": {"wait_p90": "The longest wait.", "votes": "Not used."}},
+    }
+    publish.use_plain_words(tables, plain)
+    texts = [column.get("description") for column in columns]
+    assert texts == ["The average wait in minutes.", "The longest wait.", "Votes counted.", None]
+
+
+def test_plain_words_are_sentences_and_replace_each_text_once():
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    assert plain["columns"].keys() <= words.keys()
+    texts = [
+        *plain["texts"].values(),
+        *(t for own in plain["columns"].values() for t in own.values()),
+    ]
+    for text in texts:
+        assert not text[0].islower() and text.endswith((".", '."')), text
+    assert plain["texts"].keys().isdisjoint(texts)
+
+
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     words = json.loads((publish.ROOT / "wording.json").read_text())
     sources = json.loads((publish.ROOT / "publishers.json").read_text())
@@ -282,6 +312,55 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     licenses = {publisher["license"] for publisher in sources["publishers"].values()}
     assert licenses == sources["licenses"].keys()
     assert "url" in sources["licenses"][sources["own"]]
+
+
+def test_a_retired_table_leaves_nothing_behind():
+    def table(name: str, *columns: str) -> dict:
+        schema = {"properties": [{"name": column} for column in columns]}
+        contract = {"id": f"contract:{name}", "schema": [schema]}
+        return {
+            "table_name": f"{name}-alias",
+            "contract_object": name,
+            "catalog_id": f"id:{name}",
+            "contract": contract,
+        }
+
+    def link(source: str, target: str, column: str) -> dict:
+        ends = (
+            {"dataset": f"{name}-alias", "paths": [[{"field": column}]]}
+            for name in (source, target)
+        )
+        return dict(zip(("source", "target"), ends, strict=True))
+
+    ports = [{"contractId": "contract:old"}, {"contractId": "contract:kept"}]
+    records = [{"target": {"datasetId": "id:old"}}, {"target": {"datasetId": "id:kept"}}]
+    kept = link("kept", "place", "code")
+    descriptor = {
+        "tables": [table("old", "code"), table("kept", "code"), table("place", "code", "name")],
+        "identities": [{"dataset": "old-alias"}, {"dataset": "kept-alias"}],
+        # The last link is about a column that the table no longer has.
+        "relationships": [link("old", "place", "code"), kept, link("kept", "place", "name")],
+        "derivations": [
+            {"upstream": "kept-alias", "downstream": "old-alias"},
+            {"upstream": "old-alias", "downstream": "kept-alias"},
+            {"upstream": "place-alias", "downstream": "kept-alias"},
+        ],
+        "products": {"p": {"id": "p", "outputPorts": ports}},
+        "extensions": {"urn:ddk:publisher:discovery": {"records": records}},
+    }
+    # A table that an earlier release already left out is no problem.
+    publish.retire_tables(descriptor, ["old", "gone long ago"])
+    assert [t["contract_object"] for t in descriptor["tables"]] == ["kept", "place"]
+    assert descriptor["relationships"] == [kept]
+    assert descriptor["derivations"] == [{"upstream": "place-alias", "downstream": "kept-alias"}]
+    assert "old" not in json.dumps(descriptor)
+
+
+def test_a_retired_table_has_a_reason_and_no_other_entry():
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    for name, reason in publish.SETTINGS["retired"].items():
+        assert reason.endswith("."), name
+        assert name not in words and name not in publish.CONTRACTS, name
 
 
 def test_a_published_table_can_be_published_again():
@@ -392,6 +471,13 @@ def test_the_survey_checks_must_read_the_file_that_is_released():
     new = [[{"url": address, "sha256": "new"}]]
     lines = publish.old_sources(new, read)
     assert [line.split(":")[0] for line in lines] == ["the answer tables", "survey_counts.json"]
+
+
+def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():
+    contract = json.loads((publish.ROOT / "sources" / "voter_removal_scores.json").read_text())
+    name = Path(contract["servers"][0]["location"]).name
+    new = {"url": f"{publish.SITE}/data/objects/new/{name}", "sha256": "new"}
+    assert publish.old_sources([[new]], {}) == []
 
 
 def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():

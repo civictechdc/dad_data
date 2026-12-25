@@ -136,7 +136,7 @@ export function MethodPage() {
             'Blank is not zero. Unanswered questions lower the reporting score. They never count as zero in a rate.',
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
-            `Wait times are estimates. We show a county's own average only when at least ${r.minWaitResponses} voters there answered the survey, and it counts as a check only from ${r.minWaitAnswersForCheck} answers.`,
+            `Wait times are what voters told a national survey. We show an average only when at least ${r.minWaitAnswers} voters answered. Where fewer did in a county, we show its state's average.`,
           ]}
         />
 

@@ -343,95 +343,29 @@ export function sumPairedRatio<T>(
   };
 }
 
-export interface WaitTimeEstimate {
-  minutes: number | null;
-  over30Prob: number | null;
-  source: 'county_mrp' | 'spae_direct' | 'state_mrp' | 'unavailable';
-  sourceLabel: string;
-  sampleN: number | null;
-  mrpKilled: boolean;
-  siteLoadChangePct: number | null;
+/** An average of fewer answers is often far off by chance, so pages don't show it. The table has those from 10 on. */
+export const MIN_WAIT_ANSWERS = 30;
+
+/** How long the voters of one place told a national survey they waited. */
+export interface SurveyWait {
+  minutes: number;
+  over30Share: number | null;
+  answers: number;
+  of: 'county' | 'state';
 }
 
-/**
- * Resolves a county's wait-time baseline while honoring the pipeline's county MRP
- * quality kill gate (`mrp_point_estimates_killed`). Falls back to direct SPAE county
- * survey means only when valid_n >= 10, otherwise to the state-level MRP baseline.
- */
-export function resolveWaitTimeEstimate(
-  row: Record<string, unknown> | null | undefined,
-  minSpaeN = 10,
-): WaitTimeEstimate {
-  if (!row) {
-    return {
-      minutes: null,
-      over30Prob: null,
-      source: 'unavailable',
-      sourceLabel: 'No estimate',
-      sampleN: null,
-      mrpKilled: false,
-      siteLoadChangePct: null,
-    };
-  }
-  const mrpKilled =
-    row.mrp_point_estimates_killed === true ||
-    String(row.polling_wait_source ?? '').trim() === 'suppressed_kill_gate';
-  const siteLoadChangePct = cleanNumeric(row.site_load_change_pct ?? row.site_load_spike_pct, {
-    allowNegative: true,
-  });
-  const sampleN = cleanNumeric(row.spae_direct_wait_valid_n);
-
-  const countyMrpMin = !mrpKilled
-    ? cleanNumeric(row.mrp_wait_mean_minutes ?? row.polling_wait_minutes)
-    : null;
-  if (countyMrpMin !== null) {
-    return {
-      minutes: countyMrpMin,
-      over30Prob: cleanNumeric(row.mrp_wait_over_30m_prob, { maxRate: 1 }),
-      source: 'county_mrp',
-      sourceLabel: 'County estimate',
-      sampleN,
-      mrpKilled: false,
-      siteLoadChangePct,
-    };
-  }
-
-  const spaeMin = cleanNumeric(row.spae_direct_wait_mean_minutes);
-  if (spaeMin !== null && sampleN !== null && sampleN >= minSpaeN) {
-    return {
-      minutes: spaeMin,
-      over30Prob: cleanNumeric(row.spae_direct_wait_over_30m_share, { maxRate: 1 }),
-      source: 'spae_direct',
-      sourceLabel: `Survey answers from ${Math.round(sampleN)} voters here`,
-      sampleN: Math.round(sampleN),
-      mrpKilled,
-      siteLoadChangePct,
-    };
-  }
-
-  const stateMrpMin = cleanNumeric(row.state_mrp_wait_mean_minutes);
-  if (stateMrpMin !== null) {
-    return {
-      minutes: stateMrpMin,
-      over30Prob: cleanNumeric(row.state_mrp_wait_over_30m_prob, { maxRate: 1 }),
-      source: 'state_mrp',
-      sourceLabel: 'Estimate for the whole state',
-      sampleN: sampleN !== null ? Math.round(sampleN) : null,
-      mrpKilled,
-      siteLoadChangePct,
-    };
-  }
-
-  return {
-    minutes: null,
-    over30Prob: null,
-    source: 'unavailable',
-    sourceLabel: 'No estimate',
-    sampleN: sampleN !== null ? Math.round(sampleN) : null,
-    mrpKilled,
-    siteLoadChangePct,
-  };
+/** A county's own average, or its state's when `of` says so, if enough voters answered. */
+export function surveyWait(row: Record<string, unknown>, of: SurveyWait['of']): SurveyWait | null {
+  const prefix = of === 'county' ? 'spae_direct_wait' : 'spae_state_wait';
+  const minutes = cleanNumeric(row[`${prefix}_mean_minutes`]);
+  const answers = cleanNumeric(row[`${prefix}_valid_n`]) ?? 0;
+  if (minutes === null || answers < MIN_WAIT_ANSWERS) return null;
+  return { minutes, over30Share: cleanNumeric(row[`${prefix}_over_30m_share`], { maxRate: 1 }), answers, of };
 }
+
+/** Whose answers a county's wait time comes from. */
+export const waitSource = (wait: SurveyWait | null | undefined): string =>
+  wait ? `Survey answers from ${wait.answers} voters ${wait.of === 'county' ? 'here' : 'in the whole state'}` : 'Too few survey answers';
 
 /**
  * Compares the gap between two groups across two election cycles so narrative headlines

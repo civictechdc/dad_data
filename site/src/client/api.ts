@@ -76,32 +76,24 @@ export interface WaitTimesPayload {
     countyFips: string;
     adapter: string;
     pollSchedule: string;
-    mrpWaitMeanMinutes: number | null;
-    mrpOver30Prob: number | null;
-    baselineSource: string;
-    baselineSourceLabel: string;
-    sampleN: number | null;
+    waitMinutes: number | null;
+    over30Share: number | null;
+    waitSource: string;
     lastStatus: string;
     lastSuccessUtc: string | null;
   }>;
-  mrpSummary: {
+  pastWaits: {
     year: number;
-    minResponses: number;
-    countiesEstimated: number;
-    directSpaeCounties: number;
-    countyMrpSuppressed: boolean;
-    medianMinutes: number | null;
+    minAnswers: number;
+    countiesWithOwn: number;
+    typicalMinutes: number | null;
     longestCounties: Array<{
       fips: string;
       countyName: string;
       stateAbbr: string;
-      stateName: string;
-      waitMinutes: number | null;
-      over30Prob: number | null;
-      siteLoadSpikePct: number | null;
+      minutes: number;
+      over30Share: number | null;
       source: string;
-      sourceLabel: string;
-      sampleN: number | null;
     }>;
   };
 }
@@ -143,10 +135,9 @@ export interface MethodPayload {
     historyElections: number;
     minYearCoverage: number;
     minPatternChecks: number;
-    minWaitAnswersForCheck: number;
     placeMinimums: { mailBallots: number; registeredVoters: number; votesCast: number; pollingPlaces: number };
     lowReportingPct: number;
-    minWaitResponses: number;
+    minWaitAnswers: number;
     placesNow: number;
     patternsNow: number;
   };
