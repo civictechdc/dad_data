@@ -5,14 +5,18 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
+import tarfile
 import zipfile
 
 import duckdb
 import openpyxl
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli._runner_common import (
@@ -50,6 +54,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     _normalize_excel_sheet_with_stats,
     detect_excel_header_row,
     drop_subtotal_rows,
+    stream_tar_csv_bundle,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
 from r2_silver_intake.io_utils import decode_text_bytes
@@ -874,3 +879,207 @@ def test_r1_geojson_and_structured_json_truncation_attrs() -> None:
     tdf = parse_structured_json_table(tab_payload, source_r2_key="raw/co/tab_trunc.json")
     assert tdf.attrs.get("exceeded_transfer_limit") is True
     assert tdf.attrs["source_gaps"][0]["source_r2_key"] == "raw/co/tab_trunc.json"
+
+
+# ---------------------------------------------------------------------------
+# M4-Residual: Per-member tar_bundle subtotal stripping & audit parity
+# ---------------------------------------------------------------------------
+
+
+def _add_tar_member(tf: tarfile.TarFile, name: str, data: bytes) -> None:
+    ti = tarfile.TarInfo(name=name)
+    ti.size = len(data)
+    tf.addfile(ti, io.BytesIO(data))
+
+
+def test_m4_residual_tar_bundle_per_member_subtotals_and_skip_reason(tmp_path: Path) -> None:
+    tar_path = tmp_path / "mixed_subtotals.tar.gz"
+    cities_csv = b"City/Town,Ward,Votes\nBoston,1,120\nTOTALS,All,120\nCambridge,2,85\n"
+    localities_csv = b"Locality,Ballots\nBedford,40\nTotals,40\nCarroll,50\n"
+    only_totals_csv = b"Locality,Ballots\nTOTALS,90\nGrand Total,90\n"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "TotalsOnly"
+    ws.append(["County", "Votes"])
+    ws.append(["County - Totals", 10])
+    ws.append(["Total", 10])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    arlo_only_totals = b"#### Section A ####\nPrecinct,Votes\nCumulative,10\nTOTALS,10\n"
+    pq_buf = io.BytesIO()
+    pq.write_table(
+        pa.table({"Jurisdiction": ["Alpha", "Alpha - Totals"], "Count": ["5", "5"]}),
+        pq_buf,
+    )
+
+    with tarfile.open(tar_path, "w:gz") as tf:
+        _add_tar_member(tf, "cities.csv", cities_csv)
+        _add_tar_member(tf, "localities.csv", localities_csv)
+        _add_tar_member(tf, "only_totals.csv", only_totals_csv)
+        _add_tar_member(tf, "only_totals.xlsx", xlsx_buf.getvalue())
+        _add_tar_member(tf, "arlo_totals.csv", arlo_only_totals)
+        _add_tar_member(tf, "sub.parquet", pq_buf.getvalue())
+
+    stats: dict[str, int] = {}
+    df, skipped = stream_tar_csv_bundle(
+        tar_path,
+        source_r2_key="raw/ma/mixed_subtotals.tar.gz",
+        stats_out=stats,
+    )
+    # read_excel_workbook_calamine trims the trailing "Total" footer row before drop_subtotal_rows
+    # runs on "County - Totals", so stats["subtotals_dropped"] is 8 (1+1+2+1+2+1).
+    assert stats["subtotals_dropped"] == 8
+    assert len(df) == 5
+    assert "TOTALS" not in set(df["City/Town"].dropna().astype(str))
+    assert "Totals" not in set(df["Locality"].dropna().astype(str))
+    assert "Alpha - Totals" not in set(df["Jurisdiction"].dropna().astype(str))
+    assert skipped == [
+        {"member": "only_totals.csv", "reason": "only_subtotal_rows"},
+        {"member": "only_totals.xlsx", "reason": "only_subtotal_rows"},
+        {"member": "arlo_totals.csv", "reason": "only_subtotal_rows"},
+    ]
+    city_cols = json.loads(
+        df.loc[df["_source_member"] == "cities.csv", "_source_cols_json"].iloc[0]
+    )
+    loc_cols = json.loads(
+        df.loc[df["_source_member"] == "localities.csv", "_source_cols_json"].iloc[0]
+    )
+    assert city_cols == ["City/Town", "Ward", "Votes"]
+    assert loc_cols == ["Locality", "Ballots"]
+
+    stats_raw: dict[str, int] = {}
+    df_raw, skipped_raw = stream_tar_csv_bundle(
+        tar_path,
+        source_r2_key="raw/ma/mixed_subtotals.tar.gz",
+        drop_subtotals=False,
+        stats_out=stats_raw,
+    )
+    assert stats_raw["subtotals_dropped"] == 0
+    assert skipped_raw == []
+    assert len(df_raw) == 13
+
+
+def test_m4_residual_normalize_and_audit_tar_bundle_subtotals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tar_path = tmp_path / "bundle.tar.gz"
+    cities_csv = b"City/Town,Ward,Votes\nBoston,1,120\nTOTALS,All,120\n"
+    localities_csv = b"Locality,Ballots\nBedford,40\nTOTALS,40\n"
+    only_totals_csv = b"Locality,Ballots\nTOTALS,90\nGrand Total,90\n"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        _add_tar_member(tf, "cities.csv", cities_csv)
+        _add_tar_member(tf, "localities.csv", localities_csv)
+        _add_tar_member(tf, "only_totals.csv", only_totals_csv)
+
+    raw = tar_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    import r2_silver_intake.cli.normalize_r2_silver as mod_sil
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(raw)
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_sil, "_fetch_or_reuse_raw", _fake_fetch)
+    stage = tmp_path / "stage_tar"
+    stage.mkdir(parents=True, exist_ok=True)
+    rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": "raw/ma/bundle.tar.gz",
+                "sha256": sha,
+                "stored_bytes": len(raw),
+                "source_group": "ma_tar",
+                "header_sig": "tarsig1",
+                "license_class": "open_academic_civic",
+            }
+        ],
+        family="tar_bundle",
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 1
+    pq_path = stage / "silver" / "v1" / "tar_bundle" / "ma_tar__tarsig1.parquet"
+    assert pq_path.is_file()
+    out_df = pd.read_parquet(pq_path)
+    assert len(out_df) == 2
+    assert "TOTALS" not in set(out_df["city_town"].dropna().astype(str))
+    assert "TOTALS" not in set(out_df["locality"].dropna().astype(str))
+    rec = json.loads(pq_path.with_name(pq_path.name + ".sha256.json").read_text(encoding="utf-8"))
+    assert rec["extra_meta"]["subtotals_dropped"] == 4
+    assert rec["conservation"]["footer_rows"] == 4
+
+    clean_audit = audit_silver_directory(stage / "silver" / "v1")
+    assert clean_audit["verdict"] == "PASS"
+    assert clean_audit["adversarial_slices"]["subtotal_edge_hits"] == []
+    assert not [w for w in clean_audit["p1_warnings"] if w["gate"] == "tabular_subtotal_residual"]
+
+    # Legacy tar_bundle Parquet with unstripped subtotals in col_names[0] AND secondary col-0.
+    legacy_root = tmp_path / "legacy_silver" / "v1"
+    legacy_dir = legacy_root / "tar_bundle"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_df = pd.DataFrame(
+        [
+            {
+                "county": "Alpha",
+                "locality": "",
+                "region": "",
+                "votes": "10",
+                "source_cols_json": json.dumps(["County", "Votes"]),
+            },
+            {
+                "county": "Alpha - Totals",
+                "locality": "",
+                "region": "",
+                "votes": "10",
+                "source_cols_json": json.dumps(["County", "Votes"]),
+            },
+            {
+                "county": "",
+                "locality": "TOTALS",
+                "region": "",
+                "votes": "40",
+                "source_cols_json": json.dumps(["Locality", "Votes"]),
+            },
+            {
+                # Non-col-0 'Locality' holding 'TOTALS' must NOT be double-counted.
+                "county": "",
+                "locality": "TOTALS",
+                "region": "North",
+                "votes": "5",
+                "source_cols_json": json.dumps(["Region", "Locality", "Votes"]),
+            },
+        ]
+    )
+    legacy_df.to_parquet(legacy_dir / "legacy_tar.parquet", index=False)
+
+    # Also verify raw '_source_cols_json' + exact 'totals' in col_names[0].
+    raw_prov_df = pd.DataFrame(
+        [
+            {
+                "City/Town": "totals",
+                "Locality": "Bedford",
+                "_source_cols_json": json.dumps(["City/Town", "Locality"]),
+            },
+            {
+                "City/Town": "Boston",
+                "Locality": "TOTALS",
+                "_source_cols_json": json.dumps(["Locality", "City/Town"]),
+            },
+        ]
+    )
+    raw_prov_df.to_parquet(legacy_dir / "legacy_raw_prov.parquet", index=False)
+
+    legacy_audit = audit_silver_directory(legacy_root)
+    hits = legacy_audit["adversarial_slices"]["subtotal_edge_hits"]
+    hit_map = {(h["file"], h["col"]): h["subtotal_rows"] for h in hits}
+    assert hit_map == {
+        ("tar_bundle/legacy_tar.parquet", "county"): 1,
+        ("tar_bundle/legacy_tar.parquet", "locality"): 1,
+        ("tar_bundle/legacy_raw_prov.parquet", "City/Town"): 1,
+        ("tar_bundle/legacy_raw_prov.parquet", "Locality"): 1,
+    }

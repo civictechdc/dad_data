@@ -798,6 +798,23 @@ def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def subtotal_row_mask(series: pd.Series, col_name: str) -> pd.Series:
+    """Return boolean mask of subtotal/aggregate rows for a key column."""
+    col_str = str(col_name)
+    norm = series.astype(str).str.strip().str.lower()
+    mask = norm.isin(_SUBTOTAL_EXACT)
+    if _DIM_COL_NAME_RE.search(col_str):
+        mask = (
+            mask
+            | norm.str.startswith("total ")
+            | norm.str.endswith(" - total")
+            | norm.str.endswith(" - totals")
+        )
+    if col_str.lower().strip() == "precinct":
+        mask = mask | norm.eq("cumulative")
+    return mask
+
+
 def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple[pd.DataFrame, int]:
     """Remove trailing/inline aggregate subtotal rows cleanly while returning count removed.
 
@@ -810,18 +827,7 @@ def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple
     if df.empty:
         return df, 0
     col = key_col if key_col and key_col in df.columns else df.columns[0]
-    col_str = str(col)
-    norm = df[col].astype(str).str.strip().str.lower()
-    mask = norm.isin(_SUBTOTAL_EXACT)
-    if _DIM_COL_NAME_RE.search(col_str):
-        mask = (
-            mask
-            | norm.str.startswith("total ")
-            | norm.str.endswith(" - total")
-            | norm.str.endswith(" - totals")
-        )
-    if col_str.lower().strip() == "precinct":
-        mask = mask | norm.eq("cumulative")
+    mask = subtotal_row_mask(df[col], str(col))
     dropped = int(mask.sum())
     if dropped == 0:
         return df, 0
@@ -1263,6 +1269,29 @@ def _frame_to_str_cells(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _prepare_tar_member_frame(
+    member_df: pd.DataFrame,
+    *,
+    source_r2_key: str,
+    source_member: str,
+    drop_subtotals: bool,
+    stats_out: dict[str, int] | None,
+) -> pd.DataFrame | None:
+    """Drop per-member subtotals before attaching provenance columns; return ``None`` if emptied."""
+    if drop_subtotals and len(member_df.columns) > 0:
+        member_df, dropped_n = drop_subtotal_rows(member_df)
+        if dropped_n and stats_out is not None:
+            stats_out["subtotals_dropped"] = stats_out.get("subtotals_dropped", 0) + dropped_n
+        if member_df.empty:
+            return None
+    raw_cols = list(member_df.columns)
+    out = member_df.copy()
+    out["_source_bundle_key"] = source_r2_key
+    out["_source_member"] = source_member
+    out["_source_cols_json"] = json.dumps(raw_cols)
+    return out
+
+
 def stream_tar_csv_bundle(
     tar_path: Path,
     *,
@@ -1271,6 +1300,8 @@ def stream_tar_csv_bundle(
     max_members: int = 0,
     max_bad_rows: int = 0,
     max_parquet_rows: int = 250_000,
+    drop_subtotals: bool = True,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """Stream tabular members inside ``.tar`` / ``.tar.gz`` without unpacking the whole archive.
 
@@ -1279,12 +1310,16 @@ def stream_tar_csv_bundle(
     multi-section CSVs, BOM-less UTF-16LE/BE text, and ``.xlsx``/``.xls``/``.xlsm`` workbooks
     (with ``doc_sheet`` separation and ``dtype=str`` preservation).
 
-    Adds ``_source_bundle_key``, ``_source_member``, and ``_source_cols_json`` provenance
-    columns and returns ``(combined_df, skipped_log)``. Never silently skips ragged CSV rows.
+    Drops subtotal rows per member before provenance attachment when ``drop_subtotals`` is True
+    (recording dropped counts in ``stats_out["subtotals_dropped"]`` when provided), adds
+    ``_source_bundle_key``, ``_source_member``, and ``_source_cols_json`` provenance columns,
+    and returns ``(combined_df, skipped_log)``. Never silently skips ragged CSV rows.
     """
     frames: list[pd.DataFrame] = []
     skipped: list[dict[str, Any]] = []
     seen = 0
+    if stats_out is not None:
+        stats_out.setdefault("subtotals_dropped", 0)
 
     with (
         tarfile.open(tar_path, "r:*") as tf,
@@ -1363,16 +1398,24 @@ def stream_tar_csv_bundle(
                 except Exception as exc:
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
-                str_df["_source_bundle_key"] = source_r2_key
-                str_df["_source_member"] = member.name
-                str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
-                frames.append(str_df)
+                prepared = _prepare_tar_member_frame(
+                    str_df,
+                    source_r2_key=source_r2_key,
+                    source_member=member.name,
+                    drop_subtotals=drop_subtotals,
+                    stats_out=stats_out,
+                )
+                if prepared is None:
+                    skipped.append({"member": member.name, "reason": "only_subtotal_rows"})
+                    continue
+                frames.append(prepared)
                 seen += 1
                 continue
 
             if is_excel:
                 ext = ".xls" if low.endswith(".xls") else ".xlsx"
                 tmp_xlsx = xlsx_root / f"member_{idx}{ext}"
+                had_excel_rows = False
                 try:
                     tmp_xlsx.write_bytes(raw)
                     sheets = read_excel_workbook_calamine(tmp_xlsx)
@@ -1380,18 +1423,25 @@ def stream_tar_csv_bundle(
                     for sname, sdf in sheets.items():
                         if sdf.empty:
                             continue
+                        had_excel_rows = True
                         str_df = _frame_to_str_cells(sdf)
-                        str_df["_source_bundle_key"] = source_r2_key
-                        str_df["_source_member"] = f"{member.name}::{sname}"
-                        str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
-                        sheet_frames.append(str_df)
+                        prepared = _prepare_tar_member_frame(
+                            str_df,
+                            source_r2_key=source_r2_key,
+                            source_member=f"{member.name}::{sname}",
+                            drop_subtotals=drop_subtotals,
+                            stats_out=stats_out,
+                        )
+                        if prepared is not None:
+                            sheet_frames.append(prepared)
                 except Exception as exc:
                     skipped.append({"member": member.name, "reason": str(exc)[:120]})
                     continue
                 finally:
                     tmp_xlsx.unlink(missing_ok=True)
                 if not sheet_frames:
-                    skipped.append({"member": member.name, "reason": "zero_rows"})
+                    reason = "only_subtotal_rows" if had_excel_rows else "zero_rows"
+                    skipped.append({"member": member.name, "reason": reason})
                     continue
                 frames.extend(sheet_frames)
                 seen += 1
@@ -1406,6 +1456,7 @@ def stream_tar_csv_bundle(
                 if probe.is_multi_section:
                     sections = split_arlo_sections(text)
                     sec_frames: list[pd.DataFrame] = []
+                    had_sec_rows = False
                     for sec_name, sec_text in sections:
                         sec_df, _ = read_csv_text_strict(
                             sec_text,
@@ -1414,12 +1465,19 @@ def stream_tar_csv_bundle(
                         )
                         if sec_df.empty:
                             continue
-                        sec_df["_source_bundle_key"] = source_r2_key
-                        sec_df["_source_member"] = f"{member.name}::{sec_name}"
-                        sec_df["_source_cols_json"] = json.dumps(list(sec_df.columns))
-                        sec_frames.append(sec_df)
+                        had_sec_rows = True
+                        prepared = _prepare_tar_member_frame(
+                            sec_df,
+                            source_r2_key=source_r2_key,
+                            source_member=f"{member.name}::{sec_name}",
+                            drop_subtotals=drop_subtotals,
+                            stats_out=stats_out,
+                        )
+                        if prepared is not None:
+                            sec_frames.append(prepared)
                     if not sec_frames:
-                        skipped.append({"member": member.name, "reason": "zero_rows"})
+                        reason = "only_subtotal_rows" if had_sec_rows else "zero_rows"
+                        skipped.append({"member": member.name, "reason": reason})
                         continue
                     frames.extend(sec_frames)
                     seen += 1
@@ -1436,10 +1494,17 @@ def stream_tar_csv_bundle(
             if df.empty:
                 skipped.append({"member": member.name, "reason": "zero_rows"})
                 continue
-            df["_source_bundle_key"] = source_r2_key
-            df["_source_member"] = member.name
-            df["_source_cols_json"] = json.dumps(list(df.columns))
-            frames.append(df)
+            prepared = _prepare_tar_member_frame(
+                df,
+                source_r2_key=source_r2_key,
+                source_member=member.name,
+                drop_subtotals=drop_subtotals,
+                stats_out=stats_out,
+            )
+            if prepared is None:
+                skipped.append({"member": member.name, "reason": "only_subtotal_rows"})
+                continue
+            frames.append(prepared)
             seen += 1
 
     if not frames:

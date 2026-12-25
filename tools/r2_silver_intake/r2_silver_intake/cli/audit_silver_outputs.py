@@ -44,20 +44,25 @@ from r2_silver_intake.common import (
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS, is_cvr_meta_column
 from r2_silver_intake.intake.adapters.enr import reconcile_vote_type_totals
 from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
-from r2_silver_intake.intake.adapters.tabular import is_headerless_first_row
+from r2_silver_intake.intake.adapters.tabular import _SUBTOTAL_EXACT as _TABULAR_SUBTOTAL_EXACT
+from r2_silver_intake.intake.adapters.tabular import (
+    is_headerless_first_row,
+    subtotal_row_mask,
+)
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
     load_intake_overrides,
     match_intake_override,
 )
+from r2_silver_intake.intake.registry import normalize_col_name
 
 AuditVisibility = Literal["public", "private"]
 
 _PRIVATE_HARD_BLOCK_VERDICTS: frozenset[str] = frozenset(
     {"MISLABELED_STATE", "MISLABELED_CYCLE", "EMPTY_OR_CORRUPT"}
 )
-_SUBTOTAL_EXACT = frozenset({"total", "grand total", "subtotal", "county total", "state total"})
+_SUBTOTAL_EXACT = frozenset(_TABULAR_SUBTOTAL_EXACT)
 _US_STATE_TERR_ABBRS = frozenset(
     {
         "AL",
@@ -498,6 +503,44 @@ def _audit_parquet_receipt(
                         **raw_members,
                     }
                 )
+
+
+def _collect_tar_member_col0_sources(
+    pf: pq.ParquetFile,
+    *,
+    cols_json_col: str,
+    data_col_set: set[str],
+) -> dict[str, set[str]]:
+    """Map member col-0 names to exact ``source_cols_json`` strings referencing them."""
+    unique_json: set[str] = set()
+    for batch in pf.iter_batches(columns=[cols_json_col], batch_size=262_144):
+        for raw_val in batch.column(0).to_pandas().dropna().unique():
+            raw_s = str(raw_val)
+            if raw_s.strip():
+                unique_json.add(raw_s)
+
+    col0_sources: dict[str, set[str]] = defaultdict(set)
+    for raw_s in unique_json:
+        try:
+            parsed = json.loads(raw_s)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(parsed, list) or not parsed:
+            continue
+        raw_c0 = str(parsed[0])
+        if not raw_c0 or raw_c0.startswith("_source_"):
+            continue
+        norm_c0 = normalize_col_name(raw_c0)
+        if (
+            norm_c0
+            and not norm_c0.startswith("_source_")
+            and norm_c0 not in _PROVENANCE_COLS
+            and norm_c0 in data_col_set
+        ):
+            col0_sources[norm_c0].add(raw_s)
+        elif raw_c0 in data_col_set:
+            col0_sources[raw_c0].add(raw_s)
+    return dict(col0_sources)
 
 
 def _check_tabular_formula_literals(
@@ -1176,16 +1219,58 @@ def audit_silver_directory(
                             )
 
             first_col = col_names[0]
-            sub_hits = 0
+            cols_json_col = next(
+                (c for c in ("source_cols_json", "_source_cols_json") if c in col_names),
+                None,
+            )
+            secondary_col0_sources: dict[str, set[str]] = {}
+            if cols_json_col is not None:
+                member_col0 = _collect_tar_member_col0_sources(
+                    pf,
+                    cols_json_col=cols_json_col,
+                    data_col_set=set(data_cols),
+                )
+                secondary_col0_sources = {
+                    col_k: srcs for col_k, srcs in member_col0.items() if col_k != first_col
+                }
+
+            sub_hit_counts: dict[str, int] = {}
+            first_hits = 0
             for batch in pf.iter_batches(columns=[first_col], batch_size=262_144):
-                vals = batch.column(0).to_pandas().astype(str).str.strip().str.lower()
-                sub_hits += int(vals.isin(_SUBTOTAL_EXACT).sum())
-            if sub_hits > 0:
+                series = batch.column(0).to_pandas()
+                first_hits += int(subtotal_row_mask(series, first_col).sum())
+            if first_hits > 0:
+                sub_hit_counts[first_col] = first_hits
+
+            if secondary_col0_sources and cols_json_col is not None:
+                sec_cols = sorted(secondary_col0_sources)
+                for chunk_start in range(0, len(sec_cols), 64):
+                    chunk_cols = sec_cols[chunk_start : chunk_start + 64]
+                    for batch in pf.iter_batches(
+                        columns=[cols_json_col, *chunk_cols],
+                        batch_size=262_144,
+                    ):
+                        src_series = batch.column(0).to_pandas().astype(str)
+                        for offset, sub_col in enumerate(chunk_cols, start=1):
+                            row_mask = src_series.isin(secondary_col0_sources[sub_col])
+                            if not bool(row_mask.any()):
+                                continue
+                            col_series = batch.column(offset).to_pandas()
+                            hits = int(subtotal_row_mask(col_series.loc[row_mask], sub_col).sum())
+                            if hits > 0:
+                                sub_hit_counts[sub_col] = sub_hit_counts.get(sub_col, 0) + hits
+
+            for sub_col, sub_hits in sub_hit_counts.items():
                 p1_warnings.append(
-                    {"gate": "tabular_subtotal_residual", "file": rel, "rows": sub_hits}
+                    {
+                        "gate": "tabular_subtotal_residual",
+                        "file": rel,
+                        "col": sub_col,
+                        "rows": sub_hits,
+                    }
                 )
                 adversarial_slices["subtotal_edge_hits"].append(
-                    {"file": rel, "col": first_col, "subtotal_rows": sub_hits}
+                    {"file": rel, "col": sub_col, "subtotal_rows": sub_hits}
                 )
 
         # Gate 2c: Spot-check sampled rows across row groups + collect stratified sample pool

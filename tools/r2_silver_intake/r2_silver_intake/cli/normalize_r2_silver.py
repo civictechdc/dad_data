@@ -994,7 +994,13 @@ def run_tabular_cluster_family(
                             else pd.DataFrame()
                         )
                     else:
-                        df, _ = stream_tar_csv_bundle(raw_path, source_r2_key=rk)
+                        tar_stats: dict[str, int] = {}
+                        df, _ = stream_tar_csv_bundle(
+                            raw_path,
+                            source_r2_key=rk,
+                            stats_out=tar_stats,
+                        )
+                        c_subtotals += int(tar_stats.get("subtotals_dropped") or 0)
                 except Exception as exc:
                     skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})
                     continue
