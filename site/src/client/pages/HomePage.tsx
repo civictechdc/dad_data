@@ -13,6 +13,7 @@ const SHORTCUTS = [
   { label: 'Will my mail ballot count?', to: '/topics/mail-voting' },
   { label: 'What changed in the law?', to: '/topics/laws' },
   { label: 'Browse all the data', to: '/data' },
+  { label: 'New here? See how to use this site', to: '/about' },
 ];
 
 const PLACE_KINDS = [
