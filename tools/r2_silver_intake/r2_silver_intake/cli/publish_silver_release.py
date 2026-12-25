@@ -11,7 +11,7 @@ uploads all Silver Parquets + leak-scrubbed `.sha256.json` receipts idempotently
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
@@ -57,7 +57,9 @@ from r2_silver_intake.intake.writers import write_silver_parquet
 DEFAULT_SHARD_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_SHARD_TARGET_BYTES = 135 * 1024 * 1024
 PRIVATE_ENCLAVE_CLASSIFICATION = "private_enclave_do_not_publish_public"
+DERIVED_FAMILY_NAMES: frozenset[str] = frozenset({"derived"})
 _SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
+_SEAL_KEY_RE = re.compile(r"^manifests/seals/silver_release\.(\d+)\.[^/]+\.seal\.json$")
 
 
 def _utc_now() -> str:
@@ -280,11 +282,94 @@ def _fetch_live_catalog(
     return doc, res.body
 
 
+def _iter_catalog_family_entries(
+    catalog: Mapping[str, Any],
+) -> list[tuple[str, dict[str, Any]]]:
+    """Return sorted ``(family, entry)`` pairs across both raw-normalized and derived families."""
+    out: list[tuple[str, dict[str, Any]]] = []
+    for section in ("families", "derived_families"):
+        sec_map = catalog.get(section)
+        if isinstance(sec_map, Mapping):
+            for fam, f_entry in sorted(sec_map.items()):
+                if isinstance(f_entry, dict):
+                    out.append((str(fam), f_entry))
+    return out
+
+
+def _collect_derived_artifact_sha256s(catalog: Mapping[str, Any]) -> dict[str, str]:
+    """Return sorted ``{silver_r2_key: parquet_sha256}`` map for all derived artifacts."""
+    out: dict[str, str] = {}
+    derived_sec = catalog.get("derived_families")
+    if isinstance(derived_sec, Mapping):
+        for _fam, f_entry in sorted(derived_sec.items()):
+            if not isinstance(f_entry, Mapping):
+                continue
+            for art in f_entry.get("artifacts") or ():
+                if not isinstance(art, Mapping):
+                    continue
+                rk = str(art.get("silver_r2_key") or "")
+                sha = str(art.get("parquet_sha256") or "")
+                if rk and sha:
+                    out[rk] = sha
+    return dict(sorted(out.items()))
+
+
+def _compute_next_release_ordinal(
+    pre_manifests: Mapping[str, Any],
+    live_catalog: Mapping[str, Any] | None = None,
+) -> int:
+    """Compute strictly monotonic next seal ordinal from live seals and prior catalog."""
+    existing_ordinals: list[int] = []
+    for key in pre_manifests:
+        m = _SEAL_KEY_RE.match(str(key))
+        if m:
+            existing_ordinals.append(int(m.group(1)))
+    if isinstance(live_catalog, Mapping):
+        for field in ("release_ordinal", "prior_seal_ordinal"):
+            val = live_catalog.get(field)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                existing_ordinals.append(val)
+    return max(existing_ordinals, default=0) + 1
+
+
+def _build_release_seal(
+    *,
+    catalog: Mapping[str, Any],
+    catalog_r2_key: str,
+    catalog_sha256: str,
+    release_ordinal: int,
+    snapshot_r2_key: str | None,
+    prior_snapshot_r2_key: str | None,
+    generated_at_utc: str | None = None,
+    label: str = "silver_release.seal.json",
+) -> dict[str, Any]:
+    """Build deterministic leak-checked ``eavs_silver_release_seal.v1`` payload."""
+    seal: dict[str, Any] = {
+        "schema_version": "eavs_silver_release_seal.v1",
+        "release_ordinal": int(release_ordinal),
+        "generated_at_utc": generated_at_utc or _utc_now(),
+        "catalog_r2_key": catalog_r2_key,
+        "catalog_sha256": catalog_sha256,
+        "snapshot_r2_key": snapshot_r2_key,
+        "prior_snapshot_r2_key": prior_snapshot_r2_key,
+        "odcs_gate": catalog.get("silver_odcs_quality_gate"),
+        "pre_pin_blind_audit": catalog.get("pre_pin_blind_audit"),
+        "derived_artifact_sha256s": _collect_derived_artifact_sha256s(catalog),
+        "summary": catalog.get("summary"),
+    }
+    assert_no_private_leaks(seal, label=label)
+    return seal
+
+
 def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
     """Recompute per-family and top-level summary totals deterministically from artifacts."""
     total_parquets = 0
     total_rows = 0
     total_bytes = 0
+    derived_parquets = 0
+    derived_rows = 0
+    derived_bytes = 0
+
     families = catalog.get("families") or {}
     for _fam, f_entry in families.items():
         arts = sorted(
@@ -299,11 +384,33 @@ def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
         total_rows += f_entry["row_count"]
         total_bytes += f_entry["parquet_bytes"]
     catalog["families"] = dict(sorted(families.items()))
+
+    derived_families = catalog.get("derived_families") or {}
+    for _fam, f_entry in derived_families.items():
+        arts = sorted(
+            f_entry.get("artifacts") or [],
+            key=lambda a: str(a.get("silver_r2_key") or ""),
+        )
+        f_entry["artifacts"] = arts
+        f_entry["parquet_count"] = len(arts)
+        f_entry["row_count"] = sum(int(a.get("row_count") or 0) for a in arts)
+        f_entry["parquet_bytes"] = sum(int(a.get("parquet_bytes") or 0) for a in arts)
+        derived_parquets += f_entry["parquet_count"]
+        derived_rows += f_entry["row_count"]
+        derived_bytes += f_entry["parquet_bytes"]
+    if "derived_families" in catalog or derived_families:
+        catalog["derived_families"] = dict(sorted(derived_families.items()))
+
     summary = dict(catalog.get("summary") or {})
-    summary["total_silver_parquets"] = total_parquets
-    summary["total_silver_rows"] = total_rows
-    summary["total_silver_bytes"] = total_bytes
+    summary["total_silver_parquets"] = total_parquets + derived_parquets
+    summary["total_silver_rows"] = total_rows + derived_rows
+    summary["total_silver_bytes"] = total_bytes + derived_bytes
     summary["families"] = sorted(families.keys())
+    if "derived_families" in catalog or derived_families:
+        summary["derived_families"] = sorted(derived_families.keys())
+        summary["derived_silver_parquets"] = derived_parquets
+        summary["derived_silver_rows"] = derived_rows
+        summary["derived_silver_bytes"] = derived_bytes
     catalog["summary"] = summary
 
 
@@ -321,43 +428,57 @@ def _merge_live_catalog_entries(
         return []
     carried: list[str] = []
     families = dict(catalog.get("families") or {})
-    for fam, live_f in sorted((live_catalog.get("families") or {}).items()):
-        for art in live_f.get("artifacts") or []:
-            ark = str(art.get("silver_r2_key") or "")
-            if not ark:
-                continue
-            if ark in staged_keys or ark in explicit_prune_keys:
-                continue
+    derived_families = dict(catalog.get("derived_families") or {})
+    has_derived_section = "derived_families" in catalog or "derived_families" in live_catalog
+
+    for sec_name in ("families", "derived_families"):
+        for fam, live_f in sorted((live_catalog.get(sec_name) or {}).items()):
+            target_map = (
+                derived_families
+                if (fam in DERIVED_FAMILY_NAMES and has_derived_section)
+                else families
+            )
+            for art in live_f.get("artifacts") or []:
+                ark = str(art.get("silver_r2_key") or "")
+                if not ark:
+                    continue
+                if ark in staged_keys or ark in explicit_prune_keys:
+                    continue
+                if (
+                    not Path(ark).name.startswith("_")
+                    and (_base_unsharded_key(ark) or ark) in staged_base_keys
+                ):
+                    continue
+                live_obj = existing_objects.get(ark)
+                if live_obj is None:
+                    raise RuntimeError(
+                        f"--merge-live cannot carry forward missing live object: {ark}"
+                    )
+                verify_etag_and_size(
+                    key=ark,
+                    expected_size=int(art["parquet_bytes"])
+                    if art.get("parquet_bytes") is not None
+                    else None,
+                    actual_size=live_obj.size,
+                    expected_etag=live_obj.etag,
+                    actual_md5=str(art.get("parquet_md5") or ""),
+                )
+                f_entry = target_map.setdefault(
+                    fam,
+                    {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
+                )
+                f_entry["artifacts"].append(dict(art))
+                carried.append(ark)
             if (
-                not Path(ark).name.startswith("_")
-                and (_base_unsharded_key(ark) or ark) in staged_base_keys
+                fam in target_map
+                and "pipeline_stats" not in target_map[fam]
+                and live_f.get("pipeline_stats")
             ):
-                continue
-            live_obj = existing_objects.get(ark)
-            if live_obj is None:
-                raise RuntimeError(f"--merge-live cannot carry forward missing live object: {ark}")
-            verify_etag_and_size(
-                key=ark,
-                expected_size=int(art["parquet_bytes"])
-                if art.get("parquet_bytes") is not None
-                else None,
-                actual_size=live_obj.size,
-                expected_etag=live_obj.etag,
-                actual_md5=str(art.get("parquet_md5") or ""),
-            )
-            f_entry = families.setdefault(
-                fam,
-                {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
-            )
-            f_entry["artifacts"].append(dict(art))
-            carried.append(ark)
-        if (
-            fam in families
-            and "pipeline_stats" not in families[fam]
-            and live_f.get("pipeline_stats")
-        ):
-            families[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+                target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+
     catalog["families"] = families
+    if has_derived_section or derived_families:
+        catalog["derived_families"] = derived_families
     _recompute_catalog_totals(catalog)
     return sorted(carried)
 
@@ -733,7 +854,9 @@ def _commit_catalog_manifest(
 def _has_odcs_family_parquets(silver_v1_root: Path) -> bool:
     for target in SILVER_FAMILY_TARGETS:
         subdir = silver_v1_root / target.subdir
-        if subdir.is_dir() and any(subdir.glob(target.file_glob)):
+        if subdir.is_dir() and any(
+            p.is_file() and not p.name.startswith("_") for p in subdir.glob(target.file_glob)
+        ):
             return True
     return False
 
@@ -1071,13 +1194,18 @@ def build_final_silver_catalog(
     for wp in wave_catalogs:
         if wp.is_file():
             doc = json.loads(wp.read_text(encoding="utf-8"))
-            for fam, frep in (doc.get("families") or {}).items():
-                wave_meta[fam] = {k: v for k, v in frep.items() if k != "artifacts"}
+            for sec in ("families", "derived_families"):
+                for fam, frep in (doc.get(sec) or {}).items():
+                    wave_meta[fam] = {k: v for k, v in frep.items() if k != "artifacts"}
 
     families: dict[str, dict[str, Any]] = {}
+    derived_families: dict[str, dict[str, Any]] = {}
     total_parquets = 0
     total_rows = 0
     total_bytes = 0
+    derived_parquets = 0
+    derived_rows = 0
+    derived_bytes = 0
 
     for pq_path in sorted(silver_v1_root.rglob("*.parquet")):
         rel = pq_path.relative_to(silver_v1_root).as_posix()
@@ -1086,7 +1214,9 @@ def build_final_silver_catalog(
         sha_hex, md5_hex, sz = sha256_and_md5_file(pq_path)
         meta = pq.read_metadata(pq_path)
 
-        f_entry = families.setdefault(
+        is_derived = family in DERIVED_FAMILY_NAMES
+        target_map = derived_families if is_derived else families
+        f_entry = target_map.setdefault(
             family,
             {
                 "parquet_count": 0,
@@ -1118,11 +1248,17 @@ def build_final_silver_catalog(
         total_parquets += 1
         total_rows += int(meta.num_rows)
         total_bytes += int(sz)
+        if is_derived:
+            derived_parquets += 1
+            derived_rows += int(meta.num_rows)
+            derived_bytes += int(sz)
 
     for fam, winfo in wave_meta.items():
         target = "pdf_reports" if fam == "pdf_report" else fam
         if target in families:
             families[target]["pipeline_stats"] = winfo
+        elif target in derived_families:
+            derived_families[target]["pipeline_stats"] = winfo
 
     catalog = {
         "schema_version": "eavs_silver_catalog.v1",
@@ -1150,8 +1286,13 @@ def build_final_silver_catalog(
             "total_silver_rows": total_rows,
             "total_silver_bytes": total_bytes,
             "families": sorted(families.keys()),
+            "derived_families": sorted(derived_families.keys()),
+            "derived_silver_parquets": derived_parquets,
+            "derived_silver_rows": derived_rows,
+            "derived_silver_bytes": derived_bytes,
         },
         "families": dict(sorted(families.items())),
+        "derived_families": dict(sorted(derived_families.items())),
     }
     if odcs_receipt is not None:
         catalog["silver_odcs_quality_gate"] = {
@@ -1266,15 +1407,25 @@ def publish_silver_release(
             wave_catalogs=wave_catalogs,
             bucket=bucket,
         )
+        catalog_text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
         out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
-        out_catalog_path.write_text(
-            json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        out_catalog_path.write_text(catalog_text, encoding="utf-8")
+        cat_sha_preview = hashlib.sha256(catalog_text.encode("utf-8")).hexdigest()
+        seal_preview = _build_release_seal(
+            catalog=catalog,
+            catalog_r2_key=catalog_key,
+            catalog_sha256=cat_sha_preview,
+            release_ordinal=1,
+            snapshot_r2_key=None,
+            prior_snapshot_r2_key=None,
+            label="silver_release.seal.preview.json",
         )
         return {
             "dry_run": True,
             "sharding": sharding_report,
             "rebuilt_indexes": rebuilt,
             "odcs_gate": catalog.get("silver_odcs_quality_gate"),
+            "seal_preview": seal_preview,
             "summary": catalog["summary"],
         }
 
@@ -1314,17 +1465,19 @@ def publish_silver_release(
     live_catalog: dict[str, Any] | None = None
     prior_catalog_bytes: bytes | None = None
     merged_index_families: list[str] = []
-    if merge_live:
+    if catalog_key in pre_manifests:
         live_catalog, prior_catalog_bytes = _fetch_live_catalog(client, catalog_key, pre_manifests)
-        if auto_rebuild_indexes:
-            merged_index_families = _merge_live_cluster_indexes(
-                silver_v1_root,
-                client=client,
-                existing_objects=existing,
-                staged_keys=staged_keys,
-                staged_base_keys=staged_base_keys,
-                explicit_prune_keys=explicit_prune_keys,
-            )
+    if merge_live and auto_rebuild_indexes:
+        merged_index_families = _merge_live_cluster_indexes(
+            silver_v1_root,
+            client=client,
+            existing_objects=existing,
+            staged_keys=staged_keys,
+            staged_base_keys=staged_base_keys,
+            explicit_prune_keys=explicit_prune_keys,
+        )
+
+    release_ordinal = _compute_next_release_ordinal(pre_manifests, live_catalog)
 
     catalog = build_final_silver_catalog(
         silver_v1_root,
@@ -1334,6 +1487,7 @@ def publish_silver_release(
         wave_catalogs=wave_catalogs,
         bucket=bucket,
     )
+    catalog["release_ordinal"] = release_ordinal
     carried_forward_keys: list[str] = []
     if merge_live:
         carried_forward_keys = _merge_live_catalog_entries(
@@ -1511,10 +1665,41 @@ def publish_silver_release(
         label="silver_catalog.v1.json",
     )
 
+    # Emit monotonic detached sibling release seal after catalog commit + verify live readback.
+    cat_sha = hashlib.sha256(cat_bytes).hexdigest()
+    seal_key = f"manifests/seals/silver_release.{release_ordinal:06d}.{_utc_compact()}.seal.json"
+    if seal_key in pre_manifests:
+        seal_key = (
+            f"manifests/seals/silver_release.{release_ordinal:06d}."
+            f"{_utc_compact()}.{cat_sha[:8]}.seal.json"
+        )
+    seal_payload = _build_release_seal(
+        catalog=catalog,
+        catalog_r2_key=catalog_key,
+        catalog_sha256=cat_sha,
+        release_ordinal=release_ordinal,
+        snapshot_r2_key=snapshot_key,
+        prior_snapshot_r2_key=prior_snapshot_key,
+        label=seal_key,
+    )
+    seal_bytes = client.put_json(seal_key, seal_payload)
+    seal_sha = hashlib.sha256(seal_bytes).hexdigest()
+    seal_md5 = hashlib.md5(seal_bytes).hexdigest()
+    seal_readback = client.stream_verify_object(
+        seal_key,
+        expected_size=len(seal_bytes),
+        expected_etag=seal_md5,
+    )
+    if seal_readback.sha256 != seal_sha:
+        raise RuntimeError(
+            f"Live seal readback SHA-256 mismatch for {seal_key}: "
+            f"{seal_readback.sha256} != {seal_sha}"
+        )
+
     # Stream-verify 1 newly-uploaded (or fallback first) live Silver Parquet per family from R2!
     uploaded_pq_keys = {key for kind, key, _ in upload_tasks if kind == "file"}
     sampled_readback: list[dict[str, Any]] = []
-    for fam, f_entry in sorted(catalog["families"].items()):
+    for fam, f_entry in _iter_catalog_family_entries(catalog):
         arts = f_entry.get("artifacts") or []
         first_art = _pick_family_readback_artifact(arts, newly_uploaded_keys=uploaded_pq_keys)
         if first_art is None:
@@ -1557,6 +1742,8 @@ def publish_silver_release(
     return {
         "dry_run": False,
         "commit_mode": commit_mode,
+        "release_ordinal": release_ordinal,
+        "seal_r2_key": seal_key,
         "snapshot_r2_key": snapshot_key,
         "prior_snapshot_r2_key": prior_snapshot_key,
         "sharding": sharding_report,

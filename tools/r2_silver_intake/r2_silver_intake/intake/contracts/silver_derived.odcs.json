@@ -1,0 +1,181 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:eavs-clc:odcs:silver_derived",
+  "version": "1.0.0",
+  "name": "Silver Canonical Derived Analytical Tables",
+  "status": "active",
+  "domain": "election-administration",
+  "dataProduct": "eavs-silver-intake",
+  "description": {
+    "purpose": "Canonical Silver Parquet contract for disclosure-controlled derived analytical tables under silver/v1/derived/*.parquet enforcing asserted = FALSE, k_min >= 11 disclosure protection, non-empty standardized derived envelope fields, valid provenance trust tiers, and zero control or replacement-character corruption."
+  },
+  "tags": [
+    "silver",
+    "derived",
+    "disclosure-controlled"
+  ],
+  "customProperties": [
+    {
+      "vendor": "ddk",
+      "property": "mappingProfile",
+      "value": "urn:ddk:odcs:arrow-declaration:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "observerProfile",
+      "value": "urn:ddk:metadata:arrow-odcs:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "layer",
+      "value": "derived"
+    },
+    {
+      "vendor": "eavs",
+      "property": "silver_family",
+      "value": "derived"
+    },
+    {
+      "vendor": "eavs",
+      "property": "entity_grain",
+      "value": "voter_aggregate"
+    },
+    {
+      "vendor": "eavs",
+      "property": "visibility",
+      "value": "public"
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_derived",
+      "name": "silver_derived",
+      "physicalName": "silver/v1/derived/*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Disclosure-controlled derived analytical tables published under silver/v1/derived/*.parquet with mandatory non-asserted envelope and k-anonymity floor (k_min >= 11).",
+      "properties": [
+        {
+          "name": "derived_table_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Stable identifier for the derived analytical table definition."
+        },
+        {
+          "name": "state",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Two-letter USPS state/territory code or US for national rollups."
+        },
+        {
+          "name": "geo_grain",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Geographic aggregation grain (e.g., state, county, precinct, jurisdiction)."
+        },
+        {
+          "name": "geo_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Canonical geographic entity identifier at geo_grain (e.g., FIPS or GEOID)."
+        },
+        {
+          "name": "k_min",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 11
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Minimum k-anonymity cell suppression threshold enforced for the derived table (must be >= 11)."
+        },
+        {
+          "name": "asserted",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "Must always be FALSE for derived tables to distinguish analytical outputs from raw-as-normalized official records."
+        },
+        {
+          "name": "source_trust",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "official_or_primary"
+            },
+            {
+              "value": "civic_or_academic_reference"
+            },
+            {
+              "value": "unverified_third_party_mirror"
+            }
+          ],
+          "description": "Provenance trust classification inherited from the governing upstream sources."
+        },
+        {
+          "name": "rule_registry_version",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Version identifier of the derived-table derivation and disclosure-control rule registry."
+        }
+      ],
+      "quality": [
+        {
+          "id": "derived-k-min-at-least-11",
+          "type": "sql",
+          "description": "Every derived row must enforce k_min >= 11 (non-null).",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE k_min IS NULL OR k_min < 11",
+          "mustBe": 0
+        },
+        {
+          "id": "derived-asserted-false",
+          "type": "sql",
+          "description": "Every derived row must explicitly set asserted = FALSE.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE asserted IS NULL OR asserted <> FALSE",
+          "mustBe": 0
+        },
+        {
+          "id": "derived-envelope-fields-non-empty",
+          "type": "sql",
+          "description": "derived_table_id, state, geo_grain, geo_id, rule_registry_version, and source_trust must be non-null and non-empty.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE derived_table_id IS NULL OR trim(derived_table_id) = '' OR state IS NULL OR trim(state) = '' OR geo_grain IS NULL OR trim(geo_grain) = '' OR geo_id IS NULL OR trim(geo_id) = '' OR rule_registry_version IS NULL OR trim(rule_registry_version) = '' OR source_trust IS NULL OR trim(source_trust) = ''",
+          "mustBe": 0
+        },
+        {
+          "id": "derived-no-control-or-replacement-chars",
+          "type": "sql",
+          "description": "Derived envelope string fields must contain zero ASCII control characters or U+FFFD replacement characters.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE (derived_table_id IS NOT NULL AND regexp_matches(derived_table_id, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (state IS NOT NULL AND regexp_matches(state, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (geo_grain IS NOT NULL AND regexp_matches(geo_grain, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (geo_id IS NOT NULL AND regexp_matches(geo_id, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (rule_registry_version IS NOT NULL AND regexp_matches(rule_registry_version, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (source_trust IS NOT NULL AND regexp_matches(source_trust, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]'))",
+          "mustBe": 0
+        }
+      ]
+    }
+  ]
+}

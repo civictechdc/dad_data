@@ -167,6 +167,22 @@ def _sample_pdf_table_row(**overrides: object) -> dict[str, object]:
     return base
 
 
+def _sample_derived_row(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "derived_table_id": "turnout_county_2024",
+        "state": "GA",
+        "geo_grain": "county",
+        "geo_id": "13121",
+        "k_min": 11,
+        "asserted": False,
+        "source_trust": "official_or_primary",
+        "rule_registry_version": "derived_rules@1.0.0",
+        "ballots_cast": 150,
+    }
+    base.update(overrides)
+    return base
+
+
 def _write_clean_silver_tree(root: Path) -> None:
     write_silver_parquet(
         pd.DataFrame([_sample_enr_row()]),
@@ -203,11 +219,17 @@ def _write_clean_silver_tree(root: Path) -> None:
         arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
         source_urls=["https://example.gov/audit.pdf"],
     )
+    write_silver_parquet(
+        pd.DataFrame([_sample_derived_row()]),
+        root / "derived" / "derived_clean.parquet",
+        expected_columns=list(_sample_derived_row().keys()),
+        source_urls=["https://example.gov/derived.parquet"],
+    )
 
 
 def test_native_ddk_compiles_all_four_family_contracts() -> None:
     contracts = load_silver_contracts(CONTRACTS_DIR)
-    assert len(contracts) == 4
+    assert len(contracts) == 5
     for target in SILVER_FAMILY_TARGETS:
         compiled = compile_contract_quality_counters(
             contracts[target.contract_filename],
@@ -232,7 +254,7 @@ def test_clean_silver_tree_passes_gate_and_conformance(tmp_path: Path) -> None:
         require_all_families=True,
     )
     assert receipt["verdict"] == "PASS", receipt["failures"]
-    assert receipt["targets_checked"] == 5
+    assert receipt["targets_checked"] == 6
     assert receipt["unmapped_rule_count"] == 0
     assert receipt["missing_rule_ids"] == []
     assert receipt["ddk_conformance"]["available"] is True
