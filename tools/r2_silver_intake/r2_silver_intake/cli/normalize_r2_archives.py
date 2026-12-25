@@ -546,30 +546,39 @@ def _process_one_archive(
         existing = _find_resumed_artifacts(stage_dir, slug)
         if existing:
             exp_shas = {rk: sha} if sha else {}
-            if exp_shas and all(
-                is_output_fresh(
-                    stage_dir / str(a["silver_r2_key"]),
+            all_fresh = bool(exp_shas)
+            for _, a in existing:
+                skey = str(a["silver_r2_key"])
+                pq_f = stage_dir / skey
+                rec_f = receipt_path_for(pq_f)
+                try:
+                    rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    all_fresh = False
+                    break
+                if "/cvr_canonical/" in skey:
+                    exp_pver = adapter_parser_version("cvr_canonical")
+                elif "/geojson/" in skey:
+                    exp_pver = adapter_parser_version("geojson")
+                elif "/pdf_reports/" in skey:
+                    exp_pver = adapter_parser_version("pdf_report")
+                elif (
+                    kind == "zip"
+                    and isinstance(rec_data.get("extra_meta"), dict)
+                    and rec_data["extra_meta"].get("archive_kind") == "census_cd_pl_zip"
+                ):
+                    exp_pver = adapter_parser_version("census_cd_pl_zip")
+                else:
+                    exp_pver = adapter_parser_version(kind or "archive_tabular")
+                if not is_output_fresh(
+                    pq_f,
                     expected_raw_shas=exp_shas,
-                    parser_version=str(
-                        json.loads(
-                            receipt_path_for(stage_dir / str(a["silver_r2_key"])).read_text(
-                                encoding="utf-8"
-                            )
-                        ).get("parser_version")
-                        or ""
-                    ),
+                    parser_version=exp_pver,
                     visibility="public",
-                )
-                and str(
-                    json.loads(
-                        receipt_path_for(stage_dir / str(a["silver_r2_key"])).read_text(
-                            encoding="utf-8"
-                        )
-                    ).get("parser_version")
-                    or ""
-                ).endswith(f"@{adapter_parser_version('').strip('@') or '2.0.0'}")
-                for _, a in existing
-            ):
+                ):
+                    all_fresh = False
+                    break
+            if all_fresh:
                 return {"r2_key": rk, "kind": kind, "status": "resumed", "outputs": existing}
     elif resume:
         if kind == "ky_tar" and rk in resumed_pdf_keys:
@@ -1121,6 +1130,11 @@ def _write_merged_pdf_outputs(
             source_urls=src_urls or [f"r2://{bucket}/manifests/schema_catalog.parquet"],
             entity_grain="voter_aggregate",
             raw_sha256=pdf_source_shas or None,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key="silver/v1/pdf_reports/arch_pdf_summary.parquet",
+            conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
             extra_meta={
                 "archive_bundle_pdfs": len(df_sum),
                 "ocr_queue_count": int(df_sum["needs_ocr"].sum()),
@@ -1146,6 +1160,11 @@ def _write_merged_pdf_outputs(
             source_urls=src_urls or [f"r2://{bucket}/manifests/schema_catalog.parquet"],
             entity_grain="voter_aggregate",
             raw_sha256=pdf_source_shas or None,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key="silver/v1/pdf_reports/arch_pdf_tables.parquet",
+            conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
             extra_meta={"table_rows_extracted": len(df_rows)},
         )
         artifacts.append(

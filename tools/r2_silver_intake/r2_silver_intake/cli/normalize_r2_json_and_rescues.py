@@ -42,6 +42,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
     parse_clusters_arg,
@@ -135,6 +136,9 @@ def _resume_artifact_if_valid(
     silver_r2_key: str,
     *,
     expected_keys: Sequence[str],
+    expected_raw_shas: dict[str, str] | None = None,
+    only_stale: bool = False,
+    adapter_id: str = "",
     client: R2Client | None,
     upload: bool,
     keep_local: bool,
@@ -143,6 +147,16 @@ def _resume_artifact_if_valid(
     rec_path = Path(f"{out_pq}.sha256.json")
     if not (out_pq.is_file() and rec_path.is_file()):
         return None
+    if only_stale:
+        if not expected_raw_shas or not adapter_id:
+            return None
+        if not is_output_fresh(
+            out_pq,
+            expected_raw_shas=expected_raw_shas,
+            parser_version=adapter_parser_version(adapter_id),
+            visibility="public",
+        ):
+            return None
     try:
         receipt = verify_parquet_receipt(out_pq)
     except Exception:
@@ -281,6 +295,7 @@ def run_phase_a_json_structured(
     upload: bool,
     keep_local: bool,
     resume: bool,
+    only_stale: bool = False,
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
@@ -339,12 +354,15 @@ def run_phase_a_json_structured(
             slug = _file_slug(s_group, rk, sha)
 
             # Fast resume check for single-file GIS or large tabular outputs before downloading.
-            if resume:
+            if resume or only_stale:
                 gis_pq = stage_dir / "silver" / "v1" / "geojson" / f"json_gis_{slug}.parquet"
                 resumed_gis = _resume_artifact_if_valid(
                     gis_pq,
                     f"silver/v1/geojson/json_gis_{slug}.parquet",
                     expected_keys=[rk],
+                    expected_raw_shas={rk: sha} if sha else None,
+                    only_stale=only_stale,
+                    adapter_id="json_geojson",
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -359,6 +377,9 @@ def run_phase_a_json_structured(
                     big_tab_pq,
                     f"silver/v1/tabular/json_tab_{slug}.parquet",
                     expected_keys=[rk],
+                    expected_raw_shas={rk: sha} if sha else None,
+                    only_stale=only_stale,
+                    adapter_id="json_tabular",
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -607,45 +628,64 @@ def run_phase_a_json_structured(
     # Emit consolidated Tally / Clarity / misc ENR Parquet
     if enr_frames:
         assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
-        combined_enr = finalize_enr_frame(pd.concat(enr_frames, ignore_index=True))
         out_enr = stage_dir / "silver" / "v1" / "enr" / "enr_tally_and_misc.parquet"
         silver_enr_key = "silver/v1/enr/enr_tally_and_misc.parquet"
-        out_enr.parent.mkdir(parents=True, exist_ok=True)
-        pq_path, rec_path = write_silver_parquet(
-            combined_enr,
-            out_enr,
-            expected_columns=ELECTION_RESULTS_COLUMNS,
-            arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
-            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in enr_keys[:200]],
-            entity_grain="voter_aggregate",
-            raw_sha256=enr_shas,
-            visibility="public",
-            parser_version=adapter_parser_version("json_enr"),
-            adapter_id="json_enr",
-            silver_r2_key=silver_enr_key,
-            conservation={
-                "raw_rows": len(combined_enr),
-                "silver_rows": len(combined_enr),
-                "bad_rows": 0,
-            },
-            extra_meta={
-                "phase": "wave4c_phase_a_enr",
-                "source_file_count": len(enr_keys),
-                "conservation_mismatch_files": len(conservation_mismatches),
-                "vendors": sorted(set(combined_enr["vendor"].astype(str))),
-            },
-        )
-        _sanitize_and_verify_receipt(rec_path, silver_enr_key)
-        artifacts.append(
-            _upload_silver_pair(
-                client,
-                pq_path,
-                rec_path,
+        resumed_enr = (
+            _resume_artifact_if_valid(
+                out_enr,
                 silver_enr_key,
+                expected_keys=enr_keys,
+                expected_raw_shas=enr_shas,
+                only_stale=True,
+                adapter_id="json_enr",
+                client=client,
                 upload=upload,
                 keep_local=keep_local,
             )
+            if only_stale
+            else None
         )
+        if resumed_enr is not None:
+            artifacts.append(resumed_enr)
+            resumed_count += len(enr_keys)
+        else:
+            combined_enr = finalize_enr_frame(pd.concat(enr_frames, ignore_index=True))
+            out_enr.parent.mkdir(parents=True, exist_ok=True)
+            pq_path, rec_path = write_silver_parquet(
+                combined_enr,
+                out_enr,
+                expected_columns=ELECTION_RESULTS_COLUMNS,
+                arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in enr_keys[:200]],
+                entity_grain="voter_aggregate",
+                raw_sha256=enr_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("json_enr"),
+                adapter_id="json_enr",
+                silver_r2_key=silver_enr_key,
+                conservation={
+                    "raw_rows": len(combined_enr),
+                    "silver_rows": len(combined_enr),
+                    "bad_rows": 0,
+                },
+                extra_meta={
+                    "phase": "wave4c_phase_a_enr",
+                    "source_file_count": len(enr_keys),
+                    "conservation_mismatch_files": len(conservation_mismatches),
+                    "vendors": sorted(set(combined_enr["vendor"].astype(str))),
+                },
+            )
+            _sanitize_and_verify_receipt(rec_path, silver_enr_key)
+            artifacts.append(
+                _upload_silver_pair(
+                    client,
+                    pq_path,
+                    rec_path,
+                    silver_enr_key,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+            )
 
     # Emit clustered tabular JSON Parquets
     for (grp_slug, eff_sig), items in sorted(tab_clusters.items()):
@@ -659,11 +699,31 @@ def run_phase_a_json_structured(
         for it in items:
             c_renames.update(it[4].get("renames") or {})
 
+        out_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{grp_slug}__{eff_sig}.parquet"
+        silver_key = f"silver/v1/tabular/json_tab_{grp_slug}__{eff_sig}.parquet"
+        resumed_ctab = (
+            _resume_artifact_if_valid(
+                out_pq,
+                silver_key,
+                expected_keys=c_keys,
+                expected_raw_shas=c_shas,
+                only_stale=True,
+                adapter_id="json_tabular",
+                client=client,
+                upload=upload,
+                keep_local=keep_local,
+            )
+            if only_stale
+            else None
+        )
+        if resumed_ctab is not None:
+            artifacts.append(resumed_ctab)
+            resumed_count += len(c_keys)
+            continue
+
         combined_tab = _coerce_frame_to_arrow_strings(
             pd.concat(c_frames, ignore_index=True, sort=False)
         )
-        out_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{grp_slug}__{eff_sig}.parquet"
-        silver_key = f"silver/v1/tabular/json_tab_{grp_slug}__{eff_sig}.parquet"
         artifacts.append(
             _emit_tabular_parquet(
                 combined_tab,
@@ -829,6 +889,7 @@ def run_phase_b_pii_rescues(
     upload: bool,
     keep_local: bool,
     resume: bool,
+    only_stale: bool = False,
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
@@ -921,12 +982,15 @@ def run_phase_b_pii_rescues(
                 continue
 
             slug = _file_slug(s_group, rk, sha)
-            if resume:
+            if resume or only_stale:
                 gis_pq = stage_dir / "silver" / "v1" / "geojson" / f"rescued_gis_{slug}.parquet"
                 resumed_g = _resume_artifact_if_valid(
                     gis_pq,
                     f"silver/v1/geojson/rescued_gis_{slug}.parquet",
                     expected_keys=[rk],
+                    expected_raw_shas={rk: sha} if sha else None,
+                    only_stale=only_stale,
+                    adapter_id="json_geojson",
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -941,6 +1005,9 @@ def run_phase_b_pii_rescues(
                     tab_pq,
                     f"silver/v1/tabular/rescued_tab_{slug}.parquet",
                     expected_keys=[rk],
+                    expected_raw_shas={rk: sha} if sha else None,
+                    only_stale=only_stale,
+                    adapter_id="json_tabular",
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -1298,6 +1365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             upload=args.upload,
             keep_local=args.keep_local,
             resume=args.resume,
+            only_stale=bool(args.only_stale),
             extra_quarantine=extra_quarantine,
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,
@@ -1320,6 +1388,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             upload=args.upload,
             keep_local=args.keep_local,
             resume=args.resume,
+            only_stale=bool(args.only_stale),
             extra_quarantine=extra_quarantine,
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,

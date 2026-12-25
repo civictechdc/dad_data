@@ -1512,3 +1512,360 @@ def test_runner_common_strict_csv_duckdb_and_staleness(tmp_path: Path) -> None:
         allowed_r2_keys=allowed,
         allowed_clusters=("alpha",),
     )
+
+
+def test_peek_file_head_text_large_gzip_csv(tmp_path: Path) -> None:
+    """P0-1: .csv.gz larger than 32 KiB must stream-decompress in _peek_file_head_text."""
+    import gzip
+
+    from r2_silver_intake.cli._runner_common import duckdb_stream_csv_to_parquet
+
+    gz_path = tmp_path / "large_precinct.csv.gz"
+    rows = ["county,precinct,votes\n"]
+    # Compress > 64 KiB of unique-ish lines so compressed bytes exceed 32 KiB.
+    for i in range(6_000):
+        rows.append(
+            f"County_{i % 97},Precinct_{i:05d}_X{i * 2654435761 & 0xFFFFFFFF:08x},{i + 1}\n"
+        )
+    with gzip.open(gz_path, "wt", encoding="utf-8") as fh:
+        fh.writelines(rows)
+    assert gz_path.stat().st_size > 64 * 1024
+
+    out_pq = tmp_path / "large_precinct.parquet"
+    res = duckdb_stream_csv_to_parquet(
+        gz_path,
+        out_pq,
+        source_r2_key="raw/test/large_precinct.csv.gz",
+        source_sha256="d" * 64,
+        visibility="public",
+    )
+    assert res.silver_rows == 6_000
+    assert res.bad_rows == 0
+    assert out_pq.is_file()
+
+
+def test_read_delimited_trailing_comma_with_leading_blanks() -> None:
+    """P2-2: leading blank lines + trailing comma align header index with raw splitlines()."""
+    from r2_silver_intake.cli._runner_common import read_delimited_text_checked
+
+    raw = b"\n\nReport Title\n\ncounty,precinct,votes\nAdams,P1,10,\nBaker,P2,20,\n"
+    df_auto, stats_auto = read_delimited_text_checked(raw, return_stats=True)
+    assert list(df_auto.columns) == ["county", "precinct", "votes"]
+    assert len(df_auto) == 2
+    assert df_auto["county"].tolist() == ["Adams", "Baker"]
+    assert stats_auto["banner_rows"] == 4
+    assert stats_auto["bad_rows"] == 0
+
+    df_exp, stats_exp = read_delimited_text_checked(
+        raw, delimiter=",", header_row_index=4, return_stats=True
+    )
+    assert list(df_exp.columns) == ["county", "precinct", "votes"]
+    assert df_exp["votes"].tolist() == ["10", "20"]
+    assert stats_exp["banner_rows"] == 4
+
+
+def test_archives_only_stale_guards_corrupt_and_stale_receipt(tmp_path: Path) -> None:
+    """P0-2: corrupt JSON or stale parser_version receipts are reprocessed, never echoed."""
+    import hashlib
+
+    import pandas as pd
+
+    from r2_silver_intake.cli._runner_common import adapter_parser_version, stamp_silver_receipt_v2
+    from r2_silver_intake.cli.normalize_r2_archives import (
+        archive_output_slug,
+        run_archive_normalization,
+    )
+    from r2_silver_intake.common import receipt_path_for
+
+    csv_bytes = b"county,votes\nAdams,12\nBaker,34\n"
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    raw_key = "raw/test/state_tab.csv.bz2"
+    import bz2
+
+    bz_bytes = bz2.compress(csv_bytes)
+    dest = raw_dir / raw_key
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(bz_bytes)
+    sha = hashlib.sha256(bz_bytes).hexdigest()
+
+    stage_dir = tmp_path / "stage"
+    slug = archive_output_slug(raw_key, "test_grp")
+    out_pq = stage_dir / "silver" / "v1" / "tabular" / f"arch_tab_{slug}.parquet"
+    out_pq.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"county": ["Adams"], "votes": ["12"]}).to_parquet(out_pq, index=False)
+
+    # 1. Corrupt receipt JSON must NOT crash; must treat as stale and reprocess.
+    receipt_path_for(out_pq).write_text("{corrupt json", encoding="utf-8")
+    rec_row = {
+        "r2_key": raw_key,
+        "sha256": sha,
+        "stored_bytes": len(bz_bytes),
+        "source_group": "test_grp",
+        "source_trust": "official_or_primary",
+        "detected_format": "bz2",
+        "route": "unmapped",
+        "license_class": "open_academic_civic",
+        "quarantine_reason": "",
+        "pii_flag": False,
+        "pii_risk": False,
+    }
+
+    class _LocalFakeClient:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            assert key == raw_key
+            dest.write_bytes(bz_bytes)
+
+    res1 = run_archive_normalization(
+        [rec_row],
+        client=_LocalFakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("bz2",),
+        corpora_root=raw_dir,
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert res1["summary"]["archives_resumed"] == 0
+    assert res1["summary"]["archives_processed"] == 1
+
+    # 2. Stale parser_version receipt must NOT pass only_stale via self-echo.
+    stamp_silver_receipt_v2(
+        out_pq,
+        source_urls=[f"r2://bucket/{raw_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256={raw_key: sha},
+        visibility="public",
+        parser_version="bz2@0.0.1",
+        adapter_id="bz2",
+        silver_r2_key=f"silver/v1/tabular/arch_tab_{slug}.parquet",
+    )
+    res2 = run_archive_normalization(
+        [rec_row],
+        client=_LocalFakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("bz2",),
+        corpora_root=raw_dir,
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert res2["summary"]["archives_resumed"] == 0
+    assert res2["summary"]["archives_processed"] == 1
+
+    # 3. Current parser_version + matching sha DOES resume fresh.
+    fresh_rec = json.loads(receipt_path_for(out_pq).read_text(encoding="utf-8"))
+    assert fresh_rec["parser_version"] == adapter_parser_version("bz2")
+    res3 = run_archive_normalization(
+        [rec_row],
+        client=_LocalFakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("bz2",),
+        corpora_root=raw_dir,
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert res3["summary"]["archives_resumed"] == 1
+
+
+def test_silver_cluster_index_preserved_and_selective_cvr_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """P0-2 & P1-3: fresh clusters stay in _tabular_cluster_index; single-family selective CVR."""
+    import hashlib
+
+    import pandas as pd
+
+    from r2_silver_intake.cli import normalize_r2_silver as nrs
+    from r2_silver_intake.cli._runner_common import adapter_parser_version
+
+    # Part A: cluster_index preserves fresh cluster alongside stale cluster.
+    csv_a = b"county,votes\nAdams,10\n"
+    csv_b = b"county,votes\nBaker,20\n"
+    raw_dir = tmp_path / "raw"
+    (raw_dir / "raw" / "grp").mkdir(parents=True)
+    (raw_dir / "raw" / "grp" / "a.csv").write_bytes(csv_a)
+    (raw_dir / "raw" / "grp" / "b.csv").write_bytes(csv_b)
+    sha_a = hashlib.sha256(csv_a).hexdigest()
+    sha_b = hashlib.sha256(csv_b).hexdigest()
+
+    rows = [
+        {
+            "r2_key": "raw/grp/a.csv",
+            "sha256": sha_a,
+            "stored_bytes": len(csv_a),
+            "source_group": "grp_a",
+            "header_sig": "sig_a",
+            "route": "tabular",
+            "delimiter": ",",
+            "header_row_index": 0,
+            "encoding": "utf-8",
+            "license_class": "open_academic_civic",
+            "quarantine_reason": "",
+            "pii_flag": False,
+        },
+        {
+            "r2_key": "raw/grp/b.csv",
+            "sha256": sha_b,
+            "stored_bytes": len(csv_b),
+            "source_group": "grp_b",
+            "header_sig": "sig_b",
+            "route": "tabular",
+            "delimiter": ",",
+            "header_row_index": 0,
+            "encoding": "utf-8",
+            "license_class": "open_academic_civic",
+            "quarantine_reason": "",
+            "pii_flag": False,
+        },
+    ]
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir(parents=True)
+    monkeypatch.setattr(nrs, "MIN_INTAKE_FREE_DISK_GIB", 0.01)
+
+    class _MapFakeClient:
+        def __init__(self, blobs: dict[str, bytes]) -> None:
+            self._blobs = blobs
+
+        def download_to_file(self, key: str, dest: Path) -> None:
+            dest.write_bytes(self._blobs[key])
+
+    nrs.run_tabular_cluster_family(
+        rows,
+        family="tabular",
+        client=_MapFakeClient({"raw/grp/a.csv": csv_a, "raw/grp/b.csv": csv_b}),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        corpora_root=raw_dir,
+        only_stale=False,
+    )
+    # Mark only cluster B stale by changing its sha256; cluster A stays fresh.
+    csv_b2 = b"county,votes\nBaker,25\n"
+    (raw_dir / "raw" / "grp" / "b.csv").write_bytes(csv_b2)
+    rows[1]["sha256"] = hashlib.sha256(csv_b2).hexdigest()
+    nrs.run_tabular_cluster_family(
+        rows,
+        family="tabular",
+        client=_MapFakeClient({"raw/grp/a.csv": csv_a, "raw/grp/b.csv": csv_b2}),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        corpora_root=raw_dir,
+        only_stale=True,
+    )
+    idx_pq = stage_dir / "silver" / "v1" / "tabular" / "_tabular_cluster_index.parquet"
+    idx_df = pd.read_parquet(idx_pq)
+    assert set(idx_df["source_group"].astype(str)) == {"grp_a", "grp_b"}
+
+    # Part B: main() with --families cvr_canonical --r2-keys-file admits route="tabular" key
+    # and warns loudly about unrouted keys.
+    cat_pq = tmp_path / "schema_catalog.parquet"
+    cvr_csv = b"Cast Vote Record,Precinct,Ballot Style,Mayor\n1,P1,S1,Alice\n2,P1,S1,Bob\n"
+    cvr_key = "raw/cvr/drifted_route.csv"
+    (raw_dir / "raw" / "cvr").mkdir(parents=True)
+    (raw_dir / "raw" / "cvr" / "drifted_route.csv").write_bytes(cvr_csv)
+    pd.DataFrame(
+        [
+            {
+                "r2_key": cvr_key,
+                "sha256": hashlib.sha256(cvr_csv).hexdigest(),
+                "stored_bytes": len(cvr_csv),
+                "source_group": "test_cvr",
+                "header_sig": "sig_cvr",
+                "route": "tabular",
+                "vendor_hint": "",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "pii_flag": False,
+            }
+        ]
+    ).to_parquet(cat_pq, index=False)
+    kf = tmp_path / "cvr_keys.txt"
+    missing_key = "raw/cvr/not_in_catalog.csv"
+    kf.write_text(f"{cvr_key}\n{missing_key}\n", encoding="utf-8")
+
+    monkeypatch.setattr(nrs, "load_r2_token", lambda env_file=None: "tok")
+    monkeypatch.setattr(nrs, "adapter_parser_version", adapter_parser_version)
+
+    class _CvrFakeClient:
+        def __init__(self, **_kw: object) -> None:
+            pass
+
+        def download_to_file(self, key: str, dest: Path) -> None:
+            assert key == cvr_key
+            dest.write_bytes(cvr_csv)
+
+    monkeypatch.setattr(nrs, "R2Client", _CvrFakeClient)
+    rc = nrs.main(
+        [
+            "--schema-catalog",
+            str(cat_pq),
+            "--stage-dir",
+            str(tmp_path / "stage_cvr"),
+            "--families",
+            "cvr_canonical",
+            "--r2-keys-file",
+            str(kf),
+            "--corpora-root",
+            str(raw_dir),
+        ]
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert missing_key in captured.err
+    assert "WARNING:" in captured.err
+    out_cat = json.loads((tmp_path / "stage_cvr" / "silver_catalog.v1.json").read_text())
+    assert out_cat["families"]["cvr_canonical"]["candidates"] == 1
+    assert out_cat["families"]["cvr_canonical"]["processed_files"] == 1
+
+
+def test_json_and_rescues_main_forwards_only_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0-2: normalize_r2_json_and_rescues.main() forwards args.only_stale to both phases."""
+    import pandas as pd
+
+    from r2_silver_intake.cli import normalize_r2_json_and_rescues as njsr
+
+    cat_pq = tmp_path / "cat.parquet"
+    pd.DataFrame(
+        [
+            {
+                "r2_key": "raw/j/a.json",
+                "route": "json_enr",
+                "vendor_hint": "",
+                "source_group": "g",
+                "header_sig": "s",
+            }
+        ]
+    ).to_parquet(cat_pq, index=False)
+
+    seen: dict[str, bool] = {}
+
+    def _fake_a(*args: object, **kwargs: object) -> dict[str, object]:
+        seen["a"] = bool(kwargs.get("only_stale"))
+        return {"processed_files": 0, "artifacts": []}
+
+    def _fake_b(*args: object, **kwargs: object) -> dict[str, object]:
+        seen["b"] = bool(kwargs.get("only_stale"))
+        return {"processed_files": 0, "artifacts": [], "still_quarantined_pii": []}
+
+    monkeypatch.setattr(njsr, "MIN_WAVE4C_FREE_DISK_GIB", 0.01)
+    monkeypatch.setattr(njsr, "load_r2_token", lambda env_file=None: "tok")
+    monkeypatch.setattr(njsr, "run_phase_a_json_structured", _fake_a)
+    monkeypatch.setattr(njsr, "run_phase_b_pii_rescues", _fake_b)
+
+    rc = njsr.main(
+        [
+            "--schema-catalog",
+            str(cat_pq),
+            "--stage-dir",
+            str(tmp_path / "stage"),
+            "--only-stale",
+        ]
+    )
+    assert rc == 0
+    assert seen == {"a": True, "b": True}

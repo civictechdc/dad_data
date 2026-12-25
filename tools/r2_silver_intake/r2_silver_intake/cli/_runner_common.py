@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Mapping, Sequence
 import csv
 from dataclasses import dataclass
+import gzip
 import hashlib
 import io
 import json
@@ -398,6 +399,8 @@ def _read_csv_checked_once(
         bad_lines: list[list[str]] = []
         py_kwargs = dict(kwargs)
         py_kwargs["engine"] = "python"
+        # engine="python" with index_col=False drops extra fields instead of firing on_bad_lines.
+        py_kwargs["index_col"] = None
         py_kwargs["on_bad_lines"] = lambda row: (bad_lines.append(row), None)[1]
         df = pd.read_csv(io.StringIO(text), **py_kwargs)
         if len(bad_lines) > bad_rows_allowed:
@@ -503,9 +506,16 @@ def read_delimited_text_checked(
     if ov is not None and ov.header_rows:
         eff_skip = max(int(ov.header_rows[0]), 0)
     elif has_header:
-        eff_skip = (
-            max(int(header_row_index), 0) if delimiter else max(int(probe.header_row_index), 0)
-        )
+        if delimiter:
+            eff_skip = max(int(header_row_index), 0)
+        else:
+            raw_non_empty_indices = [i for i, ln in enumerate(text.splitlines()) if ln.strip()]
+            probe_idx = max(int(probe.header_row_index), 0)
+            eff_skip = (
+                raw_non_empty_indices[probe_idx]
+                if probe_idx < len(raw_non_empty_indices)
+                else probe_idx
+            )
     else:
         eff_skip = 0
 
@@ -542,19 +552,23 @@ def read_delimited_text_checked(
 
     # Handle uniform trailing comma (N header fields, N+1 data fields ending in empty string).
     if probe.has_trailing_comma:
-        non_empty = [ln for ln in text.splitlines() if ln.strip()]
-        if eff_skip < len(non_empty):
-            hdr_rows = list(csv.reader([non_empty[eff_skip]], delimiter=eff_delim))
+        raw_lines = text.splitlines()
+        hdr_idx = eff_skip
+        while hdr_idx < len(raw_lines) and not raw_lines[hdr_idx].strip():
+            hdr_idx += 1
+        if hdr_idx < len(raw_lines):
+            hdr_rows = list(csv.reader([raw_lines[hdr_idx]], delimiter=eff_delim))
             hdr_cols = [c.strip() for c in (hdr_rows[0] if hdr_rows else [])]
             if hdr_cols:
                 synth_col = "__r2_trailing_empty__"
-                body_txt = "\n".join(non_empty[eff_skip + 1 :])
+                body_lines = [ln for ln in raw_lines[hdr_idx + 1 :] if ln.strip()]
+                body_txt = "\n".join(body_lines)
                 if not body_txt.strip():
                     df = pd.DataFrame(columns=hdr_cols)
                     stats = {
                         "bad_rows": 0,
                         "header_rows": 1,
-                        "banner_rows": eff_skip,
+                        "banner_rows": hdr_idx,
                         "raw_rows": 0,
                     }
                     return (df, stats) if return_stats else df
@@ -571,8 +585,9 @@ def read_delimited_text_checked(
                     df = df.drop(columns=[synth_col])
                 stats = {
                     "bad_rows": bad_rows,
+                    "bad_rows_allowed": bad_rows_allowed,
                     "header_rows": 1,
-                    "banner_rows": eff_skip,
+                    "banner_rows": hdr_idx,
                     "raw_rows": len(df) + bad_rows,
                 }
                 return (df, stats) if return_stats else df
@@ -588,6 +603,7 @@ def read_delimited_text_checked(
     )
     stats = {
         "bad_rows": bad_rows,
+        "bad_rows_allowed": bad_rows_allowed,
         "header_rows": 1,
         "banner_rows": eff_skip,
         "raw_rows": len(df) + bad_rows,
@@ -605,6 +621,7 @@ class CsvStreamResult:
     banner_rows: int
     raw_rows: int
     columns: tuple[str, ...]
+    bad_rows_allowed: int = 0
 
     def to_conservation_dict(self) -> dict[str, Any]:
         return {
@@ -615,12 +632,18 @@ class CsvStreamResult:
             "footer_rows": 0,
             "blank_rows": 0,
             "bad_rows": self.bad_rows,
+            "bad_rows_allowed": self.bad_rows_allowed,
         }
 
 
 def _peek_file_head_text(path: Path, *, max_bytes: int = 32_768, encoding: str = "") -> str:
     with path.open("rb") as fh:
-        sample = fh.read(max_bytes)
+        head2 = fh.read(2)
+        if head2 == b"\x1f\x8b":
+            with gzip.open(path, "rb") as gzf:
+                sample = gzf.read(max_bytes)
+        else:
+            sample = head2 + fh.read(max(max_bytes - len(head2), 0))
     return decode_text_bytes(sample, hint_encoding=encoding)
 
 
@@ -844,6 +867,7 @@ def duckdb_stream_csv_to_parquet(
         banner_rows=eff_skip,
         raw_rows=silver_rows + bad_rows,
         columns=tuple(norm_cols),
+        bad_rows_allowed=bad_rows_allowed,
     )
 
 

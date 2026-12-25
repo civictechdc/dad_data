@@ -48,6 +48,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    CsvStreamResult,
     adapter_parser_version,
     add_selective_replay_args,
     concat_parquet_files_streaming,
@@ -1492,6 +1493,11 @@ def extract_cvr_archive(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key=sum_key,
+            conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
             extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
         )
         artifacts.append(
@@ -1508,6 +1514,11 @@ def extract_cvr_archive(
                 source_urls=src_urls,
                 entity_grain="voter_aggregate",
                 raw_sha256=raw_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("pdf_report"),
+                adapter_id="pdf_report",
+                silver_r2_key=tbl_key,
+                conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
                 extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
             )
             artifacts.append(
@@ -1555,6 +1566,11 @@ def extract_cvr_archive(
         source_urls=_source_urls_for(archive, bucket),
         entity_grain="voter_aggregate",
         raw_sha256=_part_raw_sha_map(archive, raw_sha256),
+        visibility="public",
+        parser_version=adapter_parser_version("cvr_canonical"),
+        adapter_id="cvr_canonical",
+        silver_r2_key=silver_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
         extra_meta={
             "chunked_base_key": archive.base_key,
             "part_count": len(archive.parts),
@@ -1851,6 +1867,7 @@ def extract_sqlite_archive(
 
     if agg_rows:
         agg_df = pd.DataFrame(agg_rows, columns=list(SQLITE_AGG_COLUMNS))
+        agg_key = f"silver/v1/tabular/{agg_fname}"
         pq_a, rec_a = write_silver_parquet(
             agg_df,
             out_dir / agg_fname,
@@ -1859,6 +1876,11 @@ def extract_sqlite_archive(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("chunked_sqlite"),
+            adapter_id="chunked_sqlite",
+            silver_r2_key=agg_key,
+            conservation={"raw_rows": len(agg_df), "silver_rows": len(agg_df), "bad_rows": 0},
             extra_meta={
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
@@ -1872,7 +1894,7 @@ def extract_sqlite_archive(
                 client,
                 pq_a,
                 rec_a,
-                f"silver/v1/tabular/{agg_fname}",
+                agg_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -1880,6 +1902,7 @@ def extract_sqlite_archive(
 
     if schema_rows:
         sch_df = pd.DataFrame(schema_rows, columns=list(SQLITE_SCHEMA_SUMMARY_COLUMNS))
+        sch_key = f"silver/v1/tabular/{schema_fname}"
         pq_s, rec_s = write_silver_parquet(
             sch_df,
             out_dir / schema_fname,
@@ -1888,6 +1911,11 @@ def extract_sqlite_archive(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("chunked_sqlite"),
+            adapter_id="chunked_sqlite",
+            silver_r2_key=sch_key,
+            conservation={"raw_rows": len(sch_df), "silver_rows": len(sch_df), "bad_rows": 0},
             extra_meta={
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
@@ -1899,7 +1927,7 @@ def extract_sqlite_archive(
                 client,
                 pq_s,
                 rec_s,
-                f"silver/v1/tabular/{schema_fname}",
+                sch_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -1991,9 +2019,9 @@ def _duckdb_csv_to_silver_parquet(
     memory_limit: str = "2GB",
     threads: int = 4,
     timeout: float = 300.0,
-) -> int:
+) -> CsvStreamResult:
     """Validate zero PII/CVR columns and stream delimited text via DuckDB ``store_rejects=true``."""
-    res = duckdb_stream_csv_to_parquet(
+    return duckdb_stream_csv_to_parquet(
         csv_path,
         out_parquet,
         source_r2_key=source_r2_key,
@@ -2009,7 +2037,6 @@ def _duckdb_csv_to_silver_parquet(
         threads=threads,
         timeout=timeout,
     )
-    return int(res.silver_rows)
 
 
 # ---------------------------------------------------------------------------
@@ -2257,11 +2284,14 @@ def extract_gis_archive(
             finally:
                 for p in geo_part_pqs:
                     p.unlink(missing_ok=True)
+            gis_key = f"silver/v1/geojson/{gis_fname}"
             pq_g, rec_g = _write_receipt_for_existing_parquet(
                 gis_pq,
                 source_urls=src_urls,
                 entity_grain="public_facility",
                 raw_sha256=raw_shas,
+                silver_r2_key=gis_key,
+                adapter_id="chunked_gis",
                 extra_meta={
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
@@ -2273,7 +2303,7 @@ def extract_gis_archive(
                     client,
                     pq_g,
                     rec_g,
-                    f"silver/v1/geojson/{gis_fname}",
+                    gis_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -2284,6 +2314,7 @@ def extract_gis_archive(
                 pd.concat(tab_frames, ignore_index=True, sort=False)
             )
             tab_fname = f"chunk_tab_{archive.slug}.parquet"
+            tab_key = f"silver/v1/tabular/{tab_fname}"
             pq_t, rec_t = write_parquet_with_receipt(
                 combined,
                 tab_out_dir / tab_fname,
@@ -2291,6 +2322,15 @@ def extract_gis_archive(
                 entity_grain="voter_aggregate",
                 tier="C",
                 raw_sha256=raw_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("chunked_tabular"),
+                adapter_id="chunked_tabular",
+                silver_r2_key=tab_key,
+                conservation={
+                    "raw_rows": len(combined),
+                    "silver_rows": len(combined),
+                    "bad_rows": 0,
+                },
                 extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
             )
             artifacts.append(
@@ -2298,7 +2338,7 @@ def extract_gis_archive(
                     client,
                     pq_t,
                     rec_t,
-                    f"silver/v1/tabular/{tab_fname}",
+                    tab_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -2336,11 +2376,14 @@ def extract_gis_archive(
             source_sha256=raw_sha256,
         )
         if n_rows > 0:
+            gis_key = f"silver/v1/geojson/{gis_fname}"
             pq_g, rec_g = _write_receipt_for_existing_parquet(
                 gis_pq,
                 source_urls=src_urls,
                 entity_grain="public_facility",
                 raw_sha256=raw_shas,
+                silver_r2_key=gis_key,
+                adapter_id="chunked_gis",
                 extra_meta={
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
@@ -2352,7 +2395,7 @@ def extract_gis_archive(
                     client,
                     pq_g,
                     rec_g,
-                    f"silver/v1/geojson/{gis_fname}",
+                    gis_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -2648,7 +2691,7 @@ def _process_mixed_archive_members(
                 fname = f"{tab_prefix}_{archive.slug}__{mslug}_{mhash}.parquet"
                 out_pq = out_dir / fname
                 try:
-                    n_rows = _duckdb_csv_to_silver_parquet(
+                    csv_res = _duckdb_csv_to_silver_parquet(
                         mpath,
                         out_pq,
                         source_r2_key=archive.base_key,
@@ -2658,12 +2701,16 @@ def _process_mixed_archive_members(
                         has_header=None,
                         skip_rows=0,
                     )
-                    if n_rows > 0:
+                    if csv_res.silver_rows > 0:
+                        tab_key = f"silver/v1/tabular/{fname}"
                         pq_p, rec_p = _write_receipt_for_existing_parquet(
                             out_pq,
                             source_urls=src_urls,
                             entity_grain="voter_aggregate",
                             raw_sha256=raw_shas,
+                            silver_r2_key=tab_key,
+                            adapter_id="chunked_tabular",
+                            conservation=csv_res.to_conservation_dict(),
                             extra_meta={
                                 "chunked_base_key": archive.base_key,
                                 "source_member": mname,
@@ -2674,7 +2721,7 @@ def _process_mixed_archive_members(
                                 client,
                                 pq_p,
                                 rec_p,
-                                f"silver/v1/tabular/{fname}",
+                                tab_key,
                                 upload=upload,
                                 keep_local=keep_local,
                             )
@@ -2756,6 +2803,7 @@ def _process_mixed_archive_members(
                 if single_cluster
                 else f"{tab_prefix}_{archive.slug}__{sig[:8]}.parquet"
             )
+            tab_key = f"silver/v1/tabular/{fname}"
             pq_p, rec_p = write_parquet_with_receipt(
                 combined,
                 tab_dir / fname,
@@ -2763,6 +2811,15 @@ def _process_mixed_archive_members(
                 entity_grain="voter_aggregate",
                 tier="C",
                 raw_sha256=raw_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("chunked_tabular"),
+                adapter_id="chunked_tabular",
+                silver_r2_key=tab_key,
+                conservation={
+                    "raw_rows": len(combined),
+                    "silver_rows": len(combined),
+                    "bad_rows": 0,
+                },
                 extra_meta={
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
@@ -2774,7 +2831,7 @@ def _process_mixed_archive_members(
                     client,
                     pq_p,
                     rec_p,
-                    f"silver/v1/tabular/{fname}",
+                    tab_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -2786,6 +2843,7 @@ def _process_mixed_archive_members(
         cvr_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
         cvr_dir.mkdir(parents=True, exist_ok=True)
         fname = f"{cvr_prefix}_{archive.slug}.parquet"
+        cvr_key = f"silver/v1/cvr_canonical/{fname}"
         pq_c, rec_c = write_silver_parquet(
             collapsed_cvr,
             cvr_dir / fname,
@@ -2794,6 +2852,15 @@ def _process_mixed_archive_members(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("cvr_canonical"),
+            adapter_id="cvr_canonical",
+            silver_r2_key=cvr_key,
+            conservation={
+                "raw_rows": len(collapsed_cvr),
+                "silver_rows": len(collapsed_cvr),
+                "bad_rows": 0,
+            },
             extra_meta={
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
@@ -2805,7 +2872,7 @@ def _process_mixed_archive_members(
                 client,
                 pq_c,
                 rec_c,
-                f"silver/v1/cvr_canonical/{fname}",
+                cvr_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -2816,6 +2883,7 @@ def _process_mixed_archive_members(
         gis_dir = stage_dir / "silver" / "v1" / "geojson"
         gis_dir.mkdir(parents=True, exist_ok=True)
         fname = f"{gis_prefix}_{archive.slug}.parquet"
+        gis_key = f"silver/v1/geojson/{fname}"
         gis_pq = gis_dir / fname
         try:
             _concat_parquet_files_streaming(gis_part_pqs, gis_pq)
@@ -2827,6 +2895,8 @@ def _process_mixed_archive_members(
             source_urls=src_urls,
             entity_grain="public_facility",
             raw_sha256=raw_shas,
+            silver_r2_key=gis_key,
+            adapter_id="chunked_gis",
             extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
         )
         artifacts.append(
@@ -2834,7 +2904,7 @@ def _process_mixed_archive_members(
                 client,
                 pq_g,
                 rec_g,
-                f"silver/v1/geojson/{fname}",
+                gis_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -2847,6 +2917,7 @@ def _process_mixed_archive_members(
         pdf_dir.mkdir(parents=True, exist_ok=True)
         if not df_sum.empty:
             s_name = f"{pdf_prefix}_{archive.slug}_summary.parquet"
+            s_key = f"silver/v1/pdf_reports/{s_name}"
             pq_s, rec_s = write_silver_parquet(
                 df_sum,
                 pdf_dir / s_name,
@@ -2855,6 +2926,11 @@ def _process_mixed_archive_members(
                 source_urls=src_urls,
                 entity_grain="voter_aggregate",
                 raw_sha256=raw_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("pdf_report"),
+                adapter_id="pdf_report",
+                silver_r2_key=s_key,
+                conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
                 extra_meta={"chunked_base_key": archive.base_key},
             )
             artifacts.append(
@@ -2862,13 +2938,14 @@ def _process_mixed_archive_members(
                     client,
                     pq_s,
                     rec_s,
-                    f"silver/v1/pdf_reports/{s_name}",
+                    s_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
             )
         if not df_rows.empty:
             t_name = f"{pdf_prefix}_{archive.slug}_tables.parquet"
+            t_key = f"silver/v1/pdf_reports/{t_name}"
             pq_t, rec_t = write_silver_parquet(
                 df_rows,
                 pdf_dir / t_name,
@@ -2877,6 +2954,11 @@ def _process_mixed_archive_members(
                 source_urls=src_urls,
                 entity_grain="voter_aggregate",
                 raw_sha256=raw_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("pdf_report"),
+                adapter_id="pdf_report",
+                silver_r2_key=t_key,
+                conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
                 extra_meta={"chunked_base_key": archive.base_key},
             )
             artifacts.append(
@@ -2884,7 +2966,7 @@ def _process_mixed_archive_members(
                     client,
                     pq_t,
                     rec_t,
-                    f"silver/v1/pdf_reports/{t_name}",
+                    t_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -2975,6 +3057,7 @@ def _flush_canvass_pdf_accumulator(
     }
 
     if not df_sum.empty:
+        sum_key = "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet"
         pq_s, rec_s = write_silver_parquet(
             df_sum,
             sum_path,
@@ -2983,6 +3066,11 @@ def _flush_canvass_pdf_accumulator(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key=sum_key,
+            conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
             extra_meta={"documents_extracted": len(df_sum), "source_category": "canvass"},
         )
         artifacts.append(
@@ -2990,13 +3078,14 @@ def _flush_canvass_pdf_accumulator(
                 client,
                 pq_s,
                 rec_s,
-                "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet",
+                sum_key,
                 upload=upload,
                 keep_local=keep_local,
             )
         )
 
     if not df_rows.empty:
+        tbl_key = "silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet"
         pq_t, rec_t = write_silver_parquet(
             df_rows,
             tbl_path,
@@ -3005,6 +3094,11 @@ def _flush_canvass_pdf_accumulator(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key=tbl_key,
+            conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
             extra_meta={"table_rows_extracted": len(df_rows), "source_category": "canvass"},
         )
         artifacts.append(
@@ -3012,7 +3106,7 @@ def _flush_canvass_pdf_accumulator(
                 client,
                 pq_t,
                 rec_t,
-                "silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet",
+                tbl_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -3090,11 +3184,14 @@ def extract_parquet_archive(
         apply_default_file_mode(tmp_pq)
         os.replace(tmp_pq, out_pq)
 
+    pq_key = f"silver/v1/tabular/{fname}"
     pq_p, rec_p = _write_receipt_for_existing_parquet(
         out_pq,
         source_urls=_source_urls_for(archive, bucket),
         entity_grain="voter_aggregate",
         raw_sha256=_part_raw_sha_map(archive, raw_sha256),
+        silver_r2_key=pq_key,
+        adapter_id="chunked_parquet",
         extra_meta={
             "chunked_base_key": archive.base_key,
             "part_count": len(archive.parts),
@@ -3105,7 +3202,7 @@ def extract_parquet_archive(
         client,
         pq_p,
         rec_p,
-        f"silver/v1/tabular/{fname}",
+        pq_key,
         upload=upload,
         keep_local=keep_local,
     )
@@ -3176,7 +3273,7 @@ def extract_other_archive(
             out_dir.mkdir(parents=True, exist_ok=True)
             fname = f"chunk_other_{archive.slug}.parquet"
             out_pq = out_dir / fname
-            n_rows = _duckdb_csv_to_silver_parquet(
+            csv_res = _duckdb_csv_to_silver_parquet(
                 unpacked_csv,
                 out_pq,
                 source_r2_key=archive.base_key,
@@ -3188,7 +3285,7 @@ def extract_other_archive(
         finally:
             unpacked_csv.unlink(missing_ok=True)
 
-        if n_rows <= 0:
+        if csv_res.silver_rows <= 0:
             out_pq.unlink(missing_ok=True)
             return {
                 "base_key": archive.base_key,
@@ -3198,11 +3295,15 @@ def extract_other_archive(
                 "artifacts": [],
             }
 
+        tab_key = f"silver/v1/tabular/{fname}"
         pq_p, rec_p = _write_receipt_for_existing_parquet(
             out_pq,
             source_urls=_source_urls_for(archive, bucket),
             entity_grain="voter_aggregate",
             raw_sha256=_part_raw_sha_map(archive, raw_sha256),
+            silver_r2_key=tab_key,
+            adapter_id="chunked_tabular",
+            conservation=csv_res.to_conservation_dict(),
             extra_meta={
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
@@ -3213,7 +3314,7 @@ def extract_other_archive(
             client,
             pq_p,
             rec_p,
-            f"silver/v1/tabular/{fname}",
+            tab_key,
             upload=upload,
             keep_local=keep_local,
         )
@@ -3248,13 +3349,13 @@ def extract_other_archive(
     out_dir.mkdir(parents=True, exist_ok=True)
     fname = f"chunk_other_{archive.slug}.parquet"
     out_pq = out_dir / fname
-    n_rows = _duckdb_csv_to_silver_parquet(
+    csv_res = _duckdb_csv_to_silver_parquet(
         raw_path,
         out_pq,
         source_r2_key=archive.base_key,
         source_sha256=raw_sha256,
     )
-    if n_rows <= 0:
+    if csv_res.silver_rows <= 0:
         out_pq.unlink(missing_ok=True)
         return {
             "base_key": archive.base_key,
@@ -3263,18 +3364,22 @@ def extract_other_archive(
             "reason": "empty_other_csv",
             "artifacts": [],
         }
+    tab_key = f"silver/v1/tabular/{fname}"
     pq_p, rec_p = _write_receipt_for_existing_parquet(
         out_pq,
         source_urls=_source_urls_for(archive, bucket),
         entity_grain="voter_aggregate",
         raw_sha256=_part_raw_sha_map(archive, raw_sha256),
+        silver_r2_key=tab_key,
+        adapter_id="chunked_tabular",
+        conservation=csv_res.to_conservation_dict(),
         extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
     )
     art = _upload_silver_pair(
         client,
         pq_p,
         rec_p,
-        f"silver/v1/tabular/{fname}",
+        tab_key,
         upload=upload,
         keep_local=keep_local,
     )
@@ -3307,6 +3412,26 @@ def _artifact_record_from_disk(pq_path: Path, silver_v1_root: Path) -> dict[str,
         "uploaded": False,
         "resumed": True,
     }
+
+
+def _expected_parser_version_for_chunked_artifact(
+    silver_r2_key: str,
+    archive: ChunkedArchive,
+) -> str:
+    """Return the deterministic expected ``parser_version`` stamped for a chunked artifact."""
+    if "/cvr_canonical/" in silver_r2_key:
+        return adapter_parser_version("cvr_canonical")
+    if "/pdf_reports/" in silver_r2_key:
+        return adapter_parser_version("pdf_report")
+    if "/geojson/" in silver_r2_key:
+        return adapter_parser_version("chunked_gis")
+    if archive.category == "sqlite":
+        return adapter_parser_version("chunked_sqlite")
+    if archive.category == "parquet":
+        return adapter_parser_version("chunked_parquet")
+    if archive.category == "gis" and _CENSUS_CD_ZIP_RE.search(archive.base_key.lower()):
+        return adapter_parser_version("census_cd_pl_zip")
+    return adapter_parser_version("chunked_tabular")
 
 
 def _find_existing_resume_artifacts(
@@ -3352,6 +3477,9 @@ def _find_existing_resume_artifacts(
     elif archive.category == "gis":
         candidates.append(silver_root / "geojson" / f"chunk_gis_{archive.slug}.parquet")
         candidates.append(silver_root / "tabular" / f"chunk_tab_{archive.slug}.parquet")
+        tab_dir = silver_root / "tabular"
+        if tab_dir.is_dir():
+            candidates.extend(sorted(tab_dir.glob(f"chunk_tab_{archive.slug}__*.parquet")))
     elif archive.category == "parquet":
         fname = (
             "chunk_ookla_broadband_2026q3.parquet"
@@ -3474,33 +3602,38 @@ def run_chunked_normalization(
         if only_stale:
             existing_arts = _find_existing_resume_artifacts(archive, stage_dir)
             if existing_arts:
-                exp_shas = {p.r2_key: p.sha256 for p in archive.parts if p.sha256}
+                exp_shas = {p.r2_key: p.sha256.strip().lower() for p in archive.parts if p.sha256}
                 silver_root = stage_dir / "silver" / "v1"
                 all_fresh = bool(exp_shas)
                 for art in existing_arts:
-                    rel = str(art["silver_r2_key"]).removeprefix("silver/v1/")
+                    skey = str(art["silver_r2_key"])
+                    rel = skey.removeprefix("silver/v1/")
                     pq_f = silver_root / rel
                     rec_f = receipt_path_for(pq_f)
                     if not rec_f.is_file():
                         all_fresh = False
                         break
-                    rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
-                    p_ver = str(rec_data.get("parser_version") or "")
-                    if not p_ver.endswith(f"@{adapter_parser_version('').strip('@') or '2.0.0'}"):
+                    try:
+                        rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                    except (json.JSONDecodeError, OSError):
                         all_fresh = False
                         break
+                    actual_shas = rec_data.get("raw_input_sha256")
+                    if not isinstance(actual_shas, Mapping):
+                        all_fresh = False
+                        break
+                    norm_actual = {
+                        str(ak): str(av).strip().lower() for ak, av in actual_shas.items()
+                    }
+                    if not all(norm_actual.get(pk) == pv for pk, pv in exp_shas.items()):
+                        all_fresh = False
+                        break
+                    exp_pver = _expected_parser_version_for_chunked_artifact(skey, archive)
                     if not is_output_fresh(
                         pq_f,
-                        expected_raw_shas=rec_data.get("raw_input_sha256") or exp_shas,
-                        parser_version=p_ver,
+                        expected_raw_shas=norm_actual,
+                        parser_version=exp_pver,
                         visibility="public",
-                    ):
-                        all_fresh = False
-                        break
-                    if not all(
-                        (rec_data.get("raw_input_sha256") or {}).get(pk) == pv
-                        for pk, pv in exp_shas.items()
-                        if pk in (rec_data.get("raw_input_sha256") or {})
                     ):
                         all_fresh = False
                         break

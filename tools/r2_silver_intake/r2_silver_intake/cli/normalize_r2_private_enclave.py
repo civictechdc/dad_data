@@ -65,6 +65,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    CsvStreamResult,
     adapter_parser_version,
     add_selective_replay_args,
     duckdb_spatial_to_geojson_parquet,
@@ -75,6 +76,7 @@ from r2_silver_intake.cli._runner_common import (
     matches_selective_filters,
     parse_clusters_arg,
     read_delimited_text_checked,
+    resolve_override,
     stamp_silver_receipt_v2,
 )
 from r2_silver_intake.cli.normalize_r2_chunked import (
@@ -1037,6 +1039,7 @@ def _emit_private_tabular_df(
     client: R2Client | None,
     upload: bool,
     keep_local: bool,
+    conservation: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver_private" / "v1" / "tabular"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1051,6 +1054,7 @@ def _emit_private_tabular_df(
         entity_grain="private_enclave_tabular",
         raw_sha256=raw_sha256,
         extra_meta=extra_meta,
+        conservation=conservation,
     )
     return _upload_private_pair(
         client,
@@ -1316,7 +1320,7 @@ def _duckdb_private_csv_to_parquet(
     memory_limit: str = "2GB",
     threads: int = 4,
     timeout: float = 600.0,
-) -> int:
+) -> CsvStreamResult:
     """Stream any delimited voter/absentee/tabular file directly to ZSTD Parquet via DuckDB CLI.
 
     Preserves 100% of enclave columns (zero PII blocking), attaches ``_source_r2_key`` and
@@ -1361,7 +1365,7 @@ def _duckdb_private_csv_to_parquet(
             ephemeral_inputs.append(unpacked)
             effective_src = unpacked
 
-        res = duckdb_stream_csv_to_parquet(
+        return duckdb_stream_csv_to_parquet(
             effective_src,
             out_parquet,
             source_r2_key=source_r2_key,
@@ -1378,7 +1382,6 @@ def _duckdb_private_csv_to_parquet(
             threads=threads,
             timeout=timeout,
         )
-        return int(res.silver_rows)
     finally:
         for ep in ephemeral_inputs:
             ep.unlink(missing_ok=True)
@@ -1902,6 +1905,7 @@ def _parse_private_cvr_zip(
     outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
     | None = None,
     extra_candidate_lookup: Mapping[str, str] | None = None,
+    lookup_stats: dict[str, int] | None = None,
     depth: int = 0,
     max_depth: int = 3,
 ) -> pd.DataFrame:
@@ -2091,7 +2095,13 @@ def _parse_private_cvr_zip(
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     collapsed = _collapse_cvr_frames(frames)
     if candidates:
-        collapsed, _ = _apply_candidate_lookup(collapsed, candidates)
+        collapsed, resolved_n = _apply_candidate_lookup(collapsed, candidates)
+        if lookup_stats is not None:
+            lookup_stats["nyc_candidacy_lookup_size"] = len(candidates)
+            lookup_stats["nyc_candidacy_ids_resolved"] = max(
+                int(lookup_stats.get("nyc_candidacy_ids_resolved", 0)),
+                resolved_n,
+            )
     return collapsed
 
 
@@ -2105,6 +2115,7 @@ def _parse_private_cvr_file(
     source_trust: str,
     tmp_root: Path,
     extra_candidate_lookup: Mapping[str, str] | None = None,
+    lookup_stats: dict[str, int] | None = None,
 ) -> pd.DataFrame:
     """Aggregate one CVR file or archive into strictly aggregated ``CVR_CANONICAL_COLUMNS``."""
     with cvr_path.open("rb") as fh:
@@ -2129,6 +2140,7 @@ def _parse_private_cvr_file(
                 source_trust=source_trust,
                 tmp_root=tmp_root,
                 extra_candidate_lookup=extra_candidate_lookup,
+                lookup_stats=lookup_stats,
             )
 
     df = parse_cvr_path(
@@ -2142,7 +2154,10 @@ def _parse_private_cvr_file(
     )
     sanitized = _sanitize_cvr_frame(df, source_trust=source_trust)
     if extra_candidate_lookup and not sanitized.empty:
-        sanitized, _ = _apply_candidate_lookup(sanitized, extra_candidate_lookup)
+        sanitized, resolved_n = _apply_candidate_lookup(sanitized, extra_candidate_lookup)
+        if lookup_stats is not None:
+            lookup_stats["nyc_candidacy_lookup_size"] = len(extra_candidate_lookup)
+            lookup_stats["nyc_candidacy_ids_resolved"] = resolved_n
     return sanitized
 
 
@@ -2196,7 +2211,8 @@ def _read_small_delimited_private(
     header_row_index: int = 0,
     encoding: str = "",
     r2_key: str = "",
-) -> pd.DataFrame:
+    return_stats: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
     """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file strictly via shared helper."""
     if raw[:3] == b"BZh":
         raw = bz2.decompress(raw)
@@ -2206,7 +2222,7 @@ def _read_small_delimited_private(
         header_row_index=header_row_index,
         encoding=encoding,
         r2_key=r2_key,
-        return_stats=False,
+        return_stats=return_stats,
     )
 
 
@@ -2531,6 +2547,7 @@ def _process_private_archive(
                 except Exception:
                     is_cvr = False
             if is_cvr:
+                lu_stats: dict[str, int] = {}
                 cvr_df = _parse_private_cvr_zip(
                     archive_path,
                     source_r2_key=source_r2_key,
@@ -2540,15 +2557,17 @@ def _process_private_archive(
                     source_trust=source_trust,
                     tmp_root=tmp_root,
                     extra_candidate_lookup=extra_candidate_lookup,
+                    lookup_stats=lu_stats,
                 )
                 if not cvr_df.empty:
+                    cvr_meta = {**base_meta, **lu_stats}
                     art = _emit_private_cvr_df(
                         cvr_df,
                         stage_dir=stage_dir,
                         fname=f"priv_cvr_{slug}.parquet",
                         source_urls=source_urls,
                         raw_sha256=raw_sha256,
-                        extra_meta=base_meta,
+                        extra_meta=cvr_meta,
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
@@ -2558,17 +2577,43 @@ def _process_private_archive(
     # 4. General streaming member-by-member handler (voter ZIPs, mixed audit TAR/ZIPs, etc.)
     schema_pq_groups: dict[tuple[str, ...], list[Path]] = defaultdict(list)
     schema_member_counts: dict[tuple[str, ...], int] = defaultdict(int)
+    schema_conservation: dict[tuple[str, ...], dict[str, int]] = {}
     small_tab_frames: dict[str, list[pd.DataFrame]] = defaultdict(list)
+    small_tab_stats: dict[str, dict[str, int]] = {}
     cvr_frames: list[pd.DataFrame] = []
+    archive_candidate_lookup: dict[str, str] = (
+        {str(k): str(v) for k, v in extra_candidate_lookup.items()}
+        if extra_candidate_lookup
+        else {}
+    )
+    archive_lookup_resolved = 0
     gis_part_pqs: list[Path] = []
     pdf_results: list[PdfExtractionResult] = []
     skipped_members: list[dict[str, str]] = []
     member_counter = 0
     small_flush_counter = 0
 
+    def _merge_cons(col_key: tuple[str, ...], stats: Mapping[str, Any]) -> None:
+        acc = schema_conservation.setdefault(
+            col_key,
+            {
+                "raw_rows": 0,
+                "silver_rows": 0,
+                "banner_rows": 0,
+                "header_rows": 0,
+                "footer_rows": 0,
+                "blank_rows": 0,
+                "bad_rows": 0,
+                "bad_rows_allowed": 0,
+            },
+        )
+        for k in tuple(acc.keys()):
+            acc[k] += int(stats.get(k) or 0)
+
     def _flush_small_cluster_to_pq(sig: str) -> None:
         nonlocal small_flush_counter
         frames = small_tab_frames.pop(sig, [])
+        c_stats = small_tab_stats.pop(sig, None)
         if not frames:
             return
         small_flush_counter += 1
@@ -2578,9 +2623,13 @@ def _process_private_archive(
         col_key = tuple(pq.ParquetFile(part_pq).schema_arrow.names)
         schema_pq_groups[col_key].append(part_pq)
         schema_member_counts[col_key] += len(frames)
+        if c_stats is not None:
+            _merge_cons(col_key, c_stats)
+        else:
+            _merge_cons(col_key, {"raw_rows": len(combined), "silver_rows": len(combined)})
 
     def _handle_member(mname: str, mpath: Path, depth: int = 0) -> None:
-        nonlocal member_counter
+        nonlocal member_counter, archive_lookup_resolved
         member_counter += 1
         ml = mname.lower()
         base = ml.rsplit("/", 1)[-1]
@@ -2885,8 +2934,9 @@ def _process_private_archive(
                     election_label=str(cycle) if cycle > 0 else "",
                 )
                 if not cdf.empty:
-                    if extra_candidate_lookup:
-                        cdf, _ = _apply_candidate_lookup(cdf, extra_candidate_lookup)
+                    if archive_candidate_lookup:
+                        cdf, res_n = _apply_candidate_lookup(cdf, archive_candidate_lookup)
+                        archive_lookup_resolved += res_n
                     cvr_frames.append(cdf)
                     if len(cvr_frames) >= 32:
                         cvr_frames[:] = [_collapse_cvr_frames(cvr_frames)]
@@ -2898,16 +2948,22 @@ def _process_private_archive(
 
         # CRITICAL SPEED & MEMORY RULE: Stream large CSV/TXT (> 15 MiB) AND chunked voter archives
         # directly via DuckDB CLI to ZSTD Parquet (zero pandas RAM!).
+        ov_r2_key = f"{source_r2_key}::{mname}"
+        if resolve_override(ov_r2_key) is None:
+            ov_r2_key = source_r2_key
         use_duckdb = sz > duckdb_csv_threshold_bytes or is_chunked
         if use_duckdb:
             assert_disk_headroom(stage_dir, min_free_gib=min_free_gib)
-            delim, hdr_idx, is_headerless = _detect_delim_and_header_state(head_txt)
+            delim, hdr_idx, is_headerless = _detect_delim_and_header_state(
+                head_txt,
+                r2_key=ov_r2_key,
+            )
             part_pq = tmp_root / f"priv_duck_mem_{member_counter}.parquet"
             try:
-                n_rows = _duckdb_private_csv_to_parquet(
+                csv_res = _duckdb_private_csv_to_parquet(
                     mpath,
                     part_pq,
-                    source_r2_key=source_r2_key,
+                    source_r2_key=ov_r2_key,
                     source_sha256=source_sha256,
                     source_member=mname,
                     delimiter=delim,
@@ -2915,10 +2971,11 @@ def _process_private_archive(
                     skip_rows=0 if is_headerless else hdr_idx,
                     tmp_root=tmp_root,
                 )
-                if n_rows > 0:
+                if csv_res.silver_rows > 0:
                     col_key = tuple(pq.ParquetFile(part_pq).schema_arrow.names)
                     schema_pq_groups[col_key].append(part_pq)
                     schema_member_counts[col_key] += 1
+                    _merge_cons(col_key, csv_res.to_conservation_dict())
                 else:
                     part_pq.unlink(missing_ok=True)
             except Exception as exc:
@@ -2929,7 +2986,11 @@ def _process_private_archive(
             return
 
         try:
-            df = _read_small_delimited_private(mpath.read_bytes())
+            df, read_stats = _read_small_delimited_private(
+                mpath.read_bytes(),
+                r2_key=ov_r2_key,
+                return_stats=True,
+            )
             if df.empty:
                 return
             df = _coerce_frame_to_arrow_strings(df)
@@ -2948,8 +3009,9 @@ def _process_private_archive(
                     election_label=str(cycle) if cycle > 0 else "",
                 )
                 if not cdf.empty:
-                    if extra_candidate_lookup:
-                        cdf, _ = _apply_candidate_lookup(cdf, extra_candidate_lookup)
+                    if archive_candidate_lookup:
+                        cdf, res_n = _apply_candidate_lookup(cdf, archive_candidate_lookup)
+                        archive_lookup_resolved += res_n
                     cvr_frames.append(cdf)
                 return
             prov = pd.DataFrame(
@@ -2968,6 +3030,25 @@ def _process_private_archive(
                 or "tab"
             )
             small_tab_frames[sig].append(df)
+            s_acc = small_tab_stats.setdefault(
+                sig,
+                {
+                    "raw_rows": 0,
+                    "silver_rows": 0,
+                    "banner_rows": 0,
+                    "header_rows": 0,
+                    "footer_rows": 0,
+                    "blank_rows": 0,
+                    "bad_rows": 0,
+                    "bad_rows_allowed": 0,
+                },
+            )
+            s_acc["raw_rows"] += int(read_stats.get("raw_rows") or len(df))
+            s_acc["silver_rows"] += len(df)
+            s_acc["banner_rows"] += int(read_stats.get("banner_rows") or 0)
+            s_acc["header_rows"] += int(read_stats.get("header_rows") or 0)
+            s_acc["bad_rows"] += int(read_stats.get("bad_rows") or 0)
+            s_acc["bad_rows_allowed"] += int(read_stats.get("bad_rows_allowed") or 0)
             if len(small_tab_frames[sig]) >= 16:
                 _flush_small_cluster_to_pq(sig)
         except Exception as exc:
@@ -2976,6 +3057,37 @@ def _process_private_archive(
             )
 
     try:
+        # Pre-load NYC CandidacyID_To_Name lookup members inside ZIPs before CVR parsing.
+        if is_zip:
+            try:
+                with zipfile.ZipFile(archive_path, "r") as zf_lu:
+                    for mname_lu in zf_lu.namelist():
+                        if is_macos_junk_member(mname_lu) or not is_cvr_lookup_member(mname_lu):
+                            continue
+                        base_lu = mname_lu.rsplit("/", 1)[-1].lower()
+                        if base_lu.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
+                            tmp_lu: Path | None = None
+                            try:
+                                with zf_lu.open(mname_lu, "r") as zfh_lu:
+                                    tmp_lu = _write_stream_to_safe_path(
+                                        zfh_lu, tmp_root, f"sec4_lu_{Path(base_lu).name}"
+                                    )
+                                archive_candidate_lookup.update(_load_nyc_candidacy_lookup(tmp_lu))
+                            except Exception:
+                                pass
+                            finally:
+                                if tmp_lu is not None:
+                                    tmp_lu.unlink(missing_ok=True)
+                        else:
+                            try:
+                                archive_candidate_lookup.update(
+                                    load_candidacy_id_lookup(zf_lu.read(mname_lu))
+                                )
+                            except Exception:
+                                pass
+            except zipfile.BadZipFile:
+                pass
+
         for mname, mpath in _iter_private_archive_members(
             archive_path, tmp_root=tmp_root, prefix="parch"
         ):
@@ -3016,7 +3128,11 @@ def _process_private_archive(
                     unified_pqs: list[Path] = []
                     unified_members = 0
                     pad_idx = 0
+                    merged_cons_a: dict[str, int] = {}
                     for col_tuple, pqs in sorted(schema_pq_groups.items()):
+                        if col_tuple in schema_conservation:
+                            for ck, cv in schema_conservation[col_tuple].items():
+                                merged_cons_a[ck] = merged_cons_a.get(ck, 0) + int(cv)
                         unified_members += schema_member_counts.get(col_tuple, len(pqs))
                         if col_tuple == unified_cols:
                             unified_pqs.extend(pqs)
@@ -3042,8 +3158,11 @@ def _process_private_archive(
                             unified_pqs.append(pad_pq)
                     schema_pq_groups.clear()
                     schema_member_counts.clear()
+                    schema_conservation.clear()
                     schema_pq_groups[unified_cols] = unified_pqs
                     schema_member_counts[unified_cols] = unified_members
+                    if merged_cons_a:
+                        schema_conservation[unified_cols] = merged_cons_a
             elif synth_groups and not named_groups:
                 max_w = max(w for w, _ in synth_groups.values())
                 min_w = min(w for w, _ in synth_groups.values())
@@ -3055,7 +3174,11 @@ def _process_private_archive(
                     unified_pqs = []
                     unified_members = 0
                     pad_idx = 0
+                    merged_cons_b: dict[str, int] = {}
                     for col_tuple, pqs in sorted(schema_pq_groups.items()):
+                        if col_tuple in schema_conservation:
+                            for ck, cv in schema_conservation[col_tuple].items():
+                                merged_cons_b[ck] = merged_cons_b.get(ck, 0) + int(cv)
                         unified_members += schema_member_counts.get(col_tuple, len(pqs))
                         if col_tuple == unified_cols:
                             unified_pqs.extend(pqs)
@@ -3077,8 +3200,11 @@ def _process_private_archive(
                             unified_pqs.append(pad_pq)
                     schema_pq_groups.clear()
                     schema_member_counts.clear()
+                    schema_conservation.clear()
                     schema_pq_groups[unified_cols] = unified_pqs
                     schema_member_counts[unified_cols] = unified_members
+                    if merged_cons_b:
+                        schema_conservation[unified_cols] = merged_cons_b
 
         artifacts: list[dict[str, Any]] = []
 
@@ -3106,6 +3232,7 @@ def _process_private_archive(
                     source_urls=source_urls,
                     entity_grain="private_enclave_tabular",
                     raw_sha256=raw_sha256,
+                    conservation=schema_conservation.get(col_tuple),
                     extra_meta={
                         **base_meta,
                         "extractor": "duckdb_read_csv" if is_chunked else "enclave_archive_tabular",
@@ -3157,6 +3284,10 @@ def _process_private_archive(
         # Emit CVR canonical Parquet if any CVR members were found.
         collapsed_cvr = _collapse_cvr_frames(cvr_frames)
         if not collapsed_cvr.empty:
+            cvr_meta = dict(base_meta)
+            if archive_candidate_lookup:
+                cvr_meta["nyc_candidacy_lookup_size"] = len(archive_candidate_lookup)
+                cvr_meta["nyc_candidacy_ids_resolved"] = archive_lookup_resolved
             artifacts.append(
                 _emit_private_cvr_df(
                     collapsed_cvr,
@@ -3164,7 +3295,7 @@ def _process_private_archive(
                     fname=f"priv_cvr_{slug}.parquet",
                     source_urls=source_urls,
                     raw_sha256=raw_sha256,
-                    extra_meta=base_meta,
+                    extra_meta=cvr_meta,
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -3389,6 +3520,7 @@ def _process_single_private_file(
             rk, source_group=source_group, vendor_hint=vendor_hint, route=route
         ):
             try:
+                lu_stats_j: dict[str, int] = {}
                 cdf = _parse_private_cvr_file(
                     raw_path,
                     source_r2_key=rk,
@@ -3398,6 +3530,7 @@ def _process_single_private_file(
                     source_trust=source_trust,
                     tmp_root=tmp_root,
                     extra_candidate_lookup=extra_candidate_lookup,
+                    lookup_stats=lu_stats_j,
                 )
                 if not cdf.empty:
                     return (
@@ -3408,7 +3541,7 @@ def _process_single_private_file(
                                 fname=f"priv_cvr_{slug}.parquet",
                                 source_urls=src_urls,
                                 raw_sha256=raw_shas,
-                                extra_meta=base_meta,
+                                extra_meta={**base_meta, **lu_stats_j},
                                 client=client,
                                 upload=upload,
                                 keep_local=keep_local,
@@ -3615,6 +3748,7 @@ def _process_single_private_file(
     # 6. XML CVR (Hart / NIST)
     if kind == "xml":
         if not _is_voter_or_absentee_path(rk, source_group):
+            lu_stats_x: dict[str, int] = {}
             cdf = _parse_private_cvr_file(
                 raw_path,
                 source_r2_key=rk,
@@ -3624,6 +3758,7 @@ def _process_single_private_file(
                 source_trust=source_trust,
                 tmp_root=tmp_root,
                 extra_candidate_lookup=extra_candidate_lookup,
+                lookup_stats=lu_stats_x,
             )
             if not cdf.empty:
                 return (
@@ -3634,7 +3769,7 @@ def _process_single_private_file(
                             fname=f"priv_cvr_{slug}.parquet",
                             source_urls=src_urls,
                             raw_sha256=raw_shas,
-                            extra_meta=base_meta,
+                            extra_meta={**base_meta, **lu_stats_x},
                             client=client,
                             upload=upload,
                             keep_local=keep_local,
@@ -3680,6 +3815,7 @@ def _process_single_private_file(
     # 8. Delimited text / CSV / TSV / TXT / DAT / PrefLib RCV
     base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", rk.lower().rsplit("/", 1)[-1])
     if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
+        lu_stats_p: dict[str, int] = {}
         cdf = _parse_private_cvr_file(
             raw_path,
             source_r2_key=rk,
@@ -3689,6 +3825,7 @@ def _process_single_private_file(
             source_trust=source_trust,
             tmp_root=tmp_root,
             extra_candidate_lookup=extra_candidate_lookup,
+            lookup_stats=lu_stats_p,
         )
         if cdf.empty:
             return [], [], "empty_preflib_cvr"
@@ -3700,7 +3837,7 @@ def _process_single_private_file(
                     fname=f"priv_cvr_{slug}.parquet",
                     source_urls=src_urls,
                     raw_sha256=raw_shas,
-                    extra_meta=base_meta,
+                    extra_meta={**base_meta, **lu_stats_p},
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
@@ -3780,8 +3917,9 @@ def _process_single_private_file(
             head_txt,
             delimiter=delim_hint,
             header_row_index=hdr_idx_hint,
+            r2_key=rk,
         )
-        n_rows = _duckdb_private_csv_to_parquet(
+        csv_res = _duckdb_private_csv_to_parquet(
             raw_path,
             out_pq,
             source_r2_key=rk,
@@ -3792,7 +3930,7 @@ def _process_single_private_file(
             hint_encoding=enc_hint,
             tmp_root=tmp_root,
         )
-        if n_rows <= 0:
+        if csv_res.silver_rows <= 0:
             out_pq.unlink(missing_ok=True)
             return [], [], "empty_csv"
         pq_p, rec_p = _write_private_enclave_receipt(
@@ -3801,6 +3939,7 @@ def _process_single_private_file(
             source_urls=src_urls,
             entity_grain="private_enclave_tabular",
             raw_sha256=raw_shas,
+            conservation=csv_res.to_conservation_dict(),
             extra_meta={**base_meta, "extractor": "duckdb_read_csv"},
         )
         return (
@@ -3820,11 +3959,13 @@ def _process_single_private_file(
         )
 
     # Small delimited file (<= 15 MiB): decode_text_bytes + pandas (handles UTF-16 & stray NULs).
-    df = _read_small_delimited_private(
+    df, read_stats = _read_small_delimited_private(
         raw_path.read_bytes(),
         delimiter=delim_hint,
         header_row_index=hdr_idx_hint,
         encoding=enc_hint,
+        r2_key=rk,
+        return_stats=True,
     )
     if df.empty:
         return [], [], "empty_csv"
@@ -3885,6 +4026,16 @@ def _process_single_private_file(
                 fname=f"priv_tab_{slug}.parquet",
                 source_urls=src_urls,
                 raw_sha256=raw_shas,
+                conservation={
+                    "raw_rows": int(read_stats.get("raw_rows") or len(df)),
+                    "silver_rows": len(df),
+                    "banner_rows": int(read_stats.get("banner_rows") or 0),
+                    "header_rows": int(read_stats.get("header_rows") or 0),
+                    "footer_rows": 0,
+                    "blank_rows": 0,
+                    "bad_rows": int(read_stats.get("bad_rows") or 0),
+                    "bad_rows_allowed": int(read_stats.get("bad_rows_allowed") or 0),
+                },
                 extra_meta={**base_meta, "extractor": "pandas_delimited"},
                 client=client,
                 upload=upload,
@@ -4028,6 +4179,12 @@ def _flush_private_pdf_accumulator(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="private",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key=sum_key,
+            enclave_classification=ENCLAVE_CLASSIFICATION,
+            conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
             extra_meta={
                 "enclave_classification": ENCLAVE_CLASSIFICATION,
                 "silver_prefix": PRIVATE_SILVER_PREFIX,
@@ -4059,6 +4216,12 @@ def _flush_private_pdf_accumulator(
             source_urls=src_urls,
             entity_grain="voter_aggregate",
             raw_sha256=raw_shas,
+            visibility="private",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key=tbl_key,
+            enclave_classification=ENCLAVE_CLASSIFICATION,
+            conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
             extra_meta={
                 "enclave_classification": ENCLAVE_CLASSIFICATION,
                 "silver_prefix": PRIVATE_SILVER_PREFIX,
@@ -4113,6 +4276,20 @@ def _resolve_or_download_single(
     return dest_path, True
 
 
+def _expected_parser_version_for_private_artifact(
+    silver_r2_key: str,
+    source_r2_key: str = "",
+) -> str:
+    """Return the deterministic expected ``parser_version`` stamped for a private artifact."""
+    if "/cvr_canonical/" in silver_r2_key:
+        return adapter_parser_version("private_cvr")
+    if "/pdf_reports/" in silver_r2_key:
+        return adapter_parser_version("pdf_report")
+    if source_r2_key and _CENSUS_PL_ZIP_RE.search(source_r2_key):
+        return adapter_parser_version("census_cd_pl_zip")
+    return adapter_parser_version("private_enclave")
+
+
 def _run_one_single_row(
     row: Mapping[str, Any],
     *,
@@ -4149,22 +4326,18 @@ def _run_one_single_row(
 
     if only_stale:
         existing = _find_verified_resume_artifacts(stage_dir, slug)
-        exp_sha = _clean_str(row.get("sha256"))
+        exp_sha = _clean_str(row.get("sha256")).lower()
         if existing and exp_sha:
             all_fresh = True
             for art in existing:
-                rel = str(art["silver_r2_key"]).removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
+                skey = str(art["silver_r2_key"])
+                rel = skey.removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
                 pq_f = stage_dir / "silver_private" / "v1" / rel
-                rec_f = receipt_path_for(pq_f)
-                if not rec_f.is_file():
-                    all_fresh = False
-                    break
-                rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
-                p_ver = str(rec_data.get("parser_version") or "")
+                exp_pver = _expected_parser_version_for_private_artifact(skey, rk)
                 if not is_output_fresh(
                     pq_f,
                     expected_raw_shas={rk: exp_sha},
-                    parser_version=p_ver,
+                    parser_version=exp_pver,
                     visibility="private",
                 ):
                     all_fresh = False
@@ -4287,6 +4460,7 @@ def run_private_enclave_normalization(
         only=only,
         limit=limit,
     )
+    unfiltered_single_rows = list(single_rows)
     if allowed_r2_keys is not None or allowed_clusters:
         chunked_archives = [
             arch
@@ -4314,13 +4488,20 @@ def run_private_enclave_normalization(
                 allowed_clusters=allowed_clusters,
             )
         ]
-    # Pre-load sibling NYC CandidacyID_To_Name lookup tables once per parent directory.
+    # Pre-load sibling NYC CandidacyID_To_Name lookup tables once per parent directory
+    # by scanning unfiltered single catalog rows sharing a parent directory with selected rows.
+    selected_parent_dirs = {
+        _clean_str(r.get("r2_key")).rsplit("/", 1)[0] if "/" in _clean_str(r.get("r2_key")) else ""
+        for r in single_rows
+    }
     sibling_lookups: dict[str, dict[str, str]] = {}
     lookup_keys: set[str] = set()
-    for row in single_rows:
+    for row in unfiltered_single_rows:
         rk = _clean_str(row.get("r2_key"))
         if is_cvr_lookup_member(rk):
             parent_dir = rk.rsplit("/", 1)[0] if "/" in rk else ""
+            if parent_dir not in selected_parent_dirs:
+                continue
             with tempfile.TemporaryDirectory(dir=stage_dir, prefix="priv_lu_") as lu_td:
                 try:
                     lu_path, lu_is_tmp = _resolve_or_download_single(
@@ -4364,22 +4545,37 @@ def run_private_enclave_normalization(
         )
         if only_stale:
             existing = _find_verified_resume_artifacts(stage_dir, archive.slug)
-            exp_shas = {p.r2_key: p.sha256 for p in archive.parts if p.sha256}
+            exp_shas = {p.r2_key: p.sha256.strip().lower() for p in archive.parts if p.sha256}
             if existing and exp_shas:
                 all_fresh = True
                 for art in existing:
-                    rel = str(art["silver_r2_key"]).removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
+                    skey = str(art["silver_r2_key"])
+                    rel = skey.removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
                     pq_f = stage_dir / "silver_private" / "v1" / rel
                     rec_f = receipt_path_for(pq_f)
                     if not rec_f.is_file():
                         all_fresh = False
                         break
-                    rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
-                    p_ver = str(rec_data.get("parser_version") or "")
+                    try:
+                        rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                    except (json.JSONDecodeError, OSError):
+                        all_fresh = False
+                        break
+                    actual_shas = rec_data.get("raw_input_sha256")
+                    if not isinstance(actual_shas, Mapping):
+                        all_fresh = False
+                        break
+                    norm_actual = {
+                        str(ak): str(av).strip().lower() for ak, av in actual_shas.items()
+                    }
+                    if not all(norm_actual.get(pk) == pv for pk, pv in exp_shas.items()):
+                        all_fresh = False
+                        break
+                    exp_pver = _expected_parser_version_for_private_artifact(skey, archive.base_key)
                     if not is_output_fresh(
                         pq_f,
-                        expected_raw_shas=rec_data.get("raw_input_sha256") or exp_shas,
-                        parser_version=p_ver,
+                        expected_raw_shas=norm_actual,
+                        parser_version=exp_pver,
                         visibility="private",
                     ):
                         all_fresh = False

@@ -20,6 +20,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 from typing import Any
 
@@ -53,6 +54,7 @@ from r2_silver_intake.cli.probe_r2_archive import (
 from r2_silver_intake.common import (
     assert_disk_headroom,
     assert_entity_grain_pii_clean,
+    verify_parquet_receipt,
     write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
@@ -876,16 +878,43 @@ def run_tabular_cluster_family(
                 parser_version=p_ver,
                 visibility="public",
             ):
+                rec_path = out_pq.with_name(out_pq.name + ".sha256.json")
+                rec_meta = verify_parquet_receipt(out_pq)
+                extra_m = (
+                    rec_meta.get("extra_meta")
+                    if isinstance(rec_meta.get("extra_meta"), dict)
+                    else {}
+                )
+                pf_cols = list(pq.ParquetFile(out_pq).schema_arrow.names)
                 art = _upload_silver_pair(
                     client,
                     out_pq,
-                    out_pq.with_name(out_pq.name + ".sha256.json"),
+                    rec_path,
                     silver_key,
                     upload=False,
                     keep_local=True,
                 )
                 artifacts.append(art)
+                c_keys_fresh = [str(r["r2_key"]) for r in c_rows]
+                c_subtotals_fresh = int(extra_m.get("subtotals_dropped") or 0)
+                subtotals_dropped_total += c_subtotals_fresh
                 processed_total += len(c_rows)
+                index_rows.append(
+                    {
+                        "silver_r2_key": silver_key,
+                        "family": family,
+                        "source_group": grp,
+                        "header_sig": str(extra_m.get("header_sig") or sig),
+                        "source_file_count": int(extra_m.get("source_file_count") or len(c_rows)),
+                        "row_count": art["row_count"],
+                        "col_count": art["col_count"],
+                        "subtotals_dropped": c_subtotals_fresh,
+                        "parquet_bytes": art["parquet_bytes"],
+                        "parquet_sha256": art["parquet_sha256"],
+                        "columns_json": json.dumps(pf_cols),
+                        "source_r2_keys_json": json.dumps(c_keys_fresh),
+                    }
+                )
                 continue
 
             frames: list[pd.DataFrame] = []
@@ -1410,7 +1439,73 @@ def run_pdf_family(
     only_stale: bool = False,
 ) -> dict[str, Any]:
     """Extract layout-aligned numeric tables & OCR queue from official text-selectable PDFs."""
-    _ = only_stale
+    out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
+    sum_pq = out_dir / "pdf_document_summary.parquet"
+    tbl_pq = out_dir / "pdf_layout_tables.parquet"
+    if only_stale and rows:
+        admissible_rows = [
+            r
+            for r in rows
+            if _is_row_admissible(r, extra_quarantine)[0]
+            and int(r.get("stored_bytes") or 0) <= max_bytes
+        ]
+        exp_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in admissible_rows}
+        pdf_pver = adapter_parser_version("pdf_report")
+        if (
+            exp_shas
+            and all(exp_shas.values())
+            and is_output_fresh(
+                sum_pq,
+                expected_raw_shas=exp_shas,
+                parser_version=pdf_pver,
+                visibility="public",
+            )
+            and (
+                not tbl_pq.is_file()
+                or is_output_fresh(
+                    tbl_pq,
+                    expected_raw_shas=exp_shas,
+                    parser_version=pdf_pver,
+                    visibility="public",
+                )
+            )
+        ):
+            resumed_arts = [
+                _upload_silver_pair(
+                    client,
+                    sum_pq,
+                    sum_pq.with_name(sum_pq.name + ".sha256.json"),
+                    "silver/v1/pdf_reports/pdf_document_summary.parquet",
+                    upload=False,
+                    keep_local=True,
+                )
+            ]
+            if tbl_pq.is_file():
+                resumed_arts.append(
+                    _upload_silver_pair(
+                        client,
+                        tbl_pq,
+                        tbl_pq.with_name(tbl_pq.name + ".sha256.json"),
+                        "silver/v1/pdf_reports/pdf_layout_tables.parquet",
+                        upload=False,
+                        keep_local=True,
+                    )
+                )
+            return {
+                "family": "pdf_report",
+                "candidates": len(rows),
+                "processed_files": len(admissible_rows),
+                "resumed_files": len(admissible_rows),
+                "skipped_files": len(rows) - len(admissible_rows),
+                "text_pdfs_with_tables": 0,
+                "table_rows_extracted": 0,
+                "ocr_queue_count": 0,
+                "ocr_queue_sample": [],
+                "pii_blocked_count": 0,
+                "artifacts": resumed_arts,
+                "skipped_reasons": {},
+            }
+
     results: list[PdfExtractionResult] = []
     skipped: list[dict[str, Any]] = []
     ocr_queue: list[dict[str, Any]] = []
@@ -1621,13 +1716,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     max_bytes = int(args.max_file_mib) * 1024 * 1024
 
-    def _slice_for(routes: tuple[str, ...]) -> list[dict[str, Any]]:
-        matched = [r for r in records if str(r.get("route") or "") in routes]
+    force_single_family = (
+        allowed_r2_keys is not None
+        and args.families.strip().lower() != "all"
+        and len(selected) == 1
+    )
+    routed_r2_keys: set[str] = set()
+
+    def _apply_limit(matched: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if args.limit_per_family > 0:
             matched = matched[: args.limit_per_family]
+        routed_r2_keys.update(str(r.get("r2_key") or "") for r in matched)
         return matched
 
+    def _slice_for(routes: tuple[str, ...]) -> list[dict[str, Any]]:
+        if force_single_family:
+            return _apply_limit(list(records))
+        matched = [r for r in records if str(r.get("route") or "") in routes]
+        return _apply_limit(matched)
+
     def _slice_enr() -> list[dict[str, Any]]:
+        if force_single_family:
+            return _apply_limit(list(records))
         matched = [
             r
             for r in records
@@ -1637,11 +1747,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 and str(r.get("vendor_hint") or "") in ("enhancedvoting_json", "az_cdn_json")
             )
         ]
-        if args.limit_per_family > 0:
-            matched = matched[: args.limit_per_family]
-        return matched
+        return _apply_limit(matched)
 
     def _slice_pdf() -> list[dict[str, Any]]:
+        if force_single_family:
+            return _apply_limit(list(records))
         # Skip w3_pdf_extract PDFs already extracted into verified Tier C companions-cache Parquets.
         matched = [
             r
@@ -1649,9 +1759,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if str(r.get("route") or "") == "pdf_report"
             and str(r.get("source_group") or "") != "w3_pdf_extract"
         ]
-        if args.limit_per_family > 0:
-            matched = matched[: args.limit_per_family]
-        return matched
+        return _apply_limit(matched)
 
     family_reports: dict[str, Any] = {}
     for fam in selected:
@@ -1720,6 +1828,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+            )
+
+    if allowed_r2_keys is not None:
+        unrouted = sorted(k for k in allowed_r2_keys if k not in routed_r2_keys)
+        if unrouted:
+            print(
+                f"WARNING: {len(unrouted)} explicit --r2-keys-file entries were not routed to "
+                f"selected families {selected}: {unrouted[:10]}",
+                file=sys.stderr,
+                flush=True,
             )
 
     all_artifacts = [art for rep in family_reports.values() for art in (rep.get("artifacts") or ())]

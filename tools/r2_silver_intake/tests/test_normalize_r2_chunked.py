@@ -725,3 +725,200 @@ def test_cli_parser_accepts_required_flags() -> None:
     assert ns.keep_local is True
     assert ns.max_archive_gib == 3.0
     assert ns.resume is True
+
+
+def test_chunked_gis_sharded_census_resume_discovery(tmp_path: Path) -> None:
+    """P1-4: _find_existing_resume_artifacts discovers chunk_tab_{slug}__*.parquet for gis."""
+    from r2_silver_intake.cli._runner_common import adapter_parser_version, stamp_silver_receipt_v2
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        ChunkedArchive,
+        ChunkPart,
+        _find_existing_resume_artifacts,
+    )
+
+    arch = ChunkedArchive(
+        base_key="raw/census/tx2020.cd118.zip",
+        category="gis",
+        source_group="census_cd118",
+        source_trust="official_or_primary",
+        slug="tx2020_cd118",
+        parts=(
+            ChunkPart(
+                r2_key="raw/census/tx2020.cd118.zip.part000",
+                part_index=0,
+                stored_bytes=100,
+                sha256="a" * 64,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="gis",
+                source_group="census_cd118",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=100,
+    )
+    tab_dir = tmp_path / "silver" / "v1" / "tabular"
+    tab_dir.mkdir(parents=True)
+    for seg in ("geo", "00001"):
+        pq_p = tab_dir / f"chunk_tab_{arch.slug}__{seg}.parquet"
+        pd.DataFrame({"geoid": ["4801"], "pop": ["100"]}).to_parquet(pq_p, index=False)
+        stamp_silver_receipt_v2(
+            pq_p,
+            source_urls=[f"r2://bucket/{arch.base_key}"],
+            entity_grain="voter_aggregate",
+            raw_sha256={arch.parts[0].r2_key: "a" * 64},
+            visibility="public",
+            parser_version=adapter_parser_version("census_cd_pl_zip"),
+            adapter_id="census_cd_pl_zip",
+            silver_r2_key=f"silver/v1/tabular/{pq_p.name}",
+        )
+    found = _find_existing_resume_artifacts(arch, tmp_path)
+    assert len(found) == 2
+    assert {Path(f["silver_r2_key"]).name for f in found} == {
+        f"chunk_tab_{arch.slug}__geo.parquet",
+        f"chunk_tab_{arch.slug}__00001.parquet",
+    }
+
+
+def test_chunked_only_stale_rejects_missing_raw_sha_and_bad_rows_conservation(
+    tmp_path: Path,
+) -> None:
+    """P0-2 & P1-1: only_stale never falls back to exp_shas; bad_rows conserved into receipt."""
+    import hashlib
+    import json
+
+    from r2_silver_intake.cli._runner_common import (
+        CsvStreamResult,
+        adapter_parser_version,
+        stamp_silver_receipt_v2,
+    )
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        _expected_parser_version_for_chunked_artifact,
+        extract_other_archive,
+        run_chunked_normalization,
+    )
+    from r2_silver_intake.common import receipt_path_for
+
+    csv_bytes = b"county,votes\nAdams,10\nBaker,20\n"
+    sha = hashlib.sha256(csv_bytes).hexdigest()
+    raw_key = "raw/other/big_table.csv.part000"
+    base_key = "raw/other/big_table.csv"
+    rows = [
+        {
+            "r2_key": raw_key,
+            "sha256": sha,
+            "stored_bytes": len(csv_bytes),
+            "source_group": "other_grp",
+            "route": "tabular",
+            "license_class": "open_academic_civic",
+            "quarantine_reason": "",
+            "pii_flag": False,
+        }
+    ]
+    client = _FakeR2Client({raw_key: csv_bytes})
+    stage_dir = tmp_path / "stage"
+
+    # First run writes a fresh v2 receipt.
+    rep1 = run_chunked_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        categories=["other"],
+        min_free_gib=0.01,
+    )
+    assert rep1["summary"]["processed_archives"] == 1
+    out_pq = Path(stage_dir) / rep1["artifacts"][0]["silver_r2_key"]
+    rec_p = receipt_path_for(out_pq)
+    rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    assert rec["parser_version"] == adapter_parser_version("chunked_tabular")
+
+    # Tamper receipt to drop raw_input_sha256 -> only_stale MUST reprocess (no `or exp_shas`!).
+    stamp_silver_receipt_v2(
+        out_pq,
+        source_urls=[f"r2://bucket/{base_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256=None,
+        visibility="public",
+        parser_version=adapter_parser_version("chunked_tabular"),
+        adapter_id="chunked_tabular",
+        silver_r2_key=rep1["artifacts"][0]["silver_r2_key"],
+    )
+    rep2 = run_chunked_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        categories=["other"],
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert rep2["summary"]["resumed_archives"] == 0
+    assert rep2["summary"]["processed_archives"] == 1
+
+    # Verify conservation stats from CsvStreamResult propagate into receipt.
+    from unittest.mock import patch
+
+    def _fake_duck(_csv: Path, out: Path, **_kw: object) -> CsvStreamResult:
+        pd.DataFrame({"county": ["Adams"], "votes": ["10"]}).to_parquet(out, index=False)
+        return CsvStreamResult(
+            silver_rows=1,
+            bad_rows=2,
+            header_rows=1,
+            banner_rows=1,
+            raw_rows=3,
+            columns=("county", "votes"),
+            bad_rows_allowed=5,
+        )
+
+    raw_src = tmp_path / "src.csv"
+    raw_src.write_bytes(csv_bytes)
+    from r2_silver_intake.cli.normalize_r2_chunked import ChunkedArchive, ChunkPart
+
+    tmp_w = tmp_path / "tmp_w"
+    tmp_w.mkdir()
+    arch = ChunkedArchive(
+        base_key=base_key,
+        category="other",
+        source_group="other_grp",
+        source_trust="official_or_primary",
+        slug="other_cons_test",
+        parts=(
+            ChunkPart(
+                r2_key=raw_key,
+                part_index=0,
+                stored_bytes=len(csv_bytes),
+                sha256=sha,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="tabular",
+                source_group="other_grp",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=len(csv_bytes),
+    )
+    assert _expected_parser_version_for_chunked_artifact(
+        f"silver/v1/tabular/chunk_other_{arch.slug}.parquet", arch
+    ) == adapter_parser_version("chunked_tabular")
+    with patch(
+        "r2_silver_intake.cli.normalize_r2_chunked._duckdb_csv_to_silver_parquet",
+        side_effect=_fake_duck,
+    ):
+        res_cons = extract_other_archive(
+            arch,
+            raw_src,
+            sha,
+            tmp_root=tmp_path / "tmp_w",
+            stage_dir=stage_dir,
+            client=None,
+            bucket="bucket",
+            upload=False,
+            keep_local=True,
+        )
+    assert res_cons["status"] == "processed"
+    cons_pq = stage_dir / res_cons["artifacts"][0]["silver_r2_key"]
+    cons_rec = json.loads(receipt_path_for(cons_pq).read_text(encoding="utf-8"))
+    assert cons_rec["conservation"]["bad_rows"] == 2
+    assert cons_rec["conservation"]["bad_rows_allowed"] == 5
+    assert cons_rec["conservation"]["banner_rows"] == 1
