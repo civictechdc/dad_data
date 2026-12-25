@@ -28,17 +28,19 @@ const NAV_ITEMS = [
   { label: 'Places', to: '/places', match: /^\/places/ },
   { label: 'Data', to: '/data', match: /^\/(data|explore)/ },
   { label: 'How we know', to: '/how-we-know', match: /^\/how-we-know/ },
+  { label: 'About', to: '/about', match: /^\/about/ },
 ];
 
 const WAIT_TIMES_ITEM = { label: 'Live wait times', to: '/wait-times', match: /^\/wait-times/ };
 
 const FOOTER_LINKS = [
+  { label: 'About this site', to: '/about' },
+  { label: 'Use it with AI', to: '/about#ai' },
   { label: 'How we know', to: '/how-we-know' },
   { label: 'Data library', to: '/data' },
   { label: 'Live wait times', to: '/wait-times' },
   { label: 'API', to: '/how-we-know#api' },
   { label: 'Cite this site', to: '/how-we-know#cite' },
-  { label: 'About us', to: '/how-we-know#about' },
 ];
 
 export function SiteLayout({ children }: { children: React.ReactNode }) {

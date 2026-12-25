@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import civicTechDcLogo from '../assets/civic-tech-dc.png';
 import tealWolfLogo from '../assets/tealwolf.png';
+import { Link } from 'react-router-dom';
+import { useCopy } from '../use-copy';
 import { useDismiss } from '../use-dismiss';
 import { AI_PROMPT, CATALOG_JSON_URL, CATALOG_PAGE_URL, MADE_BY, SPONSOR } from '../site';
 
@@ -47,20 +49,11 @@ export function Icon({ name }: { name: keyof typeof ICONS }) {
 export function CatalogLinks() {
   const panelId = useId();
   const [open, setOpen] = useState(false);
-  const [copyResult, setCopyResult] = useState<'copied' | 'failed' | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const promptBox = useRef<HTMLTextAreaElement>(null);
-
-  const copyPrompt = async () => {
-    setCopyResult(null);
-    try {
-      await navigator.clipboard.writeText(AI_PROMPT);
-      setCopyResult('copied');
-    } catch {
-      setCopyResult('failed');
-    }
-  };
+  const { result: copyResult, copy, clear } = useCopy(promptBox);
+  const copyPrompt = () => copy(AI_PROMPT);
 
   const openAndCopy = () => {
     setOpen(true);
@@ -69,13 +62,8 @@ export function CatalogLinks() {
 
   const close = () => {
     setOpen(false);
-    setCopyResult(null);
+    clear();
   };
-
-  // The box may not be on the page yet when copying fails, so select its text after it is drawn.
-  useEffect(() => {
-    if (open && copyResult === 'failed') promptBox.current?.select();
-  }, [open, copyResult]);
 
   useDismiss(open, close, root, button);
 
@@ -161,6 +149,12 @@ export function CatalogLinks() {
               Open the catalog as JSON
             </a>
           </div>
+          <p className="m-0 text-[14px] text-[var(--ink-soft)]">
+            New to this?{' '}
+            <Link to="/about#ai" onClick={close} className="font-semibold text-[var(--blue)] underline underline-offset-4">
+              See how to use AI with this site, step by step
+            </Link>
+          </p>
           <p className="m-0 text-[13px] text-[var(--ink-muted)] text-balance">
             AI assistants make mistakes. Check an answer against the tables it names.
           </p>
