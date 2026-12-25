@@ -1,0 +1,86 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_limits",
+  "version": "1.0.0",
+  "name": "Survey numbers that can't be larger than another one",
+  "status": "active",
+  "description": {
+    "purpose": "Which answer of an election office can't be larger than which other answer of the same office, and why.",
+    "limitations": "A small excess can be a slip in counting. How large it must be to count as a mistake is up to the check that reads this list."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_limits.csv"
+    }
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "sources/survey_limits.csv",
+      "format": "csv",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_limits",
+      "name": "survey_limits",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {}
+        }
+      ],
+      "properties": [
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question whose number has a limit.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "limit_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question whose number it can't exceed.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "with_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Another question whose number is added to the first one before the two are compared. Empty where the number stands alone."
+        },
+        {
+          "name": "reason",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Why it can't.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 20
+          }
+        }
+      ]
+    }
+  ]
+}

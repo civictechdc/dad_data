@@ -1,7 +1,7 @@
 -- Two questions of one section that each have the other's usual numbers, in nearly every office of a state.
 WITH numbers AS (
   SELECT question, split_part(question, '_', 1) AS section, split_part(eavs_row_id, '|', 1) AS filed_year,
-    split_part(eavs_row_id, '|', 2) AS state_code, split_part(eavs_row_id, '|', 3) AS office_code,
+    split_part(eavs_row_id, '|', 2) AS state_code, coalesce(nullif(split_part(eavs_row_id, '|', 3), 'NA'), split_part(eavs_row_id, '|', 4)) AS office_code,
     number, ln(number + 0.5) AS size
   FROM survey_numbers
   WHERE number >= 0 AND split_part(eavs_row_id, '|', 5) = '1'

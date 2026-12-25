@@ -489,14 +489,21 @@ STEADY = {
         ({"turnout_ed": 300, "turnout_ev": None}, "turnout_ed", "ways_of_voting"),
         ({"turnout_mail": 0}, "turnout_mail", "mail_voters"),
         ({"mail_count": 500}, "mail_count", "mail_counted"),
-        ({"mail_count": 6_800}, "mail_count", "mail_back"),
-        ({"mail_trans_tot": 3_000}, "mail_trans_tot", "mail_sent"),
-        ({"mail_trans_tot": None, "mail_ret": 53_000}, "mail_ret", "mail_ballots"),
+        # A small office whose voters by mail were worked out from the ballots counted.
+        (
+            {"ballots": 1_000, "turnout_ed": 700, "turnout_ev": 298, "turnout_mail": 2, "mail_trans_tot": 180, "mail_ret": 160, "mail_count": 2},
+            "mail_count",
+            "mail_counted",
+        ),
+        # Each place entered twice, or only the election office.
+        ({"pollplace_tot": 30, "pollplace_ed_tot": 60, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
+        ({"pollplace_tot": 30, "pollplace_ed_tot": 1, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
+        ({"mail_trans_tot": None, "mail_ret": 53_000, "mail_count": None}, "mail_ret", "mail_ballots"),
         ({"remov_tot": 0, "remov_death": 5}, "remov_tot", "removals"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
         ({"regist_actv": 30_000, "regist_inctv": 60_000}, "regist_inctv", "inactive_voters"),
     ],
-)
+)  # fmt: skip
 def test_answers_that_contradict_each_other_are_found(change, column, reading):
     correction = ("2024|AL|0100300000|OFFICE", "row", "01003", f"^({column})$")
     for office, lines, found in (
@@ -610,6 +617,11 @@ SLIPPED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
 TRADED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.place IN (4, 7) AND other.place = 11 - survey_numbers.place"""
+# Many other questions stay on their own rows, so that the offices as a whole look right.
+MORE_QUESTIONS = """INSERT INTO survey_numbers SELECT eavs_row_id, prefix || part, survey_year, place, by_code, round(number / part)
+    FROM as_filed, (SELECT unnest(['confnotc_', 'remov_', 'mail_', 'mail_rej_']) AS prefix), (SELECT unnest([2, 3, 4, 5, 6]) AS part) WHERE question = 'regist_tot';
+  CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers"""
+TRADED_NOTICES = f"{MORE_QUESTIONS}; {TRADED} AND survey_numbers.question LIKE 'confnotc_%'"
 MIXED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.question = 'scanner_num' AND other.place = survey_numbers.by_code - 1"""
@@ -626,7 +638,10 @@ def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
 
     [trade] = wrong_rows(numbers_of_a_state(TRADED), "survey_traded_rows")
     assert sorted(row.split("|")[3] for row in trade[:2]) == ["OFFICE 04", "OFFICE 07"]
-    assert trade[2] == len(QUESTIONS)
+    assert trade[2:4] == ("all", len(QUESTIONS))
+
+    con = numbers_of_a_state(TRADED_NOTICES)
+    assert {row[2] for row in wrong_rows(con, "survey_traded_rows")} == {"confnotc"}
 
     mixes = wrong_rows(numbers_of_a_state(MIXED), "survey_mixed_lists")
     assert {mix[:3] for mix in mixes} == {(2012, "AL", "scanner_num")}

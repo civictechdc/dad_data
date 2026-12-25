@@ -8,7 +8,7 @@ WITH marked AS (
          '^(' || replace(replace(c.columns, '*', '.*'), ';', '|') || ')$' AS names,
          CASE WHEN c.action = 'set' THEN c.correct_value END AS official,
          CASE WHEN c.action = 'set' THEN 'official_count' WHEN c.cause = 'rows' THEN 'other_row' ELSE 'conflicts' END AS reason,
-         e.evidence_summary AS evidence
+         e.basis, e.evidence_summary AS evidence
   FROM corrections c
   JOIN upstream_errata e ON e.erratum_id = c.erratum_id
 ), survey AS (
@@ -18,7 +18,7 @@ WITH marked AS (
   JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
 ), marked_offices AS (
   SELECT 'office' AS level, s.eavs_row_id, s."Year", s."State_Abbr", s.place_id, s."Jurisdiction_Name" AS place_name,
-         m.erratum_id, m.names, m.official, m.reason, m.evidence,
+         m.erratum_id, m.names, m.official, m.reason, m.basis, m.evidence,
          make_array({each number in timeseries: named_struct('question', '$c', 'filed', CAST(s.$c AS DOUBLE))}, {each number in timeseries_details: named_struct('question', '$c', 'filed', CAST(s.$c AS DOUBLE))}) AS answers
   FROM marked m
   JOIN survey s
@@ -33,7 +33,7 @@ WITH marked AS (
   FROM survey GROUP BY "Year", "State_Abbr"
 ), marked_areas AS (
   SELECT a.level, CAST(NULL AS VARCHAR) AS eavs_row_id, a."Year", a."State_Abbr", a.area AS place_id, CAST(NULL AS VARCHAR) AS place_name,
-         m.erratum_id, m.names, m.official, m.reason, m.evidence,
+         m.erratum_id, m.names, m.official, m.reason, m.basis, m.evidence,
          make_array({each number in timeseries: named_struct('question', '$c', 'filed', CAST(a.$c AS DOUBLE))}) AS answers
   FROM marked m
   JOIN areas a
@@ -51,6 +51,7 @@ SELECT concat_ws('|', level, coalesce(eavs_row_id, concat_ws('|', "Year", place_
        max(answer['filed']) AS filed_number,
        max(official) AS number,
        CASE WHEN bool_or(reason = 'official_count') THEN 'official_count' WHEN bool_or(reason = 'conflicts') THEN 'conflicts' ELSE 'other_row' END AS reason,
+       CASE WHEN bool_or(basis = 'contradiction') THEN 'contradiction' ELSE 'judgment' END AS basis,
        array_to_string(array_sort(array_agg(DISTINCT evidence)), ' ') AS evidence,
        array_to_string(array_sort(array_agg(DISTINCT erratum_id)), ';') AS erratum_ids
 FROM numbers

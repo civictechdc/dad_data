@@ -105,6 +105,13 @@
           "required": true
         },
         {
+          "name": "basis",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`contradiction` when the filed numbers can't all be right, such as more ballots counted than came back, and `judgment` when we judge the number to be wrong, such as one far from the office's other years.",
+          "required": true
+        },
+        {
           "name": "evidence",
           "logicalType": "string",
           "physicalType": "Utf8",
@@ -130,9 +137,9 @@
         {
           "id": "known_words",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'county', 'state') OR reason NOT IN ('conflicts', 'other_row', 'official_count') OR (level = 'office') <> (eavs_row_id IS NOT NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'county', 'state') OR reason NOT IN ('conflicts', 'other_row', 'official_count') OR basis NOT IN ('contradiction', 'judgment') OR (level = 'office') <> (eavs_row_id IS NOT NULL)",
           "mustBe": 0,
-          "description": "The level and the reason are known words, and only an office has a survey row."
+          "description": "The level, the reason and the basis are known words, and only an office has a survey row."
         },
         {
           "id": "official_count_is_shown",

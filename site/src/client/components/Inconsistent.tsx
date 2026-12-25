@@ -134,7 +134,7 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
     return (
       <section aria-label={UNUSUAL} className={box}>
         <p className="m-0 max-w-[80ch]">{data.note}</p>
-        <FiledNumbers data={data} line="border-[var(--line)]" />
+        <FiledNumbers data={data} why="What we could compare" line="border-[var(--line)]" />
         {links}
       </section>
     );

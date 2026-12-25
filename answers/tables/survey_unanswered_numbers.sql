@@ -55,6 +55,7 @@ WITH cells AS (
            WHEN question = 'mail_count' AND mail_ret > 0 THEN with_commas(mail_ret) || ' mail ballots sent back and ' || with_commas(coalesce(mail_rej_tot, 0)) || ' turned away'
            WHEN question = 'mail_rej_tot' AND mail_ret > 0 THEN with_commas(mail_ret) || ' mail ballots sent back'
            WHEN question IN ('pworker_tot', 'pollplace_ed_tot') AND in_person > 0 THEN with_commas(in_person) || ' people who voted in person'
+           WHEN question = 'pollplace_ed_tot' AND turnout_tot > 0 THEN with_commas(turnout_tot) || ' ballots, with at most ' || with_commas(coalesce(greatest(turnout_mail, turnout_allmail, mail_count), 0)) || ' cast by mail'
            WHEN question = 'pworker_tot' AND turnout_tot = 0 AND regist_tot > 0 THEN with_commas(regist_tot) || ' registered voters and 0 ballots'
          END AS other_numbers
   FROM unanswered

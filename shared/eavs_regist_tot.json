@@ -2,7 +2,7 @@
   "name": "eavs_regist_tot",
   "logicalType": "number",
   "physicalType": "Float64",
-  "description": "Registered voters, as the survey's Section A gives them. In most states and years this is active plus inactive voters. It is active voters alone, with the inactive ones left out, in California (2008 to 2012), Kentucky (2008 to 2014), South Carolina (2008 to 2018), Washington (2008, 2012 and 2014), Nevada (2012), and in Arizona, Connecticut, Maryland, Oregon and South Dakota in 2008.",
+  "description": "Registered voters, as the survey's Section A gives them. In most states and years this is active plus inactive voters. It is active voters alone, with the inactive ones left out, in California (2008 to 2014), Kentucky (2008 to 2014), South Carolina (2008 to 2018), Washington (2008, 2012 and 2014), Mississippi (2012 and 2014), Nevada (2012), and in Arizona, Connecticut, Maryland, Oregon and South Dakota in 2008. In Illinois (2012) and Mississippi (2008) some counties do one and some the other.",
   "logicalTypeOptions": {
     "minimum": 0
   }

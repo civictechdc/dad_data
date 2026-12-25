@@ -53,7 +53,7 @@ const COLUMN = new RegExp(`\\b(${Object.keys(COLUMN_WORDS).sort((a, b) => b.leng
 
 /** Says so where a mark rests on our judgment and not on a contradiction. The list's column `basis` has which. */
 export function withBasis(text: string, erratum: Record<string, string>): string {
-  return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: nothing strictly contradicts the filed number.` : text;
+  return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: we can't prove that this number is the wrong one.` : text;
 }
 
 export function plainErratum(text: string): string {

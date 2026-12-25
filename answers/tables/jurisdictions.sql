@@ -76,7 +76,9 @@ WITH worker_ratios AS (
            unless(prov_rej = 0 AND "State_Abbr" NOT IN ('MN', 'ND', 'NH') AND count(provisional_most) OVER state > 5 AND count(nullif(provisional_most, 0)) OVER state = 0, prov_rej) AS prov_rej,
            unless(workers_are_minimum OR pworker_tot = 0 AND (coalesce(turnout_ed, 0) + coalesce(turnout_ev, 0) >= 300 OR turnout_tot = 0 AND regist_tot >= 30 OR count(pworker_tot) OVER state > 5 AND count(nullif(pworker_tot, 0)) OVER state <= 1), pworker_tot) AS pworker_tot,
            unless(workers_are_minimum, pworker_ed) AS pworker_ed,
-           unless(pollplace_ed_tot = 0 AND turnout_ed >= 300, pollplace_ed_tot) AS pollplace_ed_tot),
+           unless(pollplace_ed_tot = 0 AND (turnout_ed >= 300
+             -- Without a number for Election Day, the ballots that weren't cast by mail say it.
+             OR turnout_ed IS NULL AND turnout_tot - coalesce(greatest(turnout_mail, turnout_allmail, mail_count), 0) >= 300), pollplace_ed_tot) AS pollplace_ed_tot),
          (regist_tot = 0) IS TRUE AS filed_no_voters,
          (turnout_tot = 0) IS TRUE AS filed_no_ballots
   FROM placed

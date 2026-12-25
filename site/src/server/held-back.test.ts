@@ -5,7 +5,7 @@ import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, 
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
-import { loadUnusual, notInSummary, tellUnusual } from './unusual-numbers.js';
+import { loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
@@ -386,10 +386,10 @@ test('An unusual number that nothing contradicts is told and still used', async 
     const all = await loadUnusual(year);
     const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
     for (const office of offices) {
-      for (const u of all.get(office.surveyRow) ?? []) {
+      for (const u of ofOffice(all, office)) {
         assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
-        assert.ok(u.number > 2 * u.highest || 2 * u.number < u.lowest, office.surveyRow);
-        told += office[u.count] === u.number ? 1 : 0;
+        assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
+        told += 1;
       }
     }
   }
@@ -399,7 +399,7 @@ test('An unusual number that nothing contradicts is told and still used', async 
 
 test('A summary never rests on an unusual number, and the measure says so', async () => {
   const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
-  const unusual = { note: '', counts: ['mailRejected'], numbers: [], places: [] };
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [] };
   const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');

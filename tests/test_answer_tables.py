@@ -340,8 +340,8 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
         INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
         ALTER TABLE corrections ADD COLUMN erratum_id VARCHAR;
         ALTER TABLE corrections ADD COLUMN cause VARCHAR;
-        CREATE TABLE upstream_errata (erratum_id VARCHAR, evidence_summary VARCHAR);
-        INSERT INTO upstream_errata VALUES ('A', 'Too few.'), ('B', 'Another count.');
+        CREATE TABLE upstream_errata (erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR);
+        INSERT INTO upstream_errata VALUES ('A', 'judgment', 'Too few.'), ('B', 'contradiction', 'Another count.');
         INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
           correct_value, erratum_id, cause) VALUES
           (2022, 'AL', '01001', 'row', 'blank', 'turnout_*;mail_ret', NULL, 'A', 'size'),
@@ -354,7 +354,7 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
     )
     sql = sql.replace("AS DOUBLE))", "AS DOUBLE)}").replace("* EXCEPT", "* EXCLUDE")
     listed = con.sql(f"""
-        SELECT level, place_name, question, filed_number, number, reason, evidence, erratum_ids
+        SELECT level, place_name, question, filed_number, number, reason, basis, evidence, erratum_ids
         FROM ({sql}) ORDER BY level, place_name""").fetchall()
     assert listed == [
         (
@@ -364,11 +364,22 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
             900,
             None,
             "conflicts",
+            "contradiction",
             "Another count. Too few.",
             "A;B",
         ),
-        ("office", "01003", "turnout_tot", 50, 500, "official_count", "Another count.", "B"),
-        ("state", None, "turnout_tot", 950, None, "conflicts", "Too few.", "A"),
+        (
+            "office",
+            "01003",
+            "turnout_tot",
+            50,
+            500,
+            "official_count",
+            "contradiction",
+            "Another count.",
+            "B",
+        ),
+        ("state", None, "turnout_tot", 950, None, "conflicts", "judgment", "Too few.", "A"),
     ]
 
 
@@ -463,23 +474,26 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
         CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id FROM timeseries;
         CREATE TABLE survey_inconsistent_numbers AS
-          SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level""")
-    listed = con.sql(f"SELECT * EXCLUDE (place_id, place_name) FROM ({sql}) ORDER BY 1").fetchall()
+          SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level,
+            2014 AS "Year", '01001' AS place_id
+          UNION ALL SELECT NULL, 'mail_ret', 'state', 2012, 'AL';
+        -- Read one by one: a number that the rule finds too, one that it doesn't, and two totals
+        -- of the state, of which one is marked as inconsistent.
+        CREATE TABLE doubtful_numbers AS SELECT * FROM (VALUES
+          ('7-2020', '2020', 'AL', 'turnout_mail', '0', 'Read.'),
+          ('11-2010', '2010', 'AL', 'mail_ret', '611', 'Read too.'),
+          (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
+          (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
+        ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
+    listed = con.sql(f"""
+        SELECT number_id, number, usual_number, other_surveys, reason, evidence
+        FROM ({sql}) ORDER BY 1""").fetchall()
     evidence = "The office's 6 other surveys with a usable number have 1,001."
     assert listed == [
-        ("1-2012", "turnout_tot", 2012, "AL", 50000, 1001, 1001, 1001, 6, evidence),
-        (
-            "7-2020",
-            "turnout_mail",
-            2020,
-            "AL",
-            0,
-            507,
-            507,
-            507,
-            6,
-            evidence.replace("1,001", "507"),
-        ),
+        ("office|1-2012|turnout_tot", 50000, 1001, 6, "far_from_other_surveys", evidence),
+        ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
+        ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
+        ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
     ]
 
 

@@ -1,0 +1,15 @@
+question,limit_question,with_question,reason
+mail_ret,mail_trans_tot,,Only a mail ballot that was sent out can come back.
+mail_undel,mail_trans_tot,,Only a mail ballot that was sent out can be undeliverable.
+mail_count,mail_ret,,Only a mail ballot that came back can be counted.
+mail_count,mail_trans_tot,,Only a mail ballot that was sent out can be counted.
+turnout_mail,mail_trans_tot,,Someone who voted by mail was sent a mail ballot.
+turnout_mail,mail_ret,,Someone who voted by mail sent a mail ballot back.
+retrn_tot,trans_tot,,Only a military or overseas ballot that was sent out can come back.
+count_tot,retrn_tot,,Only a military or overseas ballot that came back can be counted.
+count_tot,trans_tot,,Only a military or overseas ballot that was sent out can be counted.
+turnout_uocava,trans_tot,,"Military and overseas voters use the ballot that was sent to them, or a write-in ballot, which the survey counts apart."
+fwab_count_tot,fwab_rec_tot,,Only a write-in ballot that arrived can be counted.
+turnout_tot,regist_tot,,Only a registered voter can cast a ballot.
+mail_rej_tot,mail_ret,mail_count,A mail ballot that was rejected or counted came back first.
+rej_tot,retrn_tot,count_tot,A military or overseas ballot that was rejected or counted came back first.

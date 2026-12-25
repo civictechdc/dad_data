@@ -1954,6 +1954,18 @@
       "grant_number"
     ]
   },
+  "doubtful_numbers": {
+    "asset": "doubtful_numbers.csv",
+    "columns": {
+      "eavs_row_id": "text",
+      "Year": "text",
+      "State_Abbr": "text",
+      "FIPSCode": "text",
+      "question": "text",
+      "number": "text",
+      "unusual": "text"
+    }
+  },
   "upstream_errata": {
     "asset": "upstream_errata.csv",
     "columns": {
@@ -1963,6 +1975,7 @@
       "scope": "text",
       "places": "text",
       "marks": "text",
+      "basis": "text",
       "affected_columns": "text",
       "evidence_summary": "text"
     }

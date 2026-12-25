@@ -532,6 +532,30 @@ def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
     assert "IMPACT-DATA-CHANGED: ballots" in found[1]
 
 
+def test_a_table_with_a_new_key_is_still_compared_row_by_row(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    new, old = tmp_path / "dim_state.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    key = publish.field_names(publish.key_fields("dim_state"))
+    pq.write_table(pa.table({"office": ["a", "b", "c"], "ballots": [1, 2, 3]}), old)
+    rows = {name: ["1", "2", "3", "4"] for name in key}
+    rows |= {"office": ["a", "b", "c", None], "ballots": [1, 2, 4, 9]}
+    pq.write_table(pa.table(rows), new)
+    live, keys = {"dim_state": [{"remote_key": "t"}]}, {"dim_state": ["office"]}
+    found = publish.unexpected_changes(storage, live, [new], keys)
+    assert any("IMPACT-DATA-CHANGED: ballots" in line and "3 is now 4" in line for line in found)
+
+
+def test_the_catalog_names_the_new_key_of_a_table():
+    names = publish.field_names(publish.key_fields("dim_state"))
+    table = {"table_name": "dim-state", "contract_object": "dim_state"}
+    other = {"dataset": "dim-state", "fields": [{"path": [{"field": "another_key"}]}]}
+    descriptor = {"tables": [table], "identities": [other]}
+    publish.follow_keys(descriptor)
+    assert publish.live_keys(descriptor) == {"dim_state": names}
+
+
 def test_the_survey_checks_must_read_the_file_that_is_released():
     contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
     checked = contract["servers"][0]["location"]
