@@ -161,3 +161,5 @@ questions_have_not_traded.turnout_ev,2022,MA,all,MASSACHUSETTS,"Massachusetts ma
 questions_have_not_traded.turnout_prov,2006,CO,all,COLORADO,Provisional ballots were common in Colorado in 2006. They became rare after the state began mailing every voter a ballot in 2013.
 questions_have_not_traded.turnout_ed,2020,VT,all,VERMONT,Vermont mailed every voter a ballot in 2020.
 questions_have_not_traded.turnout_ed,2020,MD,all,MARYLAND,"Maryland had far fewer places open on Election Day in 2020, so more people voted early than that day."
+totals_keep_their_parts.reg_tot,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
+totals_keep_their_parts.reg_valid,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
