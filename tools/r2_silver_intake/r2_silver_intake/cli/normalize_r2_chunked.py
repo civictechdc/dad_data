@@ -90,12 +90,10 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _load_dominion_zip_lookups,
     _member_basename_lower,
-    _sheet_looks_dominion_4row,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
-    aggregate_dominion_4row_csv,
+    aggregate_cvr_delimited_lines,
     aggregate_dominion_json_cvr,
-    aggregate_ess_flat_csv,
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
@@ -103,6 +101,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     finalize_dominion_json_counts,
     finalize_nist_or_hart_xml_counts,
     is_cvr_meta_column,
+    is_non_cvr_summary_or_log_csv,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -1050,7 +1049,7 @@ def _aggregate_cvr_delimited_stream(
     """Stream-aggregate a CSV/TSV/JSONL CVR stream without materializing the full file in RAM."""
     line_iter = _iter_text_lines_from_binary_stream(raw_fh)
     head_lines: list[str] = []
-    for _ in range(12):
+    for _ in range(4):
         try:
             ln = next(line_iter)
         except StopIteration:
@@ -1075,8 +1074,13 @@ def _aggregate_cvr_delimited_stream(
             reconciled_vs_official=False,
         )
 
-    if _sheet_looks_dominion_4row(head_lines[:8]):
-        return aggregate_dominion_4row_csv(
+    if is_non_cvr_summary_or_log_csv(head_lines):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    try:
+        # aggregate_cvr_delimited_lines peeks full RFC 4180 logical rows (safe even when a
+        # multiline quoted Dominion header spans 270+ physical lines like El Dorado CA!).
+        return aggregate_cvr_delimited_lines(
             chained,
             source_r2_key=source_r2_key,
             source_sha256=source_sha256,
@@ -1084,15 +1088,8 @@ def _aggregate_cvr_delimited_stream(
             jurisdiction_name=jurisdiction_name,
             reconciled_vs_official=False,
         )
-
-    return aggregate_ess_flat_csv(
-        chained,
-        source_r2_key=source_r2_key,
-        source_sha256=source_sha256,
-        source_trust=source_trust,
-        jurisdiction_name=jurisdiction_name,
-        reconciled_vs_official=False,
-    )
+    except ValueError:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
 
 def _stream_cvr_zip_path(
@@ -2590,6 +2587,8 @@ def extract_gis_archive(
 
 
 def _member_looks_like_cvr(member_name: str, sample_text: str) -> bool:
+    if is_non_cvr_summary_or_log_csv(sample_text.splitlines(keepends=True)):
+        return False
     _, _, hdr_span, cols, vendor = sniff_csv_header_and_dialect(sample_text)
     if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
         return True

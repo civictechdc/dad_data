@@ -61,6 +61,7 @@ from r2_silver_intake.common import (
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    aggregate_cvr_delimited_lines,
     aggregate_cvr_zip_bytes,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
@@ -70,6 +71,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
     decode_text_bytes,
+    is_non_cvr_summary_or_log_csv,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -1221,6 +1223,35 @@ def run_tabular_cluster_family(
     }
 
 
+_NON_CVR_SUMMARY_REROUTE_TABULAR_KEYS: frozenset[str] = frozenset(
+    {
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/pre2024__essex__2020_Cast_Vote_Records_for_Essex_County_NJ.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/pre2024__marquette__results__State_ENR.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/LaCross__20FALREC_EXPORT.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/LaCross__20NOVGEN_EXPORT.CSV.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/pre2024__mercer__2022__Mercer_County_NJ_2022_General_Election-_Adj_Activity_Log-_MIB_EV_Fed_Pro.csv.gz",
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/pre2024__mercer__2022__Mercer_County_NJ_Election_Day_2022_General_Election-Adjudication_Activity_Log.csv.gz",
+    }
+)
+_NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS: frozenset[str] = frozenset(
+    {
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__placer__PlacerCoCATabulators.xlsx",
+    }
+)
+
+
+def _effective_silver_route(row: dict[str, Any]) -> str:
+    """Reroute known non-CVR summary/log/tabulator keys out of ``cvr_canonical``."""
+    route = str(row.get("route") or "")
+    if route == "cvr_canonical":
+        rk = str(row.get("r2_key") or "")
+        if rk in _NON_CVR_SUMMARY_REROUTE_TABULAR_KEYS:
+            return "tabular"
+        if rk in _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS:
+            return "excel"
+    return route
+
+
 def run_cvr_family(
     rows: list[dict[str, Any]],
     *,
@@ -1400,10 +1431,14 @@ def run_cvr_family(
                             raw_bytes,
                             hint_encoding=str(row.get("encoding") or ""),
                         )
-                        lines = text.splitlines()
+                        lines = text.splitlines(keepends=True)
+                        if is_non_cvr_summary_or_log_csv(lines):
+                            return rk, sha, None, "non_cvr_summary_or_log"
                         # Re-sniff CVR headers at intake time rather than trusting stale metadata.
                         vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=rk)
                         delim = str(row.get("delimiter") or "") or sniff_delim
+                        if vfmt == "non_cvr_summary":
+                            return rk, sha, None, "non_cvr_summary_or_log"
                         if vfmt == "dominion_csv_4row":
                             df = aggregate_dominion_4row_csv(
                                 lines,
@@ -1413,7 +1448,7 @@ def run_cvr_family(
                                 delimiter=delim,
                             )
                         else:
-                            df = aggregate_ess_flat_csv(
+                            df = aggregate_cvr_delimited_lines(
                                 lines,
                                 source_r2_key=rk,
                                 source_sha256=sha,
@@ -1810,7 +1845,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     def _slice_for(routes: tuple[str, ...]) -> list[dict[str, Any]]:
         if force_single_family:
             return _apply_limit(list(records))
-        matched = [r for r in records if str(r.get("route") or "") in routes]
+        matched = [r for r in records if _effective_silver_route(r) in routes]
         return _apply_limit(matched)
 
     def _slice_enr() -> list[dict[str, Any]]:

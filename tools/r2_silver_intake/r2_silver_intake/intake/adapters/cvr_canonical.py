@@ -23,14 +23,16 @@ from __future__ import annotations
 
 import bz2
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 import csv
 from dataclasses import dataclass
 import gzip
 import io
+import itertools
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 from typing import Any
 import xml.etree.ElementTree as ET
@@ -127,6 +129,8 @@ _META_COLS = frozenset(
         "tabulator number",
         "tabulator id",
         "tabulatorid",
+        "tabnumber",
+        "tab number",
         "batch",
         "batch id",
         "batchid",
@@ -142,7 +146,6 @@ _META_COLS = frozenset(
         "ballot type contest",
         "ballot style",
         "ballotstyle",
-        "ballot type",
         "ballot_type",
         "ballottypeid",
         "ballot_type_id",
@@ -151,13 +154,26 @@ _META_COLS = frozenset(
         "precinct_portion",
         "batch_id",
         "tabulator_id",
+        "choiceid",
+        "choice id",
         "choicename",
         "choice_name",
+        "contestid",
+        "contest id",
+        "contestname",
+        "contest name",
+        "partyname",
+        "party name",
         "ballot style id",
         "ballotstyleid",
         "ballot status",
         "status",
         "disposition",
+        "remade",
+        "scancomputername",
+        "scan computer name",
+        "precinctstylename",
+        "precinct style name",
         "precinct",
         "precinct id",
         "precinctid",
@@ -179,6 +195,20 @@ _META_COLS = frozenset(
         "pdf name",
         "sessiontype",
         "session type",
+        "paperindex",
+        "paper index",
+        "markdensity",
+        "mark density",
+        "isambiguous",
+        "is ambiguous",
+        "iscurrent",
+        "is current",
+        "isvote",
+        "is vote",
+        "undervote",
+        "undervotes",
+        "overvote",
+        "overvotes",
         "uniquevotingidentifier",
         "votingsessionidentifier",
         "timestamp",
@@ -216,6 +246,68 @@ _EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
 _DOMINION_MARK_DENSITY_RE = re.compile(r"\s*\(\s*\d+(?:\.\d+)?%\s*\)$")
 _RCV_CONTEST_RE = re.compile(r"\b(?:rcv|ranked[\s\-]?choice|rank)\b", re.IGNORECASE)
 _CUMULATIVE_CONTEST_RE = re.compile(r"\bcumulative\b", re.IGNORECASE)
+_REDACTED_SUFFIX_RE = re.compile(r"\s*\(\s*redacted\s*\)\s*$", re.IGNORECASE)
+_TX_TS_RE = re.compile(
+    r"^\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}:\d{2}\s*(?:AM|PM)$",
+    re.IGNORECASE,
+)
+_TX_PAGE_RE = re.compile(r"^Page\s+-?\d+\s+of\s+\d+$", re.IGNORECASE)
+_CLEARBALLOT_CHOICE_RE = re.compile(r"^Choice_[^:]+:[^:]+:.+", re.IGNORECASE)
+_CLEARBALLOT_VOTE_FOR_RE = re.compile(
+    r"^(?:vote\s+for|number\s+of\s+winners?)\s*=?\s*\d+$",
+    re.IGNORECASE,
+)
+_PARTY_TOKEN_RE = re.compile(r"^[A-Za-z]{1,6}$")
+_PLACEHOLDER_COL_RE = re.compile(r"^col(?:umn)?[_\s]*[a-z0-9]+$", re.IGNORECASE)
+_DECIMAL_FLOAT_RE = re.compile(r"^[+-]?\d+\.\d+$")
+_SHORT_NUM_OR_BIN_RE = re.compile(r"^(?:0|1|true|false|yes|no|y|n|x)$", re.IGNORECASE)
+_BINARY_FLAG_COL_RE = re.compile(
+    r"\b(?:vote|flag|ind|indicator|dummy|binary)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _bump_csv_field_limit() -> None:
+    """Safely raise Python's ``csv.field_size_limit`` for ultra-wide quoted headers."""
+    target = 16 * 1024 * 1024
+    try:
+        if csv.field_size_limit() < target:
+            csv.field_size_limit(min(target, sys.maxsize))
+    except (OverflowError, ValueError):
+        pass
+
+
+def _normalize_cell_ws(val: str) -> str:
+    """Collapse internal CR/LF line breaks inside quoted CSV cells to single spaces."""
+    return re.sub(r"[\r\n]+", " ", val or "").strip()
+
+
+def _strip_redacted_suffix(name: str) -> str:
+    """Strip trailing ``(Redacted)`` annotation from ClearBallot metadata headers."""
+    return _REDACTED_SUFFIX_RE.sub("", _normalize_cell_ws(name)).strip()
+
+
+def _ensure_line_endings(lines: Iterable[str]) -> Iterator[str]:
+    """Yield lines with line endings preserved so ``csv.reader`` handles multiline quotes."""
+    for ln in lines:
+        if ln.endswith(("\n", "\r")):
+            yield ln
+        else:
+            yield ln + "\n"
+
+
+def _iter_logical_csv_rows(lines: Iterable[str], delimiter: str = ",") -> Iterator[list[str]]:
+    """Parse RFC 4180 logical CSV rows across multiline quoted fields."""
+    _bump_csv_field_limit()
+    reader = csv.reader(_ensure_line_endings(lines), delimiter=delimiter)
+    for row in reader:
+        if row and any(c.strip() for c in row):
+            yield row
+
+
+def _norm_header_key(name: str) -> str:
+    """Normalize a header token for fuzzy metadata/schema matching."""
+    return re.sub(r"[^a-z0-9]+", "", _strip_redacted_suffix(name).lower())
 
 
 def _unwrap_excel_formula(val: str) -> str:
@@ -235,7 +327,7 @@ def _normalize_cvr_mark_value(val: str) -> str:
 
 def is_cvr_meta_column(name: str) -> bool:
     """Return True when a CVR header column is ballot/scanner metadata rather than a contest."""
-    cleaned = re.sub(r"\s+", " ", (name or "").strip()).lower()
+    cleaned = re.sub(r"\s+", " ", _strip_redacted_suffix(name)).lower()
     if not cleaned:
         return True
     if cleaned in _META_COLS:
@@ -382,59 +474,291 @@ def _rows_from_counter(
     return pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
 
 
-def aggregate_dominion_4row_csv(
+@dataclass(frozen=True)
+class _DominionHeaderSpec:
+    version_idx: int
+    contest_idx: int
+    choice_idx: int
+    party_idx: int | None
+    meta_idx: int
+    header_row_indices: frozenset[int]
+    header_end_idx: int
+
+
+def _row_is_dominion_version(row: Sequence[str]) -> bool:
+    """Return True when a row is a Dominion election/version banner row."""
+    non_empty = [c for c in row if _normalize_cell_ws(c)]
+    if not (1 <= len(non_empty) <= 5):
+        return False
+    if len(row) >= 2 and _DOMINION_VERSION_RE.match(_unwrap_excel_formula(row[1]).strip()):
+        return True
+    return False
+
+
+def _row_is_dominion_versionless_banner(row: Sequence[str]) -> bool:
+    """Return True for a version-less Dominion title row (1..5 cells at start, blanks after)."""
+    non_empty = [i for i, c in enumerate(row) if _normalize_cell_ws(c)]
+    if not (1 <= len(non_empty) <= 5):
+        return False
+    # Election banner text should not be pure 0/1/integer ballot row values.
+    if all(_SHORT_NUM_OR_BIN_RE.match(_unwrap_excel_formula(row[i]).strip()) for i in non_empty):
+        return False
+    return non_empty[0] == 0 and max(non_empty) <= 4
+
+
+def _peek_logical_csv_rows(
     lines: Iterable[str],
+    delimiter: str,
     *,
-    source_r2_key: str,
-    source_sha256: str = "",
-    source_trust: str = "unverified_third_party_mirror",
-    jurisdiction_name: str = "",
-    election_label: str = "",
-    delimiter: str = "",
-    reconciled_vs_official: bool = False,
-) -> pd.DataFrame:
-    """Stream-aggregate a Dominion 4-row CVR CSV export into canonical Silver counts."""
-    line_iter = iter(lines)
-    head_lines: list[str] = []
-    for _ in range(10):
-        try:
-            ln = next(line_iter)
-        except StopIteration:
-            break
-        if ln.strip():
-            head_lines.append(ln)
-    if len(head_lines) < 4:
-        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    max_logical_rows: int = 8,
+    max_physical_lines: int = 2000,
+) -> tuple[list[list[str]], Iterable[str]]:
+    """Read up to ``max_logical_rows`` RFC 4180 logical rows without clipping multiline quotes.
 
-    eff_delim = delimiter or _detect_delimiter(head_lines)
-    parsed_head = [next(csv.reader([ln], delimiter=eff_delim)) for ln in head_lines]
+    Returns ``(head_rows, replay_lines)`` so streaming iterators can be passed straight to
+    downstream parsers without losing a single physical line.
+    """
+    if isinstance(lines, Sequence):
+        head_rows = list(
+            itertools.islice(_iter_logical_csv_rows(lines, delimiter), max_logical_rows)
+        )
+        return head_rows, lines
 
-    # Locate the metadata header row (row 3 or row 4: CvrNumber/Cast Vote Record/TabulatorNum).
-    meta_idx = next(
-        (
-            i
-            for i in range(2, min(6, len(parsed_head)))
-            if any(
-                tok in " ".join(c.lower() for c in parsed_head[i])
-                for tok in (
-                    "cast vote record",
-                    "cvrnumber",
-                    "tabulatornum",
-                    "imprintedid",
-                    "tabulator",
-                )
-            )
-        ),
-        min(4, len(parsed_head) - 1),
+    buf: list[str] = []
+
+    def _recording_iter() -> Iterator[str]:
+        for ln in lines:
+            buf.append(ln)
+            yield ln
+            if len(buf) >= max_physical_lines:
+                return
+
+    head_rows = list(
+        itertools.islice(_iter_logical_csv_rows(_recording_iter(), delimiter), max_logical_rows)
+    )
+    return head_rows, itertools.chain(buf, lines)
+
+
+def _row_looks_like_ballot_data(row: Sequence[str]) -> bool:
+    """Return True when a row looks like ballot-level data (digits/0-1 marks), not a header."""
+    non_empty = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in row if _normalize_cell_ws(c)]
+    if not non_empty:
+        return False
+    bin_hits = sum(1 for v in non_empty if v in ("0", "1"))
+    if bin_hits >= 2:
+        return True
+    head_digits = sum(1 for c in row[:8] if _normalize_cell_ws(_unwrap_excel_formula(c)).isdigit())
+    if head_digits >= 3:
+        return True
+    num_hits = sum(1 for v in non_empty if v.isdigit())
+    return (num_hits / len(non_empty)) >= 0.50
+
+
+def _classify_dominion_header_block(
+    block: Sequence[Sequence[str]],
+    *,
+    base_offset: int = 0,
+) -> _DominionHeaderSpec | None:
+    """Match a 4-row or 5-row Dominion header block in ANY row permutation."""
+    n = len(block)
+    if n not in (4, 5):
+        return None
+    meta_candidates = [i for i, r in enumerate(block) if _has_dominion_meta_header_row(r)]
+    if not meta_candidates:
+        return None
+    # Prefer the row with the strongest metadata token count.
+    meta_idx = meta_candidates[0]
+
+    rem = [i for i in range(n) if i != meta_idx]
+    ver_candidates = [i for i in rem if _row_is_dominion_version(block[i])]
+    if ver_candidates:
+        version_idx = ver_candidates[0]
+    else:
+        vl_candidates = [i for i in rem if _row_is_dominion_versionless_banner(block[i])]
+        if not vl_candidates:
+            return None
+        version_idx = vl_candidates[0]
+        # Require at least one other row to have >= 3 leading blanks + >= 2 non-empty cells
+        # or "vote for=" to prevent false positives on arbitrary CSVs.
+        other_rows = [block[i] for i in rem if i != version_idx]
+        has_struct = any("vote for=" in " ".join(c.lower() for c in r) for r in other_rows) or any(
+            len(r) >= 8
+            and not _normalize_cell_ws(r[0])
+            and not _normalize_cell_ws(r[1])
+            and not _normalize_cell_ws(r[2])
+            and sum(1 for c in r if _normalize_cell_ws(c)) >= 2
+            for r in other_rows
+        )
+        if not has_struct:
+            return None
+
+    rem2 = [i for i in rem if i != version_idx]
+    if len(rem2) < 2:
+        return None
+
+    # Never allow a ballot data row inside a 5-row header block (e.g., 4-row SLO/El Dorado/Wood
+    # where row 4 is already ballot 1 with digits + 'Vote by Mail' + 0/1 marks!).
+    if n == 5:
+        if any(_row_looks_like_ballot_data(block[i]) for i in rem2):
+            return None
+
+    # Score remaining rows to identify contest_row, choice_row, and optional party_row.
+    def _vote_for_hits(r: Sequence[str]) -> int:
+        return sum(1 for c in r if "vote for=" in c.lower())
+
+    def _non_empty_after_meta(r: Sequence[str]) -> list[str]:
+        return [_normalize_cell_ws(c) for c in r if _normalize_cell_ws(c)]
+
+    def _party_ratio(r: Sequence[str]) -> float:
+        vals = _non_empty_after_meta(r)
+        if not vals:
+            return 0.0
+        hits = sum(1 for v in vals if _PARTY_TOKEN_RE.match(v))
+        return hits / len(vals)
+
+    def _repeat_ratio(r: Sequence[str]) -> float:
+        vals = _non_empty_after_meta(r)
+        if len(vals) < 2:
+            return 0.0
+        return 1.0 - (len(set(vals)) / len(vals))
+
+    # Avoid misclassifying pure data rows as contest/choice rows.
+    for idx in rem2:
+        vals = _non_empty_after_meta(block[idx])
+        if not vals:
+            return None
+        if all(_SHORT_NUM_OR_BIN_RE.match(v) for v in vals) or _row_looks_like_ballot_data(
+            block[idx]
+        ):
+            return None
+
+    # For 5-row blocks, identify party_row FIRST so repeated short codes ("DEM", "REP", "NON")
+    # never steal contest_idx via high repeat_ratio when "vote for=" is absent!
+    if n == 5:
+        party_candidates = [
+            i for i in rem2 if _vote_for_hits(block[i]) == 0 and _party_ratio(block[i]) >= 0.50
+        ]
+        party_idx: int | None = (
+            max(party_candidates, key=lambda i: (_party_ratio(block[i]), i))
+            if party_candidates
+            else max(rem2, key=lambda i: (_party_ratio(block[i]), i))
+        )
+        p_vals = _non_empty_after_meta(block[party_idx])
+        if p_vals and any(v.isdigit() for v in p_vals):
+            return None
+        rem_no_party = [i for i in rem2 if i != party_idx]
+        contest_idx = max(
+            rem_no_party,
+            key=lambda i: (_vote_for_hits(block[i]), _repeat_ratio(block[i]), -i),
+        )
+        choice_candidates = [i for i in rem_no_party if i != contest_idx]
+        if not choice_candidates:
+            return None
+        choice_idx = choice_candidates[0]
+    else:
+        party_idx = None
+        contest_idx = max(
+            rem2,
+            key=lambda i: (_vote_for_hits(block[i]), _repeat_ratio(block[i]), -i),
+        )
+        rem3 = [i for i in rem2 if i != contest_idx]
+        choice_idx = rem3[0]
+
+    # Guard against matching a ballot data row as choice_row in a 4-row block.
+    if _vote_for_hits(block[contest_idx]) == 0:
+        c_non_empty = _non_empty_after_meta(block[contest_idx])
+        ch_non_empty = _non_empty_after_meta(block[choice_idx])
+        if not c_non_empty or not ch_non_empty:
+            return None
+        if _party_ratio(block[choice_idx]) > 0.9 and _repeat_ratio(block[choice_idx]) > 0.5:
+            # Unlikely to be candidate names if everything is DEM/REP
+            return None
+        if not any(any(ch.isalpha() for ch in v) for v in c_non_empty):
+            return None
+        if not any(any(ch.isalpha() for ch in v) for v in ch_non_empty):
+            return None
+
+    return _DominionHeaderSpec(
+        version_idx=base_offset + version_idx,
+        contest_idx=base_offset + contest_idx,
+        choice_idx=base_offset + choice_idx,
+        party_idx=(base_offset + party_idx) if party_idx is not None else None,
+        meta_idx=base_offset + meta_idx,
+        header_row_indices=frozenset(base_offset + i for i in range(n)),
+        header_end_idx=base_offset + n,
     )
 
-    r0 = [_unwrap_excel_formula(c) for c in parsed_head[0]]
-    r1 = [_unwrap_excel_formula(c) for c in parsed_head[1]]
-    r2 = [_unwrap_excel_formula(c) for c in parsed_head[2]] if meta_idx > 2 else []
-    r3 = [_unwrap_excel_formula(c) for c in parsed_head[3]] if meta_idx > 3 else []
-    meta_row = [_unwrap_excel_formula(c) for c in parsed_head[meta_idx]]
 
-    eff_election = election_label or (r0[0].strip() if r0 else "")
+def _extract_dominion_4row_header_block(
+    rows: Sequence[Sequence[str]],
+    *,
+    allow_tail: bool = True,
+) -> _DominionHeaderSpec | None:
+    """Locate a 4-row or 5-row Dominion header block (any permutation) at head or tail."""
+    if len(rows) < 4:
+        return None
+    # Try leading 5-row block first, then leading 4-row block.
+    if len(rows) >= 5:
+        spec5 = _classify_dominion_header_block(rows[:5], base_offset=0)
+        if spec5 is not None:
+            return spec5
+    spec4 = _classify_dominion_header_block(rows[:4], base_offset=0)
+    if spec4 is not None:
+        return spec4
+    # Try trailing 5-row / 4-row block when sorted exports push Dominion headers to EOF
+    # (e.g., Chaves NM 2020 General).
+    if allow_tail and len(rows) >= 5:
+        tail4_off = len(rows) - 4
+        spec_t4 = _classify_dominion_header_block(rows[tail4_off:], base_offset=tail4_off)
+        if spec_t4 is not None:
+            return spec_t4
+        tail5_off = len(rows) - 5
+        spec_t5 = _classify_dominion_header_block(rows[tail5_off:], base_offset=tail5_off)
+        if spec_t5 is not None:
+            return spec_t5
+    return None
+
+
+def _meta_cell_as_party(raw_val: str) -> str:
+    """Extract a party label from a 4-row Dominion meta row (skipping ColA/ColB placeholders)."""
+    s = _normalize_cell_ws(_unwrap_excel_formula(raw_val))
+    if not s or _PLACEHOLDER_COL_RE.match(s) or is_cvr_meta_column(s):
+        return ""
+    return s
+
+
+def _aggregate_dominion_with_spec(
+    parsed_rows: Iterable[list[str]],
+    spec: _DominionHeaderSpec,
+    header_rows_map: dict[int, list[str]],
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+    jurisdiction_name: str,
+    election_label: str,
+    reconciled_vs_official: bool,
+) -> pd.DataFrame:
+    """Aggregate Dominion CVR rows given a resolved ``_DominionHeaderSpec``."""
+    v_row = [
+        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.version_idx]
+    ]
+    c_row = [
+        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.contest_idx]
+    ]
+    ch_row = [
+        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.choice_idx]
+    ]
+    p_row = (
+        [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.party_idx]]
+        if spec.party_idx is not None
+        else []
+    )
+    meta_row = [
+        _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.meta_idx]
+    ]
+
+    eff_election = election_label or (v_row[0].strip() if v_row else "")
     meta_norm = [c.strip().lower() for c in meta_row]
     prec_idx = next((i for i, c in enumerate(meta_norm) if "precinct" in c), None)
     btype_idx = next(
@@ -446,17 +770,16 @@ def aggregate_dominion_4row_csv(
         None,
     )
 
-    # Identify contest-selection columns (skipping metadata columns where meta_row has a header)
-    # and forward-fill blank/Unnamed continuation contest headers from the preceding contest.
     metas: list[_DominionColMeta] = []
-    width = max(len(r1), len(r2), len(r3), len(meta_row))
+    width = max(len(c_row), len(ch_row), len(p_row), len(meta_row))
     last_contest = ""
     for i in range(width):
-        if i < len(meta_norm) and meta_norm[i] and is_cvr_meta_column(meta_norm[i]):
+        m_norm = meta_norm[i] if i < len(meta_norm) else ""
+        if m_norm and is_cvr_meta_column(m_norm):
             last_contest = ""
             continue
-        raw_contest = r1[i].strip() if i < len(r1) else ""
-        choice = r2[i].strip() if i < len(r2) else ""
+        raw_contest = c_row[i] if i < len(c_row) else ""
+        choice = ch_row[i] if i < len(ch_row) else ""
         if not raw_contest or _is_continuation_header(raw_contest):
             if not last_contest or not choice:
                 continue
@@ -467,22 +790,26 @@ def aggregate_dominion_4row_csv(
         else:
             contest = raw_contest
             last_contest = raw_contest
-        party = r3[i].strip() if i < len(r3) else ""
+        if p_row:
+            party = p_row[i] if i < len(p_row) else ""
+        else:
+            party = _meta_cell_as_party(meta_row[i]) if i < len(meta_row) else ""
         metas.append(_DominionColMeta(idx=i, contest=contest, choice=choice, party=party))
 
     raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, str | None]] = Counter()
     rcv_contests: set[str] = {m.contest for m in metas if _RCV_CONTEST_RE.search(m.contest)}
+    skip_indices = spec.header_row_indices
 
-    def _consume_row(row: list[str]) -> None:
-        if not row:
-            return
+    for row_idx, row in enumerate(parsed_rows):
+        if row_idx in skip_indices or not row:
+            continue
         prec = (
-            _unwrap_excel_formula(row[prec_idx])
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
             if prec_idx is not None and prec_idx < len(row)
             else ""
         )
         btype = (
-            _unwrap_excel_formula(row[btype_idx])
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
@@ -533,11 +860,6 @@ def aggregate_dominion_4row_csv(
             if len(rset) >= 2 and not _CUMULATIVE_CONTEST_RE.search(cname):
                 rcv_contests.add(cname)
 
-    for row in parsed_head[meta_idx + 1 :]:
-        _consume_row(row)
-    for row in csv.reader(line_iter, delimiter=eff_delim):
-        _consume_row(row)
-
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
     for (
         prec,
@@ -577,6 +899,107 @@ def aggregate_dominion_4row_csv(
         election_label=eff_election,
         reconciled_vs_official=reconciled_vs_official,
     )
+
+
+def aggregate_dominion_4row_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Stream-aggregate a Dominion 4-row/5-row CVR CSV (multiline & reordered/tail-safe)."""
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    head_rows: list[list[str]] = []
+    for _ in range(8):
+        try:
+            head_rows.append(next(row_iter))
+        except StopIteration:
+            break
+    if len(head_rows) < 4:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    # Re-detect delimiter when streaming iterator wasn't a Sequence.
+    if not delimiter and not is_seq and len(head_rows[0]) < 2:
+        raw_sample = [",".join(r) for r in head_rows]
+        alt_delim = _detect_delimiter(raw_sample)
+        if alt_delim != eff_delim:
+            eff_delim = alt_delim
+            row_iter = _iter_logical_csv_rows(
+                itertools.chain([raw_sample[0]], raw_sample[1:], lines),
+                eff_delim,
+            )
+            head_rows = list(itertools.islice(row_iter, 8))
+
+    spec = _extract_dominion_4row_header_block(head_rows, allow_tail=False)
+    if spec is not None:
+        hdr_map = {i: head_rows[i] for i in spec.header_row_indices}
+        return _aggregate_dominion_with_spec(
+            itertools.chain(head_rows, row_iter),
+            spec,
+            hdr_map,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name,
+            election_label=election_label,
+            reconciled_vs_official=reconciled_vs_official,
+        )
+
+    # Leading rows did not carry a Dominion header: check trailing rows (e.g., Chaves 2020
+    # alphabetically sorted CSV whose 4 Dominion header rows sit at the very last 4 lines!).
+    tail_rows: list[list[str]] = []
+    if is_seq:
+        tail_slice = list(lines[-24:])
+        tail_rows = list(_iter_logical_csv_rows(tail_slice, eff_delim))
+        tail_spec = _extract_dominion_4row_header_block(tail_rows, allow_tail=True)
+        if tail_spec is not None:
+            # Map header indices from tail_rows onto absolute stream row numbers by passing
+            # tail_rows' header dicts directly and skipping matching trailing header rows!
+            hdr_map_local = {i: tail_rows[i] for i in tail_spec.header_row_indices}
+            hdr_sigs = {tuple(_normalize_cell_ws(c) for c in r) for r in hdr_map_local.values()}
+            shifted_spec = _DominionHeaderSpec(
+                version_idx=tail_spec.version_idx,
+                contest_idx=tail_spec.contest_idx,
+                choice_idx=tail_spec.choice_idx,
+                party_idx=tail_spec.party_idx,
+                meta_idx=tail_spec.meta_idx,
+                header_row_indices=frozenset(),
+                header_end_idx=0,
+            )
+            filtered_rows = (
+                r
+                for r in itertools.chain(head_rows, row_iter)
+                if tuple(_normalize_cell_ws(c) for c in r) not in hdr_sigs
+            )
+            return _aggregate_dominion_with_spec(
+                filtered_rows,
+                shifted_spec,
+                hdr_map_local,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_trust=source_trust,
+                jurisdiction_name=jurisdiction_name,
+                election_label=election_label,
+                reconciled_vs_official=reconciled_vs_official,
+            )
+
+    # Legacy fallback for unusual 4-row/5-row tests without strict permutation cues.
+    if is_unlabeled_binary_cvr_rows(head_rows):
+        raise ValueError("headerless_unlabeled_binary_cvr")
+
+    return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
 
 _CONTINUATION_HEADER_RE = re.compile(
@@ -753,6 +1176,784 @@ def apply_candidacy_id_lookup(df: pd.DataFrame, lookup: dict[str, str]) -> pd.Da
     return out
 
 
+def _extract_clearballot_1row_col(col_name: str) -> tuple[str, str, str, str] | None:
+    """Parse ``Choice_<id>:<Contest>[:<rank>][:Vote For k]:<Selection>[:<Party>]``.
+
+    Returns ``(contest_name, selection_name, party, rank_str)`` or ``None``.
+    """
+    raw = _normalize_cell_ws(col_name)
+    if not _CLEARBALLOT_CHOICE_RE.match(raw):
+        return None
+    parts = [p.strip() for p in raw.split(":")]
+    if len(parts) < 3:
+        return None
+    body = [p for p in parts[1:] if p]
+    if len(body) < 2:
+        return None
+
+    contest = body[0]
+    rest = body[1:]
+    rank_str = ""
+
+    # ClearBallot RCV: Choice_20_1:<Contest>:<rank>:Number of Winners 3:<Selection>:<Party>
+    if rest and rest[0].isdigit() and len(rest) >= 2:
+        rank_str = str(int(rest[0]))
+        rest = rest[1:]
+    # Strip "Vote For k" / "Number of Winners k" token when present.
+    if rest and _CLEARBALLOT_VOTE_FOR_RE.match(rest[0]):
+        rest = rest[1:]
+    if not rest:
+        return None
+
+    party = ""
+    if len(rest) >= 2 and _PARTY_TOKEN_RE.match(rest[-1]):
+        party = rest[-1]
+        selection = ":".join(rest[:-1]).strip()
+    else:
+        selection = ":".join(rest).strip()
+    # Guard against trailing "Vote For k" leaving an empty selection.
+    if not selection or _CLEARBALLOT_VOTE_FOR_RE.match(selection):
+        return None
+    return (contest, selection, party, rank_str)
+
+
+def is_clearballot_1row_header(header: Sequence[str]) -> bool:
+    """Return True when a CSV header carries ClearBallot ``Choice_<id>:...`` columns."""
+    return any(_CLEARBALLOT_CHOICE_RE.match(_normalize_cell_ws(c)) for c in header)
+
+
+def aggregate_clearballot_1row_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate 1-row colon-encoded ClearBallot wide CSVs (incl. RCV like Portland D1)."""
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:8] if ln.strip()][:6]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    try:
+        header_raw = next(row_iter)
+    except StopIteration:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    norm_keys = [_norm_header_key(c) for c in header]
+
+    prec_idx = next(
+        (i for i, k in enumerate(norm_keys) if k == "precinctstylename"),
+        next((i for i, k in enumerate(norm_keys) if k in ("precinct", "precinctid")), None),
+    )
+    btype_idx = next(
+        (i for i, k in enumerate(norm_keys) if k in ("ballotstyleid", "ballotstyle")),
+        next(
+            (i for i, k in enumerate(norm_keys) if k in ("ballottype", "countinggroup")),
+            None,
+        ),
+    )
+
+    choice_cols: list[tuple[int, str, str, str, str]] = []
+    for i, col in enumerate(header):
+        parsed = _extract_clearballot_1row_col(col)
+        if parsed is None:
+            continue
+        contest, sel, party, rank_str = parsed
+        if is_cvr_meta_column(contest):
+            continue
+        choice_cols.append((i, contest, sel, party, rank_str))
+
+    if not choice_cols:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for row in row_iter:
+        prec = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        for i, contest, sel, party, rank_str in choice_cols:
+            if i >= len(row):
+                continue
+            val = _normalize_cvr_mark_value(row[i])
+            low = val.lower()
+            if not low or low == "0" or (val.isdigit() and int(val) == 0):
+                continue
+            eff_rank = rank_str
+            is_active = low in _ACTIVE_MARK_TOKENS
+            if not is_active and val.isdigit() and 0 < int(val) <= 10:
+                eff_rank = eff_rank or str(int(val))
+                is_active = True
+            if not is_active:
+                continue
+            sel_low = sel.lower()
+            is_over = sel_low in _OVERVOTE_TOKENS
+            is_under = sel_low in _UNDERVOTE_TOKENS
+            is_wi = bool(_WRITEIN_RE.search(sel))
+            eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else sel)
+            eff_btype = (
+                (f"{btype}|rcv_rank_{eff_rank}" if btype else f"rcv_rank_{eff_rank}")
+                if eff_rank
+                else btype
+            )
+            counts[(prec, eff_btype, contest, eff_sel, party, is_over, is_under, is_wi)] += 1
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="clearballot_csv",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+_CLEARBALLOT_2ROW_META_KEYS: frozenset[str] = frozenset(
+    {
+        "rownumber",
+        "boxid",
+        "boxposition",
+        "ballotid",
+        "precinctid",
+        "ballotstyleid",
+        "precinctstylename",
+        "scancomputername",
+        "status",
+        "remade",
+        "cvrnumber",
+        "batchid",
+        "recordid",
+        "countinggroup",
+        "precinct",
+        "precinctportion",
+        "ballottype",
+        "tabulatornum",
+        "imprintedid",
+    }
+)
+
+
+def is_clearballot_2row_header_rows(rows: Sequence[Sequence[str]]) -> bool:
+    """Detect 2-row binary wide CVR matrices (HI 2024 mirror, Douglas/Coos OR ClearBallot)."""
+    if len(rows) < 3:
+        return False
+    r0 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[0]]
+    r1 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[1]]
+    width = max(len(r0), len(r1))
+    if width < 6:
+        return False
+
+    # Count leading metadata columns named in EITHER row 0 (HI style) OR row 1 (OR ClearBallot).
+    meta_end = 0
+    meta_hits = 0
+    for i in range(min(width, 20)):
+        k0 = _norm_header_key(r0[i]) if i < len(r0) else ""
+        k1 = _norm_header_key(r1[i]) if i < len(r1) else ""
+        if k1 in _CLEARBALLOT_2ROW_META_KEYS or k0 in _CLEARBALLOT_2ROW_META_KEYS:
+            meta_hits += 1
+            meta_end = i + 1
+        elif not k0 and not k1:
+            continue
+        else:
+            break
+    if meta_hits < 3 or meta_end >= width:
+        return False
+
+    # Require non-empty contest names in row 0 and candidate/selection names in row 1 after meta.
+    contest_vals = [r0[i] for i in range(meta_end, len(r0)) if r0[i]]
+    choice_vals = [r1[i] for i in range(meta_end, len(r1)) if r1[i]]
+    if len(contest_vals) < 2 or len(choice_vals) < 2:
+        return False
+    if not any(any(ch.isalpha() for ch in v) for v in contest_vals):
+        return False
+    if not any(any(ch.isalpha() for ch in v) for v in choice_vals):
+        return False
+    if r0[meta_end : meta_end + 4] == r1[meta_end : meta_end + 4]:
+        return False
+
+    # Verify data rows 2+ contain ONLY binary/empty marks in contest columns (never tallies!).
+    checked_marks = 0
+    for data_row in rows[2:8]:
+        for i in range(meta_end, min(len(data_row), width)):
+            val = _normalize_cvr_mark_value(data_row[i]).lower()
+            if not val:
+                continue
+            checked_marks += 1
+            if val not in ("0", "1", "true", "false", "yes", "no", "y", "n", "x"):
+                return False
+    return checked_marks > 0
+
+
+def aggregate_clearballot_2row_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate 2-row binary matrix CVR CSVs (HI 2024 statewide mirror, Douglas/Coos OR)."""
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:8] if ln.strip()][:6]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    head_rows = list(itertools.islice(row_iter, 6))
+    if not is_clearballot_2row_header_rows(head_rows):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    r0 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in head_rows[0]]
+    r1 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in head_rows[1]]
+    width = max(len(r0), len(r1))
+
+    # Resolve metadata header names from either row 1 (OR ClearBallot) or row 0 (HI).
+    meta_cols: dict[int, str] = {}
+    first_choice_idx = width
+    for i in range(width):
+        k1 = _norm_header_key(r1[i]) if i < len(r1) else ""
+        k0 = _norm_header_key(r0[i]) if i < len(r0) else ""
+        if k1 in _CLEARBALLOT_2ROW_META_KEYS and not r0[i]:
+            meta_cols[i] = k1
+        elif k0 in _CLEARBALLOT_2ROW_META_KEYS and not r1[i]:
+            meta_cols[i] = k0
+        elif k1 in _CLEARBALLOT_2ROW_META_KEYS and k0 in _CLEARBALLOT_2ROW_META_KEYS:
+            meta_cols[i] = k1
+        else:
+            first_choice_idx = i
+            break
+
+    prec_idx = next(
+        (i for i, k in meta_cols.items() if k in ("precinctstylename", "precinct")),
+        next((i for i, k in meta_cols.items() if k in ("precinctid", "precinctportion")), None),
+    )
+    btype_idx = next(
+        (i for i, k in meta_cols.items() if k in ("ballotstyleid", "countinggroup", "ballottype")),
+        None,
+    )
+
+    # Forward-fill contest names from row 0 ONLY over columns that have non-metadata
+    # candidate/selection names in row 1.
+    col_specs: list[tuple[int, str, str]] = []
+    last_contest = ""
+    for i in range(first_choice_idx, width):
+        raw_contest = r0[i] if i < len(r0) else ""
+        raw_choice = r1[i] if i < len(r1) else ""
+        if i in meta_cols or (raw_choice and is_cvr_meta_column(raw_choice) and not raw_contest):
+            last_contest = ""
+            continue
+        if not raw_choice:
+            continue
+        if raw_contest and not _is_continuation_header(raw_contest):
+            if is_cvr_meta_column(raw_contest):
+                last_contest = ""
+                continue
+            last_contest = raw_contest
+        if not last_contest:
+            continue
+        col_specs.append((i, last_contest, raw_choice))
+
+    if not col_specs:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for row in itertools.chain(head_rows[2:], row_iter):
+        prec = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        for i, contest, sel in col_specs:
+            if i >= len(row):
+                continue
+            val = _normalize_cvr_mark_value(row[i]).lower()
+            if not val or val == "0" or val not in _ACTIVE_MARK_TOKENS:
+                continue
+            sel_low = sel.lower()
+            is_over = sel_low in _OVERVOTE_TOKENS
+            is_under = sel_low in _UNDERVOTE_TOKENS
+            is_wi = bool(_WRITEIN_RE.search(sel))
+            eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else sel)
+            counts[(prec, btype, contest, eff_sel, "", is_over, is_under, is_wi)] += 1
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="clearballot_2row_csv",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def is_dominion_long_header(header: Sequence[str]) -> bool:
+    """Detect long-format Dominion/ballot-row CSVs (AlpenaCVRX, Chippewah, CumberlandMD)."""
+    norm_keys = {_norm_header_key(c) for c in header if _normalize_cell_ws(c)}
+    if not norm_keys:
+        return False
+    # Exclude adjudication activity logs!
+    if norm_keys & {"adjudicationtype", "adjudicationcount", "rowtype"}:
+        return False
+    has_contest = bool(norm_keys & {"contest", "contestname"})
+    has_choice = bool(
+        norm_keys & {"candidate", "candidatename", "choice", "choicename", "selection"}
+    )
+    has_indicator = bool(
+        norm_keys
+        & {
+            "isvote",
+            "undervote",
+            "undervotes",
+            "overvote",
+            "overvotes",
+            "iscurrent",
+            "cvrnumber",
+            "recordid",
+            "markdensity",
+        }
+    )
+    return has_contest and has_choice and has_indicator
+
+
+def _truthy_count(raw_val: str) -> int:
+    s = _normalize_cell_ws(_unwrap_excel_formula(raw_val))
+    low = s.lower()
+    if not low or low in _FALSY_VOTE_TOKENS:
+        return 0
+    if low in _TRUTHY_VOTE_TOKENS:
+        return 1
+    if s.isdigit():
+        return int(s)
+    return 0
+
+
+def aggregate_dominion_long_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Stream-aggregate long-format Dominion ballot-row CSVs (AlpenaCVRX, Chippewah, etc.)."""
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:8] if ln.strip()][:6]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    try:
+        header_raw = next(row_iter)
+    except StopIteration:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    if not is_dominion_long_header(header):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    norm_map = {_norm_header_key(c): i for i, c in enumerate(header)}
+
+    def _find(*names: str) -> int | None:
+        return next((norm_map[n] for n in names if n in norm_map), None)
+
+    c_idx = _find("contest", "contestname")
+    cand_idx = _find("candidate", "candidatename", "choice", "choicename", "selection")
+    party_idx = _find("party", "partyname")
+    prec_idx = _find(
+        "precinctportion",
+        "precinctname",
+        "precinct",
+        "precinctportionid",
+        "tabulatorname",
+    )
+    btype_idx = _find("countinggroup", "ballottype", "ballottypeid", "sessiontype")
+    is_cur_idx = _find("iscurrent")
+    over_idx = _find("overvotes", "overvote")
+    under_idx = _find("undervotes", "undervote")
+    is_vote_idx = _find("isvote")
+    is_wi_idx = _find("iswritein", "writein")
+
+    if c_idx is None or cand_idx is None:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for row in row_iter:
+        if is_cur_idx is not None and is_cur_idx < len(row):
+            if row[is_cur_idx].strip().lower() in ("0", "false", "no", "n"):
+                continue
+        contest = _normalize_cell_ws(_unwrap_excel_formula(row[c_idx])) if c_idx < len(row) else ""
+        if not contest or is_cvr_meta_column(contest):
+            continue
+        prec = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        party = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[party_idx]))
+            if party_idx is not None and party_idx < len(row)
+            else ""
+        )
+        n_over = _truthy_count(row[over_idx]) if over_idx is not None and over_idx < len(row) else 0
+        n_under = (
+            _truthy_count(row[under_idx]) if under_idx is not None and under_idx < len(row) else 0
+        )
+        if n_over > 0:
+            counts[(prec, btype, contest, "OVERVOTE", party, True, False, False)] += n_over
+            continue
+        if n_under > 0:
+            counts[(prec, btype, contest, "UNDERVOTE", party, False, True, False)] += n_under
+            continue
+        if is_vote_idx is not None and is_vote_idx < len(row):
+            if row[is_vote_idx].strip().lower() in _FALSY_VOTE_TOKENS:
+                continue
+        cand = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[cand_idx])) if cand_idx < len(row) else ""
+        )
+        if not cand:
+            continue
+        cand_low = cand.lower()
+        is_over = cand_low in _OVERVOTE_TOKENS
+        is_under = cand_low in _UNDERVOTE_TOKENS
+        flag_wi = (
+            is_wi_idx is not None
+            and is_wi_idx < len(row)
+            and row[is_wi_idx].strip().lower() in _TRUTHY_VOTE_TOKENS
+        )
+        is_wi = flag_wi or bool(_WRITEIN_RE.search(cand))
+        eff_cand = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else cand)
+        counts[(prec, btype, contest, eff_cand, party, is_over, is_under, is_wi)] += 1
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="dominion_long_csv",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def _clean_hart_tx_label(raw: str) -> str:
+    """Clean single ``|`` line-wrap pipes inside Hart/TX labels while keeping ``||`` intact."""
+    s = _normalize_cell_ws(raw)
+    s = re.sub(r"(?<!\|)\|(?!\|)", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def is_hart_tx_5col_headerless_rows(rows: Sequence[Sequence[str]]) -> bool:
+    """Detect headerless 5-col Hart/TX ballot-choice CSVs (McLennan, Montgomery TX)."""
+    if not rows:
+        return False
+    hits = 0
+    for r in rows[:8]:
+        if len(r) >= 5 and _TX_TS_RE.match(r[3].strip()) and _TX_PAGE_RE.match(r[4].strip()):
+            hits += 1
+    return hits >= min(2, len(rows[:8])) and hits >= 1
+
+
+def aggregate_hart_tx_5col_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = ",",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate headerless 5-col Hart/TX ballot-choice long CSVs (McLennan, Montgomery)."""
+    eff_delim = delimiter or ","
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for row in _iter_logical_csv_rows(lines, eff_delim):
+        if len(row) < 5:
+            continue
+        ts_val = row[3].strip()
+        pg_val = row[4].strip()
+        if not (_TX_TS_RE.match(ts_val) and _TX_PAGE_RE.match(pg_val)):
+            continue
+        contest = _clean_hart_tx_label(row[0])
+        if (
+            not contest
+            or _TX_TS_RE.match(contest)
+            or _TX_PAGE_RE.match(contest)
+            or is_cvr_meta_column(contest)
+        ):
+            continue
+        sel_raw = _clean_hart_tx_label(row[1])
+        extra = _clean_hart_tx_label(row[2])
+        if not sel_raw:
+            continue
+        sel_low = sel_raw.lower()
+        is_under = sel_low in _UNDERVOTE_TOKENS or sel_low in ("no selection", "no choice")
+        is_over = sel_low in _OVERVOTE_TOKENS
+        is_wi = bool(_WRITEIN_RE.search(sel_raw) or _WRITEIN_RE.search(extra))
+        eff_sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else sel_raw)
+        counts[("", "", contest, eff_sel, "", is_over, is_under, is_wi)] += 1
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="hart_tx_5col_csv",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
+    """Detect non-CVR summary, ENR, GEMS precinct tally, adjudication log, and RLA sheets."""
+    if not rows:
+        return False
+    # Check rows 0..2 for recognizable non-CVR header signatures.
+    for r in rows[:3]:
+        norm_set = {_norm_header_key(c) for c in r if _normalize_cell_ws(c)}
+        if not norm_set:
+            continue
+        # 1. Clarity / ticket summary CSV (eaton__summary, essex__2020_Cast_Vote_Records)
+        if "linenumber" in norm_set and "contestname" in norm_set:
+            return True
+        # 2. State ENR summary (marquette__results__State_ENR)
+        if "votecount" in norm_set and (
+            "precinctname" in norm_set or "contestfullname" in norm_set
+        ):
+            return True
+        # 3. WI / county multi-row export summary (LaCross__20FALREC_EXPORT / 20NOVGEN_EXPORT)
+        if {"countynumber", "precinctcode", "precinctname"} <= norm_set:
+            return True
+        # 4. PR Colegios precinct summary (Colegios.zip)
+        if {"prekey", "unikey", "colkey"} <= norm_set:
+            return True
+        # 5. Adjudication activity log (Mercer_County_NJ_2022...Adjudication_Activity_Log)
+        if "rowtype" in norm_set and (
+            "adjudicationtype" in norm_set or "adjudicationcount" in norm_set
+        ):
+            return True
+        # 6. RLA audit round / comparison sheets (nealmcb_auditcenter_repo.zip)
+        rla_hits = norm_set & {
+            "auditboard",
+            "multiplicity",
+            "auditedsamplecount",
+            "minmargin",
+            "randomseed",
+            "roundsummary",
+        }
+        has_contest_cand = bool(norm_set & {"contest", "contestname"}) and bool(
+            norm_set & {"candidate", "candidatename", "selection", "choice"}
+        )
+        if rla_hits and not has_contest_cand:
+            return True
+        if {"round", "counted", "scannerid"} <= norm_set and not has_contest_cand:
+            return True
+        # 7. Tabulator batch summary sheets (PlacerCoCATabulators.xlsx)
+        if {"batch", "tabulator"} <= norm_set and (
+            {"cumt", "cumb"} & norm_set
+            or "percentofcounts" in norm_set
+            or any("trumpbiden" in k for k in norm_set)
+        ):
+            return True
+        # 8. PrecinctsRedactedFromNov2020CVRReports.xlsx (only non-precinct col is Voters Cast)
+        non_prec = {k for k in norm_set if "precinct" not in k}
+        if (
+            len(non_prec) == 1
+            and non_prec <= {"voterscast", "ballotscast", "count", "total", "redacted"}
+            and any("precinct" in k for k in norm_set)
+        ):
+            return True
+
+    # 9. GEMS Sovereign 24-col headerless precinct summary (Coles, Macon IL)
+    gems_hits = 0
+    for r in rows[:6]:
+        if (
+            len(r) >= 20
+            and r[1].strip().isdigit()
+            and r[3].strip().isdigit()
+            and (
+                r[5].strip().lower() == "race statistics"
+                or r[4].strip() == "999999"
+                or (len(r) > 20 and r[20].strip().lower() == "total")
+            )
+        ):
+            gems_hits += 1
+    if gems_hits >= min(2, len(rows[:6])) and gems_hits >= 1:
+        return True
+    return False
+
+
+def is_non_cvr_summary_or_log_csv(lines: Sequence[str], *, delimiter: str = "") -> bool:
+    """Detect non-CVR summary/ENR/GEMS/adjudication-log/RLA CSV text lines."""
+    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+    if not non_empty:
+        return False
+    eff_delim = delimiter or _detect_delimiter(non_empty)
+    rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty]
+    return is_non_cvr_summary_or_log_rows(rows)
+
+
+def is_unlabeled_binary_cvr_rows(rows: Sequence[Sequence[str]]) -> bool:
+    """Return True when rows appear to be headerless/unlabeled binary 0/1 ballot marks."""
+    if len(rows) < 2:
+        return False
+    r0 = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[0]]
+    if len(r0) < 6:
+        return False
+    # If row 0 contains alphabetic contest/header names (not just Early/Mail/etc. in a single col),
+    # it's not completely unlabeled.
+    non_empty_r0 = [c for c in r0 if c]
+    if len(non_empty_r0) < 6:
+        return False
+    bin_r0 = sum(1 for c in non_empty_r0 if c in ("0", "1"))
+    num_r0 = sum(1 for c in non_empty_r0 if c.isdigit())
+    return bin_r0 >= 3 and (num_r0 / len(non_empty_r0)) >= 0.70
+
+
+def sniff_cvr_vendor_and_delimiter(lines: Sequence[str], *, r2_key: str = "") -> tuple[str, str]:
+    """Classify CVR CSV lines into vendor format + delimiter using logical CSV rows."""
+    _ = r2_key
+    sample_phys = [ln[:16_384] for ln in lines[:16] if ln.strip()][:10]
+    if not sample_phys:
+        return "ess_cvr_csv", ","
+    eff_delim = _detect_delimiter(sample_phys)
+
+    # Parse logical rows directly across multiline quoted headers (e.g. El Dorado spans 272 lines).
+    head_rows = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 8))
+    if not head_rows:
+        head_rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys[:8]]
+
+    if is_non_cvr_summary_or_log_rows(head_rows):
+        return "non_cvr_summary", eff_delim
+    if is_hart_tx_5col_headerless_rows(head_rows):
+        return "hart_tx_5col_csv", eff_delim
+    if _extract_dominion_4row_header_block(head_rows, allow_tail=False) is not None:
+        return "dominion_csv_4row", eff_delim
+    if is_clearballot_1row_header(head_rows[0]):
+        return "clearballot_csv", eff_delim
+    if is_clearballot_2row_header_rows(head_rows):
+        return "clearballot_2row_csv", eff_delim
+    if is_dominion_long_header(head_rows[0]):
+        return "dominion_long_csv", eff_delim
+
+    # Check tail for sorted-to-EOF Dominion 4-row headers (e.g., Chaves 2020)
+    if len(lines) >= 8:
+        tail_rows = list(_iter_logical_csv_rows(list(lines[-24:]), eff_delim))
+        if _extract_dominion_4row_header_block(tail_rows, allow_tail=True) is not None:
+            return "dominion_csv_4row", eff_delim
+
+    return "ess_cvr_csv", eff_delim
+
+
+def aggregate_cvr_delimited_lines(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Unified CVR delimited dispatcher (Dominion 4/5-row, ClearBallot 1/2-row, Long, TX, ES&S)."""
+    if isinstance(lines, Sequence):
+        vfmt, sniff_delim = sniff_cvr_vendor_and_delimiter(lines, r2_key=source_r2_key)
+        eff_delim = delimiter or sniff_delim
+        stream: Iterable[str] = lines
+    else:
+        # Streaming iterator: peek up to 8 logical CSV rows (never clipping multiline quotes
+        # like El Dorado whose 4 logical header rows span 272 physical lines!).
+        eff_guess = delimiter or ","
+        head_rows, stream = _peek_logical_csv_rows(lines, eff_guess, max_logical_rows=8)
+        if not head_rows:
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        # Re-check delimiter if default comma gave 1-col rows.
+        if not delimiter and len(head_rows[0]) < 2:
+            raw_sample = [",".join(r) for r in head_rows]
+            eff_delim = _detect_delimiter(raw_sample)
+        else:
+            eff_delim = eff_guess
+        if is_non_cvr_summary_or_log_rows(head_rows):
+            vfmt = "non_cvr_summary"
+        elif is_hart_tx_5col_headerless_rows(head_rows):
+            vfmt = "hart_tx_5col_csv"
+        elif _extract_dominion_4row_header_block(head_rows, allow_tail=False) is not None:
+            vfmt = "dominion_csv_4row"
+        elif is_clearballot_1row_header(head_rows[0]):
+            vfmt = "clearballot_csv"
+        elif is_clearballot_2row_header_rows(head_rows):
+            vfmt = "clearballot_2row_csv"
+        elif is_dominion_long_header(head_rows[0]):
+            vfmt = "dominion_long_csv"
+        else:
+            vfmt = "ess_cvr_csv"
+
+    kwargs: dict[str, Any] = {
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+        "source_trust": source_trust,
+        "jurisdiction_name": jurisdiction_name,
+        "election_label": election_label,
+        "delimiter": eff_delim,
+        "reconciled_vs_official": reconciled_vs_official,
+    }
+    if vfmt == "non_cvr_summary":
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    if vfmt == "dominion_csv_4row":
+        return aggregate_dominion_4row_csv(stream, **kwargs)
+    if vfmt == "clearballot_csv":
+        return aggregate_clearballot_1row_csv(stream, **kwargs)
+    if vfmt == "clearballot_2row_csv":
+        return aggregate_clearballot_2row_csv(stream, **kwargs)
+    if vfmt == "dominion_long_csv":
+        return aggregate_dominion_long_csv(stream, **kwargs)
+    if vfmt == "hart_tx_5col_csv":
+        return aggregate_hart_tx_5col_csv(stream, **kwargs)
+    return aggregate_ess_flat_csv(stream, **kwargs)
+
+
 def aggregate_ess_flat_csv(
     lines: Iterable[str],
     *,
@@ -765,27 +1966,29 @@ def aggregate_ess_flat_csv(
     reconciled_vs_official: bool = False,
 ) -> pd.DataFrame:
     """Stream-aggregate an ES&S flat CVR CSV/TSV export (1 row/ballot, 1 col/contest)."""
-    line_iter = iter(lines)
-    head_lines: list[str] = []
-    for _ in range(10):
-        try:
-            ln = next(line_iter)
-        except StopIteration:
-            break
-        if ln.strip():
-            head_lines.append(ln)
-    if not head_lines:
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    parsed_head = list(itertools.islice(row_iter, 10))
+    if not parsed_head:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    eff_delim = delimiter or _detect_delimiter(head_lines)
-    parsed_head = [next(csv.reader([ln], delimiter=eff_delim)) for ln in head_lines]
+    if is_non_cvr_summary_or_log_rows(parsed_head):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    if is_unlabeled_binary_cvr_rows(parsed_head):
+        raise ValueError("headerless_unlabeled_binary_cvr")
 
     # Pick first row with >=2 non-empty cells as header (skips single-cell election title banners).
     hdr_idx = next(
         (i for i, r in enumerate(parsed_head[:5]) if sum(1 for c in r if c.strip()) >= 2),
         0,
     )
-    header = [_unwrap_excel_formula(c) for c in parsed_head[hdr_idx]]
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in parsed_head[hdr_idx]]
     norm = [c.strip().lower() for c in header]
     prec_idx = next((i for i, c in enumerate(norm) if "precinct" in c), None)
     btype_idx = next(
@@ -816,24 +2019,23 @@ def aggregate_ess_flat_csv(
     if not contest_cols:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    csv_iter = csv.reader(line_iter, delimiter=eff_delim)
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
 
     def _consume_row(row: list[str]) -> None:
         if not row:
             return
         prec = (
-            _unwrap_excel_formula(row[prec_idx])
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
             if prec_idx is not None and prec_idx < len(row)
             else ""
         )
         btype = (
-            _unwrap_excel_formula(row[btype_idx])
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
         for i, c_name in contest_cols:
-            val = _unwrap_excel_formula(row[i]) if i < len(row) else ""
+            val = _normalize_cell_ws(_unwrap_excel_formula(row[i])) if i < len(row) else ""
             if not val:
                 # Empty cell in a wide ES&S matrix means contest not on this ballot style;
                 # NEVER fabricate an undervote!
@@ -847,33 +2049,57 @@ def aggregate_ess_flat_csv(
 
     for row in parsed_head[hdr_idx + 1 :]:
         _consume_row(row)
-    for row in csv_iter:
+    for row in row_iter:
         _consume_row(row)
 
-    # Per-contest binary 0/1 indicator matrix detector across ALL rows (never a 200-row sample
-    # and never triggering on "Yes"/"No" ballot measures).
+    # Per-contest binary 0/1 indicator and numeric ratio detector across ALL rows:
+    # - Drops pure float/ratio analyst columns (e.g., St_Croix "Trump/Biden": 2.6666...).
+    # - If the table ALSO has genuine non-binary candidate-name contest columns (e.g., St_Croix
+    #   "President / Vice President (152)"), drops unlabeled binary 0/1 flag columns completely
+    #   (e.g., "Trump Vote", "Biden Vote").
+    # - If ALL contests are binary 0/1 matrices (e.g., Burlington NJ "Senate: Alice"), skips "0"
+    #   and preserves "1" marks.
     non_special_by_contest: dict[str, Counter[str]] = defaultdict(Counter)
     for (_, _, cname, sname, _, is_over, is_under, _), v in counts.items():
         if is_over or is_under:
             continue
         non_special_by_contest[cname][sname.strip()] += v
 
+    ratio_contests: set[str] = set()
+    pure_binary_contests: set[str] = set()
     binary_zero_contests: set[str] = set()
+    non_binary_contests: set[str] = set()
     for cname, val_counts in non_special_by_contest.items():
         total_n = sum(val_counts.values())
-        zero_n = val_counts.get("0", 0)
-        if total_n <= 0 or zero_n <= 0:
+        if total_n <= 0:
             continue
-        bin_n = zero_n + val_counts.get("1", 0)
-        if bin_n == total_n or ((bin_n / total_n) >= 0.95 and (zero_n / total_n) >= 0.30):
+        float_n = sum(v for s, v in val_counts.items() if _DECIMAL_FLOAT_RE.match(s))
+        if (float_n / total_n) >= 0.80:
+            ratio_contests.add(cname)
+            continue
+        zero_n = val_counts.get("0", 0)
+        one_n = val_counts.get("1", 0)
+        bin_n = zero_n + one_n
+        if bin_n == total_n:
+            pure_binary_contests.add(cname)
+            if zero_n > 0:
+                binary_zero_contests.add(cname)
+        elif (bin_n / total_n) >= 0.95 and (zero_n / total_n) >= 0.30:
             binary_zero_contests.add(cname)
+        else:
+            non_binary_contests.add(cname)
 
-    if binary_zero_contests:
+    drop_contests = set(ratio_contests)
+    if non_binary_contests:
+        drop_contests |= {c for c in pure_binary_contests if _BINARY_FLAG_COL_RE.search(c)}
+
+    if drop_contests or binary_zero_contests:
         counts = Counter(
             {
                 k: v
                 for k, v in counts.items()
-                if not (
+                if k[2] not in drop_contests
+                and not (
                     k[2] in binary_zero_contests and not k[5] and not k[6] and k[3].strip() == "0"
                 )
             }
@@ -1789,39 +3015,45 @@ def is_dominion_4row_header_lines(
     *,
     delimiter: str = "",
 ) -> bool:
-    """Detect versioned OR version-less ultra-wide Dominion 4-row CVR CSV headers.
-
-    Slices each of the first 8 non-empty lines to at most ``16_384`` chars BEFORE
-    ``csv.reader`` parsing so 300+ KiB / 5,000+-column rows never clip Rows 2..3
-    or fail on trailing incomplete quotes.
-    """
-    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
-    if len(non_empty) < 4:
+    """Detect versioned, version-less, multiline, or reordered/tail Dominion 4/5-row headers."""
+    if not lines:
         return False
-    eff_delim = delimiter or _detect_delimiter(non_empty)
-    parsed = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty]
-    if len(parsed) < 4:
+    sample_phys = [ln[:16_384] for ln in lines[:16] if ln.strip()][:8]
+    if len(sample_phys) < 4:
         return False
+    eff_delim = delimiter or _detect_delimiter(sample_phys)
 
-    # Case 1: Versioned Dominion header (existing _DOMINION_VERSION_RE + structural cues).
-    if has_dominion_version_header_cue(non_empty, delimiter=eff_delim):
-        return True
+    # First try RFC 4180 logical CSV row parsing across multiline quoted headers.
+    parsed_logical: list[list[str]] = []
+    try:
+        parsed_logical = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 8))
+    except csv.Error:
+        parsed_logical = []
 
-    # Case 2: Version-less Dominion 4-row export (e.g. Burlington General Election 2024).
-    r0 = parsed[0]
-    r1 = parsed[1]
-    r0_non_empty = sum(1 for c in r0 if c.strip())
-    if 1 <= r0_non_empty <= 5:
-        if (
-            len(r1) >= 8
-            and r1[0].strip() == ""
-            and r1[1].strip() == ""
-            and r1[2].strip() == ""
-            and sum(1 for c in r1 if c.strip()) >= 2
-        ):
-            for row in parsed[2:6]:
-                if _has_dominion_meta_header_row(row):
-                    return True
+    if len(parsed_logical) >= 4:
+        if _extract_dominion_4row_header_block(parsed_logical, allow_tail=False) is not None:
+            return True
+
+    # Fallback: clipped single-line prefixes (handles 300+ KiB truncated preview lines).
+    parsed = [
+        r
+        for r in (_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys)
+        if any(c.strip() for c in r)
+    ]
+    if len(parsed) >= 4:
+        if _extract_dominion_4row_header_block(parsed, allow_tail=False) is not None:
+            return True
+        if has_dominion_version_header_cue(sample_phys, delimiter=eff_delim):
+            return True
+
+    # Check trailing rows for sorted-to-EOF Dominion 4-row headers (e.g., Chaves 2020).
+    if len(lines) >= 8:
+        try:
+            tail_logical = list(_iter_logical_csv_rows(list(lines[-24:]), eff_delim))
+        except csv.Error:
+            tail_logical = []
+        if _extract_dominion_4row_header_block(tail_logical, allow_tail=True) is not None:
+            return True
     return False
 
 
@@ -1831,7 +3063,13 @@ def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
         return False
     if is_dominion_4row_header_lines(csv_lines, delimiter=","):
         return True
-    rows = [_safe_parse_csv_prefix_line(ln, ",") for ln in csv_lines[:6]]
+    rows = [
+        r
+        for r in (_safe_parse_csv_prefix_line(ln, ",") for ln in csv_lines[:12])
+        if any(c.strip() for c in r)
+    ][:6]
+    if _extract_dominion_4row_header_block(rows, allow_tail=False) is not None:
+        return True
     r0_nonempty = [
         c.strip() for c in rows[0] if c.strip() and not c.strip().lower().startswith("unnamed:")
     ]
@@ -1848,6 +3086,14 @@ def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
     return False
 
 
+def _sheet_is_non_cvr_summary(csv_lines: Sequence[str]) -> bool:
+    """Return True for non-CVR summary/redaction/tabulator/RLA Excel sheets."""
+    if not csv_lines:
+        return True
+    rows = list(itertools.islice(_iter_logical_csv_rows(csv_lines[:10], ","), 6))
+    return is_non_cvr_summary_or_log_rows(rows)
+
+
 def aggregate_ess_xlsx_cvr(
     path: Path,
     *,
@@ -1858,16 +3104,40 @@ def aggregate_ess_xlsx_cvr(
     election_label: str = "",
     reconciled_vs_official: bool = False,
 ) -> pd.DataFrame:
-    """Aggregate ES&S or Dominion Excel (``.xlsx``/``.xls``) CVRs via ``python-calamine``."""
-    frames: list[pd.DataFrame] = []
+    """Aggregate ES&S or Dominion Excel (``.xlsx``/``.xls``) CVRs via ``python-calamine``.
+
+    When ANY sheet in a workbook is ``dominion_xlsx_4row``, non-4row auxiliary analyst
+    sheets (e.g., Monroe MI ``Worksheet``) are skipped. Non-CVR summary/redaction sheets
+    (e.g., San Bernardino ``PrecinctsRedactedFromNov2020CVRReports.xlsx``) are also skipped.
+    """
+    loaded_sheets: list[tuple[str, list[str], str]] = []
+    has_dominion_4row_sheet = False
+
     for sname in list_excel_sheets_calamine(path):
         df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
         if df.empty:
             continue
         buf = io.StringIO()
         df.fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(buf, index=False, header=False)
-        csv_lines = buf.getvalue().splitlines()
+        csv_lines = buf.getvalue().splitlines(keepends=True)
+        if not csv_lines:
+            continue
         if _sheet_looks_dominion_4row(csv_lines):
+            has_dominion_4row_sheet = True
+            loaded_sheets.append((sname, csv_lines, "dominion_xlsx_4row"))
+        elif _sheet_is_non_cvr_summary(csv_lines):
+            continue
+        else:
+            vfmt, _ = sniff_cvr_vendor_and_delimiter(csv_lines, r2_key=source_r2_key)
+            if vfmt == "non_cvr_summary":
+                continue
+            loaded_sheets.append((sname, csv_lines, vfmt))
+
+    frames: list[pd.DataFrame] = []
+    for _sname, csv_lines, vfmt in loaded_sheets:
+        if has_dominion_4row_sheet and vfmt != "dominion_xlsx_4row":
+            continue
+        if vfmt == "dominion_xlsx_4row":
             part = aggregate_dominion_4row_csv(
                 csv_lines,
                 source_r2_key=source_r2_key,
@@ -1882,18 +3152,22 @@ def aggregate_ess_xlsx_cvr(
                 part["vendor_format"] = "dominion_xlsx_4row"
                 frames.append(part)
         else:
-            part = aggregate_ess_flat_csv(
-                csv_lines,
-                source_r2_key=source_r2_key,
-                source_sha256=source_sha256,
-                source_trust=source_trust,
-                jurisdiction_name=jurisdiction_name,
-                election_label=election_label,
-                delimiter=",",
-                reconciled_vs_official=reconciled_vs_official,
-            )
+            try:
+                part = aggregate_cvr_delimited_lines(
+                    csv_lines,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                    jurisdiction_name=jurisdiction_name,
+                    election_label=election_label,
+                    delimiter=",",
+                    reconciled_vs_official=reconciled_vs_official,
+                )
+            except ValueError:
+                continue
             if not part.empty:
-                part["vendor_format"] = "ess_cvr_xlsx"
+                if vfmt == "ess_cvr_csv":
+                    part["vendor_format"] = "ess_cvr_xlsx"
                 frames.append(part)
     if not frames:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
@@ -1945,6 +3219,10 @@ def open_text_lines_from_bytes(data: bytes, *, hint_encoding: str = "") -> list[
     return decode_text_bytes(data, hint_encoding=hint_encoding).splitlines()
 
 
+_MAX_NESTED_ZIP_BYTES = 256 * 1024 * 1024
+_MAX_NESTED_ZIP_DEPTH = 2
+
+
 def aggregate_cvr_zip_bytes(
     zip_bytes: bytes,
     *,
@@ -1958,14 +3236,18 @@ def aggregate_cvr_zip_bytes(
     quarantine_reason: str = "",
     extra_quarantine_keys: dict[str, str] | None = None,
     reconciled_vs_official: bool = False,
+    _depth: int = 0,
+    _outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
+    | None = None,
 ) -> pd.DataFrame:
-    """Aggregate all matching CVR members inside a ZIP archive (fails closed on quarantine)."""
-    assert_cvr_source_allowed(
-        source_r2_key,
-        license_class=license_class,
-        quarantine_reason=quarantine_reason,
-        extra_quarantine_keys=extra_quarantine_keys,
-    )
+    """Aggregate all matching CVR members inside a ZIP archive (incl. bounded nested ZIPs)."""
+    if _depth == 0:
+        assert_cvr_source_allowed(
+            source_r2_key,
+            license_class=license_class,
+            quarantine_reason=quarantine_reason,
+            extra_quarantine_keys=extra_quarantine_keys,
+        )
     frames: list[pd.DataFrame] = []
     try:
         zf_ctx = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -1974,6 +3256,14 @@ def aggregate_cvr_zip_bytes(
 
     with zf_ctx as zf:
         c_map, cand_map, p_map, cg_map = _load_dominion_zip_lookups(zf)
+        if _outer_lookups is not None:
+            oc, ocand, op, ocg = _outer_lookups
+            c_map = {**oc, **c_map}
+            cand_map = {**ocand, **cand_map}
+            p_map = {**op, **p_map}
+            cg_map = {**ocg, **cg_map}
+        merged_lookups = (c_map, cand_map, p_map, cg_map)
+
         manifest_label, manifest_jur = _load_dominion_event_metadata(zf)
         eff_dom_label = manifest_label or election_label
         eff_dom_jur = jurisdiction_name or manifest_jur
@@ -1986,8 +3276,9 @@ def aggregate_cvr_zip_bytes(
         dom_jur_hint = ""
         candidacy_lookup: dict[str, str] = {}
         for name in zf.namelist():
-            nl = name.lower()
-            if nl.endswith("/") or nl.startswith("__macosx/"):
+            nl = name.replace("\\", "/").lower()
+            base = _member_basename_lower(name)
+            if nl.endswith("/") or nl.startswith("__macosx/") or base.startswith("._"):
                 continue
             if is_cvr_lookup_member(name):
                 try:
@@ -1996,9 +3287,57 @@ def aggregate_cvr_zip_bytes(
                     continue
         for name in zf.namelist():
             nl = name.replace("\\", "/").lower()
-            if nl.endswith("/") or nl.startswith("__macosx/"):
+            base = _member_basename_lower(name)
+            if nl.endswith("/") or nl.startswith("__macosx/") or base.startswith("._"):
                 continue
             if is_cvr_lookup_member(name):
+                continue
+            if nl.endswith(".zip") and _depth < _MAX_NESTED_ZIP_DEPTH:
+                try:
+                    info = zf.getinfo(name)
+                    if info.file_size > _MAX_NESTED_ZIP_BYTES:
+                        continue
+                    nested_bytes = zf.read(name)
+                    # Re-detect nested ZIP vendor format (e.g., San Bernardino Dominion JSON inside
+                    # nested Archive NN.zip!).
+                    nested_vfmt = vendor_format
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(nested_bytes)) as nzf:
+                            n_names = [
+                                m.lower()
+                                for m in nzf.namelist()
+                                if not m.endswith("/") and "__macosx/" not in m.lower()
+                            ]
+                            if any(
+                                m.endswith("manifest.json")
+                                or "cvrexport" in m
+                                and m.endswith(".json")
+                                for m in n_names
+                            ):
+                                nested_vfmt = "dominion_json_cvr"
+                            elif any(m.endswith(".xml") for m in n_names):
+                                nested_vfmt = "hart_or_nist_xml"
+                    except zipfile.BadZipFile:
+                        continue
+                    nested_df = aggregate_cvr_zip_bytes(
+                        nested_bytes,
+                        source_r2_key=source_r2_key,
+                        vendor_format=nested_vfmt,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        jurisdiction_name=eff_dom_jur,
+                        election_label=eff_dom_label,
+                        license_class=license_class,
+                        quarantine_reason=quarantine_reason,
+                        extra_quarantine_keys=extra_quarantine_keys,
+                        reconciled_vs_official=reconciled_vs_official,
+                        _depth=_depth + 1,
+                        _outer_lookups=merged_lookups,
+                    )
+                    if not nested_df.empty:
+                        frames.append(nested_df)
+                except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
+                    continue
                 continue
             if nl.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
                 suffix = Path(nl).suffix
@@ -2079,39 +3418,52 @@ def aggregate_cvr_zip_bytes(
                     ".txt.bz2",
                 )
             ):
+                # Skip VoteKit non-CVR pref-profile text files and pytest test fixtures inside
+                # code-repo ZIPs (e.g., mggg_VoteKit_main.zip).
+                if (
+                    "cleaned_votekit_pref_profile" in base
+                    or "raw_votekit_format" in base
+                    or ("votekit" in nl and ("/tests/" in nl or "_condensed.csv" in base))
+                    or "/load_ranking_csv/" in nl
+                ):
+                    continue
                 try:
                     raw_member = zf.read(name)
                     if nl.endswith(".gz") or raw_member[:2] == b"\x1f\x8b":
                         raw_member = gzip.decompress(raw_member)
                     elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
                         raw_member = bz2.decompress(raw_member)
-                    lines = open_text_lines_from_bytes(raw_member)
+                    text = decode_text_bytes(raw_member)
+                    lines = text.splitlines(keepends=True)
                 except (ValueError, OSError, EOFError):
                     continue
-                if vendor_format == "dominion_csv_4row" or _sheet_looks_dominion_4row(lines[:8]):
-                    frames.append(
-                        aggregate_dominion_4row_csv(
-                            lines,
-                            source_r2_key=source_r2_key,
-                            source_sha256=source_sha256,
-                            source_trust=source_trust,
-                            jurisdiction_name=jurisdiction_name,
-                            election_label=election_label,
-                            reconciled_vs_official=reconciled_vs_official,
+                try:
+                    if vendor_format == "dominion_csv_4row" and _sheet_looks_dominion_4row(lines):
+                        frames.append(
+                            aggregate_dominion_4row_csv(
+                                lines,
+                                source_r2_key=source_r2_key,
+                                source_sha256=source_sha256,
+                                source_trust=source_trust,
+                                jurisdiction_name=jurisdiction_name,
+                                election_label=election_label,
+                                reconciled_vs_official=reconciled_vs_official,
+                            )
                         )
-                    )
-                else:
-                    frames.append(
-                        aggregate_ess_flat_csv(
-                            lines,
-                            source_r2_key=source_r2_key,
-                            source_sha256=source_sha256,
-                            source_trust=source_trust,
-                            jurisdiction_name=jurisdiction_name,
-                            election_label=election_label,
-                            reconciled_vs_official=reconciled_vs_official,
+                    else:
+                        frames.append(
+                            aggregate_cvr_delimited_lines(
+                                lines,
+                                source_r2_key=source_r2_key,
+                                source_sha256=source_sha256,
+                                source_trust=source_trust,
+                                jurisdiction_name=jurisdiction_name,
+                                election_label=election_label,
+                                reconciled_vs_official=reconciled_vs_official,
+                            )
                         )
-                    )
+                except ValueError:
+                    continue
     if xml_counts:
         frames.append(
             finalize_nist_or_hart_xml_counts(

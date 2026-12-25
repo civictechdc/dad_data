@@ -36,9 +36,9 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     _safe_parse_csv_prefix_line,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
+    aggregate_cvr_delimited_lines,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
-    aggregate_ess_flat_csv,
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
@@ -49,6 +49,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     has_dominion_version_header_cue,
     is_cvr_meta_column,
     is_dominion_4row_header_lines,
+    is_non_cvr_summary_or_log_csv,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
@@ -1064,6 +1065,8 @@ def parse_cvr_path(
     pii_hits = _text_sample_pii_columns(head_block)
     if pii_hits:
         raise ValueError(f"pii_columns_in_cvr:{','.join(pii_hits[:3])}")
+    if is_non_cvr_summary_or_log_csv(head_lines):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
     delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_block)
     if (
         hdr_span >= 3
@@ -1081,7 +1084,7 @@ def parse_cvr_path(
             reconciled_vs_official=eff_reconciled,
         )
     else:
-        df = aggregate_ess_flat_csv(
+        df = aggregate_cvr_delimited_lines(
             line_stream,
             source_r2_key=source_r2_key,
             source_sha256=source_sha256,
@@ -1106,17 +1109,21 @@ def parse_cvr_zip(
     reconciled_vs_official: bool = False,
     extra_quarantine_keys: dict[str, str] | None = None,
     members: Sequence[str] | None = None,
+    _depth: int = 0,
+    _outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
+    | None = None,
 ) -> pd.DataFrame:
-    """Stream-aggregate CVR/RCV members inside a ZIP archive one member at a time."""
-    assert_cvr_source_allowed(
-        source_r2_key,
-        extra_quarantine_keys=extra_quarantine_keys,
-    )
+    """Stream-aggregate CVR/RCV members inside a ZIP archive (incl. bounded nested ZIPs)."""
+    if _depth == 0:
+        assert_cvr_source_allowed(
+            source_r2_key,
+            extra_quarantine_keys=extra_quarantine_keys,
+        )
     frames: list[pd.DataFrame] = []
-    contests: dict[str, str] = {}
-    candidates: dict[str, str] = {}
-    precincts: dict[str, str] = {}
-    groups: dict[str, str] = {}
+    contests: dict[str, str] = dict(_outer_lookups[0]) if _outer_lookups else {}
+    candidates: dict[str, str] = dict(_outer_lookups[1]) if _outer_lookups else {}
+    precincts: dict[str, str] = dict(_outer_lookups[2]) if _outer_lookups else {}
+    groups: dict[str, str] = dict(_outer_lookups[3]) if _outer_lookups else {}
     eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
     eff_label = str(int(cycle)) if cycle > 0 else ""
     eff_reconciled = (
@@ -1179,6 +1186,37 @@ def parse_cvr_zip(
                 ):
                     continue
                 if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
+                    continue
+                if base_no_comp.endswith(".zip") and _depth < 2:
+                    nested_tmp: Path | None = None
+                    try:
+                        _validate_archive_member_path(td_root, name)
+                        with zf.open(name, "r") as zfh:
+                            nested_tmp = _write_stream_to_safe_path(zfh, td_root, name)
+                        nested_df = parse_cvr_zip(
+                            nested_tmp,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            state_abbr=state_abbr,
+                            county_or_jurisdiction=county_or_jurisdiction,
+                            cycle=cycle,
+                            source_trust=source_trust,
+                            reconciled_vs_official=reconciled_vs_official,
+                            extra_quarantine_keys=extra_quarantine_keys,
+                            _depth=_depth + 1,
+                            _outer_lookups=(contests, candidates, precincts, groups),
+                        )
+                        if not nested_df.empty:
+                            frames.append(nested_df)
+                    except ValueError as exc:
+                        if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                            raise
+                        continue
+                    except Exception:
+                        continue
+                    finally:
+                        if nested_tmp is not None:
+                            nested_tmp.unlink(missing_ok=True)
                     continue
                 if not any(
                     base_no_comp.endswith(ext)
@@ -2538,8 +2576,10 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 except Exception:
                     pass
 
-        # Peek up to 5 delimited tabular members to detect hidden Dominion/ES&S CVRs!
+        # Peek up to 5 delimited tabular members to detect hidden Dominion/ES&S CVRs
+        # (and exclude non-CVR summaries/ENR/GEMS/adjudication logs/RLA sheets).
         peeked_tab = 0
+        summary_tab_hits = 0
         for name in tabular_members:
             if name in cvr_members or peeked_tab >= 5:
                 continue
@@ -2550,10 +2590,20 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
             try:
                 raw_head = read_zip_member_head_bytes(zf, name)
                 txt = decode_text_bytes(raw_head)
+                if is_non_cvr_summary_or_log_csv(txt.splitlines(keepends=True)):
+                    summary_tab_hits += 1
+                    continue
                 if _text_sample_looks_cvr(txt):
                     cvr_members.append(name)
             except Exception:
                 continue
+
+        all_peeked_are_summary = (
+            peeked_tab > 0 and summary_tab_hits == peeked_tab and not cvr_members
+        )
+        # Drop filename-matched CVR candidates if every peeked tabular member is a summary/GEMS.
+        if all_peeked_are_summary:
+            cvr_members = []
 
         # Peek up to 3 JSON / XML members for Dominion JSON or Hart/NIST XML CVRs.
         for name in json_members[:3]:
@@ -2596,7 +2646,11 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         cvr_members
         or preflib_members
         or (has_dominion_manifest and (json_members or xml_members))
-        or (is_cvr_key and (tabular_members or json_members or xml_members or preflib_members))
+        or (
+            is_cvr_key
+            and not all_peeked_are_summary
+            and (tabular_members or json_members or xml_members or preflib_members)
+        )
     )
 
     selected_members: list[str] = []
