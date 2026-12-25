@@ -51,6 +51,14 @@ test("every state rate is the sum of its usable offices, with both counts from t
   assert.ok(checked > 2_500, String(checked));
 });
 
+test('a total that is known to be wrong says nothing about its parts', () => {
+  // Louisiana's parishes gave 0 voters taken off the list in 2006, next to thousands taken off for not voting.
+  const parish = { registered: 1000, removed: 0, removedNotVoting: 40 };
+  assert.equal(whyUnusable(parish, 'nonvoting_removal_rate'), 'mismatch');
+  assert.equal(whyUnusable(parish, 'nonvoting_removal_rate', new Set(['removed'] as const)), null);
+  assert.equal(whyUnusable({ ...parish, removed: null }, 'nonvoting_removal_rate'), null);
+});
+
 test('a state counts exactly the counties whose own pages show the rate', () => {
   let checked = 0;
   for (const { year, abbr, where } of everyStateYear()) {
