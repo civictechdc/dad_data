@@ -51,6 +51,11 @@ const COLUMN_WORDS: Record<string, string> = {
 
 const COLUMN = new RegExp(`\\b(${Object.keys(COLUMN_WORDS).sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
 
+/** Says so where a mark rests on our judgment and not on a contradiction. The list's column `basis` has which. */
+export function withBasis(text: string, erratum: Record<string, string>): string {
+  return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: nothing strictly contradicts the filed number.` : text;
+}
+
 export function plainErratum(text: string): string {
   return text
     // "(2022|TX|4802700000: ..." and "Bexar 2012|TX|4802900000: ..." carry the row's code. The words around it name the place.

@@ -70,12 +70,13 @@ export function MethodPage() {
   ];
 
   const test = data.checkTest;
+  const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
   const kinds = [
     {
       name: INCONSISTENT,
       table: 'survey-inconsistent-numbers',
-      body: "Another record contradicts the number, or it can't be true: a part is larger than its total, there are far fewer ballots than votes for president, or two counties hold each other's numbers. We show it with this mark and the reason. We leave it out of rates and totals.",
+      body: "Another record contradicts the number, or it can't be true, or it looks like a known kind of mistake. For example, a part is larger than its total, there are far fewer ballots than votes for president, or two counties hold each other's numbers. We show it with this mark and the reason. We leave it out of rates and totals.",
     },
     {
       name: 'Read as no answer',
@@ -85,7 +86,7 @@ export function MethodPage() {
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing contradicts it. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep using it.",
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing contradicts it. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it can't get this label.",
     },
   ];
 
@@ -153,7 +154,8 @@ export function MethodPage() {
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[75ch]">
             Election offices report these numbers to the federal government, and some are wrong. Being unusual isn't
-            enough for us to call a number a mistake. With one exception, below, something has to contradict it.
+            enough for us to call a number a mistake. We look for something that contradicts it, or for a
+            pattern that a known kind of mistake leaves behind.
           </p>
           <div className="dd-card divide-y divide-[var(--line)]">
             {kinds.map((k) => (
@@ -173,10 +175,12 @@ export function MethodPage() {
           <h3 className="text-[18px] font-semibold m-0 mt-6 mb-2">Where we can be wrong</h3>
           <ul className="m-0 pl-5 space-y-2 text-[15px] text-[var(--ink-soft)] max-w-[80ch]">
             <li>
-              <strong className="text-[var(--ink)]">Some marks are judgment calls.</strong> We also mark a number as
-              inconsistent when it is at least 50 times below what the office usually reports, its other surveys are steady and the rest of its
-              state looks normal. That looks like a typing mistake or a blank, but
-              only the office knows. The reason next to each mark says what we compared.
+              <strong className="text-[var(--ink)]">Some marks are judgment calls.</strong> We also mark some numbers as inconsistent
+              that nothing strictly contradicts, because they look like a known kind of mistake. Examples are an office's number
+              that is at least 50 times below its usual one, an answer that repeats the office's earlier survey, two
+              answers that seem to have traded places, and poll workers that a state seems to have worked out from its number of
+              polling places. Only the offices know. The reason next to each mark says what we compared.
+              {judged > 0 && ` Of the ${n(data.errata.length)} problems in our public list, ${n(judged)} rest on a judgment call, and each of those says so.`}
             </li>
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}

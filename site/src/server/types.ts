@@ -548,6 +548,8 @@ export interface ChangedNumbers extends InconsistentNumbers {
 /** What a place's page says about numbers that are far from the same office's other surveys, and still used. */
 export interface UnusualNumbers {
   note: string;
+  /** The counts that are unusual here, by the name the site's code gives them. */
+  counts: string[];
   numbers: InconsistentNumber[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;

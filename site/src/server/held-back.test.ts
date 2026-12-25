@@ -4,7 +4,8 @@ import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './cor
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
-import { loadUnusual } from './unusual-numbers.js';
+import type { StateMeasureCompare } from './types.js';
+import { loadUnusual, notInSummary, tellUnusual } from './unusual-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
@@ -394,4 +395,15 @@ test('An unusual number that nothing contradicts is told and still used', async 
   }
   // The list is empty until the first release that has it.
   if (store.catalog.datasets.some((d) => d.alias === 'survey-unusual-numbers')) assert.ok(told > 300, `${told} numbers`);
+});
+
+test('A summary never rests on an unusual number, and the measure says so', async () => {
+  const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], places: [] };
+  const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
+  assert.deepEqual([...doubtful], ['mail_rejection_rate']);
+  assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
+  assert.equal(measures[1]!.plainSentence, 'High.');
+  assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
+  assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
 });
