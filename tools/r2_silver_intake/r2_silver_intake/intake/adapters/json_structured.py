@@ -14,7 +14,6 @@ Silver Parquet schemas while skipping control-plane metadata cleanly:
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Sequence
 import gzip
 import json
@@ -1171,6 +1170,56 @@ def _detect_socrata_geom_key(items: Sequence[Any]) -> str | None:
     return None
 
 
+def _extract_nested_area_feature_collection(
+    obj: Any,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Extract a nested ``area`` GeoJSON FeatureCollection (dict or JSON string).
+
+    Supports Verified Voting ``voteEquip_ppEquip_*.json`` files where ``obj["area"]`` is a
+    JSON-encoded FeatureCollection string whose ``features`` field is a dict keyed by ordinal
+    string (``{"0": {"type": "Feature", ...}, ...}``). Returns ``(normalized_fc, meta)``.
+    """
+    if not isinstance(obj, dict) or "area" not in obj:
+        return None, {}
+    area_raw = obj.get("area")
+    if isinstance(area_raw, str):
+        stripped = area_raw.strip()
+        if not stripped.startswith("{"):
+            return None, {}
+        try:
+            area_obj = json.loads(stripped)
+        except json.JSONDecodeError:
+            return None, {}
+    elif isinstance(area_raw, dict):
+        area_obj = area_raw
+    else:
+        return None, {}
+
+    if not isinstance(area_obj, dict) or area_obj.get("type") != "FeatureCollection":
+        return None, {}
+    feats_raw = area_obj.get("features")
+    if isinstance(feats_raw, dict):
+        feat_list = [v for v in feats_raw.values() if isinstance(v, dict)]
+    elif isinstance(feats_raw, list):
+        feat_list = [v for v in feats_raw if isinstance(v, dict)]
+    else:
+        return None, {}
+    if not feat_list:
+        return None, {}
+
+    # Preserve compact top-level metadata without duplicating the multi-MB area/map blobs.
+    meta: dict[str, Any] = {}
+    for k, v in obj.items():
+        if k in ("area", "map", "legend_codes", "popover_codes", "header"):
+            continue
+        if v is None or isinstance(v, (str, int, float, bool)):
+            meta[k] = v
+    normalized_fc: dict[str, Any] = {"type": "FeatureCollection", "features": feat_list}
+    if "crs" in area_obj:
+        normalized_fc["crs"] = area_obj["crs"]
+    return normalized_fc, meta
+
+
 def parse_esri_json_to_geojson_df(
     raw: bytes | dict[str, Any] | list[Any],
     *,
@@ -1189,14 +1238,24 @@ def parse_esri_json_to_geojson_df(
     top_crs = ""
     truncation_gap: dict[str, Any] | None = None
 
-    if (
+    nested_fc, nested_meta = _extract_nested_area_feature_collection(obj)
+    if nested_fc is not None:
+        clean_meta = _scrub_nested_drop_keys(nested_meta, drop_norm)
+        top_crs = extract_geojson_crs(nested_fc)
+        for feat in nested_fc["features"]:
+            raw_p = feat.get("properties") if isinstance(feat.get("properties"), dict) else {}
+            merged_p = {**clean_meta, **raw_p} if isinstance(clean_meta, dict) else dict(raw_p)
+            geom = feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
+            features.append((feat, merged_p, geom))
+        obj = nested_fc
+    elif (
         isinstance(obj, dict)
         and obj.get("type") == "Topology"
         and isinstance(obj.get("objects"), dict)
     ):
         obj = topojson_to_geojson(obj)
 
-    if isinstance(obj, dict):
+    if isinstance(obj, dict) and not features:
         top_crs = extract_geojson_crs(obj)
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
             for feat in obj["features"]:
@@ -1329,12 +1388,18 @@ def parse_esri_json_to_geojson_df(
 
 
 def _dedup_table_columns(raw_cols: Sequence[Any]) -> list[str]:
-    seen: Counter[str] = Counter()
+    used: set[str] = set()
     out: list[str] = []
     for idx, col in enumerate(raw_cols):
         base = normalize_col_name(str(col)) or f"col_{idx}"
-        seen[base] += 1
-        out.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+        cand = base
+        if cand in used:
+            n = 2
+            while f"{base}_{n}" in used:
+                n += 1
+            cand = f"{base}_{n}"
+        used.add(cand)
+        out.append(cand)
     return out
 
 
@@ -1602,6 +1667,36 @@ def _extract_tabular_records(
             cols = list(dict.fromkeys(k for r in merged_rows for k in r))
             return cols, merged_rows, False
 
+    # 5c. Dict-of-envelopes unwinding (e.g. OpenStates {"states": {"Arizona": {"results": [...]}}})
+    for outer_k, outer_v in cleaned_obj.items():
+        if not isinstance(outer_v, dict) or len(outer_v) < 2:
+            continue
+        env_rows: list[dict[str, Any]] = []
+        matched_envs = 0
+        for part_k, env_v in outer_v.items():
+            if not isinstance(env_v, dict):
+                continue
+            inner_list: list[dict[str, Any]] | None = None
+            for ik in ("results", "data", "items", "records", "rows", "bills", "entries"):
+                cand_l = env_v.get(ik)
+                if isinstance(cand_l, list) and cand_l:
+                    dict_l = [r for r in cand_l if isinstance(r, dict)]
+                    if dict_l and len(dict_l) >= len(cand_l) // 2:
+                        inner_list = dict_l
+                        break
+            if inner_list is None:
+                continue
+            matched_envs += 1
+            for rec in _flatten_row_dicts(inner_list, drop_norm=drop_norm):
+                if "_partition_key" not in rec:
+                    env_rows.append({"_partition_key": str(part_k), **rec})
+                else:
+                    env_rows.append(rec)
+        if matched_envs >= 2 and env_rows:
+            _ = outer_k
+            cols = list(dict.fromkeys(k for r in env_rows for k in r))
+            return cols, env_rows, False
+
     # 6. Largest arbitrary top-level list[dict]
     best_list: list[dict[str, Any]] = []
     for val in cleaned_obj.values():
@@ -1798,6 +1893,9 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
     if isinstance(obj, dict):
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
             return "esri_gis"
+        nested_fc, _ = _extract_nested_area_feature_collection(obj)
+        if nested_fc is not None:
+            return "esri_gis"
         if obj.get("type") == "Topology" and isinstance(obj.get("objects"), dict):
             return "esri_gis"
         feats = obj.get("features")
@@ -1852,13 +1950,18 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
 def extract_json_property_keys(raw: bytes | dict[str, Any] | list[Any]) -> list[str]:
     """Collect the union of property/attribute keys across GeoJSON/TopoJSON/Esri/Socrata GIS."""
     obj = _load_json_payload(raw)
-    if (
+    nested_fc, nested_meta = _extract_nested_area_feature_collection(obj)
+    extra_keys: set[str] = set()
+    if nested_fc is not None:
+        extra_keys.update(str(k) for k in nested_meta)
+        obj = nested_fc
+    elif (
         isinstance(obj, dict)
         and obj.get("type") == "Topology"
         and isinstance(obj.get("objects"), dict)
     ):
         obj = topojson_to_geojson(obj)
-    keys: set[str] = set()
+    keys: set[str] = set(extra_keys)
     items: list[Any] = []
     if isinstance(obj, dict) and isinstance(obj.get("features"), list):
         items = obj["features"]

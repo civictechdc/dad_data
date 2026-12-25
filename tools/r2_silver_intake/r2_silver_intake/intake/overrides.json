@@ -119,5 +119,15 @@
     "match_glob": "*harvest_summary*.json",
     "format": "text_doc",
     "reason": "Confirmed non-tabular documentation, license, or harvest control artifact; exclude from tabular Silver ingestion."
+  },
+  {
+    "match_glob": "*loc_wi_dane_madison*Districts_MapServer_3*",
+    "format": "geojson_allow_null_geometries",
+    "reason": "Madison WI school districts MapServer/3 upstream contains 8/72 null-geometry rows (OBJECTID 1025..1032) with Shape.STArea() == 0."
+  },
+  {
+    "match_glob": "*loc_wi_dane_madison*districts_mapserver_3*",
+    "format": "geojson_allow_null_geometries",
+    "reason": "Madison WI school districts MapServer/3 upstream contains 8/72 null-geometry rows (OBJECTID 1025..1032) with Shape.STArea() == 0."
   }
 ]

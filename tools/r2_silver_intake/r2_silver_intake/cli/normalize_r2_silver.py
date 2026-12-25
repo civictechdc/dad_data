@@ -98,8 +98,10 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
+    read_csv_text_strict,
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
+    unwrap_dataframe_formula_literals,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.pii_policy import (
@@ -367,13 +369,19 @@ def _is_row_admissible(
 
 
 def _deduplicate_columns(raw_cols: Sequence[Any]) -> list[str]:
-    """Normalize and deduplicate column names cleanly without dropping columns."""
-    seen: Counter[str] = Counter()
+    """Normalize and deduplicate column names cleanly without dropping or colliding."""
+    used: set[str] = set()
     out: list[str] = []
     for idx, col in enumerate(raw_cols):
         base = normalize_col_name(str(col)) or f"col_{idx}"
-        seen[base] += 1
-        out.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+        cand = base
+        if cand in used:
+            suffix = 2
+            while f"{base}_{suffix}" in used:
+                suffix += 1
+            cand = f"{base}_{suffix}"
+        used.add(cand)
+        out.append(cand)
     return out
 
 
@@ -954,6 +962,7 @@ def run_tabular_cluster_family(
                         break
                 raw_path = tmp_root / f"item{suffix}"
                 file_subtotals = 0
+                tar_skipped: list[dict[str, Any]] = []
                 try:
                     _fetch_or_reuse_raw(
                         client,
@@ -964,14 +973,36 @@ def run_tabular_cluster_family(
                         corpora_root=corpora_root,
                     )
                     if family == "tabular":
-                        df, read_stats = _read_delimited_bytes(
-                            raw_path.read_bytes(),
-                            delimiter=str(row.get("delimiter") or ""),
-                            header_row_index=int(row.get("header_row_index") or 0),
-                            encoding=str(row.get("encoding") or ""),
-                            r2_key=rk,
-                            return_stats=True,
-                        )
+                        raw_bytes = raw_path.read_bytes()
+                        try:
+                            df, read_stats = _read_delimited_bytes(
+                                raw_bytes,
+                                delimiter=str(row.get("delimiter") or ""),
+                                header_row_index=int(row.get("header_row_index") or 0),
+                                encoding=str(row.get("encoding") or ""),
+                                r2_key=rk,
+                                return_stats=True,
+                            )
+                        except ValueError as exc:
+                            err_s = str(exc)
+                            if (
+                                "csv_bad_lines_blocked" in err_s
+                                or "Expected " in err_s
+                                or "saw " in err_s
+                            ):
+                                text = decode_text_bytes(
+                                    raw_bytes,
+                                    hint_encoding=str(row.get("encoding") or ""),
+                                )
+                                df, read_stats = read_csv_text_strict(
+                                    text,
+                                    r2_key=rk,
+                                    delimiter=str(row.get("delimiter") or "") or None,
+                                    max_bad_rows=0,
+                                )
+                            else:
+                                raise
+                        df = unwrap_dataframe_formula_literals(df)
                         c_bad_rows += int(read_stats.get("bad_rows") or 0)
                     elif family == "excel":
                         sheets = read_excel_workbook_calamine(raw_path)
@@ -996,7 +1027,7 @@ def run_tabular_cluster_family(
                         )
                     else:
                         tar_stats: dict[str, int] = {}
-                        df, _ = stream_tar_csv_bundle(
+                        df, tar_skipped = stream_tar_csv_bundle(
                             raw_path,
                             source_r2_key=rk,
                             stats_out=tar_stats,
@@ -1009,10 +1040,22 @@ def run_tabular_cluster_family(
                     raw_path.unlink(missing_ok=True)
 
                 if df.empty:
-                    reason = "only_subtotal_rows" if file_subtotals > 0 else "empty_table"
+                    if file_subtotals > 0:
+                        reason = "only_subtotal_rows"
+                    elif any(s.get("reason") == "pii_member_blocked" for s in tar_skipped):
+                        pii_quarantined_runtime.append(rk)
+                        reason = "pii_col_gate"
+                    elif any(
+                        str(s.get("reason") or "").startswith("ballot_level_cvr_")
+                        for s in tar_skipped
+                    ):
+                        reason = "cvr_ballot_level_blocked"
+                    else:
+                        reason = "empty_table"
                     skipped.append({"r2_key": rk, "reason": reason})
                     continue
 
+                df = unwrap_dataframe_formula_literals(df)
                 df = _coerce_frame_to_arrow_strings(df)
                 col_set = set(df.columns)
                 if (

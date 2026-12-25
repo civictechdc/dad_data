@@ -205,6 +205,53 @@ _PUBLIC_CANDIDATE_MARKERS: tuple[str, ...] = (
     "fec_",
 )
 
+# Aggregate EAC EAVS / NVRA statistical reports (only when zero real personal ID cols exist).
+_PUBLIC_EAVS_NVRA_STATS_MARKERS: tuple[str, ...] = (
+    "eavs-2012",
+    "eavs_2012",
+    "eavs-2016",
+    "eavs_2016",
+    "eavs_2024",
+    "eavs-2024",
+    "7-dmv-voter-registr",
+    "7_dmv_voter_registr",
+    "5-a-covr-agency",
+    "5_a_covr_agency",
+    "2024_gen_stats_report",
+    "/nvra/",
+)
+
+# Census 2020 statistical name frequency prior tables (single name column only, never paired).
+_CENSUS_NAME_PRIORS_MARKERS: tuple[str, ...] = (
+    "names2020_firstnames",
+    "names2020_lastnames",
+    "census_2020_first_last_name_priors",
+)
+
+# Aggregate EAVS/NVRA question & renewal metric columns safe ONLY in aggregate stats reports.
+_EAVS_NVRA_BENIGN_COL_RE = re.compile(
+    r"^(?:email|telephone|phone|office_?email|office_?phone|"
+    r"(?:question_removed_|formula_)?b\d+_?email(?:_[a-z0-9]+)?|"
+    r".*_exchange_email|.*_agency_email|"
+    r"provisional_ballots_no_dl_number|"
+    r".*_renewals_.*driver_?s?_?lic(?:ense)?.*)$",
+    re.IGNORECASE,
+)
+_EAVS_NVRA_DL_AGG_RE = re.compile(
+    r"^(?:provisional_ballots_no_dl_number|.*_renewals_.*driver_?s?_?lic(?:ense)?.*)$",
+    re.IGNORECASE,
+)
+_MOBILE_HOME_COL_RE = re.compile(r"(^|_)mobile_homes?($|_)", re.IGNORECASE)
+_OTHER_CONTACT_OR_ID_RE = re.compile(
+    r"(^|_)(phone|tel|telephone|cell|email|e_mail|ssn\d*|dob|date_of_birth|birth_year)($|_)",
+    re.IGNORECASE,
+)
+
+# Election-metadata full-name columns that never identify individual voters/filers.
+_BENIGN_ELECTION_META_COLS: frozenset[str] = frozenset(
+    {"contest_full_name", "office_full_name", "race_full_name"}
+)
+
 # Explicit public election office phone/contact columns safe on any non-blocked public dataset.
 _EXPLICIT_PUBLIC_OFFICE_CONTACT_RE = re.compile(
     r"^(county_?auditor_?phone|clerk_?phone|cbec_?phone|ec_\d+_phone|"
@@ -217,10 +264,12 @@ _EXPLICIT_PUBLIC_OFFICE_CONTACT_RE = re.compile(
 # Context-gated public office / polling / directory / candidate contact columns.
 _CONTEXT_PUBLIC_CONTACT_RE = re.compile(
     r"^(poc_?email|pocemail|poc_?name|pocname|poc_?phone|pocphone|"
-    r"phone|telephone|phone_?num(?:ber)?|campaign_?telephone|campaign_?phone|"
-    r"campaign_?email|email|email_?address|e_?mail|contact_?phone|contact_?email|"
-    r"contact_?name|street_?address|mailing_?address|site_?address|location_?address|"
-    r"facility_?address)$",
+    r"phone|phone_?\d+|telephone|campaign_?telephone|campaign_?phone|"
+    r"campaign_?email|email|email_?\d+|email_?address|e_?mail|"
+    r"tc_?email|clerk_?email|deputy_?email|municipal_?email|town_?email|county_?email|"
+    r"contact_?phone|contact_?email|contact_?name|"
+    r"street_?address|mailing_?address|site_?address|location_?address|"
+    r"facility_?address|office_?mail_?add\w*|office_?loc_?add\w*|office_?phone|office_?email)$",
     re.IGNORECASE,
 )
 
@@ -317,15 +366,22 @@ def classify_pii_columns(
         }
 
     # 2. Hard path/key block for individual voter/provisional/repair/donor/filer records.
+    # Exception: RI aggregate municipality provisional ballot reports with zero PII columns.
     blocked_path = _match_hard_block_path(r2_key, source_group)
     if blocked_path:
-        return {
-            "admissible": False,
-            "real_pii_cols": all_pii_candidates,
-            "benign_cols": [],
-            "drop_cols": [],
-            "reason": f"blocked_path:{blocked_path}",
-        }
+        is_ri_agg_provisional = (
+            blocked_path == "provisional_"
+            and "provisional_ballot_report" in r2_key.lower()
+            and not all_pii_candidates
+        )
+        if not is_ri_agg_provisional:
+            return {
+                "admissible": False,
+                "real_pii_cols": all_pii_candidates,
+                "benign_cols": [],
+                "drop_cols": [],
+                "reason": f"blocked_path:{blocked_path}",
+            }
 
     hay = f"{r2_key} {source_group}".lower()
     is_law_dataset = _has_any_marker(hay, _LAW_DATASET_MARKERS)
@@ -334,6 +390,8 @@ def classify_pii_columns(
     )
     is_public_office_or_dir = _has_any_marker(hay, _PUBLIC_OFFICE_OR_DIR_MARKERS)
     is_public_candidate = _has_any_marker(hay, _PUBLIC_CANDIDATE_MARKERS)
+    is_eavs_nvra_stats = _has_any_marker(hay, _PUBLIC_EAVS_NVRA_STATS_MARKERS)
+    is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
 
     real_pii_cols: list[str] = []
     benign_cols: list[str] = []
@@ -343,9 +401,25 @@ def classify_pii_columns(
     has_first_and_last = any(n in ("first_name", "firstname") for n in norm_set) and any(
         n in ("last_name", "lastname") for n in norm_set
     )
+    # Fail-closed guard for EAVS/NVRA aggregate stats: disable allowance if ANY real personal
+    # identifier column (other than aggregate DL renewal/provisional count metrics) is present.
+    has_disqualifying_real_pii = (
+        any(_HARD_REAL_PII_COL_RE.search(n) and not _EAVS_NVRA_DL_AGG_RE.match(n) for n in norm_set)
+        or ("voter_id" in norm_set)
+        or has_first_and_last
+    )
 
     for raw, norm in norm_pairs:
         if not _is_pii_candidate(raw, norm):
+            continue
+
+        # 3a. Aggregate EAVS/NVRA DL renewal & provisional-count metrics (never personal IDs).
+        if (
+            is_eavs_nvra_stats
+            and not has_disqualifying_real_pii
+            and _EAVS_NVRA_DL_AGG_RE.match(norm)
+        ):
+            benign_cols.append(raw)
             continue
 
         # 3. Hard personal identifier columns (NEVER rescued).
@@ -356,6 +430,33 @@ def classify_pii_columns(
         # 4a. Technical IP metadata or ArcGIS/GIS system audit columns -> drop_cols.
         if _DROP_IP_COL_RE.match(norm) or _DROP_GIS_AUDIT_COL_RE.match(norm):
             drop_cols.append(raw)
+            continue
+
+        # 4a-bis. Benign property-tax "mobile_home(s)" and election metadata full-name columns.
+        if _MOBILE_HOME_COL_RE.search(norm) and not _OTHER_CONTACT_OR_ID_RE.search(norm):
+            benign_cols.append(raw)
+            continue
+        if norm in _BENIGN_ELECTION_META_COLS:
+            benign_cols.append(raw)
+            continue
+
+        # 4a-ter. Aggregate EAVS/NVRA question/agency/office-contact metrics (zero personal IDs).
+        if (
+            is_eavs_nvra_stats
+            and not has_disqualifying_real_pii
+            and _EAVS_NVRA_BENIGN_COL_RE.match(norm)
+        ):
+            benign_cols.append(raw)
+            continue
+
+        # 4a-quater. Census 2020 single-column name frequency priors (never paired first+last).
+        if (
+            is_census_name_priors
+            and not has_first_and_last
+            and not has_disqualifying_real_pii
+            and norm in ("first_name", "firstname", "last_name", "lastname")
+        ):
+            benign_cols.append(raw)
             continue
 
         # 4b. Law / statute Voter ID boolean flag columns.
@@ -461,6 +562,8 @@ def _safe_silver_alias(col_norm: str, idx: int) -> str:
         (r"phone", "office_tel"),
         (r"mobile", "office_line"),
         (r"cell", "office_line"),
+        (r"driver_?s?_?lic(?:ense)?", "motor_agency_card"),
+        (r"dl_?num(?:ber)?", "ident_doc_metric"),
         (r"street_?addr(?:ess)?", "site_location_line"),
         (r"mail(?:ing)?_?addr(?:ess)?", "public_post_box"),
         (r"staff_?name", "office_role_label"),

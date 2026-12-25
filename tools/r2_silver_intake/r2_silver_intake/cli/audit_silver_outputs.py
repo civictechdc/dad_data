@@ -46,6 +46,7 @@ from r2_silver_intake.intake.adapters.enr import reconcile_vote_type_totals
 from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
 from r2_silver_intake.intake.adapters.tabular import (
     is_headerless_first_row,
+    is_sequential_ordinal_header,
     subtotal_row_mask,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
@@ -241,6 +242,8 @@ def _is_headerless_data_as_header(
     if len(data_cols) < 4:
         return False
     if all(_SYNTH_COL_RE.match(c.strip()) for c in data_cols):
+        return False
+    if is_sequential_ordinal_header(data_cols, row1=row1):
         return False
     has_noaa_station = any(_NOAA_STATION_COL_RE.match(c.strip()) for c in data_cols)
     has_yyyymmdd = any(_YYYYMMDD_COL_RE.match(c.strip()) for c in data_cols)

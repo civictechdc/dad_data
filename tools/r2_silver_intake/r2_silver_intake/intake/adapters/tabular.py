@@ -18,7 +18,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
-from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
+from r2_silver_intake.intake.pii_policy import (
+    classify_pii_columns,
+    normalize_policy_col_name,
+    sanitize_dataframe_for_silver,
+)
 from r2_silver_intake.intake.schema_probe import (
     CsvDialectProbe,
     probe_csv_dialect_and_header,
@@ -43,6 +47,35 @@ _CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
 _NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
 _PURE_NUMBER_RE = re.compile(
     r"^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$"
+)
+_PLAIN_NONNEG_INT_RE = re.compile(r"^\d+$")
+_EXCEL_FORMULA_STR_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
+_NUMBERED_FORM_ITEM_RE = re.compile(r"^\d+[.)]$")
+_STATE_ZIP_TAIL_RE = re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$")
+_SC_PRECINCT_CONT_RE = re.compile(r"^\s*(?:ward|box)\b", re.IGNORECASE)
+_US_STATE_2_RE = re.compile(r"^[A-Z]{2}$")
+_US_ZIP_RE = re.compile(r"^\d{5}(?:-\d{4})?$")
+_SEMANTIC_HEADER_TOKENS: frozenset[str] = frozenset(
+    {
+        "name",
+        "txt_name",
+        "text",
+        "total",
+        "totals",
+        "democratic",
+        "republican",
+        "undeclared",
+        "round_summary",
+        "ballot_number",
+        "info_supp",
+        "county",
+        "precinct",
+        "office",
+        "candidate",
+        "district",
+        "party",
+        "state",
+    }
 )
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _ARLO_BANNER_RE = re.compile(r"^\s*#{4,}\s*(.*?)\s*#{4,}\s*$")
@@ -154,10 +187,95 @@ def _is_pure_number_cell(value: Any) -> bool:
     return _PURE_NUMBER_RE.match(s) is not None
 
 
+def unwrap_excel_formula_literal(value: Any) -> Any:
+    """Unwrap Excel text-formula wrappers like ``="1322/1322"`` (unescaping ``""`` -> ``"``)."""
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped.startswith("="):
+        return value
+    m = _EXCEL_FORMULA_STR_RE.match(stripped)
+    if m is None:
+        return value
+    return m.group(1).replace('""', '"')
+
+
+def unwrap_dataframe_formula_literals(df: pd.DataFrame) -> pd.DataFrame:
+    """Strip Excel ``="..."`` formula wrappers from all string/object columns in ``df``."""
+    if df.empty:
+        return df
+    out = df
+    copied = False
+    for col in df.columns:
+        ser = df[col]
+        if not (pd.api.types.is_string_dtype(ser) or pd.api.types.is_object_dtype(ser)):
+            continue
+        has_eq = ser.dropna().astype(str).str.lstrip().str.startswith("=").any()
+        if not has_eq:
+            continue
+        if not copied:
+            out = df.copy()
+            copied = True
+        out[col] = ser.map(unwrap_excel_formula_literal)
+    return out
+
+
 def _is_year_header_token(token: str) -> bool:
     """Return True for clean 4-digit calendar year labels like ``2020`` (avoid headerless FP)."""
     s = token.strip()
     return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
+
+
+def is_sequential_ordinal_header(
+    row0: Sequence[Any],
+    row1: Sequence[Any] | None = None,
+) -> bool:
+    """Return True for headers with sequential small-integer round/district/ballot labels.
+
+    Matches headers like ``['round_summary', '1', '2', '3', '4', 'total']``,
+    ``['ballot_number', '26', ..., '32']``, ``['unnamed:_0', 'democratic', ..., '1', '2', '3']``,
+    or ``['al', 'b', '0', 'name', 'txt_name', 'text', 'info_supp', 'c']`` while continuing to
+    reject numbered form rows (``1)``), comma-formatted counts (``42,474``), and data rows whose
+    col-0 non-numeric label repeats in ``row1``.
+    """
+    r0 = ["" if (v is None or pd.isna(v)) else str(v).strip() for v in row0]
+    if len(r0) < 3:
+        return False
+    if r0[0] and _NUMBERED_FORM_ITEM_RE.match(r0[0]):
+        return False
+
+    non_empty = [c for c in r0 if c]
+    if len(non_empty) < 3:
+        return False
+
+    num_cells = [c for c in non_empty if _is_pure_number_cell(c)]
+    if not num_cells:
+        return False
+    # All numeric cells in an ordinal header must be plain non-negative integers <= 200.
+    if not all(_PLAIN_NONNEG_INT_RE.match(c) for c in num_cells):
+        return False
+    int_vals = [int(c) for c in num_cells]
+    if any(v > 200 for v in int_vals):
+        return False
+
+    text_cells = [c for c in non_empty if not _is_pure_number_cell(c)]
+    if not text_cells:
+        return False
+
+    if row1 is not None and len(row1) > 0:
+        r1_0 = "" if (row1[0] is None or pd.isna(row1[0])) else str(row1[0]).strip()
+        if r0[0] and not _is_pure_number_cell(r0[0]) and r0[0].lower() == r1_0.lower():
+            return False
+
+    if len(int_vals) >= 2 and all(b - a == 1 for a, b in zip(int_vals, int_vals[1:], strict=False)):
+        return True
+
+    if len(int_vals) == 1 and int_vals[0] <= 10:
+        norm_tokens = {normalize_policy_col_name(c) for c in text_cells}
+        if norm_tokens & _SEMANTIC_HEADER_TOKENS:
+            return True
+
+    return False
 
 
 def _coarse_val_type(cell: str) -> str:
@@ -218,6 +336,10 @@ def is_headerless_first_row(
             a == b for a, b in zip(types0, types1, strict=True) if a != "empty" and b != "empty"
         )
 
+    if r0[0] and _NUMBERED_FORM_ITEM_RE.match(r0[0]):
+        if any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in r0[1:]):
+            return True
+
     if sum(1 for c in r0 if c) < 4:
         return False
 
@@ -240,6 +362,9 @@ def is_headerless_first_row(
             )
         if not repeated_code_with_r1:
             return False
+
+    if is_sequential_ordinal_header(r0, row1=r1):
+        return False
 
     if (num_count0 / len(r0)) >= 0.40:
         return True
@@ -688,15 +813,36 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 20) ->
 
 
 def _dedupe_excel_header_names(raw_row: Sequence[Any]) -> list[str]:
-    seen: Counter[str] = Counter()
+    used: set[str] = set()
     cols: list[str] = []
     for idx, val in enumerate(raw_row):
         base = "" if pd.isna(val) else str(val).strip()
         if not base:
             base = f"Unnamed: {idx}"
-        seen[base] += 1
-        cols.append(base if seen[base] == 1 else f"{base}.{seen[base] - 1}")
+        cand = base
+        if cand in used:
+            n = 1
+            while f"{base}.{n}" in used:
+                n += 1
+            cand = f"{base}.{n}"
+        used.add(cand)
+        cols.append(cand)
     return cols
+
+
+def _is_excel_headerless_form_row(
+    hdr_cells: Sequence[str],
+    next_cells: Sequence[str] | None,
+) -> bool:
+    """Detect headerless numbered-form Excel sheets (e.g. AR ballot disposition ``1), 895``)."""
+    first = hdr_cells[0].strip() if hdr_cells else ""
+    if first and _NUMBERED_FORM_ITEM_RE.match(first):
+        next_first = next_cells[0].strip() if next_cells else ""
+        if next_first and _NUMBERED_FORM_ITEM_RE.match(next_first):
+            return True
+        if any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in hdr_cells if c):
+            return True
+    return is_headerless_first_row(hdr_cells, row1=next_cells)
 
 
 def _normalize_excel_sheet_with_stats(
@@ -737,9 +883,28 @@ def _normalize_excel_sheet_with_stats(
             ),
         )
 
-    hdr_span = detect_excel_header_span(raw_df, hdr_idx)
-    cols = collapse_excel_header_rows(raw_df, hdr_idx, hdr_span)
-    raw_body = raw_df.iloc[hdr_idx + hdr_span :].copy()
+    hdr_cells = [_cell_str(v) for v in raw_df.iloc[hdr_idx].tolist()]
+    next_non_blank_idx = next(
+        (
+            k
+            for k in range(hdr_idx + 1, min(len(raw_df), hdr_idx + 10))
+            if any(_cell_str(v) for v in raw_df.iloc[k].tolist())
+        ),
+        None,
+    )
+    next_cells = (
+        [_cell_str(v) for v in raw_df.iloc[next_non_blank_idx].tolist()]
+        if next_non_blank_idx is not None
+        else None
+    )
+    if _is_excel_headerless_form_row(hdr_cells, next_cells):
+        hdr_span = 0
+        cols = [f"col_{i}" for i in range(int(raw_df.shape[1]))]
+        raw_body = raw_df.iloc[hdr_idx:].copy()
+    else:
+        hdr_span = detect_excel_header_span(raw_df, hdr_idx)
+        cols = collapse_excel_header_rows(raw_df, hdr_idx, hdr_span)
+        raw_body = raw_df.iloc[hdr_idx + hdr_span :].copy()
     raw_body.columns = cols
     raw_body_len = len(raw_body)
 
@@ -778,6 +943,7 @@ def _normalize_excel_sheet_with_stats(
         data = data.loc[:, keep_cols]
 
     data, footer_rows = trim_excel_footer_rows(data)
+    data = unwrap_dataframe_formula_literals(data)
     receipt = ExcelSheetRegionReceipt(
         sheet_name=sheet_name,
         role="data",
@@ -1081,14 +1247,133 @@ def strip_leading_hash_header(col: str) -> str:
 
 
 def _make_unique_col_names(cols: Sequence[str]) -> list[str]:
-    seen: Counter[str] = Counter()
+    used: set[str] = set()
     out: list[str] = []
     for idx, c in enumerate(cols):
         cleaned = strip_leading_hash_header(c) if idx == 0 else c.strip()
         base = cleaned if cleaned else f"col_{idx}"
-        seen[base] += 1
-        out.append(base if seen[base] == 1 else f"{base}.{seen[base] - 1}")
+        cand = base
+        if cand in used:
+            n = 1
+            while f"{base}.{n}" in used:
+                n += 1
+            cand = f"{base}.{n}"
+        used.add(cand)
+        out.append(cand)
     return out
+
+
+def repair_unquoted_interior_commas(
+    row: list[str],
+    col_names: Sequence[str],
+) -> list[str] | None:
+    """Deterministically repair known unquoted interior-comma rows without dropping data.
+
+    Supports:
+    - 7-column ``(..., address, city, state, zip)`` rows split to width 8 where the final 3
+      fields confirm ``CITY, ST, ZIP`` (merges ``row[3] + ',' + row[4]``).
+    - 6-column ``(county_code, county_name, precinct_code, precinct_name, polling_location,
+      polling_location_address)`` rows split to width 7 or 8 where the final field ends with
+      ``ST ZIP`` (merges ``Ward``/``Box`` continuations into ``precinct_name`` and remaining
+      interior parts into ``polling_location``).
+    """
+    expected = len(col_names)
+    got = len(row)
+    if got <= expected:
+        return None
+    norm_cols = [normalize_policy_col_name(c) for c in col_names]
+
+    if (
+        expected == 7
+        and got == 8
+        and norm_cols[-4:] == ["address", "city", "state", "zip"]
+        and row[5].strip()
+        and _US_STATE_2_RE.match(row[6].strip())
+        and _US_ZIP_RE.match(row[7].strip())
+    ):
+        return [*row[:3], f"{row[3]},{row[4]}", *row[5:]]
+
+    if (
+        expected == 6
+        and got in (7, 8)
+        and norm_cols
+        == [
+            "county_code",
+            "county_name",
+            "precinct_code",
+            "precinct_name",
+            "polling_location",
+            "polling_location_address",
+        ]
+        and _STATE_ZIP_TAIL_RE.search(row[-1])
+    ):
+        interior = row[3:-1]
+        precinct_parts = [interior[0]]
+        pos = 1
+        # Keep at least one part for polling_location.
+        while pos < len(interior) - 1 and _SC_PRECINCT_CONT_RE.match(interior[pos]):
+            precinct_parts.append(interior[pos])
+            pos += 1
+        loc_parts = interior[pos:]
+        if not loc_parts:
+            return None
+        repaired = [
+            row[0],
+            row[1],
+            row[2],
+            ",".join(precinct_parts),
+            ",".join(loc_parts),
+            row[-1],
+        ]
+        return repaired if len(repaired) == 6 else None
+
+    return None
+
+
+def _is_multipage_electionware_report(
+    text: str,
+    non_blank_rows: Sequence[Sequence[str]],
+) -> bool:
+    if len(non_blank_rows) < 10:
+        return False
+    widths = {len(r) for r in non_blank_rows}
+    if len(widths) != 2:
+        return False
+    min_w, max_w = min(widths), max(widths)
+    if min_w < 4 or max_w <= min_w:
+        return False
+    first_cell = (non_blank_rows[0][0] if non_blank_rows[0] else "").strip().lower()
+    if "summary results report" not in first_cell:
+        return False
+    return "report generated with electionware" in text.lower()
+
+
+_CVR_MEMBER_BASENAME_RE = re.compile(
+    r"(?:cvr_?export|vote_?cast_?record|cast_?vote_?record)",
+    re.IGNORECASE,
+)
+
+
+def _is_cvr_member_name_or_cols(
+    member_name: str,
+    columns: Sequence[Any],
+    *,
+    sheet_name: str = "",
+) -> bool:
+    """Return True when a tar member (CSV/Excel) is a ballot-level CVR export."""
+    base = member_name.replace("\\", "/").rsplit("/", 1)[-1]
+    if _CVR_MEMBER_BASENAME_RE.search(base):
+        return True
+    if sheet_name.strip().lower() == "marked sheet":
+        return True
+    col_norm = {normalize_policy_col_name(c) for c in columns}
+    if col_norm & _PARQUET_FORBIDDEN_CVR_COLS:
+        return True
+    if "ballot_id" in col_norm and (col_norm & _PARQUET_BALLOT_ID_COOCCUR_COLS):
+        return True
+    if "sheet_id" in col_norm and (col_norm & _PARQUET_SHEET_ID_COOCCUR_COLS):
+        return True
+    return False
 
 
 def read_csv_text_strict(
@@ -1157,6 +1442,52 @@ def read_csv_text_strict(
             "has_trailing_comma": info.has_trailing_comma,
         }
 
+    # Multipage Electionware Summary Results Reports mix page-1 width (e.g. 7) with pages 2+ (14).
+    if has_header is None and _is_multipage_electionware_report(text, non_blank_rows):
+        max_w = max(len(r) for r in non_blank_rows)
+        col_names = [f"col_{i}" for i in range(max_w)]
+        accepted = [
+            [unwrap_excel_formula_literal(c) for c in r] + [""] * (max_w - len(r))
+            for r in non_blank_rows
+        ]
+        return pd.DataFrame(accepted, columns=col_names, dtype=str), {
+            "raw_rows": len(non_blank_rows),
+            "silver_rows": len(accepted),
+            "banner_rows": 0,
+            "header_rows": 0,
+            "blank_rows": blank_rows,
+            "bad_rows": 0,
+            "delimiter": eff_delim,
+            "has_header": False,
+            "has_trailing_comma": False,
+        }
+
+    # Re-verify row 0 on full multiline CSV records (catches embedded newlines like NYC Recap).
+    if (
+        has_header is None
+        and eff_has_header
+        and len(non_blank_rows) >= 2
+        and len(non_blank_rows[0]) >= 4
+        and len(non_blank_rows[0]) == len(non_blank_rows[1])
+        and is_headerless_first_row(non_blank_rows[0], row1=non_blank_rows[1])
+    ):
+        eff_has_header = False
+        hdr_idx = 0
+
+    if eff_has_header:
+        if hdr_idx >= len(non_blank_rows):
+            raise ValueError(
+                f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
+            )
+        header_row = non_blank_rows[hdr_idx]
+        next_row = non_blank_rows[hdr_idx + 1] if hdr_idx + 1 < len(non_blank_rows) else None
+        if (
+            has_header is None
+            and len(header_row) >= 4
+            and is_headerless_first_row(header_row, row1=next_row)
+        ):
+            eff_has_header = False
+
     if eff_has_header:
         if hdr_idx >= len(non_blank_rows):
             raise ValueError(
@@ -1212,19 +1543,41 @@ def read_csv_text_strict(
         eff_has_header and bool(sample_data) and match_cnt * 10 >= 9 * len(sample_data)
     )
     align_trailing = (info.has_trailing_comma or data_has_trailing_comma) and eff_has_header
+    # Preserve optional trailing single-letter "S" footnote marker on 2-column label lists.
+    preserve_s_footnote = (
+        eff_has_header
+        and expected_width == 2
+        and not align_trailing
+        and any(len(r) == 3 and r[2].strip() == "S" for r in data_rows)
+        and all(len(r) == 2 or (len(r) == 3 and r[2].strip() == "S") for r in data_rows)
+    )
+    if preserve_s_footnote:
+        col_names = _make_unique_col_names([*col_names, "note_flag"])
+
     accepted: list[list[str]] = []
     bad_rows = 0
     bad_samples: list[str] = []
 
     for r_idx, row in enumerate(data_rows):
+        if preserve_s_footnote:
+            if len(row) == 2:
+                accepted.append([unwrap_excel_formula_literal(c) for c in row] + [""])
+                continue
+            if len(row) == 3 and row[2].strip() == "S":
+                accepted.append([unwrap_excel_formula_literal(c) for c in row])
+                continue
         if align_trailing and len(row) == expected_width + 1 and row[-1].strip() == "":
             row = row[:-1]
+        if eff_has_header and len(row) > expected_width:
+            repaired = repair_unquoted_interior_commas(row, col_names[:expected_width])
+            if repaired is not None:
+                row = repaired
         if len(row) != expected_width:
             bad_rows += 1
             if len(bad_samples) < 3:
                 bad_samples.append(f"row={r_idx} got={len(row)} expected={expected_width}")
             continue
-        accepted.append(row)
+        accepted.append([unwrap_excel_formula_literal(c) for c in row])
 
     stats: dict[str, Any] = {
         "raw_rows": len(data_rows),
@@ -1416,15 +1769,39 @@ def stream_tar_csv_bundle(
                 ext = ".xls" if low.endswith(".xls") else ".xlsx"
                 tmp_xlsx = xlsx_root / f"member_{idx}{ext}"
                 had_excel_rows = False
+                blocked_excel_reason = ""
                 try:
                     tmp_xlsx.write_bytes(raw)
+                    base_name = member.name.replace("\\", "/").rsplit("/", 1)[-1]
+                    if _CVR_MEMBER_BASENAME_RE.search(base_name):
+                        skipped.append(
+                            {
+                                "member": member.name,
+                                "reason": "ballot_level_cvr_excel_blocked",
+                            }
+                        )
+                        continue
                     sheets = read_excel_workbook_calamine(tmp_xlsx)
                     sheet_frames: list[pd.DataFrame] = []
                     for sname, sdf in sheets.items():
                         if sdf.empty:
                             continue
+                        if _is_cvr_member_name_or_cols(
+                            member.name, list(sdf.columns), sheet_name=sname
+                        ):
+                            blocked_excel_reason = "ballot_level_cvr_excel_blocked"
+                            continue
                         had_excel_rows = True
                         str_df = _frame_to_str_cells(sdf)
+                        member_ctx = f"{source_r2_key}::{member.name}::{sname}"
+                        pol = classify_pii_columns(list(str_df.columns), r2_key=member_ctx)
+                        if not pol["admissible"]:
+                            blocked_excel_reason = "pii_member_blocked"
+                            continue
+                        if pol["benign_cols"] or pol["drop_cols"]:
+                            str_df, _ = sanitize_dataframe_for_silver(
+                                str_df, pol, entity_grain="voter_aggregate", context=member_ctx
+                            )
                         prepared = _prepare_tar_member_frame(
                             str_df,
                             source_r2_key=source_r2_key,
@@ -1440,11 +1817,24 @@ def stream_tar_csv_bundle(
                 finally:
                     tmp_xlsx.unlink(missing_ok=True)
                 if not sheet_frames:
-                    reason = "only_subtotal_rows" if had_excel_rows else "zero_rows"
+                    reason = (
+                        "only_subtotal_rows"
+                        if had_excel_rows
+                        else (blocked_excel_reason or "zero_rows")
+                    )
                     skipped.append({"member": member.name, "reason": reason})
                     continue
                 frames.extend(sheet_frames)
                 seen += 1
+                continue
+
+            if _CVR_MEMBER_BASENAME_RE.search(member.name.replace("\\", "/").rsplit("/", 1)[-1]):
+                skipped.append(
+                    {
+                        "member": member.name,
+                        "reason": "ballot_level_cvr_csv_blocked",
+                    }
+                )
                 continue
 
             try:
@@ -1465,6 +1855,16 @@ def stream_tar_csv_bundle(
                         )
                         if sec_df.empty:
                             continue
+                        if _is_cvr_member_name_or_cols(member.name, list(sec_df.columns)):
+                            continue
+                        sec_ctx = f"{source_r2_key}::{member.name}::{sec_name}"
+                        pol = classify_pii_columns(list(sec_df.columns), r2_key=sec_ctx)
+                        if not pol["admissible"]:
+                            continue
+                        if pol["benign_cols"] or pol["drop_cols"]:
+                            sec_df, _ = sanitize_dataframe_for_silver(
+                                sec_df, pol, entity_grain="voter_aggregate", context=sec_ctx
+                            )
                         had_sec_rows = True
                         prepared = _prepare_tar_member_frame(
                             sec_df,
@@ -1494,6 +1894,18 @@ def stream_tar_csv_bundle(
             if df.empty:
                 skipped.append({"member": member.name, "reason": "zero_rows"})
                 continue
+            if _is_cvr_member_name_or_cols(member.name, list(df.columns)):
+                skipped.append({"member": member.name, "reason": "ballot_level_cvr_csv_blocked"})
+                continue
+            member_ctx = f"{source_r2_key}::{member.name}"
+            pol = classify_pii_columns(list(df.columns), r2_key=member_ctx)
+            if not pol["admissible"]:
+                skipped.append({"member": member.name, "reason": "pii_member_blocked"})
+                continue
+            if pol["benign_cols"] or pol["drop_cols"]:
+                df, _ = sanitize_dataframe_for_silver(
+                    df, pol, entity_grain="voter_aggregate", context=member_ctx
+                )
             prepared = _prepare_tar_member_frame(
                 df,
                 source_r2_key=source_r2_key,

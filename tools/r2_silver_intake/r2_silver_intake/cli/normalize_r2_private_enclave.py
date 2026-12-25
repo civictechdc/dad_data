@@ -163,7 +163,10 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     parse_layout_table_rows,
     pdf_results_to_frames,
 )
-from r2_silver_intake.intake.adapters.tabular import read_excel_workbook_calamine
+from r2_silver_intake.intake.adapters.tabular import (
+    read_csv_text_strict,
+    read_excel_workbook_calamine,
+)
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
@@ -2248,14 +2251,27 @@ def _read_small_delimited_private(
     """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file strictly via shared helper."""
     if raw[:3] == b"BZh":
         raw = bz2.decompress(raw)
-    return read_delimited_text_checked(
-        raw,
-        delimiter=delimiter,
-        header_row_index=header_row_index,
-        encoding=encoding,
-        r2_key=r2_key,
-        return_stats=return_stats,
-    )
+    try:
+        return read_delimited_text_checked(
+            raw,
+            delimiter=delimiter,
+            header_row_index=header_row_index,
+            encoding=encoding,
+            r2_key=r2_key,
+            return_stats=return_stats,
+        )
+    except ValueError as exc:
+        err_s = str(exc)
+        if "csv_bad_lines_blocked" in err_s or "Expected " in err_s or "saw " in err_s:
+            text = decode_text_bytes(raw, hint_encoding=encoding)
+            df, stats = read_csv_text_strict(
+                text,
+                r2_key=r2_key,
+                delimiter=delimiter or None,
+                max_bad_rows=0,
+            )
+            return (df, stats) if return_stats else df
+        raise
 
 
 def _read_private_excel_df(

@@ -76,6 +76,13 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     assert_cvr_source_allowed,
     parse_dominion_election_event_manifest,
 )
+from r2_silver_intake.intake.adapters.enr import (
+    ELECTION_RESULTS_ARROW_SCHEMA,
+    ELECTION_RESULTS_COLUMNS,
+    finalize_enr_frame,
+    parse_enhancedvoting_json,
+    reconcile_vote_type_totals,
+)
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
@@ -282,6 +289,7 @@ def _find_resumed_artifacts(stage_dir: Path, slug: str) -> list[tuple[str, dict[
     silver_v1 = stage_dir / "silver" / "v1"
     families = (
         ("cvr_canonical", "arch_cvr"),
+        ("enr", "arch_enr"),
         ("geojson", "arch_gis"),
         ("tabular", "arch_tab"),
     )
@@ -399,6 +407,97 @@ def _emit_cvr_parquet(
             "source_file_count": 1,
             "total_votes_aggregated": int(df["votes"].sum()),
             "vendor_formats": sorted(set(df["vendor_format"].astype(str))),
+        },
+    )
+    return _upload_silver_pair(
+        client,
+        pq_path,
+        rec_path,
+        silver_key,
+        upload=upload,
+        keep_local=keep_local,
+    )
+
+
+def _try_parse_enhancedvoting_zip_enr(
+    zip_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+) -> pd.DataFrame | None:
+    """Return finalized ENR DataFrame if ``zip_path`` contains EnhancedVoting ``export.json``."""
+    frames: list[pd.DataFrame] = []
+    state_abbr = _infer_state_abbr(source_r2_key)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        json_members = [m for m in zf.namelist() if m.lower().endswith(".json")]
+        if not json_members:
+            return None
+        for mname in json_members:
+            raw = zf.read(mname)
+            try:
+                probe = json.loads(raw.decode("utf-8-sig", errors="replace"))
+            except json.JSONDecodeError:
+                continue
+            if (
+                isinstance(probe, dict)
+                and isinstance(probe.get("results"), dict)
+                and isinstance(probe["results"].get("ballotItems"), list)
+            ):
+                df_enr = parse_enhancedvoting_json(
+                    raw,
+                    source_r2_key=f"{source_r2_key}::{mname}",
+                    source_sha256=source_sha256,
+                    state_abbr=state_abbr,
+                    source_trust=source_trust,
+                )
+                if not df_enr.empty:
+                    mismatches = reconcile_vote_type_totals(df_enr)
+                    if mismatches:
+                        raise ValueError(
+                            f"EnhancedVoting ENR conservation failed in {mname}: {mismatches[:2]}"
+                        )
+                    frames.append(df_enr)
+    if not frames:
+        return None
+    return finalize_enr_frame(pd.concat(frames, ignore_index=True))
+
+
+def _emit_enr_parquet(
+    df: pd.DataFrame,
+    *,
+    stage_dir: Path,
+    slug: str,
+    r2_key: str,
+    sha256: str,
+    source_group: str,
+    client: R2Client | None,
+    upload: bool,
+    keep_local: bool,
+    bucket: str,
+) -> dict[str, Any]:
+    out_dir = stage_dir / "silver" / "v1" / "enr"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_pq = out_dir / f"arch_enr_{slug}.parquet"
+    silver_key = f"silver/v1/enr/arch_enr_{slug}.parquet"
+    pq_path, rec_path = write_silver_parquet(
+        df,
+        out_pq,
+        expected_columns=ELECTION_RESULTS_COLUMNS,
+        arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
+        source_urls=[f"r2://{bucket}/{r2_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256={r2_key: sha256} if sha256 else None,
+        visibility="public",
+        parser_version=adapter_parser_version("json_enr"),
+        adapter_id="json_enr",
+        silver_r2_key=silver_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
+        extra_meta={
+            "source_group": source_group,
+            "source_file_count": 1,
+            "archive_kind": "json_zip_enhancedvoting",
+            "vendors": sorted(set(df["vendor"].astype(str))),
         },
     )
     return _upload_silver_pair(
@@ -950,20 +1049,15 @@ def _process_one_archive(
                         }
 
                 elif zip_class == "json_zip":
-                    jres = unpack_json_zip(
+                    ev_enr_df = _try_parse_enhancedvoting_zip_enr(
                         archive_path,
                         source_r2_key=rk,
                         source_sha256=sha,
+                        source_trust=source_trust,
                     )
-                    pii_blocked_members = list(jres["pii_blocked_members"])
-                    gdf: pd.DataFrame = jres["geojson_df"]
-                    tdf: pd.DataFrame = jres["tabular_df"]
-                    part_tables: dict[str, pd.DataFrame] = dict(
-                        jres.get("partitioned_tables") or {}
-                    )
-                    if not gdf.empty:
-                        art_g = _emit_gis_parquet(
-                            gdf,
+                    if ev_enr_df is not None and not ev_enr_df.empty:
+                        art_e = _emit_enr_parquet(
+                            ev_enr_df,
                             stage_dir=stage_dir,
                             slug=slug,
                             r2_key=rk,
@@ -974,44 +1068,70 @@ def _process_one_archive(
                             keep_local=keep_local,
                             bucket=bucket,
                         )
-                        outputs.append(("geojson", art_g))
-                    emitted_part = False
-                    for part_name, part_df in sorted(part_tables.items()):
-                        if part_df is None or part_df.empty:
-                            continue
-                        art_p = _emit_tabular_parquet(
-                            part_df,
-                            stage_dir=stage_dir,
-                            slug=slug,
-                            r2_key=rk,
-                            sha256=sha,
-                            source_group=source_group,
-                            subtotals_dropped=0,
-                            archive_kind="json_zip",
-                            client=client,
-                            upload=upload,
-                            keep_local=keep_local,
-                            bucket=bucket,
-                            suffix=str(part_name),
+                        outputs.append(("enr", art_e))
+                    else:
+                        jres = unpack_json_zip(
+                            archive_path,
+                            source_r2_key=rk,
+                            source_sha256=sha,
                         )
-                        outputs.append(("tabular", art_p))
-                        emitted_part = True
-                    if not emitted_part and not tdf.empty:
-                        art_t = _emit_tabular_parquet(
-                            tdf,
-                            stage_dir=stage_dir,
-                            slug=slug,
-                            r2_key=rk,
-                            sha256=sha,
-                            source_group=source_group,
-                            subtotals_dropped=0,
-                            archive_kind="json_zip",
-                            client=client,
-                            upload=upload,
-                            keep_local=keep_local,
-                            bucket=bucket,
+                        pii_blocked_members = list(jres["pii_blocked_members"])
+                        gdf: pd.DataFrame = jres["geojson_df"]
+                        tdf: pd.DataFrame = jres["tabular_df"]
+                        part_tables: dict[str, pd.DataFrame] = dict(
+                            jres.get("partitioned_tables") or {}
                         )
-                        outputs.append(("tabular", art_t))
+                        if not gdf.empty:
+                            art_g = _emit_gis_parquet(
+                                gdf,
+                                stage_dir=stage_dir,
+                                slug=slug,
+                                r2_key=rk,
+                                sha256=sha,
+                                source_group=source_group,
+                                client=client,
+                                upload=upload,
+                                keep_local=keep_local,
+                                bucket=bucket,
+                            )
+                            outputs.append(("geojson", art_g))
+                        emitted_part = False
+                        for part_name, part_df in sorted(part_tables.items()):
+                            if part_df is None or part_df.empty:
+                                continue
+                            art_p = _emit_tabular_parquet(
+                                part_df,
+                                stage_dir=stage_dir,
+                                slug=slug,
+                                r2_key=rk,
+                                sha256=sha,
+                                source_group=source_group,
+                                subtotals_dropped=0,
+                                archive_kind="json_zip",
+                                client=client,
+                                upload=upload,
+                                keep_local=keep_local,
+                                bucket=bucket,
+                                suffix=str(part_name),
+                            )
+                            outputs.append(("tabular", art_p))
+                            emitted_part = True
+                        if not emitted_part and not tdf.empty:
+                            art_t = _emit_tabular_parquet(
+                                tdf,
+                                stage_dir=stage_dir,
+                                slug=slug,
+                                r2_key=rk,
+                                sha256=sha,
+                                source_group=source_group,
+                                subtotals_dropped=0,
+                                archive_kind="json_zip",
+                                client=client,
+                                upload=upload,
+                                keep_local=keep_local,
+                                bucket=bucket,
+                            )
+                            outputs.append(("tabular", art_t))
                     if not outputs:
                         return {
                             "r2_key": rk,
