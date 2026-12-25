@@ -2,6 +2,7 @@ import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, he
 import { partialNote, showCount, showMetric, whyMissing, workersWorkedOut } from './missing.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
+import { unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -41,6 +42,7 @@ import {
   getDdkCatalog,
   loadErrata,
   loadEricTimeline,
+  loadCheckTests,
   loadOptionalParquetTable,
   loadParquetTable,
   mockStore,
@@ -2049,6 +2051,7 @@ export async function getStateDetail(
       numbers: describeFiled(heldBack, { years: new Map([year - 4, year - 2, year + 2, year + 4].map((y) => [y, stateNumbers(store, abbr, y)])), year }, { ballots: outsideBallots(store, abbr, year) }),
       reasons: [],
     })),
+    unusual: await unusualInState(store, abbr, st.name, year),
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
@@ -2326,6 +2329,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
     ...(await boxesOfCounty(store, rec, inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))))),
+    unusual: await unusualInCounty(store, rec),
     shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
@@ -2500,6 +2504,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
     ...(await boxesOfTown(store, town, inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))))),
+    unusual: await unusualInTown(store, town),
     shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
@@ -3064,6 +3069,7 @@ export async function getMethodPayload() {
       sizeKb: Math.round(d.sizeBytes / 1024),
       columnCount: d.columns.length,
     })),
+    checkTest: loadCheckTests().at(-1) ?? null,
     errata: store.errataRows.map((e) => ({ ...e, evidence_summary: plainErratum(e.evidence_summary || e.pipeline_handling || '') })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),

@@ -1070,6 +1070,17 @@
       "eavs"
     ]
   },
+  "survey_unusual_numbers": {
+    "limitations": [
+      "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
+      "The list isn't complete. It leaves out offices with fewer than five other surveys to compare with, small numbers, and questions about \"other\" kinds.",
+      "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "tenex_hourly_checkins_2024_2026": {
     "title": "Voter check-ins by hour in 18 places",
     "description": "How many people checked in to vote each hour, from public dashboards for 18 places that use Tenex software. Covers early voting and Election Day, 2024 to 2026. The counts are unofficial.",

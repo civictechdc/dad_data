@@ -64,7 +64,11 @@ SQL_TYPES = {
 }
 # What says which place a row is about. The first that a table has counts.
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
-LISTS_OF_MISTAKES = {"survey_inconsistent_numbers", "survey_unanswered_numbers"}
+LISTS_OF_MISTAKES = {
+    "survey_inconsistent_numbers",
+    "survey_unanswered_numbers",
+    "survey_unusual_numbers",
+}
 TIME_LIMIT = 30 * 60  # seconds. A build takes 2 to 5 minutes, but DocSpec has hung once.
 UNUSED = "unused_corrections"
 FINISHED = "finished.json"  # written beside the tables when all of them are built and checked
