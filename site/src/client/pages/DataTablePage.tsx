@@ -10,6 +10,7 @@ import { useLatest } from '../use-latest';
 
 const FIRST_FILES = 6;
 const FIRST_ROWS = 5;
+const FIRST_SOURCES = 5;
 /** Files up to this size show their first rows right away. Bigger ones wait for a click. */
 const SMALL_FILE = 2_000_000;
 /** The most that a browser turns into a CSV file without trouble, and that Excel opens. */
@@ -21,10 +22,10 @@ function fileSize(bytes: number): string {
 
 /** A note for analysts, with column names and codes set apart from the words. */
 function TechnicalNote({ text }: { text: string }) {
-  return text.split(/((?:\b[\w.]*_[\w.*]*)(?:='[^']*')?)/).map((part, i) =>
+  return text.split(/(`[^`]+`|(?:\b[\w.]*_[\w.*]*)(?:='[^']*')?)/).map((part, i) =>
     i % 2 ? (
       <code key={i} className="font-mono-data text-[13px] break-all">
-        {part}
+        {part.replaceAll('`', '')}
       </code>
     ) : (
       part
@@ -32,40 +33,58 @@ function TechnicalNote({ text }: { text: string }) {
   );
 }
 
+function SourceItems({ sources }: { sources: TableDetailResponse['sources'] }) {
+  return (
+    <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
+      {sources.map((s) => (
+        <li key={s.name} className="py-3 first:pt-0">
+          <p className="m-0 text-[16px] font-medium break-words">
+            {s.url ? (
+              <a href={s.url} className="text-[var(--blue)] underline">
+                {s.name}
+              </a>
+            ) : (
+              s.name
+            )}
+          </p>
+          {s.license && (
+            <p className="m-0 mt-1 text-[14px] text-[var(--ink-soft)] max-w-[72ch]">
+              License:{' '}
+              {s.license.url ? (
+                <a href={s.license.url} className="text-[var(--blue)] underline">
+                  {s.license.name}
+                </a>
+              ) : (
+                s.license.name
+              )}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function SourceList({ data }: { data: TableDetailResponse }) {
+  // A fold that hides one or two sources saves nothing.
+  const shown = data.sources.length > FIRST_SOURCES + 2 ? FIRST_SOURCES : data.sources.length;
   return (
     <section aria-labelledby="source-heading" className="dd-card p-5 sm:p-6">
       <h2 id="source-heading" className="font-serif text-[24px] font-semibold m-0 mb-3">
         Where did it come from?
       </h2>
       {data.sources.length > 0 ? (
-        <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
-          {data.sources.map((s) => (
-            <li key={s.name} className="py-3 first:pt-0">
-              <p className="m-0 text-[16px] font-medium break-words">
-                {s.url ? (
-                  <a href={s.url} className="text-[var(--blue)] underline">
-                    {s.name}
-                  </a>
-                ) : (
-                  s.name
-                )}
-              </p>
-              {s.license && (
-                <p className="m-0 mt-1 text-[14px] text-[var(--ink-soft)] max-w-[72ch]">
-                  License:{' '}
-                  {s.license.url ? (
-                    <a href={s.license.url} className="text-[var(--blue)] underline">
-                      {s.license.name}
-                    </a>
-                  ) : (
-                    s.license.name
-                  )}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          <SourceItems sources={data.sources.slice(0, shown)} />
+          {data.sources.length > shown && (
+            <details>
+              <summary className="cursor-pointer text-[15px] font-medium text-[var(--blue)] py-2">
+                {data.sources.length - shown} more sources and their licenses
+              </summary>
+              <SourceItems sources={data.sources.slice(shown)} />
+            </details>
+          )}
+        </>
       ) : (
         <p className="text-[15px] text-[var(--ink-soft)] m-0">The catalog doesn't name the original publisher yet.</p>
       )}
@@ -380,10 +399,10 @@ export function DataTablePage() {
                   <td className="text-[13px]">
                     <span className="font-mono-data break-all">{c.name}</span>
                     {/* A phone has room for one column, so the rest goes under the name. */}
-                    <span className="sm:hidden block mt-1 text-[14px] text-[var(--ink-soft)]">{c.description || c.type}</span>
+                    <span className="sm:hidden block mt-1 text-[14px] text-[var(--ink-soft)]"><TechnicalNote text={c.description || c.type} /></span>
                   </td>
                   <td className="text-[14px] text-[var(--ink-soft)]">{c.type}</td>
-                  {described && <td className="text-[14px] text-[var(--ink-soft)]">{c.description || 'No description yet'}</td>}
+                  {described && <td className="text-[14px] text-[var(--ink-soft)]"><TechnicalNote text={c.description || 'No description yet'} /></td>}
                 </tr>
               )}
             </SortableTable>
