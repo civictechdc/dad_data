@@ -217,23 +217,69 @@ _BALLOT_ID_COOCCUR_COLS = frozenset(
     {"ballot_style", "ballot_style_id", "precinct_id", "tabulator", "batch", "choice_1_1"}
 )
 _SHIFTED_CVR_TOKENS = ("cvrnumber", "tabulatornum", "imprintedid", "cast vote record")
-_SHA256_LOWER_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_LOWER_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _DERIVED_K_MIN_FLOOR = 11
-_DERIVED_COUNT_EXCLUDED_EXACT: frozenset[str] = frozenset(
-    {"p25", "p50", "p75", "p90", "year", "election_year"}
+_DERIVED_NON_COUNT_EXACT: frozenset[str] = frozenset(
+    {
+        "k_min",
+        "year",
+        "election_year",
+        "fiscal_year",
+        "p25",
+        "p50",
+        "p75",
+        "p90",
+        "version",
+        "fips",
+        "geoid",
+        "zip",
+        "zcta",
+        "cd",
+        "rank",
+        "index",
+        "ordinal",
+        "tier",
+    }
 )
-_DERIVED_COUNT_EXCLUDED_SUFFIXES: tuple[str, ...] = (
+_DERIVED_NON_COUNT_GEO_RE = re.compile(r"^(?:zcta|cd)\d*$")
+_DERIVED_NON_COUNT_SUFFIXES: tuple[str, ...] = (
     "_share",
     "_rate",
     "_pct",
     "_ratio",
     "_days",
     "_flag",
+    "_year",
+    "_id",
+    "_fips",
+    "_code",
+    "_rank",
+    "_index",
+    "_ordinal",
+    "_tier",
+    "_version",
+    "_zip",
 )
-_DERIVED_COUNT_INCLUDED_PREFIXES: tuple[str, ...] = (
+_DERIVED_FLOAT_COUNT_EXACT: frozenset[str] = frozenset({"count", "n", "votes", "ballots", "voters"})
+_DERIVED_FLOAT_COUNT_PREFIXES: tuple[str, ...] = (
+    "stage_",
+    "rej_",
+    "attrition_",
+    "excluded_",
+    "n_",
     "ballots_",
     "voters_",
     "total_",
+)
+_DERIVED_FLOAT_COUNT_SUFFIXES: tuple[str, ...] = (
+    "_n",
+    "_count",
+    "_total",
+    "_tot",
+    "_votes",
+    "_ballots",
+    "_voters",
+    "_returns",
 )
 
 
@@ -1420,12 +1466,13 @@ def _check_tabular_subtotals(ctx: ParquetInspectContext) -> None:
         )
 
 
-def _first_present(sources: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> Any:
+def _collect_present_values(sources: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> list[Any]:
+    vals: list[Any] = []
     for src in sources:
         for k in keys:
             if k in src and src[k] is not None:
-                return src[k]
-    return None
+                vals.append(src[k])
+    return vals
 
 
 def _parse_finite_number(val: Any) -> float | None:
@@ -1449,24 +1496,63 @@ def _contains_silver_private(obj: Any) -> bool:
     return False
 
 
+def _is_string_like_arrow_type(ft: pa.DataType) -> bool:
+    if pa.types.is_string(ft) or pa.types.is_large_string(ft) or pa.types.is_string_view(ft):
+        return True
+    if pa.types.is_dictionary(ft):
+        vt = ft.value_type
+        return pa.types.is_string(vt) or pa.types.is_large_string(vt) or pa.types.is_string_view(vt)
+    return False
+
+
 def _is_derived_count_column(col_name: str, arrow_type: pa.DataType) -> bool:
-    if not (
-        pa.types.is_integer(arrow_type)
-        or pa.types.is_floating(arrow_type)
-        or pa.types.is_decimal(arrow_type)
-    ):
-        return False
     low = col_name.strip().lower()
-    if not low or low in _DERIVED_COUNT_EXCLUDED_EXACT:
+    if not low or low in _DERIVED_NON_COUNT_EXACT or _DERIVED_NON_COUNT_GEO_RE.match(low):
         return False
-    if low.startswith("is_") or low.endswith(_DERIVED_COUNT_EXCLUDED_SUFFIXES):
+    if low.startswith("is_") or low.endswith(_DERIVED_NON_COUNT_SUFFIXES):
         return False
-    return (
-        low == "count"
-        or low == "n"
-        or low.endswith("_count")
-        or low.startswith(_DERIVED_COUNT_INCLUDED_PREFIXES)
-    )
+    # Fail closed on all non-excluded integer columns in derived tables.
+    if pa.types.is_integer(arrow_type):
+        return True
+    if pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type):
+        return (
+            low in _DERIVED_FLOAT_COUNT_EXACT
+            or low.startswith(_DERIVED_FLOAT_COUNT_PREFIXES)
+            or low.endswith(_DERIVED_FLOAT_COUNT_SUFFIXES)
+        )
+    return False
+
+
+def _small_cell_mask_and_array(
+    arr: pa.Array | pa.ChunkedArray, threshold: int
+) -> tuple[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray]:
+    """Build typed PyArrow boolean mask for ``0 < val < threshold`` without int64 overflow."""
+    if pa.types.is_decimal(arr.type):
+        arr = pc.cast(arr, pa.float64())
+    if pa.types.is_floating(arr.type):
+        zero = pa.scalar(0.0, type=arr.type)
+        hi = pa.scalar(float(threshold), type=arr.type)
+        mask = pc.and_(pc.and_(pc.greater(arr, zero), pc.less(arr, hi)), pc.is_finite(arr))
+        return arr, mask
+    if pa.types.is_unsigned_integer(arr.type):
+        max_val = (1 << arr.type.bit_width) - 1
+        if threshold > max_val and arr.type.bit_width < 64:
+            arr = pc.cast(arr, pa.uint64())
+            max_val = (1 << 64) - 1
+        zero = pa.scalar(0, type=arr.type)
+        if threshold > max_val:
+            return arr, pc.greater(arr, zero)
+        hi = pa.scalar(threshold, type=arr.type)
+        return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
+    max_val = (1 << (arr.type.bit_width - 1)) - 1
+    if threshold > max_val and arr.type.bit_width < 64:
+        arr = pc.cast(arr, pa.int64())
+        max_val = (1 << 63) - 1
+    zero = pa.scalar(0, type=arr.type)
+    if threshold > max_val:
+        return arr, pc.greater(arr, zero)
+    hi = pa.scalar(threshold, type=arr.type)
+    return arr, pc.and_(pc.greater(arr, zero), pc.less(arr, hi))
 
 
 def _has_valid_promoted_enclave_sha256(receipt: Mapping[str, Any] | None) -> bool:
@@ -1489,13 +1575,16 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
         return
     rec = ctx.receipt or {}
     extra = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), Mapping) else {}
+    rec_has_asserted = "asserted" in rec and rec.get("asserted") is not None
+    extra_has_asserted = "asserted" in extra and extra.get("asserted") is not None
     rec_asserted = rec.get("asserted")
     extra_asserted = extra.get("asserted")
-    if (
-        rec_asserted is True
-        or extra_asserted is True
-        or (rec_asserted is not False and extra_asserted is not False)
-    ):
+    asserted_ok = (
+        (rec_has_asserted or extra_has_asserted)
+        and (not rec_has_asserted or rec_asserted is False)
+        and (not extra_has_asserted or extra_asserted is False)
+    )
+    if not asserted_ok:
         ctx.p0_failures.append({"gate": "derived_asserted_must_be_false", "file": ctx.rel})
 
     dc_top = (
@@ -1506,18 +1595,36 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
         if isinstance(extra.get("disclosure_control"), Mapping)
         else {}
     )
-    k_min_raw = _first_present((dc_top, rec, extra, dc_extra), ("k_min",))
-    k_min_num = _parse_finite_number(k_min_raw)
-    rule_reg_raw = _first_present(
-        (rec, extra, dc_top, dc_extra), ("rule_registry", "rule_registry_version")
+    dc_sources = (dc_top, rec, extra, dc_extra)
+    reg_sources = (rec, extra, dc_top, dc_extra)
+
+    k_min_vals = _collect_present_values(dc_sources, ("k_min",))
+    k_min_parsed = [_parse_finite_number(v) for v in k_min_vals]
+    k_min_valid_nums = [v for v in k_min_parsed if v is not None]
+    k_min_meta_ok = (
+        bool(k_min_vals)
+        and all(v is not None for v in k_min_parsed)
+        and len(set(k_min_valid_nums)) == 1
     )
-    rule_reg_ok = isinstance(rule_reg_raw, str) and bool(rule_reg_raw.strip())
-    supp_raw = _first_present((dc_top, rec, extra, dc_extra), ("suppressed_record_share",))
-    supp_num = _parse_finite_number(supp_raw)
-    supp_ok = supp_num is not None and 0.0 <= supp_num <= 1.0
+    k_min_num: float | None = k_min_valid_nums[0] if k_min_meta_ok else None
+
+    reg_vals = _collect_present_values(reg_sources, ("rule_registry", "rule_registry_version"))
+    rule_reg_ok = (
+        bool(reg_vals)
+        and all(isinstance(v, str) and bool(v.strip()) for v in reg_vals)
+        and len({v.strip() for v in reg_vals}) == 1
+    )
+
+    supp_vals = _collect_present_values(dc_sources, ("suppressed_record_share",))
+    supp_parsed = [_parse_finite_number(v) for v in supp_vals]
+    supp_ok = (
+        bool(supp_vals)
+        and all(v is not None and 0.0 <= v <= 1.0 for v in supp_parsed)
+        and len({v for v in supp_parsed if v is not None}) == 1
+    )
 
     missing_meta: list[str] = []
-    if k_min_num is None:
+    if not k_min_meta_ok:
         missing_meta.append("k_min")
     if not rule_reg_ok:
         missing_meta.append("rule_registry")
@@ -1531,16 +1638,26 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
                 "missing_or_invalid": missing_meta,
             }
         )
-    if k_min_num is not None and k_min_num < _DERIVED_K_MIN_FLOOR:
+    low_k_mins = [
+        raw
+        for raw, parsed in zip(k_min_vals, k_min_parsed, strict=True)
+        if parsed is not None and parsed < _DERIVED_K_MIN_FLOOR
+    ]
+    if low_k_mins:
         ctx.p0_failures.append(
             {
                 "gate": "derived_k_min_below_11",
                 "file": ctx.rel,
-                "k_min": k_min_raw,
+                "k_min": min(low_k_mins, key=float),
             }
         )
 
-    # Streaming small-cell disclosure scan across numeric count columns (0 < val < 11).
+    # Streaming small-cell disclosure scan across count columns (0 < val < effective_k_min).
+    effective_k_min = (
+        max(_DERIVED_K_MIN_FLOOR, int(math.ceil(k_min_num)))
+        if (k_min_num is not None and k_min_num >= _DERIVED_K_MIN_FLOOR)
+        else _DERIVED_K_MIN_FLOOR
+    )
     count_cols = [
         c for c in ctx.data_cols if _is_derived_count_column(c, ctx.pf.schema_arrow.field(c).type)
     ]
@@ -1549,12 +1666,7 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
         leak_samples: list[dict[str, Any]] = []
         for batch in ctx.pf.iter_batches(columns=count_cols, batch_size=262_144):
             for col_idx, col_name in enumerate(count_cols):
-                arr = batch.column(col_idx)
-                if pa.types.is_decimal(arr.type):
-                    arr = pc.cast(arr, pa.float64())
-                mask = pc.and_(pc.greater(arr, 0), pc.less(arr, _DERIVED_K_MIN_FLOOR))
-                if pa.types.is_floating(arr.type):
-                    mask = pc.and_(mask, pc.is_finite(arr))
+                arr, mask = _small_cell_mask_and_array(batch.column(col_idx), effective_k_min)
                 hit_count = int(pc.sum(mask).as_py() or 0)
                 if hit_count > 0:
                     leak_count += hit_count
@@ -1567,6 +1679,7 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
                 {
                     "gate": "derived_small_cell_disclosure_leak",
                     "file": ctx.rel,
+                    "k_min_threshold": effective_k_min,
                     "leak_count": leak_count,
                     "samples": leak_samples[:5],
                 }
@@ -1580,9 +1693,9 @@ def _check_derived_family(ctx: ParquetInspectContext) -> None:
     str_cols = [
         name
         for name in ctx.col_names
-        if str(ctx.pf.schema_arrow.field(name).type) in ("string", "large_string", "string_view")
+        if _is_string_like_arrow_type(ctx.pf.schema_arrow.field(name).type)
     ]
-    if str_cols and ctx.pf.num_row_groups > 0:
+    if str_cols and ctx.num_rows > 0 and ctx.pf.num_row_groups > 0:
         sample_chunks: list[dict[str, list[Any]]] = []
         rg0 = ctx.pf.read_row_group(0, columns=str_cols)
         sample_chunks.append(rg0.slice(0, min(256, rg0.num_rows)).to_pydict())
@@ -1716,83 +1829,88 @@ def _inspect_one_parquet(
 
     if num_rows == 0:
         ctx.p1_warnings.append({"file": rel, "warning": "empty_parquet"})
-    else:
-        grain = "public_facility" if family == "geojson" else "voter_aggregate"
-        check_pii = visibility == "public" or family == "cvr_canonical"
-        n_pick = 15 if family in ("enr", "pdf_reports") else 4
-        picked_rows = _sample_rows_from_parquet(pf, n_pick=n_pick, rng=file_rng)
-        sampled_dicts = [r for _, r in picked_rows]
 
-        all_keys = sorted(keys_present | set(receipt_keys))
-        keys_to_eval = all_keys if all_keys else [""]
-        agg_has_col_pii = False
-        agg_has_ssn = False
-        agg_pii_cols: list[str] = []
-        agg_ssn_cols: list[str] = []
-        agg_reasons: list[str] = []
-        for k_idx, eval_rk in enumerate(keys_to_eval):
-            pii_res = has_individual_pii(
-                col_names,
-                sample_rows=(sampled_dicts + head_rows) if (check_pii and k_idx == 0) else None,
-                r2_key=eval_rk,
-                source_group=source_group,
-                entity_grain=grain,
-                license_class="",
-            )
-            if pii_res["has_col_pii"]:
-                agg_has_col_pii = True
-                for c in pii_res["pii_columns"]:
-                    if c not in agg_pii_cols:
-                        agg_pii_cols.append(c)
-                if pii_res["reason"] not in agg_reasons:
-                    agg_reasons.append(pii_res["reason"])
-            if pii_res["has_ssn_values"]:
-                agg_has_ssn = True
-                for c in pii_res["ssn_columns"]:
-                    if c not in agg_ssn_cols:
-                        agg_ssn_cols.append(c)
+    grain = "public_facility" if family == "geojson" else "voter_aggregate"
+    check_pii = visibility == "public" or family == "cvr_canonical"
+    n_pick = 15 if family in ("enr", "pdf_reports") else 4
+    picked_rows = _sample_rows_from_parquet(pf, n_pick=n_pick, rng=file_rng) if num_rows > 0 else []
+    sampled_dicts = [r for _, r in picked_rows]
 
-        if visibility == "public" and agg_has_col_pii:
+    all_keys = sorted(keys_present | set(receipt_keys))
+    keys_to_eval = all_keys if all_keys else [""]
+    agg_has_col_pii = False
+    agg_has_ssn = False
+    agg_pii_cols: list[str] = []
+    agg_ssn_cols: list[str] = []
+    agg_reasons: list[str] = []
+    for k_idx, eval_rk in enumerate(keys_to_eval):
+        pii_res = has_individual_pii(
+            col_names,
+            sample_rows=(sampled_dicts + head_rows)
+            if (num_rows > 0 and check_pii and k_idx == 0)
+            else None,
+            r2_key=eval_rk,
+            source_group=source_group,
+            entity_grain=grain,
+            license_class="",
+        )
+        if pii_res["has_col_pii"]:
+            agg_has_col_pii = True
+            for c in pii_res["pii_columns"]:
+                if c not in agg_pii_cols:
+                    agg_pii_cols.append(c)
+            if pii_res["reason"] not in agg_reasons:
+                agg_reasons.append(pii_res["reason"])
+        if pii_res["has_ssn_values"]:
+            agg_has_ssn = True
+            for c in pii_res["ssn_columns"]:
+                if c not in agg_ssn_cols:
+                    agg_ssn_cols.append(c)
+
+    if visibility == "public" and agg_has_col_pii:
+        ctx.p0_failures.append(
+            {
+                "gate": "pii_column_gate",
+                "file": rel,
+                "detail": "; ".join(agg_reasons[:3]) or "pii_column_gate",
+                "cols": agg_pii_cols[:8],
+            }
+        )
+    if check_pii and agg_has_ssn:
+        for col_k in agg_ssn_cols:
+            ctx.p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
+
+    all_key_set = set(all_keys)
+    if all_key_set:
+        leaked_q = sorted(all_key_set & blocked_keys)
+        if leaked_q:
             ctx.p0_failures.append(
                 {
-                    "gate": "pii_column_gate",
+                    "gate": "mislabel_or_manual_quarantine_leak",
                     "file": rel,
-                    "detail": "; ".join(agg_reasons[:3]) or "pii_column_gate",
-                    "cols": agg_pii_cols[:8],
+                    "keys": leaked_q[:10],
                 }
             )
-        if check_pii and agg_has_ssn:
-            for col_k in agg_ssn_cols:
-                ctx.p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
-
-        all_key_set = set(all_keys)
-        if all_key_set:
-            leaked_q = sorted(all_key_set & blocked_keys)
-            if leaked_q:
-                ctx.p0_failures.append(
-                    {
-                        "gate": "mislabel_or_manual_quarantine_leak",
-                        "file": rel,
-                        "keys": leaked_q[:10],
-                    }
+        if visibility == "public":
+            leaked_priv = sorted(all_key_set & restricted_keys)
+            if leaked_priv:
+                promoted_ok = _has_valid_promoted_enclave_sha256(receipt) and not (
+                    agg_has_col_pii or agg_has_ssn
                 )
-            if visibility == "public":
-                leaked_priv = sorted(all_key_set & restricted_keys)
-                if leaked_priv:
-                    promoted_ok = _has_valid_promoted_enclave_sha256(receipt) and not (
-                        agg_has_col_pii or agg_has_ssn
+                if not promoted_ok:
+                    ctx.p0_failures.append(
+                        {
+                            "gate": "private_restricted_license_leak",
+                            "file": rel,
+                            "keys": leaked_priv[:10],
+                        }
                     )
-                    if not promoted_ok:
-                        ctx.p0_failures.append(
-                            {
-                                "gate": "private_restricted_license_leak",
-                                "file": rel,
-                                "keys": leaked_priv[:10],
-                            }
-                        )
-            for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
-                ctx.slices["extension_mismatches"].append({"file": rel, "source_r2_key": mk})
+        for mk in sorted(all_key_set & ext_mismatch_keys)[:5]:
+            ctx.slices["extension_mismatches"].append({"file": rel, "source_r2_key": mk})
 
+    _check_derived_family(ctx)
+
+    if num_rows > 0:
         _check_enr_family(ctx)
         _check_cvr_family(ctx)
         _check_geojson_family(ctx)
@@ -1827,7 +1945,6 @@ def _inspect_one_parquet(
                 )
 
         _check_tabular_family(ctx)
-        _check_derived_family(ctx)
 
         for idx, row_dict in picked_rows:
             ctx.samples.append({"family": family, "file": rel, "row_index": idx, "row": row_dict})

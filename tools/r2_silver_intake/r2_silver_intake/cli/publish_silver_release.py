@@ -435,7 +435,10 @@ def _merge_live_catalog_entries(
         for fam, live_f in sorted((live_catalog.get(sec_name) or {}).items()):
             target_map = (
                 derived_families
-                if (fam in DERIVED_FAMILY_NAMES and has_derived_section)
+                if (
+                    (sec_name == "derived_families" or fam in DERIVED_FAMILY_NAMES)
+                    and has_derived_section
+                )
                 else families
             )
             for art in live_f.get("artifacts") or []:

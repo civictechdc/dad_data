@@ -21,6 +21,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.publish_silver_release import (
     _compute_next_release_ordinal,
+    _merge_live_catalog_entries,
     publish_silver_release,
 )
 from r2_silver_intake.common import _emit_receipt_v2, stamp_parquet_receipt
@@ -288,7 +289,7 @@ def test_gate6_derived_pass_and_allowed_sentinels(tmp_path: Path) -> None:
     _write_derived_with_receipt(
         silver_root,
         "turnout_extra_meta.parquet",
-        [_derived_row(geo_id="13067")],
+        [_derived_row(geo_id="13067", k_min=15, rejected_count=15, n=15)],
         receipt_overrides={
             "asserted": None,
             "disclosure_control": None,
@@ -888,3 +889,467 @@ def test_publish_derived_family_catalog_seals_merge_live_and_orphan_protection(
         )
         == 16
     )
+
+
+def test_gate6_mail_lifecycle_int_and_float_count_columns_fail_closed(tmp_path: Path) -> None:
+    """Finding 1: Int64 fail-closed & expanded float count predicates catch funnel small cells."""
+    # 1. Clean funnel table: non-count integer metadata (k_min, p25, year, fips, code, ordinal,
+    #    zcta5, cd119) can hold 1..10 without false positives when actual count columns are >= 11.
+    clean_root = tmp_path / "funnel_clean" / "v1"
+    clean_row = {
+        "derived_table_id": "mail_lifecycle_funnel_7state",
+        "state": "NC",
+        "geo_grain": "county",
+        "geo_id": "37183",
+        "k_min": 11,
+        "asserted": False,
+        "source_trust": "official_or_primary",
+        "rule_registry_version": "derived_rules@1.0.0",
+        "year": 2024,
+        "p25": 3,
+        "p50": 5,
+        "county_fips": 1,
+        "state_code": 7,
+        "release_ordinal": 2,
+        "zcta5": 5,
+        "cd119": 4,
+        "stage_1_requested": 120,
+        "rej_postal_late": 15,
+        "attrition_undeliverable": 0,
+        "excluded_dropbox_returns": -88,
+        "arrival_curve_n": 25,
+        "stage_1_share": 0.42,
+        "rej_rate": 0.05,
+        "attrition_pct": 1.2,
+    }
+    _write_derived_with_receipt(clean_root, "funnel_ok.parquet", [clean_row])
+    clean_audit = audit_silver_directory(clean_root, require_receipts=True, workers=1)
+    assert clean_audit["verdict"] == "PASS", clean_audit["p0_failures"]
+
+    # 2. Small cells (0 < val < 11) in mail_lifecycle_funnel_7state Int64 columns all trigger P0.
+    bad_int_root = tmp_path / "funnel_bad_int" / "v1"
+    bad_int_row = dict(
+        clean_row,
+        stage_1_requested=4,
+        rej_postal_late=2,
+        attrition_undeliverable=9,
+        excluded_dropbox_returns=1,
+        arrival_curve_n=10,
+    )
+    _write_derived_with_receipt(bad_int_root, "funnel_bad.parquet", [bad_int_row])
+    bad_int_audit = audit_silver_directory(bad_int_root, require_receipts=True, workers=1)
+    assert bad_int_audit["verdict"] == "FAIL"
+    sc_fails = [
+        f for f in bad_int_audit["p0_failures"] if f["gate"] == "derived_small_cell_disclosure_leak"
+    ]
+    assert len(sc_fails) == 1
+    assert sc_fails[0]["leak_count"] == 5
+    assert {(s["col"], s["value"]) for s in sc_fails[0]["samples"]} == {
+        ("stage_1_requested", 4),
+        ("rej_postal_late", 2),
+        ("attrition_undeliverable", 9),
+        ("excluded_dropbox_returns", 1),
+        ("arrival_curve_n", 10),
+    }
+
+    # 3. Floating-point funnel count columns also catch small cells while shares/rates stay exempt.
+    bad_flt_root = tmp_path / "funnel_bad_float" / "v1"
+    bad_flt_row = dict(
+        clean_row,
+        stage_1_requested=5.0,
+        rej_postal_late=12.0,
+        attrition_undeliverable=3.0,
+        excluded_dropbox_returns=20.0,
+        arrival_curve_n=8.0,
+    )
+    _write_derived_with_receipt(bad_flt_root, "funnel_bad_flt.parquet", [bad_flt_row])
+    bad_flt_audit = audit_silver_directory(bad_flt_root, require_receipts=True, workers=1)
+    assert bad_flt_audit["verdict"] == "FAIL"
+    flt_fails = [
+        f for f in bad_flt_audit["p0_failures"] if f["gate"] == "derived_small_cell_disclosure_leak"
+    ]
+    assert len(flt_fails) == 1
+    assert flt_fails[0]["leak_count"] == 3
+    assert {s["col"] for s in flt_fails[0]["samples"]} == {
+        "stage_1_requested",
+        "attrition_undeliverable",
+        "arrival_curve_n",
+    }
+
+
+def test_zero_row_parquet_enforces_gate6_h1_and_schema_pii(tmp_path: Path) -> None:
+    """Finding 2: num_rows == 0 must still run Gate 6, H1 restricted-license, and schema PII."""
+    restricted_key = "raw/nc/county_turnout_2024.csv"
+    sc_path = _write_schema_catalog(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {
+                "r2_key": restricted_key,
+                "route": "tabular",
+                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "declared_ext": ".csv",
+                "detected_format": "csv",
+            }
+        ],
+    )
+
+    # 1. 0-row derived Parquet with asserted=True and missing disclosure metadata fails Gate 6.
+    zero_der_root = tmp_path / "zero_der" / "v1"
+    zero_der_pq = zero_der_root / "derived" / "empty_bad_derived.parquet"
+    zero_der_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
+        pa.table(
+            {
+                "derived_table_id": pa.array([], type=pa.string()),
+                "ballots_cast": pa.array([], type=pa.int64()),
+            }
+        ),
+        zero_der_pq,
+    )
+    stamp_parquet_receipt(
+        zero_der_pq,
+        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/raw/ga/eavs_2024.csv"],
+        raw_sha256={"raw/ga/eavs_2024.csv": "1" * 64},
+        extra_meta={"asserted": True},
+    )
+    zero_der_audit = audit_silver_directory(zero_der_root, require_receipts=True, workers=1)
+    assert zero_der_audit["verdict"] == "FAIL"
+    assert {"derived_asserted_must_be_false", "derived_missing_disclosure_metadata"} <= {
+        f["gate"] for f in zero_der_audit["p0_failures"]
+    }
+    assert any(w.get("warning") == "empty_parquet" for w in zero_der_audit["p1_warnings"])
+
+    # 2. 0-row tabular Parquet with unpromoted restricted receipt key & PII column fails P0.
+    zero_h1_root = tmp_path / "zero_h1" / "v1"
+    zero_h1_pq = zero_h1_root / "tabular" / "empty_restricted.parquet"
+    zero_h1_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
+        pa.table(
+            {
+                "vuid": pa.array([], type=pa.string()),
+                "county": pa.array([], type=pa.string()),
+            }
+        ),
+        zero_h1_pq,
+    )
+    _emit_receipt_v2(
+        zero_h1_pq,
+        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_key}"],
+        entity_grain="voter_aggregate",
+        tier="C",
+        raw_sha256={restricted_key: "a" * 64},
+        extra_meta=None,
+        visibility="public",
+        parser_version="test@1.0.0",
+        adapter_id="test",
+        conservation={"raw_rows": 0, "silver_rows": 0, "bad_rows": 0},
+        silver_r2_key="silver/v1/tabular/empty_restricted.parquet",
+        enclave_classification=None,
+    )
+    zero_h1_audit = audit_silver_directory(
+        zero_h1_root, schema_catalog_path=sc_path, require_receipts=True, workers=1
+    )
+    assert zero_h1_audit["verdict"] == "FAIL"
+    assert {"private_restricted_license_leak", "pii_column_gate"} <= {
+        f["gate"] for f in zero_h1_audit["p0_failures"]
+    }
+
+
+def test_gate6_uint64_above_int64_max_and_stricter_k_min_threshold(tmp_path: Path) -> None:
+    """Finding 3: uint64 >= 2**63 scans without ArrowInvalid and enforces declared k_min > 11."""
+    # 1. uint64 column with values >= 2**63 + 5, 0, and 11 passes cleanly.
+    ok_u64_root = tmp_path / "u64_ok" / "v1"
+    ok_u64_pq = ok_u64_root / "derived" / "u64_ok.parquet"
+    ok_u64_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
+        pa.table(
+            {
+                "derived_table_id": pa.array(["t1", "t1", "t1"], type=pa.string()),
+                "ballots_cast": pa.array([0, 11, (1 << 63) + 5], type=pa.uint64()),
+            }
+        ),
+        ok_u64_pq,
+    )
+    raw = ok_u64_pq.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    md5 = hashlib.md5(raw).hexdigest()
+    Path(str(ok_u64_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "artifact": ok_u64_pq.name,
+                "silver_r2_key": f"silver/v1/derived/{ok_u64_pq.name}",
+                "bytes": len(raw),
+                "size_bytes": len(raw),
+                "sha256": sha,
+                "parquet_sha256": sha,
+                "md5": md5,
+                "rows": 3,
+                "row_count": 3,
+                "asserted": False,
+                "disclosure_control": {
+                    "k_min": 11,
+                    "rule_registry": "derived_rules@1.0.0",
+                    "suppressed_record_share": 0.0,
+                },
+                "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ok_u64_audit = audit_silver_directory(ok_u64_root, require_receipts=True, workers=1)
+    assert ok_u64_audit["verdict"] == "PASS", ok_u64_audit["p0_failures"]
+
+    # 2. uint64 column with 2**63 + 5 AND small cell 7 fails cleanly without ArrowInvalid.
+    bad_u64_root = tmp_path / "u64_bad" / "v1"
+    bad_u64_pq = bad_u64_root / "derived" / "u64_bad.parquet"
+    bad_u64_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
+        pa.table(
+            {
+                "derived_table_id": pa.array(["t1", "t1"], type=pa.string()),
+                "ballots_cast": pa.array([(1 << 63) + 5, 7], type=pa.uint64()),
+            }
+        ),
+        bad_u64_pq,
+    )
+    raw2 = bad_u64_pq.read_bytes()
+    sha2 = hashlib.sha256(raw2).hexdigest()
+    md52 = hashlib.md5(raw2).hexdigest()
+    Path(str(bad_u64_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "artifact": bad_u64_pq.name,
+                "silver_r2_key": f"silver/v1/derived/{bad_u64_pq.name}",
+                "bytes": len(raw2),
+                "size_bytes": len(raw2),
+                "sha256": sha2,
+                "parquet_sha256": sha2,
+                "md5": md52,
+                "rows": 2,
+                "row_count": 2,
+                "asserted": False,
+                "disclosure_control": {
+                    "k_min": 11,
+                    "rule_registry": "derived_rules@1.0.0",
+                    "suppressed_record_share": 0.0,
+                },
+                "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_u64_audit = audit_silver_directory(bad_u64_root, require_receipts=True, workers=1)
+    assert bad_u64_audit["verdict"] == "FAIL"
+    assert any(
+        f["gate"] == "derived_small_cell_disclosure_leak"
+        and f["samples"] == [{"col": "ballots_cast", "value": 7}]
+        for f in bad_u64_audit["p0_failures"]
+    )
+
+    # 3. Stricter declared k_min=15 catches count=12 (0 < 12 < 15).
+    strict_root = tmp_path / "strict_k15" / "v1"
+    _write_derived_with_receipt(
+        strict_root,
+        "strict_k15.parquet",
+        [_derived_row(k_min=15, ballots_cast=12, rejected_count=15, count=20, n=15)],
+        receipt_overrides={
+            "disclosure_control": {
+                "k_min": 15,
+                "rule_registry": "derived_rules@1.0.0",
+                "suppressed_record_share": 0.0,
+            }
+        },
+    )
+    strict_audit = audit_silver_directory(strict_root, require_receipts=True, workers=1)
+    assert strict_audit["verdict"] == "FAIL"
+    assert any(
+        f["gate"] == "derived_small_cell_disclosure_leak"
+        and f["k_min_threshold"] == 15
+        and f["samples"] == [{"col": "ballots_cast", "value": 12}]
+        for f in strict_audit["p0_failures"]
+    )
+
+
+def test_finding4_trailing_newline_sha_strict_asserted_and_conflicting_metadata(
+    tmp_path: Path,
+) -> None:
+    """Finding 4: reject trailing \\n sha, non-bool/conflicting asserted & disclosure metadata."""
+    restricted_key = "raw/nc/county_turnout_2024.csv"
+    sc_path = _write_schema_catalog(
+        tmp_path / "schema_catalog.parquet",
+        [
+            {
+                "r2_key": restricted_key,
+                "route": "tabular",
+                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "declared_ext": ".csv",
+                "detected_format": "csv",
+            }
+        ],
+    )
+    valid_sha = "0123456789abcdef" * 4
+
+    # 1. Trailing newline on promoted_from_enclave_sha256 must fail H1 regex (\A...\Z).
+    nl_root = tmp_path / "nl_sha" / "v1"
+    nl_pq = nl_root / "tabular" / "nl_sha.parquet"
+    nl_pq.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {"county": ["Wake"], "votes": [500], "source_r2_key": [restricted_key]}
+    ).to_parquet(nl_pq, index=False)
+    stamp_parquet_receipt(
+        nl_pq,
+        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_key}"],
+        raw_sha256={restricted_key: "a" * 64},
+        extra_meta={"promoted_from_enclave_sha256": valid_sha + "\n"},
+    )
+    nl_audit = audit_silver_directory(
+        nl_root, schema_catalog_path=sc_path, require_receipts=True, workers=1
+    )
+    assert nl_audit["verdict"] == "FAIL"
+    assert any(f["gate"] == "private_restricted_license_leak" for f in nl_audit["p0_failures"])
+
+    # 2. Contradictory/non-bool asserted (top-level False + extra_meta "true" or 1) fails closed.
+    bad_ass_root = tmp_path / "bad_asserted_conflict" / "v1"
+    _write_derived_with_receipt(
+        bad_ass_root,
+        "conflict_asserted.parquet",
+        [_derived_row()],
+        extra_meta={"source_group": "ga_derived", "asserted": "true"},
+    )
+    bad_ass_audit = audit_silver_directory(bad_ass_root, require_receipts=True, workers=1)
+    assert bad_ass_audit["verdict"] == "FAIL"
+    assert any(f["gate"] == "derived_asserted_must_be_false" for f in bad_ass_audit["p0_failures"])
+
+    # 3. Conflicting k_min (11 vs 5), conflicting rule_registry, and bool suppressed_record_share.
+    conf_root = tmp_path / "conf_meta" / "v1"
+    _write_derived_with_receipt(
+        conf_root,
+        "conflict_meta.parquet",
+        [_derived_row()],
+        receipt_overrides={
+            "rule_registry": "derived_rules@1.0.0",
+            "disclosure_control": {
+                "k_min": 11,
+                "rule_registry": "derived_rules@2.0.0",
+                "suppressed_record_share": 0.05,
+            },
+        },
+        extra_meta={
+            "source_group": "ga_derived",
+            "k_min": 5,
+            "suppressed_record_share": True,
+        },
+    )
+    conf_audit = audit_silver_directory(conf_root, require_receipts=True, workers=1)
+    assert conf_audit["verdict"] == "FAIL"
+    conf_meta_fails = [
+        f for f in conf_audit["p0_failures"] if f["gate"] == "derived_missing_disclosure_metadata"
+    ]
+    assert len(conf_meta_fails) == 1
+    assert set(conf_meta_fails[0]["missing_or_invalid"]) == {
+        "k_min",
+        "rule_registry",
+        "suppressed_record_share",
+    }
+    assert any(
+        f["gate"] == "derived_k_min_below_11" and f["k_min"] == 5 for f in conf_audit["p0_failures"]
+    )
+
+
+def test_polish_dict_encoded_string_leak_and_future_derived_family_merge(tmp_path: Path) -> None:
+    """Polish: dict-encoded strings catch silver_private; merge preserves derived_families."""
+    # 1. Dictionary-encoded string column containing "silver_private" triggers P0 leak.
+    dict_root = tmp_path / "dict_leak" / "v1"
+    dict_pq = dict_root / "derived" / "dict_leak.parquet"
+    dict_pq.parent.mkdir(parents=True, exist_ok=True)
+    dict_arr = pa.array(
+        ["silver_private/v1/voter_panel.parquet"], type=pa.string()
+    ).dictionary_encode()
+    pq.write_table(
+        pa.table(
+            {
+                "derived_table_id": dict_arr,
+                "ballots_cast": pa.array([25], type=pa.int64()),
+            }
+        ),
+        dict_pq,
+    )
+    raw = dict_pq.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    md5 = hashlib.md5(raw).hexdigest()
+    Path(str(dict_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "artifact": dict_pq.name,
+                "silver_r2_key": f"silver/v1/derived/{dict_pq.name}",
+                "bytes": len(raw),
+                "size_bytes": len(raw),
+                "sha256": sha,
+                "parquet_sha256": sha,
+                "md5": md5,
+                "rows": 1,
+                "row_count": 1,
+                "asserted": False,
+                "disclosure_control": {
+                    "k_min": 11,
+                    "rule_registry": "derived_rules@1.0.0",
+                    "suppressed_record_share": 0.0,
+                },
+                "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    dict_audit = audit_silver_directory(dict_root, require_receipts=True, workers=1)
+    assert dict_audit["verdict"] == "FAIL"
+    assert any(
+        f["gate"] == "derived_provenance_path_leak" and f["data_silver_private"] is True
+        for f in dict_audit["p0_failures"]
+    )
+
+    # 2. _merge_live_catalog_entries keeps a future second derived family under derived_families.
+    art_key = "silver/v1/derived_ml/model_scores.parquet"
+    art_md5 = "d41d8cd98f00b204e9800998ecf8427e"
+    catalog: dict[str, Any] = {
+        "families": {},
+        "derived_families": {},
+        "summary": {},
+    }
+    live_catalog: dict[str, Any] = {
+        "families": {},
+        "derived_families": {
+            "derived_ml": {
+                "parquet_count": 1,
+                "row_count": 100,
+                "parquet_bytes": 4096,
+                "artifacts": [
+                    {
+                        "silver_r2_key": art_key,
+                        "parquet_bytes": 4096,
+                        "parquet_md5": art_md5,
+                        "parquet_sha256": "f" * 64,
+                        "row_count": 100,
+                    }
+                ],
+            }
+        },
+    }
+    carried = _merge_live_catalog_entries(
+        catalog,
+        live_catalog=live_catalog,
+        existing_objects={art_key: R2ObjectInfo(key=art_key, size=4096, etag=art_md5)},
+        staged_keys=set(),
+        staged_base_keys=set(),
+        explicit_prune_keys=set(),
+    )
+    assert carried == [art_key]
+    assert "derived_ml" in catalog["derived_families"]
+    assert "derived_ml" not in catalog["families"]
+    assert catalog["summary"]["derived_families"] == ["derived_ml"]
+    assert catalog["summary"]["derived_silver_parquets"] == 1
