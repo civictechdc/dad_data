@@ -97,7 +97,7 @@
  },
  "mart_1_turnout_residual_votes": {
   "base": "5bb89389bcce5468386d7b67a172d208b792cdc004569bc6ddf38f595d6db5b9",
-  "file": "2bc41bcabd85c6c89b0e2d96a550422b8a2f51aa8c94dbe0635babe5989ff88d",
+  "file": "f937d446b6ef8f6a7d0396b8cfca5b79a764830ee53841892540e170423d2333",
   "accept": [
    {
     "rule": "IMPACT-DATA-SHIFT",
@@ -113,7 +113,7 @@
  },
  "mart_2_mail_rejection_lost_votes": {
   "base": "2fdd04ce0581405b80af64440f5008ad224605197fab6dde00c33f93a55ccac7",
-  "file": "d76b859a5a1def986e7259c5eb6026e83326f6588d8a144e6032754ebe84790c",
+  "file": "5c5c75c2167a66d7f5734064381de5cfeed03b34b1084b28157b3ac6525b72a9",
   "accept": [
    {
     "rule": "IMPACT-DATA-ZERO",
@@ -2415,7 +2415,7 @@
  },
  "mart_3_list_maintenance_policy": {
   "base": "fa9503bbfd330cc5b6809b7c8abfeb5a5b4b4cba63cb4bf35781205d34dfe1ac",
-  "file": "3130f6c2edd74adf949181bc0efc9028f8d4336705220852f52186e2a79df0c6",
+  "file": "da0baedfe0f3d94a02620a671f3f8f59dfda5c1e03f8e59e6ee16b0ad50d8b19",
   "accept": [
    {
     "rule": "IMPACT-DATA-SHIFT",
@@ -6292,7 +6292,7 @@
  },
  "mart_4_polling_access_voter_exp": {
   "base": "514b5025671ed03d8d59c80a060b1f60f20d8b7139689868503e9dc384b06f67",
-  "file": "4f0307fa02689e5fc9b06ba3e371159016e3cbca1b4e06beb794aaeb7e669028",
+  "file": "e9e95d9f1e99e91fa1038e9d29d37994c32a0273eb27cc90929a77f386063657",
   "accept": [
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -6584,7 +6584,7 @@
  },
  "mart_6_governance_finance_shocks": {
   "base": "074b5041424aadf858ea98e9a4534d1b26d3b19ec6f21b05b889e5c772e847e0",
-  "file": "ecc9f25f049a48b1d972c9ac3b24e4885a612b6a41d4e62f3e5fbe0d437d0a5f",
+  "file": "72f4e3f0aaecca7a486a2df16804d3afcc0a27e63044de560832e99c99af10f2",
   "accept": [
    {
     "rule": "IMPACT-DATA-ZERO",
@@ -6951,7 +6951,7 @@
  },
  "mart_7_equity_disability_tribal_litigation": {
   "base": "81084b2b42c88fb6f73df70bfa66f3e0c354d3ff5218e25780e1c668e49f6ec6",
-  "file": "563eb5a3150ff84aa099b0e4a4f1672b88f09892da407f91b4853a445eb92b2a",
+  "file": "1c7865fa8eb1a9677ba606e35238ad20b853ba94d4f2be418a5f40435d79c59f",
   "accept": [
    {
     "rule": "IMPACT-DATA-ZERO",
@@ -11366,7 +11366,7 @@
  },
  "mart_9_vcu_jurisdictions": {
   "base": "582984bc99c0c5d3c3eccaa61aa4f414dcc3d2911b31466c50ab51be34a3fb3d",
-  "file": "699a42e7e14e40dc94364b24802543cac60bf6c592b1a2a93cbf72689cad6794",
+  "file": "cd61d8d7ed17e505f07644c6a2549fac4adc0c4704a6005a4131f4f00b6bc75b",
   "accept": [
    {
     "rule": "IMPACT-DATA-SHIFT",
@@ -11784,7 +11784,7 @@
  },
  "survey_inconsistent_numbers": {
   "base": "399447096954058f0528ead453ee637c6d34f1c8343492878f4f056125d21882",
-  "file": "b4beadfe50f4c2822390c3ea3dc6cbc10247ec05f71ee6949fd45a5e3522da04",
+  "file": "633be54f959f3d52ed4efa12f485a35d0ce6e939af0450bd67f51e9c479df90b",
   "accept": [
    {
     "rule": "IMPACT-DATA-CHANGED",
