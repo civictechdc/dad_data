@@ -1,0 +1,150 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_traded_questions",
+  "version": "1.0.0",
+  "name": "Survey questions that traded their numbers",
+  "status": "active",
+  "description": {
+    "purpose": "Each pair of questions in one state and year where nearly every office's numbers look like the other question's in the office's other years. South Carolina's deaths and removals for not voting did that in 2014.",
+    "limitations": "Compares a number with the middle one of the same office's other years, so it needs four surveys with both questions. It covers voter lists, removals, notices, ballots and polling places. A real change, such as a state that starts voting by mail, looks the same and needs a written reason."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_traded_questions",
+      "name": "survey_traded_questions",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_traded_questions.sql",
+            "from": [
+              "survey_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "questions_have_not_traded",
+          "description": "No two questions have each other's usual numbers in nearly every office of a state.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, other_question, offices, number, other_number FROM ${object} WHERE NOT answered AND number >= 200 AND other_number >= 200) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question that it seems to have traded with.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices gave both numbers.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The offices' numbers for the question, added up.",
+          "required": true
+        },
+        {
+          "name": "other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same for the other question.",
+          "required": true
+        },
+        {
+          "name": "own_miss",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How far an office's two numbers are from its usual ones, as a logarithm, on average.",
+          "required": true
+        },
+        {
+          "name": "traded_miss",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same if the two questions traded numbers.",
+          "required": true
+        },
+        {
+          "name": "share_fitting_better",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of offices whose numbers fit better if traded.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

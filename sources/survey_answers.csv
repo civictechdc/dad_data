@@ -151,5 +151,30 @@ same_as_original,2006,AK,02000,ALASKA,"The 2006 file has Alaska twice, and the c
 same_as_original,2012,NH,3300776580,THOMPSON & MESERVE'S PURCHASE 00,"The 2012 file has a 0 for these questions, and the 2004 to 2024 file has no answer."
 same_as_original.removals,2006,IL,1714000000,CHICAGO CITY,"The 2006 file has a 0, and the 2004 to 2024 file has no answer. Neither one is a count: the city sent 294,028 notices that year."
 same_as_original.notices,2014,WA,53003,ASOTIN COUNTY,"The 2014 file leaves out the county's notices. The 2004 to 2024 file has a 0."
+questions_have_not_traded.remov_moved,2012,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_moved,2010,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.confnotc_invalid,2014,MI,all,MICHIGAN,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_death,2014,SC,all,SOUTH CAROLINA,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_convic,2008,GA,all,GEORGIA,All removals of the state that year are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_death,2008,GA,all,GEORGIA,All removals of the state that year are marked as inconsistent in the list of corrections.
+questions_have_not_traded.turnout_ev,2022,MA,all,MASSACHUSETTS,"Massachusetts made voting by mail permanent for everyone in 2022, so mail ballots rose above early votes in person."
+questions_have_not_traded.turnout_prov,2006,CO,all,COLORADO,Provisional ballots were common in Colorado in 2006. They became rare after the state began mailing every voter a ballot in 2013.
+questions_have_not_traded.turnout_ed,2020,VT,all,VERMONT,Vermont mailed every voter a ballot in 2020.
+questions_have_not_traded.turnout_ed,2020,MD,all,MARYLAND,"Maryland had far fewer places open on Election Day in 2020, so more people voted early than that day."
 totals_keep_their_parts.reg_tot,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
 totals_keep_their_parts.reg_valid,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
+questions_have_not_traded.reg_dup,2022,MI,all,Michigan,"Both 2022 and 2024 have far more duplicate forms and fewer new registrations than before, in every county. Two surveys in a row that agree point to a new way of counting, not to a mistake."
+questions_have_not_traded.reg_dup,2024,MI,all,Michigan,"Both 2022 and 2024 have far more duplicate forms and fewer new registrations than before, in every county. Two surveys in a row that agree point to a new way of counting, not to a mistake."
+questions_have_not_traded.reg_injurischng,2010,IL,all,Illinois,The two questions did trade numbers. Both are marked as wrong for the whole state under IL_2010_REJECTED_FORMS_TRADED.
+questions_have_not_traded.reg_prereg,2016,NM,all,New Mexico,"The state rejected 14,678 forms in 2016 and 15,330 in 2012, so the number fits. Registering before 18 had just begun, so those few forms are right too."
+fits_its_year.in_thousands.regnew_online,2010,PA,all,Pennsylvania,"Pennsylvania had no online registration before 2015. The few forms filed under it in 2010 are strays, and the large numbers of later years make them look small."
+fits_its_year.in_thousands.regtot_online,2010,PA,all,Pennsylvania,"Pennsylvania had no online registration before 2015. The few forms filed under it in 2010 are strays, and the large numbers of later years make them look small."
+fits_its_year.in_thousands.regtot_oth1,2014,IA,all,Iowa,"This question is for other ways to register, which each state names itself. Iowa put 106 forms there in 2014 and hundreds of thousands from 2018 on, so it counts something else since then."
+fits_its_year.in_thousands.regtot_oth3,2014,OR,all,Oregon,"This question is for other ways to register, which each state names itself. Only 7 counties used it in 2014, for 196 forms, and the whole state used it later for another way."
+offices_keep_their_order.confnotc_invalid,2008,MD,all,Maryland,"Maryland counted several times more notices as confirming that a voter had moved in 2008 than later, and the counties differ in how much. Baltimore County and Frederick County, both large, still lead the list."
+offices_keep_their_order.regtot_oth2,2024,NJ,all,New Jersey,"This question is for other ways to register, which each state names itself. Hudson and Bergen, with many before, have fewer in 2024, and Mercer and Salem more, so the counties seem to use it for something else."
+offices_keep_their_order.regnew_mail,2012,NE,all,Nebraska,"Nebraska's counties hardly used this question in 2012 and gave 0 in 2014. Douglas County has 3 instead of several thousand, so the numbers are strays and no other county's list."
+offices_keep_their_order.pworker_61to70,2020,WY,all,Wyoming,"Many older poll workers stayed home in the pandemic, and more so in some counties than in others. Each county's number is still near its usual one."
+offices_keep_their_order.prov,2012,WI,all,Wisconsin,Wisconsin has hardly any provisional ballots: 13 in Madison was the most in 2012. Numbers this small say nothing about the order.
+offices_keep_their_order.count,2014,VT,all,Vermont,"Vermont's towns count only a few military and overseas ballots each. The towns that filed their mail ballots here are marked as wrong, and the order of the others is chance."
+offices_keep_their_order.mail_trans_perm,2018,NJ,all,New Jersey,"In 2018 New Jersey began to send mail ballots to everyone who had asked for one in 2016, so every county's number grew, and by different amounts."

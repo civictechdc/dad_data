@@ -30,7 +30,7 @@
         {"name": "geo_reporting_grain", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/geo_reporting_grain.json"}]},
         {"name": "is_statistical_county_rollup", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_statistical_county_rollup.json"}]},
         {"name": "excluded_errata_voter_share", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/excluded_errata_voter_share.json"}]},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_regist_inctv", "logicalType": "number", "physicalType": "Float64", "description": "Inactive registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_remov_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total voter registrations removed in EAVS Section A12.", "logicalTypeOptions": {"minimum": 0}},
@@ -119,6 +119,13 @@
         {"name": "has_jansa_dori", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when Jansa DORI score exists for this (Year, State_Abbr) (2004-2024, non-DC).", "required": true}
       ],
       "quality": [
+        {
+          "id": "removals_fit_expected_churn",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE purge_vs_expected_churn_ratio > 0 AND abs(purge_vs_expected_churn_ratio / nullif(eavs_purge_rate_tot / nullif(expected_natural_churn_rate * (2 - expected_natural_churn_rate), 0), 0) - 1) > 0.01",
+          "mustBe": 0,
+          "description": "The ratio to expected removals is the removal rate over what two years of moves and deaths would give."
+        },
         {
           "id": "row_count",
           "type": "library",

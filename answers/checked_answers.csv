@@ -75,7 +75,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2022 2024,DE,eavs_turnout_ev,Ea
 state_total_fits,mart_3_list_maintenance_policy,2024,AL,eavs_confnotc_tot,"As all 67 counties filed it, with little detail."
 state_total_fits,mart_4_polling_access_voter_exp,2024,AZ,eavs_turnout_ev,More counties now count people who vote early in person apart from mail ballots.
 state_total_fits,mart_4_polling_access_voter_exp,2024,HI,eavs_turnout_ed,The state votes by mail since 2020. The survey has its in-person voters under early voting.
-state_total_fits,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_tot,"As filed: 827,991 notices, 799,000 of them never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 not_far_above_before,county_election_budgets_harmonized,2016,FL,election_spend_debt_usd,Lee County first reports payments on debt that year. They are 2% of its election spending.
 not_far_above_before,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_unret,"As filed: 799,050 of 827,991 notices never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 not_far_above_before,mart_8_cd_rollups_cvr_forensics,2024,AK,cvr_residual_votes cvr_undervotes,"The first ballot records from Alaska. They cover every contest on the ballot for the whole state, and voters leave many of those blank."
@@ -125,6 +124,7 @@ numbers_still_there,mart_2_mail_rejection_lost_votes mart_6_governance_finance_s
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,IN,1801 1802 1803 1804 1805 1806 1807 1808 1809,"Left out on purpose. Indiana's mail ballots sent and returned in 2024 include people who voted early in person."
 place_fits_its_past,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2024,AZ,AZ,"Left out on purpose: Pima County's ballots in the survey are far from its certified votes, and they move the state's total."
 place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,AZ,04019,Left out on purpose: Pima County's ballots in the survey are far from its certified votes.
+place_fits_its_past,mart_5_tech_audits_certification,2024,NC,NC,"Left out on purpose: in Mecklenburg, Durham and Lenoir counties all poll workers together are fewer than one group of them, and they move the state's total."
 place_fits_its_past,mart_1_turnout_residual_votes mart_5_tech_audits_certification,2024,UT,UT,"Left out on purpose: Cache County left its ballots blank, so the counties don't add up to the state."
 place_fits_its_past,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,CT,09110 09120,"Left out on purpose: some towns in the region filed numbers that do not fit them, and they move the total."
 place_fits_its_past,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,TX,48141,Left out on purpose: El Paso County's ballots in the survey are far from its certified votes.

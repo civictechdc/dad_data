@@ -69,6 +69,20 @@
       ],
       "quality": [
         {
+          "id": "arrivals_only_grow",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE arrival_share_by_t7 > arrival_share_by_t3 OR arrival_share_by_t3 > arrival_share_by_t1 OR arrival_share_by_t1 > arrival_share_by_t0",
+          "mustBe": 0,
+          "description": "The share of ballots that has arrived never falls as Election Day comes closer."
+        },
+        {
+          "id": "return_rate_fits_counts",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(return_rate - stage_4_returned / nullif(stage_3_mailed, 0)) > 0.005",
+          "mustBe": 0,
+          "description": "The return rate is the ballots returned over the ballots mailed."
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",

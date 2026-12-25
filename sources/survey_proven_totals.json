@@ -1,0 +1,159 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_proven_totals",
+  "version": "1.0.0",
+  "name": "Survey totals that are right although a part is larger",
+  "status": "active",
+  "description": {
+    "purpose": "Each total smaller than one of its parts that the office's other answers prove right: ballots that came back less those counted, or the other parts together, give exactly the total. The part is the wrong number then, unless all parts together fit the office's other years far better than the total does.",
+    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_proven_totals",
+      "name": "survey_proven_totals",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_proven_totals.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "proven_total_stays",
+          "description": "No correction marks a total that the office's other answers prove right and its other years don't speak against.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, question, number, largest_part, other_parts, sum_of_answers, usual_number FROM ${object} WHERE is_marked AND NOT other_years_disagree AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The total as filed.",
+          "required": true
+        },
+        {
+          "name": "largest_part",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Its largest part.",
+          "required": true
+        },
+        {
+          "name": "other_parts",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "All other parts together.",
+          "required": true
+        },
+        {
+          "name": "sum_of_answers",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The total worked out from the office's other answers, where there are any."
+        },
+        {
+          "name": "usual_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The middle value of the office's other years, where there are at least three."
+        },
+        {
+          "name": "other_years_disagree",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether all parts together fit the usual number at least twice as well as the total, which is three times too small or too large.",
+          "required": true
+        },
+        {
+          "name": "is_marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether a correction marks this total as wrong.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` gives a reason for the mark.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

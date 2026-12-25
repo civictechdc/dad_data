@@ -31,7 +31,7 @@
         {"name": "is_statistical_county_rollup", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_statistical_county_rollup.json"}]},
         {"name": "excluded_errata_voter_share", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/excluded_errata_voter_share.json"}]},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_mail_rej_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Count of rejected mail/absentee ballots (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_prov_rej", "logicalType": "number", "physicalType": "Float64", "description": "Provisional ballots rejected (EAVS Section E).", "logicalTypeOptions": {"minimum": 0}},
@@ -107,6 +107,13 @@
         {"name": "race_schema_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "OMB Statistical Policy Directive No. 15 race/ethnicity schema vintage (spd15_1997 vs spd15_2024 for >=2027 combined Hispanic/MENA break) (unit/scale: category/code).", "logicalTypeOptions": {"pattern": "^spd15_(1997|2024)$"}, "required": true}
       ],
       "quality": [
+        {
+          "id": "disability_gap_fits_rates",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(cps_raked_disability_turnout_gap - (cps_raked_disability_turnout_rate - cps_raked_nondisability_turnout_rate)) > 0.002",
+          "mustBe": 0,
+          "description": "The turnout gap is the rate of voters with a disability less the rate of voters without one."
+        },
         {
           "id": "same_eligible_voters",
           "type": "sql",

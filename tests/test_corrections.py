@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import csv
+import json
 from pathlib import Path
 import re
 
@@ -38,37 +39,8 @@ COLUMN_GROUPS = {
         *("turnout", "mail", "precinct", "pollplace", "dropbox", "pworker", "prov"),
     )
 }
-# Some errors sit in part of a group. The pattern then names a smaller group, or whole columns.
-SMALLER_GROUPS = {"mail_rej_*", "mail_cure_*", "retrn_*", "count_*", "rej_*"}
-SINGLE_COLUMNS = {
-    *("regist_tot", "regist_actv", "regist_inctv", "regist_oth", "remov_tot", "remov_death"),
-    *("turnout_tot", "turnout_ed", "turnout_ev", "turnout_mail", "turnout_uocava"),
-    *("turnout_allmail", "turnout_prov"),
-    *("mail_trans_tot", "mail_ret", "mail_count", "mail_unret", "mail_oth1", "mail_rej_tot"),
-    *("mail_rej_nomatchsign", "sdr_tot", "drenovvpat_use", "rej_tot", "rej_late_tot"),
-    *("mail_rej_late", "mail_rej_novotersign", "regist_actv", "regist_inctv"),
-    *("remov_tot", "remov_moved", "remov_novote", "remov_convic", "mail_ret_dropbox_tot"),
-    *("trans_tot", "retrn_tot", "count_tot", "prov_tot", "prov_countfull"),
-    *("confnotc_tot", "confnotc_unret", "confnotc_nochange"),
-    *(f"mail_rej_oth{number}" for number in (1, 2, 3, 4)),
-    *(
-        "pollplace_tot",
-        "precinct_tot",
-        "pollplace_ed_tot",
-        "pollplace_ed_noneo",
-        "pollplace_ed_eo",
-        "pollplace_ev_tot",
-    ),
-    *(
-        "pworker_tot",
-        "pworker_ed",
-        "pworker_ev",
-        "pworker_under18",
-        "pworker_18to25",
-        "pworker_26to40",
-    ),
-    *("pworker_41to60", "pworker_61to70", "pworker_over70"),
-}
+# Some errors sit in part of a group. The pattern then names a smaller group, or one column.
+SMALLER_GROUPS = {"mail_rej_*", "mail_cure_*", "retrn_*", "count_*", "rej_*", "prov_rej_*"}
 # The website shows the state's own number for these when a line has one.
 OFFICIAL_COLUMNS = {"turnout_tot", "mail_rej_tot"}
 PLACE = {"row": r"\d{5}|\d{10}|[A-Z]{2}_\w+", "county_total": r"\d{5}", "state_total": r"[A-Z]{2}"}
@@ -144,6 +116,8 @@ def test_no_place_is_corrected_twice_for_one_column():
         seen[key] |= columns
 
 
-def test_each_column_pattern_names_a_group_of_survey_columns():
+def test_each_column_is_one_of_the_survey_or_names_a_group():
+    contract = json.loads((ASSETS.parents[1] / "sources" / "survey_numbers.json").read_text())
+    read_options = contract["servers"][0]["customProperties"][0]["value"]
     patterns = {part for row in read("corrections.csv") for part in row["columns"].split(";")}
-    assert patterns <= COLUMN_GROUPS | SMALLER_GROUPS | SINGLE_COLUMNS
+    assert patterns <= COLUMN_GROUPS | SMALLER_GROUPS | set(read_options["columns"])

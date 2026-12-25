@@ -59,6 +59,13 @@
       ],
       "quality": [
         {
+          "id": "paperless_share_fits_offices",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (eavs_paperless_dre_jurisdictions = 0) <> (eavs_paperless_dre_voter_share = 0)",
+          "mustBe": 0,
+          "description": "A state has voters on paperless machines only if an office there uses them, and the other way around."
+        },
+        {
           "id": "row_count",
           "type": "library",
           "metric": "rowCount",

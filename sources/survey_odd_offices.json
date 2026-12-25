@@ -1,0 +1,142 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_odd_offices",
+  "version": "1.0.0",
+  "name": "Survey numbers that contradict the same office's other answers",
+  "status": "active",
+  "description": {
+    "purpose": "Each number that contradicts another number of the same office, such as 57,491 polling places for 59,353 voters, or no removed voters next to 1,424 that had died. It also lists totals that are only a little below one of their parts.",
+    "limitations": "Leaves out numbers that `survey_corrections` already marks as wrong. Where a quarter of a state's offices are near 0, it takes that for the state's way of counting."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_odd_offices",
+      "name": "survey_odd_offices",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_odd_offices.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_numbers",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "number_can_be_right",
+          "description": "No total is far below one of its parts, or 0 next to a part above 0, no number is a fiftieth of what the office reports in each other year, no count of polling places holds voters, no count of military and overseas ballots holds everyone's mail ballots, no office has twice as many notices as voters, or ten times its usual number and more than all its voters, and no office with 5,000 voters took nobody off its list. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, reading, question, number, other_number FROM ${object} WHERE clearly_wrong AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "reading",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `voters_as_places` with the ballots cast, `more_than_the_voters` or `nobody_removed` with the registered voters.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name, as the survey spells it.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number that was checked.",
+          "required": true
+        },
+        {
+          "name": "other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number that it was compared with."
+        },
+        {
+          "name": "clearly_wrong",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the difference is too large to be a slip in counting. False for a total that is at most 30% and 20 below its part, or that is 0 before 2008, when 0 could also mean no answer.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

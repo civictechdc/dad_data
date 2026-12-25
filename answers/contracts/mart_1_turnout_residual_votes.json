@@ -23,7 +23,7 @@
         {"name": "eavs_jurisdiction_count", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_jurisdiction_count.json"}]},
         {"name": "eavs_county_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of distinct 2022+ county/equivalent FIPS codes represented in this state-year.", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_regist_actv", "logicalType": "number", "physicalType": "Float64", "description": "Active registered voters reported in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_regist_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null regist_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
         {"name": "eavs_turnout_jurisdiction_coverage_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of state-year EAVS jurisdictions reporting non-null turnout_tot.", "logicalTypeOptions": {"minimum": 0.0, "maximum": 1.0}, "required": true},
@@ -99,6 +99,13 @@
         {"name": "sources_attached_count", "logicalType": "integer", "physicalType": "Int64", "description": "Per-row count (0 to 7) of external source families (UF VEP, MIT EPI, FEC, MEDSL state, MEDSL county, Sentencing Project, FVAP PEVS) with non-null data attached to this row.", "logicalTypeOptions": {"minimum": 0}, "required": true}
       ],
       "quality": [
+        {
+          "id": "rates_fit_their_counts",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE abs(eavs_turnout_rate_registered - eavs_turnout_tot / nullif(eavs_regist_tot, 0)) > 0.03 OR abs(uf_vap_turnout_rate - uf_total_ballots_counted / nullif(uf_vap, 0)) > 0.005 OR abs(eavs_uocava_return_rate - eavs_uocava_retrn_tot / nullif(eavs_uocava_trans_tot, 0)) > 0.1",
+          "mustBe": 0,
+          "description": "Each rate is its count over the number it is a share of: ballots over registered voters, ballots over people of voting age, and overseas ballots returned over ballots sent. Offices that gave only one of the two numbers make a small difference."
+        },
         {
           "id": "uf_rate_fits_ballots",
           "type": "sql",

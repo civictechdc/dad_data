@@ -31,7 +31,7 @@
         {"name": "is_statistical_county_rollup", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/is_statistical_county_rollup.json"}]},
         {"name": "excluded_errata_voter_share", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/excluded_errata_voter_share.json"}]},
         {"name": "eavs_turnout_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total ballots cast reported in EAVS Section F.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_regist_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total registered voters (active + inactive) in EAVS Section A.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "eavs_regist_tot", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/eavs_regist_tot.json"}]},
         {"name": "eavs_mail_ret", "logicalType": "number", "physicalType": "Float64", "description": "Domestic mail/absentee ballots returned by voters (EAVS C1b).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_mail_rej_tot", "logicalType": "integer", "physicalType": "Int64", "description": "Count of rejected mail/absentee ballots (unit/scale: count).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "mohr_total_expenditure", "logicalType": "number", "physicalType": "Float64", "description": "Total county election administration expenditure from Mohr et al. (USD).", "logicalTypeOptions": {"minimum": 0}},
