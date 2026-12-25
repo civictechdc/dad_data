@@ -39,6 +39,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    are_archive_receipts_complete,
     emit_census_cd_pl_zip_parquets,
     is_output_fresh,
     load_r2_keys_file,
@@ -54,7 +55,11 @@ from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
 )
-from r2_silver_intake.common import assert_disk_headroom, receipt_path_for
+from r2_silver_intake.common import (
+    assert_disk_headroom,
+    receipt_path_for,
+    verify_parquet_receipt,
+)
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
     extract_pdf_bundle_archive,
@@ -281,6 +286,7 @@ def _find_resumed_artifacts(stage_dir: Path, slug: str) -> list[tuple[str, dict[
         ("tabular", "arch_tab"),
     )
     found: list[tuple[str, dict[str, Any]]] = []
+    receipts: list[dict[str, Any]] = []
     for fam, prefix in families:
         fam_dir = silver_v1 / fam
         exact = fam_dir / f"{prefix}_{slug}.parquet"
@@ -291,8 +297,15 @@ def _find_resumed_artifacts(stage_dir: Path, slug: str) -> list[tuple[str, dict[
             matches.extend(sorted(fam_dir.glob(f"{prefix}_{slug}__*.parquet")))
         for pq_path in matches:
             if pq_path.is_file() and receipt_path_for(pq_path).is_file():
+                try:
+                    rec = verify_parquet_receipt(pq_path)
+                except Exception:
+                    continue
                 silver_key = f"silver/v1/{fam}/{pq_path.name}"
                 found.append((fam, _existing_artifact_info(pq_path, silver_key)))
+                receipts.append(rec)
+    if found and not are_archive_receipts_complete(receipts):
+        return []
     return found
 
 

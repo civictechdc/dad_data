@@ -51,6 +51,7 @@ from r2_silver_intake.cli._runner_common import (
     CsvStreamResult,
     adapter_parser_version,
     add_selective_replay_args,
+    are_archive_receipts_complete,
     concat_parquet_files_streaming,
     duckdb_spatial_to_geojson_parquet,
     duckdb_stream_csv_to_parquet,
@@ -2155,6 +2156,13 @@ def extract_gis_archive(
             "archive_members_ingested": int(stream_res["archive_members_ingested"]),
             "archive_members_skipped": int(stream_res["archive_members_skipped"]),
             "member_conservation_ok": bool(stream_res["member_conservation_ok"]),
+            "detected_encodings": sorted(
+                {
+                    str(o.get("detected_encoding") or "")
+                    for o in stream_res["outputs"]
+                    if o.get("detected_encoding")
+                }
+            ),
             "artifacts": artifacts,
         }
 
@@ -3506,15 +3514,19 @@ def _find_existing_resume_artifacts(
         )
 
     verified: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
     for p in candidates:
         if p.is_file() and receipt_path_for(p).is_file():
             try:
-                verify_parquet_receipt(p)
+                rec = verify_parquet_receipt(p)
                 verified.append(_artifact_record_from_disk(p, silver_root))
+                receipts.append(rec)
             except Exception:
                 continue
 
     if verified:
+        if not are_archive_receipts_complete(receipts):
+            return []
         return verified
 
     # For PDF-only canvass archives, check if base_key already exists in chunk_canvass_pdf_summary.

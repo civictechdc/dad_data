@@ -502,6 +502,39 @@ def _audit_parquet_receipt(
                     }
                 )
 
+    extra_meta = receipt.get("extra_meta")
+    is_census_cd_pl = str(receipt.get("adapter_id") or "") == "census_cd_pl_zip" or (
+        isinstance(extra_meta, Mapping) and extra_meta.get("archive_kind") == "census_cd_pl_zip"
+    )
+    if is_census_cd_pl:
+        em = extra_meta if isinstance(extra_meta, Mapping) else {}
+        cons = conservation if isinstance(conservation, Mapping) else {}
+        skipped_raw = cons.get("archive_members_skipped")
+        if skipped_raw is None:
+            skipped_raw = em.get("archive_members_skipped")
+        skipped_int = _parse_nonneg_int(skipped_raw) if skipped_raw is not None else 0
+        if em.get("member_conservation_ok") is False or (
+            skipped_int is not None and skipped_int > 0
+        ):
+            p0_failures.append(
+                {
+                    "gate": "census_member_conservation_failed",
+                    "file": rel,
+                    "member_conservation_ok": em.get("member_conservation_ok"),
+                    "archive_members_total": (
+                        cons.get("archive_members_total")
+                        if cons.get("archive_members_total") is not None
+                        else em.get("archive_members_total")
+                    ),
+                    "archive_members_ingested": (
+                        cons.get("archive_members_ingested")
+                        if cons.get("archive_members_ingested") is not None
+                        else em.get("archive_members_ingested")
+                    ),
+                    "archive_members_skipped": skipped_raw,
+                }
+            )
+
 
 def _collect_tar_member_col0_sources(
     pf: pq.ParquetFile,

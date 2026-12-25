@@ -248,6 +248,45 @@ def _normalize_sha_mapping(raw: Any) -> dict[str, str] | None:
     return {str(k): str(v).strip().lower() for k, v in raw.items()}
 
 
+def _is_census_cd_pl_receipt(receipt: Mapping[str, Any]) -> bool:
+    em = receipt.get("extra_meta")
+    return str(receipt.get("adapter_id") or "") == "census_cd_pl_zip" or (
+        isinstance(em, Mapping)
+        and (
+            em.get("archive_kind") == "census_cd_pl_zip"
+            or em.get("extractor") == "stream_census_cd_pl_zip_duckdb"
+        )
+    )
+
+
+def are_archive_receipts_complete(receipts: Sequence[Mapping[str, Any]]) -> bool:
+    """Return False if verified receipts indicate an incomplete Census/multi-member archive."""
+    if not receipts:
+        return False
+    for rec in receipts:
+        em = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), Mapping) else {}
+        cons = rec.get("conservation") if isinstance(rec.get("conservation"), Mapping) else {}
+        if em.get("member_conservation_ok") is False:
+            return False
+        if _is_census_cd_pl_receipt(rec):
+            skipped = cons.get("archive_members_skipped")
+            if skipped is None:
+                skipped = em.get("archive_members_skipped")
+            if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped > 0:
+                return False
+            total = cons.get("archive_members_total")
+            if total is None:
+                total = em.get("archive_members_total")
+            if (
+                isinstance(total, int)
+                and not isinstance(total, bool)
+                and total > 0
+                and len(receipts) < total
+            ):
+                return False
+    return True
+
+
 def is_output_fresh(
     parquet_path: Path,
     *,
@@ -272,6 +311,18 @@ def is_output_fresh(
         return False
     if visibility == "private":
         if receipt.get("enclave_classification") != ENCLAVE_CLASSIFICATION:
+            return False
+    em = receipt.get("extra_meta")
+    if isinstance(em, Mapping) and em.get("member_conservation_ok") is False:
+        return False
+    if _is_census_cd_pl_receipt(receipt):
+        cons = (
+            receipt.get("conservation") if isinstance(receipt.get("conservation"), Mapping) else {}
+        )
+        skipped = cons.get("archive_members_skipped")
+        if skipped is None and isinstance(em, Mapping):
+            skipped = em.get("archive_members_skipped")
+        if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped > 0:
             return False
 
     actual_raw = receipt.get("raw_input_sha256")
@@ -1407,6 +1458,7 @@ def emit_census_cd_pl_zip_parquets(
                 "archive_members_ingested": ingested_members,
                 "archive_members_skipped": skipped_members,
                 "member_conservation_ok": bool(stream_res["member_conservation_ok"]),
+                "detected_encoding": str(item.get("detected_encoding") or ""),
                 "extractor": "stream_census_cd_pl_zip_duckdb",
             }
             pq_p, rec_p = stamp_silver_receipt_v2(

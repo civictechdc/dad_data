@@ -1238,6 +1238,9 @@ def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> Non
     assert seg_ids == {"geo2020", "seg00001"}
 
     geo_entry = next(e for e in receipt["outputs"] if e["segment_id"] == "geo2020")
+    seg_entry = next(e for e in receipt["outputs"] if e["segment_id"] == "seg00001")
+    assert geo_entry["detected_encoding"] == "cp1252"
+    assert seg_entry["detected_encoding"] == "utf-8"
     con = duckdb.connect(":memory:")
     decoded = con.execute(
         f"SELECT column86, column87, column88 FROM read_parquet('{geo_entry['parquet_path']}')"
@@ -1245,7 +1248,7 @@ def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> Non
     con.close()
     assert decoded == ("Añasco", "Doña Ana", "Cañon City")
 
-    # Also verify the all_varchar fallback branch decodes Latin-1 cleanly.
+    # Also verify the all_varchar fallback branch decodes CP1252/Latin-1 cleanly.
     odd_zip = tmp_path / "pr_odd.cd19.zip"
     with zipfile.ZipFile(odd_zip, "w") as zf:
         zf.writestr("prgeo2020.cd19", b"CD119|PR|040|A\xf1asco|Do\xf1a Ana|Ca\xf1on City\n")
@@ -1256,6 +1259,7 @@ def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> Non
     )
     assert odd_rec["member_conservation_ok"] is True
     assert odd_rec["outputs"][0]["all_varchar_fallback"] is True
+    assert odd_rec["outputs"][0]["detected_encoding"] == "cp1252"
     odd_pq = odd_rec["outputs"][0]["parquet_path"]
     con = duckdb.connect(":memory:")
     odd_decoded = con.execute(
@@ -1263,6 +1267,349 @@ def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> Non
     ).fetchone()
     con.close()
     assert odd_decoded == ("Añasco", "Doña Ana", "Cañon City")
+
+
+def test_detect_census_member_encoding_edge_cases(tmp_path: Path) -> None:
+    """_detect_census_member_encoding handles BOM, chunk splits, CP1252, and ISO-8859-1."""
+    from r2_silver_intake.intake.adapters.archive_unpacker import _detect_census_member_encoding
+
+    # 1. UTF-8 with BOM and valid UTF-8 multibyte sequence containing byte 0x81 (Á = c3 81).
+    p_bom = tmp_path / "utf8_bom.txt"
+    p_bom.write_bytes(b"\xef\xbb\xbfCD119|PR|\xc3\x81nasco|A\xc3\xb1asco\n")
+    assert _detect_census_member_encoding(p_bom, chunk_size=4) == "utf-8"
+
+    # 2. Split 2-byte UTF-8 character across chunk_size=4 boundary.
+    p_split = tmp_path / "utf8_split.txt"
+    payload = b"abc\xc3\xb1xyz"
+    assert payload[3:5] == b"\xc3\xb1"
+    p_split.write_bytes(payload)
+    assert _detect_census_member_encoding(p_split, chunk_size=4) == "utf-8"
+
+    # 3. Truncated multibyte UTF-8 at EOF falls back to cp1252.
+    p_trunc = tmp_path / "utf8_trunc.txt"
+    p_trunc.write_bytes(b"abc\xc3")
+    assert _detect_census_member_encoding(p_trunc, chunk_size=4) == "cp1252"
+
+    # 4. CP1252 smart quote (0x92) and en-dash (0x96) select cp1252.
+    p_cp1252 = tmp_path / "cp1252.txt"
+    p_cp1252.write_bytes(b"St. John\x92s|North\x96South|A\xf1asco\n")
+    assert _detect_census_member_encoding(p_cp1252, chunk_size=4) == "cp1252"
+
+    # 5. Undefined CP1252 byte 0x81 selects iso-8859-1 (even after earlier non-UTF-8 chunk).
+    p_iso = tmp_path / "iso.txt"
+    p_iso.write_bytes(b"A\xf1asco|bad\x81byte\n")
+    assert _detect_census_member_encoding(p_iso, chunk_size=4) == "iso-8859-1"
+
+
+def test_stream_census_cd_pl_zip_duckdb_cp1252_quotes_blank_line_and_iso(
+    tmp_path: Path,
+) -> None:
+    """CP1252 0x92/0x96, literal unclosed quotes, leading blank line, and 0x81 iso-8859-1."""
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import stream_census_cd_pl_zip_duckdb
+
+    def _geo_row(logrecno: str, basename: str, name: str) -> str:
+        row = ["01" if c in (12, 14) else ("040" if c == 2 else str(c)) for c in range(97)]
+        row[0] = "CD119"
+        row[1] = "TX"
+        row[7] = logrecno
+        row[8] = f"5311900US48{logrecno}"
+        row[12] = "48"
+        row[14] = "001"
+        row[84] = "100"
+        row[85] = "50"
+        row[86] = basename
+        row[87] = name
+        row[90] = "123"
+        row[91] = "45"
+        row[92] = "+30.0"
+        row[93] = "-97.0"
+        return "|".join(row)
+
+    # 97-col typed member with leading blank line, CP1252 0x92/0x96, and literal unclosed quote.
+    geo_bytes = (
+        "\n"
+        + _geo_row("0000001", 'St. John\x92s "North', "A\x96B Place")
+        + "\n"
+        + _geo_row("0000002", "Second Row", "Normal")
+        + "\n"
+    ).encode("latin-1")
+    z_cp = tmp_path / "tx_cp1252.cd19.zip"
+    with zipfile.ZipFile(z_cp, "w") as zf:
+        zf.writestr("txgeo2020.cd19", geo_bytes)
+    rec_cp = stream_census_cd_pl_zip_duckdb(
+        z_cp,
+        out_dir=tmp_path / "cp_out",
+        source_r2_key="raw/census/cd119/tx_cp1252.cd19.zip",
+    )
+    assert rec_cp["member_conservation_ok"] is True
+    out_cp = rec_cp["outputs"][0]
+    assert out_cp["detected_encoding"] == "cp1252"
+    assert out_cp["all_varchar_fallback"] is False
+    assert out_cp["row_count"] == 2
+    con = duckdb.connect(":memory:")
+    rows = con.execute(
+        f"SELECT column07, column86, column87 FROM read_parquet('{out_cp['parquet_path']}') "
+        "ORDER BY column07"
+    ).fetchall()
+    con.close()
+    assert rows == [
+        ("0000001", 'St. John’s "North', "A–B Place"),
+        ("0000002", "Second Row", "Normal"),
+    ]
+
+    # all_varchar branch with leading blank line, literal quote, and undefined CP1252 byte 0x81.
+    z_iso = tmp_path / "tx_iso.cd19.zip"
+    with zipfile.ZipFile(z_iso, "w") as zf:
+        zf.writestr(
+            "txgeo2020.cd19",
+            b'\nCD119|TX|040|Bad\x81 "Quote|A\xf1asco\nCD119|TX|040|Row2|Ok\n',
+        )
+    rec_iso = stream_census_cd_pl_zip_duckdb(
+        z_iso,
+        out_dir=tmp_path / "iso_out",
+        source_r2_key="raw/census/cd119/tx_iso.cd19.zip",
+    )
+    assert rec_iso["member_conservation_ok"] is True
+    out_iso = rec_iso["outputs"][0]
+    assert out_iso["all_varchar_fallback"] is True
+    assert out_iso["detected_encoding"] == "iso-8859-1"
+    assert out_iso["row_count"] == 2
+    con = duckdb.connect(":memory:")
+    iso_rows = con.execute(
+        f"SELECT column3, column4 FROM read_parquet('{out_iso['parquet_path']}') ORDER BY column3"
+    ).fetchall()
+    con.close()
+    assert iso_rows == [('Bad\x81 "Quote', "Añasco"), ("Row2", "Ok")]
+
+
+def test_census_incomplete_conservation_blocks_resume_and_fails_audit(tmp_path: Path) -> None:
+    """Partial 44/45 Census outputs cannot resume/skip stale and fail pre-pin audit as P0."""
+    import hashlib
+
+    import pandas as pd
+
+    from r2_silver_intake.cli._runner_common import (
+        adapter_parser_version,
+        emit_census_cd_pl_zip_parquets,
+        is_output_fresh,
+        stamp_silver_receipt_v2,
+    )
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.cli.normalize_r2_archives import (
+        archive_output_slug,
+        run_archive_normalization,
+    )
+    from r2_silver_intake.common import verify_parquet_receipt
+
+    raw_key = "raw/census/cd119/pr2020.cd19.zip"
+    source_group = "decennial_2020_cd/cd119"
+    slug = archive_output_slug(raw_key, source_group)
+    stage_dir = tmp_path / "stage"
+    tab_dir = stage_dir / "silver" / "v1" / "tabular"
+    tab_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build a valid 2-member CD119 ZIP (geo2020 + seg00001) containing CP1252 bytes.
+    geo_row = ["01" if c in (12, 14) else ("040" if c == 2 else str(c)) for c in range(97)]
+    geo_row[0] = "CD119"
+    geo_row[1] = "PR"
+    geo_row[7] = "0000007"
+    geo_row[8] = "5101900US72980"
+    geo_row[12] = "72"
+    geo_row[14] = "011"
+    geo_row[84] = "100"
+    geo_row[85] = "50"
+    geo_row[86] = "Añasco"
+    geo_row[87] = "St. John\x92s"
+    geo_row[90] = "25590"
+    geo_row[91] = "11000"
+    geo_row[92] = "+18.2856"
+    geo_row[93] = "-067.1404"
+    zip_path = tmp_path / "pr2020.cd19.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("prgeo2020.cd19", ("|".join(geo_row) + "\n").encode("latin-1"))
+        zf.writestr("pr000012020.cd19", b"CD119|PR|000|01|0000007|25590\n")
+    zip_bytes = zip_path.read_bytes()
+    sha = hashlib.sha256(zip_bytes).hexdigest()
+
+    # Seed a partial 1/2 (simulating 44/45) verified Census Parquet + receipt on disk.
+    partial_pq = tab_dir / f"arch_tab_{slug}__seg00001.parquet"
+    pd.DataFrame({"column0": ["CD119"], "column1": ["PR"]}).to_parquet(partial_pq, index=False)
+    stamp_silver_receipt_v2(
+        partial_pq,
+        source_urls=[f"r2://test/{raw_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256={raw_key: sha},
+        extra_meta={
+            "family": "tabular",
+            "archive_kind": "census_cd_pl_zip",
+            "archive_members_total": 45,
+            "archive_members_ingested": 44,
+            "archive_members_skipped": 1,
+            "member_conservation_ok": False,
+            "extractor": "stream_census_cd_pl_zip_duckdb",
+        },
+        visibility="public",
+        parser_version=adapter_parser_version("census_cd_pl_zip"),
+        adapter_id="census_cd_pl_zip",
+        conservation={
+            "raw_rows": 1,
+            "silver_rows": 1,
+            "bad_rows": 0,
+            "archive_members_total": 45,
+            "archive_members_ingested": 44,
+            "archive_members_skipped": 1,
+            "skipped_members_summary": ["prgeo2020.cd19:Invalid unicode"],
+        },
+        silver_r2_key=f"silver/v1/tabular/{partial_pq.name}",
+    )
+
+    # 1. is_output_fresh must reject the partial Census receipt.
+    assert not is_output_fresh(
+        partial_pq,
+        expected_raw_shas={raw_key: sha},
+        parser_version=adapter_parser_version("census_cd_pl_zip"),
+        visibility="public",
+    )
+
+    # 2. audit_silver_directory must emit P0 census_member_conservation_failed.
+    audit_rep = audit_silver_directory(stage_dir / "silver" / "v1", sample_size=10, seed=42)
+    assert audit_rep["verdict"] == "FAIL"
+    assert any(
+        f.get("gate") == "census_member_conservation_failed" for f in audit_rep["p0_failures"]
+    )
+
+    # 3. Both --resume and --only-stale must refuse to skip the partial archive and re-run it.
+    class _FakeClient:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            assert key == raw_key
+            dest.write_bytes(zip_bytes)
+
+    row = {
+        "r2_key": raw_key,
+        "sha256": sha,
+        "stored_bytes": len(zip_bytes),
+        "source_group": "decennial_2020_cd/cd119",
+        "source_trust": "official_or_primary",
+        "detected_format": "zip",
+        "route": "unmapped",
+        "license_class": "public_domain",
+        "quarantine_reason": "",
+        "pii_flag": False,
+        "pii_risk": False,
+    }
+    from r2_silver_intake.common import receipt_path_for
+
+    def _seed_partial(target_stage: Path) -> Path:
+        td = target_stage / "silver" / "v1" / "tabular"
+        td.mkdir(parents=True, exist_ok=True)
+        pq_f = td / f"arch_tab_{slug}__seg00001.parquet"
+        pd.DataFrame({"column0": ["CD119"], "column1": ["PR"]}).to_parquet(pq_f, index=False)
+        stamp_silver_receipt_v2(
+            pq_f,
+            source_urls=[f"r2://test/{raw_key}"],
+            entity_grain="voter_aggregate",
+            raw_sha256={raw_key: sha},
+            extra_meta={
+                "family": "tabular",
+                "archive_kind": "census_cd_pl_zip",
+                "archive_members_total": 45,
+                "archive_members_ingested": 44,
+                "archive_members_skipped": 1,
+                "member_conservation_ok": False,
+                "extractor": "stream_census_cd_pl_zip_duckdb",
+            },
+            visibility="public",
+            parser_version=adapter_parser_version("census_cd_pl_zip"),
+            adapter_id="census_cd_pl_zip",
+            conservation={
+                "raw_rows": 1,
+                "silver_rows": 1,
+                "bad_rows": 0,
+                "archive_members_total": 45,
+                "archive_members_ingested": 44,
+                "archive_members_skipped": 1,
+                "skipped_members_summary": ["prgeo2020.cd19:Invalid unicode"],
+            },
+            silver_r2_key=f"silver/v1/tabular/{pq_f.name}",
+        )
+        return pq_f
+
+    for mode_name, mode_kwargs in (
+        ("resume", {"resume": True}),
+        ("only_stale", {"only_stale": True}),
+    ):
+        mode_stage = tmp_path / f"stage_{mode_name}"
+        _seed_partial(mode_stage)
+        rep = run_archive_normalization(
+            [row],
+            client=_FakeClient(),  # type: ignore[arg-type]
+            stage_dir=mode_stage,
+            kinds=("zip",),
+            min_free_gib=0.01,
+            **mode_kwargs,
+        )
+        assert rep["summary"]["archives_processed"] == 1
+        assert rep["summary"]["archives_resumed"] == 0
+
+    # Verify emit_census_cd_pl_zip_parquets stamps detected_encoding in extra_meta.
+    emit_dir = tmp_path / "emit_out"
+    emitted_pairs, _ = emit_census_cd_pl_zip_parquets(
+        zip_path,
+        out_dir=emit_dir,
+        file_prefix="test_pr",
+        silver_dir_prefix="silver/v1/tabular",
+        source_r2_key=raw_key,
+        source_sha256=sha,
+        source_urls=[f"r2://test/{raw_key}"],
+        raw_sha256={raw_key: sha},
+        parser_version=adapter_parser_version("census_cd_pl_zip"),
+        extra_meta_base={"archive_kind": "census_cd_pl_zip"},
+    )
+    recs_by_seg = {}
+    for pq_p, _rec_p, _skey, _item in emitted_pairs:
+        r = verify_parquet_receipt(pq_p)
+        recs_by_seg[r["extra_meta"]["segment_id"]] = r
+    assert recs_by_seg["geo2020"]["extra_meta"]["detected_encoding"] == "cp1252"
+    assert recs_by_seg["seg00001"]["extra_meta"]["detected_encoding"] == "utf-8"
+
+    # 4. Complete 2/2 archive passes is_output_fresh and resumes, then re-runs if 1 member deleted.
+    complete_geo = next(
+        pq_p for pq_p, _, _, item in emitted_pairs if item["segment_id"] == "geo2020"
+    )
+    assert is_output_fresh(
+        complete_geo,
+        expected_raw_shas={raw_key: sha},
+        parser_version=adapter_parser_version("census_cd_pl_zip"),
+        visibility="public",
+    )
+    resume_stage = tmp_path / "stage_resume"
+    rep_complete = run_archive_normalization(
+        [row],
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=resume_stage,
+        kinds=("zip",),
+        min_free_gib=0.01,
+        resume=True,
+    )
+    assert rep_complete["summary"]["archives_processed"] == 0
+    assert rep_complete["summary"]["archives_resumed"] == 1
+
+    # Delete geo from stage_resume leaving 1/2 receipts with member_conservation_ok=True.
+    geo_staged = resume_stage / "silver" / "v1" / "tabular" / f"arch_tab_{slug}__geo.parquet"
+    geo_staged.unlink()
+    receipt_path_for(geo_staged).unlink()
+    rep_missing = run_archive_normalization(
+        [row],
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=resume_stage,
+        kinds=("zip",),
+        min_free_gib=0.01,
+        resume=True,
+    )
+    assert rep_missing["summary"]["archives_processed"] == 1
+    assert rep_missing["summary"]["archives_resumed"] == 0
 
 
 @pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")

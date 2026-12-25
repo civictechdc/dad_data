@@ -68,6 +68,7 @@ from r2_silver_intake.cli._runner_common import (
     CsvStreamResult,
     adapter_parser_version,
     add_selective_replay_args,
+    are_archive_receipts_complete,
     duckdb_spatial_to_geojson_parquet,
     duckdb_stream_csv_to_parquet,
     emit_census_cd_pl_zip_parquets,
@@ -4109,6 +4110,7 @@ def _find_verified_resume_artifacts(stage_dir: Path, slug: str) -> list[dict[str
         candidates.extend(sorted(tab_dir.glob(f"priv_tab_{slug}__*.parquet")))
 
     verified: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
     seen: set[Path] = set()
     for p in candidates:
         if p in seen or not (p.is_file() and receipt_path_for(p).is_file()):
@@ -4121,8 +4123,11 @@ def _find_verified_resume_artifacts(stage_dir: Path, slug: str) -> list[dict[str
             if rec.get("silver_prefix") != PRIVATE_SILVER_PREFIX:
                 continue
             verified.append(_artifact_record_from_disk(p, enclave_root))
+            receipts.append(rec)
         except Exception:
             continue
+    if verified and not are_archive_receipts_complete(receipts):
+        return []
     return verified
 
 

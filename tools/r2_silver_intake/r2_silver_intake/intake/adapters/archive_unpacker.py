@@ -2706,29 +2706,56 @@ def _infer_census_congress_vintage(source_r2_key: str, member_name: str = "") ->
     return ""
 
 
-def _detect_census_member_encoding(path: Path, *, chunk_size: int = 1 << 20) -> str:
-    """Detect whether a Census delimited member is valid UTF-8 or requires Latin-1.
+_CP1252_UNDEFINED_BYTES: tuple[bytes, ...] = (
+    b"\x81",
+    b"\x8d",
+    b"\x8f",
+    b"\x90",
+    b"\x9d",
+)
 
-    Streams in ``chunk_size`` byte chunks through an incremental strict UTF-8 decoder
-    (O(1) RAM) so multi-byte sequences spanning chunk boundaries are handled cleanly.
-    Returns ``"utf-8"`` if the entire file decodes strictly as UTF-8; otherwise stops
-    on the first ``UnicodeDecodeError`` and returns ``"latin-1"``.
+
+def _has_undefined_cp1252_byte(chunk: bytes) -> bool:
+    return any(tok in chunk for tok in _CP1252_UNDEFINED_BYTES)
+
+
+def _detect_census_member_encoding(path: Path, *, chunk_size: int = 1 << 20) -> str:
+    """Detect DuckDB ``read_csv`` encoding for a Census delimited member in O(1) RAM.
+
+    Streams ``chunk_size`` byte chunks through a strict incremental UTF-8 decoder while
+    checking for the 5 byte values undefined in Windows-1252 (``0x81, 0x8d, 0x8f, 0x90,
+    0x9d``). DuckDB 2.x's ``latin-1`` rejects ``0x80..0x9F`` whereas ``cp1252`` accepts
+    all 27 defined CP1252 characters (e.g. ``0x92`` ``’``, ``0x96`` ``–``) plus
+    ``0xA0..0xFF``, and ``iso-8859-1`` accepts all 256 byte values.
+
+    Returns ``"utf-8"`` when the entire file decodes strictly as UTF-8, ``"iso-8859-1"``
+    when non-UTF-8 and any undefined CP1252 byte appears, else ``"cp1252"``.
     """
     decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+    utf8_ok = True
+    saw_undef_cp1252 = False
     with path.open("rb") as fh:
         while True:
             chunk = fh.read(chunk_size)
             if not chunk:
                 break
+            if not saw_undef_cp1252 and _has_undefined_cp1252_byte(chunk):
+                saw_undef_cp1252 = True
+            if utf8_ok:
+                try:
+                    decoder.decode(chunk, final=False)
+                except UnicodeDecodeError:
+                    utf8_ok = False
+            if not utf8_ok and saw_undef_cp1252:
+                return "iso-8859-1"
+        if utf8_ok:
             try:
-                decoder.decode(chunk, final=False)
+                decoder.decode(b"", final=True)
             except UnicodeDecodeError:
-                return "latin-1"
-        try:
-            decoder.decode(b"", final=True)
-        except UnicodeDecodeError:
-            return "latin-1"
-    return "utf-8"
+                utf8_ok = False
+    if utf8_ok:
+        return "utf-8"
+    return "iso-8859-1" if saw_undef_cp1252 else "cp1252"
 
 
 def _build_census_varchar_types(
@@ -2758,10 +2785,8 @@ def _build_census_varchar_types(
             line = raw_line.rstrip("\r\n")
             if not line:
                 continue
-            parts = line.split(delim)
-            if line_idx == 0:
-                n_cols = len(parts)
-                break
+            n_cols = len(line.split(delim))
+            break
 
     if n_cols == 0:
         return 0, {}, False
@@ -2875,7 +2900,10 @@ def stream_census_cd_pl_zip_duckdb(
                     csv_opts = (
                         f"    delim={_sql_quote(delim)},\n"
                         "    header=false,\n"
+                        "    quote='',\n"
+                        "    escape='',\n"
                         "    all_varchar=true,\n"
+                        f"    sample_size={int(sample_size)},\n"
                         f"    encoding={_sql_quote(enc)},\n"
                         "    nullstr=['', '.', '-']\n"
                     )
@@ -2891,6 +2919,8 @@ def stream_census_cd_pl_zip_duckdb(
                     csv_opts = (
                         f"    delim={_sql_quote(delim)},\n"
                         "    header=false,\n"
+                        "    quote='',\n"
+                        "    escape='',\n"
                         "    auto_detect=true,\n"
                         f"    sample_size={int(sample_size)},\n"
                         f"    encoding={_sql_quote(enc)},\n"
@@ -2934,6 +2964,7 @@ def stream_census_cd_pl_zip_duckdb(
                         if use_all_varchar
                         else sum(1 for t in types_map.values() if t == "VARCHAR"),
                         "all_varchar_fallback": use_all_varchar,
+                        "detected_encoding": enc,
                         "census_vintage": "2020",
                         "congress_vintage": congress_vintage,
                         "has_das_noise": True,
