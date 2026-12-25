@@ -264,6 +264,10 @@ export function heldBackForOffice(
   return { held: countsOf(rules), heldInState: countsOf(rules.filter((r) => r.cause === 'size' || r.stateTotalWrong)), official };
 }
 
+/** The state totals that a known error throws off. */
+export const wrongInState = (year: number, stateAbbr: string): ReadonlySet<HeldCount> =>
+  new Set(rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong).flatMap((r) => r.counts));
+
 /** Totals known to be wrong for a state, where the list of errors doesn't say which offices are to blame. */
 export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet<HeldCount> {
   const rules = rulesFor(year, stateAbbr);

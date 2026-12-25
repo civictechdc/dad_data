@@ -551,6 +551,8 @@ export interface UnusualNumbers {
   /** The counts that are unusual here, by the name the site's code gives them. */
   counts: string[];
   numbers: InconsistentNumber[];
+  /** What we found for the numbers that we read one by one. */
+  reasons: string[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;
 }
@@ -707,6 +709,8 @@ export interface StateDetailResponse {
   inconsistent: InconsistentNumbers | null;
   changed: ChangedNumbers | null;
   unusual: UnusualNumbers | null;
+  /** The state's own totals that are unusual, apart from those of its offices. */
+  unusualTotal: UnusualNumbers | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
   findings: FindingCardSummary[];

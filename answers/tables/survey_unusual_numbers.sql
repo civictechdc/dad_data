@@ -1,6 +1,7 @@
--- Numbers of local offices that are far from the same office's other surveys, where nothing shows that they are wrong.
+-- Numbers that are far from the same office's other surveys, where nothing shows that they are wrong.
 -- A number that is marked as inconsistent or read as no answer isn't here, and neither is one that another answer
--- of the same office contradicts, even if the lists of errors don't have it yet.
+-- of the same office contradicts, even if the lists of errors don't have it yet. `doubtful_numbers` adds those that
+-- were read one by one, where we can't tell which of two answers is wrong.
 WITH cells AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id, j.turnout_allmail,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
@@ -67,11 +68,17 @@ WITH cells AS (
     ('regist_tot', '^(turnout_(tot|ed|ev|mail)|remov_tot)$', false),
     ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$', true),
     ('reg_tot', '^regtot_', true),
+    ('reg_valid', '^regnew_', true),
+    ('reg_dup', '^regdup_', true),
+    ('reg_rej', '^regrej_', true),
     ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$', true),
     ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$', true),
     ('fpca_tot', '^fpca_rej_tot$', false),
     ('trans_tot', '^trans_(us|oc|oth)$', true),
     ('trans_tot', '^(retrn|count|rej)_tot$', false),
+    ('trans_tot', '^trans_(mail|email|fax|online|oth)_tot$', true),
+    ('retrn_tot', '^retrn_(mail|email|fax|online|oth)_tot$', true),
+    ('count_tot', '^count_(mail|email|fax|online|oth)_tot$', true),
     ('retrn_tot', '^retrn_(us|oc|oth)$', true),
     ('retrn_tot', '^(count|rej)_tot$', true),
     ('count_tot', '^count_(us|oc|oth)$', true),
@@ -83,6 +90,7 @@ WITH cells AS (
     ('mail_ret', '^(turnout_mail|mail_cure_tot|mail_ret_dropbox_tot)$', false),
     ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|postmark|death|oth|inelig)', true),
     ('prov_tot', '^prov_(countfull|countpart|rej|oth)$', true),
+    ('prov_rej', '^prov_rej_', false),
     ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$', true),
     ('turnout_tot', '^(turnout_allmail|mail_count|prov_countfull)$', false),
     ('pollplace_tot', '^pollplace_(ed|ev)_tot$', false),
@@ -122,8 +130,11 @@ WITH cells AS (
   WHERE CASE rules.rule
     -- Voters that no way of voting accounts for, in an office that says how they voted.
     WHEN 'voters_left_over' THEN t.turnout_ed IS NOT NULL
-      AND 1.1 * (t.turnout_ed + coalesce(t.turnout_ev, 0) + coalesce(t.turnout_mail, 0) + coalesce(t.turnout_allmail, 0)
-        + coalesce(d.turnout_uocava, 0) + coalesce(d.turnout_prov, 0) + coalesce(d.turnout_oth, 0)) + 20 < t.turnout_tot
+      AND 1.05 * (t.turnout_ed + coalesce(t.turnout_ev, 0) + coalesce(t.turnout_mail, 0) + coalesce(t.turnout_allmail, 0)
+        + coalesce(d.turnout_oth, 0)
+        -- Voters under these two are really voters of another kind where there are far more of them than such ballots.
+        + CASE WHEN d.turnout_uocava > 2 * coalesce(t.count_tot, t.retrn_tot) + 20 THEN coalesce(t.count_tot, t.retrn_tot) ELSE coalesce(d.turnout_uocava, 0) END
+        + CASE WHEN d.turnout_prov > 2 * t.prov_tot + 20 THEN t.prov_tot ELSE coalesce(d.turnout_prov, 0) END) + 20 < t.turnout_tot
     -- More mail ballots counted than voters by mail.
     WHEN 'counted_without_voters' THEN coalesce(t.turnout_mail, t.turnout_allmail) IS NOT NULL
       AND t.mail_count > 1.1 * (coalesce(t.turnout_mail, 0) + coalesce(t.turnout_allmail, 0)) + 20
@@ -135,13 +146,38 @@ WITH cells AS (
     WHEN 'no_polling_places' THEN (least(t.pollplace_ed_tot, t.pollplace_tot) = 0 AND greatest(t.regist_tot, t.turnout_tot) > 0)
       OR 2 * t.pollplace_ed_tot < t.pollplace_tot
   END
+), found AS (
+  SELECT j.eavs_row_id, j.question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.number, j.usual_number, j.lowest_other, j.highest_other,
+         j.surveys - 1 AS other_surveys,
+         'The office''s ' || CAST(j.surveys - 1 AS VARCHAR) || ' other surveys with a usable number have ' || with_commas(j.lowest_other)
+           || CASE WHEN j.lowest_other = j.highest_other THEN '' ELSE ' to ' || with_commas(j.highest_other) END || '.' AS evidence
+  FROM far j
+  WHERE NOT EXISTS (
+    SELECT 1 FROM contradicted c
+    WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
+  )
+), checked AS (
+  -- Numbers that a person or an AI model read one by one, and couldn't settle. A line without an office is a state's total.
+  SELECT CASE WHEN d.eavs_row_id IS NULL THEN 'state' ELSE 'office' END AS level, d.eavs_row_id, d.question,
+         coalesce(j."Year", CAST(d."Year" AS BIGINT)) AS "Year", d."State_Abbr",
+         CASE WHEN d.eavs_row_id IS NULL THEN d."State_Abbr" ELSE j.canonical_geo_id END AS place_id,
+         t."Jurisdiction_Name" AS place_name, CAST(d.number AS DOUBLE) AS number, d.unusual
+  FROM doubtful_numbers d
+  LEFT JOIN jurisdictions j ON j.eavs_row_id = d.eavs_row_id
+  LEFT JOIN timeseries t ON t.eavs_row_id = d.eavs_row_id
+), listed AS (
+  SELECT coalesce(c.level, 'office') AS level, coalesce(c.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(c.question, f.question) AS question,
+         coalesce(c."Year", f."Year") AS "Year", coalesce(c."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(c.place_id, f.place_id) AS place_id,
+         coalesce(c.place_name, f.place_name) AS place_name, coalesce(c.number, f.number) AS number,
+         f.usual_number, f.lowest_other, f.highest_other, f.other_surveys,
+         CASE WHEN c.question IS NULL THEN 'far_from_other_surveys' ELSE 'checked_one_by_one' END AS reason,
+         coalesce(c.unusual, f.evidence) AS evidence
+  FROM found f
+  FULL JOIN checked c ON c.eavs_row_id = f.eavs_row_id AND c.question = f.question
 )
-SELECT j.eavs_row_id, j.question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.number, j.usual_number, j.lowest_other, j.highest_other,
-       j.surveys - 1 AS other_surveys,
-       'The office''s ' || CAST(j.surveys - 1 AS VARCHAR) || ' other surveys with a usable number have ' || with_commas(j.lowest_other)
-         || CASE WHEN j.lowest_other = j.highest_other THEN '' ELSE ' to ' || with_commas(j.highest_other) END || '.' AS evidence
-FROM far j
-WHERE NOT EXISTS (
-  SELECT 1 FROM contradicted c
-  WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
-)
+SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", l.place_id)), l.question) AS number_id, l.*
+FROM listed l
+LEFT JOIN (SELECT DISTINCT level, eavs_row_id, "Year", place_id, question FROM survey_inconsistent_numbers) marked
+  ON marked.level = l.level AND marked.question = l.question AND marked."Year" = l."Year"
+ AND CASE WHEN l.level = 'office' THEN marked.eavs_row_id = l.eavs_row_id ELSE marked.place_id = l.place_id END
+WHERE marked.question IS NULL

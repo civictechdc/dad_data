@@ -1876,11 +1876,12 @@ export async function getStateDetail(
     'reporting_score',
   ];
 
-  const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
+  const unusual = await unusualInState(store, abbr, st.name, year);
+  const { measures } = tellUnusual(measureKeys.map((mk) => {
     const peers = allStates.filter((s) => s.abbr !== abbr).map((s) => computeStateMetric(store, s.abbr, year, mk).value);
     const metric = computeStateMetric(store, abbr, year, mk);
     return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name);
-  });
+  }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
@@ -2051,7 +2052,8 @@ export async function getStateDetail(
       numbers: describeFiled(heldBack, { years: new Map([year - 4, year - 2, year + 2, year + 4].map((y) => [y, stateNumbers(store, abbr, y)])), year }, { ballots: outsideBallots(store, abbr, year) }),
       reasons: [],
     })),
-    unusual: await unusualInState(store, abbr, st.name, year),
+    unusual: unusual.offices,
+    unusualTotal: unusual.total,
     districts: await districtsInState(store, abbr),
     measures,
     findings: store.findings
