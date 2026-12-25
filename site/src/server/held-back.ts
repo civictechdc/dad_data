@@ -8,6 +8,7 @@ import { INCONSISTENT } from '../inconsistent.js';
 import { erratumMatchesPlace } from './analytics.js';
 import { plainErratum } from './errata-text.js';
 import { evidenceFor, type ErrorPlace } from './erratum-parts.js';
+import { OFFICE_COLUMNS } from './offices.js';
 import { loadCorrections, loadErrata } from './sources.js';
 
 /** "removed", "ballots" and so on are one count each. "mail" and "polling" stand for a whole group of them. */
@@ -147,14 +148,28 @@ export const HELD_BACK: HeldBackRule[] = readRules();
 
 const LISTED_BY_PLACE = new Set(HELD_BACK.map((rule) => rule.erratumId));
 
+/**
+ * The places of the errors whose wrong numbers no page shows, for errors that also touch a number that pages use.
+ * There is nothing to mark on those pages, but they still tell the error.
+ */
+const TOLD_AT = new Map<string, Set<string>>();
+const PAGE_COLUMNS = Object.values(OFFICE_COLUMNS);
+for (const erratum of loadErrata()) {
+  const rules = HELD_BACK.filter((rule) => rule.erratumId === erratum.erratum_id);
+  const patterns = (erratum.affected_columns ?? '').split(';');
+  if (rules.some((rule) => rule.counts.length) || !PAGE_COLUMNS.some((column) => patterns.some((p) => covers(p, column)))) continue;
+  if (rules.length) TOLD_AT.set(erratum.erratum_id!, new Set(rules.flatMap((rule) => [...rule.places, ...rule.countyTotals])));
+}
+
 /** Whether a known error is about this county or town. The corrections table names the places of the errors it covers. */
 export function erratumAppliesTo(
   erratum: Record<string, string>,
-  place: { stateAbbr: string; fips: string | null; year: number; measureKey?: string; heldBack: HeldBack | null },
+  place: { stateAbbr: string; fips: string | null; year: number; measureKey?: string; heldBack: HeldBack | null; canonicalGeoId?: string },
 ): boolean {
-  const { heldBack, fips, ...where } = place;
-  return LISTED_BY_PLACE.has(erratum.erratum_id ?? '')
-    ? Boolean(heldBack?.erratumIds.includes(erratum.erratum_id!)) && erratumMatchesPlace(erratum, where)
+  const { heldBack, fips, canonicalGeoId = fips ?? '', ...where } = place;
+  const id = erratum.erratum_id ?? '';
+  return LISTED_BY_PLACE.has(id)
+    ? Boolean(heldBack?.erratumIds.includes(id) || TOLD_AT.get(id)?.has(canonicalGeoId)) && erratumMatchesPlace(erratum, where)
     : erratumMatchesPlace(erratum, { ...where, fips });
 }
 
@@ -188,7 +203,7 @@ export type FiledLookup = (kinds: readonly HeldCount[]) => FiledCounts;
 const isGroup = (count: HeldCount) => COUNT_COLUMNS[count].length > 1;
 const partsOf = (group: HeldCount) => COUNT_COLUMNS[group].map((column) => (Object.keys(COUNT_COLUMNS) as HeldCount[]).find((c) => !isGroup(c) && COUNT_COLUMNS[c][0] === column)!);
 
-/** What the page does with the wrong counts: it shows the ones that the file has. */
+/** What the page does with the wrong counts: it shows the ones that the file has, with a mark. */
 function shownAsFiled(all: HeldCount[], filed: FiledCounts | undefined): string {
   const has = (count: HeldCount): boolean => !filed || (isGroup(count) ? partsOf(count).every(has) : filed[count] !== undefined);
   const blank = all.filter((count) => !isGroup(count) && !has(count));
@@ -203,8 +218,8 @@ function countsShown(all: HeldCount[]): string {
   if (!counts.length) return '';
   const what = listOf(counts.map((c) => COUNT_WORDS[c]));
   return counts.length === 1
-    ? `We show its count of ${what} as the file has it, ${MARKED}, and don't work out any rate from it.`
-    : `We show its counts of ${what} as the file has them, ${MARKED}, and don't work out any rate from them.`;
+    ? `We show its count of ${what}, ${MARKED}, and don't work out any rate from it.`
+    : `We show its counts of ${what}, ${MARKED}, and don't work out any rate from them.`;
 }
 
 const HELD_BY_YEAR = new Map<string, HeldBackRule[]>();
@@ -349,11 +364,11 @@ export function heldBackForState(
 
 let evidence: Map<string, string> | null = null;
 
-/** What the inconsistent numbers of a town or a county conflict with, from the list of known errors. */
-export function reasonsFor(year: number, stateAbbr: string, id: string, heldBack: HeldBack): string[] {
+/** The evidence for these errors, from the list of known errors, with only the parts about this town or county. */
+export function reasonsFor(year: number, stateAbbr: string, id: string, { erratumIds }: Pick<HeldBack, 'erratumIds'>): string[] {
   evidence ??= new Map(loadErrata().map((e) => [e.erratum_id!, e.evidence_summary ?? '']));
   const rules = rulesFor(year, stateAbbr);
-  return heldBack.erratumIds.flatMap((erratumId) => {
+  return erratumIds.flatMap((erratumId) => {
     const places: ErrorPlace[] = rules
       .filter((r) => r.erratumId === erratumId)
       .flatMap((r) =>

@@ -170,7 +170,7 @@ test('Leaving out rejected mail ballots keeps the other mail numbers', async () 
   const value = (key: string) => pima!.measures.find((m) => m.key === key)?.value ?? null;
   assert.equal(value('mail_rejection_rate'), null);
   assert.ok(value('mail_return_rate'));
-  assert.match(pima!.heldBack!.note, /show its counts of .*rejected mail ballots as the file has them/);
+  assert.match(pima!.heldBack!.note, /show its counts of .*rejected mail ballots, marked/);
 });
 
 test("The state's own count takes the place of a wrong one, and the note says so", async () => {
@@ -332,4 +332,22 @@ test('A number that was moved and then read as no answer shows both reasons', ()
   assert.deepEqual(unansweredCounts(unanswered).get('2012|ME|2301758270|PERU'), ['removed']);
   // The file has nothing there, and neither do we.
   assert.equal(mergeChanges([{ ...moved[0]!, filed_number: null }], unanswered).size, 0);
+});
+
+test('A number that we changed and that is still inconsistent stands in one box, as the file has it', async () => {
+  const addison = (await getCountyDetail('50001', 2016))!;
+  const workers = addison.inconsistent!.numbers.find((n) => n.label === 'Poll workers')!;
+  assert.equal(workers.filed, '8');
+  assert.deepEqual(workers.others[0], { label: 'After our change', value: '11' });
+  assert.match(addison.inconsistent!.note, /We changed numbers of .* in Addison/);
+  assert.ok(!addison.changed?.numbers.some((n) => n.label === 'Poll workers'));
+});
+
+test('A page tells an error in numbers that it uses, even where it has nothing to mark', async () => {
+  const errors = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.errata.map((e) => e.issue);
+  assert.ok((await errors('01001', 2024)).some((text) => /67 Alabama counties/.test(text)));
+  // Overseas and military ballots have no mark on the page. The error names only some counties.
+  const [inList, outside] = [await errors('05119', 2020), await errors('05001', 2020)];
+  assert.ok(inList.some((text) => /provisional/i.test(text)), inList.join());
+  assert.deepEqual(outside.filter((text) => /provisional/i.test(text)), []);
 });

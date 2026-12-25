@@ -6,7 +6,7 @@ import type { CoreStore, CountyYearRecord } from './core-store.js';
 import { COUNT_WORDS } from './held-back.js';
 import { kindOf, OFFICE_COLUMNS, surveyNumber, type Count, type Office } from './offices.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { ChangedNumbers, ChangeList, VcuJurisdictionRow } from './types.js';
+import type { ChangedNumbers, ChangeList, InconsistentNumbers, VcuJurisdictionRow } from './types.js';
 
 const COLUMNS = ['eavs_row_id', 'Year', 'question', 'filed_number', 'number', 'reason', 'evidence'];
 
@@ -91,6 +91,7 @@ export function mergeChanges(moved: Row[], unanswered: Row[]): Changes {
 }
 
 const zeros = (year: number) => `The federal survey file for ${year} has a 0 in places where nobody gave an answer.`;
+const LISTS: ChangeList[] = ['survey-changed-values', 'survey-unanswered-numbers'];
 const PROBLEMS: Record<string, (year: number) => string> = {
   whole_state: zeros,
   parts_above_zero: zeros,
@@ -125,8 +126,8 @@ function changeOf(changes: Changes, office: Office, count: Count): Change | unde
 }
 
 /** The changed numbers of a place with one office. */
-function ofOffice(changes: Changes, office: Office, name: string): ChangedNumbers | null {
-  const list = COUNTS.flatMap((count): Array<[Count, Change]> => {
+function ofOffice(changes: Changes, office: Office, counts: readonly Count[], name: string): ChangedNumbers | null {
+  const list = counts.flatMap((count): Array<[Count, Change]> => {
     const change = changeOf(changes, office, count);
     return change ? [[count, change]] : [];
   });
@@ -143,11 +144,18 @@ function ofOffice(changes: Changes, office: Office, name: string): ChangedNumber
   };
 }
 
+/** What we did with the numbers of a place's offices, by how many offices. */
+function didWith(behind: Record<ChangeList, ReadonlySet<Office>>, name: string): string {
+  const [changed, unanswered] = LISTS.map((table) => behind[table].size) as [number, number];
+  const offices = (n: number) => (n === 1 ? 'one office' : `${n.toLocaleString('en-US')} offices`);
+  if (!unanswered) return `We changed numbers of ${offices(changed)} in ${name}`;
+  return `We read numbers of ${offices(unanswered)} in ${name} as no answer${changed ? ` and changed numbers of ${offices(changed)}` : ''}`;
+}
+
 /** The totals that changed because numbers of their offices did. Numbers that only traded places inside don't count. */
 function ofTotals(changes: Changes, offices: readonly Office[], counts: readonly Count[], name: string, towns: ReadonlyMap<Office, VcuJurisdictionRow>): ChangedNumbers | null {
-  const behind = new Set<Office>();
+  const behind: Record<ChangeList, Set<Office>> = { 'survey-changed-values': new Set(), 'survey-unanswered-numbers': new Set() };
   const reasons: string[] = [];
-  const tables = new Set<ChangeList>();
   const numbers = counts.flatMap((count) => {
     let used: number | null = null;
     let filed: number | null = null;
@@ -162,37 +170,62 @@ function ofTotals(changes: Changes, offices: readonly Office[], counts: readonly
     }
     if (!changed.length || used === filed) return [];
     for (const [office, c] of changed) {
-      behind.add(office);
       reasons.push(...c.reasons);
-      for (const table of c.tables) tables.add(table);
+      for (const table of c.tables) behind[table].add(office);
     }
     return [line(count, filed, used)];
   });
   if (!numbers.length) return null;
-  const places = [...behind].flatMap((o) => (towns.has(o) ? [{ name: o.name, id: towns.get(o)!.canonicalGeoId }] : []));
+  const places = [...new Set(LISTS.flatMap((table) => [...behind[table]]))].flatMap((o) => (towns.has(o) ? [{ name: o.name, id: towns.get(o)!.canonicalGeoId }] : []));
   return {
-    note: `${problems(reasons, offices[0]!.year)} ${verb(tables, `numbers of ${behind.size === 1 ? 'one office' : `${behind.size} offices`} in ${name}`)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
+    note: `${problems(reasons, offices[0]!.year)} ${didWith(behind, name)}, which changes ${numbers.length === 1 ? 'this total' : 'these totals'}.`,
     numbers,
     reasons: [],
     places: places.sort((a, b) => a.name.localeCompare(b.name)),
-    tables: [...tables],
+    tables: LISTS.filter((table) => behind[table].size),
   };
 }
 
-export async function changedInTown(store: CoreStore, town: VcuJurisdictionRow): Promise<ChangedNumbers | null> {
-  const office = store.officeOfTown.get(town);
-  return office ? ofOffice(await loadChanges(town.year), office, town.jurisdictionName) : null;
+/** The two boxes of a page. A number that we changed and that is still inconsistent stands only in the second. */
+export interface NumberBoxes {
+  changed: ChangedNumbers | null;
+  inconsistent: InconsistentNumbers | null;
 }
 
-export async function changedInCounty(store: CoreStore, county: CountyYearRecord): Promise<ChangedNumbers | null> {
+function boxes(inconsistent: InconsistentNumbers | null, changedAmong: (counts: readonly Count[]) => ChangedNumbers | null): NumberBoxes {
+  const marked = new Set(inconsistent?.numbers.map((n) => n.label));
+  const both = inconsistent && changedAmong(COUNTS.filter((count) => marked.has(label(count))));
+  return {
+    changed: changedAmong(COUNTS.filter((count) => !marked.has(label(count)))),
+    inconsistent: both
+      ? {
+          note: `${inconsistent.note} ${both.note}`,
+          numbers: inconsistent.numbers.map((n) => {
+            const change = both.numbers.find((c) => c.label === n.label);
+            return change ? { ...n, filed: change.filed, others: [{ label: 'After our change', value: change.others[0]!.value }, ...n.others] } : n;
+          }),
+          reasons: [...inconsistent.reasons, ...both.reasons],
+        }
+      : inconsistent,
+  };
+}
+
+export async function boxesOfTown(store: CoreStore, town: VcuJurisdictionRow, inconsistent: InconsistentNumbers | null): Promise<NumberBoxes> {
+  const office = store.officeOfTown.get(town);
+  const changes = await loadChanges(town.year);
+  return boxes(inconsistent, (counts) => (office ? ofOffice(changes, office, counts, town.jurisdictionName) : null));
+}
+
+export async function boxesOfCounty(store: CoreStore, county: CountyYearRecord, inconsistent: InconsistentNumbers | null): Promise<NumberBoxes> {
   const offices = (store.officesByStateYear.get(`${county.year}:${county.stateAbbr}`) ?? []).filter((o) => o.countyFips === county.fips);
   const changes = await loadChanges(county.year);
-  if (offices.length === 1) return ofOffice(changes, offices[0]!, county.countyName);
+  if (offices.length === 1) return boxes(inconsistent, (counts) => ofOffice(changes, offices[0]!, counts, county.countyName));
   const towns = new Map((store.vcuByStateYear.get(`${county.year}:${county.stateAbbr}`) ?? []).flatMap((t) => (store.officeOfTown.has(t) ? [[store.officeOfTown.get(t)!, t] as const] : [])));
-  return ofTotals(changes, offices, COUNTS, county.countyName, towns);
+  return boxes(inconsistent, (counts) => ofTotals(changes, offices, counts, county.countyName, towns));
 }
 
-export async function changedInState(store: CoreStore, stateAbbr: string, stateName: string, year: number): Promise<ChangedNumbers | null> {
+export async function boxesOfState(store: CoreStore, stateAbbr: string, stateName: string, year: number, inconsistent: InconsistentNumbers | null): Promise<NumberBoxes> {
   const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-  return ofTotals(await loadChanges(year), offices, COUNTS, stateName, new Map());
+  const changes = await loadChanges(year);
+  return boxes(inconsistent, (counts) => ofTotals(changes, offices, counts, stateName, new Map()));
 }
