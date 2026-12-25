@@ -1,30 +1,54 @@
-"""Reusable Wave 2A adapters: delimited CSV/TSV/TXT (DuckDB v2.0.0), Excel (calamine), tar.gz."""
+"""Reusable Wave 2A adapters: delimited CSV/TSV/TXT, Excel (calamine, dtype=str), tar bundles."""
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
 import csv
+from dataclasses import asdict, dataclass
 import io
 import json
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import tarfile
 import tempfile
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
+import pyarrow.parquet as pq
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
-from r2_silver_intake.intake.schema_probe import sniff_csv_header_and_dialect
+from r2_silver_intake.intake.schema_probe import (
+    CsvDialectProbe,
+    probe_csv_dialect_and_header,
+)
+from r2_silver_intake.io_utils import decode_text_bytes
 
 _SUBTOTAL_LABEL_RE = ("total", "grand total", "subtotal", "county total", "state total")
 _PURE_NUMBER_RE = re.compile(
     r"^[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$"
 )
 _CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_ARLO_BANNER_RE = re.compile(r"^\s*#{4,}\s*(.*?)\s*#{4,}\s*$")
+_ARLO_PREFIX_RE = re.compile(r"^\s*#{4,}\s*(.*)$")
+_DOC_SHEET_NAME_RE = re.compile(
+    r"(?:^|[\s_\-/])("
+    r"documentation|docs?|overview|codebook|notes?|read\s*me|"
+    r"data\s*dictionary|dictionary|metadata|glossary|legend|"
+    r"definitions?|instructions?|about|cover|contents|table\s*of\s*contents|"
+    r"toc|changelog|revision\s*history|sources?|methodology|footnotes?"
+    r")(?:$|[\s_\-/])",
+    re.I,
+)
+_FOOTER_TOTAL_RE = re.compile(
+    r"^(?:grand\s+|sub\s*-?\s*|county\s+|state\s+)?totals?\b",
+    re.I,
+)
+_FOOTER_NOTE_RE = re.compile(
+    r"^(?:sources?|notes?|footnotes?|data\s+source|prepared\s+by|"
+    r"(?:last\s+)?updated\b|https?://|\*+|†|‡|\d+/)",
+    re.I,
+)
 _NON_TABULAR_TAR_EXTS: tuple[str, ...] = (
     ".pdf",
     ".json",
@@ -67,7 +91,6 @@ _NON_TABULAR_TAR_EXTS: tuple[str, ...] = (
     ".docx",
     ".ppt",
     ".pptx",
-    ".parquet",
     ".sqlite",
     ".sqlite3",
     ".db",
@@ -199,19 +222,250 @@ def _is_hidden_tar_member(member_name: str) -> bool:
     return base.startswith(".") or base in ("Thumbs.db", "desktop.ini")
 
 
+@dataclass(frozen=True)
+class ExcelSheetRegionReceipt:
+    """Structured Pytheas/Koci region accounting for a single Excel worksheet."""
+
+    sheet_name: str
+    role: Literal["data", "doc_sheet"]
+    banner_rows: int
+    header_rows: int
+    footer_rows: int
+    blank_rows: int
+    raw_rows: int
+    silver_rows: int
+    col_count: int
+
+
+def _cell_str(value: Any) -> str:
+    """Return stripped cell string without float coercion (empty string for null)."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    return str(value).strip()
+
+
+def classify_excel_sheet_role(
+    sheet_name: str,
+    raw_df: pd.DataFrame | None = None,
+) -> Literal["data", "doc_sheet"]:
+    """Classify an Excel worksheet as ``"data"`` or ``"doc_sheet"`` (Pytheas/Koci gate)."""
+    name = str(sheet_name).strip()
+    if _DOC_SHEET_NAME_RE.search(name):
+        return "doc_sheet"
+    if raw_df is None or raw_df.empty:
+        return "data"
+
+    # Structural prose check: sheets with <= 2 populated columns and long prose sentences
+    # (no numeric data columns) are documentation/notes sheets, not tabular datasets.
+    non_empty_rows: list[list[str]] = []
+    populated_cols: set[int] = set()
+    for i in range(min(len(raw_df), 40)):
+        cells = [_cell_str(v) for v in raw_df.iloc[i].tolist()]
+        if any(cells):
+            non_empty_rows.append(cells)
+            for j, c in enumerate(cells):
+                if c:
+                    populated_cols.add(j)
+    if len(populated_cols) <= 2 and len(non_empty_rows) >= 3:
+        all_vals = [c for r in non_empty_rows for c in r if c]
+        if all_vals:
+            avg_len = sum(len(v) for v in all_vals) / float(len(all_vals))
+            num_count = sum(1 for v in all_vals if _is_pure_number_cell(v))
+            if avg_len >= 60.0 and num_count == 0:
+                return "doc_sheet"
+    return "data"
+
+
+def _is_subheader_like_row(cells: Sequence[str]) -> bool:
+    """Return True when a row consists of header labels or standalone 4-digit years."""
+    non_empty = [c for c in cells if c]
+    if not non_empty:
+        return False
+    for c in non_empty:
+        if _is_pure_number_cell(c) and not _is_year_header_token(c):
+            return False
+    return True
+
+
+def detect_excel_header_span(
+    raw_df: pd.DataFrame,
+    header_start: int,
+    *,
+    max_span: int = 4,
+) -> int:
+    """Detect 1..``max_span`` merged/multi-level Excel header rows starting at ``header_start``.
+
+    Merges a subsequent row ``r`` only when the preceding header level contains blank
+    merged-cell slots filled by header-like tokens (text or 4-digit years) in ``r``, leaving
+    at least one non-empty data row below the collapsed header.
+    """
+    if raw_df.empty or header_start < 0 or header_start >= len(raw_df) - 1:
+        return 1
+
+    def _row_cells(idx: int) -> list[str]:
+        return [_cell_str(v) for v in raw_df.iloc[idx].tolist()]
+
+    def _has_non_empty_after(idx: int) -> bool:
+        for k in range(idx + 1, min(len(raw_df), idx + 5)):
+            if any(_row_cells(k)):
+                return True
+        return False
+
+    top = _row_cells(header_start)
+    top_non_empty = [i for i, c in enumerate(top) if c]
+    if not top_non_empty:
+        return 1
+
+    # Track forward-filled occupied slots vs explicitly blank merged continuation slots.
+    prev_cells = top
+    span = 1
+    limit = min(len(raw_df), header_start + max(1, int(max_span)))
+    for next_idx in range(header_start + 1, limit):
+        if not _has_non_empty_after(next_idx):
+            break
+        cand = _row_cells(next_idx)
+        if not any(cand):
+            break
+        if not _is_subheader_like_row(cand):
+            break
+        # Must fill at least one column that was blank in the preceding header row (merged parent)
+        # while avoiding merging normal single-row all-text data rows.
+        fills_parent_blank = any(
+            (not prev_cells[j]) and bool(cand[j]) for j in range(min(len(prev_cells), len(cand)))
+        )
+        if not fills_parent_blank:
+            break
+        # Ensure at least one row below cand differs in structure (e.g. contains non-year numeric
+        # values, FIPS codes, or higher fill ratio) so we don't swallow an actual data row.
+        below_idx = next(
+            (k for k in range(next_idx + 1, min(len(raw_df), next_idx + 4)) if any(_row_cells(k))),
+            None,
+        )
+        if below_idx is None:
+            break
+        below = _row_cells(below_idx)
+        cand_non_empty = sum(1 for c in cand if c)
+        below_non_empty = sum(1 for c in below if c)
+        below_has_data_num = any(
+            _is_pure_number_cell(c) and not _is_year_header_token(c) for c in below if c
+        )
+        if not (below_has_data_num or below_non_empty > cand_non_empty):
+            break
+        span += 1
+        prev_cells = cand
+
+    return span
+
+
+def _forward_fill_group_row(cells: Sequence[str], active_mask: Sequence[bool]) -> list[str]:
+    """Forward-fill merged header labels across blank continuation slots that have sub-headers."""
+    out: list[str] = []
+    last = ""
+    for j, raw in enumerate(cells):
+        val = raw.strip()
+        if val:
+            last = val
+            out.append(val)
+        elif last and j < len(active_mask) and active_mask[j]:
+            out.append(last)
+        else:
+            out.append("")
+    return out
+
+
+def collapse_excel_header_rows(
+    raw_df: pd.DataFrame,
+    header_start: int,
+    header_span: int,
+) -> list[str]:
+    """Collapse ``1..header_span`` Excel header rows into deduplicated flat column names."""
+    if header_span <= 1:
+        return _dedupe_excel_header_names(raw_df.iloc[header_start].tolist())
+
+    n_cols = raw_df.shape[1]
+    levels: list[list[str]] = [
+        [_cell_str(v) for v in raw_df.iloc[r].tolist()]
+        for r in range(header_start, header_start + header_span)
+    ]
+    # A column is active under level i if any lower level has a non-empty cell in that column.
+    filled_levels: list[list[str]] = []
+    for i, lvl in enumerate(levels):
+        if i < len(levels) - 1:
+            active_mask = [
+                any(bool(levels[k][j]) for k in range(i + 1, len(levels))) for j in range(n_cols)
+            ]
+            filled_levels.append(_forward_fill_group_row(lvl, active_mask))
+        else:
+            filled_levels.append(lvl)
+
+    combined: list[str] = []
+    for j in range(n_cols):
+        parts: list[str] = []
+        for lvl in filled_levels:
+            tok = lvl[j] if j < len(lvl) else ""
+            if tok and (not parts or parts[-1].lower() != tok.lower()):
+                parts.append(tok)
+        combined.append(" - ".join(parts))
+    return _dedupe_excel_header_names(combined)
+
+
+def _is_excel_footer_row(cells: Sequence[str], *, table_width: int) -> bool:
+    """Return True when a trailing Excel row is a total summary or footnote/source line."""
+    non_empty = [c.strip() for c in cells if c.strip()]
+    if not non_empty:
+        return False
+    first = non_empty[0]
+    if _FOOTER_TOTAL_RE.match(first):
+        return True
+    sparse_threshold = 2 if table_width >= 4 else 1
+    if len(non_empty) <= sparse_threshold:
+        if _FOOTER_NOTE_RE.match(first):
+            return True
+        if len(non_empty) == 1 and len(first) > 80 and table_width >= 2:
+            return True
+    return False
+
+
+def trim_excel_footer_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Trim contiguous trailing total/footnote rows from the bottom of an Excel DataFrame."""
+    if df.empty:
+        return df, 0
+    width = df.shape[1]
+    cut = len(df)
+    while cut > 0:
+        row_cells = [_cell_str(v) for v in df.iloc[cut - 1].tolist()]
+        if _is_excel_footer_row(row_cells, table_width=width):
+            cut -= 1
+        else:
+            break
+    dropped = len(df) - cut
+    if dropped == 0:
+        return df, 0
+    return df.iloc[:cut].reset_index(drop=True), dropped
+
+
+def group_excel_sheets_by_schema(
+    sheets: dict[str, pd.DataFrame],
+) -> dict[tuple[str, ...], dict[str, pd.DataFrame]]:
+    """Group Excel sheets by exact column tuple so mismatched schemas are never concatenated."""
+    groups: dict[tuple[str, ...], dict[str, pd.DataFrame]] = {}
+    for sname, sdf in sheets.items():
+        sig = tuple(str(c) for c in sdf.columns)
+        groups.setdefault(sig, {})[sname] = sdf
+    return groups
+
+
 def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
-    """Sniff the first 4 KiB for valid UTF-8/latin-1 multi-line CSV/TSV content."""
+    """Sniff the first 4 KiB for valid UTF-8/UTF-16/latin-1 multi-line delimited content."""
     head = raw[:4096]
     if not head.strip():
-        return False
-    if b"\x00" in head:
         return False
     if head.startswith(_BINARY_MAGIC_PREFIXES):
         return False
     try:
-        text = head.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = head.decode("latin-1")
+        text = decode_text_bytes(head)
+    except ValueError:
+        return False
     if text and (len(_CTRL_CHAR_RE.findall(text)) / len(text)) > 0.01:
         return False
 
@@ -226,7 +480,7 @@ def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
         return False
 
     sample_lines = lines[:10]
-    for delim in (",", "\t"):
+    for delim in (",", "\t", "|"):
         counts: list[int] = []
         for ln in sample_lines:
             if delim not in ln:
@@ -320,37 +574,102 @@ def _dedupe_excel_header_names(raw_row: Sequence[Any]) -> list[str]:
     return cols
 
 
-def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
-    """Slice a ``header=None`` Excel sheet at its detected header row and drop blank rows."""
+def _normalize_excel_sheet_with_stats(
+    raw_df: pd.DataFrame,
+    *,
+    sheet_name: str = "",
+) -> tuple[pd.DataFrame, ExcelSheetRegionReceipt]:
+    """Slice a ``header=None, dtype=str`` Excel sheet into data + Pytheas/Koci region receipt."""
     if raw_df.empty:
-        return pd.DataFrame()
+        return (
+            pd.DataFrame(),
+            ExcelSheetRegionReceipt(
+                sheet_name=sheet_name,
+                role="data",
+                banner_rows=0,
+                header_rows=0,
+                footer_rows=0,
+                blank_rows=0,
+                raw_rows=0,
+                silver_rows=0,
+                col_count=0,
+            ),
+        )
     hdr_idx = detect_excel_header_row(raw_df)
     if hdr_idx >= len(raw_df) - 1:
-        return pd.DataFrame()
+        return (
+            pd.DataFrame(),
+            ExcelSheetRegionReceipt(
+                sheet_name=sheet_name,
+                role="data",
+                banner_rows=hdr_idx,
+                header_rows=1,
+                footer_rows=0,
+                blank_rows=0,
+                raw_rows=0,
+                silver_rows=0,
+                col_count=int(raw_df.shape[1]),
+            ),
+        )
 
-    cols = _dedupe_excel_header_names(raw_df.iloc[hdr_idx].tolist())
-    data = raw_df.iloc[hdr_idx + 1 :].copy()
-    data.columns = cols
+    hdr_span = detect_excel_header_span(raw_df, hdr_idx)
+    cols = collapse_excel_header_rows(raw_df, hdr_idx, hdr_span)
+    raw_body = raw_df.iloc[hdr_idx + hdr_span :].copy()
+    raw_body.columns = cols
+    raw_body_len = len(raw_body)
 
     # Drop completely empty rows (e.g. blank separator rows right below merged headers).
-    non_blank_mask = data.apply(
-        lambda row: any(pd.notna(v) and str(v).strip() != "" for v in row),
+    non_blank_mask = raw_body.apply(
+        lambda row: any(_cell_str(v) != "" for v in row),
         axis=1,
     )
-    data = data.loc[non_blank_mask].reset_index(drop=True)
+    blank_rows = int((~non_blank_mask).sum())
+    data = raw_body.loc[non_blank_mask].reset_index(drop=True)
     if data.empty:
-        return data
+        return (
+            data,
+            ExcelSheetRegionReceipt(
+                sheet_name=sheet_name,
+                role="data",
+                banner_rows=hdr_idx,
+                header_rows=hdr_span,
+                footer_rows=0,
+                blank_rows=blank_rows,
+                raw_rows=raw_body_len,
+                silver_rows=0,
+                col_count=len(cols),
+            ),
+        )
 
     # Drop trailing/phantom Unnamed columns that are 100% blank across all data rows.
     keep_cols: list[str] = []
     for col in data.columns:
         if str(col).startswith("Unnamed:") and not any(
-            pd.notna(v) and str(v).strip() != "" for v in data[col].tolist()
+            _cell_str(v) != "" for v in data[col].tolist()
         ):
             continue
         keep_cols.append(col)
     if keep_cols and len(keep_cols) < len(data.columns):
         data = data.loc[:, keep_cols]
+
+    data, footer_rows = trim_excel_footer_rows(data)
+    receipt = ExcelSheetRegionReceipt(
+        sheet_name=sheet_name,
+        role="data",
+        banner_rows=hdr_idx,
+        header_rows=hdr_span,
+        footer_rows=footer_rows,
+        blank_rows=blank_rows,
+        raw_rows=raw_body_len,
+        silver_rows=len(data),
+        col_count=int(data.shape[1]),
+    )
+    return data, receipt
+
+
+def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
+    """Slice a ``header=None`` Excel sheet at its detected header row and drop blank rows."""
+    data, _ = _normalize_excel_sheet_with_stats(raw_df)
     return data
 
 
@@ -367,91 +686,281 @@ def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple
     return df.loc[~mask].reset_index(drop=True), dropped
 
 
-def csv_to_parquet_duckdb(
-    csv_path: Path,
-    out_parquet: Path,
-    *,
-    delimiter: str = "",
-    skip_rows: int = 0,
-    memory_limit: str = "2GB",
-    threads: int = 4,
-    timeout: float = 120.0,
-) -> int:
-    """Convert CSV/TSV/TXT(.gz) directly to ZSTD Parquet via DuckDB v2.0.0 CLI (-dark-mode).
-
-    Returns the exact Parquet row count verified via DuckDB ``COUNT(*)``.
-    """
-    duckdb_bin = shutil.which("duckdb")
-    if not duckdb_bin:
-        raise RuntimeError("duckdb CLI not found on PATH.")
-    out_parquet.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pq = out_parquet.with_suffix(".parquet.tmp")
-
-    src_sql = str(csv_path.resolve()).replace("'", "''")
-    dst_sql = str(tmp_pq.resolve()).replace("'", "''")
-    opts = ["header=true", "all_varchar=false", "null_padding=true"]
-    if delimiter:
-        delim_sql = delimiter.replace("'", "''")
-        opts.append(f"delim='{delim_sql}'")
-    if skip_rows > 0:
-        opts.append(f"skip={int(skip_rows)}")
-    opts_str = ", ".join(opts)
-
-    sql = (
-        f"SET memory_limit = '{memory_limit}';\n"
-        f"SET threads = {int(threads)};\n"
-        "SET preserve_insertion_order = false;\n"
-        f"COPY (SELECT * FROM read_csv('{src_sql}', {opts_str})) "
-        f"TO '{dst_sql}' (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-        f"SELECT COUNT(*) AS n FROM read_parquet('{dst_sql}');\n"
-    )
-    proc = subprocess.run(
-        [duckdb_bin, "-no-init", "-dark-mode", "-json"],
-        input=sql,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    if proc.returncode != 0:
-        tmp_pq.unlink(missing_ok=True)
-        raise RuntimeError(f"DuckDB csv_to_parquet failed: {proc.stderr.strip()}")
-    tmp_pq.replace(out_parquet)
-    rows = json.loads(proc.stdout.strip())
-    return int(rows[0]["n"])
-
-
 def read_excel_workbook_calamine(
     path: Path,
     *,
     sheets: Sequence[str] | None = None,
     skip_empty_sheets: bool = True,
     detect_header: bool = True,
+    include_doc_sheets: bool = False,
+    receipt_out: dict[str, Any] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Read workbook sheets strictly via shared ``python-calamine`` helpers (never openpyxl).
+    """Read workbook sheets strictly via ``python-calamine`` with explicit ``dtype=str``.
 
-    When ``detect_header=True`` (default), scans the first 10 rows of each sheet to skip
-    leading blank rows and sparse single-cell/merged title banner rows before assigning
-    column headers.
+    Preserves leading-zero FIPS codes (e.g. ``'01001'``) and date strings without float/serial
+    mangling. Classifies and separates documentation/overview/codebook/notes/README sheets
+    (``doc_sheet``) from ``data`` sheets, trims title banners, collapses 2-4 row merged headers,
+    trims trailing total/footnote rows, and optionally populates ``receipt_out``.
     """
     available = list_excel_sheets_calamine(path)
     targets = list(sheets) if sheets is not None else available
     out: dict[str, pd.DataFrame] = {}
+    doc_sheets_skipped: list[str] = []
+    sheet_receipts: list[dict[str, Any]] = []
+    total_banner = 0
+    total_header = 0
+    total_footer = 0
+    total_blank = 0
+
     for sname in targets:
         if sname not in available:
             continue
+        if not include_doc_sheets and classify_excel_sheet_role(sname) == "doc_sheet":
+            doc_sheets_skipped.append(sname)
+            sheet_receipts.append(
+                asdict(
+                    ExcelSheetRegionReceipt(
+                        sheet_name=sname,
+                        role="doc_sheet",
+                        banner_rows=0,
+                        header_rows=0,
+                        footer_rows=0,
+                        blank_rows=0,
+                        raw_rows=0,
+                        silver_rows=0,
+                        col_count=0,
+                    )
+                )
+            )
+            continue
+
         if detect_header:
-            raw_df = read_excel_calamine(path, sheet_name=sname, header=None)
-            df = _normalize_excel_sheet_df(raw_df)
+            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            if not include_doc_sheets and classify_excel_sheet_role(sname, raw_df) == "doc_sheet":
+                doc_sheets_skipped.append(sname)
+                sheet_receipts.append(
+                    asdict(
+                        ExcelSheetRegionReceipt(
+                            sheet_name=sname,
+                            role="doc_sheet",
+                            banner_rows=0,
+                            header_rows=0,
+                            footer_rows=0,
+                            blank_rows=0,
+                            raw_rows=len(raw_df),
+                            silver_rows=0,
+                            col_count=int(raw_df.shape[1]),
+                        )
+                    )
+                )
+                continue
+            df, srec = _normalize_excel_sheet_with_stats(raw_df, sheet_name=sname)
         else:
-            df = read_excel_calamine(path, sheet_name=sname)
+            df = read_excel_calamine(path, sheet_name=sname, dtype=str)
+            srec = ExcelSheetRegionReceipt(
+                sheet_name=sname,
+                role="data",
+                banner_rows=0,
+                header_rows=1,
+                footer_rows=0,
+                blank_rows=0,
+                raw_rows=len(df),
+                silver_rows=len(df),
+                col_count=int(df.shape[1]),
+            )
+
+        sheet_receipts.append(asdict(srec))
+        total_banner += srec.banner_rows
+        total_header += srec.header_rows
+        total_footer += srec.footer_rows
+        total_blank += srec.blank_rows
+
         if skip_empty_sheets and df.empty:
             continue
         out[sname] = df
+
+    if receipt_out is not None:
+        receipt_out.clear()
+        receipt_out.update(
+            {
+                "banner_rows": total_banner,
+                "header_rows": total_header,
+                "footer_rows": total_footer,
+                "blank_rows": total_blank,
+                "doc_sheets_skipped": doc_sheets_skipped,
+                "sheets": sheet_receipts,
+            }
+        )
     return out
 
 
+def read_excel_workbook_with_receipts(
+    path: Path,
+    *,
+    sheets: Sequence[str] | None = None,
+    skip_empty_sheets: bool = True,
+    detect_header: bool = True,
+    include_doc_sheets: bool = False,
+) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+    """Read Excel workbook via calamine (``dtype=str``) and return ``(sheets, region_receipt)``."""
+    receipt: dict[str, Any] = {}
+    parsed = read_excel_workbook_calamine(
+        path,
+        sheets=sheets,
+        skip_empty_sheets=skip_empty_sheets,
+        detect_header=detect_header,
+        include_doc_sheets=include_doc_sheets,
+        receipt_out=receipt,
+    )
+    return parsed, receipt
+
+
 parse_excel_workbook_tabular = read_excel_workbook_calamine
+
+
+def split_arlo_sections(text: str) -> list[tuple[str, str]]:
+    """Split an Arlo ``######## SECTION ########`` multi-section CSV into named sections."""
+    sections: list[tuple[str, str]] = []
+    cur_name = "section_0"
+    cur_lines: list[str] = []
+    found_banner = False
+
+    for line in text.splitlines():
+        m_full = _ARLO_BANNER_RE.match(line)
+        m_pref = _ARLO_PREFIX_RE.match(line) if m_full is None else None
+        if m_full is not None or m_pref is not None:
+            if cur_lines and any(ln.strip() for ln in cur_lines):
+                sections.append((cur_name, "\n".join(cur_lines)))
+            raw_name = (m_full.group(1) if m_full is not None else m_pref.group(1)).strip()
+            clean_name = re.sub(r"[^A-Za-z0-9_\-]+", "_", raw_name).strip("_")
+            cur_name = clean_name or f"section_{len(sections)}"
+            cur_lines = []
+            found_banner = True
+        else:
+            cur_lines.append(line)
+
+    if cur_lines and any(ln.strip() for ln in cur_lines):
+        sections.append((cur_name, "\n".join(cur_lines)))
+    if not found_banner and not sections and text.strip():
+        sections.append(("section_0", text))
+    return sections
+
+
+def _make_unique_col_names(cols: Sequence[str]) -> list[str]:
+    seen: Counter[str] = Counter()
+    out: list[str] = []
+    for idx, c in enumerate(cols):
+        base = c.strip() if c.strip() else f"col_{idx}"
+        seen[base] += 1
+        out.append(base if seen[base] == 1 else f"{base}.{seen[base] - 1}")
+    return out
+
+
+def read_csv_text_strict(
+    text: str,
+    *,
+    r2_key: str = "",
+    probe: CsvDialectProbe | None = None,
+    delimiter: str | None = None,
+    has_header: bool | None = None,
+    max_bad_rows: int = 0,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Parse one CSV/TSV/pipe section with strict ``bad_rows`` accounting (zero silent skips).
+
+    Enforces:
+    - Pure-Python :func:`probe_csv_dialect_and_header` dialect and header detection.
+    - Clean synthetic ``col_0, col_1, ...`` names when ``has_header=False`` (never promotes Row 0).
+    - Uniform trailing-comma alignment (``N+1`` data rows ending in empty field vs ``N`` headers).
+    - Exact ``bad_rows`` conservation; raises ``ValueError`` when ``bad_rows > max_bad_rows``.
+    """
+    info = probe if probe is not None else probe_csv_dialect_and_header(text, r2_key=r2_key)
+    eff_delim = delimiter if delimiter is not None else info.delimiter
+    eff_has_header = info.has_header if has_header is None else has_header
+    hdr_idx = info.header_row_index if eff_has_header else 0
+
+    all_rows = list(csv.reader(io.StringIO(text), delimiter=eff_delim))
+    if not all_rows:
+        return pd.DataFrame(), {
+            "raw_rows": 0,
+            "silver_rows": 0,
+            "banner_rows": 0,
+            "header_rows": 0,
+            "blank_rows": 0,
+            "bad_rows": 0,
+            "delimiter": eff_delim,
+            "has_header": eff_has_header,
+            "has_trailing_comma": info.has_trailing_comma,
+        }
+
+    # Preserve non-blank line mapping consistent with probe_csv_dialect_and_header.
+    non_blank_rows = [r for r in all_rows if any(c.strip() for c in r)]
+    blank_rows = len(all_rows) - len(non_blank_rows)
+    if not non_blank_rows:
+        return pd.DataFrame(), {
+            "raw_rows": 0,
+            "silver_rows": 0,
+            "banner_rows": 0,
+            "header_rows": 0,
+            "blank_rows": blank_rows,
+            "bad_rows": 0,
+            "delimiter": eff_delim,
+            "has_header": eff_has_header,
+            "has_trailing_comma": info.has_trailing_comma,
+        }
+
+    if eff_has_header:
+        if hdr_idx >= len(non_blank_rows):
+            raise ValueError(
+                f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
+            )
+        header_row = non_blank_rows[hdr_idx]
+        banner_rows = hdr_idx
+        header_rows = 1
+        data_rows = non_blank_rows[hdr_idx + 1 :]
+        expected_width = len(header_row)
+        col_names = _make_unique_col_names(header_row)
+    else:
+        banner_rows = 0
+        header_rows = 0
+        data_rows = non_blank_rows
+        expected_width = len(data_rows[0])
+        col_names = [f"col_{i}" for i in range(expected_width)]
+
+    align_trailing = info.has_trailing_comma and eff_has_header
+    accepted: list[list[str]] = []
+    bad_rows = 0
+    bad_samples: list[str] = []
+
+    for r_idx, row in enumerate(data_rows):
+        if align_trailing and len(row) == expected_width + 1 and row[-1].strip() == "":
+            row = row[:-1]
+        if len(row) != expected_width:
+            bad_rows += 1
+            if len(bad_samples) < 3:
+                bad_samples.append(f"row={r_idx} got={len(row)} expected={expected_width}")
+            continue
+        accepted.append(row)
+
+    stats: dict[str, Any] = {
+        "raw_rows": len(data_rows),
+        "silver_rows": len(accepted),
+        "banner_rows": banner_rows,
+        "header_rows": header_rows,
+        "blank_rows": blank_rows,
+        "bad_rows": bad_rows,
+        "delimiter": eff_delim,
+        "has_header": eff_has_header,
+        "has_trailing_comma": align_trailing,
+    }
+    if bad_rows > max_bad_rows:
+        sample_str = "; ".join(bad_samples)
+        raise ValueError(
+            f"csv_bad_rows_exceeded: r2_key={r2_key!r} bad_rows={bad_rows} "
+            f"(max_bad_rows={max_bad_rows}, expected_width={expected_width}; {sample_str})"
+        )
+
+    df = pd.DataFrame(accepted, columns=col_names, dtype=str)
+    return df, stats
 
 
 def _frame_to_str_cells(df: pd.DataFrame) -> pd.DataFrame:
@@ -468,13 +977,17 @@ def stream_tar_csv_bundle(
     source_r2_key: str,
     member_filter: Callable[[str], bool] | None = None,
     max_members: int = 0,
+    max_bad_rows: int = 0,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """Stream tabular members inside ``.tar`` / ``.tar.gz`` without unpacking the whole archive.
 
-    Supports ``.csv``/``.tsv``, POSIX 100-char tar-truncated or extensionless delimited text
-    members (detected by sniffing the first 4 KiB), and ``.xlsx``/``.xls``/``.xlsm`` workbooks.
+    Supports ``.csv``/``.tsv``/``.parquet``, POSIX 100-char tar-truncated or extensionless
+    delimited text members (detected via sniffing the first 4 KiB), Arlo ``########``
+    multi-section CSVs, BOM-less UTF-16LE/BE text, and ``.xlsx``/``.xls``/``.xlsm`` workbooks
+    (with ``doc_sheet`` separation and ``dtype=str`` preservation).
+
     Adds ``_source_bundle_key``, ``_source_member``, and ``_source_cols_json`` provenance
-    columns and returns ``(combined_df, skipped_log)``.
+    columns and returns ``(combined_df, skipped_log)``. Never silently skips ragged CSV rows.
     """
     frames: list[pd.DataFrame] = []
     skipped: list[dict[str, Any]] = []
@@ -498,8 +1011,9 @@ def stream_tar_csv_bundle(
             low = member.name.lower()
             is_explicit_delim = low.endswith((".csv", ".tsv"))
             is_excel = low.endswith((".xlsx", ".xls", ".xlsm"))
+            is_parquet = low.endswith(".parquet")
 
-            if not is_explicit_delim and not is_excel:
+            if not is_explicit_delim and not is_excel and not is_parquet:
                 if low.endswith(_NON_TABULAR_TAR_EXTS):
                     continue
                 fh = tf.extractfile(member)
@@ -516,6 +1030,23 @@ def stream_tar_csv_bundle(
 
             if not raw.strip():
                 skipped.append({"member": member.name, "reason": "empty"})
+                continue
+
+            if is_parquet:
+                try:
+                    pdf = pq.read_table(io.BytesIO(raw)).to_pandas()
+                except Exception as exc:
+                    skipped.append({"member": member.name, "reason": str(exc)[:120]})
+                    continue
+                if pdf.empty:
+                    skipped.append({"member": member.name, "reason": "zero_rows"})
+                    continue
+                str_df = _frame_to_str_cells(pdf)
+                str_df["_source_bundle_key"] = source_r2_key
+                str_df["_source_member"] = member.name
+                str_df["_source_cols_json"] = json.dumps(list(str_df.columns))
+                frames.append(str_df)
+                seen += 1
                 continue
 
             if is_excel:
@@ -546,23 +1077,40 @@ def stream_tar_csv_bundle(
                 continue
 
             try:
-                head_txt = raw[:16_384].decode("utf-8-sig", errors="replace")
-                delim, hdr_idx, hdr_span, _, _ = sniff_csv_header_and_dialect(head_txt)
-                if hdr_span >= 3:
+                text = decode_text_bytes(raw)
+                probe = probe_csv_dialect_and_header(text, r2_key=member.name)
+                if probe.header_row_span >= 3:
                     skipped.append({"member": member.name, "reason": "multirow_cvr_header"})
                     continue
-                df = pd.read_csv(
-                    io.BytesIO(raw),
-                    sep=delim,
-                    skiprows=hdr_idx,
-                    dtype=str,
-                    keep_default_na=False,
-                    index_col=False,
-                    encoding="utf-8-sig",
-                    encoding_errors="replace",
+                if probe.is_multi_section:
+                    sections = split_arlo_sections(text)
+                    added_sec = False
+                    for sec_name, sec_text in sections:
+                        sec_df, _ = read_csv_text_strict(
+                            sec_text,
+                            r2_key=f"{member.name}::{sec_name}",
+                            max_bad_rows=max_bad_rows,
+                        )
+                        if sec_df.empty:
+                            continue
+                        sec_df["_source_bundle_key"] = source_r2_key
+                        sec_df["_source_member"] = f"{member.name}::{sec_name}"
+                        sec_df["_source_cols_json"] = json.dumps(list(sec_df.columns))
+                        frames.append(sec_df)
+                        added_sec = True
+                    if not added_sec:
+                        skipped.append({"member": member.name, "reason": "zero_rows"})
+                        continue
+                    seen += 1
+                    continue
+                df, _ = read_csv_text_strict(
+                    text,
+                    r2_key=member.name,
+                    probe=probe,
+                    max_bad_rows=max_bad_rows,
                 )
             except Exception as exc:
-                skipped.append({"member": member.name, "reason": str(exc)[:120]})
+                skipped.append({"member": member.name, "reason": str(exc)[:180]})
                 continue
             if df.empty:
                 skipped.append({"member": member.name, "reason": "zero_rows"})
