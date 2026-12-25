@@ -840,12 +840,13 @@
     ]
   },
   "polling_wait_times_mrp_county": {
-    "title": "Estimated voting wait times by county, 2024",
-    "description": "Estimates of voting wait times in 2024, worked out by a statistical model from a national voter survey. The county estimates weren't reliable enough to show, so only state estimates are filled in.",
+    "title": "Voting wait times from a 2024 voter survey",
+    "description": "How long people waited to vote in 2024, from a national voter survey. It has model estimates for whole states and plain averages of the answers in each county. The model's county estimates weren't reliable enough to show.",
     "row_meaning": "One county in 2024.",
     "limitations": [
-      "The county estimates failed the accuracy test, so all of them are empty. Only the estimates for whole states remain.",
-      "The state estimates come from a model of a voter survey. They aren't measured waits."
+      "The model's county estimates failed the accuracy test, so all of them are empty. Its estimates for whole states remain.",
+      "An average of a county's own answers says little when only a few people answered. Check how many did (spae_direct_wait_valid_n), and don't rely on fewer than 10.",
+      "The survey asked voters how long they waited, so nobody measured the waits."
     ],
     "publishers": [
       "spae",
