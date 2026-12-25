@@ -82,7 +82,7 @@ export function plainErratum(text: string): string {
     .replace(/(\w+)=(pollplace_e[dv]_tot)=/g, '$1 and $2 both ')
     .replace(/reg_prereg=/g, 'reg_prereg: ')
     .replace(/ == 4 \* precinct_tot/g, ' as exactly 4 for each precinct')
-    .replace(/ \(Election-Day-only statutory minimum floor[^)]*\), inflating[^;]*(?=\.$)/g, ', the legal minimum, not a count')
+    .replace(/ \(Election-Day-only statutory minimum floor[^)]*\), inflating[^;]*(?=\.$)/g, ', so the number seems to be worked out, not counted')
     .replace(/, remov_oth1=[\d,]+/g, '')
     // The list was written when wrong counts were not shown. Now they are, with a mark.
     .replace(/\bcounts left out\b/g, 'inconsistent counts')

@@ -90,8 +90,8 @@ export type Missing =
   | 'not_reported'
   /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
   | 'inconsistent'
-  /** The office filed the legal minimum of poll workers, not a count. */
-  | 'legal_minimum'
+  /** The number of poll workers is the same multiple of the precincts or polling places in nearly all of the state. */
+  | 'worked_out'
   /** Reported, but the numbers contradict each other. */
   | 'mismatch'
   /** Reported as zero of the thing the rate divides by, such as no mail ballots sent back. */
@@ -234,8 +234,14 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   if (denominator > 0 && coverage >= MIN_COVERAGE) {
     return { value: (numerator / denominator) * scale, numerator, denominator, coverage, missing: null };
   }
-  const reasons = [...without].filter(([why]) => unused === 0 || why !== 'none_to_count').sort((a, b) => b[1] - a[1]);
+  return noMetric(mainReason(without, denominator > 0), coverage);
+}
+
+/** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */
+export function mainReason(without: ReadonlyMap<Missing, number>, someReported = false): Missing {
+  const others = [...without].filter(([why]) => why !== 'none_to_count');
+  const reasons = (others.some(([, voters]) => voters > 0) ? others : [...without]).sort((a, b) => b[1] - a[1]);
   const most = reasons[0]?.[0] ?? 'not_reported';
-  // Where some of the offices did report it, the place can't be said not to have.
-  return noMetric(most === 'not_reported' && (denominator > 0 || reasons.length > 1) ? 'few_offices' : most, coverage);
+  // Where some of the places did report it, the area can't be said not to have.
+  return most === 'not_reported' && (someReported || reasons.length > 1) ? 'few_offices' : most;
 }

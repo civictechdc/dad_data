@@ -9,7 +9,7 @@ import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing } from '
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
   inconsistent: INCONSISTENT,
-  legal_minimum: 'Legal minimum only',
+  worked_out: 'Not a real count',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
   incomplete: 'Not reported in full',
@@ -32,6 +32,10 @@ const NONE_OF: Record<string, string> = {
 
 const isSurvey = (key: string) => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
 
+/** Why poll workers are no count where nearly every office filed the same number for each precinct or polling place. */
+export const workersWorkedOut = (year: number) =>
+  `The poll workers filed for ${year} seem to be worked out from the number of precincts or polling places, not counted.`;
+
 /** Why a place has no number, as a short label and as a sentence. `filed` names the inconsistent numbers behind it. */
 export function whyMissing(missing: Missing, key: string, year: number, place: string, filed = ''): { label: string; sentence: string } {
   const label = MISSING_LABEL[missing];
@@ -45,8 +49,8 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
           ? `The federal survey file has ${filed} for ${year}. That conflicts with other records, so we don't work out a rate from it.`
           : `The federal survey file has numbers for ${year}, but they conflict with other records, so we don't work out a rate from them.`,
       };
-    case 'legal_minimum':
-      return { label, sentence: `The number of poll workers reported for ${year} is the legal minimum, not how many really worked, so there is no rate to show.` };
+    case 'worked_out':
+      return { label, sentence: `${workersWorkedOut(year)} So there is no rate to show.` };
     case 'mismatch':
       return { label, sentence: `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.` };
     case 'none_to_count':

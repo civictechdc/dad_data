@@ -1,6 +1,6 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, listOf, reasonsFor, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
-import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
-import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
+import { partialNote, showCount, showMetric, whyMissing, workersWorkedOut } from './missing.js';
+import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
@@ -352,6 +352,10 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_mail_return_rate',
     'eavs_purge_rate_tot',
     'eavs_remov_novote_a12e',
+    'eavs_turnout_ed',
+    'eavs_turnout_ev',
+    'eavs_turnout_mail',
+    'eavs_pworker_tot',
     'eavs_voters_per_pollworker',
     'eavs_prov_rej',
     'small_n_suppressed_flag',
@@ -631,6 +635,21 @@ function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   if (held.has('provisional')) c.provRej = null;
   if (held.has('polling_places')) c.pollingPlaces = c.siteLoadSpikePct = null;
   if (held.has('poll_workers')) c.votersPerPollworker = null;
+}
+
+/**
+ * Why a place that filed its poll workers has no number of voters for each of them. The tables leave it out where
+ * almost everyone voted by mail, where a count of voters in person is missing, in a tiny town, or where the counts
+ * contradict each other. `townVoters` is given for a town.
+ */
+function workersWithoutRate(r: Record<string, any>, ballots: number | null, townVoters?: number | null): Missing | null {
+  if (!cleanNumeric(r.eavs_pworker_tot)) return null;
+  const [onDay, early] = [cleanNumeric(r.eavs_turnout_ed), cleanNumeric(r.eavs_turnout_ev)];
+  const [inPerson, all] = [(onDay ?? 0) + (early ?? 0), ballots || Infinity];
+  const complete = onDay !== null && early !== null;
+  if ((cleanNumeric(r.eavs_turnout_mail) ?? 0) / all > 0.95 || (complete && inPerson / all < 0.02)) return 'none_to_count';
+  if (townVoters !== undefined && ((townVoters ?? Infinity) < MIN_TOWN_BASE || (onDay !== null && inPerson < MIN_TOWN_BASE))) return 'too_small';
+  return complete ? 'mismatch' : 'incomplete';
 }
 
 function push<T>(lists: Map<string, T[]>, key: string, item: T): void {
@@ -986,12 +1005,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         ? null
         : rawVotersPerPw;
     rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
-    const inPerson = [r.eavs_turnout_ed, r.eavs_turnout_ev].map((v) => cleanNumeric(v)).filter((v) => v !== null);
-    if (rec.votersPerPollworker === null && cleanNumeric(r.eavs_pworker_tot) && inPerson.length > 0) {
-      const byMail = (cleanNumeric(r.eavs_turnout_mail) ?? 0) / (rec.turnoutTot || Infinity);
-      // The tables leave the number out where almost everyone voted by mail, or where the counts contradict each other.
-      rec.pollWorkersMissing = byMail > 0.95 ? 'none_to_count' : inPerson.length < 2 ? 'incomplete' : 'mismatch';
-    }
+    rec.pollWorkersMissing = rec.votersPerPollworker === null ? workersWithoutRate(r, rec.turnoutTot) : null;
     rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
   }
@@ -1146,6 +1160,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       heldBack: heldBackForTown(yr, abbr, geoId, displayName),
       smallNSuppressedFlag: smallN,
       pworkerStatutoryFloorFlag: pwFloor,
+      pollWorkersMissing: cleanNumeric(r.eavs_voters_per_pollworker) ? null : workersWithoutRate(r, turnTot, regTot ?? turnTot),
     };
     vcuRows.push(row);
     townTables.push({
@@ -2195,7 +2210,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   if (rec.townsMovedNote) unknowns.push(rec.townsMovedNote);
   if (rec.pworkerStatutoryFloorFlag) {
     unknowns.push(
-      `We don't work out voters per poll worker. In ${rec.year}, ${st?.name ?? rec.stateAbbr} reported the legal minimum number of poll workers, not how many really worked.`,
+      `We don't work out voters per poll worker. ${workersWorkedOut(rec.year)}`,
     );
   }
   if (rec.registryIsPartialCountyFeed) {

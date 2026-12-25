@@ -13,7 +13,7 @@ import {
 import type { DdkCatalogState } from './catalog.js';
 import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
-import { addUp, filedCounts, isChecked, isRateKey, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, mainReason, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -542,7 +542,7 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     return noMetric(whyUnusable(counts, rate, new Set(v.heldBack?.counts)) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch'));
   }
   if (key === 'voters_per_pollworker') {
-    return one(v.votersPerPollworker, whyNoWorkerRate(v) ?? 'not_reported');
+    return one(v.votersPerPollworker, whyNoWorkerRate(v));
   }
   return noMetric('not_reported');
 }
@@ -721,8 +721,8 @@ export const peerGroupOf = (c: CountyYearRecord) =>
 
 /** A mistake in any of these spoils the voters per poll worker. */
 const POLL_WORKER_COUNTS: readonly HeldCount[] = ['ballots', 'election_day', 'poll_workers'];
-const whyNoWorkerRate = (r: { pworkerStatutoryFloorFlag: boolean; heldBack: HeldBack | null }): Missing | null =>
-  r.pworkerStatutoryFloorFlag ? 'legal_minimum' : r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'inconsistent' : null;
+const whyNoWorkerRate = (r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' | 'heldBack' | 'pollWorkersMissing'>): Missing =>
+  r.pworkerStatutoryFloorFlag ? 'worked_out' : r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'inconsistent' : (r.pollWorkersMissing ?? 'not_reported');
 
 export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
   if (isRateKey(key)) return r.rates[key] ?? noMetric('not_reported');
@@ -730,7 +730,7 @@ export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
     case 'wait_minutes':
       return one(r.waitMinutes, 'few_answers');
     case 'voters_per_pollworker': {
-      return one(r.votersPerPollworker, whyNoWorkerRate(r) ?? r.pollWorkersMissing ?? 'not_reported');
+      return one(r.votersPerPollworker, whyNoWorkerRate(r));
     }
     case 'spending_per_voter':
       return one(r.spendingPerVoter);
@@ -750,14 +750,18 @@ function published(rate: number | null, numerator: number | null, denominator: n
 }
 
 /** The middle county or town, when the ones with a number hold enough of the state's voters. */
-function middleOf(places: Array<{ value: number | null; size: number }>): Metric {
+function middleOf(places: Array<{ metric: Metric; size: number }>): Metric {
   if (places.length === 0) return noMetric('no_counties');
-  const known = places.filter((p) => p.value !== null);
-  if (known.length === 0) return noMetric('not_reported');
+  const known = places.filter((p) => p.metric.value !== null);
+  if (known.length === 0) {
+    const without = new Map<Missing, number>();
+    for (const { metric, size } of places) without.set(metric.missing!, (without.get(metric.missing!) ?? 0) + size);
+    return noMetric(mainReason(without));
+  }
   const voters = (list: typeof places) => list.reduce((sum, p) => sum + p.size, 0);
   const all = voters(places);
   const coverage = all > 0 ? voters(known) / all : 1;
-  return coverage < MIN_COVERAGE ? noMetric('few_offices', coverage) : { ...one(computeQuantiles(known.map((p) => p.value))!.median), coverage };
+  return coverage < MIN_COVERAGE ? noMetric('few_offices', coverage) : { ...one(computeQuantiles(known.map((p) => p.metric.value))!.median), coverage };
 }
 
 const stateMetrics = new WeakMap<CoreStore, Map<string, Metric>>();
@@ -805,11 +809,11 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
   }
   if (key === 'voters_per_pollworker' && MUNICIPALITY_EAVS_STATES.has(stateAbbr)) {
     const towns = store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-    if (towns.length) return middleOf(towns.map((v) => ({ value: v.votersPerPollworker, size: v.turnoutTotal ?? v.registeredVoters ?? 0 })));
+    if (towns.length) return middleOf(towns.map((v) => ({ metric: getMetricFromVcu(v, key), size: v.turnoutTotal ?? v.registeredVoters ?? 0 })));
   }
   if (key === 'wait_minutes') return one(year === store.waitYear ? (store.waitsByState.get(stateAbbr)?.minutes ?? null) : null, 'few_answers');
   const counties = getCountyUniverseForMeasure(store, year, key).filter((c) => c.stateAbbr === stateAbbr);
-  return middleOf(counties.map((c) => ({ value: getMetricFromCounty(c, key).value, size: c.turnoutTot ?? c.registTot ?? 0 })));
+  return middleOf(counties.map((c) => ({ metric: getMetricFromCounty(c, key), size: c.turnoutTot ?? c.registTot ?? 0 })));
 }
 
 /**

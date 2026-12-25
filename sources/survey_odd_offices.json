@@ -68,7 +68,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `voters_as_places` with the ballots cast, `more_than_the_voters` or `nobody_removed` with the registered voters.",
+          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `voters_as_places` with the ballots cast, `a_fraction` with the whole number below it, `part_is_the_total` with all parts together, `more_than_the_voters` or `nobody_removed` with the registered voters.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2

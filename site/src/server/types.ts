@@ -1,5 +1,6 @@
 import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { Missing } from './offices.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -610,6 +611,8 @@ export interface VcuJurisdictionRow {
   heldBack: HeldBack | null;
   smallNSuppressedFlag: boolean;
   pworkerStatutoryFloorFlag: boolean;
+  /** Why there is no number of voters for each poll worker, when the office did report its poll workers. */
+  pollWorkersMissing: Missing | null;
 }
 
 /** One city, town or other local election office that reports to the federal survey on its own. */
