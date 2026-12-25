@@ -1,7 +1,7 @@
 -- Numbers of local offices that are far from the same office's other surveys, where nothing shows that they are wrong.
 -- They stay in every rate and total. A number that is marked as inconsistent, or read as no answer, isn't here.
 WITH cells AS (
-  SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id,
+  SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id, j.turnout_allmail,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
   FROM jurisdictions j
   JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
@@ -58,3 +58,5 @@ FROM judged j
 JOIN states s ON s.question = j.question AND s."State_Abbr" = j."State_Abbr" AND s."Year" = j."Year"
 -- Where three offices and a twentieth of the state jump at once, the state did something else that year, such as voting by mail.
 WHERE j.is_far AND (s.far < 3 OR 20 * s.far < s.offices)
+-- An office that filed its voters under the question for elections by mail has few left for the other two.
+  AND NOT (j.below = 1 AND j.question IN ('turnout_mail', 'turnout_ed') AND coalesce(j.turnout_allmail, 0) > 0)
