@@ -1,0 +1,113 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_unmarked_numbers",
+  "version": "1.0.0",
+  "name": "Survey numbers without a known mistake",
+  "status": "active",
+  "description": {
+    "purpose": "Every number of the federal election survey that no line of the list of corrections marks as wrong, next to what its office usually has. The checks that compare offices and years read it, so that a mistake we know about doesn't hide another one.",
+    "limitations": "Leaves out offices without a code, because the survey gives several of them the same one."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_unmarked_numbers",
+      "name": "survey_unmarked_numbers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_unmarked_numbers.sql",
+            "from": [
+              "survey_numbers",
+              "survey_corrections",
+              "survey_usual_numbers"
+            ]
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "section",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The first part of that name, which stands for a section of the survey.",
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_code",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's own code in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number as the survey table has it.",
+          "required": true
+        },
+        {
+          "name": "size",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "As in `survey_usual_numbers`."
+        },
+        {
+          "name": "usual_size",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "As in `survey_usual_numbers`."
+        }
+      ]
+    }
+  ]
+}

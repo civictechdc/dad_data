@@ -1,0 +1,92 @@
+-- Numbers of one office that can't be right, whatever the question. Each reading compares a number with another one
+-- of the same office: its usual number, one of its parts, or the voters it has.
+WITH numbers AS (
+  SELECT * FROM survey_unmarked_numbers
+),
+usual AS (
+  SELECT "State_Abbr", office_code, question, median(number) AS number, count(*) AS years
+  FROM numbers GROUP BY "State_Abbr", office_code, question
+),
+-- Offices whose other years are all at least a fifth of the usual number: only this year is off.
+steady AS (
+  SELECT usual."State_Abbr", usual.office_code, usual.question, usual.number
+  FROM usual JOIN numbers ON numbers."State_Abbr" = usual."State_Abbr" AND numbers.office_code = usual.office_code AND numbers.question = usual.question
+  WHERE usual.years >= 6 AND usual.number >= 300
+    AND usual.question IN ('confnotc_tot', 'remov_tot', 'mail_trans_tot', 'mail_ret', 'mail_count', 'trans_tot', 'retrn_tot', 'count_tot', 'prov_tot', 'reg_tot', 'pworker_tot')
+  GROUP BY usual."State_Abbr", usual.office_code, usual.question, usual.number
+  HAVING count(CASE WHEN 5 * numbers.number < usual.number THEN 1 END) = 1
+),
+-- Where a quarter of the state is near 0, the state didn't ask or didn't count, and that is no office's mistake.
+silent AS (
+  SELECT numbers."State_Abbr", numbers."Year", numbers.question
+  FROM numbers JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
+  WHERE usual.years >= 6
+  GROUP BY numbers."State_Abbr", numbers."Year", numbers.question
+  HAVING 4 * count(CASE WHEN 50 * numbers.number <= usual.number THEN 1 END) >= count(*)
+),
+totals AS (
+  SELECT * FROM (VALUES
+    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
+    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
+    ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
+    ('prov_tot', '^prov_(rej_tot|countfull|countpart)$'),
+    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
+    ('reg_tot', '^reg_(valid|dup|updt|rej)$'),
+    ('turnout_tot', '^turnout_(ed|ev|mail|allmail)$'),
+    ('pollplace_ev_tot', '^pollplace_ev_(eo|noneo)$'),
+    ('pollplace_ed_tot', '^pollplace_ed_(eo|noneo)$'),
+    ('pworker_tot', '^pworker_(ed|ev|[0-9]+to[0-9]+)$'),
+    ('trans_tot', '^trans_(us|oc)$'),
+    ('retrn_tot', '^retrn_(us|oc)$'),
+    ('count_tot', '^count_(us|oc)$')
+  ) AS list (total, parts)
+),
+voters AS (
+  SELECT eavs_row_id, max(CASE WHEN question = 'regist_tot' THEN number END) AS registered, max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots,
+    max(CASE WHEN question = 'mail_count' THEN number END) AS mail_counted, max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_returned
+  FROM survey_numbers WHERE question IN ('regist_tot', 'turnout_tot', 'mail_count', 'mail_ret') GROUP BY eavs_row_id
+),
+readings AS (
+  SELECT numbers.eavs_row_id, 'far_below_usual' AS reading, numbers.question, numbers.number, steady.number AS other_number
+  FROM steady JOIN numbers ON numbers."State_Abbr" = steady."State_Abbr" AND numbers.office_code = steady.office_code AND numbers.question = steady.question
+  LEFT JOIN silent ON silent."State_Abbr" = numbers."State_Abbr" AND silent."Year" = numbers."Year" AND silent.question = numbers.question
+  WHERE 50 * numbers.number <= steady.number AND numbers."Year" >= 2008 AND silent.question IS NULL
+  UNION ALL
+  SELECT total.eavs_row_id, 'total_below_a_part', total.question, max(total.number), max(part.number)
+  FROM totals JOIN numbers total ON total.question = totals.total
+  JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
+  -- Before 2008 a 0 can also mean no answer.
+  WHERE 10 * part.number > 13 * total.number + 200 OR (total.number = 0 AND part.number > 0 AND total."Year" >= 2008)
+  GROUP BY total.eavs_row_id, total.question
+  UNION ALL
+  SELECT numbers.eavs_row_id, 'voters_as_places', numbers.question, numbers.number, voters.ballots
+  FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
+  JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
+  WHERE numbers.section IN ('pollplace', 'precinct') AND numbers.number >= 300 AND numbers."Year" >= 2008
+    AND ((numbers.number >= 8 * (usual.number + 3) AND 20 * numbers.number >= voters.ballots) OR 5 * numbers.number >= voters.ballots)
+  UNION ALL
+  -- Domestic mail ballots in the questions about military and overseas voters.
+  SELECT numbers.eavs_row_id, 'not_overseas_voters', numbers.question, numbers.number, usual.number
+  FROM numbers JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
+  JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
+  LEFT JOIN usual sent ON sent."State_Abbr" = numbers."State_Abbr" AND sent.office_code = numbers.office_code AND sent.question = 'trans_tot'
+  WHERE numbers.question IN ('trans_tot', 'retrn_tot', 'count_tot', 'turnout_uocava')
+    AND usual.years >= 4 AND numbers.number >= 50 AND numbers.number >= 20 * (usual.number + 1) AND numbers.number >= 3 * coalesce(sent.number, 0)
+    AND ((numbers.number >= 100 AND 100 * numbers.number >= voters.ballots) OR numbers.number IN (voters.mail_counted, voters.mail_returned))
+  UNION ALL
+  SELECT numbers.eavs_row_id, 'more_than_the_voters', numbers.question, numbers.number, voters.registered
+  FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
+  JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
+  WHERE voters.registered >= 1000 AND numbers.number >= 3 * usual.number AND usual.years >= 2
+    AND ((numbers.question IN ('confnotc_tot', 'confnotc_unret') AND numbers.number >= 2 * voters.registered)
+      OR (numbers.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * numbers.number >= 5 * voters.registered))
+)
+SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
+  split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
+  readings.number, readings.other_number,
+  EXISTS (
+    SELECT 1 FROM survey_answers answer LEFT JOIN survey_place_codes code ON code.eavs_row_id = readings.eavs_row_id
+    WHERE answer.rule = concat('number_can_be_right.', readings.question) AND answer."State_Abbr" = split_part(readings.eavs_row_id, '|', 2)
+      AND answer.years = split_part(readings.eavs_row_id, '|', 1) AND answer.place_id IN ('all', code.place_id)
+  ) AS answered
+FROM readings

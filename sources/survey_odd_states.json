@@ -1,0 +1,122 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_odd_states",
+  "version": "1.0.0",
+  "name": "Survey numbers that don't belong to their year",
+  "status": "active",
+  "description": {
+    "purpose": "Each state and year whose numbers as a whole can't be that year's: zeros that became blanks, another year's military and overseas voters, a section filed again two years later, or numbers cut to thousands.",
+    "limitations": "Needs at least three to eight offices that show the same mistake."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_odd_states",
+      "name": "survey_odd_states",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_odd_states.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "fits_its_year",
+          "description": "No state lost its zeros, has another year's numbers, or has a question in thousands.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", reading, list, found, compared_with FROM ${object} WHERE NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "reading",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again` or `in_thousands`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "list",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question or the section, or `all`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "found",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many zeros the state has, or how many offices show the mistake.",
+          "required": true
+        },
+        {
+          "name": "compared_with",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The zeros it would have in another year, the offices that fit their own year, or all offices compared.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

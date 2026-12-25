@@ -5,8 +5,8 @@ WITH numbers AS (
     number, ln(number + 0.5) AS size
   FROM survey_numbers
   WHERE number >= 0 AND split_part(eavs_row_id, '|', 5) = '1'
-    -- How people register changes with every new website, and "other" means something else each time.
-    AND regexp_like(question, '^(regist|turnout|remov|confnotc|mail|pollplace)_') AND NOT regexp_like(question, '_(oth|spoil)')
+    -- The ways to register change with every new website, and "other" means something else each time.
+    AND regexp_like(question, '^(reg|regist|turnout|remov|confnotc|mail|pollplace|prov|trans|retrn|count|rej|pworker)_') AND NOT regexp_like(question, '_(oth|spoil)')
 ),
 years AS (
   SELECT question, state_code, office_code, median(size) AS usual_size

@@ -1,0 +1,128 @@
+"""Mistakes planted in a made-up state: each check of odd survey numbers finds its own, and nothing else."""
+
+import duckdb
+import pytest
+from test_survey_rules import HERE, wrong_rows
+
+# How many of each an office has for every 1,000 registered voters. Nobody rejected a ballot for a death
+# or a missing ballot, and those zeros are answers too.
+SHARES = {
+    "regist_tot": 1000,
+    "turnout_tot": 600,
+    "reg_tot": 200,
+    "reg_valid": 80,
+    "reg_dup": 20,
+    "mail_trans_tot": 130,
+    "mail_ret": 120,
+    "mail_count": 110,
+    "mail_rej_tot": 6,
+    "mail_rej_late": 4,
+    "mail_rej_death": 0,
+    "mail_rej_missballot": 0,
+    "confnotc_tot": 90,
+    "confnotc_unret": 50,
+    "trans_tot": 3,
+    "count_tot": 2,
+    "turnout_uocava": 2,
+    "pollplace_ed_tot": 0.5,
+    "remov_tot": 70,
+    "remov_death": 15,
+    "remov_moved": 30,
+    "remov_novote": 20,
+}
+CHECKS = ("survey_odd_offices", "survey_odd_states", "survey_same_order", "survey_moved_lists")
+IN_2016 = """"Year" = 2016 AND question"""
+OFFICE = f"""place = 30 AND {IN_2016}"""
+
+
+def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyConnection:
+    """Forty offices in eight surveys, after `change`, with the correction or answer in `mark`."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE filed AS
+          SELECT place, survey_year AS "Year", question,
+            concat_ws('|', survey_year, 'AL', lpad(CAST(place AS VARCHAR), 5, '0'), 'OFFICE ' || place, '1') AS eavs_row_id,
+            round(exp(9 + place * place * 7 % 41 / 10.0) * share / 1000 * (1 + (place * 13 + survey_year) % 7 / 100.0)) AS number
+          FROM range(40) AS list (place),
+            (SELECT unnest([2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022]) AS survey_year),
+            (SELECT unnest({list(SHARES)}) AS question, unnest({list(SHARES.values())}) AS share);
+        CREATE TABLE survey_numbers AS SELECT * FROM filed;
+        CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
+        {change};
+        {mark};
+        CREATE TABLE survey_changed_values AS
+          SELECT eavs_row_id, question, filed.number AS filed_number, survey_numbers.number, 'other_row' AS reason
+          FROM survey_numbers JOIN filed USING (eavs_row_id, question) WHERE filed.number <> survey_numbers.number""")
+    for table in ("survey_usual_numbers", "survey_unmarked_numbers", *CHECKS):
+        con.execute(f"CREATE TABLE {table} AS {(HERE / f'{table}.sql').read_text()}")
+    return con
+
+
+def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
+    """What the check says is wrong: the reading or question, and for one office also the question."""
+    columns = {"survey_odd_offices": slice(3, 5), "survey_odd_states": slice(2, 4)}
+    return {row[columns.get(check, slice(2, 3))] for row in wrong_rows(con, check)}
+
+
+def test_a_state_without_mistakes_passes():
+    con = state()
+    assert [wrong_rows(con, check) for check in CHECKS] == [[], [], [], []]
+
+
+def other_office(where: str, other: str) -> str:
+    return f"""UPDATE survey_numbers SET number = filed.number FROM filed
+      WHERE filed.question = survey_numbers.question AND filed."Year" = survey_numbers."Year"
+        AND survey_numbers."Year" = 2016 AND survey_numbers.{where} AND filed.place = {other}"""
+
+
+@pytest.mark.parametrize(
+    ("mistake", "check", "wrong"),
+    [
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'mail_ret'", 0, ("far_below_usual", "mail_ret")),
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'", 0, ("total_below_a_part", "remov_tot")),
+        # A total that is too small, but not 0.
+        (f"UPDATE survey_numbers SET number = number / 9 WHERE {OFFICE} = 'confnotc_tot'", 0, ("total_below_a_part", "confnotc_tot")),
+        (f"UPDATE survey_numbers SET number = number * 700 WHERE {OFFICE} = 'pollplace_ed_tot'", 0, ("voters_as_places", "pollplace_ed_tot")),
+        (f"UPDATE survey_numbers SET number = number * 55 WHERE {OFFICE} = 'turnout_uocava'", 0, ("not_overseas_voters", "turnout_uocava")),
+        (f"UPDATE survey_numbers SET number = number * 30 WHERE {OFFICE} = 'confnotc_tot'", 0, ("more_than_the_voters", "confnotc_tot")),
+        (f"UPDATE survey_numbers SET number = number / 1000 WHERE {IN_2016} = 'mail_ret'", 1, ("in_thousands", "mail_ret")),
+        ("""DELETE FROM survey_numbers WHERE "Year" = 2016 AND number = 0""", 1, ("zeros_left_out", "all")),
+        (
+            """UPDATE survey_numbers SET number = filed.number FROM filed
+              WHERE filed.question = survey_numbers.question AND filed.place = survey_numbers.place
+                AND survey_numbers."Year" = 2016 AND filed."Year" = 2014 AND filed.question LIKE 'remov_%' AND filed.place < 5""",
+            1,
+            ("filed_again", "remov"),
+        ),
+        (
+            """UPDATE survey_numbers SET number = filed.number FROM filed
+              WHERE filed.question = survey_numbers.question AND filed.place = survey_numbers.place
+                AND survey_numbers."Year" = 2016 AND filed."Year" = 2014 AND filed.question = 'turnout_uocava'""",
+            1,
+            ("overseas_voters_of_another_year", "turnout_uocava"),
+        ),
+        # A list in reversed order. Moving it that way ourselves is a mistake too.
+        (other_office("question = 'mail_ret'", "39 - survey_numbers.place"), 2, ("mail_ret",)),
+        (other_office("question = 'mail_ret'", "39 - survey_numbers.place"), 3, ("mail_ret",)),
+    ],
+)  # fmt: skip
+def test_each_planted_mistake_is_found(mistake, check, wrong):
+    assert wrong in found(state(mistake), CHECKS[check])
+
+
+def test_a_number_marked_as_wrong_is_not_found_again():
+    mistake = f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'"
+    mark = (
+        "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(remov_tot)$')"
+    )
+    assert found(state(mistake, mark), "survey_odd_offices") == set()
+
+
+@pytest.mark.parametrize(("year", "still_wrong"), [("2014", True), ("2016", False)])
+def test_a_written_reason_counts_only_for_its_own_year(year, still_wrong):
+    mistake = f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'"
+    mark = f"INSERT INTO survey_answers VALUES ('number_can_be_right.remov_tot', 'AL', '01001', '{year}')"
+    assert bool(found(state(mistake, mark), "survey_odd_offices")) == still_wrong
