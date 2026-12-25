@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Every number of the federal election survey that no line of the list of corrections marks as wrong, next to what its office usually has. The checks that compare offices and years read it, so that a mistake we know about doesn't hide another one.",
-    "limitations": "Leaves out offices without a code, because the survey gives several of them the same one."
+    "limitations": "A few places have no code in the survey, so their name stands in for it."
   },
   "authoritativeDefinitions": [
     {
@@ -85,7 +85,7 @@
           "name": "office_code",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's own code in the survey.",
+          "description": "The office's own code in the survey, or its name where it has none.",
           "required": true
         },
         {

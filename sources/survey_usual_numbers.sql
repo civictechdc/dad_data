@@ -2,7 +2,8 @@
 WITH numbers AS (
   SELECT eavs_row_id, question, number > 0 AS above_zero, ln(number + 0.5) AS size,
     split_part(eavs_row_id, '|', 1) AS filed_year, split_part(eavs_row_id, '|', 2) AS state_code,
-    split_part(eavs_row_id, '|', 3) AS office_code
+    -- A few places have no code of their own, so their name stands in for it.
+    coalesce(nullif(split_part(eavs_row_id, '|', 3), 'NA'), split_part(eavs_row_id, '|', 4)) AS office_code
   FROM survey_numbers
   WHERE number >= 0 AND split_part(eavs_row_id, '|', 5) = '1'
 ),

@@ -340,8 +340,8 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
         INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
         ALTER TABLE corrections ADD COLUMN erratum_id VARCHAR;
         ALTER TABLE corrections ADD COLUMN cause VARCHAR;
-        CREATE TABLE upstream_errata (erratum_id VARCHAR, evidence_summary VARCHAR);
-        INSERT INTO upstream_errata VALUES ('A', 'Too few.'), ('B', 'Another count.');
+        CREATE TABLE upstream_errata (erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR);
+        INSERT INTO upstream_errata VALUES ('A', 'judgment', 'Too few.'), ('B', 'contradiction', 'Another count.');
         INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
           correct_value, erratum_id, cause) VALUES
           (2022, 'AL', '01001', 'row', 'blank', 'turnout_*;mail_ret', NULL, 'A', 'size'),
@@ -354,7 +354,7 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
     )
     sql = sql.replace("AS DOUBLE))", "AS DOUBLE)}").replace("* EXCEPT", "* EXCLUDE")
     listed = con.sql(f"""
-        SELECT level, place_name, question, filed_number, number, reason, evidence, erratum_ids
+        SELECT level, place_name, question, filed_number, number, reason, basis, evidence, erratum_ids
         FROM ({sql}) ORDER BY level, place_name""").fetchall()
     assert listed == [
         (
@@ -364,11 +364,22 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
             900,
             None,
             "conflicts",
+            "contradiction",
             "Another count. Too few.",
             "A;B",
         ),
-        ("office", "01003", "turnout_tot", 50, 500, "official_count", "Another count.", "B"),
-        ("state", None, "turnout_tot", 950, None, "conflicts", "Too few.", "A"),
+        (
+            "office",
+            "01003",
+            "turnout_tot",
+            50,
+            500,
+            "official_count",
+            "contradiction",
+            "Another count.",
+            "B",
+        ),
+        ("state", None, "turnout_tot", 950, None, "conflicts", "judgment", "Too few.", "A"),
     ]
 
 

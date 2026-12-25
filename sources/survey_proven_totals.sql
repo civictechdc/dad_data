@@ -56,7 +56,7 @@ sums AS (
 usual AS (
   SELECT sums.eavs_row_id, sums.question, median(other.number) AS usual_number
   FROM sums JOIN survey_unmarked_numbers other ON other.question = sums.question AND other."State_Abbr" = split_part(sums.eavs_row_id, '|', 2)
-    AND other.office_code = split_part(sums.eavs_row_id, '|', 3) AND CAST(other."Year" AS VARCHAR) <> split_part(sums.eavs_row_id, '|', 1)
+    AND other.office_code = coalesce(nullif(split_part(sums.eavs_row_id, '|', 3), 'NA'), split_part(sums.eavs_row_id, '|', 4)) AND CAST(other."Year" AS VARCHAR) <> split_part(sums.eavs_row_id, '|', 1)
   GROUP BY sums.eavs_row_id, sums.question HAVING count(*) >= 3
 ),
 -- Numbers marked because a total and its parts don't fit, or because registered voters leave out or include the inactive ones. A total that is right in this sum can be marked for another reason.
@@ -92,13 +92,13 @@ by_parts AS (
 other_years AS (
   SELECT left_over.eavs_row_id, left_over.question, median(other.number) AS usual_number
   FROM left_over JOIN survey_unmarked_numbers other ON other.question = left_over.question AND other."State_Abbr" = split_part(left_over.eavs_row_id, '|', 2)
-    AND other.office_code = split_part(left_over.eavs_row_id, '|', 3) AND CAST(other."Year" AS VARCHAR) <> split_part(left_over.eavs_row_id, '|', 1)
-  WHERE other.number > 0 AND split_part(left_over.eavs_row_id, '|', 3) <> 'NA'
+    AND other.office_code = coalesce(nullif(split_part(left_over.eavs_row_id, '|', 3), 'NA'), split_part(left_over.eavs_row_id, '|', 4)) AND CAST(other."Year" AS VARCHAR) <> split_part(left_over.eavs_row_id, '|', 1)
+  WHERE other.number > 0
   GROUP BY left_over.eavs_row_id, left_over.question HAVING count(*) >= 3
 ),
 registered AS (
   SELECT numbers.eavs_row_id, CAST(split_part(numbers.eavs_row_id, '|', 1) AS BIGINT) AS "Year", split_part(numbers.eavs_row_id, '|', 2) AS "State_Abbr",
-    split_part(numbers.eavs_row_id, '|', 3) AS office_code,
+    coalesce(nullif(split_part(numbers.eavs_row_id, '|', 3), 'NA'), split_part(numbers.eavs_row_id, '|', 4)) AS office_code,
     max(CASE WHEN numbers.question = 'regist_tot' THEN numbers.number END) AS registered,
     max(CASE WHEN numbers.question = 'regist_actv' THEN numbers.number END) AS active,
     max(CASE WHEN numbers.question = 'regist_inctv' THEN numbers.number END) AS inactive,
@@ -115,7 +115,7 @@ expected AS (
   FROM registered office
   JOIN registered other ON other."State_Abbr" = office."State_Abbr" AND other.office_code = office.office_code AND abs(other."Year" - office."Year") = 2
   WHERE office.registered = office.active AND office.inactive >= 10 AND office.inactive < office.registered
-    AND other.marked_answers = 0 AND other.active > 0 AND other.registered > 1.01 * other.active AND office.office_code <> 'NA'
+    AND other.marked_answers = 0 AND other.active > 0 AND other.registered > 1.01 * other.active
   GROUP BY office.eavs_row_id, office.registered, office.inactive HAVING count(*) = 2
 ),
 -- How far both counts are off if the number holds all voters, and if it holds only the active ones.

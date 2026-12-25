@@ -29,6 +29,7 @@ totals AS (
     ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
     ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
     ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
+    ('prov_rej', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
     ('prov_tot', '^prov_(rej_tot|countfull|countpart)$'),
     ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
     ('reg_tot', '^reg_(valid|dup|updt|rej)$'),
@@ -89,7 +90,7 @@ left_over AS (
     ways."Year" <> 2020 AND ways.by_mail IS NOT NULL AND (ways.early IS NOT NULL OR offered.nobody_early) AS nothing_blank
   FROM ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
   LEFT JOIN marked_ways ON marked_ways.eavs_row_id = ways.eavs_row_id
-  WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20 AND ways.office_code <> 'NA'
+  WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20
     AND (ways.early IS NOT NULL OR NOT offered.early) AND (ways.by_mail IS NOT NULL OR NOT offered.by_mail)
     AND (ways.all_mail IS NOT NULL OR NOT offered.all_mail)
 ),
@@ -141,10 +142,11 @@ readings AS (
   SELECT part.eavs_row_id, 'above_its_limit', part.question, part.number, min(allowed.number)
   FROM survey_limits limits JOIN numbers part ON part.question = limits.question
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = limits.limit_question
-  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question = 'turnout_uocava'
+  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'rej_tot')
+  LEFT JOIN numbers added ON added.eavs_row_id = part.eavs_row_id AND added.question = limits.with_question
   JOIN voters ON voters.eavs_row_id = part.eavs_row_id
   -- The tables already read 0 mail ballots sent or returned as no answer where the office counted some.
-  WHERE 10 * part.number >= 13 * (allowed.number + coalesce(write_in.number, 0)) + 200
+  WHERE part.number > 0 AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (allowed.number + coalesce(write_in.number, 0)) + 200
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(voters.mail_counted, voters.mail_returned), 0) = 0)))
   GROUP BY part.eavs_row_id, part.question, part.number
   UNION ALL
@@ -168,7 +170,7 @@ readings AS (
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
   JOIN (
     SELECT "State_Abbr", office_code, max(number) AS number FROM usual
-    WHERE question IN ('trans_tot', 'retrn_tot', 'count_tot') AND office_code <> 'NA' GROUP BY "State_Abbr", office_code
+    WHERE question IN ('trans_tot', 'retrn_tot', 'count_tot') GROUP BY "State_Abbr", office_code
   ) AS overseas ON overseas."State_Abbr" = numbers."State_Abbr" AND overseas.office_code = numbers.office_code
   WHERE (numbers.section IN ('trans', 'retrn', 'count') OR numbers.question = 'turnout_uocava')
     AND numbers.number >= 20 AND 2 * numbers.number >= 5 * (overseas.number + 1)
@@ -210,7 +212,7 @@ readings AS (
     JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
       -- All-mail states file one voter under two ways of voting.
       AND part.question <> 'turnout_allmail'
-    WHERE totals.total NOT IN ('pollplace_ev_tot', 'pollplace_ed_tot', 'pworker_tot', 'prov_tot') AND totals.parts <> '^reg_(valid|dup|updt|rej)$'
+    WHERE totals.total NOT IN ('prov_rej', 'pollplace_ev_tot', 'pollplace_ed_tot', 'pworker_tot', 'prov_tot') AND totals.parts <> '^reg_(valid|dup|updt|rej)$'
     GROUP BY total.eavs_row_id, totals.parts, total.number
   ) AS whole JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, whole.names) AND part.number = whole.number
   WHERE whole.largest = whole.number AND whole.number >= 20 AND whole.parts - whole.number >= 20 AND 10 * whole.parts >= 11 * whole.number
@@ -219,7 +221,7 @@ SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_par
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,
   readings.number, readings.other_number,
   -- A part a little above its total is listed, not judged. Before 2008 a 0 can also mean no answer.
-  readings.reading <> 'total_below_a_part' OR 10 * readings.other_number > 13 * readings.number + 200
+  readings.reading <> 'total_below_a_part' OR 10 * readings.other_number >= 11 * readings.number + 200
     OR (readings.number = 0 AND CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) >= 2008) AS clearly_wrong,
   EXISTS (
     SELECT 1 FROM survey_answers answer

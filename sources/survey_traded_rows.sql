@@ -33,26 +33,29 @@ pairs AS (
   FROM wanted JOIN lists ON lists.sorted_by = wanted.sorted_by AND lists.filed_year = wanted.filed_year
     AND lists.state_code = wanted.state_code AND lists.line = wanted.other_line
 ),
+-- The numbers of each pair's first office. Tens of millions of rows, so the next join reads them once and keeps only the other office's.
+first AS (
+  SELECT pairs.office_number, pairs.other_number, one.question_number, one.size, one.usual_size
+  FROM pairs JOIN scaled one ON one.office_number = pairs.office_number
+),
 -- One office gains at most 4 on a question, and nothing where both have the same number.
 gains AS (
-  SELECT pairs.office_number, pairs.other_number, one.section,
+  SELECT one.office_number, one.other_number, other.section,
     least(abs(one.size - one.usual_size), 4) - least(abs(other.size - one.usual_size), 4) AS gain,
     least(abs(other.size - other.usual_size), 4) - least(abs(one.size - other.usual_size), 4) AS other_gain
-  FROM pairs JOIN scaled one ON one.office_number = pairs.office_number
-    JOIN scaled other ON other.office_number = pairs.other_number AND other.question_number = one.question_number
+  FROM scaled other JOIN first one ON one.other_number = other.office_number AND one.question_number = other.question_number
   WHERE one.size <> other.size
 ),
 by_section AS (
   SELECT office_number, other_number, section, count(*) AS questions, sum(gain) AS gain, sum(other_gain) AS other_gain
   FROM gains GROUP BY office_number, other_number, section
 ),
+-- All questions together and each section, in one pass.
 found AS (
-  SELECT office_number, other_number, 'all' AS section, sum(questions) AS questions,
+  SELECT office_number, other_number, coalesce(section, 'all') AS section, sum(questions) AS questions,
     sum(gain) / sqrt(sum(questions)) AS fit, sum(other_gain) / sqrt(sum(questions)) AS other_fit
-  FROM by_section GROUP BY office_number, other_number
-  UNION ALL
-  SELECT office_number, other_number, section, questions, gain / sqrt(questions), other_gain / sqrt(questions)
-  FROM by_section WHERE questions >= 5
+  FROM by_section GROUP BY GROUPING SETS ((office_number, other_number), (office_number, other_number, section))
+  HAVING section IS NULL OR sum(questions) >= 5
 )
 SELECT one.eavs_row_id, other.eavs_row_id AS other_row_id, found.section, CAST(found.questions AS BIGINT) AS questions, found.fit, found.other_fit,
   EXISTS (

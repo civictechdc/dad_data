@@ -27,6 +27,7 @@ SHARES = {
     "confnotc_tot": 90,
     "confnotc_unret": 50,
     "trans_tot": 3,
+    "retrn_tot": 2.5,
     "count_tot": 2,
     "turnout_uocava": 2,
     "pollplace_ed_tot": 0.5,
@@ -66,6 +67,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
           level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS');
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
+        CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
         {change};
         {mark};
         CREATE TABLE survey_changed_values AS
@@ -120,6 +122,39 @@ def other_office(where: str, other: str) -> str:
         # Early voters are missing from the sum of all ways, and so are the voters by mail.
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'turnout_ev'", 0, ("voters_left_over", "turnout_ev")),
         (f"UPDATE survey_numbers SET number = 3 WHERE {OFFICE} = 'turnout_mail'", 0, ("voters_left_over", "turnout_mail")),
+        # More voters by mail than ballots that came back, in one office and in the whole state.
+        (f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = 'turnout_mail'", 0, ("above_its_limit", "turnout_mail")),
+        (f"UPDATE survey_numbers SET number = number * 1.2 WHERE {IN_2016} = 'mail_count'", 1, ("above_its_limit", "mail_count_and_mail_ret")),
+        # Each number alone fits, but the counted and the rejected ballots together are more than came back.
+        (f"UPDATE survey_numbers SET number = number * 6 WHERE {OFFICE} = 'mail_rej_tot'", 0, ("above_its_limit", "mail_rej_tot")),
+        (
+            f"""INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej', eavs_row_id, 5 FROM filed WHERE {OFFICE} = 'mail_ret';
+              INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_notreg', eavs_row_id, 60 FROM filed WHERE {OFFICE} = 'mail_ret'""",
+            0,
+            ("total_below_a_part", "prov_rej"),
+        ),
+        # Two places without a code of their own are told apart by their names.
+        (
+            f"""UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'mail_ret';
+              UPDATE survey_numbers SET eavs_row_id = regexp_replace(eavs_row_id, '[|]000(30|31)[|]', '|NA|') WHERE place IN (30, 31)""",
+            0,
+            ("far_below_usual", "mail_ret"),
+        ),
+        (
+            """UPDATE survey_numbers SET number = back.number FROM filed back
+              WHERE survey_numbers."Year" = 2016 AND survey_numbers.question = 'mail_trans_tot' AND back.question = 'mail_ret' AND back.eavs_row_id = survey_numbers.eavs_row_id;
+              INSERT INTO survey_numbers SELECT place, "Year", 'mail_unret', eavs_row_id, 1 + place FROM filed WHERE question = 'mail_ret'""",
+            1,
+            ("sent_without_unreturned", "mail_trans_tot"),
+        ),
+        # The state gives the ballots sent out as its military and overseas voters, which no other state does.
+        (
+            """UPDATE survey_numbers SET number = sent.number FROM filed sent
+              WHERE survey_numbers."Year" = 2016 AND survey_numbers.question = 'turnout_uocava' AND sent.question = 'trans_tot' AND sent.eavs_row_id = survey_numbers.eavs_row_id;
+              INSERT INTO survey_numbers SELECT place + 100, "Year", question, replace(eavs_row_id, '|AL|', '|GA|'), number FROM filed""",
+            1,
+            ("same_as_another_question", "trans_tot_and_turnout_uocava"),
+        ),
         # The state's rejected ballots hold everything that was sent and not counted.
         (
             """UPDATE survey_numbers SET number = sent.number - counted.number FROM filed sent, filed counted

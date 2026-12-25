@@ -25,6 +25,8 @@ KNOWN_ERROR = {
     "places": r"((?!00)\d{10}(;(?!00)\d{10})*)?",
     "affected_columns": r"[^;]+(;[^;]+)*",
     "marks": r"(\w+(;\w+)*)?",
+    # Whether the filed numbers can't all be right, or we judge one of them to be wrong.
+    "basis": "contradiction|judgment",
     "severity": "critical|high|moderate|low",
     "pipeline_handling": ".+",
     "evidence_summary": ".+",

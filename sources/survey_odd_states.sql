@@ -114,15 +114,16 @@ readings AS (
   UNION ALL
   -- All offices together have more than another answer allows, or most offices do and all together at least a fiftieth more.
   SELECT 'above_its_limit', concat(part.question, '_and_', limits.limit_question), part."State_Abbr", part."Year",
-    CAST(sum(part.number) AS BIGINT), CAST(sum(allowed.number + coalesce(write_in.number, 0)) AS BIGINT)
+    CAST(sum(part.number + coalesce(added.number, 0)) AS BIGINT), CAST(sum(allowed.number + coalesce(write_in.number, 0)) AS BIGINT)
   FROM survey_limits limits JOIN numbers part ON part.question = limits.question
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = limits.limit_question
-  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question = 'turnout_uocava'
+  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'rej_tot')
+  LEFT JOIN numbers added ON added.eavs_row_id = part.eavs_row_id AND added.question = limits.with_question
   WHERE allowed.number > 0 OR part."Year" >= 2008
   GROUP BY part.question, limits.limit_question, part."State_Abbr", part."Year"
-  HAVING 10 * sum(part.number) >= 11 * sum(allowed.number + coalesce(write_in.number, 0)) + 1000
-    OR (count(*) >= 10 AND 50 * sum(part.number) >= 51 * sum(allowed.number + coalesce(write_in.number, 0))
-      AND 2 * count(CASE WHEN part.number > allowed.number + coalesce(write_in.number, 0) + 2 THEN 1 END) >= count(*))
+  HAVING 10 * sum(part.number + coalesce(added.number, 0)) >= 11 * sum(allowed.number + coalesce(write_in.number, 0)) + 1000
+    OR (count(*) >= 10 AND 50 * sum(part.number + coalesce(added.number, 0)) >= 51 * sum(allowed.number + coalesce(write_in.number, 0))
+      AND 2 * count(CASE WHEN part.number + coalesce(added.number, 0) > allowed.number + coalesce(write_in.number, 0) + 2 THEN 1 END) >= count(*))
   UNION ALL
   -- As many mail ballots sent out as came back, next to ballots that never came back.
   SELECT 'sent_without_unreturned', 'mail_trans_tot', sent."State_Abbr", sent."Year", count(CASE WHEN sent.number = back.number THEN 1 END), count(*)

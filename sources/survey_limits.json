@@ -65,6 +65,12 @@
           "primaryKeyPosition": 2
         },
         {
+          "name": "with_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Another question whose number is added to the first one before the two are compared. Empty where the number stands alone."
+        },
+        {
           "name": "reason",
           "logicalType": "string",
           "physicalType": "Utf8",

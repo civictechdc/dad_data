@@ -5,7 +5,7 @@ import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { COUNT_OF, label, officeRow, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import { isRateKey, RATES, type Count, type Office } from './offices.js';
+import { isRateKey, kindOf, RATES, type Count, type Office } from './offices.js';
 import { listOf } from './held-back.js';
 import { loadOptionalParquetTable } from './sources.js';
 import type { StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
@@ -55,8 +55,12 @@ export function notInSummary(measures: StateMeasureCompare[], doubtful: Readonly
 }
 const say = (n: number) => n.toLocaleString('en-US');
 
-/** The unusual numbers of an office that the pages use as filed. */
-const ofOffice = (all: Map<string, Unusual[]>, office: Office) => (all.get(office.surveyRow) ?? []).filter((u) => office[u.count] === u.number);
+/**
+ * The unusual numbers of an office that the pages use as filed. The list is as old as the last release, and a number can
+ * have been marked as inconsistent since. Then only that mark counts.
+ */
+export const ofOffice = (all: Map<string, Unusual[]>, office: Office) =>
+  (all.get(office.surveyRow) ?? []).filter((u) => office[u.count] === u.number && !office.held.has(kindOf(u.count)));
 
 function describe(found: Unusual[], name: string): UnusualNumbers | null {
   if (!found.length) return null;

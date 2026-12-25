@@ -1963,6 +1963,7 @@
       "scope": "text",
       "places": "text",
       "marks": "text",
+      "basis": "text",
       "affected_columns": "text",
       "evidence_summary": "text"
     }
