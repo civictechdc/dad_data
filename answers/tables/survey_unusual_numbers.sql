@@ -1,5 +1,6 @@
 -- Numbers of local offices that are far from the same office's other surveys, where nothing shows that they are wrong.
--- They stay in every rate and total. A number that is marked as inconsistent, or read as no answer, isn't here.
+-- A number that is marked as inconsistent or read as no answer isn't here, and neither is one that another answer
+-- of the same office contradicts, even if the lists of errors don't have it yet.
 WITH cells AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id, j.turnout_allmail,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
@@ -49,14 +50,84 @@ WITH cells AS (
 ), states AS (
   SELECT question, "State_Abbr", "Year", count(*) AS offices, sum(CASE WHEN is_far THEN 1 ELSE 0 END) AS far
   FROM judged GROUP BY question, "State_Abbr", "Year"
+), far AS (
+  SELECT j.*
+  FROM judged j
+  JOIN states s ON s.question = j.question AND s."State_Abbr" = j."State_Abbr" AND s."Year" = j."Year"
+  -- Where three offices and a twentieth of the state jump at once, the state did something else that year, such as voting by mail.
+  WHERE j.is_far AND (s.far < 3 OR 20 * s.far < s.offices)
+  -- Five times off in plain numbers too, not only next to the state's typical office.
+    AND (j.number >= 5 * j.usual_number OR 5 * j.number <= j.usual_number)
+  -- An office that filed its voters under the question for elections by mail has few left for the other two.
+    AND NOT (j.below = 1 AND j.question IN ('turnout_mail', 'turnout_ed') AND coalesce(j.turnout_allmail, 0) > 0)
+), totals AS (
+  -- `apart`: the parts don't overlap, so their sum can't be above the total either.
+  SELECT * FROM (VALUES
+    ('regist_tot', '^regist_(actv|inctv)$', true),
+    ('regist_tot', '^(turnout_(tot|ed|ev|mail)|remov_tot)$', false),
+    ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$', true),
+    ('reg_tot', '^regtot_', true),
+    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$', true),
+    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$', true),
+    ('fpca_tot', '^fpca_rej_tot$', false),
+    ('trans_tot', '^trans_(us|oc|oth)$', true),
+    ('trans_tot', '^(retrn|count|rej)_tot$', false),
+    ('retrn_tot', '^retrn_(us|oc|oth)$', true),
+    ('retrn_tot', '^(count|rej)_tot$', true),
+    ('count_tot', '^count_(us|oc|oth)$', true),
+    ('rej_tot', '^rej_(us|oc|oth)$', true),
+    ('fwab_rec_tot', '^fwab_(count|rej)_tot$', true),
+    ('mail_trans_tot', '^mail_(ret|undel|spoil|unret|inperprov)$', true),
+    ('mail_trans_tot', '^(turnout_mail|mail_(count|rej_tot|cure_tot))$', false),
+    ('mail_ret', '^mail_(count|rej_tot)$', true),
+    ('mail_ret', '^(turnout_mail|mail_cure_tot|mail_ret_dropbox_tot)$', false),
+    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|postmark|death|oth|inelig)', true),
+    ('prov_tot', '^prov_(countfull|countpart|rej|oth)$', true),
+    ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$', true),
+    ('turnout_tot', '^(turnout_allmail|mail_count|prov_countfull)$', false),
+    ('pollplace_tot', '^pollplace_(ed|ev)_tot$', false),
+    ('pworker_tot', '^pworker_(ed|ev|new)$', false)
+  ) AS list (total, parts, apart)
+), filed AS (
+  SELECT eavs_row_id, cell['question'] AS question, cell['number'] AS number
+  FROM (
+    SELECT t.eavs_row_id, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', t.$c)})) AS cell
+    FROM timeseries t
+    JOIN (SELECT DISTINCT eavs_row_id FROM far) listed ON listed.eavs_row_id = t.eavs_row_id
+  ) AS every_cell
+  WHERE cell['number'] >= 0
+), contradicted AS (
+  -- Totals of the office that can't be right next to its parts. A sum gets some room, because offices sort their counts differently.
+  SELECT whole.eavs_row_id, totals.total, totals.parts
+  FROM filed whole
+  JOIN totals ON totals.total = whole.question
+  JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, totals.parts)
+  GROUP BY whole.eavs_row_id, totals.total, totals.parts, totals.apart, whole.number
+  HAVING max(part.number) > whole.number
+    OR (totals.apart AND sum(part.number) > 1.1 * whole.number + 20)
+  UNION ALL
+  -- Voters that no way of voting accounts for, in an office that says how they voted.
+  SELECT whole.eavs_row_id, 'turnout_tot', '^turnout_'
+  FROM filed whole
+  JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, '^turnout_(ed|ev|mail|allmail|uocava|prov|oth)$')
+  WHERE whole.question = 'turnout_tot'
+  GROUP BY whole.eavs_row_id, whole.number
+  HAVING max(CASE WHEN part.question = 'turnout_ed' THEN 1 ELSE 0 END) = 1 AND 1.1 * sum(part.number) + 20 < whole.number
+  UNION ALL
+  -- More mail ballots counted than voters by mail.
+  SELECT whole.eavs_row_id, 'mail_count', '^turnout_mail$'
+  FROM filed whole
+  JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND part.question IN ('turnout_mail', 'turnout_allmail')
+  WHERE whole.question = 'mail_count'
+  GROUP BY whole.eavs_row_id, whole.number
+  HAVING whole.number > 1.1 * sum(part.number) + 20
 )
 SELECT j.eavs_row_id, j.question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.number, j.usual_number, j.lowest_other, j.highest_other,
        j.surveys - 1 AS other_surveys,
        'The office''s ' || CAST(j.surveys - 1 AS VARCHAR) || ' other surveys with a usable number have ' || with_commas(j.lowest_other)
          || CASE WHEN j.lowest_other = j.highest_other THEN '' ELSE ' to ' || with_commas(j.highest_other) END || '.' AS evidence
-FROM judged j
-JOIN states s ON s.question = j.question AND s."State_Abbr" = j."State_Abbr" AND s."Year" = j."Year"
--- Where three offices and a twentieth of the state jump at once, the state did something else that year, such as voting by mail.
-WHERE j.is_far AND (s.far < 3 OR 20 * s.far < s.offices)
--- An office that filed its voters under the question for elections by mail has few left for the other two.
-  AND NOT (j.below = 1 AND j.question IN ('turnout_mail', 'turnout_ed') AND coalesce(j.turnout_allmail, 0) > 0)
+FROM far j
+WHERE NOT EXISTS (
+  SELECT 1 FROM contradicted c
+  WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
+)

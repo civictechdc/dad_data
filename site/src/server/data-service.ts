@@ -2,7 +2,7 @@ import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, he
 import { partialNote, showCount, showMetric, whyMissing, workersWorkedOut } from './missing.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { boxesOfCounty, boxesOfState, boxesOfTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
-import { unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
+import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -81,7 +81,7 @@ import {
   townCounts,
   TOWN_RATES,
 } from './core-store.js';
-import { plainErratum } from './errata-text.js';
+import { plainErratum, withBasis } from './errata-text.js';
 import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -2065,7 +2065,7 @@ export async function getStateDetail(
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
+      issue: withBasis(plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'), e),
       source: e.source_reference || 'Our list of known reporting errors',
     })),
   };
@@ -2157,12 +2157,13 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     'reporting_score',
   ];
 
-  const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
+  const unusual = await unusualInCounty(store, rec);
+  const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
     const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
     return line;
-  });
+  }), unusual);
 
   const history = (store.countyHistoryByFips.get(fips) ?? [])
     .slice()
@@ -2289,9 +2290,10 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   const reported = measures.filter((m) => m.value !== null);
   const compared = measures.some((m) => m.peerMedian !== null && m.value !== null);
-  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status).map((m) => m.label.toLowerCase()));
+  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
   const higherList = sayList('higher');
   const lowerList = sayList('lower');
+  const setAside = notInSummary(measures, doubtful);
   const summarySentence = statewideEavsOnly
     ? `${st?.name ?? rec.stateAbbr} reports to the federal survey statewide, not for each area.${reported.length ? ` For ${rec.countyName} we have a wait time estimate and the state's voting rules.` : ` We have no numbers for ${rec.countyName} alone.`}`
     : reported.length === 0
@@ -2302,10 +2304,13 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
         ? [
             higherList ? `In ${rec.year}, ${rec.countyName} was higher than most similar counties on: ${higherList}.` : '',
             lowerList ? `${higherList ? 'It' : `In ${rec.year}, ${rec.countyName}`} was lower than most on: ${lowerList}.` : '',
+            setAside,
           ]
             .filter(Boolean)
             .join(' ')
-        : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
+        : setAside
+          ? `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything else. ${setAside}`
+          : `In ${rec.year}, ${rec.countyName} looked typical next to similar counties on everything we could compare.`;
 
   return {
     fips,
@@ -2329,7 +2334,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     registeredVoters: rec.registTot,
     heldBack: rec.heldBack,
     ...(await boxesOfCounty(store, rec, inconsistentIn(rec.heldBack, { ...rec, id: fips }, new Map((store.countyHistoryByFips.get(fips) ?? []).map((h) => [h.year, countyNumbers(h)]))))),
-    unusual: await unusualInCounty(store, rec),
+    unusual,
     shown: shownInCounty(rec),
     turnoutTotal: rec.turnoutTot,
     ruralPct: rec.ruralPct,
@@ -2466,14 +2471,16 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
   const offices = store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? [];
   const canCompare = offices.length >= MIN_PEERS;
 
-  const measures: StateMeasureCompare[] = TOWN_MEASURES.map((key) =>
+  const unusual = await unusualInTown(store, town);
+  const { measures, doubtful } = tellUnusual(TOWN_MEASURES.map((key) =>
     measureLine(store, key, year, getMetricFromVcu(town, key), compareWithState(store, town, key), 'town', town.jurisdictionName, town.heldBack),
-  );
+  ), unusual);
 
   const countyFips = town.countyFips ?? town.primaryCountyFips ?? null;
   const name = town.jurisdictionName;
-  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status).map((m) => m.label.toLowerCase()));
+  const sayList = (status: PeerStatus) => joinWords(measures.filter((m) => m.status === status && !doubtful.has(m.key)).map((m) => m.label.toLowerCase()));
   const [higher, lower] = [sayList('higher'), sayList('lower')];
+  const setAside = notInSummary(measures, doubtful);
   const summarySentence = measures.every((m) => m.value === null || m.key === 'reporting_score')
       ? `We have no usable rates for ${name} in ${year}.`
       : !canCompare
@@ -2482,10 +2489,13 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
           ? [
               higher ? `In ${year}, ${name} was higher than most ${stateName} offices on: ${higher}.` : '',
               lower ? `${higher ? 'It' : `In ${year}, ${name}`} was lower than most on: ${lower}.` : '',
+              setAside,
             ]
               .filter(Boolean)
               .join(' ')
-          : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything we could compare.`;
+          : setAside
+            ? `In ${year}, ${name} looked typical next to other ${stateName} offices on everything else. ${setAside}`
+            : `In ${year}, ${name} looked typical next to other ${stateName} offices on everything we could compare.`;
 
   return {
     id: town.canonicalGeoId,
@@ -2504,7 +2514,7 @@ export async function getTownDetail(idParam: string, yearParam?: number): Promis
     registeredVoters: town.registeredVoters,
     heldBack: town.heldBack,
     ...(await boxesOfTown(store, town, inconsistentIn(town.heldBack, { ...town, id: town.canonicalGeoId }, new Map(years.map((v) => [v.year, townNumbers(v)]))))),
-    unusual: await unusualInTown(store, town),
+    unusual,
     shown: shownInTown(town),
     turnoutTotal: town.turnoutTotal,
     mailReturned: town.mailRet,
@@ -3070,7 +3080,7 @@ export async function getMethodPayload() {
       columnCount: d.columns.length,
     })),
     checkTest: loadCheckTests().at(-1) ?? null,
-    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: plainErratum(e.evidence_summary || e.pipeline_handling || '') })),
+    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(e.evidence_summary || e.pipeline_handling || ''), e) })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),

@@ -6,7 +6,7 @@
 
 import { INCONSISTENT } from '../inconsistent.js';
 import { erratumMatchesPlace } from './analytics.js';
-import { plainErratum } from './errata-text.js';
+import { plainErratum, withBasis } from './errata-text.js';
 import { evidenceFor, type ErrorPlace } from './erratum-parts.js';
 import { OFFICE_COLUMNS } from './offices.js';
 import { loadCorrections, loadErrata } from './sources.js';
@@ -366,11 +366,11 @@ export function heldBackForState(
   };
 }
 
-let evidence: Map<string, string> | null = null;
+let errataById: Map<string, Record<string, string>> | null = null;
 
 /** The evidence for these errors, from the list of known errors, with only the parts about this town or county. */
 export function reasonsFor(year: number, stateAbbr: string, id: string, { erratumIds }: Pick<HeldBack, 'erratumIds'>): string[] {
-  evidence ??= new Map(loadErrata().map((e) => [e.erratum_id!, e.evidence_summary ?? '']));
+  errataById ??= new Map(loadErrata().map((e) => [e.erratum_id!, e]));
   const rules = rulesFor(year, stateAbbr);
   return erratumIds.flatMap((erratumId) => {
     const places: ErrorPlace[] = rules
@@ -381,7 +381,8 @@ export function reasonsFor(year: number, stateAbbr: string, id: string, { erratu
           place === id || (r.countyTotals.includes(id) && place.startsWith(id)) ? [{ office: r.offices[i]!, name: r.names[i]! }] : [],
         ),
       );
-    const text = evidence!.get(erratumId);
-    return text ? [plainErratum(evidenceFor(text, year, stateAbbr, places))] : [];
+    const erratum = errataById!.get(erratumId);
+    const text = erratum?.evidence_summary;
+    return text ? [withBasis(plainErratum(evidenceFor(text, year, stateAbbr, places)), erratum)] : [];
   });
 }

@@ -5,9 +5,10 @@ import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { COUNT_OF, label, officeRow, SITE_QUESTIONS, type Row } from './changed-numbers.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import type { Count, Office } from './offices.js';
+import { isRateKey, RATES, type Count, type Office } from './offices.js';
+import { listOf } from './held-back.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { UnusualNumbers, VcuJurisdictionRow } from './types.js';
+import type { StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
 const COLUMNS = ['eavs_row_id', 'Year', 'question', 'number', 'lowest_other', 'highest_other', 'other_surveys'];
 
@@ -31,6 +32,27 @@ export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>>
 }
 
 const QUIET = UNUSUAL.toLowerCase();
+
+/** Whether a measure is worked out from one of the place's unusual numbers. */
+const uses = (key: string, unusual: UnusualNumbers | null) =>
+  (isRateKey(key) ? [RATES[key].part, RATES[key].whole] : key === 'voters_per_pollworker' ? (['pollWorkers'] as const) : []).some((count) =>
+    unusual?.counts.includes(count),
+  );
+
+/** Adds a line to each measure that rests on an unusual number, and lists those that would stand out because of it. */
+export function tellUnusual(measures: StateMeasureCompare[], unusual: UnusualNumbers | null): { measures: StateMeasureCompare[]; doubtful: Set<string> } {
+  const doubtful = new Set(measures.filter((m) => m.value !== null && uses(m.key, unusual)).map((m) => m.key));
+  return {
+    measures: measures.map((m) => (doubtful.has(m.key) ? { ...m, plainSentence: `${m.plainSentence} It uses a number that is ${QUIET}.` } : m)),
+    doubtful,
+  };
+}
+
+/** The sentence of a page's summary about what would stand out because of an unusual number. */
+export function notInSummary(measures: StateMeasureCompare[], doubtful: ReadonlySet<string>): string {
+  const names = measures.filter((m) => doubtful.has(m.key) && (m.status === 'higher' || m.status === 'lower')).map((m) => m.label.toLowerCase());
+  return names.length ? `We leave out ${listOf(names)} here, because a number behind ${names.length === 1 ? 'it' : 'them'} is ${QUIET}.` : '';
+}
 const say = (n: number) => n.toLocaleString('en-US');
 
 /** The unusual numbers of an office that the pages use as filed. */
@@ -40,7 +62,8 @@ function describe(found: Unusual[], name: string): UnusualNumbers | null {
   if (!found.length) return null;
   const one = found.length === 1;
   return {
-    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${one ? 'It is' : 'They are'} far from its other surveys, but our checks found nothing that contradicts ${one ? 'it, so it counts' : 'them, so they count'} in our rates and totals.`,
+    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${one ? 'It is' : 'They are'} far from its other surveys, but our checks found nothing that contradicts ${one ? 'it' : 'them'}. So we keep ${one ? 'it' : 'them'} as reported.`,
+    counts: found.map((u) => u.count),
     numbers: found.map((u) => ({
       label: label(u.count),
       filed: say(u.number),
@@ -58,7 +81,8 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
   if (!places.length) return null;
   const one = places.length === 1;
   return {
-    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They are far from the same office's other surveys, but our checks found nothing that contradicts them, so they count in our rates and totals.`,
+    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They are far from the same office's other surveys, but our checks found nothing that contradicts them. So we keep them as reported.`,
+    counts: [...new Set(offices.flatMap((o) => ofOffice(all, o).map((u) => u.count)))],
     numbers: [],
     places: places.sort((a, b) => a.name.localeCompare(b.name)),
   };
