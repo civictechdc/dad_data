@@ -27,12 +27,14 @@ from r2_silver_intake.io_utils import decode_text_bytes
 
 _SUBTOTAL_EXACT: tuple[str, ...] = (
     "total",
+    "totals",
     "grand total",
     "subtotal",
     "county total",
     "state total",
 )
 _SUBTOTAL_LABEL_RE = _SUBTOTAL_EXACT
+_ASTERISK_SPACER_RE = re.compile(r"^\*+$")
 _DIM_COL_NAME_RE = re.compile(
     r"(?:county|precinct|jurisdiction|candidate|office|party|unnamed|col_\d+)",
     re.I,
@@ -606,11 +608,11 @@ def _is_parent_merged_header_row(prev: Sequence[str], curr: Sequence[str]) -> bo
     )
 
 
-def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 10) -> int:
+def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 20) -> int:
     """Detect the true table header row in a raw (``header=None``) Excel sheet.
 
     Scans up to the first ``max_scan_rows`` rows, skipping leading blank rows and
-    single-cell or sparse merged title banner rows when a subsequent row in rows ``0..8``
+    single-cell or sparse merged title banner rows when a subsequent row in rows ``0..17``
     has ``>= 2x`` as many non-empty non-numeric header strings, preferring the densest
     unique-text header row above data. Walks upward 1..2 rows to retain merged parent
     header rows with ``>= 2`` aligned/spanning labels.
@@ -636,7 +638,7 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 10) ->
     if raw_df.shape[1] <= 1 or first_non_blank >= len(raw_df) - 1:
         return first_non_blank
 
-    candidate_end = min(n_scan, 9)
+    candidate_end = min(n_scan, 18)
     max_text_in_window = max(stats[i][1] for i in range(first_non_blank, candidate_end))
     first_non_empty, first_text, _, _ = stats[first_non_blank]
 
@@ -762,13 +764,13 @@ def _normalize_excel_sheet_with_stats(
             ),
         )
 
-    # Drop trailing/phantom Unnamed columns that are 100% blank across all data rows.
+    # Drop trailing/phantom Unnamed columns that are blank or asterisk-spacer-only (e.g. ``****``).
     keep_cols: list[str] = []
     for col in data.columns:
-        if str(col).startswith("Unnamed:") and not any(
-            _cell_str(v) != "" for v in data[col].tolist()
-        ):
-            continue
+        if str(col).startswith("Unnamed:"):
+            non_empty = [c for c in (_cell_str(v) for v in data[col].tolist()) if c]
+            if not non_empty or all(_ASTERISK_SPACER_RE.match(c) for c in non_empty):
+                continue
         keep_cols.append(col)
     if keep_cols and len(keep_cols) < len(data.columns):
         data = data.loc[:, keep_cols]
@@ -797,18 +799,27 @@ def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
 def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple[pd.DataFrame, int]:
     """Remove trailing/inline aggregate subtotal rows cleanly while returning count removed.
 
-    Always trims exact subtotal labels (``"total"``, ``"grand total"``, ``"subtotal"``,
-    ``"county total"``, ``"state total"``). Only strips ``startswith("total ")`` when the
-    key column header looks like a dimension (not metric/codebook labels such as
-    ``"Total Population"`` or ``"Total Registered Voters"``).
+    Always trims exact subtotal labels (``"total"``, ``"totals"``, ``"grand total"``,
+    ``"subtotal"``, ``"county total"``, ``"state total"``). Only strips ``startswith("total ")``
+    and ``" - total"``/``" - totals"`` suffixes when the key column header looks like a
+    dimension (not metric/codebook labels such as ``"Total Population"``). Strips exact
+    ``"cumulative"`` only when the key column is literally ``"precinct"``.
     """
     if df.empty:
         return df, 0
     col = key_col if key_col and key_col in df.columns else df.columns[0]
+    col_str = str(col)
     norm = df[col].astype(str).str.strip().str.lower()
     mask = norm.isin(_SUBTOTAL_EXACT)
-    if _DIM_COL_NAME_RE.search(str(col)):
-        mask = mask | norm.str.startswith("total ")
+    if _DIM_COL_NAME_RE.search(col_str):
+        mask = (
+            mask
+            | norm.str.startswith("total ")
+            | norm.str.endswith(" - total")
+            | norm.str.endswith(" - totals")
+        )
+    if col_str.lower().strip() == "precinct":
+        mask = mask | norm.eq("cumulative")
     dropped = int(mask.sum())
     if dropped == 0:
         return df, 0

@@ -1,0 +1,617 @@
+"""Regression tests for Consultation-2 fixes (B1 + M1-M5) — fully offline."""
+
+from __future__ import annotations
+
+import bz2
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import zipfile
+
+import duckdb
+import openpyxl
+import pandas as pd
+import pytest
+
+from r2_silver_intake.cli._runner_common import (
+    duckdb_spatial_to_geojson_parquet,
+    sniff_cvr_format_from_lines,
+    sniff_cvr_zip_vendor_format,
+)
+from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+from r2_silver_intake.cli.normalize_r2_json_and_rescues import run_phase_a_json_structured
+from r2_silver_intake.cli.normalize_r2_private_enclave import _process_single_private_file
+from r2_silver_intake.cli.normalize_r2_silver import run_geojson_family
+from r2_silver_intake.intake.adapters.archive_unpacker import (
+    _iter_decoded_text_lines_from_path,
+    _looks_dominion_4row_lines,
+    read_zip_member_head_bytes,
+)
+from r2_silver_intake.intake.adapters.cvr_canonical import (
+    CVR_CANONICAL_ARROW_SCHEMA,
+    CVR_CANONICAL_COLUMNS,
+    aggregate_dominion_4row_csv,
+    is_dominion_4row_header_lines,
+)
+from r2_silver_intake.intake.adapters.geojson import (
+    GEOJSON_FEATURES_ARROW_SCHEMA,
+    GEOJSON_FEATURES_COLUMNS,
+    validate_state_bbox,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    _normalize_excel_sheet_with_stats,
+    detect_excel_header_row,
+    drop_subtotal_rows,
+)
+from r2_silver_intake.intake.writers import write_silver_parquet
+
+
+def _make_burlington_versionless_lines(n_contests: int = 5840, n_ballots: int = 60) -> list[str]:
+    """Synthesize a BurlingtonNJ-style ~300 KiB/line version-less 4-row Dominion CVR CSV."""
+    meta_cols = [
+        "CvrNumber",
+        "TabulatorNum",
+        "BatchId",
+        "RecordId",
+        "ImprintedId",
+        "CountingGroup",
+        "PrecinctPortion",
+        "BallotType",
+    ]
+    # Include quoted contest labels so prefix slicing also exercises quote-error fallback!
+    contest_names = [f'"Municipal Council, Ward {i} (Vote For=1)"' for i in range(n_contests // 2)]
+    cands = ["Alice Smith", "Bob Jones"]
+
+    r0 = ["Burlington General Election 2024"] + [""] * (len(meta_cols) - 1 + len(contest_names) * 2)
+    r1 = [""] * len(meta_cols)
+    r2 = [""] * len(meta_cols)
+    r3 = list(meta_cols)
+    for cname in contest_names:
+        r1.extend([cname, cname])
+        r2.extend(cands)
+        r3.extend(cands)
+
+    lines = [
+        ",".join(r0),
+        ",".join(r1),
+        ",".join(r2),
+        ",".join(r3),
+    ]
+    # Ballots: mark Alice on contest 0, Bob on contest 1 (sparse across remaining cols).
+    trailing_blanks = ",".join([""] * ((len(contest_names) - 2) * 2))
+    for b in range(n_ballots):
+        mark0 = "1,0" if b % 3 != 0 else "0,1"
+        mark1 = "0,1" if b % 2 == 0 else "1,0"
+        row_meta = [str(b + 1), "1", "1", str(b + 1), f"IMP-{b + 1}", "Mail", "Pct 01", "BT1"]
+        lines.append(",".join(row_meta) + f",{mark0},{mark1},{trailing_blanks}")
+    return lines
+
+
+def _geo_row(lon: float, lat: float, rk: str = "raw/co/layer.geojson", fid: str = "1") -> dict:
+    return {
+        "source_r2_key": rk,
+        "source_sha256": "a" * 64,
+        "feature_index": 0,
+        "feature_id": fid,
+        "geometry_type": "Point",
+        "lon_min": lon,
+        "lat_min": lat,
+        "lon_max": lon,
+        "lat_max": lat,
+        "centroid_lon": lon,
+        "centroid_lat": lat,
+        "coords_valid": True,
+        "properties_json": "{}",
+        "geometry_json": json.dumps({"type": "Point", "coordinates": [lon, lat]}),
+    }
+
+
+def _cvr_row(
+    rk: str,
+    selection_name: str,
+    votes: int,
+    *,
+    is_undervote: bool = False,
+    is_overvote: bool = False,
+) -> dict:
+    return {
+        "vendor_format": "dominion_csv_4row",
+        "source_r2_key": rk,
+        "source_sha256": "b" * 64,
+        "source_trust": "official_or_primary",
+        "reconciled_vs_official": True,
+        "jurisdiction_name": "NJ",
+        "election_label": "2024 General",
+        "precinct_name": "Pct 01",
+        "ballot_type": "Mail",
+        "contest_name": "Mayor",
+        "selection_name": selection_name,
+        "party": "",
+        "is_overvote": is_overvote,
+        "is_undervote": is_undervote,
+        "is_writein": False,
+        "votes": votes,
+    }
+
+
+# ---------------------------------------------------------------------------
+# B1: Version-less & ultra-wide Dominion 4-row CVR + binary selection gate
+# ---------------------------------------------------------------------------
+
+
+def test_b1_versionless_ultrawide_dominion_detection_and_streaming(tmp_path: Path) -> None:
+    lines = _make_burlington_versionless_lines(n_contests=5848, n_ballots=60)
+    # Verify lines are genuinely ultra-wide (~250-350 KiB each for rows 1..3).
+    assert len(lines[1]) > 200_000
+    assert len(lines[2]) > 50_000
+
+    # 1. Direct detector + sniff_cvr_format_from_lines + _looks_dominion_4row_lines
+    assert is_dominion_4row_header_lines(lines) is True
+    vfmt, delim = sniff_cvr_format_from_lines(lines, r2_key="raw/nj/burlington_2024.csv")
+    assert vfmt == "dominion_csv_4row"
+    assert delim == ","
+    assert _looks_dominion_4row_lines(lines) is True
+
+    # Negative control: ordinary ES&S flat header with >= 8 cols must NOT match.
+    ess_lines = [
+        "Cast Vote Record,Precinct,Ballot Style,President,Governor,Mayor,Treasurer,Clerk,Judge",
+        "1,P01,BS1,Alice,Bob,Carol,Dave,Eve,Frank",
+        "2,P01,BS1,Bob,Alice,Carol,Dave,Eve,Frank",
+        "3,P02,BS1,Alice,Bob,Carol,Dave,Eve,Frank",
+    ]
+    assert is_dominion_4row_header_lines(ess_lines) is False
+
+    # Trailing incomplete quote inside 16 KiB prefix must not crash parsing.
+    long_quoted_contests = ",".join(f'"Contest Ward {i}, Seat 1"' for i in range(1000))
+    assert is_dominion_4row_header_lines(
+        [
+            "Burlington General Election 2024",
+            ",,," + long_quoted_contests,
+            ",,,,,,,,C1,C2,C3",
+            "CvrNumber,TabulatorNum,BatchId,RecordId,ImprintedId,CountingGroup,PrecinctPortion,BallotType,C1,C2,C3",
+        ]
+    )
+
+    # 2. Bounded line reader reaches Row 3+ for plain, gzip, and bz2 inside ZIP and on disk.
+    raw_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    zip_path = tmp_path / "burlington.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("cvr_plain.csv", raw_bytes)
+        zf.writestr("cvr_gz.csv.gz", gzip.compress(raw_bytes))
+        zf.writestr("cvr_bz2.csv.bz2", bz2.compress(raw_bytes))
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in ("cvr_plain.csv", "cvr_gz.csv.gz", "cvr_bz2.csv.bz2"):
+            head = read_zip_member_head_bytes(zf, member)
+            head_lines = head.decode("utf-8").splitlines()
+            assert len(head_lines) >= 6, member
+            assert is_dominion_4row_header_lines(head_lines) is True, member
+
+    assert sniff_cvr_zip_vendor_format(zip_path) == "dominion_csv_4row"
+
+    # Disk streaming reader on plain, gzip, and bz2 files
+    for ext, payload in (
+        (".csv", raw_bytes),
+        (".csv.gz", gzip.compress(raw_bytes)),
+        (".csv.bz2", bz2.compress(raw_bytes)),
+    ):
+        fpath = tmp_path / f"burl{ext}"
+        fpath.write_bytes(payload)
+        head_lines, _ = _iter_decoded_text_lines_from_path(fpath)
+        assert len(head_lines) >= 6, ext
+        assert is_dominion_4row_header_lines(head_lines) is True, ext
+
+    # 3. End-to-end aggregation emits real candidate names (NEVER binary '0'/'1'!).
+    df_agg = aggregate_dominion_4row_csv(
+        lines,
+        source_r2_key="raw/nj/burlington_2024.csv",
+        source_sha256="c" * 64,
+        source_trust="official_or_primary",
+        jurisdiction_name="Burlington County",
+        election_label="2024 General",
+    )
+    assert not df_agg.empty
+    sel_set = set(df_agg["selection_name"].astype(str))
+    assert "Alice Smith" in sel_set
+    assert "Bob Jones" in sel_set
+    assert "0" not in sel_set
+    assert "1" not in sel_set
+
+
+def test_b1_odcs_and_audit_binary_selection_collapse_gate(tmp_path: Path) -> None:
+    contract_path = (
+        Path(__file__).resolve().parents[1]
+        / "r2_silver_intake"
+        / "intake"
+        / "contracts"
+        / "silver_cvr_canonical.odcs.json"
+    )
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    quality = {q["id"]: q["query"] for q in contract["schema"][0]["quality"]}
+    assert "cvr-no-binary-selection-collapse" in quality
+    sql = quality["cvr-no-binary-selection-collapse"]
+
+    bad_df = pd.DataFrame(
+        [
+            _cvr_row("raw/nj/collapsed.csv", "1", 60),
+            _cvr_row("raw/nj/collapsed.csv", "0", 40),
+            _cvr_row("raw/nj/clean.csv", "Alice Smith", 120),
+            _cvr_row("raw/nj/clean.csv", "Bob Jones", 80),
+            # Undervote/overvote rows carrying '0' must NOT trip the gate.
+            _cvr_row("raw/nj/clean.csv", "0", 90, is_undervote=True),
+            # Small source (<50 non-uv/ov votes) must NOT trip the gate.
+            _cvr_row("raw/nj/tiny.csv", "1", 20),
+        ]
+    )
+    con = duckdb.connect()
+    con.register("cvr_tbl", bad_df)
+    hits = con.execute(sql.replace("${table}", "cvr_tbl")).fetchall()[0][0]
+    assert hits == 1
+
+    # Audit P0 gate must catch the exact same collapsed source.
+    silver_root = tmp_path / "silver" / "v1"
+    write_silver_parquet(
+        bad_df,
+        silver_root / "cvr_canonical" / "nj_cvr.parquet",
+        expected_columns=CVR_CANONICAL_COLUMNS,
+        arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
+        source_urls=["r2://bucket/raw/nj/collapsed.csv"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/nj/collapsed.csv": "b" * 64},
+    )
+    audit = audit_silver_directory(silver_root)
+    assert audit["verdict"] == "FAIL"
+    bin_fails = [f for f in audit["p0_failures"] if f["gate"] == "cvr_binary_selection_collapse"]
+    assert len(bin_fails) == 1
+    assert bin_fails[0]["source_r2_key"] == "raw/nj/collapsed.csv"
+
+
+# ---------------------------------------------------------------------------
+# M1: Sparse out-of-US typo coordinates warning & receipt tracking
+# ---------------------------------------------------------------------------
+
+
+def test_m1_sparse_out_of_us_coords_warning_and_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [_geo_row(-104.99, 39.74, "raw/co/precincts.geojson", fid=f"f{i}") for i in range(9)]
+    rows.append(_geo_row(104.99, 39.74, "raw/co/precincts.geojson", fid="typo"))
+    df = pd.DataFrame(rows)
+
+    res = validate_state_bbox(df, state_abbr="CO")
+    assert res["valid"] is True
+    assert res["out_of_us_rows"] == 1
+    assert len(res["sample_out_of_us"]) == 1
+    assert res["sample_out_of_us"][0]["lon_min"] == pytest.approx(104.99)
+
+    silver_root = tmp_path / "silver" / "v1"
+    write_silver_parquet(
+        df,
+        silver_root / "geojson" / "co_precincts.parquet",
+        expected_columns=GEOJSON_FEATURES_COLUMNS,
+        arrow_schema=GEOJSON_FEATURES_ARROW_SCHEMA,
+        source_urls=["r2://bucket/raw/co/precincts.geojson"],
+        entity_grain="public_facility",
+        raw_sha256={"raw/co/precincts.geojson": "a" * 64},
+    )
+    audit = audit_silver_directory(silver_root)
+    assert audit["verdict"] == "PASS"
+    warns = [w for w in audit["p1_warnings"] if w["gate"] == "geojson_sparse_out_of_us_coords"]
+    assert len(warns) == 1
+    assert warns[0]["out_of_us_rows"] == 1
+    assert warns[0]["checked_rows"] == 10
+    assert len(warns[0]["sample_out_of_us"]) == 1
+
+    # End-to-end receipt tracking in run_geojson_family
+    features = [
+        {
+            "type": "Feature",
+            "id": f"f{i}",
+            "properties": {"name": f"P{i}"},
+            "geometry": {"type": "Point", "coordinates": [-104.99, 39.74]},
+        }
+        for i in range(9)
+    ] + [
+        {
+            "type": "Feature",
+            "id": "typo",
+            "properties": {"name": "Typo"},
+            "geometry": {"type": "Point", "coordinates": [104.99, 39.74]},
+        }
+    ]
+    gj_bytes = json.dumps({"type": "FeatureCollection", "features": features}).encode("utf-8")
+    sha = hashlib.sha256(gj_bytes).hexdigest()
+
+    import r2_silver_intake.cli.normalize_r2_silver as mod_sil
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(gj_bytes)
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_sil, "_fetch_or_reuse_raw", _fake_fetch)
+    stage2 = tmp_path / "stage2"
+    stage2.mkdir(parents=True, exist_ok=True)
+    run_geojson_family(
+        [
+            {
+                "r2_key": "raw/co/co_typo.geojson",
+                "sha256": sha,
+                "stored_bytes": len(gj_bytes),
+                "source_group": "co_geo",
+                "license_class": "open_academic_civic",
+            }
+        ],
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage2,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    rec_path = stage2 / "silver" / "v1" / "geojson" / "co_geo.parquet.sha256.json"
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    assert rec["extra_meta"]["out_of_us_rows"] == 1
+    assert len(rec["extra_meta"]["sample_out_of_us"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# M2: Zero-padded Census/FIPS strings in DuckDB Spatial properties_json
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
+def test_m2_duckdb_spatial_preserves_zero_padded_fips(tmp_path: Path) -> None:
+    gj = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "id": "1",
+                "properties": {
+                    "STATEFP20": 8,
+                    "COUNTYFP20": 1,
+                    "TRACTCE20": 123,
+                    "BLOCKCE": "42",
+                    "BLKGRPCE20": 3,
+                    "ZCTA5CE20": 2138,
+                    "COUSUBFP": "7",
+                    "PLACEFP": "ABC",  # non-digit string must NOT be corrupted!
+                    "NAME": "Denver",
+                },
+                "geometry": {"type": "Point", "coordinates": [-104.99, 39.74]},
+            }
+        ],
+    }
+    src = tmp_path / "fips.geojson"
+    raw = json.dumps(gj).encode("utf-8")
+    src.write_bytes(raw)
+    out_pq = tmp_path / "fips.parquet"
+
+    work_m2 = tmp_path / "work"
+    work_m2.mkdir(parents=True, exist_ok=True)
+    n_rows = duckdb_spatial_to_geojson_parquet(
+        src,
+        out_pq,
+        source_r2_key="raw/co/fips.geojson",
+        source_sha256=hashlib.sha256(raw).hexdigest(),
+        tmp_root=work_m2,
+    )
+    assert n_rows == 1
+    df = pd.read_parquet(out_pq)
+    props = json.loads(df.loc[0, "properties_json"])
+    assert props["STATEFP20"] == "08"
+    assert props["COUNTYFP20"] == "001"
+    assert props["TRACTCE20"] == "000123"
+    assert props["BLOCKCE"] == "0042"
+    assert props["BLKGRPCE20"] == "3"
+    assert props["ZCTA5CE20"] == "02138"
+    assert props["COUSUBFP"] == "00007"
+    assert props["PLACEFP"] == "ABC"
+    assert props["NAME"] == "Denver"
+
+
+# ---------------------------------------------------------------------------
+# M3: Propagate exceeded_transfer_limit & source_gaps into v2 receipts
+# ---------------------------------------------------------------------------
+
+
+def test_m3_arcgis_truncation_gap_propagated_to_public_and_private_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arcgis_payload = {
+        "exceededTransferLimit": True,
+        "geometryType": "esriGeometryPoint",
+        "spatialReference": {"wkid": 4326},
+        "features": [
+            {
+                "attributes": {"OBJECTID": 1, "PRECINCT": "P01"},
+                "geometry": {"x": -104.99, "y": 39.74},
+            }
+        ],
+    }
+    raw = json.dumps(arcgis_payload).encode("utf-8")
+    sha = hashlib.sha256(raw).hexdigest()
+    rk = "raw/co/arcgis_truncated.json"
+
+    # Public pipeline (normalize_r2_json_and_rescues.py)
+    import r2_silver_intake.cli.normalize_r2_json_and_rescues as mod_pub
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(raw)
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_pub, "_fetch_or_reuse_raw", _fake_fetch)
+    stage_pub = tmp_path / "stage_pub"
+    stage_pub.mkdir(parents=True, exist_ok=True)
+    res_pub = run_phase_a_json_structured(
+        [
+            {
+                "r2_key": rk,
+                "sha256": sha,
+                "stored_bytes": len(raw),
+                "source_group": "co_gis",
+                "license_class": "open_academic_civic",
+                "columns_json": json.dumps(["OBJECTID", "PRECINCT"]),
+            }
+        ],
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage_pub,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        resume=False,
+        extra_quarantine={},
+    )
+    assert res_pub["processed_gis_files"] == 1
+    pub_recs = list((stage_pub / "silver" / "v1" / "geojson").glob("*.sha256.json"))
+    assert len(pub_recs) == 1
+    pub_rec = json.loads(pub_recs[0].read_text(encoding="utf-8"))
+    assert pub_rec["extra_meta"]["exceeded_transfer_limit"] is True
+    assert len(pub_rec["extra_meta"]["source_gaps"]) == 1
+    assert pub_rec["extra_meta"]["source_gaps"][0]["source_r2_key"] == rk
+
+    # Private enclave pipeline (normalize_r2_private_enclave.py)
+    raw_file = tmp_path / "arcgis_truncated.json"
+    raw_file.write_bytes(raw)
+    stage_priv = tmp_path / "stage_priv"
+    work_priv = tmp_path / "work_priv"
+    work_priv.mkdir()
+    arts, _, err = _process_single_private_file(
+        raw_file,
+        row={
+            "r2_key": rk,
+            "sha256": sha,
+            "source_group": "co_priv_gis",
+            "license_class": "private_browser_or_terms_restricted",
+        },
+        slug="co_arcgis_trunc",
+        tmp_root=work_priv,
+        stage_dir=stage_priv,
+        bucket="eavs-raw",
+        client=None,
+        upload=False,
+        keep_local=True,
+        max_pdf_pages=10,
+        min_free_gib=0.0,
+        duckdb_csv_threshold_bytes=10_000_000,
+    )
+    assert err == ""
+    assert len(arts) == 1
+    priv_recs = list((stage_priv / "silver_private" / "v1" / "geojson").glob("*.sha256.json"))
+    assert len(priv_recs) == 1
+    priv_rec = json.loads(priv_recs[0].read_text(encoding="utf-8"))
+    assert priv_rec["extra_meta"]["exceeded_transfer_limit"] is True
+    assert len(priv_rec["extra_meta"]["source_gaps"]) == 1
+    assert priv_rec["extra_meta"]["source_gaps"][0]["source_r2_key"] == rk
+
+
+# ---------------------------------------------------------------------------
+# M4: Excel Row-12 header scan, ****-only Unnamed drop, subtotal suffixes
+# ---------------------------------------------------------------------------
+
+
+def test_m4_excel_header_row12_asterisk_spacer_and_subtotal_suffixes() -> None:
+    # Build a raw Excel sheet with 12 leading banner/blank rows (UT SLCo Sheet1 shape).
+    rows: list[list[str]] = [["Salt Lake County Official Election Results", "", "", ""]]
+    for _ in range(11):
+        rows.append(["", "", "", ""])
+    rows.append(["Precinct", "Candidate A", "", "Candidate B"])
+    rows.append(["Pct 1", "100", "****", "200"])
+    rows.append(["Pct 2", "****", "****", "150"])
+    rows.append(["Salt Lake County - Total", "100", "****", "350"])
+    raw_df = pd.DataFrame(rows)
+
+    hdr_idx = detect_excel_header_row(raw_df)
+    assert hdr_idx == 12
+
+    norm_df, _ = _normalize_excel_sheet_with_stats(raw_df, sheet_name="Sheet1")
+    # ****-only Unnamed spacer column MUST be dropped, named Candidate A **** cell preserved!
+    assert not any(str(c).startswith("Unnamed:") for c in norm_df.columns)
+    assert "Candidate A" in norm_df.columns
+    assert "****" in set(norm_df["Candidate A"].astype(str))
+
+    # drop_subtotal_rows strips 'totals', ' - total', ' - totals', and 'cumulative' on Precinct.
+    sub_df = pd.DataFrame(
+        {
+            "Precinct": [
+                "Pct 1",
+                "Pct 2",
+                "Totals",
+                "Salt Lake County - Total",
+                "County - Totals",
+                "Cumulative - Total",
+                "Cumulative",
+            ],
+            "Votes": ["10", "20", "30", "30", "30", "30", "30"],
+        }
+    )
+    cleaned, dropped = drop_subtotal_rows(sub_df)
+    assert dropped == 5
+    assert list(cleaned["Precinct"]) == ["Pct 1", "Pct 2"]
+
+    # Non-Precinct dimension column must preserve exact 'Cumulative' label.
+    cat_df = pd.DataFrame({"Category": ["Cumulative", "Totals", "Single"], "Val": ["1", "2", "3"]})
+    cleaned_cat, dropped_cat = drop_subtotal_rows(cat_df)
+    assert dropped_cat == 1
+    assert list(cleaned_cat["Category"]) == ["Cumulative", "Single"]
+
+
+def test_m4_excel_per_sheet_subtotal_drop_misaligned_sheets(tmp_path: Path) -> None:
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "Sheet1"
+    ws1.append(["County", "Votes"])
+    ws1.append(["Alpha", 10])
+    ws1.append(["Alpha - Total", 10])
+    ws2 = wb.create_sheet("Sheet2")
+    ws2.append(["Precinct", "Ballots"])
+    ws2.append(["P01", 5])
+    ws2.append(["Cumulative", 5])
+    ws2.append(["Totals", 5])
+    ws2.append(["P02", 7])
+    xlsx_path = tmp_path / "multi.xlsx"
+    wb.save(xlsx_path)
+
+    from r2_silver_intake.intake.adapters.tabular import read_excel_workbook_calamine
+
+    sheets = read_excel_workbook_calamine(xlsx_path)
+    s1, d1 = drop_subtotal_rows(sheets["Sheet1"])
+    s2, d2 = drop_subtotal_rows(sheets["Sheet2"])
+    assert d1 == 1 and list(s1["County"]) == ["Alpha"]
+    assert d2 == 2 and list(s2["Precinct"]) == ["P01", "P02"]
+
+
+# ---------------------------------------------------------------------------
+# M5: Multi-state national VTD superset shard guard (>= 5 states)
+# ---------------------------------------------------------------------------
+
+
+def test_m5_multistate_shard_superset_vs_single_state_swap() -> None:
+    # National VTD shard tagged CO with 0 CO rows across 5 US states -> PASS with warning.
+    shard_5_states = pd.DataFrame(
+        [
+            _geo_row(-74.00, 40.71, "raw/co/vtd_part2.geojson", "1"),  # NY
+            _geo_row(-118.24, 34.05, "raw/co/vtd_part2.geojson", "2"),  # CA
+            _geo_row(-87.63, 41.88, "raw/co/vtd_part2.geojson", "3"),  # IL
+            _geo_row(-95.37, 29.76, "raw/co/vtd_part2.geojson", "4"),  # TX
+            _geo_row(-81.38, 28.54, "raw/co/vtd_part2.geojson", "5"),  # FL
+        ]
+    )
+    res_sup = validate_state_bbox(shard_5_states, state_abbr="CO")
+    assert res_sup["valid"] is True
+    assert res_sup["multi_state_superset"] is True
+    assert res_sup["warning"] == "multi_state_superset:CO"
+    assert len(res_sup["distinct_states_hit"]) >= 5
+
+    # Small single/few-state swap (< 5 states) tagged WY -> MUST still hard-fail!
+    swap_2_states = pd.DataFrame(
+        [
+            _geo_row(-94.68, 46.52, "raw/wy/mn_swap.geojson", "1"),  # MN
+            _geo_row(-89.40, 43.07, "raw/wy/mn_swap.geojson", "2"),  # WI
+        ]
+    )
+    res_swap = validate_state_bbox(swap_2_states, state_abbr="WY")
+    assert res_swap["valid"] is False
+    assert res_swap["reason"] == "zero_state_match_swap:WY"

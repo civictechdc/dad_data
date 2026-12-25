@@ -42,6 +42,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
@@ -495,6 +496,7 @@ def run_phase_a_json_structured(
                             "invalid_coord_rows": int((~df_gis["coords_valid"]).sum()),
                             "pii_policy_reason": policy["reason"],
                             "pii_dropped_cols": policy["drop_cols"],
+                            **extract_df_gap_meta(df_gis),
                         },
                         client=client,
                         upload=upload,
@@ -536,6 +538,7 @@ def run_phase_a_json_structured(
                 continue
 
             # Re-parse with drop_cols when present so nested JSON cells are also scrubbed.
+            tab_gap_meta = extract_df_gap_meta(df_tab)
             if policy["drop_cols"]:
                 df_tab = parse_structured_json_table(
                     raw,
@@ -548,6 +551,7 @@ def run_phase_a_json_structured(
                 if df_tab.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
                     continue
+                tab_gap_meta = extract_df_gap_meta(df_tab) or tab_gap_meta
 
             try:
                 df_clean, rename_map = sanitize_dataframe_for_silver(
@@ -603,6 +607,7 @@ def run_phase_a_json_structured(
                             "pii_policy_reason": policy["reason"],
                             "pii_dropped_cols": policy["drop_cols"],
                             "pii_safe_column_renames": rename_map,
+                            **tab_gap_meta,
                         },
                         client=client,
                         upload=upload,
@@ -620,6 +625,7 @@ def run_phase_a_json_structured(
                             "reason": policy["reason"],
                             "drop_cols": policy["drop_cols"],
                             "renames": rename_map,
+                            "gap_meta": tab_gap_meta,
                         },
                     )
                 )
@@ -696,8 +702,28 @@ def run_phase_a_json_structured(
         c_subtotals = sum(it[3] for it in items)
         c_dropped = sorted({c for it in items for c in (it[4].get("drop_cols") or ())})
         c_renames: dict[str, str] = {}
+        c_gaps: list[dict[str, Any]] = []
+        c_exceeded = False
         for it in items:
             c_renames.update(it[4].get("renames") or {})
+            gm = it[4].get("gap_meta") or {}
+            if gm.get("exceeded_transfer_limit"):
+                c_exceeded = True
+            c_gaps.extend(gm.get("source_gaps") or [])
+        c_extra_meta: dict[str, Any] = {
+            "family": "tabular",
+            "phase": "wave4c_phase_a_tabular",
+            "source_group": grp_slug,
+            "header_sig": eff_sig,
+            "source_file_count": len(c_keys),
+            "subtotals_dropped": c_subtotals,
+            "pii_dropped_cols": c_dropped,
+            "pii_safe_column_renames": c_renames,
+        }
+        if c_exceeded:
+            c_extra_meta["exceeded_transfer_limit"] = True
+        if c_gaps:
+            c_extra_meta["source_gaps"] = c_gaps
 
         out_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{grp_slug}__{eff_sig}.parquet"
         silver_key = f"silver/v1/tabular/json_tab_{grp_slug}__{eff_sig}.parquet"
@@ -731,16 +757,7 @@ def run_phase_a_json_structured(
                 silver_r2_key=silver_key,
                 source_keys=c_keys,
                 source_shas=c_shas,
-                extra_meta={
-                    "family": "tabular",
-                    "phase": "wave4c_phase_a_tabular",
-                    "source_group": grp_slug,
-                    "header_sig": eff_sig,
-                    "source_file_count": len(c_keys),
-                    "subtotals_dropped": c_subtotals,
-                    "pii_dropped_cols": c_dropped,
-                    "pii_safe_column_renames": c_renames,
-                },
+                extra_meta=c_extra_meta,
                 client=client,
                 upload=upload,
                 keep_local=keep_local,
@@ -1133,6 +1150,7 @@ def run_phase_b_pii_rescues(
                             "pii_policy_reason": post_policy["reason"],
                             "pii_benign_cols": post_policy["benign_cols"],
                             "pii_dropped_cols": post_policy["drop_cols"],
+                            **extract_df_gap_meta(df_gis),
                         },
                         client=client,
                         upload=upload,
@@ -1172,6 +1190,7 @@ def run_phase_b_pii_rescues(
             all_benign_cols = sorted(
                 set(pre_policy["benign_cols"]) | set(post_policy["benign_cols"])
             )
+            tab_gap_meta = extract_df_gap_meta(df_tab)
             if json_raw_bytes is not None and post_policy["drop_cols"]:
                 df_tab = parse_structured_json_table(
                     json_raw_bytes,
@@ -1184,6 +1203,7 @@ def run_phase_b_pii_rescues(
                 if df_tab.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
                     continue
+                tab_gap_meta = extract_df_gap_meta(df_tab) or tab_gap_meta
 
             try:
                 df_clean, rename_map = sanitize_dataframe_for_silver(
@@ -1255,6 +1275,7 @@ def run_phase_b_pii_rescues(
                         "pii_benign_cols": all_benign_cols,
                         "pii_dropped_cols": all_drop_cols,
                         "pii_safe_column_renames": rename_map,
+                        **tab_gap_meta,
                     },
                     client=client,
                     upload=upload,

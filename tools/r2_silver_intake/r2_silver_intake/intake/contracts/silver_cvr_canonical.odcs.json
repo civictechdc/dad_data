@@ -244,6 +244,13 @@
           "description": "No source_r2_key with >=50 votes may lack candidate selections (undervotes and overvotes only).",
           "query": "SELECT COUNT(*) FROM (SELECT source_r2_key FROM ${table} GROUP BY source_r2_key HAVING SUM(votes) >= 50 AND SUM(CASE WHEN COALESCE(is_undervote, FALSE) = FALSE AND COALESCE(is_overvote, FALSE) = FALSE THEN 1 ELSE 0 END) = 0) AS _cvr_all_undervote",
           "mustBe": 0
+        },
+        {
+          "id": "cvr-no-binary-selection-collapse",
+          "type": "sql",
+          "description": "No source_r2_key with >=50 non-undervote/overvote votes may collapse selections to binary '0'/'1' tokens.",
+          "query": "SELECT COUNT(*) FROM (SELECT source_r2_key FROM ${table} WHERE COALESCE(is_undervote, FALSE) = FALSE AND COALESCE(is_overvote, FALSE) = FALSE GROUP BY source_r2_key HAVING SUM(votes) >= 50 AND SUM(CASE WHEN trim(CAST(selection_name AS VARCHAR)) IN ('0', '1') THEN votes ELSE 0 END) >= GREATEST(50, CAST(SUM(votes) * 0.01 AS BIGINT))) AS _cvr_binary_collapse",
+          "mustBe": 0
         }
       ]
     }

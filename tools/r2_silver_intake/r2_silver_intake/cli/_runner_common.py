@@ -37,7 +37,8 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
     stream_census_cd_pl_zip_duckdb,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
-    has_dominion_version_header_cue,
+    _detect_delimiter,
+    is_dominion_4row_header_lines,
 )
 from r2_silver_intake.intake.adapters.tabular import (
     _is_pure_number_cell,
@@ -1018,6 +1019,68 @@ def extract_crs_candidates(layer_meta: Mapping[str, Any]) -> list[str]:
     return out
 
 
+_CENSUS_FIPS_PAD_WIDTHS: dict[str, int] = {
+    "STATEFP": 2,
+    "COUNTYFP": 3,
+    "TRACTCE": 6,
+    "BLOCKCE": 4,
+    "BLKGRPCE": 1,
+    "ZCTA5CE": 5,
+    "COUSUBFP": 5,
+    "PLACEFP": 5,
+}
+_CENSUS_FIPS_COL_RE = re.compile(
+    r"^(STATEFP|COUNTYFP|TRACTCE|BLOCKCE|BLKGRPCE|ZCTA5CE|COUSUBFP|PLACEFP)(?:\d{2})?$",
+    re.IGNORECASE,
+)
+_NUMERIC_DUCKDB_TYPES: tuple[str, ...] = (
+    "INT",
+    "BIGINT",
+    "SMALLINT",
+    "TINYINT",
+    "HUGEINT",
+    "DECIMAL",
+    "DOUBLE",
+    "FLOAT",
+)
+
+
+def _census_fips_pack_expr(col_name: str, col_type: str) -> str:
+    """Zero-pad numeric or digit-only string Census/FIPS fields inside ``struct_pack``."""
+    ident = sql_ident(col_name)
+    m = _CENSUS_FIPS_COL_RE.match(col_name.strip())
+    if not m:
+        return ident
+    width = _CENSUS_FIPS_PAD_WIDTHS[m.group(1).upper()]
+    ct = (col_type or "").upper()
+    if any(tok in ct for tok in _NUMERIC_DUCKDB_TYPES):
+        return (
+            f"CASE WHEN {ident} IS NULL THEN NULL "
+            f"ELSE LPAD(CAST(CAST({ident} AS BIGINT) AS VARCHAR), {width}, '0') END"
+        )
+    if "VARCHAR" in ct or "CHAR" in ct or "TEXT" in ct:
+        return (
+            f"CASE WHEN {ident} IS NULL OR trim(CAST({ident} AS VARCHAR)) = '' THEN NULL "
+            f"WHEN regexp_matches(trim(CAST({ident} AS VARCHAR)), '^[0-9]+$') "
+            f"THEN LPAD(trim(CAST({ident} AS VARCHAR)), {width}, '0') "
+            f"ELSE CAST({ident} AS VARCHAR) END"
+        )
+    return ident
+
+
+def extract_df_gap_meta(df: pd.DataFrame | None) -> dict[str, Any]:
+    """Extract ``exceeded_transfer_limit`` and ``source_gaps`` metadata from ``df.attrs``."""
+    if df is None:
+        return {}
+    out: dict[str, Any] = {}
+    if df.attrs.get("exceeded_transfer_limit"):
+        out["exceeded_transfer_limit"] = True
+    gaps = df.attrs.get("source_gaps")
+    if gaps:
+        out["source_gaps"] = list(gaps) if isinstance(gaps, (list, tuple)) else [gaps]
+    return out
+
+
 def duckdb_spatial_to_geojson_parquet(
     gis_path: Path,
     out_parquet: Path,
@@ -1070,6 +1133,7 @@ def duckdb_spatial_to_geojson_parquet(
 
             geom_col = ""
             attr_cols: list[str] = []
+            attr_types: dict[str, str] = {}
             for drow in desc_rows:
                 cname = str(drow.get("column_name") or "")
                 ctype = str(drow.get("column_type") or "").upper()
@@ -1081,6 +1145,7 @@ def duckdb_spatial_to_geojson_parquet(
                     continue
                 else:
                     attr_cols.append(cname)
+                    attr_types[cname] = ctype
 
             if not geom_col:
                 continue
@@ -1105,7 +1170,10 @@ def duckdb_spatial_to_geojson_parquet(
             fid_expr = f"CAST(COALESCE({sql_ident(fid_col)}, '') AS VARCHAR)" if fid_col else "''"
 
             if kept_attrs:
-                pack_items = ", ".join(f"{sql_ident(c)} := {sql_ident(c)}" for c in kept_attrs)
+                pack_items = ", ".join(
+                    f"{sql_ident(c)} := {_census_fips_pack_expr(c, attr_types.get(c, ''))}"
+                    for c in kept_attrs
+                )
                 if len(spatial_layers) > 1 and ly_name:
                     pack_items += f', "_gis_layer" := {sql_literal(ly_name)}'
                 props_expr = f"CAST(to_json(struct_pack({pack_items})) AS VARCHAR)"
@@ -1356,12 +1424,14 @@ def emit_census_cd_pl_zip_parquets(
 
 def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tuple[str, str]:
     """Re-sniff downloaded CVR header lines at intake time -> ``(vendor_format, delimiter)``."""
-    head = "\n".join(lines[:30])
+    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+    eff_delim = _detect_delimiter(non_empty) if non_empty else ","
+    if is_dominion_4row_header_lines(lines, delimiter=eff_delim):
+        return "dominion_csv_4row", eff_delim
+    head = "\n".join(non_empty)
     probe = probe_csv_dialect_and_header(head, r2_key=r2_key)
-    delim = probe.delimiter or ","
+    delim = probe.delimiter or eff_delim or ","
     if probe.vendor_hint == "dominion_csv_4row" or probe.header_row_span >= 3:
-        return "dominion_csv_4row", delim
-    if has_dominion_version_header_cue(lines, delimiter=delim):
         return "dominion_csv_4row", delim
     return "ess_cvr_csv", delim
 

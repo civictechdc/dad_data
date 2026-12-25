@@ -773,6 +773,7 @@ def audit_silver_directory(
                 cross_state_hits: list[dict[str, str]] = []
                 seen_state_pairs: set[tuple[str, str]] = set()
                 uv_totals_by_key: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+                bin_totals_by_key: dict[str, list[int]] = defaultdict(lambda: [0, 0])
                 for batch in pf.iter_batches(columns=req_cvr, batch_size=262_144):
                     bdf = batch.to_pandas()
                     if "votes" in bdf.columns:
@@ -782,7 +783,13 @@ def audit_silver_directory(
                         votes_ser = (
                             pd.to_numeric(bdf["votes"], errors="coerce").fillna(0).astype("int64")
                         )
-                        is_uv = bdf["is_undervote"].fillna(False).astype(bool)
+                        is_uv_flag = bdf["is_undervote"].fillna(False).astype(bool)
+                        is_ov_flag = (
+                            bdf["is_overvote"].fillna(False).astype(bool)
+                            if "is_overvote" in bdf.columns
+                            else pd.Series(False, index=bdf.index)
+                        )
+                        is_uv = is_uv_flag
                         if "selection_name" in bdf.columns:
                             sel_up = (
                                 bdf["selection_name"].fillna("").astype(str).str.strip().str.upper()
@@ -806,6 +813,23 @@ def audit_silver_directory(
                             entry = uv_totals_by_key[str(rk_key or rel)]
                             entry[0] += int(row_agg["tot"])
                             entry[1] += int(row_agg["non_uv"])
+                        if "selection_name" in bdf.columns:
+                            sel_strip = bdf["selection_name"].fillna("").astype(str).str.strip()
+                            is_non_uv_ov = ~is_uv_flag & ~is_ov_flag
+                            is_bin = is_non_uv_ov & sel_strip.isin(("0", "1"))
+                            bin_df = pd.DataFrame(
+                                {
+                                    "rk": rk_ser,
+                                    "tot": votes_ser.where(is_non_uv_ov, 0),
+                                    "bin": votes_ser.where(is_bin, 0),
+                                }
+                            )
+                            for rk_key, row_agg in (
+                                bin_df.groupby("rk", dropna=False)[["tot", "bin"]].sum().iterrows()
+                            ):
+                                b_entry = bin_totals_by_key[str(rk_key or rel)]
+                                b_entry[0] += int(row_agg["tot"])
+                                b_entry[1] += int(row_agg["bin"])
                     if {"source_trust", "reconciled_vs_official"}.issubset(bdf.columns):
                         bad_trust_rows += int(
                             (
@@ -865,6 +889,17 @@ def audit_silver_directory(
                                 "file": rel,
                                 "source_r2_key": rk_key,
                                 "total_votes": tot_v,
+                            }
+                        )
+                for rk_key, (non_uv_ov_v, bin_v) in sorted(bin_totals_by_key.items()):
+                    if non_uv_ov_v >= 50 and bin_v >= max(50, int(non_uv_ov_v * 0.01)):
+                        p0_failures.append(
+                            {
+                                "gate": "cvr_binary_selection_collapse",
+                                "file": rel,
+                                "source_r2_key": rk_key,
+                                "total_votes": non_uv_ov_v,
+                                "binary_selection_votes": bin_v,
                             }
                         )
                 if bad_trust_rows > 0:
@@ -1022,6 +1057,17 @@ def audit_silver_directory(
                                 "distinct_states_hit": bb_res["distinct_states_hit"],
                             }
                         )
+                    if bb_res["valid"] and bb_res.get("out_of_us_rows", 0) > 0:
+                        p1_warnings.append(
+                            {
+                                "gate": "geojson_sparse_out_of_us_coords",
+                                "file": rel,
+                                "source_r2_key": rk_s,
+                                "out_of_us_rows": bb_res["out_of_us_rows"],
+                                "checked_rows": bb_res["checked_rows"],
+                                "sample_out_of_us": bb_res["sample_out_of_us"],
+                            }
+                        )
             else:
                 bb_res = validate_state_bbox(bbox_df, state_abbr="")
                 if not bb_res["valid"]:
@@ -1034,6 +1080,17 @@ def audit_silver_directory(
                             "reason": bb_res["reason"],
                             "in_state_rows": bb_res["in_state_rows"],
                             "in_us_ratio": bb_res["in_us_ratio"],
+                        }
+                    )
+                elif bb_res.get("out_of_us_rows", 0) > 0:
+                    p1_warnings.append(
+                        {
+                            "gate": "geojson_sparse_out_of_us_coords",
+                            "file": rel,
+                            "source_r2_key": "",
+                            "out_of_us_rows": bb_res["out_of_us_rows"],
+                            "checked_rows": bb_res["checked_rows"],
+                            "sample_out_of_us": bb_res["sample_out_of_us"],
                         }
                     )
 

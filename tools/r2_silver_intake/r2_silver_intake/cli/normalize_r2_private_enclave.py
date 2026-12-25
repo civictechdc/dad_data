@@ -71,6 +71,7 @@ from r2_silver_intake.cli._runner_common import (
     duckdb_spatial_to_geojson_parquet,
     duckdb_stream_csv_to_parquet,
     emit_census_cd_pl_zip_parquets,
+    extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
@@ -2588,6 +2589,8 @@ def _process_private_archive(
     )
     archive_lookup_resolved = 0
     gis_part_pqs: list[Path] = []
+    archive_gis_exceeded = False
+    archive_gis_gaps: list[dict[str, Any]] = []
     pdf_results: list[PdfExtractionResult] = []
     skipped_members: list[dict[str, str]] = []
     member_counter = 0
@@ -2629,7 +2632,7 @@ def _process_private_archive(
             _merge_cons(col_key, {"raw_rows": len(combined), "silver_rows": len(combined)})
 
     def _handle_member(mname: str, mpath: Path, depth: int = 0) -> None:
-        nonlocal member_counter, archive_lookup_resolved
+        nonlocal member_counter, archive_lookup_resolved, archive_gis_exceeded
         member_counter += 1
         ml = mname.lower()
         base = ml.rsplit("/", 1)[-1]
@@ -2796,6 +2799,10 @@ def _process_private_archive(
                         drop_cols=(),
                     )
                     if not gdf.empty:
+                        gmeta = extract_df_gap_meta(gdf)
+                        if gmeta.get("exceeded_transfer_limit"):
+                            archive_gis_exceeded = True
+                        archive_gis_gaps.extend(gmeta.get("source_gaps") or [])
                         part_pq = tmp_root / f"priv_jgis_{member_counter}.parquet"
                         typed = apply_arrow_schema(
                             gdf.loc[:, list(GEOJSON_FEATURES_COLUMNS)],
@@ -3261,13 +3268,18 @@ def _process_private_archive(
             out_pq = gis_dir / fname
             silver_key = f"{PRIVATE_SILVER_PREFIX}/geojson/{fname}"
             _concat_parquet_files_streaming(gis_part_pqs, out_pq)
+            gis_meta: dict[str, Any] = {**base_meta, "extractor": "duckdb_st_read"}
+            if archive_gis_exceeded:
+                gis_meta["exceeded_transfer_limit"] = True
+            if archive_gis_gaps:
+                gis_meta["source_gaps"] = archive_gis_gaps
             pq_p, rec_p = _write_private_enclave_receipt(
                 out_pq,
                 silver_r2_key=silver_key,
                 source_urls=source_urls,
                 entity_grain="private_enclave_gis",
                 raw_sha256=raw_sha256,
-                extra_meta={**base_meta, "extractor": "duckdb_st_read"},
+                extra_meta=gis_meta,
             )
             artifacts.append(
                 _upload_private_pair(
@@ -3578,7 +3590,11 @@ def _process_single_private_file(
                         fname=f"priv_gis_{slug}.parquet",
                         source_urls=src_urls,
                         raw_sha256=raw_shas,
-                        extra_meta={**base_meta, "extractor": "esri_json"},
+                        extra_meta={
+                            **base_meta,
+                            "extractor": "esri_json",
+                            **extract_df_gap_meta(gdf),
+                        },
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
@@ -3631,7 +3647,11 @@ def _process_single_private_file(
                     fname=f"priv_tab_{slug}.parquet",
                     source_urls=src_urls,
                     raw_sha256=raw_shas,
-                    extra_meta={**base_meta, "extractor": "structured_json"},
+                    extra_meta={
+                        **base_meta,
+                        "extractor": "structured_json",
+                        **extract_df_gap_meta(tdf),
+                    },
                     client=client,
                     upload=upload,
                     keep_local=keep_local,

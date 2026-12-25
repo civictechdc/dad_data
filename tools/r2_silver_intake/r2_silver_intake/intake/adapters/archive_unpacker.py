@@ -30,6 +30,8 @@ import pandas as pd
 from r2_silver_intake.common import assert_entity_grain_pii_clean
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
+    _detect_delimiter,
+    _safe_parse_csv_prefix_line,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
     aggregate_ess_flat_csv,
@@ -40,6 +42,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     decode_text_bytes,
     has_dominion_version_header_cue,
     is_cvr_meta_column,
+    is_dominion_4row_header_lines,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
@@ -443,21 +446,22 @@ def is_ballot_level_cvr_dataframe(df: pd.DataFrame) -> bool:
 
 def _looks_dominion_4row_lines(lines: Sequence[str], *, delimiter: str = ",") -> bool:
     """Check whether leading CSV lines match Dominion's 4-row multi-header CVR layout."""
-    non_empty = [ln for ln in lines[:10] if ln.strip()]
+    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
     if len(non_empty) < 4:
         return False
+    if is_dominion_4row_header_lines(
+        non_empty, delimiter=delimiter or _detect_delimiter(non_empty)
+    ):
+        return True
     det_delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect("\n".join(non_empty))
     eff_delim = delimiter or det_delim or ","
     if hdr_span >= 3 or vendor == "dominion_csv_4row":
         return True
+    if is_dominion_4row_header_lines(non_empty, delimiter=eff_delim):
+        return True
     if has_dominion_version_header_cue(non_empty, delimiter=eff_delim):
         return True
-    parsed = []
-    for ln in non_empty[:6]:
-        try:
-            parsed.append(next(csv.reader([ln], delimiter=eff_delim)))
-        except csv.Error:
-            parsed.append([])
+    parsed = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty[:6]]
     if len(parsed) >= 4:
         r1_low = " ".join(c.lower() for c in parsed[1][:12])
         if "vote for=" in r1_low:
@@ -768,28 +772,24 @@ def _iter_decoded_text_lines_from_path(path: Path) -> tuple[list[str], Iterable[
     with _open_bin() as bfh:
         max_lines = 10
         max_bytes = 524_288
-        line_limit = 131_072
+        line_limit = 16_384
+        max_drain_per_line = 2_097_152
         magic2 = bfh.read(2)
         if not magic2:
             sample = b""
         elif magic2 in (b"\xff\xfe", b"\xfe\xff"):
-            sample = magic2 + bfh.read(max(max_bytes - len(magic2), 0))
+            try:
+                sample = magic2 + bfh.read(max(max_bytes - len(magic2), 0))
+            except (EOFError, OSError, zlib.error):
+                sample = magic2
         else:
-            chunks: list[bytes] = []
-            first_rem = min(line_limit, max_bytes) - len(magic2)
-            first_line = magic2 + (bfh.readline(first_rem) if first_rem > 0 else b"")
-            chunks.append(first_line)
-            total = len(first_line)
-            for _ in range(max_lines - 1):
-                remaining = max_bytes - total
-                if remaining <= 0:
-                    break
-                nxt = bfh.readline(min(line_limit, remaining))
-                if not nxt:
-                    break
-                chunks.append(nxt)
-                total += len(nxt)
-            sample = b"".join(chunks)
+            sample = _read_bounded_lines_fh(
+                bfh,
+                prefix=magic2,
+                max_lines=max_lines,
+                line_limit=line_limit,
+                max_drain_per_line=max_drain_per_line,
+            )
 
     # Validate non-binary & decode sample via shared strict guard.
     sample_text = decode_text_bytes(sample)
@@ -1821,63 +1821,195 @@ _NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
 )
 
 
+class _DecompressLineReader:
+    """Streaming line reader over ``zlib`` or ``bz2`` decompressors (never raises ``EOFError``)."""
+
+    def __init__(self, raw_fh: Any, *, kind: str, initial: bytes = b"") -> None:
+        self._raw_fh = raw_fh
+        self._kind = kind
+        self._dec: Any = (
+            zlib.decompressobj(16 + zlib.MAX_WBITS) if kind == "gzip" else bz2.BZ2Decompressor()
+        )
+        self._buf = bytearray()
+        self._tail = b""
+        self._eof = False
+        if initial:
+            self._feed(initial)
+
+    def _feed(self, data: bytes) -> None:
+        if self._eof:
+            return
+        try:
+            if self._kind == "gzip":
+                out = self._dec.decompress(data, 65_536)
+                self._tail = self._dec.unconsumed_tail
+                if out:
+                    self._buf.extend(out)
+                if self._dec.eof:
+                    self._eof = True
+            else:
+                out = self._dec.decompress(data, max_length=65_536)
+                if out:
+                    self._buf.extend(out)
+                if self._dec.eof:
+                    self._eof = True
+        except (EOFError, OSError, zlib.error):
+            self._eof = True
+
+    def _pump(self) -> None:
+        if self._eof:
+            return
+        if self._kind == "gzip":
+            if self._tail:
+                self._feed(self._tail)
+                return
+            more = self._raw_fh.read(65_536)
+            if not more:
+                self._eof = True
+                return
+            self._feed(more)
+        else:
+            if not self._dec.needs_input:
+                self._feed(b"")
+                return
+            more = self._raw_fh.read(65_536)
+            if not more:
+                self._eof = True
+                return
+            self._feed(more)
+
+    def readline(self, size: int = -1) -> bytes:
+        cap = size if size and size > 0 else 65_536
+        while True:
+            nl_idx = self._buf.find(b"\n", 0, cap)
+            if nl_idx >= 0:
+                line = bytes(self._buf[: nl_idx + 1])
+                del self._buf[: nl_idx + 1]
+                return line
+            if len(self._buf) >= cap or self._eof:
+                take = min(cap, len(self._buf))
+                line = bytes(self._buf[:take])
+                del self._buf[:take]
+                return line
+            self._pump()
+
+    def read(self, size: int = -1) -> bytes:
+        cap = size if size and size > 0 else 524_288
+        while len(self._buf) < cap and not self._eof:
+            self._pump()
+        take = min(cap, len(self._buf))
+        data = bytes(self._buf[:take])
+        del self._buf[:take]
+        return data
+
+
+def _read_bounded_lines_fh(
+    bfh: Any,
+    *,
+    prefix: bytes = b"",
+    max_lines: int = 10,
+    line_limit: int = 16_384,
+    max_drain_per_line: int = 2_097_152,
+) -> bytes:
+    """Read up to ``max_lines`` logical lines, keeping ``line_limit`` bytes per line.
+
+    Drains any remainder of an ultra-wide line in bounded chunks (capped at
+    ``max_drain_per_line``) so subsequent header rows are always reached.
+    """
+    out: list[bytes] = []
+    buf = prefix
+    lines_done = 0
+    while lines_done < max_lines:
+        nl_idx = buf.find(b"\n")
+        if nl_idx >= 0:
+            raw_line = buf[: nl_idx + 1]
+            buf = buf[nl_idx + 1 :]
+            if len(raw_line) > line_limit:
+                raw_line = raw_line[:line_limit].rstrip(b"\r\n") + b"\n"
+            out.append(raw_line)
+            lines_done += 1
+            continue
+        kept = bytearray(buf[:line_limit])
+        drained = max(0, len(buf) - line_limit)
+        buf = b""
+        hit_eof = False
+        hit_nl = False
+        while True:
+            if len(kept) < line_limit:
+                chunk_cap = min(line_limit - len(kept), 65_536)
+            else:
+                chunk_cap = min(65_536, max_drain_per_line - drained)
+                if chunk_cap <= 0:
+                    break
+            try:
+                part = bfh.readline(chunk_cap)
+            except (EOFError, OSError, zlib.error):
+                hit_eof = True
+                break
+            if not part:
+                hit_eof = True
+                break
+            if len(kept) < line_limit:
+                need = line_limit - len(kept)
+                kept.extend(part[:need])
+                if len(part) > need:
+                    drained += len(part) - need
+            else:
+                drained += len(part)
+            if part.endswith(b"\n"):
+                hit_nl = True
+                break
+        if kept:
+            if hit_nl and not kept.endswith(b"\n"):
+                out.append(bytes(kept).rstrip(b"\r\n") + b"\n")
+            else:
+                out.append(bytes(kept))
+            lines_done += 1
+        if hit_eof or not hit_nl:
+            break
+    return b"".join(out)
+
+
 def read_zip_member_head_bytes(
     zf: zipfile.ZipFile,
     member_name: str,
     *,
     max_lines: int = 10,
     max_bytes: int = 524_288,
-    line_limit: int = 131_072,
+    line_limit: int = 16_384,
+    max_drain_per_line: int = 2_097_152,
 ) -> bytes:
-    """Read up to ``max_lines`` lines (capped at ``max_bytes``) from a ZIP member.
+    """Read up to ``max_lines`` logical lines (``line_limit`` bytes each) from a ZIP member.
 
-    Handles plain, gzip, and bz2 streams safely so ultra-wide multi-row Dominion CVR headers
-    (>30 KiB per line) are never truncated before Row 3.
+    Handles plain, gzip, bz2, and UTF-16 streams safely so ultra-wide multi-row Dominion CVR
+    headers (>260 KiB per line) always reach Row 3 without raising ``EOFError``.
     """
-    chunks: list[bytes] = []
-    total = 0
     with zf.open(member_name, "r") as raw_fh:
         magic = raw_fh.read(3)
         if not magic:
             return b""
-        if magic[:2] == b"\x1f\x8b":
-            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            buf = dec.decompress(magic, max_bytes)
-            while len(buf) < max_bytes and buf.count(b"\n") < max_lines:
-                more = raw_fh.read(min(65_536, max_bytes))
-                if not more:
-                    break
-                buf += dec.decompress(more, max_bytes - len(buf))
-                if dec.eof:
-                    break
-            return buf
-        if magic[:3] == b"BZh":
-            dec_b = bz2.BZ2Decompressor()
-            buf = dec_b.decompress(magic, max_length=max_bytes)
-            while len(buf) < max_bytes and buf.count(b"\n") < max_lines:
-                more = raw_fh.read(min(65_536, max_bytes))
-                if not more:
-                    break
-                buf += dec_b.decompress(more, max_length=max_bytes - len(buf))
-                if dec_b.eof:
-                    break
-            return buf
+        if magic[:2] == b"\x1f\x8b" or magic[:3] == b"BZh":
+            kind = "gzip" if magic[:2] == b"\x1f\x8b" else "bz2"
+            reader = _DecompressLineReader(raw_fh, kind=kind, initial=magic)
+            lead = reader.read(2)
+            if lead in (b"\xff\xfe", b"\xfe\xff"):
+                return lead + reader.read(max(max_bytes - len(lead), 0))
+            return _read_bounded_lines_fh(
+                reader,
+                prefix=lead,
+                max_lines=max_lines,
+                line_limit=line_limit,
+                max_drain_per_line=max_drain_per_line,
+            )
         if magic[:2] in (b"\xff\xfe", b"\xfe\xff"):
             return magic + raw_fh.read(max(max_bytes - len(magic), 0))
-        first_rem = min(line_limit, max_bytes) - len(magic)
-        line = magic + (raw_fh.readline(first_rem) if first_rem > 0 else b"")
-        chunks.append(line)
-        total += len(line)
-        for _ in range(max_lines - 1):
-            remaining = max_bytes - total
-            if remaining <= 0:
-                break
-            nxt = raw_fh.readline(min(line_limit, remaining))
-            if not nxt:
-                break
-            chunks.append(nxt)
-            total += len(nxt)
-    return b"".join(chunks)
+        return _read_bounded_lines_fh(
+            raw_fh,
+            prefix=magic,
+            max_lines=max_lines,
+            line_limit=line_limit,
+            max_drain_per_line=max_drain_per_line,
+        )
 
 
 def _peek_compressed_member_format(raw_head: bytes, magic_fmt: str, member_name: str = "") -> str:

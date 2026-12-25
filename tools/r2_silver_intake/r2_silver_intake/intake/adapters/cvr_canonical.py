@@ -1538,6 +1538,46 @@ def aggregate_macomb_jsonl_cvr(
     )
 
 
+_DOMINION_META_HEADER_TOKENS: tuple[str, ...] = (
+    "cvrnumber",
+    "tabulatornum",
+    "batchid",
+    "recordid",
+    "imprintedid",
+    "countinggroup",
+    "precinctportion",
+    "ballottype",
+    "cast vote record",
+)
+
+
+def _safe_parse_csv_prefix_line(
+    line: str,
+    delimiter: str,
+    *,
+    max_chars: int = 16_384,
+) -> list[str]:
+    """Parse up to ``max_chars`` of a CSV line, handling trailing incomplete quotes cleanly."""
+    clipped = line[:max_chars]
+    try:
+        return next(csv.reader([clipped], delimiter=delimiter), [])
+    except csv.Error:
+        return [c.strip().strip('"') for c in clipped.split(delimiter)]
+
+
+def _has_dominion_meta_header_row(row: Sequence[str]) -> bool:
+    """Return True when the first 12 cells contain >= 2 Dominion metadata header columns."""
+    head_low = [re.sub(r"\s+", " ", c.strip()).lower() for c in row[:12]]
+    hits = 0
+    for tok in _DOMINION_META_HEADER_TOKENS:
+        tok_compact = tok.replace(" ", "")
+        if any(tok in cell or tok_compact in cell.replace(" ", "") for cell in head_low):
+            hits += 1
+            if hits >= 2:
+                return True
+    return False
+
+
 def has_dominion_version_header_cue(
     lines: Sequence[str],
     *,
@@ -1551,10 +1591,8 @@ def has_dominion_version_header_cue(
     non_empty = [ln for ln in lines[:10] if ln.strip()]
     if len(non_empty) < 4:
         return False
-    try:
-        r0 = next(csv.reader([non_empty[0]], delimiter=delimiter), [])
-    except csv.Error:
-        return False
+    eff_delim = delimiter or _detect_delimiter([ln[:16_384] for ln in non_empty[:8]])
+    r0 = _safe_parse_csv_prefix_line(non_empty[0], eff_delim)
     if len(r0) < 2:
         return False
     if not _DOMINION_VERSION_RE.match(_unwrap_excel_formula(r0[1]).strip()):
@@ -1563,12 +1601,7 @@ def has_dominion_version_header_cue(
     if r0_non_empty > 5:
         return False
 
-    parsed_after: list[list[str]] = []
-    for ln in non_empty[1:6]:
-        try:
-            parsed_after.append(next(csv.reader([ln], delimiter=delimiter), []))
-        except csv.Error:
-            parsed_after.append([])
+    parsed_after = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty[1:6]]
     if not parsed_after:
         return False
 
@@ -1592,13 +1625,54 @@ def has_dominion_version_header_cue(
     return False
 
 
+def is_dominion_4row_header_lines(
+    lines: Sequence[str],
+    *,
+    delimiter: str = "",
+) -> bool:
+    """Detect versioned OR version-less ultra-wide Dominion 4-row CVR CSV headers.
+
+    Slices each of the first 8 non-empty lines to at most ``16_384`` chars BEFORE
+    ``csv.reader`` parsing so 300+ KiB / 5,000+-column rows never clip Rows 2..3
+    or fail on trailing incomplete quotes.
+    """
+    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+    if len(non_empty) < 4:
+        return False
+    eff_delim = delimiter or _detect_delimiter(non_empty)
+    parsed = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty]
+    if len(parsed) < 4:
+        return False
+
+    # Case 1: Versioned Dominion header (existing _DOMINION_VERSION_RE + structural cues).
+    if has_dominion_version_header_cue(non_empty, delimiter=eff_delim):
+        return True
+
+    # Case 2: Version-less Dominion 4-row export (e.g. Burlington General Election 2024).
+    r0 = parsed[0]
+    r1 = parsed[1]
+    r0_non_empty = sum(1 for c in r0 if c.strip())
+    if 1 <= r0_non_empty <= 5:
+        if (
+            len(r1) >= 8
+            and r1[0].strip() == ""
+            and r1[1].strip() == ""
+            and r1[2].strip() == ""
+            and sum(1 for c in r1 if c.strip()) >= 2
+        ):
+            for row in parsed[2:6]:
+                if _has_dominion_meta_header_row(row):
+                    return True
+    return False
+
+
 def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
     """Check whether an Excel/CSV sheet uses Dominion 4-row headers across ALL columns."""
     if len(csv_lines) < 5:
         return False
-    if has_dominion_version_header_cue(csv_lines, delimiter=","):
+    if is_dominion_4row_header_lines(csv_lines, delimiter=","):
         return True
-    rows = [next(csv.reader([ln])) for ln in csv_lines[:6]]
+    rows = [_safe_parse_csv_prefix_line(ln, ",") for ln in csv_lines[:6]]
     r0_nonempty = [
         c.strip() for c in rows[0] if c.strip() and not c.strip().lower().startswith("unnamed:")
     ]

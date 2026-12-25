@@ -39,6 +39,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
@@ -84,6 +85,7 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
     parse_geojson_features,
+    validate_state_bbox,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -712,6 +714,8 @@ def run_geojson_family(
             frames: list[pd.DataFrame] = []
             grp_keys: list[str] = []
             grp_shas: dict[str, str] = {}
+            grp_gaps: list[dict[str, Any]] = []
+            grp_exceeded = False
             for row in grp_rows:
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
@@ -739,6 +743,10 @@ def run_geojson_family(
                 if df.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     continue
+                gmeta = extract_df_gap_meta(df)
+                if gmeta.get("exceeded_transfer_limit"):
+                    grp_exceeded = True
+                grp_gaps.extend(gmeta.get("source_gaps") or [])
                 frames.append(df)
                 grp_keys.append(rk)
                 grp_shas[rk] = sha
@@ -749,6 +757,20 @@ def run_geojson_family(
             total_features += len(combined)
             invalid_coord_rows += int((~combined["coords_valid"]).sum())
             processed_total += len(grp_keys)
+
+            bb_res = validate_state_bbox(combined, state_abbr="")
+            geo_extra_meta: dict[str, Any] = {
+                "source_group": group_slug,
+                "source_file_count": len(grp_keys),
+                "invalid_coord_rows": int((~combined["coords_valid"]).sum()),
+            }
+            if bb_res.get("out_of_us_rows", 0) > 0:
+                geo_extra_meta["out_of_us_rows"] = int(bb_res["out_of_us_rows"])
+                geo_extra_meta["sample_out_of_us"] = list(bb_res.get("sample_out_of_us") or [])
+            if grp_exceeded:
+                geo_extra_meta["exceeded_transfer_limit"] = True
+            if grp_gaps:
+                geo_extra_meta["source_gaps"] = grp_gaps
 
             out_dir = stage_dir / "silver" / "v1" / "geojson"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -771,11 +793,7 @@ def run_geojson_family(
                     "silver_rows": len(combined),
                     "bad_rows": 0,
                 },
-                extra_meta={
-                    "source_group": group_slug,
-                    "source_file_count": len(grp_keys),
-                    "invalid_coord_rows": int((~combined["coords_valid"]).sum()),
-                },
+                extra_meta=geo_extra_meta,
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -961,6 +979,10 @@ def run_tabular_cluster_family(
                             if sdf.empty:
                                 continue
                             sdf = _coerce_frame_to_arrow_strings(sdf)
+                            sdf, sheet_dropped = drop_subtotal_rows(sdf)
+                            c_subtotals += sheet_dropped
+                            if sdf.empty:
+                                continue
                             sdf = pd.concat(
                                 [sdf, pd.DataFrame({"_source_sheet": [str(sname)] * len(sdf)})],
                                 axis=1,

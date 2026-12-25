@@ -457,11 +457,13 @@ def validate_state_bbox(
             "in_state_ratio": 1.0,
             "in_us_rows": 0,
             "in_us_ratio": 1.0,
+            "out_of_us_rows": 0,
             "distinct_states_hit": [],
             "multi_state_superset": False,
             "warning": "",
             "reason": "",
             "sample_out_of_bbox": [],
+            "sample_out_of_us": [],
         }
 
     checked = 0
@@ -469,6 +471,7 @@ def validate_state_bbox(
     in_us = 0
     states_hit: set[str] = set()
     samples: list[dict[str, float]] = []
+    samples_out_of_us: list[dict[str, float]] = []
     for rec in df[["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]].to_dict("records"):
         gtype = str(rec.get("geometry_type") or "").strip()
         vals = (rec.get("lon_min"), rec.get("lat_min"), rec.get("lon_max"), rec.get("lat_max"))
@@ -482,6 +485,10 @@ def validate_state_bbox(
         if us_ok:
             in_us += 1
             states_hit.update(_matching_us_states(lo0, la0, lo1, la1))
+        elif len(samples_out_of_us) < 5:
+            samples_out_of_us.append(
+                {"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1}
+            )
         if norm_state:
             st_ok = _bbox_in_state(lo0, la0, lo1, la1, norm_state)
             if st_ok:
@@ -507,11 +514,13 @@ def validate_state_bbox(
             "in_state_ratio": 1.0,
             "in_us_rows": 0,
             "in_us_ratio": 1.0,
+            "out_of_us_rows": 0,
             "distinct_states_hit": [],
             "multi_state_superset": False,
             "warning": "",
             "reason": "",
             "sample_out_of_bbox": [],
+            "sample_out_of_us": [],
         }
 
     in_state_ratio = in_state / checked
@@ -523,8 +532,13 @@ def validate_state_bbox(
         valid = False
         reason = "out_of_us_bbox"
     elif norm_state and in_state == 0:
-        valid = False
-        reason = f"zero_state_match_swap:{norm_state}"
+        if len(states_hit) >= 5:
+            valid = True
+            multi_state_superset = True
+            warning = f"multi_state_superset:{norm_state}"
+        else:
+            valid = False
+            reason = f"zero_state_match_swap:{norm_state}"
     elif norm_state and in_state_ratio < min_in_bbox_ratio:
         valid = True
         multi_state_superset = True
@@ -543,11 +557,13 @@ def validate_state_bbox(
         "in_state_ratio": round(in_state_ratio, 6),
         "in_us_rows": in_us,
         "in_us_ratio": round(in_us_ratio, 6),
+        "out_of_us_rows": checked - in_us,
         "distinct_states_hit": sorted(states_hit),
         "multi_state_superset": multi_state_superset,
         "warning": warning,
         "reason": reason,
         "sample_out_of_bbox": samples,
+        "sample_out_of_us": samples_out_of_us,
     }
 
 
