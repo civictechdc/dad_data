@@ -33,7 +33,7 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal sur
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
-state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2012 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
+state_total_fits,mart_4_polling_access_voter_exp,2006 2008 2012 2014,WA,eavs_turnout_ed,"Counties moved to voting by mail between 2004 and 2011, so voters at polling places fell."
 state_total_fits,mart_2_mail_rejection_lost_votes,2004 2010,GA,eavs_mail_rej_tot,"Only 34 of 159 counties report any rejected ballots in 2010, and 134 do in 2004."
 state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As all 15 counties filed it. Counts rose to 394,317 in 2008."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
@@ -43,11 +43,10 @@ state_total_fits,mart_4_polling_access_voter_exp,2006,ND,eavs_turnout_ev,Only tw
 state_total_fits,mart_4_polling_access_voter_exp,2010,KY MN SC,eavs_turnout_ev,"The federal survey file has 0. These states had only absentee voting in person then, and count it with absentee ballots."
 state_total_fits,mart_3_list_maintenance_policy,2008,NM,eavs_confnotc_tot,Only 13 counties answered.
 state_total_fits,mart_3_list_maintenance_policy,2008,VA,eavs_confnotc_tot,"Only 94 of 134 places answered, with 2,291 notices in all."
-state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2012,DE,eavs_turnout_ev,There was no early voting yet. It began in 2022.
+state_total_fits,mart_4_polling_access_voter_exp,2010 2012,DE,eavs_turnout_ev,There was no early voting yet. It began in 2022.
 state_total_fits,mart_4_polling_access_voter_exp,2008 2010 2014 2016 2020 2024,OR,eavs_turnout_mail,"Everyone votes by mail. Which of the two survey questions on mail voters holds them changes from year to year, so this one alone is not a trend."
 state_total_fits,mart_4_polling_access_voter_exp,2008 2014 2016,WA,eavs_turnout_mail,The state votes by mail. Its voters are under the survey question on all-mail places from 2010.
 state_total_fits,mart_2_mail_rejection_lost_votes,2010,MA,eavs_mail_rej_tot,Only 27 of 351 towns report any rejected ballots.
-state_total_fits,mart_4_polling_access_voter_exp,2008,MS,eavs_turnout_ev,"Few offices answered, and they gave 0. The state had only absentee voting then."
 state_total_fits,mart_4_polling_access_voter_exp,2014,VA,eavs_turnout_ev,"The state had only absentee voting in person until 2019, so far fewer people voted early."
 state_total_fits,mart_4_polling_access_voter_exp,2010 2022,WA,eavs_turnout_ev,The state votes by mail. A few counties count people who vote at their office.
 state_total_fits,mart_3_list_maintenance_policy,2012,GA,eavs_confnotc_tot,The federal survey file has 6 notices for 159 counties. It means no answer.

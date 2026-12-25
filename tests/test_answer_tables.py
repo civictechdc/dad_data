@@ -17,14 +17,18 @@ def answer_sql(name: str) -> str:
     return re.sub(r"(\w+_value\(\w+)\) IGNORE NULLS", r"\1 IGNORE NULLS)", sql)  # DuckDB's spelling
 
 
+def add_functions(con: duckdb.DuckDBPyConnection, *names: str) -> None:
+    for name in names:
+        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
+        given = ", ".join(argument["name"] for argument in function["arguments"])
+        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+
+
 def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
     """The first answer tables, from Alabama's offices with the given counts in 2022, 2024 and so on."""
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    for name in ("unless", "share", "few_answered", "total_of"):
-        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
-        given = ", ".join(argument["name"] for argument in function["arguments"])
-        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+    add_functions(con, "unless", "share", "few_answered", "total_of")
     kinds = {"number": "DOUBLE", "year": "INTEGER"}
     columns = answers.SOURCES["timeseries"]["columns"].items()
     con.execute(f"""
@@ -364,3 +368,43 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
         ("office", "01003", "turnout_tot", 50, 500, "official_count", "Another count.", "B"),
         ("state", None, "turnout_tot", 950, None, "conflicts", "Too few.", "A"),
     ]
+
+
+def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
+    con = duckdb.connect()
+    add_functions(con, "proportion", "completeness_tier")
+
+    def sql(name: str) -> str:
+        return answer_sql(name).replace("make_array(", "list_value(")
+
+    con.execute(f"CREATE TABLE scorecard_questions AS {sql('scorecard_questions')}")
+    questions = [name for (name,) in con.execute("FROM scorecard_questions").fetchall()]
+    numbers = ", ".join(f"{name} DOUBLE" for name in questions)
+    names = [
+        "eavs_row_id",
+        "State_Full",
+        "State_Abbr",
+        "FIPSCode",
+        "county_fips",
+        "Jurisdiction_Name",
+    ]
+    con.execute(f"""
+        CREATE TABLE timeseries ({", ".join(f'"{name}" VARCHAR' for name in names)}, "Year" INTEGER, {numbers});
+        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, {numbers});
+        INSERT INTO timeseries (eavs_row_id, "State_Abbr", "Year") VALUES ('office', 'IN', 2024);
+        CREATE TABLE timeseries_missingness AS
+          SELECT 'IN' AS "State_Abbr", 2024 AS "Year", variable, 1 AS total_jurisdictions, 0 AS reported,
+                 0 AS not_available, 0 AS not_applicable, 0 AS valid_skip, 0 AS not_asked,
+                 0 AS negative_anomaly, 1 AS blank
+          FROM scorecard_questions;
+        CREATE TABLE lost_answer_errors AS
+          SELECT 2024 AS "Year", 'IN' AS "State_Abbr", 'office' AS eavs_row_id, unnest(['turnout_tot', 'precinct_tot']) AS variable""")
+    assert "precinct_tot" not in questions
+    for table, columns in {
+        "jurisdiction": "n_not_asked, n_blank",
+        "state": "not_asked, blank",
+    }.items():
+        counts = con.execute(
+            f"SELECT {columns} FROM ({sql(f'transparency_scorecard_{table}')})"
+        ).fetchone()
+        assert counts == (1, len(questions) - 1), table
