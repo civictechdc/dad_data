@@ -86,7 +86,7 @@ export function MethodPage() {
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing contradicts it. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it can't get this label.",
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared.",
     },
   ];
 

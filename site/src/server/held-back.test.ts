@@ -388,7 +388,7 @@ test('An unusual number that nothing contradicts is told and still used', async 
     for (const office of offices) {
       for (const u of ofOffice(all, office)) {
         assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
-        assert.ok(u.number > 2 * u.highest || 2 * u.number < u.lowest, office.surveyRow);
+        assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
         told += 1;
       }
     }
@@ -399,7 +399,7 @@ test('An unusual number that nothing contradicts is told and still used', async 
 
 test('A summary never rests on an unusual number, and the measure says so', async () => {
   const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
-  const unusual = { note: '', counts: ['mailRejected'], numbers: [], places: [] };
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [] };
   const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');

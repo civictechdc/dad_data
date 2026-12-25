@@ -2,11 +2,11 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:dad-data:contract:survey_unusual_numbers",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "Survey numbers that are unusual but not proven wrong",
   "status": "active",
   "description": {
-    "purpose": "Numbers in the federal election survey that are far from what the same office reported in its other surveys, where we found nothing that shows they are wrong. We didn't take them out of any other table."
+    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys, where nothing we found proves them wrong. We didn't take them out of any other table."
   },
   "schema": [
     {
@@ -15,25 +15,36 @@
       "physicalName": "survey_unusual_numbers.parquet",
       "logicalType": "object",
       "physicalType": "parquet",
-      "dataGranularityDescription": "One number that a local election office reported in one election year.",
+      "dataGranularityDescription": "One number in one election year, from a local election office or added up for a state.",
       "properties": [
+        {
+          "name": "number_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "A name for the row, made of the level, the office or place, the year and the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "level",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Whose number it is: `office` for one election office, or `state` for the sum of its offices.",
+          "required": true
+        },
         {
           "name": "eavs_row_id",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's row in the survey table: one office in one year.",
-          "required": true,
-          "primaryKey": true,
-          "primaryKeyPosition": 1
+          "description": "The office's row in the survey table: one office in one year. Empty for a state's total."
         },
         {
           "name": "question",
           "logicalType": "string",
           "physicalType": "Utf8",
           "description": "The survey table's name for the question, such as turnout_tot for ballots cast.",
-          "required": true,
-          "primaryKey": true,
-          "primaryKeyPosition": 2
+          "required": true
         },
         {
           "name": "Year",
@@ -59,14 +70,13 @@
           "name": "place_id",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The place's Census code. Empty where the office has none."
+          "description": "The place's Census code, or the state's postal code for a state's total. Empty where the office has none."
         },
         {
           "name": "place_name",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The office's name in the survey.",
-          "required": true
+          "description": "The office's name in the survey. Empty for a state's total."
         },
         {
           "name": "number",
@@ -82,8 +92,7 @@
           "name": "usual_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The middle one of the office's numbers in its other surveys.",
-          "required": true,
+          "description": "The middle one of the office's numbers in its other surveys. Empty for a number that is here only because we read it one by one.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -92,8 +101,7 @@
           "name": "lowest_other",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The lowest number in the office's other surveys.",
-          "required": true,
+          "description": "The lowest number in the office's other surveys. Empty for a number that is here only because we read it one by one.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -102,8 +110,7 @@
           "name": "highest_other",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The highest number in the office's other surveys.",
-          "required": true,
+          "description": "The highest number in the office's other surveys. Empty for a number that is here only because we read it one by one.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -112,17 +119,23 @@
           "name": "other_surveys",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "How many other surveys have a usable number of this office.",
-          "required": true,
+          "description": "How many other surveys have a usable number of this office. Empty for a number that is here only because we read it one by one.",
           "logicalTypeOptions": {
             "minimum": 5
           }
         },
         {
+          "name": "reason",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Why it is here: `far_from_other_surveys` if a rule found it, or `checked_one_by_one` if we read it next to the office's other answers and couldn't settle it.",
+          "required": true
+        },
+        {
           "name": "evidence",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What the office reported in its other surveys.",
+          "description": "What is unusual about the number, and what we could compare it with.",
           "required": true
         }
       ],
@@ -140,6 +153,13 @@
           "query": "SELECT COUNT(*) FROM ${object} WHERE NOT (number > 2 * highest_other OR 2 * number < lowest_other) OR usual_number NOT BETWEEN lowest_other AND highest_other",
           "mustBe": 0,
           "description": "Each number is less than half of the lowest or more than twice the highest of the office's other surveys."
+        },
+        {
+          "id": "known_words",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
+          "mustBe": 0,
+          "description": "The level and the reason are known words, and only an office has a survey row."
         }
       ]
     }
