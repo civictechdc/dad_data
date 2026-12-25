@@ -12,7 +12,7 @@ This rule comes before every other one here, for the tables and the website alik
 2. **Normalize freely, and never change a value without explaining it.** Writing the same thing the same way is fine: a county's code, a state's name, a dash read as empty. Anything that gives a reader another value than the source has is a change: a corrected number, one moved to another row, a 0 read as no answer. Each change needs the value as filed, the new one, the reason and the evidence, where a reader can see them.
 3. **Don't build on an inconsistent number.** It stays out of rates, totals, rankings and findings, and the page or table says so.
 
-The website follows the first and third parts. The tables don't yet: they leave an inconsistent number empty and explain it only in `corrections.csv` and `upstream_errata.csv`.
+The website shows an inconsistent number on the page of its place. The answer tables leave its cell empty, so that nobody adds it up by mistake, and `survey_inconsistent_numbers` lists every one as it was filed, with the evidence. That table is built from `corrections.csv` and `upstream_errata.csv`. Not every change to a value is explained this way yet: the zeros that `jurisdictions.sql` reads as no answer are explained only in that file.
 
 ## How a table is made
 
@@ -23,7 +23,7 @@ The website follows the first and third parts. The tables don't yet: they leave 
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
+The 28 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
 
 ## Run it
 
