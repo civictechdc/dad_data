@@ -927,11 +927,14 @@ def test_chunked_only_stale_rejects_missing_raw_sha_and_bad_rows_conservation(
 def test_flush_canvass_pdf_accumulator_preserves_over_200_shas_and_merges_on_resume(
     tmp_path: Path,
 ) -> None:
+    from r2_silver_intake.cli._runner_common import merge_pdf_receipt_shas
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
     from r2_silver_intake.cli.normalize_r2_chunked import _flush_canvass_pdf_accumulator
     from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
 
     def _make_pdf_res(idx: int) -> PdfExtractionResult:
-        rk = f"raw/arch.zip::doc_{idx:03d}.pdf"
+        arch = "raw/arch1.zip" if idx < 210 else "raw/arch2.zip"
+        rk = f"{arch}::doc_{idx:03d}.pdf"
         sha = f"{idx:064x}"
         has_tbl = idx % 10 == 0
         return PdfExtractionResult(
@@ -987,9 +990,17 @@ def test_flush_canvass_pdf_accumulator_preserves_over_200_shas_and_merges_on_res
         resume=False,
     )
     sum_pq = stage / "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet"
+    tbl_pq = stage / "silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet"
     rec1 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec1 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
     assert len(rec1["raw_sha256"]) == 215
-    assert len(rec1["source_urls"]) <= 200
+    assert len(tbl_rec1["raw_sha256"]) == 22
+    assert rec1["source_urls"] == ["r2://bucket/raw/arch1.zip", "r2://bucket/raw/arch2.zip"]
+
+    # Simulate a pre-fix staged receipt capped at 200 entries; --resume must self-heal from df_sum.
+    capped = dict(rec1)
+    capped["raw_sha256"] = dict(list(rec1["raw_sha256"].items())[:200])
+    receipt_path_for(sum_pq).write_text(json.dumps(capped), encoding="utf-8")
 
     # Resuming with additional PDFs preserves all 215 prior digests + new ones.
     batch2 = [_make_pdf_res(215 + i) for i in range(15)]
@@ -1003,6 +1014,13 @@ def test_flush_canvass_pdf_accumulator_preserves_over_200_shas_and_merges_on_res
         resume=True,
     )
     rec2 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec2 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
     assert len(rec2["raw_sha256"]) == 230
-    assert rec2["raw_sha256"]["raw/arch.zip::doc_000.pdf"] == f"{0:064x}"
-    assert rec2["raw_sha256"]["raw/arch.zip::doc_229.pdf"] == f"{229:064x}"
+    assert len(tbl_rec2["raw_sha256"]) == 23
+    assert rec2["raw_sha256"]["raw/arch1.zip::doc_000.pdf"] == f"{0:064x}"
+    assert rec2["raw_sha256"]["raw/arch2.zip::doc_229.pdf"] == f"{229:064x}"
+    assert merge_pdf_receipt_shas(sum_pq, [], set(), resume=True) == {}
+
+    audit = audit_silver_directory(stage / "silver/v1", visibility="public", require_receipts=True)
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+    assert audit["p0_failure_count"] == 0

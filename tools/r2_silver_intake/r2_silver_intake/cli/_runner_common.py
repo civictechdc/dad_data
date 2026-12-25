@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 import csv
 from dataclasses import dataclass
 import gzip
@@ -1619,15 +1619,41 @@ def sniff_cvr_zip_vendor_format(
     return "ess_cvr_csv"
 
 
+def build_pdf_source_urls(
+    source_keys: Iterable[str],
+    *,
+    bucket: str,
+    limit: int = 200,
+) -> list[str]:
+    """Deduplicate archive-level ``raw/...`` source URLs before bounding to ``limit``."""
+    base_keys = sorted({str(k).split("::", 1)[0] for k in source_keys if str(k).strip()})
+    return [f"r2://{bucket}/{bk}" for bk in base_keys[:limit]]
+
+
 def merge_pdf_receipt_shas(
     existing_parquet_path: Path,
     pdf_results: Sequence[Any],
-    retained_keys: set[str],
+    retained_keys: Collection[str] | None = None,
     *,
     resume: bool,
+    fallback_df: pd.DataFrame | None = None,
 ) -> dict[str, str]:
-    """Merge prior receipt ``raw_sha256`` with uncapped new PDF digests across ``--resume``."""
+    """Merge frame digests, prior receipt ``raw_sha256``, and new PDFs across ``--resume``."""
     merged: dict[str, str] = {}
+    if resume and fallback_df is not None and not fallback_df.empty:
+        if {"source_r2_key", "source_sha256"}.issubset(fallback_df.columns):
+            pairs = (
+                fallback_df[["source_r2_key", "source_sha256"]]
+                .dropna()
+                .drop_duplicates("source_r2_key")
+            )
+            for rk, sha in zip(
+                pairs["source_r2_key"].astype(str),
+                pairs["source_sha256"].astype(str),
+                strict=False,
+            ):
+                if rk and sha:
+                    merged[rk] = sha
     if resume:
         rp = receipt_path_for(existing_parquet_path)
         if rp.is_file():
@@ -1642,6 +1668,7 @@ def merge_pdf_receipt_shas(
         sha = str(r.summary.get("source_sha256") or "")
         if rk and sha:
             merged[rk] = sha
-    if retained_keys:
-        return {k: v for k, v in merged.items() if k in retained_keys}
+    if retained_keys is not None:
+        retained_set = set(retained_keys)
+        return {k: v for k, v in merged.items() if k in retained_set}
     return merged

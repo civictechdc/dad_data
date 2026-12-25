@@ -1382,3 +1382,100 @@ def test_private_pdf_accumulator_writes_v2_receipt(tmp_path: Path) -> None:
         assert rec["enclave_classification"] == ENCLAVE_CLASSIFICATION
         assert rec["silver_r2_key"] == art["silver_r2_key"]
         assert rec["conservation"]["silver_rows"] == 1
+
+
+def test_private_pdf_accumulator_over_200_resume_backfill_and_audit(tmp_path: Path) -> None:
+    """Private PDF accumulator keeps >200 SHAs, deduplicates URLs, and heals capped receipts."""
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _flush_private_pdf_accumulator
+    from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
+
+    def _make_priv_pdf(idx: int) -> PdfExtractionResult:
+        arch = "raw/priv_a.zip" if idx < 202 else "raw/priv_b.zip"
+        rk = f"{arch}::doc_{idx:03d}.pdf"
+        sha = f"{idx:064x}"
+        has_tbl = idx % 25 == 0
+        return PdfExtractionResult(
+            summary={
+                "source_r2_key": rk,
+                "source_sha256": sha,
+                "source_group": "priv_pdf",
+                "source_trust": "official_or_primary",
+                "page_count": 1,
+                "text_char_count": 120,
+                "mean_chars_per_page": 120.0,
+                "table_rows_extracted": 1 if has_tbl else 0,
+                "numeric_tokens_extracted": 2 if has_tbl else 0,
+                "needs_ocr": False,
+                "pii_flagged": False,
+                "status": "ok",
+            },
+            table_rows=(
+                [
+                    {
+                        "source_r2_key": rk,
+                        "source_sha256": sha,
+                        "source_group": "priv_pdf",
+                        "page_num": 1,
+                        "row_index": 0,
+                        "row_text": f"Row {idx} 10 20",
+                        "numeric_values_json": "[10, 20]",
+                        "column_count": 3,
+                        "is_total_row": False,
+                    }
+                ]
+                if has_tbl
+                else []
+            ),
+            needs_ocr=False,
+            pii_flagged=False,
+        )
+
+    batch1 = [_make_priv_pdf(i) for i in range(205)]
+    _flush_private_pdf_accumulator(
+        batch1,
+        stage_dir=tmp_path,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=False,
+    )
+    sum_pq = tmp_path / "silver_private/v1/pdf_reports/priv_pdf_summary.parquet"
+    tbl_pq = tmp_path / "silver_private/v1/pdf_reports/priv_pdf_tables.parquet"
+    sum_rec1 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec1 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
+    assert len(sum_rec1["raw_sha256"]) == 205
+    assert len(tbl_rec1["raw_sha256"]) == 9
+    assert sum_rec1["source_urls"] == [
+        "r2://bucket/raw/priv_a.zip",
+        "r2://bucket/raw/priv_b.zip",
+    ]
+
+    # Simulate pre-fix capped 200-key receipt while Parquet bytes + sha256 remain valid.
+    capped = dict(sum_rec1)
+    capped["raw_sha256"] = dict(list(sum_rec1["raw_sha256"].items())[:200])
+    receipt_path_for(sum_pq).write_text(json.dumps(capped), encoding="utf-8")
+
+    batch2 = [_make_priv_pdf(205 + i) for i in range(5)]
+    _flush_private_pdf_accumulator(
+        batch2,
+        stage_dir=tmp_path,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=True,
+    )
+    sum_rec2 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    assert len(sum_rec2["raw_sha256"]) == 210
+    assert sum_rec2["raw_sha256"]["raw/priv_a.zip::doc_200.pdf"] == f"{200:064x}"
+    assert sum_rec2["raw_sha256"]["raw/priv_b.zip::doc_209.pdf"] == f"{209:064x}"
+
+    audit = audit_silver_directory(
+        tmp_path / "silver_private/v1",
+        visibility="private",
+        require_receipts=True,
+    )
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+    assert audit["p0_failure_count"] == 0

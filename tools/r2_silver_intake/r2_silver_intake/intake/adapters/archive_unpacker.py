@@ -2500,7 +2500,6 @@ _DOMINION_MANIFEST_BASENAMES = frozenset(
         "countinggroupmanifest.json",
         "ballottypemanifest.json",
         "electioneventmanifest.json",
-        "manifest.json",
     }
 )
 _CVR_JSON_MARKERS = (
@@ -2530,8 +2529,11 @@ def _nested_zip_looks_like_cvr(raw_zip_bytes: bytes) -> tuple[bool, bool]:
                         has_cvr = True
                     else:
                         try:
-                            with nzf.open(iname, "r") as fh:
-                                head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
+                            head_s = decode_text_bytes(
+                                read_zip_member_head_bytes(
+                                    nzf, iname, max_lines=25, line_limit=8192
+                                )
+                            )
                             if any(tok in head_s for tok in _CVR_JSON_MARKERS):
                                 has_cvr = True
                         except Exception:
@@ -2541,8 +2543,11 @@ def _nested_zip_looks_like_cvr(raw_zip_bytes: bytes) -> tuple[bool, bool]:
                         has_cvr = True
                     else:
                         try:
-                            with nzf.open(iname, "r") as fh:
-                                head_s = fh.read(8192).decode("utf-8-sig", errors="replace")
+                            head_s = decode_text_bytes(
+                                read_zip_member_head_bytes(
+                                    nzf, iname, max_lines=25, line_limit=8192
+                                )
+                            )
                             if any(tok in head_s for tok in _CVR_XML_MARKERS):
                                 has_cvr = True
                         except Exception:
@@ -2624,14 +2629,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 geojson_members.append(name)
             elif base_no_comp.endswith((".json", ".jsonl", ".ndjson")):
                 json_members.append(name)
-                if base in (
-                    "contestmanifest.json",
-                    "candidatemanifest.json",
-                    "precinctportionmanifest.json",
-                    "countinggroupmanifest.json",
-                    "ballottypemanifest.json",
-                    "manifest.json",
-                ):
+                if base in _DOMINION_MANIFEST_BASENAMES:
                     has_dominion_manifest = True
                 if "cvrexport" in base or "cvr" in base:
                     cvr_members.append(name)
@@ -2756,21 +2754,28 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
 
         if nested_zip_members:
             nested_has_cvr = False
+            nested_has_manifest = False
+            max_nested_bytes = 200 * 1024 * 1024
             for nname in nested_zip_members[:6]:
                 try:
                     info = zf.getinfo(nname)
-                    if info.file_size > 200 * 1024 * 1024:
+                    if info.file_size > max_nested_bytes:
                         continue
-                    ncvr, nman = _nested_zip_looks_like_cvr(zf.read(nname))
+                    with zf.open(nname, "r") as nfh:
+                        raw_nested = nfh.read(max_nested_bytes + 1)
+                    if len(raw_nested) > max_nested_bytes:
+                        continue
+                    ncvr, nman = _nested_zip_looks_like_cvr(raw_nested)
                     if nman:
+                        nested_has_manifest = True
                         has_dominion_manifest = True
                     if ncvr:
                         nested_has_cvr = True
-                    if nested_has_cvr and has_dominion_manifest:
+                    if nested_has_cvr and nested_has_manifest:
                         break
                 except Exception:
                     continue
-            if nested_has_cvr or has_dominion_manifest:
+            if nested_has_cvr or (nested_has_manifest and not tabular_members):
                 cvr_members.extend(nested_zip_members)
 
     is_cvr_key = any(tok in low_key for tok in _CVR_PATH_MARKERS) and not any(

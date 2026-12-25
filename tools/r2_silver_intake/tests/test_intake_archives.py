@@ -3054,3 +3054,43 @@ def test_inspect_nested_cvr_zip_and_strict_parser_warning_trap(tmp_path: Path) -
     ragged = "h1\nval1,extra_dropped_if_untrapped,more\nval2\n"
     with pytest.raises(ValueError, match="csv_bad_rows_exceeded:parser_error"):
         _parse_delimited_strict(ragged, sep=",", has_header=True, bad_rows_allowed=0)
+
+
+def test_inspect_nested_zip_negative_controls_and_gz_json(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.adapters.archive_unpacker import _nested_zip_looks_like_cvr
+
+    # 1. Generic manifest.json inside a nested zip alongside results.csv must stay tabular_zip.
+    meta_inner = io.BytesIO()
+    with zipfile.ZipFile(meta_inner, "w") as izf:
+        izf.writestr("manifest.json", json.dumps({"dataset": "dataverse_export"}))
+    tab_outer = tmp_path / "results_bundle.zip"
+    with zipfile.ZipFile(tab_outer, "w") as ozf:
+        ozf.writestr("results.csv", "precinct,candidate,votes\nP1,Alice,10\n")
+        ozf.writestr("metadata.zip", meta_inner.getvalue())
+    cls_tab = inspect_and_classify_zip(tab_outer, r2_key="raw/wi/results_bundle.zip")
+    assert cls_tab["kind"] == "tabular_zip"
+    assert cls_tab["selected_members"] == ["results.csv"]
+
+    # 2. Gzip-compressed CVR JSON without 'cvr' in filename is detected inside nested zip.
+    gz_inner = io.BytesIO()
+    with zipfile.ZipFile(gz_inner, "w") as izf:
+        izf.writestr(
+            "ballots_part_01.json.gz",
+            gzip.compress(b'{"CastVoteRecords":[{"Id":1}]}'),
+        )
+    assert _nested_zip_looks_like_cvr(gz_inner.getvalue()) == (True, False)
+    gz_outer = tmp_path / "nested_gz_cvr.zip"
+    with zipfile.ZipFile(gz_outer, "w") as ozf:
+        ozf.writestr("part1.zip", gz_inner.getvalue())
+    cls_gz = inspect_and_classify_zip(gz_outer, r2_key="raw/ca/nested_gz_cvr.zip")
+    assert cls_gz["kind"] == "cvr_zip"
+    assert cls_gz["selected_members"] == ["part1.zip"]
+
+    # 3. Corrupt nested zip alongside a CSV does not crash inspection.
+    corrupt_outer = tmp_path / "corrupt_nested.zip"
+    with zipfile.ZipFile(corrupt_outer, "w") as ozf:
+        ozf.writestr("results.csv", "precinct,votes\nP1,5\n")
+        ozf.writestr("broken.zip", b"not-a-valid-zip-stream")
+    cls_corrupt = inspect_and_classify_zip(corrupt_outer, r2_key="raw/wi/corrupt_nested.zip")
+    assert cls_corrupt["kind"] == "tabular_zip"
+    assert cls_corrupt["selected_members"] == ["results.csv"]

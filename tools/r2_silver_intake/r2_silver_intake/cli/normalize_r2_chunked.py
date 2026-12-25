@@ -52,6 +52,7 @@ from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
     are_archive_receipts_complete,
+    build_pdf_source_urls,
     concat_parquet_files_streaming,
     duckdb_spatial_to_geojson_parquet,
     duckdb_stream_csv_to_parquet,
@@ -3226,12 +3227,24 @@ def _flush_canvass_pdf_accumulator(
     artifacts: list[dict[str, Any]] = []
     all_sum_keys = set(df_sum["source_r2_key"].astype(str)) if not df_sum.empty else set()
     all_tbl_keys = set(df_rows["source_r2_key"].astype(str)) if not df_rows.empty else set()
-    src_urls = [
-        f"r2://{bucket}/{k.split('::', 1)[0]}"
-        for k in sorted(all_sum_keys | {str(r.summary["source_r2_key"]) for r in pdf_results})[:200]
-    ]
-    sum_raw_shas = merge_pdf_receipt_shas(sum_path, pdf_results, all_sum_keys, resume=resume)
-    tbl_raw_shas = merge_pdf_receipt_shas(tbl_path, pdf_results, all_tbl_keys, resume=resume)
+    src_urls = build_pdf_source_urls(
+        all_sum_keys | {str(r.summary["source_r2_key"]) for r in pdf_results},
+        bucket=bucket,
+    )
+    sum_raw_shas = merge_pdf_receipt_shas(
+        sum_path,
+        pdf_results,
+        all_sum_keys,
+        resume=resume,
+        fallback_df=df_sum,
+    )
+    tbl_raw_shas = merge_pdf_receipt_shas(
+        tbl_path,
+        pdf_results,
+        all_tbl_keys,
+        resume=resume,
+        fallback_df=df_rows,
+    )
 
     if not df_sum.empty:
         sum_key = "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet"
