@@ -425,7 +425,7 @@ def _load_sibling_dominion_manifests(
     with _SIBLING_MANIFEST_LOCK:
         cached = _SIBLING_MANIFEST_CACHE.get(prefix)
         if cached is not None:
-            return cached[0], cached[1], cached[2]
+            return cached[0], cached[1], tuple(k for k in cached[2] if k != r2_key)
 
         contests: dict[str, str] = {}
         candidates: dict[str, str] = {}
@@ -438,8 +438,6 @@ def _load_sibling_dominion_manifests(
         with tempfile.TemporaryDirectory(dir=stage_dir, prefix="sib_manifest_") as td:
             td_root = Path(td)
             for idx, sib_key in enumerate(sib_keys):
-                if sib_key == r2_key:
-                    continue
                 local_sib = resolve_local_asset_path(
                     sib_key, eavs_data_dir=eavs_data_dir, corpora_root=corpora_root
                 )
@@ -484,7 +482,7 @@ def _load_sibling_dominion_manifests(
             tuple(loaded_keys),
         )
         _SIBLING_MANIFEST_CACHE[prefix] = bundle
-        return bundle
+        return bundle[0], bundle[1], tuple(k for k in bundle[2] if k != r2_key)
 
 
 def _emit_cvr_parquet(

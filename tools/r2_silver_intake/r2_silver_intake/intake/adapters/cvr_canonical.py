@@ -2048,6 +2048,8 @@ def aggregate_cvr_delimited_lines(
             vfmt = "clearballot_2row_csv"
         elif is_dominion_long_header(head_rows[0]):
             vfmt = "dominion_long_csv"
+        elif is_unlabeled_binary_cvr_rows(head_rows):
+            vfmt = "dominion_csv_4row"
         else:
             vfmt = "ess_cvr_csv"
 

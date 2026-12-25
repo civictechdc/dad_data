@@ -838,3 +838,92 @@ def test_p2_2_and_p2_3_long_multiseat_tx_writein_and_leading_blank_lines() -> No
         source_trust="unverified_third_party_mirror",
     )
     assert int(df_pad["votes"].sum()) == 2
+
+
+def test_r2_1_sibling_manifest_cache_not_poisoned_when_manifest_zip_runs_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from r2_silver_intake.cli import normalize_r2_archives as nra
+
+    sib_2_3 = nra._SIBLING_DOMINION_MANIFEST_GROUPS[0][1][0]
+    sib_55_57 = nra._SIBLING_DOMINION_MANIFEST_GROUPS[0][1][1]
+    att_10_13 = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__san_bernardino__Attachments-10_11_12_13_-_CVRs_California_-"
+        "_San_Bernardino_County_public_records_request_22-2777.zip"
+    )
+
+    def _make_manifest_zip(member_name: str, payload: dict[str, object]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(member_name, json.dumps(payload))
+        return buf.getvalue()
+
+    blobs = {
+        sib_2_3: _make_manifest_zip(
+            "CandidateManifest.json",
+            {"List": [{"Id": 101, "Description": "Alice"}]},
+        ),
+        sib_55_57: _make_manifest_zip(
+            "ElectionEventManifest.json",
+            {"List": [{"ElectionDate": "20201103", "Jurisdiction": "San Bernardino"}]},
+        ),
+    }
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.downloaded: list[str] = []
+
+        def download_to_file(self, key: str, dest: Path) -> None:
+            self.downloaded.append(key)
+            dest.write_bytes(blobs[key])
+
+    monkeypatch.setattr(nra, "_SIBLING_MANIFEST_CACHE", {})
+    monkeypatch.setattr(nra, "resolve_local_asset_path", lambda *a, **kw: None)
+    client = _FakeClient()
+
+    # Call with Attachments-2_3 FIRST: must still cache BOTH sibling manifest ZIPs,
+    # while excluding Attachments-2_3 only from its own returned sibling_manifest_r2_keys.
+    lookups_1, meta_1, keys_1 = nra._load_sibling_dominion_manifests(
+        sib_2_3,
+        client=client,
+        stage_dir=tmp_path,  # type: ignore[arg-type]
+    )
+    assert lookups_1 is not None and lookups_1[1] == {"101": "Alice"}
+    assert meta_1 == ("2020", "San Bernardino")
+    assert keys_1 == (sib_55_57,)
+
+    # Subsequent sibling must get the COMPLETE cached union without re-downloading.
+    lookups_2, meta_2, keys_2 = nra._load_sibling_dominion_manifests(
+        att_10_13,
+        client=client,
+        stage_dir=tmp_path,  # type: ignore[arg-type]
+    )
+    assert lookups_2 is not None and lookups_2[1] == {"101": "Alice"}
+    assert meta_2 == ("2020", "San Bernardino")
+    assert keys_2 == (sib_2_3, sib_55_57)
+    assert len(client.downloaded) == 2
+
+
+def test_r2_2_streaming_tail_sorted_binary_csv_over_8_rows() -> None:
+    from r2_silver_intake.intake.adapters.cvr_canonical import aggregate_cvr_delimited_lines
+
+    rows = [f"{i},968,0,{100 + i},,Early,1,0\n" for i in range(1, 13)]
+    rows.extend(
+        [
+            "CvrNumber,TabulatorNum,BatchId,RecordId,ImprintedId,CountingGroup,DEM,REP\n",
+            "Chaves General 2020,5.4.17.5,,,,,,\n",
+            ",,,,,,PRESIDENT (Vote For=1),PRESIDENT (Vote For=1)\n",
+            ",,,,,,JOSEPH R BIDEN,DONALD J TRUMP\n",
+        ]
+    )
+    df = aggregate_cvr_delimited_lines(iter(rows), source_r2_key="chavez_big_stream.csv")
+    assert set(df["vendor_format"]) == {"dominion_csv_4row"}
+    assert int(df["votes"].sum()) == 12
+    assert set(df["selection_name"]) == {"JOSEPH R BIDEN"}
+    assert set(df["party"]) == {"DEM"}
+
+    # Unlabeled binary stream with >8 rows and NO tail header must still fail closed.
+    no_tail = [f"{i},968,0,{100 + i},,Early,1,0\n" for i in range(1, 13)]
+    with pytest.raises(ValueError, match="headerless_unlabeled_binary_cvr"):
+        aggregate_cvr_delimited_lines(iter(no_tail), source_r2_key="unlabeled_big.csv")
