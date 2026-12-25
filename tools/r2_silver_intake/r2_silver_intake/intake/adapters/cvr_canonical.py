@@ -211,6 +211,7 @@ CVR_META_CONTEST_RE = re.compile(
 )
 
 _EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
+_DOMINION_MARK_DENSITY_RE = re.compile(r"\s*\(\s*\d+(?:\.\d+)?%\s*\)$")
 _RCV_CONTEST_RE = re.compile(r"\b(?:rcv|ranked[\s\-]?choice|rank)\b", re.IGNORECASE)
 _CUMULATIVE_CONTEST_RE = re.compile(r"\bcumulative\b", re.IGNORECASE)
 
@@ -223,6 +224,11 @@ def _unwrap_excel_formula(val: str) -> str:
         if m:
             return m.group(1).replace('""', '"').strip()
     return s
+
+
+def _normalize_cvr_mark_value(val: str) -> str:
+    """Unwrap Excel formula wrappers and strip Dominion 5.19+ optical mark-density suffixes."""
+    return _DOMINION_MARK_DENSITY_RE.sub("", _unwrap_excel_formula(val)).strip()
 
 
 def is_cvr_meta_column(name: str) -> bool:
@@ -482,7 +488,7 @@ def aggregate_dominion_4row_csv(
         for m in metas:
             if m.idx >= len(row):
                 continue
-            val = _unwrap_excel_formula(row[m.idx])
+            val = _normalize_cvr_mark_value(row[m.idx])
             low = val.lower()
             if not low or low == "0" or (val.isdigit() and int(val) == 0):
                 continue

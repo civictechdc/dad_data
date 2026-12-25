@@ -100,9 +100,9 @@ from r2_silver_intake.intake.adapters.tabular import (
     stream_tar_csv_bundle,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.pii_policy import classify_pii_columns
 from r2_silver_intake.intake.registry import (
     canonical_header_sig,
-    detect_pii_columns,
     normalize_col_name,
 )
 from r2_silver_intake.intake.schema_probe import (
@@ -989,12 +989,27 @@ def run_tabular_cluster_family(
                 ):
                     skipped.append({"r2_key": rk, "reason": "cvr_ballot_level_blocked"})
                     continue
-                pii_hits = detect_pii_columns(list(df.columns), entity_grain="voter_aggregate")
-                if pii_hits:
+                pii_cls = classify_pii_columns(
+                    list(df.columns),
+                    r2_key=rk,
+                    license_class=str(row.get("license_class") or ""),
+                    source_group=str(row.get("source_group") or ""),
+                )
+                if not pii_cls["admissible"]:
                     pii_quarantined_runtime.append(rk)
-                    skipped.append(
-                        {"r2_key": rk, "reason": f"pii_col_gate:{','.join(pii_hits[:3])}"}
+                    pii_hits = list(pii_cls.get("real_pii_cols") or [])
+                    reason_tok = (
+                        ",".join(pii_hits[:3])
+                        if pii_hits
+                        else str(pii_cls.get("reason") or "blocked")
                     )
+                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{reason_tok}"})
+                    continue
+                drop_cols = [c for c in (pii_cls.get("drop_cols") or ()) if c in df.columns]
+                if drop_cols:
+                    df = df.drop(columns=drop_cols)
+                if df.empty or len(df.columns) == 0:
+                    skipped.append({"r2_key": rk, "reason": "empty_table"})
                     continue
 
                 df, dropped_n = drop_subtotal_rows(df)

@@ -33,7 +33,16 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     _extract_source_crs_from_meta,
+    read_zip_member_head_bytes,
     stream_census_cd_pl_zip_duckdb,
+)
+from r2_silver_intake.intake.adapters.cvr_canonical import (
+    _DOMINION_VERSION_RE,
+    _unwrap_excel_formula,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    is_headerless_first_row,
+    strip_leading_hash_header,
 )
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
@@ -391,10 +400,22 @@ def _read_csv_checked_once(
     else:
         kwargs["header"] = header
 
+    eff_text_for_pandas = text
+    if names is None and header == 0:
+        raw_lines_hdr = text.splitlines(keepends=True)
+        hdr_pos = max(int(skiprows), 0)
+        if hdr_pos < len(raw_lines_hdr) and re.match(r'^\s*#+(?=")', raw_lines_hdr[hdr_pos]):
+            raw_lines_hdr[hdr_pos] = re.sub(r'^\s*#+(?=")', "", raw_lines_hdr[hdr_pos], count=1)
+            eff_text_for_pandas = "".join(raw_lines_hdr)
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
-            df = pd.read_csv(io.StringIO(text), **kwargs)
+            df = pd.read_csv(io.StringIO(eff_text_for_pandas), **kwargs)
+        if names is None and header == 0 and len(df.columns) > 0:
+            cols_clean = list(df.columns)
+            cols_clean[0] = strip_leading_hash_header(str(cols_clean[0]))
+            df.columns = cols_clean
         return df, 0
     except (pd.errors.ParserError, pd.errors.ParserWarning) as exc:
         if bad_rows_allowed <= 0:
@@ -412,7 +433,8 @@ def _read_csv_checked_once(
             seen_hdr: dict[str, int] = {}
             expected_cols = []
             for i, raw_col in enumerate(non_empty_rows[0]):
-                base = str(raw_col) or f"Unnamed: {i}"
+                cleaned_col = strip_leading_hash_header(raw_col) if i == 0 else str(raw_col)
+                base = cleaned_col or f"Unnamed: {i}"
                 cnt = seen_hdr.get(base, 0)
                 seen_hdr[base] = cnt + 1
                 expected_cols.append(base if cnt == 0 else f"{base}.{cnt}")
@@ -537,15 +559,31 @@ def read_delimited_text_checked(
     if ov is not None and ov.header_rows:
         eff_skip = max(int(ov.header_rows[0]), 0)
     elif has_header:
-        if delimiter:
-            eff_skip = max(int(header_row_index), 0)
-        else:
-            raw_non_empty_indices = [i for i, ln in enumerate(text.splitlines()) if ln.strip()]
-            probe_idx = max(int(probe.header_row_index), 0)
+        raw_lines_all = text.splitlines()
+        raw_non_empty_indices = [i for i, ln in enumerate(raw_lines_all) if ln.strip()]
+        probe_idx = max(int(probe.header_row_index), 0)
+        caller_idx = max(int(header_row_index), 0)
+        if probe_idx > 0 or caller_idx == 0:
             eff_skip = (
                 raw_non_empty_indices[probe_idx]
                 if probe_idx < len(raw_non_empty_indices)
                 else probe_idx
+            )
+        else:
+            use_caller = False
+            if caller_idx < len(raw_lines_all) and raw_lines_all[caller_idx].strip():
+                cand_row = next(csv.reader([raw_lines_all[caller_idx]], delimiter=eff_delim), [])
+                next_row: list[str] | None = None
+                for j in range(caller_idx + 1, len(raw_lines_all)):
+                    if raw_lines_all[j].strip():
+                        next_row = next(csv.reader([raw_lines_all[j]], delimiter=eff_delim), [])
+                        break
+                if cand_row and not is_headerless_first_row(cand_row, next_row):
+                    use_caller = True
+            eff_skip = (
+                caller_idx
+                if use_caller
+                else (raw_non_empty_indices[0] if raw_non_empty_indices else 0)
             )
     else:
         eff_skip = 0
@@ -588,9 +626,11 @@ def read_delimited_text_checked(
         while hdr_idx < len(raw_lines) and not raw_lines[hdr_idx].strip():
             hdr_idx += 1
         if hdr_idx < len(raw_lines):
-            hdr_rows = list(csv.reader([raw_lines[hdr_idx]], delimiter=eff_delim))
+            hdr_line = re.sub(r'^\s*#+(?=")', "", raw_lines[hdr_idx], count=1)
+            hdr_rows = list(csv.reader([hdr_line], delimiter=eff_delim))
             hdr_cols = [c.strip() for c in (hdr_rows[0] if hdr_rows else [])]
             if hdr_cols:
+                hdr_cols[0] = strip_leading_hash_header(hdr_cols[0])
                 synth_col = "__r2_trailing_empty__"
                 body_lines = [ln for ln in raw_lines[hdr_idx + 1 :] if ln.strip()]
                 body_txt = "\n".join(body_lines)
@@ -1298,6 +1338,19 @@ def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tu
     delim = probe.delimiter or ","
     if probe.vendor_hint == "dominion_csv_4row" or probe.header_row_span >= 3:
         return "dominion_csv_4row", delim
+    first_non_empty = next((ln for ln in lines if ln.strip()), "")
+    if first_non_empty:
+        try:
+            r0 = next(csv.reader([first_non_empty], delimiter=delim), [])
+        except csv.Error:
+            r0 = []
+        r0_non_empty = sum(1 for c in r0 if c.strip())
+        if (
+            len(r0) >= 2
+            and _DOMINION_VERSION_RE.match(_unwrap_excel_formula(r0[1]).strip())
+            and r0_non_empty <= 5
+        ):
+            return "dominion_csv_4row", delim
     return "ess_cvr_csv", delim
 
 
@@ -1324,10 +1377,9 @@ def sniff_cvr_zip_vendor_format(zip_path_or_bytes: Path | bytes) -> str:
                 return "hart_or_nist_xml"
             for name in names[:15]:
                 nl = name.lower()
-                if nl.endswith((".csv", ".tsv", ".txt")):
+                if nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".csv.bz2")):
                     try:
-                        with zf.open(name, "r") as fh:
-                            sample = fh.read(16_384)
+                        sample = read_zip_member_head_bytes(zf, name)
                         txt = decode_text_bytes(sample)
                         vfmt, _ = sniff_cvr_format_from_lines(txt.splitlines(), r2_key=name)
                         if vfmt == "dominion_csv_4row":

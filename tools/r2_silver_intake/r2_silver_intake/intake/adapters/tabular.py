@@ -18,6 +18,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
+from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
 from r2_silver_intake.intake.schema_probe import (
     CsvDialectProbe,
     probe_csv_dialect_and_header,
@@ -967,11 +968,61 @@ def split_arlo_sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+_LEADING_HASH_HEADER_RE = re.compile(r'^#+(?:\s*"([A-Za-z_][^"]*)"|([A-Za-z_][A-Za-z0-9_.\-]*))$')
+_PARQUET_FORBIDDEN_CVR_COLS: frozenset[str] = frozenset(
+    {
+        "cvr_guid",
+        "cvr_number",
+        "cvrnumber",
+        "cvr_id",
+        "cast_vote_record",
+        "cast_vote_record_id",
+        "tabulator_cvr",
+        "tabulator_num",
+        "tabulatornum",
+        "imprinted_id",
+        "imprintedid",
+        "ballot_serial",
+        "ballot_sequence",
+        "record_id_ballot",
+        "unique_voting_identifier",
+        "voting_session_identifier",
+        "ballot_internal_uuid",
+        "original_ballot_exception",
+        "remaining_ballot_exception",
+    }
+)
+_PARQUET_SHEET_ID_COOCCUR_COLS: frozenset[str] = frozenset(
+    {
+        "vote_mode",
+        "contest_code",
+        "option_code",
+        "marks",
+        "batch_sequence",
+        "precinct_split",
+    }
+)
+
+
+def strip_leading_hash_header(col: str) -> str:
+    """Strip comment-style leading ``#`` before an identifier/quote on column 0.
+
+    Turns e.g. ``#"Precinct_Name"`` or ``#Precinct_Name`` into ``Precinct_Name`` while
+    leaving genuine hash headers such as ``#``, ``#1``, or ``# of Votes`` intact.
+    """
+    s = str(col).strip()
+    m = _LEADING_HASH_HEADER_RE.match(s)
+    if m is None:
+        return s
+    return (m.group(1) or m.group(2) or s).strip()
+
+
 def _make_unique_col_names(cols: Sequence[str]) -> list[str]:
     seen: Counter[str] = Counter()
     out: list[str] = []
     for idx, c in enumerate(cols):
-        base = c.strip() if c.strip() else f"col_{idx}"
+        cleaned = strip_leading_hash_header(c) if idx == 0 else c.strip()
+        base = cleaned if cleaned else f"col_{idx}"
         seen[base] += 1
         out.append(base if seen[base] == 1 else f"{base}.{seen[base] - 1}")
     return out
@@ -1043,6 +1094,27 @@ def read_csv_text_strict(
         data_rows = non_blank_rows[hdr_idx + 1 :]
         expected_width = len(header_row)
         col_names = _make_unique_col_names(header_row)
+        # Fold 2-row party/group CSV subheaders (e.g. MA PD43+ exports).
+        if (
+            len(data_rows) >= 2
+            and len(data_rows[0]) <= expected_width
+            and data_rows[0]
+            and data_rows[0][0].strip() == ""
+            and any(c.strip() for c in data_rows[0])
+            and all(not _is_pure_number_cell(c) for c in data_rows[0] if c.strip())
+            and (
+                len(data_rows[1]) == expected_width
+                or (len(data_rows[1]) == expected_width + 1 and data_rows[1][-1].strip() == "")
+            )
+        ):
+            folded_cols = list(col_names)
+            for j, raw_sub in enumerate(data_rows[0]):
+                sub_j = raw_sub.strip()
+                if sub_j and sub_j.lower() not in folded_cols[j].lower():
+                    folded_cols[j] = f"{folded_cols[j]} ({sub_j})"
+            col_names = _make_unique_col_names(folded_cols)
+            data_rows = data_rows[1:]
+            header_rows += 1
     else:
         banner_rows = 0
         header_rows = 0
@@ -1050,7 +1122,14 @@ def read_csv_text_strict(
         expected_width = len(data_rows[0])
         col_names = [f"col_{i}" for i in range(expected_width)]
 
-    align_trailing = info.has_trailing_comma and eff_has_header
+    sample_data = data_rows[:20]
+    data_has_trailing_comma = (
+        eff_has_header
+        and bool(sample_data)
+        and sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
+        >= max(1, int(0.9 * len(sample_data)))
+    )
+    align_trailing = (info.has_trailing_comma or data_has_trailing_comma) and eff_has_header
     accepted: list[list[str]] = []
     bad_rows = 0
     bad_samples: list[str] = []
@@ -1115,6 +1194,7 @@ def stream_tar_csv_bundle(
     member_filter: Callable[[str], bool] | None = None,
     max_members: int = 0,
     max_bad_rows: int = 0,
+    max_parquet_rows: int = 250_000,
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """Stream tabular members inside ``.tar`` / ``.tar.gz`` without unpacking the whole archive.
 
@@ -1171,7 +1251,31 @@ def stream_tar_csv_bundle(
 
             if is_parquet:
                 try:
-                    pdf = pq.read_table(io.BytesIO(raw)).to_pandas()
+                    pf = pq.ParquetFile(io.BytesIO(raw))
+                    col_norm = {normalize_policy_col_name(c) for c in pf.schema_arrow.names}
+                    if (col_norm & _PARQUET_FORBIDDEN_CVR_COLS) or (
+                        "sheet_id" in col_norm and (col_norm & _PARQUET_SHEET_ID_COOCCUR_COLS)
+                    ):
+                        skipped.append(
+                            {
+                                "member": member.name,
+                                "reason": "ballot_level_cvr_parquet_blocked",
+                            }
+                        )
+                        continue
+                    num_rows = int(pf.metadata.num_rows) if pf.metadata is not None else 0
+                    if max_parquet_rows > 0 and num_rows > max_parquet_rows:
+                        skipped.append(
+                            {
+                                "member": member.name,
+                                "reason": f"parquet_exceeds_row_cap:{num_rows}",
+                            }
+                        )
+                        continue
+                    if num_rows == 0:
+                        skipped.append({"member": member.name, "reason": "zero_rows"})
+                        continue
+                    pdf = pf.read().to_pandas()
                     if pdf.empty:
                         skipped.append({"member": member.name, "reason": "zero_rows"})
                         continue

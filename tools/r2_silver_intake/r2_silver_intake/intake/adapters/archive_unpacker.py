@@ -52,6 +52,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     extract_pdf_document,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    _looks_like_delimited_text_bytes,
     drop_subtotal_rows,
     is_headerless_first_row,
     read_excel_workbook_calamine,
@@ -1775,6 +1776,79 @@ def detect_fixed_width_colspecs(
     return colspecs
 
 
+_NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
+    {
+        "readme",
+        "license",
+        "notice",
+        "changelog",
+        "copying",
+        "authors",
+        "hash",
+        "manifest",
+    }
+)
+
+
+def read_zip_member_head_bytes(
+    zf: zipfile.ZipFile,
+    member_name: str,
+    *,
+    max_lines: int = 10,
+    max_bytes: int = 524_288,
+    line_limit: int = 131_072,
+) -> bytes:
+    """Read up to ``max_lines`` lines (capped at ``max_bytes``) from a ZIP member.
+
+    Handles plain, gzip, and bz2 streams safely so ultra-wide multi-row Dominion CVR headers
+    (>30 KiB per line) are never truncated before Row 3.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(member_name, "r") as raw_fh:
+        magic = raw_fh.read(3)
+        if not magic:
+            return b""
+        if magic[:2] == b"\x1f\x8b":
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            buf = dec.decompress(magic, max_bytes)
+            while len(buf) < max_bytes and buf.count(b"\n") < max_lines:
+                more = raw_fh.read(min(65_536, max_bytes))
+                if not more:
+                    break
+                buf += dec.decompress(more, max_bytes - len(buf))
+                if dec.eof:
+                    break
+            return buf
+        if magic[:3] == b"BZh":
+            dec_b = bz2.BZ2Decompressor()
+            buf = dec_b.decompress(magic, max_length=max_bytes)
+            while len(buf) < max_bytes and buf.count(b"\n") < max_lines:
+                more = raw_fh.read(min(65_536, max_bytes))
+                if not more:
+                    break
+                buf += dec_b.decompress(more, max_length=max_bytes - len(buf))
+                if dec_b.eof:
+                    break
+            return buf
+        if magic[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            return magic + raw_fh.read(max(max_bytes - len(magic), 0))
+        first_rem = min(line_limit, max_bytes) - len(magic)
+        line = magic + (raw_fh.readline(first_rem) if first_rem > 0 else b"")
+        chunks.append(line)
+        total += len(line)
+        for _ in range(max_lines - 1):
+            remaining = max_bytes - total
+            if remaining <= 0:
+                break
+            nxt = raw_fh.readline(min(line_limit, remaining))
+            if not nxt:
+                break
+            chunks.append(nxt)
+            total += len(nxt)
+    return b"".join(chunks)
+
+
 def _peek_compressed_member_format(raw_head: bytes, magic_fmt: str, member_name: str = "") -> str:
     """Decompress a prefix of a gzip/bz2 stream and sniff its inner format."""
     decompressed = b""
@@ -1925,13 +1999,26 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                     tabular_members.append(name)
             elif ext not in _KNOWN_NON_TABULAR_EXTS:
                 # Truncated POSIX 100-char names / unknown exts: sniff magic bytes (incl. gz/bz2).
+                if base in _NON_TABULAR_BASENAMES or base_no_comp in _NON_TABULAR_BASENAMES:
+                    continue
                 try:
                     with zf.open(name, "r") as fh:
                         head_b = fh.read(32_768)
                     mfmt = sniff_member_format_by_magic(head_b, member_name=name)
+                    sniff_b = head_b
                     if mfmt in ("gzip", "bz2"):
+                        orig_fmt = mfmt
                         mfmt = _peek_compressed_member_format(head_b, mfmt, member_name=name)
-                    if mfmt in ("parquet", "xlsx", "xls", "text"):
+                        if mfmt == "text":
+                            if orig_fmt == "gzip":
+                                dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                                sniff_b = dec.decompress(head_b, 32_768)
+                            else:
+                                dec_b = bz2.BZ2Decompressor()
+                                sniff_b = dec_b.decompress(head_b, max_length=32_768)
+                    if mfmt in ("parquet", "xlsx", "xls"):
+                        tabular_members.append(name)
+                    elif mfmt == "text" and _looks_like_delimited_text_bytes(sniff_b):
                         tabular_members.append(name)
                     elif mfmt == "geojson":
                         geojson_members.append(name)
@@ -1952,12 +2039,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 continue
             peeked_tab += 1
             try:
-                with zf.open(name, "r") as fh:
-                    raw_head = fh.read(32_768)
-                if raw_head[:2] == b"\x1f\x8b":
-                    raw_head = gzip.decompress(raw_head)
-                elif raw_head[:3] == b"BZh":
-                    raw_head = bz2.decompress(raw_head)
+                raw_head = read_zip_member_head_bytes(zf, name)
                 txt = decode_text_bytes(raw_head)
                 if _text_sample_looks_cvr(txt):
                     cvr_members.append(name)
@@ -2026,6 +2108,11 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         selected_members = sorted(
             set(cvr_members or preflib_members or tabular_members or json_members or xml_members)
         )
+    elif json_members and (
+        len(json_members) >= 10 and len(json_members) > 5 * len(tabular_members)
+    ):
+        kind = "json_zip"
+        selected_members = sorted(geojson_members or json_members)
     elif tabular_members:
         kind = "tabular_zip"
         selected_members = sorted(tabular_members)

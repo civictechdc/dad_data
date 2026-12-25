@@ -1397,8 +1397,44 @@ def _flatten_row_dicts(
     return out
 
 
+def _try_unwrap_singleton_row(
+    flat_rows: list[dict[str, Any]],
+    *,
+    drop_norm: frozenset[str],
+    _depth: int,
+) -> tuple[list[str], list[dict[str, Any]]] | None:
+    """Unwrap a 1-row wrapper dict whose nested ``list[dict]`` holds the real child records."""
+    if len(flat_rows) != 1 or not isinstance(flat_rows[0], dict) or _depth >= 3:
+        return None
+    only_row = flat_rows[0]
+    has_nested_list_dict = any(
+        isinstance(v, list) and v and any(isinstance(it, dict) for it in v)
+        for v in only_row.values()
+    )
+    if not has_nested_list_dict:
+        return None
+    sub_cols, sub_rows, sub_fallback = _extract_tabular_records(
+        only_row, drop_norm=drop_norm, _depth=_depth + 1
+    )
+    if sub_fallback or len(sub_rows) < 2 or not sub_cols:
+        return None
+    parent_scalars = {k: v for k, v in only_row.items() if not isinstance(v, (dict, list))}
+    if not parent_scalars:
+        return sub_cols, sub_rows
+    enriched: list[dict[str, Any]] = []
+    for child in sub_rows:
+        merged = dict(child)
+        for pk, pv in parent_scalars.items():
+            dest_k = pk if pk not in merged else f"parent_{pk}"
+            if dest_k not in merged:
+                merged[dest_k] = pv
+        enriched.append(merged)
+    cols = list(dict.fromkeys(k for r in enriched for k in r))
+    return cols, enriched
+
+
 def _extract_tabular_records(
-    obj: Any, *, drop_norm: frozenset[str]
+    obj: Any, *, drop_norm: frozenset[str], _depth: int = 0
 ) -> tuple[list[str], list[dict[str, Any]], bool]:
     """Extract ``(columns, rows, used_fallback)`` from Census, BEA, HUD, FVAP, TopoJSON, or JSON."""
     # 1. Census API array-of-arrays: [["NAME", "B01001_001E"], ["Alabama", "5024279"], ...]
@@ -1510,6 +1546,9 @@ def _extract_tabular_records(
         if isinstance(val, list) and val and isinstance(val[0], dict):
             dict_rows = [r for r in val if isinstance(r, dict)]
             flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
+            unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
+            if unwrapped is not None:
+                return unwrapped[0], unwrapped[1], False
             cols = list(dict.fromkeys(k for r in flat_rows for k in r))
             return cols, flat_rows, False
 
@@ -1562,6 +1601,9 @@ def _extract_tabular_records(
                 best_list = cand
     if best_list:
         flat_rows = _flatten_row_dicts(best_list, drop_norm=drop_norm)
+        unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
+        if unwrapped is not None:
+            return unwrapped[0], unwrapped[1], False
         cols = list(dict.fromkeys(k for r in flat_rows for k in r))
         return cols, flat_rows, False
 
@@ -1639,8 +1681,7 @@ def parse_structured_json_table(
         {col: _serialize_cell(rec.get(col), drop_norm) for col in raw_cols} for rec in records
     ]
     if (
-        used_fallback
-        and len(serialized_rows) == 1
+        len(serialized_rows) == 1
         and reject_oversized_single_row_bytes is not None
         and reject_oversized_single_row_bytes > 0
     ):
