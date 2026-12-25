@@ -126,6 +126,7 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    _member_basename_lower,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
     aggregate_dominion_4row_csv,
@@ -1934,7 +1935,7 @@ def _parse_private_cvr_zip(
     with zipfile.ZipFile(zip_path, "r") as zf:
         clean_names = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         for name in clean_names:
-            base = name.rsplit("/", 1)[-1].lower()
+            base = _member_basename_lower(name)
             if base == "contestmanifest.json":
                 _merge_dominion_manifest_dict(zf.read(name), contests)
             elif base == "candidatemanifest.json":
@@ -1965,8 +1966,8 @@ def _parse_private_cvr_zip(
 
         merged_lookups = (contests, candidates, precincts, groups)
         for idx, name in enumerate(clean_names):
-            low = name.lower()
-            base = low.rsplit("/", 1)[-1]
+            low = name.replace("\\", "/").lower()
+            base = _member_basename_lower(name)
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
             if "manifest" in base and base_no_comp.endswith(".json"):
                 continue

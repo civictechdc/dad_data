@@ -89,6 +89,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
     _load_dominion_zip_lookups,
+    _member_basename_lower,
     _sheet_looks_dominion_4row,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
@@ -1135,8 +1136,8 @@ def _stream_cvr_zip_path(
             if info.is_dir():
                 continue
             name = info.filename
-            nl = name.lower()
-            base = nl.rsplit("/", 1)[-1]
+            nl = name.replace("\\", "/").lower()
+            base = _member_basename_lower(name)
             if nl.startswith("__macosx/") or base.startswith("."):
                 continue
             if detect_pii_zip_members([name]):
@@ -1311,8 +1312,8 @@ def _stream_cvr_tar_path(
         for idx, member in enumerate(tf):
             if not member.isfile():
                 continue
-            nl = member.name.lower()
-            base = nl.rsplit("/", 1)[-1]
+            nl = member.name.replace("\\", "/").lower()
+            base = _member_basename_lower(member.name)
             if base.startswith(".") or detect_pii_zip_members([member.name]):
                 continue
             if base in (
@@ -1322,17 +1323,20 @@ def _stream_cvr_tar_path(
                 "countinggroupmanifest.json",
                 "ballottypemanifest.json",
             ):
-                fh = tf.extractfile(member)
-                if fh is not None:
-                    raw_m = fh.read()
-                    if base == "contestmanifest.json":
-                        _merge_manifest(raw_m, c_map)
-                    elif base == "candidatemanifest.json":
-                        _merge_manifest(raw_m, cand_map)
-                    elif base == "precinctportionmanifest.json":
-                        _merge_manifest(raw_m, p_map)
-                    else:
-                        _merge_manifest(raw_m, cg_map)
+                try:
+                    fh = tf.extractfile(member)
+                    if fh is not None:
+                        raw_m = fh.read()
+                        if base == "contestmanifest.json":
+                            _merge_manifest(raw_m, c_map)
+                        elif base == "candidatemanifest.json":
+                            _merge_manifest(raw_m, cand_map)
+                        elif base == "precinctportionmanifest.json":
+                            _merge_manifest(raw_m, p_map)
+                        else:
+                            _merge_manifest(raw_m, cg_map)
+                except Exception:
+                    continue
                 continue
             if any(m in base for m in _CVR_SKIP_MEMBER_MARKERS) and not nl.endswith(".zip"):
                 continue

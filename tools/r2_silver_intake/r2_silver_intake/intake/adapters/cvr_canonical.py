@@ -35,6 +35,7 @@ import tempfile
 from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 import pandas as pd
 import pyarrow as pa
@@ -898,8 +899,19 @@ _TRUTHY_VOTE_TOKENS = frozenset({"1", "yes", "y", "true", "x", "selected"})
 _FALSY_VOTE_TOKENS = frozenset({"0", "no", "n", "false", ""})
 
 
-def _parse_nonneg_int(raw_val: str | None) -> int:
-    txt = (raw_val or "").strip()
+def _member_basename_lower(name: str) -> str:
+    """Return lowercased archive member basename, normalizing Windows backslashes."""
+    return name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _parse_nonneg_int(raw_val: Any) -> int:
+    if raw_val is None or isinstance(raw_val, bool):
+        return 0
+    if isinstance(raw_val, int):
+        return raw_val if raw_val > 0 else 0
+    if not isinstance(raw_val, str):
+        return 0
+    txt = raw_val.strip()
     if not txt:
         return 0
     try:
@@ -1297,7 +1309,7 @@ def parse_dominion_election_event_manifest(
 def _load_dominion_event_metadata(zf: zipfile.ZipFile) -> tuple[str, str]:
     """Read ``ElectionEventManifest.json`` from a Dominion CVR ZIP when present."""
     for mname in zf.namelist():
-        base = mname.rsplit("/", 1)[-1].lower()
+        base = _member_basename_lower(mname)
         if base == "electioneventmanifest.json":
             try:
                 return parse_dominion_election_event_manifest(zf.read(mname))
@@ -1386,8 +1398,8 @@ def accumulate_dominion_json_cvr_into(
                     continue
                 cid = str(contest.get("Id") or contest.get("ContestId") or "")
                 cname = c_map.get(cid, str(contest.get("Description") or cid))
-                overvotes = int(contest.get("Overvotes") or 0)
-                undervotes = int(contest.get("Undervotes") or 0)
+                overvotes = _parse_nonneg_int(contest.get("Overvotes"))
+                undervotes = _parse_nonneg_int(contest.get("Undervotes"))
                 if overvotes > 0:
                     raw_counts[(prec, btype, cname, "OVERVOTE", "", True, False, False, None)] += (
                         overvotes
@@ -1856,7 +1868,7 @@ def _load_dominion_zip_lookups(
                 target[str(it["Id"])] = str(it.get("Description") or it.get("Name") or it["Id"])
 
     for mname in zf.namelist():
-        base = mname.rsplit("/", 1)[-1].lower()
+        base = _member_basename_lower(mname)
         if base == "contestmanifest.json":
             _fill(mname, contests)
         elif base == "candidatemanifest.json":
@@ -1923,7 +1935,7 @@ def aggregate_cvr_zip_bytes(
                 except (ValueError, json.JSONDecodeError, OSError, UnicodeDecodeError):
                     continue
         for name in zf.namelist():
-            nl = name.lower()
+            nl = name.replace("\\", "/").lower()
             if nl.endswith("/") or nl.startswith("__macosx/"):
                 continue
             if is_cvr_lookup_member(name):
@@ -1947,21 +1959,49 @@ def aggregate_cvr_zip_bytes(
                     )
                 finally:
                     tmp_xlsx.unlink(missing_ok=True)
-            elif vendor_format == "hart_or_nist_xml" and nl.endswith(".xml"):
-                accumulate_nist_or_hart_xml_into(zf.read(name), xml_counts)
-            elif vendor_format == "dominion_json_cvr" and nl.endswith(".json"):
-                base = nl.rsplit("/", 1)[-1]
+            elif vendor_format == "hart_or_nist_xml" and nl.endswith(
+                (".xml", ".xml.gz", ".xml.bz2")
+            ):
+                try:
+                    raw_xml = zf.read(name)
+                    if nl.endswith(".gz") or raw_xml[:2] == b"\x1f\x8b":
+                        raw_xml = gzip.decompress(raw_xml)
+                    elif nl.endswith(".bz2") or raw_xml[:3] == b"BZh":
+                        raw_xml = bz2.decompress(raw_xml)
+                    accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                except ValueError as exc:
+                    if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                        raise
+                    continue
+                except (ET.ParseError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
+                    continue
+            elif vendor_format == "dominion_json_cvr" and nl.endswith(
+                (".json", ".json.gz", ".json.bz2")
+            ):
+                base = _member_basename_lower(name)
                 if "manifest" in base:
                     continue
-                hint_label, hint_jur = accumulate_dominion_json_cvr_into(
-                    zf.read(name),
-                    dom_raw_counts,
-                    dom_ranks_by_contest,
-                    contest_lookup=c_map,
-                    candidate_lookup=cand_map,
-                    precinct_lookup=p_map,
-                    counting_group_lookup=cg_map,
-                )
+                try:
+                    raw_json = zf.read(name)
+                    if nl.endswith(".gz") or raw_json[:2] == b"\x1f\x8b":
+                        raw_json = gzip.decompress(raw_json)
+                    elif nl.endswith(".bz2") or raw_json[:3] == b"BZh":
+                        raw_json = bz2.decompress(raw_json)
+                    hint_label, hint_jur = accumulate_dominion_json_cvr_into(
+                        raw_json,
+                        dom_raw_counts,
+                        dom_ranks_by_contest,
+                        contest_lookup=c_map,
+                        candidate_lookup=cand_map,
+                        precinct_lookup=p_map,
+                        counting_group_lookup=cg_map,
+                    )
+                except ValueError as exc:
+                    if any(tok in str(exc) for tok in ("pii", "Refusing", "Unsafe")):
+                        raise
+                    continue
+                except (json.JSONDecodeError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
+                    continue
                 if not dom_election_hint and hint_label:
                     dom_election_hint = hint_label
                 if not dom_jur_hint and hint_jur:

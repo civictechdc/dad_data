@@ -2494,36 +2494,54 @@ def test_cvr_zip_hart_xml_parity_and_corrupt_skip(tmp_path: Path) -> None:
     pd.testing.assert_frame_equal(_sort_cvr_df(got_df), _sort_cvr_df(expected_df))
     assert int(got_df["votes"].sum()) == 5
 
-    plain_buf = io.BytesIO()
-    with zipfile.ZipFile(plain_buf, "w") as zf:
-        for name, raw in xml_items:
-            zf.writestr(name, raw)
-    expected_plain = _sanitize_cvr_frame(
-        pd.concat(
-            [
-                aggregate_nist_or_hart_xml(
-                    raw,
-                    source_r2_key="raw/tx/hart_plain.zip",
-                    source_sha256="2" * 64,
-                    jurisdiction_name="TX",
-                    election_label="2024",
-                    reconciled_vs_official=False,
-                )
-                for _, raw in xml_items
-            ],
-            ignore_index=True,
-        ),
-        source_trust="unverified_third_party_mirror",
-    )
     got_bytes_df = aggregate_cvr_zip_bytes(
-        plain_buf.getvalue(),
-        source_r2_key="raw/tx/hart_plain.zip",
+        zip_with_gz_and_corrupt.read_bytes(),
+        source_r2_key="raw/tx/hart_mixed.zip",
         vendor_format="hart_or_nist_xml",
+        source_sha256="1" * 64,
+        jurisdiction_name="TX",
+        election_label="2024",
+    )
+    pd.testing.assert_frame_equal(_sort_cvr_df(got_bytes_df), _sort_cvr_df(expected_df))
+
+    # Corrupt JSON + gzipped Dominion JSON inside aggregate_cvr_zip_bytes skips corrupt cleanly.
+    bad_json_buf = io.BytesIO()
+    good_dom = {
+        "Sessions": [
+            {
+                "CountingGroupId": "Mail",
+                "Original": {
+                    "PrecinctPortionId": "P1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {
+                                    "Id": 7,
+                                    "Description": "Governor",
+                                    "Marks": [
+                                        {"CandidateId": 71, "Description": "Ada", "IsVote": True}
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    with zipfile.ZipFile(bad_json_buf, "w") as zf:
+        zf.writestr("bad.json", b"{not valid json")
+        zf.writestr("good.json.gz", gzip.compress(json.dumps(good_dom).encode("utf-8")))
+    got_dom_bytes = aggregate_cvr_zip_bytes(
+        bad_json_buf.getvalue(),
+        source_r2_key="raw/tx/dom_corrupt_mix.zip",
+        vendor_format="dominion_json_cvr",
         source_sha256="2" * 64,
         jurisdiction_name="TX",
         election_label="2024",
     )
-    pd.testing.assert_frame_equal(_sort_cvr_df(got_bytes_df), _sort_cvr_df(expected_plain))
+    assert int(got_dom_bytes["votes"].sum()) == 1
+    assert set(got_dom_bytes["selection_name"]) == {"Ada"}
 
 
 def test_cvr_zip_dominion_json_cross_file_rcv_manifest_and_macomb(tmp_path: Path) -> None:
@@ -2828,3 +2846,153 @@ def test_cvr_zip_5000_hart_xml_benchmark(tmp_path: Path) -> None:
     elapsed = time.perf_counter() - t0
     assert int(df["votes"].sum()) == 5000
     assert elapsed < 3.0, f"Expected 5000-member Hart XML ZIP in <3.0s, took {elapsed:.2f}s"
+
+
+def test_cvr_dominion_malformed_counts_windows_paths_and_corrupt_tar_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from r2_silver_intake.cli.normalize_r2_chunked import _stream_cvr_tar_path, _stream_cvr_zip_path
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _parse_private_cvr_zip
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        aggregate_cvr_zip_bytes,
+        aggregate_dominion_json_cvr,
+    )
+
+    # P2 #2: malformed Overvotes / Undervotes ("N/A", {}) parse cleanly as 0.
+    malformed_dom = {
+        "Sessions": [
+            {
+                "CountingGroupId": "Mail",
+                "Original": {
+                    "PrecinctPortionId": "P1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {
+                                    "Id": 1,
+                                    "Description": "Mayor",
+                                    "Overvotes": "N/A",
+                                    "Undervotes": {},
+                                    "Marks": [
+                                        {"CandidateId": 11, "Description": "Alice", "IsVote": True}
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    df_mal = aggregate_dominion_json_cvr(malformed_dom, source_r2_key="raw/test/mal.json")
+    assert int(df_mal["votes"].sum()) == 1
+    assert set(df_mal["selection_name"]) == {"Alice"}
+
+    # P2 #3: Windows-style backslash paths resolve manifests and parse cleanly.
+    win_zip = tmp_path / "win_paths.zip"
+    dom_doc = {
+        "Sessions": [
+            {
+                "CountingGroupId": "Mail",
+                "Original": {
+                    "PrecinctPortionId": "P1",
+                    "Cards": [
+                        {
+                            "Contests": [
+                                {
+                                    "Id": 42,
+                                    "Marks": [{"CandidateId": 420, "IsVote": True}],
+                                }
+                            ]
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    with zipfile.ZipFile(win_zip, "w") as zf:
+        zf.writestr(
+            r"sub\ContestManifest.json",
+            json.dumps({"List": [{"Id": 42, "Description": "Assessor"}]}),
+        )
+        zf.writestr(
+            r"sub\CandidateManifest.json",
+            json.dumps({"List": [{"Id": 420, "Description": "Jordan"}]}),
+        )
+        zf.writestr(r".\dir\CvrExport_0.json", json.dumps(dom_doc))
+        zf.writestr(r".\dir\ballot.xml", _make_hart_verity_xml("P1", "Mail", "Taylor"))
+
+    tmp_work = tmp_path / "win_work"
+    tmp_work.mkdir()
+    for got in (
+        parse_cvr_zip(win_zip, source_r2_key="raw/test/win_paths.zip"),
+        _stream_cvr_zip_path(
+            win_zip,
+            source_r2_key="raw/test/win_paths.zip",
+            source_sha256="6" * 64,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_work,
+        ),
+        _parse_private_cvr_zip(
+            win_zip,
+            source_r2_key="raw/test/win_paths.zip",
+            source_sha256="6" * 64,
+            state_abbr="WA",
+            cycle=2024,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_work,
+        ),
+    ):
+        dom_rows = got.loc[got["vendor_format"] == "dominion_json_cvr"]
+        assert set(dom_rows["contest_name"]) == {"Assessor"}
+        assert set(dom_rows["selection_name"]) == {"Jordan"}
+        xml_rows = got.loc[got["vendor_format"] == "hart_or_nist_xml"]
+        assert int(xml_rows["votes"].sum()) == 1
+
+    got_bytes_dom = aggregate_cvr_zip_bytes(
+        win_zip.read_bytes(),
+        source_r2_key="raw/test/win_paths.zip",
+        vendor_format="dominion_json_cvr",
+    )
+    assert set(got_bytes_dom["contest_name"]) == {"Assessor"}
+    assert set(got_bytes_dom["selection_name"]) == {"Jordan"}
+    got_bytes_xml = aggregate_cvr_zip_bytes(
+        win_zip.read_bytes(),
+        source_r2_key="raw/test/win_paths.zip",
+        vendor_format="hart_or_nist_xml",
+    )
+    assert int(got_bytes_xml["votes"].sum()) == 1
+
+    # P2 #4: corrupt/unreadable TAR manifest skips cleanly without aborting healthy members.
+    tar_path = tmp_path / "corrupt_manifest.tar.gz"
+    xml_raw = _make_hart_verity_xml("P1", "Mail", "Morgan")
+    bad_manifest = b'{"List": [{"Id": 1, "Description": "Bad"}]}'
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for mname, payload in (("ContestManifest.json", bad_manifest), ("ballot.xml", xml_raw)):
+            ti = tarfile.TarInfo(name=mname)
+            ti.size = len(payload)
+            tf.addfile(ti, io.BytesIO(payload))
+
+    orig_extractfile = tarfile.TarFile.extractfile
+
+    def _failing_manifest_extractfile(self: tarfile.TarFile, member: Any) -> Any:
+        if isinstance(member, tarfile.TarInfo) and "contestmanifest.json" in member.name.lower():
+            raise OSError("simulated truncated tar manifest")
+        return orig_extractfile(self, member)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractfile", _failing_manifest_extractfile)
+    got_chunked_tar = _stream_cvr_tar_path(
+        tar_path,
+        source_r2_key="raw/test/corrupt_manifest.tar.gz",
+        source_sha256="7" * 64,
+        source_trust="unverified_third_party_mirror",
+        tmp_root=tmp_work,
+    )
+    assert int(got_chunked_tar["votes"].sum()) == 1
+    got_rcv_tar = parse_rcv_tar_xz(
+        tar_path,
+        source_r2_key="raw/test/corrupt_manifest.tar.gz",
+        source_sha256="7" * 64,
+    )
+    assert int(got_rcv_tar["votes"].sum()) == 1

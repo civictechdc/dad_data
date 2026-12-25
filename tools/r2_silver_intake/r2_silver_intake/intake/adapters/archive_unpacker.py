@@ -32,6 +32,7 @@ from r2_silver_intake.common import assert_entity_grain_pii_clean
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     _detect_delimiter,
+    _member_basename_lower,
     _safe_parse_csv_prefix_line,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
@@ -1137,7 +1138,7 @@ def parse_cvr_zip(
 
         # Pass 1: load tiny Dominion JSON manifest lookups first when present.
         for name in all_names:
-            base = name.rsplit("/", 1)[-1].lower()
+            base = _member_basename_lower(name)
             if base == "contestmanifest.json":
                 _merge_dominion_manifest_dict(zf.read(name), contests)
             elif base == "candidatemanifest.json":
@@ -1153,8 +1154,7 @@ def parse_cvr_zip(
             for name in target_names:
                 if is_macos_junk_member(name):
                     continue
-                low = name.lower()
-                base = low.rsplit("/", 1)[-1]
+                base = _member_basename_lower(name)
                 base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
                 if "manifest" in base and base_no_comp.endswith(".json"):
                     continue
@@ -1349,8 +1349,7 @@ def parse_rcv_tar_xz(
                 continue
             if is_macos_junk_member(member.name):
                 continue
-            low = member.name.lower()
-            base = low.rsplit("/", 1)[-1]
+            base = _member_basename_lower(member.name)
             if detect_pii_zip_members([member.name]):
                 raise ValueError(f"pii_tar_member_blocked:{member.name}")
 
@@ -1362,17 +1361,20 @@ def parse_rcv_tar_xz(
                 "countinggroupmanifest.json",
                 "ballottypemanifest.json",
             ):
-                fh = tf.extractfile(member)
-                if fh is not None:
-                    raw_m = fh.read()
-                    if base == "contestmanifest.json":
-                        _merge_dominion_manifest_dict(raw_m, contests)
-                    elif base == "candidatemanifest.json":
-                        _merge_dominion_manifest_dict(raw_m, candidates)
-                    elif base == "precinctportionmanifest.json":
-                        _merge_dominion_manifest_dict(raw_m, precincts)
-                    else:
-                        _merge_dominion_manifest_dict(raw_m, groups)
+                try:
+                    fh = tf.extractfile(member)
+                    if fh is not None:
+                        raw_m = fh.read()
+                        if base == "contestmanifest.json":
+                            _merge_dominion_manifest_dict(raw_m, contests)
+                        elif base == "candidatemanifest.json":
+                            _merge_dominion_manifest_dict(raw_m, candidates)
+                        elif base == "precinctportionmanifest.json":
+                            _merge_dominion_manifest_dict(raw_m, precincts)
+                        else:
+                            _merge_dominion_manifest_dict(raw_m, groups)
+                except Exception:
+                    continue
                 continue
 
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
