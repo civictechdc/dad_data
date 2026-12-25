@@ -58,6 +58,7 @@ import {
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
+  MIN_RANKED_WAIT_RESPONSES,
   MIN_WAIT_RESPONSES,
   normalizeFips,
   peerGroupOf,
@@ -280,7 +281,6 @@ export const PARQUET_TABLE_COLUMNS = {
     'eavs_dropbox_tot',
     'eavs_dropbox_mail_return_share',
     'eavs_voters_per_pollworker',
-    'spae_county_wait_mean_minutes',
     'site_load_spike_pct',
   ],
   'mart-5-tech-audits-certification': [
@@ -446,19 +446,14 @@ export const PARQUET_TABLE_COLUMNS = {
   ],
   'polling-wait-times-mrp-county': [
     'Year',
-    'State_Abbr',
     'county_fips_2022',
-    'polling_wait_minutes',
-    'polling_wait_source',
-    'mrp_point_estimates_killed',
-    'mrp_wait_mean_minutes',
-    'mrp_wait_over_30m_prob',
-    'state_mrp_wait_mean_minutes',
-    'state_mrp_wait_over_30m_prob',
-    'spae_direct_wait_mean_minutes',
+    'State_Abbr',
     'spae_direct_wait_valid_n',
+    'spae_direct_wait_mean_minutes',
     'spae_direct_wait_over_30m_share',
-    'site_load_change_pct',
+    'spae_state_wait_valid_n',
+    'spae_state_wait_mean_minutes',
+    'spae_state_wait_over_30m_share',
   ],
   'county-polling-shock-features': [
     'county_fips_2022',
@@ -491,7 +486,7 @@ export interface CoreStoreTableInputs {
   vvInventory?: Array<Record<string, any>>;
   vv2024?: Array<Record<string, any>>;
   vvDreAudit?: Array<Record<string, any>>;
-  waitMrp?: Array<Record<string, any>>;
+  waits?: Array<Record<string, any>>;
   pollShocks?: Array<Record<string, any>>;
   languageHelp?: Array<Record<string, any>>;
   /** Rows of the survey table with every rejection reason, for `mailReasonsYear`. */
@@ -655,7 +650,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const purcellCases = inputs.purcellCases ?? [];
   const vvInventory = inputs.vvInventory ?? inputs.vv2024 ?? [];
   const vvDreAudit = inputs.vvDreAudit ?? [];
-  const waitMrp = inputs.waitMrp ?? [];
+  const waits = inputs.waits ?? [];
   const pollShocks = inputs.pollShocks ?? [];
   const languageHelp = inputs.languageHelp ?? [];
   const equipmentYear = inputs.equipmentYear ?? 2024;
@@ -698,12 +693,12 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (geoId) dimVcuByGeoId.set(geoId, d);
   }
 
-  const waitMrpByFips = new Map<string, Record<string, any>>();
-  const waitYear = waitMrp.length > 0 ? Math.max(...waitMrp.map((w) => cleanNumeric(w.Year) ?? 0)) : 2024;
-  for (const w of waitMrp) {
+  const waitsByFips = new Map<string, Record<string, any>>();
+  const waitYear = waits.length > 0 ? Math.max(...waits.map((w) => cleanNumeric(w.Year) ?? 0)) : 2024;
+  for (const w of waits) {
     if (cleanNumeric(w.Year) !== waitYear) continue;
     const fips = normalizeFips(w.county_fips_2022);
-    if (fips) waitMrpByFips.set(fips, w);
+    if (fips) waitsByFips.set(fips, w);
   }
 
   // Aggregate jurisdiction scorecard to county-year weighted by applicable cells,
@@ -768,8 +763,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       const resolvedState = stateAbbr || meta?.stateAbbr || '';
       const stMeta = statesByAbbr.get(resolvedState);
       const sc = jurisScoreAgg.get(key);
-      const mrp = year === waitYear ? waitMrpByFips.get(fips) : undefined;
-      const waitEst = mrp ? resolveWaitTimeEstimate(mrp) : null;
+      const waitEst = resolveWaitTimeEstimate(year === waitYear ? waitsByFips.get(fips) : undefined);
       const reportingPct = sc
         ? sc.applicableSum > 0
           ? Math.min(1, sc.reportedSum / sc.applicableSum)
@@ -834,7 +828,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         votersPerPollworker: null,
         pollWorkersMissing: null,
         dropboxShare: null,
-        siteLoadSpikePct: waitEst?.siteLoadChangePct ?? null,
+        siteLoadSpikePct: null,
         waitMinutes: waitEst?.minutes ?? null,
         provRej: null,
         ruralPct: null,
@@ -980,11 +974,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     }
     rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
-    // Preserve kill-gate-resolved wait baselines (direct SPAE n>=10 or state MRP) instead of overwriting with un-gated n=1 SPAE
-    if (rec.waitMinutes === null) {
-      const w = cleanNumeric(r.spae_county_wait_mean_minutes);
-      if (w !== null) rec.waitMinutes = w;
-    }
   }
 
   for (const r of pollShocks) {
@@ -1289,7 +1278,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     ),
     vvInventory,
     vvDreAudit,
-    waitMrpByFips,
+    waitsByFips,
     waitYear,
     equipmentYear,
     measureYears: new Map(),
@@ -1342,7 +1331,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       purcellCases,
       vvInventory,
       vvDreAudit,
-      waitMrp,
+      waits,
       mart6,
       pollShocks,
       languageHelp,
@@ -1396,7 +1385,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       purcellCases,
       vvInventory,
       vvDreAudit,
-      waitMrp,
+      waits,
       pollShocks,
       languageHelp,
       mailReasonRows,
@@ -2010,8 +1999,8 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const rec: CountyYearRecord =
     store.countyYearMap.get(`${year}:${fips}`) ?? buildSyntheticCountyRecord(store, meta, year);
 
-  const mrpRow = store.waitMrpByFips.get(fips);
-  const waitEst = mrpRow ? resolveWaitTimeEstimate(mrpRow) : null;
+  const waitRow = store.waitsByFips.get(fips);
+  const waitEst = waitRow ? resolveWaitTimeEstimate(waitRow) : null;
 
   const st = store.statesByAbbr.get(rec.stateAbbr);
   const peers = similarCounties(store, rec);
@@ -2869,12 +2858,9 @@ export async function getWaitTimesPayload() {
     if (fips) feedCountByFips.set(fips, (feedCountByFips.get(fips) ?? 0) + 1);
   }
 
-  let anyMrpKilled = false;
   const feeds = FEED_REGISTRY.feeds.map((f) => {
     const fips = normalizeFips(f.county_fips_2022);
-    const mrp = store.waitMrpByFips.get(fips);
-    const est = resolveWaitTimeEstimate(mrp);
-    if (est.mrpKilled) anyMrpKilled = true;
+    const est = resolveWaitTimeEstimate(store.waitsByFips.get(fips));
     const meta = store.countiesByFips.get(fips);
     const countyName = meta?.name ?? f.jurisdiction_name;
     const displayName = (feedCountByFips.get(fips) ?? 0) > 1 ? `${countyName} (${f.adapter === 'tenex_mapbox_html' ? 'second' : 'first'} source)` : countyName;
@@ -2889,21 +2875,18 @@ export async function getWaitTimesPayload() {
       countyFips: fips,
       adapter: f.adapter ?? 'arcgis_feature_layer',
       pollSchedule: f.poll_schedule ?? 'active_window',
-      mrpWaitMeanMinutes: est.minutes,
-      mrpOver30Prob: est.over30Prob,
-      baselineSource: est.source,
-      baselineSourceLabel: est.sourceLabel,
+      waitMinutes: est.minutes,
+      over30Share: est.over30Share,
+      waitSource: est.source,
+      waitSourceLabel: est.sourceLabel,
       sampleN: est.sampleN,
       lastStatus,
       lastSuccessUtc: health?.last_success_utc ?? null,
     };
   });
 
-  // Resolve all counties respecting the county MRP quality kill gate:
-  // prefer direct SPAE county surveys (n >= 10) for county rankings, and track state MRP coverage.
-  const resolvedAll = Array.from(store.waitMrpByFips.entries()).map(([fips, r]) => {
+  const resolvedAll = Array.from(store.waitsByFips.entries()).map(([fips, r]) => {
     const est = resolveWaitTimeEstimate(r);
-    if (est.mrpKilled) anyMrpKilled = true;
     const meta = store.countiesByFips.get(fips);
     const abbr = str(r.State_Abbr).toUpperCase();
     return {
@@ -2912,8 +2895,7 @@ export async function getWaitTimesPayload() {
       stateAbbr: abbr,
       stateName: store.statesByAbbr.get(abbr)?.name ?? abbr,
       waitMinutes: est.minutes,
-      over30Prob: est.over30Prob,
-      siteLoadSpikePct: est.siteLoadChangePct,
+      over30Share: est.over30Share,
       source: est.source,
       sourceLabel: est.sourceLabel,
       sampleN: est.sampleN,
@@ -2921,14 +2903,9 @@ export async function getWaitTimesPayload() {
   });
 
   const estimatedAll = resolvedAll.filter((c) => c.waitMinutes !== null);
-  const directCountyList = estimatedAll
-    .filter((c) => c.source === 'county_mrp' || c.source === 'spae_direct')
+  const ranked = estimatedAll
+    .filter((c) => c.source === 'county_survey' && (c.sampleN ?? 0) >= MIN_RANKED_WAIT_RESPONSES)
     .sort((a, b) => (b.waitMinutes ?? 0) - (a.waitMinutes ?? 0));
-  const longestCounties = (
-    directCountyList.length >= 6
-      ? directCountyList
-      : [...estimatedAll].sort((a, b) => (b.waitMinutes ?? 0) - (a.waitMinutes ?? 0))
-  ).slice(0, 12);
 
   return {
     checkedUtc: nowIso,
@@ -2936,14 +2913,14 @@ export async function getWaitTimesPayload() {
     activeWindow,
     feedCount: feeds.length,
     feeds,
-    mrpSummary: {
+    pastWaits: {
       year: store.waitYear,
       minResponses: MIN_WAIT_RESPONSES,
       countiesEstimated: estimatedAll.length,
-      directSpaeCounties: directCountyList.length,
-      countyMrpSuppressed: anyMrpKilled,
+      rankedCounties: ranked.length,
+      minRankedResponses: MIN_RANKED_WAIT_RESPONSES,
       medianMinutes: computeQuantiles(estimatedAll.map((c) => c.waitMinutes))?.median ?? null,
-      longestCounties,
+      longestCounties: ranked.slice(0, 12),
     },
   };
 }

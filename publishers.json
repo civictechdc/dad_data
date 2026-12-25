@@ -41,7 +41,6 @@
     "census_districts": {"name": "U.S. Census Bureau, congressional and legislative districts", "url": "https://www.census.gov/programs-surveys/decennial-census/about/rdo/congressional-districts.html", "license": "us"},
     "census_finances": {"name": "U.S. Census Bureau, government finances", "url": "https://www.census.gov/programs-surveys/gov-finances.html", "license": "us"},
     "census_languages": {"name": "U.S. Census Bureau, 2021 voting rights language list", "url": "https://www.census.gov/programs-surveys/decennial-census/about/voting-rights/voting-rights-determination-file.html", "license": "us"},
-    "census_lodes": {"name": "U.S. Census Bureau, where workers live and work", "url": "https://lehd.ces.census.gov/data/", "license": "us"},
     "census_places": {"name": "U.S. Census Bureau, county and state codes", "url": "https://www.census.gov/library/reference/code-lists/ansi.html", "license": "us"},
     "census_planning": {"name": "U.S. Census Bureau, Planning Database", "url": "https://www.census.gov/topics/research/guidance/planning-databases.html", "license": "us"},
     "census_relationships": {"name": "U.S. Census Bureau, links between places", "url": "https://www.census.gov/geographies/reference-files/time-series/geo/relationship-files.2020.html", "license": "us"},

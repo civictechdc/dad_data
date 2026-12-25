@@ -26,14 +26,15 @@ test('mail question counts ballot-curing states accurately (33 states and D.C., 
   assert.equal(cureKpi.value, '33 states and D.C.');
 });
 
-test('wait times respects MRP kill gate and surfaces real 2024 baselines instead of 0 counties', async () => {
+test('every county has a wait time from the 2024 survey, and only averages of enough answers are ranked', async () => {
   const wt = await getWaitTimesPayload();
-  assert.ok(wt.mrpSummary.countiesEstimated > 0, 'expected non-zero estimated counties');
-  assert.ok(wt.mrpSummary.longestCounties.length > 0, 'expected top wait counties populated');
+  assert.ok(wt.pastWaits.countiesEstimated > 0, 'expected non-zero estimated counties');
+  assert.ok(wt.pastWaits.longestCounties.length > 0, 'expected top wait counties populated');
   assert.ok(
-    wt.feeds.filter((f) => f.mrpWaitMeanMinutes !== null).length === wt.feeds.length,
-    'expected all registered live feeds to have a 2024 baseline',
+    wt.feeds.filter((f) => f.waitMinutes !== null).length === wt.feeds.length,
+    'expected all registered live feeds to have a 2024 average',
   );
+  assert.ok(wt.pastWaits.longestCounties.every((c) => c.source === 'county_survey' && (c.sampleN ?? 0) >= wt.pastWaits.minRankedResponses));
   // Burlington County NJ has two distinct feeds — their display labels must be distinguishable
   const burl = wt.feeds.filter((f) => f.countyFips === '34005');
   assert.equal(burl.length, 2);

@@ -76,20 +76,20 @@ export interface WaitTimesPayload {
     countyFips: string;
     adapter: string;
     pollSchedule: string;
-    mrpWaitMeanMinutes: number | null;
-    mrpOver30Prob: number | null;
-    baselineSource: string;
-    baselineSourceLabel: string;
+    waitMinutes: number | null;
+    over30Share: number | null;
+    waitSource: string;
+    waitSourceLabel: string;
     sampleN: number | null;
     lastStatus: string;
     lastSuccessUtc: string | null;
   }>;
-  mrpSummary: {
+  pastWaits: {
     year: number;
     minResponses: number;
     countiesEstimated: number;
-    directSpaeCounties: number;
-    countyMrpSuppressed: boolean;
+    rankedCounties: number;
+    minRankedResponses: number;
     medianMinutes: number | null;
     longestCounties: Array<{
       fips: string;
@@ -97,8 +97,7 @@ export interface WaitTimesPayload {
       stateAbbr: string;
       stateName: string;
       waitMinutes: number | null;
-      over30Prob: number | null;
-      siteLoadSpikePct: number | null;
+      over30Share: number | null;
       source: string;
       sourceLabel: string;
       sampleN: number | null;

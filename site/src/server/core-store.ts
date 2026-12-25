@@ -19,6 +19,8 @@ import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } fr
 export { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR };
 /** Fewest survey answers a county needs before we show its own wait-time average. */
 export const MIN_WAIT_RESPONSES = 10;
+/** An average of a few answers is often far off by chance, so the list of longest waits needs more. */
+export const MIN_RANKED_WAIT_RESPONSES = 30;
 
 export interface MeasureSpec {
   key: string;
@@ -124,13 +126,13 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
   },
   wait_minutes: {
     key: 'wait_minutes',
-    label: 'Estimated wait at the polls',
+    label: 'Average wait at the polls',
     shortLabel: 'Wait at the polls',
     unit: 'minutes',
     topicSlug: 'polling-places',
-    description: 'Estimated average wait to vote in person, from a national voter survey. Where too few people in a county answered, we show the state estimate. For a state, this is its middle county.',
-    formula: `Direct SPAE county mean (n ≥ ${MIN_WAIT_RESPONSES}) or state MRP baseline`,
-    eavsItems: 'MIT SPAE + State MRP',
+    description: `Average wait to vote in person, from a national voter survey. Where fewer than ${MIN_WAIT_RESPONSES} people in a county answered, we show the average for the whole state. For a state, this is its middle county.`,
+    formula: `Weighted SPAE mean for the county (n ≥ ${MIN_WAIT_RESPONSES}), else for the state`,
+    eavsItems: 'SPAE question 12',
     source: 'Survey of the Performance of American Elections (MIT)',
     nounPlural: 'in-person voters',
     levelSupport: 'both',
@@ -396,7 +398,7 @@ export interface CoreStore {
   purcellCases: Array<Record<string, any>>;
   vvInventory: Array<Record<string, any>>;
   vvDreAudit: Array<Record<string, any>>;
-  waitMrpByFips: Map<string, Record<string, any>>;
+  waitsByFips: Map<string, Record<string, any>>;
   /** Election year the wait-time table covers, read from its Year column. */
   waitYear: number;
   /** Year of the newest Verified Voting inventory in the catalog. */
@@ -496,7 +498,7 @@ export function buildStateGovernanceBanner(st: StateMeta): string | null {
     return `Elections in ${st.name} are run by county offices plus separate city election boards. County areas below combine county and municipal board reports.`;
   }
   if (STATEWIDE_EAVS_STATES.has(st.abbr)) {
-    return 'Alaska runs elections statewide and files federal EAVS counts for the whole state rather than by borough. Local 2024 wait-time baselines appear by borough below.';
+    return 'Alaska runs elections statewide and files federal EAVS counts for the whole state rather than by borough. Survey answers about waits in 2024 appear by borough below.';
   }
   return null;
 }
@@ -572,7 +574,7 @@ export function getCountyUniverseForMeasure(
   if (year === store.waitYear && measureKey === 'wait_minutes') {
     const present = new Set(base.map((c) => c.fips));
     const extras: CountyYearRecord[] = [];
-    for (const fips of store.waitMrpByFips.keys()) {
+    for (const fips of store.waitsByFips.keys()) {
       if (present.has(fips)) continue;
       const meta = store.countiesByFips.get(fips);
       if (!meta || !is50StateOrDc(store, meta.stateAbbr)) continue;
@@ -839,8 +841,8 @@ export function buildSyntheticCountyRecord(
   meta: { fips: string; name: string; stateAbbr: string },
   year: number,
 ): CountyYearRecord {
-  const mrpRow = year === store.waitYear ? store.waitMrpByFips.get(meta.fips) : undefined;
-  const waitEst = mrpRow ? resolveWaitTimeEstimate(mrpRow) : null;
+  const waitRow = year === store.waitYear ? store.waitsByFips.get(meta.fips) : undefined;
+  const waitEst = waitRow ? resolveWaitTimeEstimate(waitRow) : null;
   const stMeta = store.statesByAbbr.get(meta.stateAbbr);
   const defaultRollup = inferStatisticalCountyRollup(meta.stateAbbr, year);
   const knownPartialFeedCity = KNOWN_PARTIAL_COUNTY_REGISTRY_FEEDS[meta.fips] ?? null;
@@ -898,7 +900,7 @@ export function buildSyntheticCountyRecord(
     votersPerPollworker: null,
     pollWorkersMissing: null,
     dropboxShare: null,
-    siteLoadSpikePct: waitEst?.siteLoadChangePct ?? null,
+    siteLoadSpikePct: null,
     waitMinutes: waitEst?.minutes ?? null,
     provRej: null,
     ruralPct: null,

@@ -384,7 +384,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
           label: 'Typical wait to vote',
           value: wait !== null ? `${wait.toFixed(1)} min` : none,
           detail: `Estimate for the typical county, ${store.waitYear}`,
-          technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state estimate`,
+          technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state survey mean`,
         },
       ];
       return {

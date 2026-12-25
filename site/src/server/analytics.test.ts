@@ -130,41 +130,23 @@ test('sumPairedRatio pairs numerators and denominators and excludes rows missing
   assert.equal(res.matchedCount, 2);
 });
 
-test('resolveWaitTimeEstimate respects county MRP kill gate, SPAE sample size gate, and site_load_change_pct', () => {
-  // County MRP killed, small SPAE n=2 -> fall back to state MRP baseline
-  const killedSmallN = resolveWaitTimeEstimate({
-    mrp_point_estimates_killed: true,
-    mrp_wait_mean_minutes: null,
-    polling_wait_minutes: null,
-    mrp_wait_over_30m_prob: null,
-    spae_direct_wait_mean_minutes: 42,
-    spae_direct_wait_valid_n: 2,
-    spae_direct_wait_over_30m_share: 0.5,
-    state_mrp_wait_mean_minutes: 11.4,
-    state_mrp_wait_over_30m_prob: 0.14,
-    site_load_change_pct: 25.5,
+test('a county wait comes from its own answers, or from its state when fewer than 10 people answered', () => {
+  const state = { spae_state_wait_mean_minutes: 11.4, spae_state_wait_over_30m_share: 0.14, spae_state_wait_valid_n: 150 };
+  const county = { spae_direct_wait_mean_minutes: 18.2, spae_direct_wait_over_30m_share: 0.22 };
+  assert.deepEqual(resolveWaitTimeEstimate({ ...state, ...county, spae_direct_wait_valid_n: 25 }), {
+    minutes: 18.2,
+    over30Share: 0.22,
+    source: 'county_survey',
+    sourceLabel: 'Survey answers from 25 voters here',
+    sampleN: 25,
   });
-  assert.equal(killedSmallN.source, 'state_mrp');
-  assert.equal(killedSmallN.minutes, 11.4);
-  assert.equal(killedSmallN.over30Prob, 0.14);
-  assert.equal(killedSmallN.siteLoadChangePct, 25.5);
-  assert.equal(killedSmallN.mrpKilled, true);
-
-  // County MRP killed, reliable SPAE n=25 -> use direct SPAE county survey
-  const killedReliableN = resolveWaitTimeEstimate({
-    mrp_point_estimates_killed: true,
-    mrp_wait_mean_minutes: null,
-    spae_direct_wait_mean_minutes: 18.2,
-    spae_direct_wait_valid_n: 25,
-    spae_direct_wait_over_30m_share: 0.22,
-    state_mrp_wait_mean_minutes: 11.4,
-    state_mrp_wait_over_30m_prob: 0.14,
-    site_load_change_pct: -5,
-  });
-  assert.equal(killedReliableN.source, 'spae_direct');
-  assert.equal(killedReliableN.minutes, 18.2);
-  assert.equal(killedReliableN.over30Prob, 0.22);
-  assert.equal(killedReliableN.sampleN, 25);
+  const few = resolveWaitTimeEstimate({ ...state, ...county, spae_direct_wait_valid_n: 9 });
+  assert.equal(few.source, 'state_survey');
+  assert.equal(few.minutes, 11.4);
+  assert.equal(few.sourceLabel, 'Survey answers from 150 voters in the whole state');
+  for (const row of [undefined, { ...state, spae_state_wait_valid_n: 9 }]) {
+    assert.equal(resolveWaitTimeEstimate(row).minutes, null);
+  }
 });
 
 test('describeTwoGroupShift distinguishes narrowing gap from diverging gap', () => {

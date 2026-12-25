@@ -581,10 +581,10 @@ function pollingRule(store: CoreStore): PlaceRule {
       const cut = !before || before.pollingPlaces === null || now === null ? null : now <= before.pollingPlaces * 0.9;
       const workers = computeQuantiles(p.peersNow.map((o) => o.votersPerPollworker));
       const stretched = c.votersPerPollworker === null || !workers ? null : c.votersPerPollworker > workers.p75;
-      const row = c.year === store.waitYear ? store.waitMrpByFips.get(c.fips) : undefined;
+      const row = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : undefined;
       const wait = row ? resolveWaitTimeEstimate(row) : null;
-      // The state's estimate says nothing about this county, so only a county's own answers count.
-      const ownWait = wait && wait.source === 'spae_direct' ? wait.minutes : null;
+      // The state's average says nothing about this county, so only a county's own answers count.
+      const ownWait = wait && wait.source === 'county_survey' ? wait.minutes : null;
       const slow = ownWait === null || typicalWait === null ? null : ownWait > typicalWait;
       return [
         makeCheck(

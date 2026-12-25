@@ -3,5 +3,8 @@
     "release_prefix": "ddk-catalogs/eavs-clc/releases",
     "pointer_key": "ddk-catalogs/eavs-clc/current.json",
     "properties": {"public_base_url": "https://dad.spicygov.ai"}
+  },
+  "retired": {
+    "mail_lifecycle_late_risk": "Its model failed the accuracy test, so its predictions were always empty. The rest repeats an older copy of mail_lifecycle_funnel_7state, usps_spm_county_rollup and mart_2_mail_rejection_lost_votes."
   }
 }

@@ -445,7 +445,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'Typical wait to vote',
         value: wait !== null ? `${wait.toFixed(1)} min` : 'No usable number',
         detail: `Estimate for the typical county, ${store.waitYear}`,
-        technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state estimate; ${n(universe.length)} counties`,
+        technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state survey mean; ${n(universe.length)} counties`,
       },
     ];
   }

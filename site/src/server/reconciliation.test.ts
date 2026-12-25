@@ -138,7 +138,7 @@ test('Invariant 2: Geographic universe parity (51 states & 3,144 non-territory c
   assert.equal(home.jurisdictionCount, 3144, `Home jurisdictionCount must be 3,144 (excluding 91 territory subdivisions), got ${home.jurisdictionCount}`);
 
   // Wait-time universe must match 100% identically across Home, WaitTimes, Explore (county & state), and Places
-  assert.equal(waitTimes.mrpSummary.countiesEstimated, 3144);
+  assert.equal(waitTimes.pastWaits.countiesEstimated, 3144);
   assert.equal(exploreWaitCounty.reportedCount, 3144, `Explore wait_minutes county count must match WaitTimes (3,144), got ${exploreWaitCounty.reportedCount}`);
   assert.equal(exploreWaitState.totalMatched, 51);
   assert.equal(exploreWaitState.reportedCount, 51, `Explore wait_minutes state count must include all 51 states & D.C. (incl. AK), got ${exploreWaitState.reportedCount}`);

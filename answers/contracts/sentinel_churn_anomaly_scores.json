@@ -1,0 +1,54 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:sentinel_churn_anomaly_scores",
+  "version": "1.0.0",
+  "name": "Counties with unusual voter roll changes",
+  "status": "active",
+  "description": {
+    "purpose": "Estimates of which counties changed their voter rolls more than expected. A statistical model produced the scores. A high score is a reason to look closer. It doesn't show anything was done wrong.",
+    "limitations": "The model ran on an older copy of the federal survey, and no code here runs it again. A county's scores are left out when its removal rate has been corrected since, or is no longer shown because of a known mistake."
+  },
+  "schema": [
+    {
+      "id": "sentinel_churn_anomaly_scores",
+      "name": "sentinel_churn_anomaly_scores",
+      "physicalName": "sentinel_churn_anomaly_scores.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One county in one year, from one type of source.",
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true},
+        {"name": "data_source_tier", "logicalType": "string", "physicalType": "Utf8", "description": "Where the row comes from: eavs_a12_national for the federal survey, or sentinel_roll_panel for two copies of a state's voter list.", "required": true},
+        {"name": "eric_status", "logicalType": "string", "physicalType": "Utf8", "description": "Whether the state belongs to ERIC (active_eric), left it (ex_eric), or never joined (never_eric). ERIC is a group of states that compare their voter lists.", "required": true},
+        {"name": "window_days", "logicalType": "number", "physicalType": "Float64", "description": "The days that the row covers.", "logicalTypeOptions": {"minimum": 1}, "required": true},
+        {"name": "observed_removal_rate", "logicalType": "number", "physicalType": "Float64", "description": "Voters taken off the list, as a share of the list, from 0 to 1.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "expected_demographic_churn_rate", "logicalType": "number", "physicalType": "Float64", "description": "The share we would expect from people who moved away or died, from 0 to 1.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "excess_churn_zscore", "logicalType": "number", "physicalType": "Float64", "description": "How far the removals are from what we expected. Above 0 is more than expected, and most places are between -2 and 2."},
+        {"name": "eb_posterior_churn_rate", "logicalType": "number", "physicalType": "Float64", "description": "The removal rate after a correction that keeps small counties from standing out by chance.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "eb_ci90_low", "logicalType": "number", "physicalType": "Float64", "description": "The low end of that rate's 90 percent range.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "eb_ci90_high", "logicalType": "number", "physicalType": "Float64", "description": "The high end of that rate's 90 percent range.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "nmf_reconstruction_residual", "logicalType": "number", "physicalType": "Float64", "description": "How unusual the mix of reasons for removals is. Higher is more unusual.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "is_churn_anomaly_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the removals are far enough from what we expected to look at. It doesn't mean that something is wrong. Empty when there is no score."}
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBe": 12677,
+          "description": "3,144 counties in four years, and 101 counties from voter lists."
+        },
+        {
+          "id": "whole_score",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (observed_removal_rate IS NULL) <> (excess_churn_zscore IS NULL) OR (excess_churn_zscore IS NULL) <> (is_churn_anomaly_flag IS NULL) OR (observed_removal_rate IS NULL AND coalesce(eb_posterior_churn_rate, eb_ci90_low, eb_ci90_high, nmf_reconstruction_residual) IS NOT NULL)",
+          "mustBe": 0,
+          "description": "A county has a removal rate, a score and a mark, or none of them."
+        }
+      ]
+    }
+  ]
+}

@@ -868,12 +868,15 @@
     "columns": {
       "Year": "year",
       "county_fips_2022": "county",
+      "State_Abbr": "state",
       "source": "label",
       "eric_status": "label",
       "days": "number",
       "removal_rate": "number",
       "expected_rate": "number",
       "modeled_rate": "number",
+      "modeled_low": "number",
+      "modeled_high": "number",
       "unusual_score": "number",
       "reason_mix_score": "number",
       "is_unusual": "flag"
@@ -1006,6 +1009,7 @@
     "columns": {
       "Year": "year",
       "State_Abbr": "state",
+      "wait_valid_n": "number",
       "wait_mean_minutes": "number",
       "wait_over_30m_share": "number",
       "polling_place_difficult_share": "number",

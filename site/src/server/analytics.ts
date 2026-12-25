@@ -345,92 +345,33 @@ export function sumPairedRatio<T>(
 
 export interface WaitTimeEstimate {
   minutes: number | null;
-  over30Prob: number | null;
-  source: 'county_mrp' | 'spae_direct' | 'state_mrp' | 'unavailable';
+  over30Share: number | null;
+  source: 'county_survey' | 'state_survey' | 'unavailable';
   sourceLabel: string;
   sampleN: number | null;
-  mrpKilled: boolean;
-  siteLoadChangePct: number | null;
 }
 
-/**
- * Resolves a county's wait-time baseline while honoring the pipeline's county MRP
- * quality kill gate (`mrp_point_estimates_killed`). Falls back to direct SPAE county
- * survey means only when valid_n >= 10, otherwise to the state-level MRP baseline.
- */
+/** How long voters in a county said they waited, or voters in its whole state where too few answered. */
 export function resolveWaitTimeEstimate(
   row: Record<string, unknown> | null | undefined,
-  minSpaeN = 10,
+  minAnswers = 10,
 ): WaitTimeEstimate {
-  if (!row) {
+  for (const [source, prefix, place] of [
+    ['county_survey', 'spae_direct', 'here'],
+    ['state_survey', 'spae_state', 'in the whole state'],
+  ] as const) {
+    const minutes = cleanNumeric(row?.[`${prefix}_wait_mean_minutes`]);
+    const answers = cleanNumeric(row?.[`${prefix}_wait_valid_n`]);
+    if (minutes === null || answers === null || answers < minAnswers) continue;
     return {
-      minutes: null,
-      over30Prob: null,
-      source: 'unavailable',
-      sourceLabel: 'No estimate',
-      sampleN: null,
-      mrpKilled: false,
-      siteLoadChangePct: null,
+      minutes,
+      over30Share: cleanNumeric(row?.[`${prefix}_wait_over_30m_share`], { maxRate: 1 }),
+      source,
+      sourceLabel: `Survey answers from ${Math.round(answers)} voters ${place}`,
+      sampleN: Math.round(answers),
     };
   }
-  const mrpKilled =
-    row.mrp_point_estimates_killed === true ||
-    String(row.polling_wait_source ?? '').trim() === 'suppressed_kill_gate';
-  const siteLoadChangePct = cleanNumeric(row.site_load_change_pct ?? row.site_load_spike_pct, {
-    allowNegative: true,
-  });
-  const sampleN = cleanNumeric(row.spae_direct_wait_valid_n);
-
-  const countyMrpMin = !mrpKilled
-    ? cleanNumeric(row.mrp_wait_mean_minutes ?? row.polling_wait_minutes)
-    : null;
-  if (countyMrpMin !== null) {
-    return {
-      minutes: countyMrpMin,
-      over30Prob: cleanNumeric(row.mrp_wait_over_30m_prob, { maxRate: 1 }),
-      source: 'county_mrp',
-      sourceLabel: 'County estimate',
-      sampleN,
-      mrpKilled: false,
-      siteLoadChangePct,
-    };
-  }
-
-  const spaeMin = cleanNumeric(row.spae_direct_wait_mean_minutes);
-  if (spaeMin !== null && sampleN !== null && sampleN >= minSpaeN) {
-    return {
-      minutes: spaeMin,
-      over30Prob: cleanNumeric(row.spae_direct_wait_over_30m_share, { maxRate: 1 }),
-      source: 'spae_direct',
-      sourceLabel: `Survey answers from ${Math.round(sampleN)} voters here`,
-      sampleN: Math.round(sampleN),
-      mrpKilled,
-      siteLoadChangePct,
-    };
-  }
-
-  const stateMrpMin = cleanNumeric(row.state_mrp_wait_mean_minutes);
-  if (stateMrpMin !== null) {
-    return {
-      minutes: stateMrpMin,
-      over30Prob: cleanNumeric(row.state_mrp_wait_over_30m_prob, { maxRate: 1 }),
-      source: 'state_mrp',
-      sourceLabel: 'Estimate for the whole state',
-      sampleN: sampleN !== null ? Math.round(sampleN) : null,
-      mrpKilled,
-      siteLoadChangePct,
-    };
-  }
-
-  return {
-    minutes: null,
-    over30Prob: null,
-    source: 'unavailable',
-    sourceLabel: 'No estimate',
-    sampleN: sampleN !== null ? Math.round(sampleN) : null,
-    mrpKilled,
-    siteLoadChangePct,
-  };
+  return { minutes: null, over30Share: null, source: 'unavailable', sourceLabel: 'Too few survey answers', sampleN: null };
 }
 
 /**

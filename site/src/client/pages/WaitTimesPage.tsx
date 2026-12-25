@@ -28,7 +28,7 @@ export function WaitTimesPage() {
   if (!data) return <LoadingState message="Loading wait times..." />;
 
   const n = (v: number) => v.toLocaleString('en-US');
-  const past = data.mrpSummary;
+  const past = data.pastWaits;
   const countyCount = new Set(data.feeds.map((f) => f.countyFips || f.feedId)).size;
   const stateCount = new Set(data.feeds.map((f) => f.stateAbbr)).size;
   const q = query.trim().toLowerCase();
@@ -122,9 +122,9 @@ export function WaitTimesPage() {
               columns={[
                 { label: 'County', value: (f) => f.displayName },
                 { label: 'State', value: (f) => f.stateName },
-                { key: 'wait', label: `Average wait in ${past.year}`, value: (f) => f.mrpWaitMeanMinutes },
-                { label: 'Waited over 30 minutes', value: (f) => f.mrpOver30Prob },
-                { label: 'Where that comes from', value: (f) => f.baselineSourceLabel },
+                { key: 'wait', label: `Average wait in ${past.year}`, value: (f) => f.waitMinutes },
+                { label: 'Waited over 30 minutes', value: (f) => f.over30Share },
+                { label: 'Where that comes from', value: (f) => f.waitSourceLabel },
               ]}
               rows={visibleFeeds}
               empty={<>No county on this list matches “{query}”.</>}
@@ -149,12 +149,12 @@ export function WaitTimesPage() {
                     </Link>
                   </td>
                   <td className="font-mono-data font-semibold">
-                    {f.mrpWaitMeanMinutes !== null ? `${f.mrpWaitMeanMinutes.toFixed(1)} min` : 'No estimate'}
+                    {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No estimate'}
                   </td>
                   <td className="font-mono-data">
-                    {f.mrpOver30Prob !== null ? `${Math.round(f.mrpOver30Prob * 100)}%` : 'No estimate'}
+                    {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No estimate'}
                   </td>
-                  <td className="text-[13px] text-[var(--ink-soft)]">{f.baselineSourceLabel}</td>
+                  <td className="text-[13px] text-[var(--ink-soft)]">{f.waitSourceLabel}</td>
                 </tr>
               )}
             </SortableTable>
@@ -167,9 +167,9 @@ export function WaitTimesPage() {
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
             {past.medianMinutes !== null &&
-              `Across ${n(past.countiesEstimated)} counties with an estimate, the typical wait was about ${Math.round(past.medianMinutes)} minutes. `}
-            These counties had the longest averages among the {n(past.directSpaeCounties)} where at least{' '}
-            {past.minResponses} voters answered a national survey.
+              `The typical wait was about ${Math.round(past.medianMinutes)} minutes. `}
+            These counties had the longest averages among the {n(past.rankedCounties)} where at least{' '}
+            {past.minRankedResponses} voters answered a national survey.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -190,9 +190,9 @@ export function WaitTimesPage() {
                     {c.waitMinutes !== null ? `${Math.round(c.waitMinutes)} min` : 'No estimate'}
                   </span>
                 </div>
-                {c.over30Prob !== null && (
+                {c.over30Share !== null && (
                   <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-3 pt-2 border-t border-[var(--line)]">
-                    {Math.round(c.over30Prob * 100)}% waited more than 30 minutes
+                    {Math.round(c.over30Share * 100)}% waited more than 30 minutes
                   </p>
                 )}
               </Link>
@@ -206,9 +206,7 @@ export function WaitTimesPage() {
             "Posted times are the county's own estimate, often from poll workers. We don't measure lines ourselves.",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
             `The ${past.year} averages come from voters' answers to a survey, so counties with few answers can be off by a lot.`,
-            ...(past.countyMrpSuppressed
-              ? [`Where fewer than ${past.minResponses} voters answered, we show the estimate for the whole state instead.`]
-              : []),
+            `Where fewer than ${past.minResponses} voters answered, we show the average for the whole state instead.`,
           ]}
         />
       </div>
