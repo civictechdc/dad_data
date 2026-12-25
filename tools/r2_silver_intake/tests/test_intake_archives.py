@@ -668,7 +668,8 @@ def test_end_to_end_archive_normalizer_resume_and_blind_audit_pass(tmp_path: Pat
     assert set(cat["families"].keys()) == {"cvr_canonical", "geojson", "pdf_reports", "tabular"}
     assert cat["families"]["cvr_canonical"]["parquet_count"] == 2
     assert cat["families"]["geojson"]["parquet_count"] == 2
-    assert cat["families"]["tabular"]["parquet_count"] == 2
+    # turnout.csv.bz2 + Census degeo2020.cd18 + de000012020.cd18 = 3 Parquets
+    assert cat["families"]["tabular"]["parquet_count"] == 3
     assert cat["summary"]["pdf_documents_extracted"] == 1  # leaked_checklist.pdf blocked!
 
     # Verify distinct arch_ prefixes across all silver/v1/ families!
@@ -1334,3 +1335,180 @@ def test_posix_early_dot_gz_fixed_width_year_headers_xlsx_skip_and_hdr_span_zero
         df_h0 = _read_delimited_text_to_df("Ada,10\nBoise,20\n")
     assert list(df_h0.columns) == ["col_0", "col_1"]
     assert len(df_h0) == 2
+
+
+def test_legiscan_json_zip_emits_both_bills_and_rollcalls(tmp_path: Path) -> None:
+    """normalize_r2_archives emits separate Parquets for all partitioned_tables entries."""
+    import hashlib
+
+    from r2_silver_intake.cli.normalize_r2_archives import run_archive_normalization
+    from r2_silver_intake.common import verify_parquet_receipt
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr(
+            "state/2024/bill/HB1.json",
+            json.dumps({"bill": {"bill_id": 101, "state": "CO", "bill_number": "HB1"}}),
+        )
+        zf.writestr(
+            "state/2024/vote/RC1.json",
+            json.dumps({"roll_call": {"roll_call_id": 202, "bill_id": 101, "yea": 40, "nay": 25}}),
+        )
+        zf.writestr(
+            "state/2024/people/P1.json",
+            json.dumps({"person": {"people_id": 999, "name": "Filtered Out"}}),
+        )
+
+    rk = "raw/legiscan/co_2024_dataset.zip"
+    raw_bytes = zip_buf.getvalue()
+    sha = hashlib.sha256(raw_bytes).hexdigest()
+
+    row = {
+        "r2_key": rk,
+        "sha256": sha,
+        "stored_bytes": len(raw_bytes),
+        "raw_bytes": len(raw_bytes),
+        "source_group": "legiscan",
+        "source_trust": "official_or_primary",
+        "license_class": "open_academic_civic",
+        "declared_ext": ".zip",
+        "route": "unmapped",
+        "quarantine_reason": "",
+    }
+    catalog = run_archive_normalization(
+        [row],
+        client=_FakeR2Client({rk: raw_bytes}),  # type: ignore[arg-type]
+        stage_dir=tmp_path / "stage",
+        kinds=["zip"],
+        min_free_gib=0.1,
+    )
+    tab_pqs = sorted((tmp_path / "stage" / "silver" / "v1" / "tabular").glob("arch_tab_*.parquet"))
+    assert len(tab_pqs) == 2
+    names = {p.name for p in tab_pqs}
+    assert any("__bills.parquet" in n for n in names)
+    assert any("__rollcalls.parquet" in n for n in names)
+    for pq_p in tab_pqs:
+        rec = verify_parquet_receipt(pq_p)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "public"
+    assert catalog["summary"]["total_silver_parquets"] == 2
+
+
+def test_runner_common_strict_csv_duckdb_and_staleness(tmp_path: Path) -> None:
+    """_runner_common checks bad rows, headerless row 0, O\"CONNOR TSV & staleness."""
+    import pandas as pd
+
+    from r2_silver_intake.cli._runner_common import (
+        adapter_parser_version,
+        duckdb_stream_csv_to_parquet,
+        is_output_fresh,
+        load_r2_keys_file,
+        matches_selective_filters,
+        read_delimited_text_checked,
+        stamp_silver_receipt_v2,
+    )
+
+    # 1. Ragged CSV fails closed in pandas reader (NO on_bad_lines="skip")
+    with pytest.raises(ValueError, match="csv_bad_lines_blocked"):
+        read_delimited_text_checked(b"a,b\n1,2\n3,4,5,6\n7,8\n", r2_key="raw/test/ragged.csv")
+
+    # 2. Headerless CSV preserves Row 0
+    hdrless_df, stats = read_delimited_text_checked(
+        b"USW00094728,20241105,TMAX,120\nUSW00094728,20241106,TMIN,40\n",
+        r2_key="raw/test/ghcn_sample.csv",
+        return_stats=True,
+    )
+    assert len(hdrless_df) == 2
+    assert list(hdrless_df.columns) == ["col_0", "col_1", "col_2", "col_3"]
+    assert hdrless_df.iloc[0, 0] == "USW00094728"
+    assert stats["header_rows"] == 0
+
+    # 3. Arlo ######## multi-section CSV parses cleanly
+    arlo_txt = b"batch,ballots\n1,50\n2,60\n########\nbatch,ballots\n3,70\n"
+    arlo_df = read_delimited_text_checked(arlo_txt, r2_key="raw/test/arlo_manifest.csv")
+    assert len(arlo_df) == 3
+    assert set(arlo_df["_section_index"].tolist()) == {"0", "1"}
+
+    # 4. DuckDB store_rejects=true fails closed on ragged CSV (NO ignore_errors/null_padding!)
+    bad_csv = tmp_path / "bad.csv"
+    bad_csv.write_text("a,b\n1,2\n3,4,5,6\n7,8\n9\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="csv_rejects_exceeded"):
+        duckdb_stream_csv_to_parquet(
+            bad_csv,
+            tmp_path / "bad.parquet",
+            source_r2_key="raw/test/bad.csv",
+            source_sha256="a" * 64,
+        )
+    assert not (tmp_path / "bad.parquet").exists()
+
+    # 5. DuckDB unquoted TSV with interior quote (O"CONNOR) parses cleanly with bad_rows == 0
+    tsv_path = tmp_path / "pa.tsv"
+    tsv_path.write_text('row_label\tparty_member\n1\tO"CONNOR\n2\tSMITH\n', encoding="utf-8")
+    out_pq = tmp_path / "pa.parquet"
+    sres = duckdb_stream_csv_to_parquet(
+        tsv_path,
+        out_pq,
+        source_r2_key="raw/test/pa.tsv",
+        source_sha256="b" * 64,
+        visibility="public",
+    )
+    assert sres.silver_rows == 2
+    assert sres.bad_rows == 0
+    tdf = pd.read_parquet(out_pq)
+    assert tdf["party_member"].tolist() == ['O"CONNOR', "SMITH"]
+
+    # 6. is_output_fresh keyed strictly on (raw_sha256, parser_version, visibility)
+    pver = adapter_parser_version("test_adapter")
+    stamp_silver_receipt_v2(
+        out_pq,
+        source_urls=["r2://bucket/raw/test/pa.tsv"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/test/pa.tsv": "b" * 64},
+        visibility="public",
+        parser_version=pver,
+        adapter_id="test_adapter",
+        conservation=sres.to_conservation_dict(),
+        silver_r2_key="silver/v1/tabular/pa.parquet",
+    )
+    assert is_output_fresh(
+        out_pq,
+        expected_raw_shas={"raw/test/pa.tsv": "b" * 64},
+        parser_version=pver,
+        visibility="public",
+    )
+    assert not is_output_fresh(
+        out_pq,
+        expected_raw_shas={"raw/test/pa.tsv": "c" * 64},
+        parser_version=pver,
+        visibility="public",
+    )
+    assert not is_output_fresh(
+        out_pq,
+        expected_raw_shas={"raw/test/pa.tsv": "b" * 64},
+        parser_version="test_adapter@9.9.9",
+        visibility="public",
+    )
+    assert not is_output_fresh(
+        out_pq,
+        expected_raw_shas={"raw/test/pa.tsv": "b" * 64},
+        parser_version=pver,
+        visibility="private",
+    )
+
+    # 7. --r2-keys-file & --clusters intersection filtering
+    kf = tmp_path / "keys.txt"
+    kf.write_text("# comment\nraw/a/one.zip\nraw/b/two.zip\n", encoding="utf-8")
+    allowed = load_r2_keys_file(kf)
+    assert allowed == frozenset({"raw/a/one.zip", "raw/b/two.zip"})
+    assert matches_selective_filters(
+        r2_keys=["raw/base.zip", "raw/a/one.zip"],
+        source_group="grp_alpha",
+        allowed_r2_keys=allowed,
+        allowed_clusters=("alpha",),
+    )
+    assert not matches_selective_filters(
+        r2_keys="raw/a/one.zip",
+        source_group="grp_beta",
+        allowed_r2_keys=allowed,
+        allowed_clusters=("alpha",),
+    )

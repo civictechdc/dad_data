@@ -39,6 +39,13 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     load_r2_token,
 )
+from r2_silver_intake.cli._runner_common import (
+    adapter_parser_version,
+    add_selective_replay_args,
+    load_r2_keys_file,
+    matches_selective_filters,
+    parse_clusters_arg,
+)
 from r2_silver_intake.cli.normalize_r2_silver import (
     _BALLOT_ID_COOCCUR_COLS,
     _FORBIDDEN_TABULAR_CVR_COLS,
@@ -62,6 +69,7 @@ from r2_silver_intake.common import (
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     ELECTION_RESULTS_COLUMNS,
+    finalize_enr_frame,
     reconcile_vote_type_totals,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -186,6 +194,11 @@ def _emit_gis_parquet(
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_keys)[:200]],
         entity_grain="public_facility",
         raw_sha256=source_shas,
+        visibility="public",
+        parser_version=adapter_parser_version("json_geojson"),
+        adapter_id="json_geojson",
+        silver_r2_key=silver_r2_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
         extra_meta=extra_meta,
     )
     _sanitize_and_verify_receipt(rec_path, silver_r2_key)
@@ -219,6 +232,11 @@ def _emit_tabular_parquet(
         entity_grain="voter_aggregate",
         tier="C",
         raw_sha256=source_shas,
+        visibility="public",
+        parser_version=adapter_parser_version("json_tabular"),
+        adapter_id="json_tabular",
+        silver_r2_key=silver_r2_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
         extra_meta=extra_meta,
     )
     _sanitize_and_verify_receipt(rec_path, silver_r2_key)
@@ -589,7 +607,7 @@ def run_phase_a_json_structured(
     # Emit consolidated Tally / Clarity / misc ENR Parquet
     if enr_frames:
         assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
-        combined_enr = pd.concat(enr_frames, ignore_index=True)
+        combined_enr = finalize_enr_frame(pd.concat(enr_frames, ignore_index=True))
         out_enr = stage_dir / "silver" / "v1" / "enr" / "enr_tally_and_misc.parquet"
         silver_enr_key = "silver/v1/enr/enr_tally_and_misc.parquet"
         out_enr.parent.mkdir(parents=True, exist_ok=True)
@@ -601,6 +619,15 @@ def run_phase_a_json_structured(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in enr_keys[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=enr_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("json_enr"),
+            adapter_id="json_enr",
+            silver_r2_key=silver_enr_key,
+            conservation={
+                "raw_rows": len(combined_enr),
+                "silver_rows": len(combined_enr),
+                "bad_rows": 0,
+            },
             extra_meta={
                 "phase": "wave4c_phase_a_enr",
                 "source_file_count": len(enr_keys),
@@ -753,7 +780,9 @@ def _read_rescued_tabular_file(
                 nl = name.lower()
                 if nl.endswith((".csv", ".tsv", ".txt")):
                     member_bytes = zf.read(name)
-                    mdf = _read_delimited_bytes(member_bytes, delimiter="", header_row_index=0)
+                    mdf = _read_delimited_bytes(
+                        member_bytes, delimiter="", header_row_index=0, r2_key=r2_key
+                    )
                     if not mdf.empty:
                         mdf = _coerce_frame_to_arrow_strings(mdf)
                         mdf["_source_member"] = name
@@ -784,6 +813,7 @@ def _read_rescued_tabular_file(
             delimiter=delimiter,
             header_row_index=header_row_index,
             encoding=encoding,
+            r2_key=r2_key,
         )
         return ("tab", df, None)
 
@@ -1203,6 +1233,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Comma-separated subset of 'a,b' or 'all'.",
     )
+    add_selective_replay_args(p)
     return p
 
 
@@ -1220,8 +1251,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if invalid:
             raise ValueError(f"Invalid --phases values {invalid}; expected subset of ('a', 'b').")
 
+    allowed_r2_keys = load_r2_keys_file(args.r2_keys_file)
+    allowed_clusters = parse_clusters_arg(args.clusters)
+
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
+    if allowed_r2_keys is not None or allowed_clusters:
+        records = [
+            r
+            for r in records
+            if matches_selective_filters(
+                r2_keys=str(r.get("r2_key") or ""),
+                source_group=str(r.get("source_group") or ""),
+                header_sig=str(r.get("header_sig") or ""),
+                slug=_slug(str(r.get("source_group") or ""), max_len=40),
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
     extra_quarantine = load_extra_quarantine_keys(args.audit_json)
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(

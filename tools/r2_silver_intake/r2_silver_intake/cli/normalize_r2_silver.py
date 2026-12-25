@@ -17,7 +17,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import gzip
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -35,6 +34,17 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     load_r2_token,
     sha256_and_md5_file,
+)
+from r2_silver_intake.cli._runner_common import (
+    adapter_parser_version,
+    add_selective_replay_args,
+    is_output_fresh,
+    load_r2_keys_file,
+    matches_selective_filters,
+    parse_clusters_arg,
+    read_delimited_text_checked,
+    sniff_cvr_format_from_lines,
+    sniff_cvr_zip_vendor_format,
 )
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
@@ -61,6 +71,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
     ELECTION_RESULTS_COLUMNS,
+    finalize_enr_frame,
     parse_az_cdn_json,
     parse_clarity_detail_xml,
     parse_clarity_summary_csv,
@@ -94,7 +105,6 @@ from r2_silver_intake.intake.registry import (
 )
 from r2_silver_intake.intake.schema_probe import (
     MIN_INTAKE_FREE_DISK_GIB,
-    sniff_csv_header_and_dialect,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
 
@@ -436,8 +446,47 @@ def run_enr_family(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Normalize all eligible Clarity XML/summary, EnhancedVoting, and AZ cdn1 ENR files."""
+    enr_out_pq = stage_dir / "silver" / "v1" / "enr" / "election_results_canonical.parquet"
+    enr_silver_key = "silver/v1/enr/election_results_canonical.parquet"
+    if only_stale:
+        exp_enr_shas: dict[str, str] = {}
+        for row in rows:
+            ok, _ = _is_row_admissible(row, extra_quarantine)
+            if not ok or int(row.get("stored_bytes") or 0) > max_bytes:
+                continue
+            vhint = str(row.get("vendor_hint") or "")
+            route = str(row.get("route") or "")
+            if route == "json_enr" and vhint not in ("enhancedvoting_json", "az_cdn_json"):
+                continue
+            exp_enr_shas[str(row["r2_key"])] = str(row.get("sha256") or "")
+        if exp_enr_shas and is_output_fresh(
+            enr_out_pq,
+            expected_raw_shas=exp_enr_shas,
+            parser_version=adapter_parser_version("enr"),
+            visibility="public",
+        ):
+            art = _upload_silver_pair(
+                client,
+                enr_out_pq,
+                enr_out_pq.with_name(enr_out_pq.name + ".sha256.json"),
+                enr_silver_key,
+                upload=False,
+                keep_local=True,
+            )
+            return {
+                "family": "enr",
+                "candidates": len(rows),
+                "processed_files": len(exp_enr_shas),
+                "fresh_skipped": 1,
+                "skipped_files": 0,
+                "conservation_mismatch_files": 0,
+                "conservation_mismatches_sample": [],
+                "artifacts": [art],
+                "skipped_reasons": {},
+            }
     frames: list[pd.DataFrame] = []
     processed: list[str] = []
     skipped: list[dict[str, Any]] = []
@@ -545,10 +594,11 @@ def run_enr_family(
 
     artifacts: list[dict[str, Any]] = []
     if frames:
-        combined = pd.concat(frames, ignore_index=True)
+        combined = finalize_enr_frame(pd.concat(frames, ignore_index=True))
         out_dir = stage_dir / "silver" / "v1" / "enr"
         out_dir.mkdir(parents=True, exist_ok=True)
         out_pq = out_dir / "election_results_canonical.parquet"
+        silver_key = "silver/v1/enr/election_results_canonical.parquet"
         pq_path, rec_path = write_silver_parquet(
             combined,
             out_pq,
@@ -557,6 +607,11 @@ def run_enr_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in processed[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("enr"),
+            adapter_id="enr",
+            silver_r2_key=silver_key,
+            conservation={"raw_rows": len(combined), "silver_rows": len(combined), "bad_rows": 0},
             extra_meta={
                 "source_file_count": len(processed),
                 "conservation_mismatch_files": len(conservation_mismatches),
@@ -568,7 +623,7 @@ def run_enr_family(
                 client,
                 pq_path,
                 rec_path,
-                "silver/v1/enr/election_results_canonical.parquet",
+                silver_key,
                 upload=upload,
                 keep_local=keep_local,
             )
@@ -597,6 +652,7 @@ def run_geojson_family(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Normalize GeoJSON FeatureCollections partitioned cleanly by ``source_group``."""
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -626,6 +682,28 @@ def run_geojson_family(
                     f"files={len(grp_rows)}) ok={processed_total}",
                     flush=True,
                 )
+            out_dir = stage_dir / "silver" / "v1" / "geojson"
+            out_pq = out_dir / f"{group_slug}.parquet"
+            silver_key = f"silver/v1/geojson/{group_slug}.parquet"
+            expected_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in grp_rows}
+            if only_stale and is_output_fresh(
+                out_pq,
+                expected_raw_shas=expected_shas,
+                parser_version=adapter_parser_version("geojson"),
+                visibility="public",
+            ):
+                artifacts.append(
+                    _upload_silver_pair(
+                        client,
+                        out_pq,
+                        out_pq.with_name(out_pq.name + ".sha256.json"),
+                        silver_key,
+                        upload=False,
+                        keep_local=True,
+                    )
+                )
+                processed_total += len(grp_rows)
+                continue
             frames: list[pd.DataFrame] = []
             grp_keys: list[str] = []
             grp_shas: dict[str, str] = {}
@@ -670,6 +748,7 @@ def run_geojson_family(
             out_dir = stage_dir / "silver" / "v1" / "geojson"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{group_slug}.parquet"
+            silver_key = f"silver/v1/geojson/{group_slug}.parquet"
             pq_path, rec_path = write_silver_parquet(
                 combined,
                 out_pq,
@@ -678,6 +757,15 @@ def run_geojson_family(
                 source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
                 entity_grain="public_facility",
                 raw_sha256=grp_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("geojson"),
+                adapter_id="geojson",
+                silver_r2_key=silver_key,
+                conservation={
+                    "raw_rows": len(combined),
+                    "silver_rows": len(combined),
+                    "bad_rows": 0,
+                },
                 extra_meta={
                     "source_group": group_slug,
                     "source_file_count": len(grp_keys),
@@ -689,7 +777,7 @@ def run_geojson_family(
                     client,
                     pq_path,
                     rec_path,
-                    f"silver/v1/geojson/{group_slug}.parquet",
+                    silver_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -713,25 +801,16 @@ def _read_delimited_bytes(
     header_row_index: int,
     *,
     encoding: str = "",
-) -> pd.DataFrame:
-    text = decode_text_bytes(raw, hint_encoding=encoding)
-    head_txt = text[:16_384]
-    stripped = head_txt.lstrip()
-    if stripped.startswith(("\\section", "\\subsection")):
-        raise ValueError("prose_latex_not_tabular")
-    sniff_delim, sniff_hdr_idx, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_txt)
-    if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
-        raise ValueError("multirow_or_cvr_header")
-    eff_delim = delimiter or sniff_delim or ","
-    eff_hdr = header_row_index if delimiter else sniff_hdr_idx
-    return pd.read_csv(
-        io.StringIO(text),
-        sep=eff_delim,
-        skiprows=max(int(eff_hdr), 0),
-        dtype=str,
-        keep_default_na=False,
-        index_col=False,
-        on_bad_lines="skip",
+    r2_key: str = "",
+    return_stats: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
+    return read_delimited_text_checked(
+        raw,
+        delimiter=delimiter,
+        header_row_index=header_row_index,
+        encoding=encoding,
+        r2_key=r2_key,
+        return_stats=return_stats,
     )
 
 
@@ -747,6 +826,7 @@ def run_tabular_cluster_family(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Normalize ``tabular``, ``excel``, or ``tar_bundle`` objects grouped by schema cluster."""
     assert family in ("tabular", "excel", "tar_bundle")
@@ -784,10 +864,35 @@ def run_tabular_cluster_family(
                     flush=True,
                 )
             assert_disk_headroom(stage_dir, min_free_gib=MIN_INTAKE_FREE_DISK_GIB)
+            out_dir = stage_dir / "silver" / "v1" / family
+            fname = f"{grp}__{sig}.parquet"
+            out_pq = out_dir / fname
+            silver_key = f"silver/v1/{family}/{fname}"
+            expected_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in c_rows}
+            p_ver = adapter_parser_version(family)
+            if only_stale and is_output_fresh(
+                out_pq,
+                expected_raw_shas=expected_shas,
+                parser_version=p_ver,
+                visibility="public",
+            ):
+                art = _upload_silver_pair(
+                    client,
+                    out_pq,
+                    out_pq.with_name(out_pq.name + ".sha256.json"),
+                    silver_key,
+                    upload=False,
+                    keep_local=True,
+                )
+                artifacts.append(art)
+                processed_total += len(c_rows)
+                continue
+
             frames: list[pd.DataFrame] = []
             c_keys: list[str] = []
             c_shas: dict[str, str] = {}
             c_subtotals = 0
+            c_bad_rows = 0
 
             for row in c_rows:
                 rk = str(row["r2_key"])
@@ -808,12 +913,15 @@ def run_tabular_cluster_family(
                         corpora_root=corpora_root,
                     )
                     if family == "tabular":
-                        df = _read_delimited_bytes(
+                        df, read_stats = _read_delimited_bytes(
                             raw_path.read_bytes(),
                             delimiter=str(row.get("delimiter") or ""),
                             header_row_index=int(row.get("header_row_index") or 0),
                             encoding=str(row.get("encoding") or ""),
+                            r2_key=rk,
+                            return_stats=True,
                         )
+                        c_bad_rows += int(read_stats.get("bad_rows") or 0)
                     elif family == "excel":
                         sheets = read_excel_workbook_calamine(raw_path)
                         s_frames: list[pd.DataFrame] = []
@@ -910,11 +1018,7 @@ def run_tabular_cluster_family(
                 )
                 or sig
             )
-            out_dir = stage_dir / "silver" / "v1" / family
             out_dir.mkdir(parents=True, exist_ok=True)
-            fname = f"{grp}__{sig}.parquet"
-            out_pq = out_dir / fname
-            silver_key = f"silver/v1/{family}/{fname}"
             pq_path, rec_path = write_parquet_with_receipt(
                 combined,
                 out_pq,
@@ -922,6 +1026,16 @@ def run_tabular_cluster_family(
                 entity_grain="voter_aggregate",
                 tier="C",
                 raw_sha256=c_shas,
+                visibility="public",
+                parser_version=adapter_parser_version(family),
+                adapter_id=family,
+                silver_r2_key=silver_key,
+                conservation={
+                    "raw_rows": len(combined) + c_subtotals + c_bad_rows,
+                    "silver_rows": len(combined),
+                    "footer_rows": c_subtotals,
+                    "bad_rows": c_bad_rows,
+                },
                 extra_meta={
                     "family": family,
                     "source_group": grp,
@@ -968,6 +1082,11 @@ def run_tabular_cluster_family(
             arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/manifests/schema_catalog.parquet"],
             entity_grain="voter_aggregate",
+            visibility="public",
+            parser_version=adapter_parser_version(f"{family}_index"),
+            adapter_id=f"{family}_index",
+            silver_r2_key=f"silver/v1/{family}/_{family}_cluster_index.parquet",
+            conservation={"raw_rows": len(idx_df), "silver_rows": len(idx_df), "bad_rows": 0},
             extra_meta={"family": family, "cluster_count": len(index_rows)},
         )
         artifacts.append(
@@ -1006,6 +1125,7 @@ def run_cvr_family(
     extra_quarantine: dict[str, str],
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Stream-aggregate CVRs to precinct/ballot_type/contest/selection counts (zero ballot rows)."""
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1044,6 +1164,28 @@ def run_cvr_family(
                 f"ok={processed_total}",
                 flush=True,
             )
+            out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
+            out_pq = out_dir / f"{grp_slug}.parquet"
+            silver_key = f"silver/v1/cvr_canonical/{grp_slug}.parquet"
+            expected_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in grp_rows}
+            if only_stale and is_output_fresh(
+                out_pq,
+                expected_raw_shas=expected_shas,
+                parser_version=adapter_parser_version("cvr_canonical"),
+                visibility="public",
+            ):
+                artifacts.append(
+                    _upload_silver_pair(
+                        client,
+                        out_pq,
+                        out_pq.with_name(out_pq.name + ".sha256.json"),
+                        silver_key,
+                        upload=False,
+                        keep_local=True,
+                    )
+                )
+                processed_total += len(grp_rows)
+                continue
             assert_disk_headroom(stage_dir, min_free_gib=MIN_INTAKE_FREE_DISK_GIB)
             frames: list[pd.DataFrame] = []
             grp_keys: list[str] = []
@@ -1094,15 +1236,8 @@ def run_cvr_family(
                     elif (
                         fmt == "zip" or head4 in (b"PK\x03\x04", b"PK00") or rk_low.endswith(".zip")
                     ):
-                        vfmt = (
-                            "dominion_json_cvr"
-                            if "json" in vhint
-                            else (
-                                "hart_or_nist_xml"
-                                if "hart" in vhint or "xml" in vhint
-                                else ("dominion_csv_4row" if "dominion" in vhint else "ess_cvr_csv")
-                            )
-                        )
+                        # Re-sniff downloaded ZIP contents rather than trusting stale vendor_hint.
+                        vfmt = sniff_cvr_zip_vendor_format(raw_bytes)
                         df = aggregate_cvr_zip_bytes(
                             raw_bytes,
                             source_r2_key=rk,
@@ -1113,6 +1248,30 @@ def run_cvr_family(
                             quarantine_reason=str(row.get("quarantine_reason") or ""),
                             extra_quarantine_keys=extra_quarantine,
                         )
+                    elif fmt == "parquet" or head4 == b"PAR1" or rk_low.endswith(".parquet"):
+                        pq_df = pd.read_parquet(raw_path)
+                        if all(c in pq_df.columns for c in CVR_CANONICAL_COLUMNS):
+                            df = pq_df.loc[:, list(CVR_CANONICAL_COLUMNS)].copy()
+                        else:
+                            csv_buf = pq_df.astype(str).to_csv(index=False)
+                            pq_lines = csv_buf.splitlines()
+                            vfmt, pq_delim = sniff_cvr_format_from_lines(pq_lines, r2_key=rk)
+                            if vfmt == "dominion_csv_4row":
+                                df = aggregate_dominion_4row_csv(
+                                    pq_lines,
+                                    source_r2_key=rk,
+                                    source_sha256=sha,
+                                    source_trust=trust,
+                                    delimiter=pq_delim,
+                                )
+                            else:
+                                df = aggregate_ess_flat_csv(
+                                    pq_lines,
+                                    source_r2_key=rk,
+                                    source_sha256=sha,
+                                    source_trust=trust,
+                                    delimiter=pq_delim,
+                                )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
                         return rk, sha, None, "tar_cvr_deferred"
                     elif vhint == "dominion_json_cvr" or fmt == "json":
@@ -1135,11 +1294,10 @@ def run_cvr_family(
                             hint_encoding=str(row.get("encoding") or ""),
                         )
                         lines = text.splitlines()
-                        delim = str(row.get("delimiter") or "")
-                        if (
-                            vhint == "dominion_csv_4row"
-                            or int(row.get("header_row_span") or 1) >= 3
-                        ):
+                        # Re-sniff CVR headers at intake time rather than trusting stale metadata.
+                        vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=rk)
+                        delim = str(row.get("delimiter") or "") or sniff_delim
+                        if vfmt == "dominion_csv_4row":
                             df = aggregate_dominion_4row_csv(
                                 lines,
                                 source_r2_key=rk,
@@ -1190,6 +1348,7 @@ def run_cvr_family(
             out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{grp_slug}.parquet"
+            silver_key = f"silver/v1/cvr_canonical/{grp_slug}.parquet"
             pq_path, rec_path = write_silver_parquet(
                 combined,
                 out_pq,
@@ -1198,6 +1357,15 @@ def run_cvr_family(
                 source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
                 entity_grain="voter_aggregate",
                 raw_sha256=grp_shas,
+                visibility="public",
+                parser_version=adapter_parser_version("cvr_canonical"),
+                adapter_id="cvr_canonical",
+                silver_r2_key=silver_key,
+                conservation={
+                    "raw_rows": len(combined),
+                    "silver_rows": len(combined),
+                    "bad_rows": 0,
+                },
                 extra_meta={
                     "source_group": grp_slug,
                     "source_file_count": len(grp_keys),
@@ -1210,7 +1378,7 @@ def run_cvr_family(
                     client,
                     pq_path,
                     rec_path,
-                    f"silver/v1/cvr_canonical/{grp_slug}.parquet",
+                    silver_key,
                     upload=upload,
                     keep_local=keep_local,
                 )
@@ -1239,8 +1407,10 @@ def run_pdf_family(
     max_pages: int = 80,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Extract layout-aligned numeric tables & OCR queue from official text-selectable PDFs."""
+    _ = only_stale
     results: list[PdfExtractionResult] = []
     skipped: list[dict[str, Any]] = []
     ocr_queue: list[dict[str, Any]] = []
@@ -1319,6 +1489,11 @@ def run_pdf_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key="silver/v1/pdf_reports/pdf_document_summary.parquet",
+            conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
             extra_meta={
                 "documents_extracted": len(df_sum),
                 "ocr_queue_count": len(ocr_queue),
@@ -1345,6 +1520,11 @@ def run_pdf_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            visibility="public",
+            parser_version=adapter_parser_version("pdf_report"),
+            adapter_id="pdf_report",
+            silver_r2_key="silver/v1/pdf_reports/pdf_layout_tables.parquet",
+            conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
             extra_meta={"table_rows_extracted": len(df_rows)},
         )
         artifacts.append(
@@ -1396,6 +1576,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
     p.add_argument("--out-catalog", type=Path, default=None)
+    add_selective_replay_args(p)
     return p
 
 
@@ -1412,8 +1593,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if invalid:
             raise ValueError(f"Invalid families {invalid}; valid={ALL_FAMILIES}")
 
+    allowed_r2_keys = load_r2_keys_file(args.r2_keys_file)
+    allowed_clusters = parse_clusters_arg(args.clusters)
+
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
+    if allowed_r2_keys is not None or allowed_clusters:
+        records = [
+            r
+            for r in records
+            if matches_selective_filters(
+                r2_keys=str(r.get("r2_key") or ""),
+                source_group=str(r.get("source_group") or ""),
+                header_sig=str(r.get("header_sig") or ""),
+                slug=_slug(str(r.get("source_group") or ""), max_len=40),
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
     extra_quarantine = load_extra_quarantine_keys(args.audit_json)
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(
@@ -1469,6 +1666,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 extra_quarantine=extra_quarantine,
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
             )
         elif fam == "geojson":
             family_reports[fam] = run_geojson_family(
@@ -1481,6 +1679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 extra_quarantine=extra_quarantine,
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
             )
         elif fam in ("tabular", "excel", "tar_bundle"):
             family_reports[fam] = run_tabular_cluster_family(
@@ -1494,6 +1693,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 extra_quarantine=extra_quarantine,
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
             )
         elif fam == "cvr_canonical":
             family_reports[fam] = run_cvr_family(
@@ -1506,6 +1706,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 extra_quarantine=extra_quarantine,
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
             )
         elif fam == "pdf_report":
             family_reports[fam] = run_pdf_family(
@@ -1518,6 +1719,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 extra_quarantine=extra_quarantine,
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
             )
 
     all_artifacts = [art for rep in family_reports.values() for art in (rep.get("artifacts") or ())]

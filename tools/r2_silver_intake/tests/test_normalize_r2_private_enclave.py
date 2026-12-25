@@ -668,38 +668,49 @@ def test_dat_magic_byte_dispatch_census_pl_and_utf16_text(tmp_path: Path) -> Non
     assert_no_private_leaks(catalog, label="dat_catalog")
 
     tab_pqs = sorted((tmp_path / "silver_private" / "v1" / "tabular").glob("priv_tab_*.parquet"))
-    assert len(tab_pqs) == 5
+    assert len(tab_pqs) == 6
 
-    by_source: dict[str, pd.DataFrame] = {}
+    by_source: dict[str, list[pd.DataFrame]] = {}
+    by_member: dict[str, pd.DataFrame] = {}
     for pq_path in tab_pqs:
         rec = verify_parquet_receipt(pq_path)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "private"
         assert rec["enclave_classification"] == ENCLAVE_CLASSIFICATION
         assert rec["silver_prefix"] == PRIVATE_SILVER_PREFIX
         assert_no_private_leaks(rec, label=pq_path.name)
         df = pd.read_parquet(pq_path)
-        src_k = str(df["_source_r2_key"].iloc[0])
-        by_source[src_k] = df
+        if "_source_r2_key" in df.columns:
+            src_k = str(df["_source_r2_key"].iloc[0])
+            by_source.setdefault(src_k, []).append(df)
+        else:
+            src_k = str(rec["source_urls"][0]).split("/", 3)[-1]
+            by_source.setdefault(src_k, []).append(df)
+            by_member[str(rec["extra_meta"]["source_member"])] = df
+            cons = rec["conservation"]
+            assert cons["archive_members_total"] == 2
+            assert cons["archive_members_ingested"] == 2
+            assert cons["archive_members_skipped"] == 0
 
     # Verify pipe-delimited .dat
-    assert len(by_source[text_dat_key]) == 2
-    assert set(by_source[text_dat_key]["county"].tolist()) == {"Wayne", "Oakland"}
+    assert len(by_source[text_dat_key][0]) == 2
+    assert set(by_source[text_dat_key][0]["county"].tolist()) == {"Wayne", "Oakland"}
 
     # Verify XLSX-disguised-as-.dat read via calamine
-    assert len(by_source[xlsx_dat_key]) == 2
-    assert set(by_source[xlsx_dat_key]["county"].tolist()) == {"King", "Pierce"}
+    assert len(by_source[xlsx_dat_key][0]) == 2
+    assert set(by_source[xlsx_dat_key][0]["county"].tolist()) == {"King", "Pierce"}
 
     # Verify ZIP-disguised-as-.dat unpacked cleanly
-    assert len(by_source[zip_dat_key]) == 2
-    assert set(by_source[zip_dat_key]["county"].tolist()) == {"Fairfax", "Loudoun"}
+    assert len(by_source[zip_dat_key][0]) == 2
+    assert set(by_source[zip_dat_key][0]["county"].tolist()) == {"Fairfax", "Loudoun"}
 
-    # Verify Census PL extracted ONLY gageo2020.pl (2 rows, not exploded population segment!)
-    pl_df = by_source[pl_zip_key]
-    assert len(pl_df) == 2
-    assert "geoid" in pl_df.columns
-    assert set(pl_df["_source_member"].tolist()) == {"gageo2020.pl"}
+    # Verify Census PL streamed BOTH gageo2020.pl AND ga000012020.pl with 2/2 member conservation
+    assert set(by_member.keys()) == {"gageo2020.pl", "ga000012020.pl"}
+    assert len(by_member["gageo2020.pl"]) == 2
+    assert len(by_member["ga000012020.pl"]) == 1
 
     # Verify UTF-16 BOM + stray NUL decoded cleanly with full enclave columns preserved
-    u16_df = by_source[utf16_key]
+    u16_df = by_source[utf16_key][0]
     assert len(u16_df) == 3
     assert u16_df.loc[0, "first_name"] == "Alice"
     assert u16_df.loc[0, "voter_reg_num"] == "NC001"
@@ -1115,5 +1126,72 @@ def test_assert_no_private_leaks_and_cli_help_smoke() -> None:
         "--keep-local",
         "--max-archive-gib",
         "--limit",
+        "--r2-keys-file",
+        "--clusters",
+        "--only-stale",
     ):
         assert flag in proc.stdout
+
+
+def test_nyc_candidacy_id_to_name_lookup_zip_and_sibling(tmp_path: Path) -> None:
+    """NYC RCV CandidacyID_To_Name.xlsx resolves numeric IDs with 100% vote conservation."""
+    lookup_bytes = _build_xlsx_bytes(
+        [
+            ["CandidacyID", "DefaultBallotName"],
+            [217492, "Maya Wiley"],
+            [217493, "Eric Adams"],
+        ]
+    )
+    cvr_csv = (
+        "Cast Vote Record,Precinct,Ballot Style,DEM Mayor Choice 1 of 2,DEM Mayor Choice 2 of 2\n"
+        "1001,AD01 ED01,Style A,217492,217493\n"
+        "1002,AD01 ED01,Style A,217493,undervote\n"
+        "1003,AD01 ED01,Style A,217492,217493\n"
+    ).encode("utf-8")
+
+    # Case 1: lookup workbook bundled inside the RCV ZIP
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("2021P_CandidacyID_To_Name.xlsx", lookup_bytes)
+        zf.writestr("2021P_CVR_Export.csv", cvr_csv)
+    zip_key = "raw/tier-bc-harvests/nyc_rcv_2021/2021P_CVR_Final.zip"
+
+    # Case 2: lookup workbook shipped as a sibling file in the same R2 directory
+    sib_lu_key = "raw/tier-bc-harvests/nyc_rcv_sib/2021P_CandidacyID_To_Name.xlsx"
+    sib_cvr_key = "raw/tier-bc-harvests/nyc_rcv_sib/2021P_CVR_Export.csv"
+
+    blobs = {
+        zip_key: zbuf.getvalue(),
+        sib_lu_key: lookup_bytes,
+        sib_cvr_key: cvr_csv,
+    }
+    rows = [
+        _single_row(zip_key, blobs[zip_key], source_group="nyc_rcv_2021"),
+        _single_row(sib_lu_key, blobs[sib_lu_key], source_group="nyc_rcv_sib"),
+        _single_row(sib_cvr_key, blobs[sib_cvr_key], source_group="nyc_rcv_sib"),
+    ]
+    client = _FakeR2Client(blobs)
+    catalog = run_private_enclave_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        min_free_gib=0.1,
+        workers=1,
+        keep_local=True,
+    )
+    assert catalog["summary"]["failed_single_files"] == 0
+    cvr_pqs = sorted((tmp_path / "silver_private" / "v1" / "cvr_canonical").glob("*.parquet"))
+    assert len(cvr_pqs) == 2
+
+    for pq_path in cvr_pqs:
+        rec = verify_parquet_receipt(pq_path)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "private"
+        cdf = pd.read_parquet(pq_path)
+        sels = set(cdf["selection_name"].astype(str))
+        assert "Maya Wiley" in sels
+        assert "Eric Adams" in sels
+        assert "217492" not in sels
+        assert "217493" not in sels
+        # Total ballot marks across 3 ballots x 2 ranks = 6
+        assert int(cdf["votes"].sum()) == 6

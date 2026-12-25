@@ -377,11 +377,11 @@ def test_end_to_end_chunked_geojson_duckdb_st_read_and_census_cd(tmp_path: Path)
         }
     ).encode("utf-8")
 
-    # Also build synthetic Census ca2020.cd18.zip with *geo2020.cd* + non-geo segment file!
+    # Also build synthetic Census ca2020.cd18.zip with geo2020.cd18 + segment 00001!
     cd_buf = io.BytesIO()
     with zipfile.ZipFile(cd_buf, "w") as zf:
         zf.writestr("cageo2020.cd18", "CD118|CA|040|00|00|000|00|0000001|0400000US06|06\n")
-        zf.writestr("ca000012020.cd18", "SHOULD_NOT_BE_EXTRACTED|123\n")
+        zf.writestr("ca000012020.cd18", "CD118|CA|000|00001|0000001|39538223|39538223\n")
 
     r_gj, b_gj = _split_into_part_records(
         "raw/gis/co_voting_districts_v1.geojson",
@@ -420,14 +420,22 @@ def test_end_to_end_chunked_geojson_duckdb_st_read_and_census_cd(tmp_path: Path)
     assert all("last_edited_user" not in str(p) for p in gdf["properties_json"])
     assert all("Denver 01" in p or "Boulder 02" in p for p in gdf["properties_json"])
 
-    # Verify ca2020.cd18.zip extracted ONLY cageo2020.cd18!
-    tab_pqs = list((tmp_path / "silver" / "v1" / "tabular").glob("chunk_tab_*.parquet"))
-    assert len(tab_pqs) == 1
-    verify_parquet_receipt(tab_pqs[0])
-    cdf = pd.read_parquet(tab_pqs[0])
-    assert len(cdf) == 1
-    assert str(cdf.loc[0, "stusab"]) == "CA"
-    assert "SHOULD_NOT_BE_EXTRACTED" not in cdf.to_string()
+    # Verify ca2020.cd18.zip streamed BOTH cageo2020.cd18 and ca000012020.cd18 with v2 receipts!
+    tab_pqs = sorted((tmp_path / "silver" / "v1" / "tabular").glob("chunk_tab_*.parquet"))
+    assert len(tab_pqs) == 2
+    by_seg = {}
+    for tp in tab_pqs:
+        rec = verify_parquet_receipt(tp)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "public"
+        cons = rec["conservation"]
+        assert cons["archive_members_total"] == 2
+        assert cons["archive_members_ingested"] == 2
+        assert cons["archive_members_skipped"] == 0
+        by_seg[str(rec["extra_meta"]["segment_id"])] = pd.read_parquet(tp)
+    assert set(by_seg.keys()) == {"geo2020", "seg00001"}
+    assert len(by_seg["geo2020"]) == 1
+    assert len(by_seg["seg00001"]) == 1
 
 
 def test_end_to_end_chunked_sqlite_zero_pii_aggregation(tmp_path: Path) -> None:

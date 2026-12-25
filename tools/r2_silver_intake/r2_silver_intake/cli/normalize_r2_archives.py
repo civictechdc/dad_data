@@ -36,6 +36,15 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import (
+    adapter_parser_version,
+    add_selective_replay_args,
+    emit_census_cd_pl_zip_parquets,
+    is_output_fresh,
+    load_r2_keys_file,
+    matches_selective_filters,
+    parse_clusters_arg,
+)
 from r2_silver_intake.cli.normalize_r2_silver import (
     _infer_state_abbr,
     _slug,
@@ -261,18 +270,26 @@ def _existing_artifact_info(pq_path: Path, silver_r2_key: str) -> dict[str, Any]
 
 
 def _find_resumed_artifacts(stage_dir: Path, slug: str) -> list[tuple[str, dict[str, Any]]]:
-    """Check whether any ``arch_*_{slug}.parquet`` + receipt already exists on disk."""
+    """Check whether any ``arch_*_{slug}[__*.parquet|.parquet]`` + receipt exists on disk."""
     silver_v1 = stage_dir / "silver" / "v1"
-    candidates = (
-        ("cvr_canonical", silver_v1 / "cvr_canonical" / f"arch_cvr_{slug}.parquet"),
-        ("geojson", silver_v1 / "geojson" / f"arch_gis_{slug}.parquet"),
-        ("tabular", silver_v1 / "tabular" / f"arch_tab_{slug}.parquet"),
+    families = (
+        ("cvr_canonical", "arch_cvr"),
+        ("geojson", "arch_gis"),
+        ("tabular", "arch_tab"),
     )
     found: list[tuple[str, dict[str, Any]]] = []
-    for fam, pq_path in candidates:
-        if pq_path.is_file() and receipt_path_for(pq_path).is_file():
-            silver_key = f"silver/v1/{fam}/{pq_path.name}"
-            found.append((fam, _existing_artifact_info(pq_path, silver_key)))
+    for fam, prefix in families:
+        fam_dir = silver_v1 / fam
+        exact = fam_dir / f"{prefix}_{slug}.parquet"
+        matches: list[Path] = []
+        if exact.is_file():
+            matches.append(exact)
+        if fam_dir.is_dir():
+            matches.extend(sorted(fam_dir.glob(f"{prefix}_{slug}__*.parquet")))
+        for pq_path in matches:
+            if pq_path.is_file() and receipt_path_for(pq_path).is_file():
+                silver_key = f"silver/v1/{fam}/{pq_path.name}"
+                found.append((fam, _existing_artifact_info(pq_path, silver_key)))
     return found
 
 
@@ -356,6 +373,11 @@ def _emit_cvr_parquet(
         source_urls=[f"r2://{bucket}/{r2_key}"],
         entity_grain="voter_aggregate",
         raw_sha256={r2_key: sha256} if sha256 else None,
+        visibility="public",
+        parser_version=adapter_parser_version("cvr_canonical"),
+        adapter_id="cvr_canonical",
+        silver_r2_key=silver_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
         extra_meta={
             "source_group": source_group,
             "source_file_count": 1,
@@ -398,6 +420,11 @@ def _emit_gis_parquet(
         source_urls=[f"r2://{bucket}/{r2_key}"],
         entity_grain="public_facility",
         raw_sha256={r2_key: sha256} if sha256 else None,
+        visibility="public",
+        parser_version=adapter_parser_version("geojson"),
+        adapter_id="geojson",
+        silver_r2_key=silver_key,
+        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
         extra_meta={
             "source_group": source_group,
             "source_file_count": 1,
@@ -428,11 +455,13 @@ def _emit_tabular_parquet(
     upload: bool,
     keep_local: bool,
     bucket: str,
+    suffix: str = "",
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver" / "v1" / "tabular"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_pq = out_dir / f"arch_tab_{slug}.parquet"
-    silver_key = f"silver/v1/tabular/arch_tab_{slug}.parquet"
+    fname = f"arch_tab_{slug}__{suffix}.parquet" if suffix else f"arch_tab_{slug}.parquet"
+    out_pq = out_dir / fname
+    silver_key = f"silver/v1/tabular/{fname}"
     data_cols = [c for c in df.columns if c not in _PROVENANCE_COLS]
     hdr_sig = canonical_header_sig(data_cols) or slug[-8:]
     pq_path, rec_path = write_silver_parquet(
@@ -443,6 +472,16 @@ def _emit_tabular_parquet(
         source_urls=[f"r2://{bucket}/{r2_key}"],
         entity_grain="voter_aggregate",
         raw_sha256={r2_key: sha256} if sha256 else None,
+        visibility="public",
+        parser_version=adapter_parser_version(archive_kind or "archive_tabular"),
+        adapter_id=archive_kind or "archive_tabular",
+        silver_r2_key=silver_key,
+        conservation={
+            "raw_rows": len(df) + int(subtotals_dropped),
+            "silver_rows": len(df),
+            "footer_rows": int(subtotals_dropped),
+            "bad_rows": 0,
+        },
         extra_meta={
             "family": "tabular",
             "archive_kind": archive_kind,
@@ -479,6 +518,7 @@ def _process_one_archive(
     bucket: str,
     max_pdf_pages: int,
     min_free_gib: float,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Process one archive inside an immediately cleaned per-archive TemporaryDirectory."""
     rk = _clean_str(row.get("r2_key"))
@@ -502,7 +542,36 @@ def _process_one_archive(
             "reason": sanitize_preview_text(reason),
         }
 
-    if resume:
+    if only_stale:
+        existing = _find_resumed_artifacts(stage_dir, slug)
+        if existing:
+            exp_shas = {rk: sha} if sha else {}
+            if exp_shas and all(
+                is_output_fresh(
+                    stage_dir / str(a["silver_r2_key"]),
+                    expected_raw_shas=exp_shas,
+                    parser_version=str(
+                        json.loads(
+                            receipt_path_for(stage_dir / str(a["silver_r2_key"])).read_text(
+                                encoding="utf-8"
+                            )
+                        ).get("parser_version")
+                        or ""
+                    ),
+                    visibility="public",
+                )
+                and str(
+                    json.loads(
+                        receipt_path_for(stage_dir / str(a["silver_r2_key"])).read_text(
+                            encoding="utf-8"
+                        )
+                    ).get("parser_version")
+                    or ""
+                ).endswith(f"@{adapter_parser_version('').strip('@') or '2.0.0'}")
+                for _, a in existing
+            ):
+                return {"r2_key": rk, "kind": kind, "status": "resumed", "outputs": existing}
+    elif resume:
         if kind == "ky_tar" and rk in resumed_pdf_keys:
             return {"r2_key": rk, "kind": kind, "status": "resumed", "outputs": []}
         existing = _find_resumed_artifacts(stage_dir, slug)
@@ -756,17 +825,56 @@ def _process_one_archive(
                     )
                     outputs.append(("geojson", art))
 
-                elif zip_class in ("census_cd_pl_zip", "tabular_zip"):
+                elif zip_class == "census_cd_pl_zip":
+                    seg_results, stream_res = emit_census_cd_pl_zip_parquets(
+                        archive_path,
+                        out_dir=stage_dir / "silver" / "v1" / "tabular",
+                        file_prefix=f"arch_tab_{slug}",
+                        silver_dir_prefix="silver/v1/tabular",
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_urls=[f"r2://{bucket}/{rk}"],
+                        raw_sha256={rk: sha} if sha else None,
+                        visibility="public",
+                        entity_grain="voter_aggregate",
+                        adapter_id="census_cd_pl_zip",
+                        parser_version=adapter_parser_version("census_cd_pl_zip"),
+                        extra_meta_base={
+                            "family": "tabular",
+                            "archive_kind": "census_cd_pl_zip",
+                            "source_group": source_group,
+                            "source_file_count": 1,
+                        },
+                    )
+                    for pq_p, rec_p, silver_key, _item in seg_results:
+                        art_seg = _upload_silver_pair(
+                            client,
+                            pq_p,
+                            rec_p,
+                            silver_key,
+                            upload=upload,
+                            keep_local=keep_local,
+                        )
+                        outputs.append(("tabular", art_seg))
+                    if not outputs:
+                        return {
+                            "r2_key": rk,
+                            "kind": kind,
+                            "zip_class": zip_class,
+                            "status": "skipped",
+                            "reason": "empty_census_cd_pl_zip",
+                            "skipped_members": int(stream_res.get("archive_members_skipped") or 0),
+                        }
+
+                elif zip_class == "tabular_zip":
                     res = unpack_tabular_zip(
                         archive_path,
                         source_r2_key=rk,
                         source_sha256=sha,
                         state_abbr=state_abbr,
                         source_trust=source_trust,
-                        members=info["selected_members"]
-                        if zip_class == "census_cd_pl_zip"
-                        else None,
-                        is_census_geo=(zip_class == "census_cd_pl_zip"),
+                        members=None,
+                        is_census_geo=False,
                     )
                     subtotals_dropped += int(res["subtotals_dropped"])
                     pii_blocked_members = list(res["pii_blocked_members"])
@@ -823,6 +931,9 @@ def _process_one_archive(
                     pii_blocked_members = list(jres["pii_blocked_members"])
                     gdf: pd.DataFrame = jres["geojson_df"]
                     tdf: pd.DataFrame = jres["tabular_df"]
+                    part_tables: dict[str, pd.DataFrame] = dict(
+                        jres.get("partitioned_tables") or {}
+                    )
                     if not gdf.empty:
                         art_g = _emit_gis_parquet(
                             gdf,
@@ -837,7 +948,28 @@ def _process_one_archive(
                             bucket=bucket,
                         )
                         outputs.append(("geojson", art_g))
-                    if not tdf.empty:
+                    emitted_part = False
+                    for part_name, part_df in sorted(part_tables.items()):
+                        if part_df is None or part_df.empty:
+                            continue
+                        art_p = _emit_tabular_parquet(
+                            part_df,
+                            stage_dir=stage_dir,
+                            slug=slug,
+                            r2_key=rk,
+                            sha256=sha,
+                            source_group=source_group,
+                            subtotals_dropped=0,
+                            archive_kind="json_zip",
+                            client=client,
+                            upload=upload,
+                            keep_local=keep_local,
+                            bucket=bucket,
+                            suffix=str(part_name),
+                        )
+                        outputs.append(("tabular", art_p))
+                        emitted_part = True
+                    if not emitted_part and not tdf.empty:
                         art_t = _emit_tabular_parquet(
                             tdf,
                             stage_dir=stage_dir,
@@ -1047,6 +1179,7 @@ def run_archive_normalization(
     bucket: str = DEFAULT_RAW_BUCKET,
     max_pdf_pages: int = 80,
     min_free_gib: float = MIN_ARCHIVE_FREE_DISK_GIB,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Run streaming Wave 4A archive normalization across selected catalog records."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -1092,6 +1225,7 @@ def run_archive_normalization(
             bucket=bucket,
             max_pdf_pages=max_pdf_pages,
             min_free_gib=min_free_gib,
+            only_stale=only_stale,
         )
 
     done = 0
@@ -1231,6 +1365,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--min-free-gib", type=float, default=MIN_ARCHIVE_FREE_DISK_GIB)
     p.add_argument("--max-pdf-pages", type=int, default=80)
+    add_selective_replay_args(p)
     return p
 
 
@@ -1241,8 +1376,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     if invalid:
         raise ValueError(f"Invalid --kinds {invalid}; valid={ALL_ARCHIVE_KINDS}")
 
+    allowed_r2_keys = load_r2_keys_file(args.r2_keys_file)
+    allowed_clusters = parse_clusters_arg(args.clusters)
+
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
+    if allowed_r2_keys is not None or allowed_clusters:
+        records = [
+            r
+            for r in records
+            if matches_selective_filters(
+                r2_keys=str(r.get("r2_key") or ""),
+                source_group=str(r.get("source_group") or ""),
+                header_sig=str(r.get("header_sig") or ""),
+                slug=archive_output_slug(
+                    str(r.get("r2_key") or ""),
+                    str(r.get("source_group") or "archives"),
+                ),
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
     extra_quarantine = load_extra_quarantine_keys(args.audit_json)
 
     client: R2Client | None = None
@@ -1275,6 +1429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         bucket=args.bucket,
         max_pdf_pages=int(args.max_pdf_pages),
         min_free_gib=float(args.min_free_gib),
+        only_stale=bool(args.only_stale),
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "silver_archives_catalog.v1.json")

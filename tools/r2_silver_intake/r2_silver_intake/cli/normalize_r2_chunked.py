@@ -47,12 +47,24 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import (
+    adapter_parser_version,
+    add_selective_replay_args,
+    concat_parquet_files_streaming,
+    duckdb_spatial_to_geojson_parquet,
+    duckdb_stream_csv_to_parquet,
+    emit_census_cd_pl_zip_parquets,
+    is_output_fresh,
+    load_r2_keys_file,
+    matches_selective_filters,
+    parse_clusters_arg,
+    stamp_silver_receipt_v2,
+)
 from r2_silver_intake.cli.normalize_r2_silver import (
     _BALLOT_ID_COOCCUR_COLS,
     _FORBIDDEN_TABULAR_CVR_COLS,
     _PROVENANCE_COLS,
     _coerce_frame_to_arrow_strings,
-    _deduplicate_columns,
     _has_shifted_cvr_header,
     _infer_state_abbr,
     _read_delimited_bytes,
@@ -838,8 +850,11 @@ def _write_receipt_for_existing_parquet(
     entity_grain: EntityGrain,
     raw_sha256: str | Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    adapter_id: str = "chunked",
+    conservation: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
-    """Verify entity-grain PII cleanliness on schema and emit sibling ``.sha256.json`` receipt."""
+    """Verify entity-grain PII cleanliness on schema and emit unified ``silver_receipt.v2``."""
     apply_default_file_mode(pq_path)
     pf = pq.ParquetFile(pq_path)
     col_names = list(pf.schema_arrow.names)
@@ -848,25 +863,24 @@ def _write_receipt_for_existing_parquet(
         entity_grain=entity_grain,
         context=pq_path.name,
     )
-    meta = pf.metadata
-    receipt: dict[str, Any] = {
-        "artifact": pq_path.name,
-        "col_count": int(meta.num_columns),
-        "entity_grain": entity_grain,
-        "generated_at_utc": _utc_now(),
-        "parquet_sha256": file_sha256(pq_path),
-        "raw_sha256": raw_sha256,
-        "row_count": int(meta.num_rows),
-        "size_bytes": int(pq_path.stat().st_size),
-        "source_urls": [str(u) for u in source_urls],
-        "tier": "C",
-    }
-    if extra_meta:
-        receipt["extra_meta"] = dict(extra_meta)
-    assert_no_private_leaks(receipt, label=f"{pq_path.name}.sha256.json")
-    rec_path = receipt_path_for(pq_path)
-    write_text_atomic(json.dumps(receipt, indent=2, sort_keys=True) + "\n", rec_path)
-    return pq_path, rec_path
+    row_count = int(pf.metadata.num_rows)
+    eff_conservation = (
+        dict(conservation)
+        if conservation is not None
+        else {"raw_rows": row_count, "silver_rows": row_count, "bad_rows": 0}
+    )
+    return stamp_silver_receipt_v2(
+        pq_path,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility="public",
+        parser_version=adapter_parser_version(adapter_id),
+        adapter_id=adapter_id,
+        conservation=eff_conservation,
+        silver_r2_key=silver_r2_key,
+    )
 
 
 def _part_raw_sha_map(archive: ChunkedArchive, reassembled_sha256: str) -> dict[str, str]:
@@ -1942,97 +1956,17 @@ def _duckdb_spatial_to_geojson_parquet(
     threads: int = 4,
     timeout: float = 600.0,
 ) -> int:
-    """Stream GeoJSON or Shapefile directly to ``GEOJSON_FEATURES_COLUMNS`` via DuckDB ST_Read."""
-    src_lit = _sql_literal(str(src_path.resolve()))
-    desc_rows = _run_duckdb_json(f"LOAD spatial;\nDESCRIBE SELECT * FROM ST_Read({src_lit});\n")
-    geom_col = next(
-        (
-            str(r["column_name"])
-            for r in desc_rows
-            if str(r.get("column_type") or "").upper().startswith("GEOMETRY")
-        ),
-        None,
+    """Stream GeoJSON/Shapefile/GPKG to canonical WGS84 GeoJSON Parquet via shared helper."""
+    return duckdb_spatial_to_geojson_parquet(
+        src_path,
+        out_parquet,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        visibility="public",
+        memory_limit=memory_limit,
+        threads=threads,
+        timeout=timeout,
     )
-    if not geom_col:
-        raise ValueError(f"No GEOMETRY column detected by DuckDB ST_Read in {src_path.name}")
-
-    all_cols = [str(r["column_name"]) for r in desc_rows]
-    # Pick best feature ID column if present.
-    id_col = next(
-        (
-            c
-            for c in all_cols
-            if c.lower() in ("id", "feature_id", "fid", "geoid", "geoid20", "objectid")
-            and c != geom_col
-        ),
-        None,
-    )
-    # Strip geometry, OGC_FID, and any PII/GIS editor audit columns from properties_json.
-    raw_prop_cols = [c for c in all_cols if c != geom_col and c.upper() != "OGC_FID"]
-    pii_prop_set = set(detect_pii_columns(raw_prop_cols, entity_grain="public_facility"))
-    safe_prop_cols = [c for c in raw_prop_cols if c not in pii_prop_set]
-
-    q_geom = _quote_sql_ident(geom_col)
-    fid_expr = (
-        f"CAST(COALESCE({_quote_sql_ident(id_col)}, '') AS VARCHAR)"
-        if id_col
-        else "CAST('' AS VARCHAR)"
-    )
-    if safe_prop_cols:
-        pack_args = ", ".join(
-            f"{_quote_sql_ident(c)} := {_quote_sql_ident(c)}" for c in safe_prop_cols
-        )
-        props_expr = f"CAST(to_json(struct_pack({pack_args})) AS VARCHAR)"
-    else:
-        props_expr = "CAST('{}' AS VARCHAR)"
-
-    out_parquet.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pq = out_parquet.with_suffix(".parquet.tmp")
-    dst_lit = _sql_literal(str(tmp_pq.resolve()))
-
-    sql = (
-        "LOAD spatial;\n"
-        f"SET memory_limit = '{memory_limit}';\n"
-        f"SET threads = {int(threads)};\n"
-        "SET preserve_insertion_order = false;\n"
-        "COPY (\n"
-        "  SELECT\n"
-        f"    CAST({_sql_literal(source_r2_key)} AS VARCHAR) AS source_r2_key,\n"
-        f"    CAST({_sql_literal(source_sha256)} AS VARCHAR) AS source_sha256,\n"
-        "    CAST(ROW_NUMBER() OVER () - 1 AS BIGINT) AS feature_index,\n"
-        f"    {fid_expr} AS feature_id,\n"
-        f"    CAST(COALESCE(ST_GeometryType({q_geom}), '') AS VARCHAR) AS geometry_type,\n"
-        f"    CAST(ST_XMin({q_geom}) AS DOUBLE) AS lon_min,\n"
-        f"    CAST(ST_YMin({q_geom}) AS DOUBLE) AS lat_min,\n"
-        f"    CAST(ST_XMax({q_geom}) AS DOUBLE) AS lon_max,\n"
-        f"    CAST(ST_YMax({q_geom}) AS DOUBLE) AS lat_max,\n"
-        f"    CAST(ST_X(ST_Centroid({q_geom})) AS DOUBLE) AS centroid_lon,\n"
-        f"    CAST(ST_Y(ST_Centroid({q_geom})) AS DOUBLE) AS centroid_lat,\n"
-        "    CAST(\n"
-        "      COALESCE(\n"
-        f"        {q_geom} IS NOT NULL\n"
-        f"        AND ST_XMin({q_geom}) BETWEEN -180.0 AND 180.0\n"
-        f"        AND ST_XMax({q_geom}) BETWEEN -180.0 AND 180.0\n"
-        f"        AND ST_YMin({q_geom}) BETWEEN -90.0 AND 90.0\n"
-        f"        AND ST_YMax({q_geom}) BETWEEN -90.0 AND 90.0,\n"
-        "        FALSE\n"
-        "      )\n"
-        "      AS BOOLEAN\n"
-        "    ) AS coords_valid,\n"
-        f"    {props_expr} AS properties_json,\n"
-        f"    CAST(COALESCE(ST_AsGeoJSON({q_geom}), '{{}}') AS VARCHAR) AS geometry_json\n"
-        f"  FROM ST_Read({src_lit})\n"
-        f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-        f"SELECT COUNT(*) AS n FROM read_parquet({dst_lit});\n"
-    )
-    try:
-        res = _run_duckdb_json(sql, timeout=timeout)
-        apply_default_file_mode(tmp_pq)
-        os.replace(tmp_pq, out_parquet)
-        return int(res[0]["n"]) if res else 0
-    except BaseException:
-        tmp_pq.unlink(missing_ok=True)
-        raise
 
 
 def _concat_parquet_files_streaming(
@@ -2040,34 +1974,7 @@ def _concat_parquet_files_streaming(
     out_parquet: Path,
 ) -> int:
     """Combine multiple identically-schema'd Parquets by streaming row groups (bounded RAM)."""
-    out_parquet.parent.mkdir(parents=True, exist_ok=True)
-    if len(src_parquets) == 1:
-        apply_default_file_mode(src_parquets[0])
-        os.replace(src_parquets[0], out_parquet)
-        return int(pq.read_metadata(out_parquet).num_rows)
-
-    tmp_pq = out_parquet.with_suffix(".parquet.tmp")
-    total_rows = 0
-    first_schema = pq.ParquetFile(src_parquets[0]).schema_arrow
-    writer = pq.ParquetWriter(tmp_pq, first_schema, compression="zstd", compression_level=3)
-    try:
-        for sp in src_parquets:
-            pf = pq.ParquetFile(sp)
-            for rg_i in range(pf.num_row_groups):
-                tbl = pf.read_row_group(rg_i)
-                if tbl.schema != first_schema:
-                    tbl = tbl.cast(first_schema)
-                writer.write_table(tbl)
-                total_rows += tbl.num_rows
-    except BaseException:
-        writer.close()
-        tmp_pq.unlink(missing_ok=True)
-        raise
-    else:
-        writer.close()
-        apply_default_file_mode(tmp_pq)
-        os.replace(tmp_pq, out_parquet)
-    return total_rows
+    return concat_parquet_files_streaming(src_parquets, out_parquet)
 
 
 def _duckdb_csv_to_silver_parquet(
@@ -2078,98 +1985,31 @@ def _duckdb_csv_to_silver_parquet(
     source_sha256: str,
     source_member: str = "",
     delimiter: str = "",
-    has_header: bool = True,
+    has_header: bool | None = None,
     header_override: Sequence[str] | None = None,
     skip_rows: int = 0,
     memory_limit: str = "2GB",
     threads: int = 4,
     timeout: float = 300.0,
 ) -> int:
-    """Validate zero PII/CVR columns and stream delimited text -> ZSTD Silver Parquet via DuckDB."""
-    src_lit = _sql_literal(str(csv_path.resolve()))
-    opts = [
-        f"header={'true' if has_header else 'false'}",
-        "all_varchar=true",
-        "null_padding=true",
-        "ignore_errors=true",
-    ]
-    if delimiter:
-        opts.append(f"delim={_sql_literal(delimiter)}")
-    if skip_rows > 0:
-        opts.append(f"skip={int(skip_rows)}")
-    opts_str = ", ".join(opts)
-
-    desc_rows = _run_duckdb_json(f"DESCRIBE SELECT * FROM read_csv({src_lit}, {opts_str});\n")
-    raw_cols = [str(r["column_name"]) for r in desc_rows]
-    if not raw_cols:
-        raise ValueError("empty_csv_schema")
-
-    if header_override is not None:
-        assigned = [
-            header_override[i] if i < len(header_override) else f"col_{i}"
-            for i in range(len(raw_cols))
-        ]
-        norm_cols = _deduplicate_columns(assigned)
-    else:
-        norm_cols = _deduplicate_columns(raw_cols)
-
-    # Fail closed on PII, ballot-level CVR columns, or corrupt UTF headers!
-    if any("\ufffd" in c or "\x00" in c for c in norm_cols):
-        raise ValueError("corrupt_utf_header")
-    col_set = set(norm_cols)
-    if (col_set & _FORBIDDEN_TABULAR_CVR_COLS) or (
-        "ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS)
-    ):
-        raise ValueError("cvr_ballot_level_blocked")
-    pii_hits = detect_pii_columns(norm_cols, entity_grain="voter_aggregate")
-    if pii_hits:
-        raise ValueError(f"pii_col_gate:{','.join(pii_hits[:3])}")
-    assert_entity_grain_pii_clean(
-        pd.DataFrame(columns=norm_cols),
-        entity_grain="voter_aggregate",
-        context=source_r2_key,
+    """Validate zero PII/CVR columns and stream delimited text via DuckDB ``store_rejects=true``."""
+    res = duckdb_stream_csv_to_parquet(
+        csv_path,
+        out_parquet,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_member=source_member,
+        delimiter=delimiter,
+        has_header=has_header,
+        header_override=header_override,
+        skip_rows=skip_rows,
+        visibility="public",
+        filter_subtotals=True,
+        memory_limit=memory_limit,
+        threads=threads,
+        timeout=timeout,
     )
-
-    select_parts = [
-        f"{_quote_sql_ident(orig)} AS {_quote_sql_ident(norm)}"
-        for orig, norm in zip(raw_cols, norm_cols, strict=True)
-    ]
-    if "_source_r2_key" not in col_set:
-        select_parts.append(f"CAST({_sql_literal(source_r2_key)} AS VARCHAR) AS _source_r2_key")
-    if "_source_sha256" not in col_set:
-        select_parts.append(f"CAST({_sql_literal(source_sha256)} AS VARCHAR) AS _source_sha256")
-    if source_member and "_source_member" not in col_set:
-        select_parts.append(f"CAST({_sql_literal(source_member)} AS VARCHAR) AS _source_member")
-
-    first_raw = _quote_sql_ident(raw_cols[0])
-    where_clause = (
-        f"WHERE lower(trim(COALESCE({first_raw}, ''))) "
-        "NOT IN ('total', 'grand total', 'subtotal', 'county total', 'state total')"
-    )
-
-    out_parquet.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pq = out_parquet.with_suffix(".parquet.tmp")
-    dst_lit = _sql_literal(str(tmp_pq.resolve()))
-
-    sql = (
-        f"SET memory_limit = '{memory_limit}';\n"
-        f"SET threads = {int(threads)};\n"
-        "SET preserve_insertion_order = false;\n"
-        "COPY (\n"
-        f"  SELECT {', '.join(select_parts)}\n"
-        f"  FROM read_csv({src_lit}, {opts_str})\n"
-        f"  {where_clause}\n"
-        f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-        f"SELECT COUNT(*) AS n FROM read_parquet({dst_lit});\n"
-    )
-    try:
-        res = _run_duckdb_json(sql, timeout=timeout)
-        apply_default_file_mode(tmp_pq)
-        os.replace(tmp_pq, out_parquet)
-        return int(res[0]["n"]) if res else 0
-    except BaseException:
-        tmp_pq.unlink(missing_ok=True)
-        raise
+    return int(res.silver_rows)
 
 
 # ---------------------------------------------------------------------------
@@ -2253,63 +2093,28 @@ def extract_gis_archive(
     with raw_path.open("rb") as fh:
         head4 = fh.read(4)
 
-    # 3a. Census 2020 CD118/CD119 ZIPs (`ca2020.cd18.zip`, `ca2020.cd19.zip`): ONLY `*geo2020.cd*`!
+    # 3a. Census 2020 CD118/CD119 ZIPs: stream ALL segments via DuckDB!
     if _CENSUS_CD_ZIP_RE.search(low_key) and head4 in (b"PK\x03\x04", b"PK00"):
         out_dir = stage_dir / "silver" / "v1" / "tabular"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"chunk_tab_{archive.slug}.parquet"
-        out_pq = out_dir / fname
-        silver_key = f"silver/v1/tabular/{fname}"
-        geo_pqs: list[Path] = []
-
-        with zipfile.ZipFile(raw_path, "r") as zf:
-            geo_members = sorted(
-                n for n in zf.namelist() if not n.endswith("/") and "geo2020.cd" in n.lower()
-            )
-            for idx, mname in enumerate(geo_members):
-                geo_file = tmp_root / f"census_geo_{idx}.txt"
-                try:
-                    with zf.open(mname, "r") as src_fh, geo_file.open("wb") as dst_fh:
-                        shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
-                    with geo_file.open("rb") as pf:
-                        sample = pf.read(8192).decode("utf-8-sig", errors="replace")
-                    first_line = sample.splitlines()[0] if sample.splitlines() else ""
-                    delim = "|" if "|" in first_line else ("," if "," in first_line else "\t")
-                    first_tok = first_line.split(delim, 1)[0].strip().upper()
-                    has_header = first_tok == "FILEID"
-                    part_pq = tmp_root / f"census_geo_{idx}.parquet"
-                    n_rows = _duckdb_csv_to_silver_parquet(
-                        geo_file,
-                        part_pq,
-                        source_r2_key=archive.base_key,
-                        source_sha256=raw_sha256,
-                        source_member=mname,
-                        delimiter=delim,
-                        has_header=has_header,
-                        header_override=None if has_header else _CENSUS_2020_GEO_PREFIX_COLS,
-                    )
-                    if n_rows > 0:
-                        geo_pqs.append(part_pq)
-                finally:
-                    geo_file.unlink(missing_ok=True)
-
-        if geo_pqs:
-            try:
-                _concat_parquet_files_streaming(geo_pqs, out_pq)
-            finally:
-                for p in geo_pqs:
-                    p.unlink(missing_ok=True)
-            pq_p, rec_p = _write_receipt_for_existing_parquet(
-                out_pq,
-                source_urls=src_urls,
-                entity_grain="voter_aggregate",
-                raw_sha256=raw_shas,
-                extra_meta={
-                    "chunked_base_key": archive.base_key,
-                    "part_count": len(archive.parts),
-                    "census_geo_only": True,
-                },
-            )
+        seg_results, stream_res = emit_census_cd_pl_zip_parquets(
+            raw_path,
+            out_dir=out_dir,
+            file_prefix=f"chunk_tab_{archive.slug}",
+            silver_dir_prefix="silver/v1/tabular",
+            source_r2_key=archive.base_key,
+            source_sha256=raw_sha256,
+            source_urls=src_urls,
+            raw_sha256=raw_shas,
+            visibility="public",
+            entity_grain="voter_aggregate",
+            adapter_id="census_cd_pl_zip",
+            parser_version=adapter_parser_version("census_cd_pl_zip"),
+            extra_meta_base={
+                "chunked_base_key": archive.base_key,
+                "part_count": len(archive.parts),
+            },
+        )
+        for pq_p, rec_p, silver_key, _item in seg_results:
             artifacts.append(
                 _upload_silver_pair(
                     client, pq_p, rec_p, silver_key, upload=upload, keep_local=keep_local
@@ -2319,6 +2124,10 @@ def extract_gis_archive(
             "base_key": archive.base_key,
             "category": "gis",
             "status": "processed" if artifacts else "skipped",
+            "archive_members_total": int(stream_res["archive_members_total"]),
+            "archive_members_ingested": int(stream_res["archive_members_ingested"]),
+            "archive_members_skipped": int(stream_res["archive_members_skipped"]),
+            "member_conservation_ok": bool(stream_res["member_conservation_ok"]),
             "artifacts": artifacts,
         }
 
@@ -2846,8 +2655,8 @@ def _process_mixed_archive_members(
                         source_sha256=raw_sha256,
                         source_member=mname,
                         delimiter=delim,
-                        has_header=True,
-                        skip_rows=hdr_idx,
+                        has_header=None,
+                        skip_rows=0,
                     )
                     if n_rows > 0:
                         pq_p, rec_p = _write_receipt_for_existing_parquet(
@@ -3373,8 +3182,8 @@ def extract_other_archive(
                 source_r2_key=archive.base_key,
                 source_sha256=raw_sha256,
                 delimiter=delim,
-                has_header=True,
-                skip_rows=hdr_idx,
+                has_header=None,
+                skip_rows=0,
             )
         finally:
             unpacked_csv.unlink(missing_ok=True)
@@ -3612,10 +3421,13 @@ def run_chunked_normalization(
     upload: bool = False,
     keep_local: bool = True,
     resume: bool = False,
+    only_stale: bool = False,
     limit: int = 0,
     extra_quarantine: Mapping[str, str] | None = None,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    allowed_r2_keys: frozenset[str] | None = None,
+    allowed_clusters: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Process all admitted multi-part chunked archives with strict stream-and-delete safety."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -3628,6 +3440,18 @@ def run_chunked_normalization(
         max_archive_gib=max_archive_gib,
         categories=categories,
     )
+    if allowed_r2_keys is not None or allowed_clusters:
+        admitted = [
+            arch
+            for arch in admitted
+            if matches_selective_filters(
+                r2_keys=[arch.base_key, *(p.r2_key for p in arch.parts)],
+                source_group=arch.source_group,
+                slug=arch.slug,
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
     if limit > 0:
         admitted = admitted[:limit]
 
@@ -3647,7 +3471,54 @@ def run_chunked_normalization(
             flush=True,
         )
 
-        if resume:
+        if only_stale:
+            existing_arts = _find_existing_resume_artifacts(archive, stage_dir)
+            if existing_arts:
+                exp_shas = {p.r2_key: p.sha256 for p in archive.parts if p.sha256}
+                silver_root = stage_dir / "silver" / "v1"
+                all_fresh = bool(exp_shas)
+                for art in existing_arts:
+                    rel = str(art["silver_r2_key"]).removeprefix("silver/v1/")
+                    pq_f = silver_root / rel
+                    rec_f = receipt_path_for(pq_f)
+                    if not rec_f.is_file():
+                        all_fresh = False
+                        break
+                    rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                    p_ver = str(rec_data.get("parser_version") or "")
+                    if not p_ver.endswith(f"@{adapter_parser_version('').strip('@') or '2.0.0'}"):
+                        all_fresh = False
+                        break
+                    if not is_output_fresh(
+                        pq_f,
+                        expected_raw_shas=rec_data.get("raw_input_sha256") or exp_shas,
+                        parser_version=p_ver,
+                        visibility="public",
+                    ):
+                        all_fresh = False
+                        break
+                    if not all(
+                        (rec_data.get("raw_input_sha256") or {}).get(pk) == pv
+                        for pk, pv in exp_shas.items()
+                        if pk in (rec_data.get("raw_input_sha256") or {})
+                    ):
+                        all_fresh = False
+                        break
+                if all_fresh:
+                    resumed_count += 1
+                    all_artifacts.extend(existing_arts)
+                    archive_reports.append(
+                        {
+                            "base_key": archive.base_key,
+                            "category": archive.category,
+                            "part_count": len(archive.parts),
+                            "total_bytes": archive.total_bytes,
+                            "status": "resumed_fresh",
+                            "artifacts": existing_arts,
+                        }
+                    )
+                    continue
+        elif resume:
             existing_arts = _find_existing_resume_artifacts(archive, stage_dir)
             if existing_arts:
                 resumed_count += 1
@@ -3853,6 +3724,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
+    add_selective_replay_args(p)
     return p
 
 
@@ -3865,6 +3737,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         invalid = [c for c in selected_cats if c not in ALL_CATEGORIES]
         if invalid:
             raise ValueError(f"Invalid categories {invalid}; valid={ALL_CATEGORIES}")
+
+    allowed_r2_keys = load_r2_keys_file(args.r2_keys_file)
+    allowed_clusters = parse_clusters_arg(args.clusters)
 
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
@@ -3888,10 +3763,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         upload=bool(args.upload),
         keep_local=bool(args.keep_local or not args.upload),
         resume=bool(args.resume),
+        only_stale=bool(args.only_stale),
         limit=int(args.limit),
         extra_quarantine=extra_quarantine,
         eavs_data_dir=args.eavs_data_dir,
         corpora_root=args.corpora_root,
+        allowed_r2_keys=allowed_r2_keys,
+        allowed_clusters=allowed_clusters,
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "chunked_silver_catalog.v1.json")

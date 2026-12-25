@@ -42,7 +42,6 @@ import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -65,8 +64,20 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import (
+    adapter_parser_version,
+    add_selective_replay_args,
+    duckdb_spatial_to_geojson_parquet,
+    duckdb_stream_csv_to_parquet,
+    emit_census_cd_pl_zip_parquets,
+    is_output_fresh,
+    load_r2_keys_file,
+    matches_selective_filters,
+    parse_clusters_arg,
+    read_delimited_text_checked,
+    stamp_silver_receipt_v2,
+)
 from r2_silver_intake.cli.normalize_r2_chunked import (
-    _CENSUS_2020_GEO_PREFIX_COLS,
     _SKIP_ARCHIVE_MEMBER_EXTS,
     PART_KEY_RE,
     ChunkedArchive,
@@ -96,7 +107,6 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     PREFLIB_EXTS,
-    _extract_source_crs_from_meta,
     _looks_dominion_4row_lines,
     _merge_dominion_manifest_dict,
     _safe_rel_path,
@@ -118,7 +128,10 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
+    apply_candidacy_id_lookup,
     decode_text_bytes,
+    is_cvr_lookup_member,
+    load_candidacy_id_lookup,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -150,7 +163,11 @@ from r2_silver_intake.intake.oracle import (
 )
 from r2_silver_intake.intake.pii_policy import classify_pii_columns
 from r2_silver_intake.intake.registry import canonical_header_sig, normalize_col_name
-from r2_silver_intake.intake.schema_probe import sanitize_preview_text, sniff_csv_header_and_dialect
+from r2_silver_intake.intake.schema_probe import (
+    probe_csv_dialect_and_header,
+    sanitize_preview_text,
+    sniff_csv_header_and_dialect,
+)
 from r2_silver_intake.intake.writers import write_silver_parquet
 from r2_silver_intake.io_utils import (
     apply_arrow_schema,
@@ -890,44 +907,35 @@ def _write_private_enclave_receipt(
     entity_grain: str,
     raw_sha256: str | Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
+    adapter_id: str = "private_enclave",
+    conservation: Mapping[str, Any] | None = None,
 ) -> tuple[Path, Path]:
-    """Emit a ``verify_parquet_receipt``-compatible receipt stamped for ``silver_private/v1/``."""
+    """Emit a unified ``silver_receipt.v2`` stamped for ``silver_private/v1/``."""
     _assert_private_silver_key(silver_r2_key)
     apply_default_file_mode(pq_path)
-    meta = pq.read_metadata(pq_path)
-    sha_hex, md5_hex, size_bytes = sha256_and_md5_file(pq_path)
-    merged_extra: dict[str, Any] = dict(extra_meta or {})
-    merged_extra["enclave_classification"] = ENCLAVE_CLASSIFICATION
-    merged_extra["silver_prefix"] = PRIVATE_SILVER_PREFIX
-
-    receipt: dict[str, Any] = {
-        "artifact": pq_path.name,
-        "bytes": int(size_bytes),
-        "col_count": int(meta.num_columns),
-        "enclave_classification": ENCLAVE_CLASSIFICATION,
-        "entity_grain": entity_grain,
-        "extra_meta": merged_extra,
-        "generated_at_utc": _utc_now(),
-        "md5": md5_hex,
-        "parquet_sha256": sha_hex,
-        "raw_sha256": raw_sha256,
-        "row_count": int(meta.num_rows),
-        "rows": int(meta.num_rows),
-        "sha256": sha_hex,
-        "silver_prefix": PRIVATE_SILVER_PREFIX,
-        "silver_r2_key": silver_r2_key,
-        "size_bytes": int(size_bytes),
-        "source_urls": [str(u) for u in source_urls],
-        "tier": "C",
-    }
-    assert_no_private_leaks(receipt, label=f"{silver_r2_key}.sha256.json")
-    rec_path = receipt_path_for(pq_path)
-    write_text_atomic(json.dumps(receipt, indent=2, sort_keys=True) + "\n", rec_path)
-    return pq_path, rec_path
+    row_count = int(pq.read_metadata(pq_path).num_rows)
+    eff_conservation = (
+        dict(conservation)
+        if conservation is not None
+        else {"raw_rows": row_count, "silver_rows": row_count, "bad_rows": 0}
+    )
+    return stamp_silver_receipt_v2(
+        pq_path,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility="private",
+        parser_version=adapter_parser_version(adapter_id),
+        adapter_id=adapter_id,
+        conservation=eff_conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=ENCLAVE_CLASSIFICATION,
+    )
 
 
 def _stamp_existing_receipt_enclave(rec_path: Path, *, silver_r2_key: str) -> None:
-    """Stamp mandatory private-enclave classification and leak-check an existing receipt."""
+    """Stamp mandatory private-enclave v2 classification and leak-check an existing receipt."""
     _assert_private_silver_key(silver_r2_key)
     payload = json.loads(rec_path.read_text(encoding="utf-8"))
     for bad_key in ("local_path", "output_path", "parquet_path", "stage_dir"):
@@ -942,6 +950,11 @@ def _stamp_existing_receipt_enclave(rec_path: Path, *, silver_r2_key: str) -> No
         payload["size_bytes"] = int(size_bytes)
         if "row_count" in payload:
             payload["rows"] = int(payload["row_count"])
+    payload.setdefault("receipt_version", "silver_receipt.v2")
+    payload["visibility"] = "private"
+    payload.setdefault("parser_version", adapter_parser_version("private_enclave"))
+    payload.setdefault("adapter_id", "private_enclave")
+    payload.setdefault("raw_input_sha256", payload.get("raw_sha256"))
     payload["enclave_classification"] = ENCLAVE_CLASSIFICATION
     payload["silver_prefix"] = PRIVATE_SILVER_PREFIX
     payload["silver_r2_key"] = silver_r2_key
@@ -1118,6 +1131,16 @@ def _emit_private_cvr_df(
         source_urls=source_urls,
         entity_grain="voter_aggregate",
         raw_sha256=raw_sha256,
+        visibility="private",
+        parser_version=adapter_parser_version("private_cvr"),
+        adapter_id="private_cvr",
+        silver_r2_key=silver_key,
+        enclave_classification=ENCLAVE_CLASSIFICATION,
+        conservation={
+            "raw_rows": len(final_df),
+            "silver_rows": len(final_df),
+            "bad_rows": 0,
+        },
         extra_meta={
             **dict(extra_meta),
             "enclave_classification": ENCLAVE_CLASSIFICATION,
@@ -1338,113 +1361,27 @@ def _duckdb_private_csv_to_parquet(
             ephemeral_inputs.append(unpacked)
             effective_src = unpacked
 
-        src_lit = _sql_literal(str(effective_src.resolve()))
-
-        def _build_opts(*, force_strict_off: bool = True, no_quote: bool = False) -> str:
-            opts = [
-                "all_varchar=true",
-                "ignore_errors=true",
-                "null_padding=true",
-                f"max_line_size={DUCKDB_MAX_LINE_SIZE}",
-            ]
-            if force_strict_off:
-                opts.append("strict_mode=false")
-            if has_header is True:
-                opts.append("header=true")
-            elif has_header is False:
-                opts.append("header=false")
-            if delimiter:
-                opts.append(f"delim={_sql_literal(delimiter)}")
-            if skip_rows > 0:
-                opts.append(f"skip={int(skip_rows)}")
-            if enc == "latin-1":
-                opts.append("encoding='latin-1'")
-            if no_quote:
-                opts.append("quote=''")
-            return ", ".join(opts)
-
-        opts_str = _build_opts(force_strict_off=True, no_quote=False)
-        try:
-            desc_rows = _run_duckdb_json(
-                f"DESCRIBE SELECT * FROM read_csv({src_lit}, {opts_str});\n",
-                timeout=min(timeout, 180.0),
-            )
-        except RuntimeError:
-            opts_str = _build_opts(force_strict_off=True, no_quote=True)
-            desc_rows = _run_duckdb_json(
-                f"DESCRIBE SELECT * FROM read_csv({src_lit}, {opts_str});\n",
-                timeout=min(timeout, 180.0),
-            )
-
-        raw_cols = [str(r["column_name"]) for r in desc_rows]
-        if not raw_cols:
-            return 0
-
-        if header_override is not None:
-            assigned = [
-                header_override[i] if i < len(header_override) else f"col_{i}"
-                for i in range(len(raw_cols))
-            ]
-            norm_cols = _deduplicate_columns(assigned)
-        elif has_header is False:
-            norm_cols = [f"col_{i}" for i in range(len(raw_cols))]
-        else:
-            norm_cols = _deduplicate_columns(raw_cols)
-
-        col_set = set(norm_cols)
-        select_parts = [
-            f"{_sql_ident(orig)} AS {_sql_ident(norm)}"
-            for orig, norm in zip(raw_cols, norm_cols, strict=True)
-        ]
-        if "_source_r2_key" not in col_set:
-            select_parts.append(f"CAST({_sql_literal(source_r2_key)} AS VARCHAR) AS _source_r2_key")
-        if "_source_sha256" not in col_set:
-            select_parts.append(f"CAST({_sql_literal(source_sha256)} AS VARCHAR) AS _source_sha256")
-        if source_member and "_source_member" not in col_set:
-            select_parts.append(f"CAST({_sql_literal(source_member)} AS VARCHAR) AS _source_member")
-
-        out_parquet.parent.mkdir(parents=True, exist_ok=True)
-        tmp_pq = out_parquet.with_suffix(".parquet.tmp")
-        dst_lit = _sql_literal(str(tmp_pq.resolve()))
-
-        sql = (
-            f"SET memory_limit = '{memory_limit}';\n"
-            f"SET threads = {int(threads)};\n"
-            "SET preserve_insertion_order = false;\n"
-            "COPY (\n"
-            f"  SELECT {', '.join(select_parts)}\n"
-            f"  FROM read_csv({src_lit}, {opts_str})\n"
-            f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-            f"SELECT COUNT(*) AS n FROM read_parquet({dst_lit});\n"
+        res = duckdb_stream_csv_to_parquet(
+            effective_src,
+            out_parquet,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_member=source_member,
+            delimiter=delimiter,
+            has_header=has_header,
+            header_override=header_override,
+            skip_rows=skip_rows,
+            encoding=enc,
+            visibility="private",
+            filter_subtotals=False,
+            memory_limit=memory_limit,
+            threads=threads,
+            timeout=timeout,
         )
-        try:
-            res = _run_duckdb_json(sql, timeout=timeout)
-            apply_default_file_mode(tmp_pq)
-            os.replace(tmp_pq, out_parquet)
-            return int(res[0]["n"]) if res else 0
-        except BaseException:
-            tmp_pq.unlink(missing_ok=True)
-            raise
+        return int(res.silver_rows)
     finally:
         for ep in ephemeral_inputs:
             ep.unlink(missing_ok=True)
-
-
-def _extract_crs_candidates(layer_meta: Mapping[str, Any]) -> list[str]:
-    """Return ordered source CRS candidates for ``ST_Transform``, or ``[]`` when already WGS84."""
-    primary = _extract_source_crs_from_meta(dict(layer_meta))
-    if not primary:
-        return []
-    out = [primary]
-    gfields = layer_meta.get("geometry_fields") or []
-    if gfields and isinstance(gfields[0], dict):
-        crs = gfields[0].get("crs")
-        if isinstance(crs, dict):
-            for k in ("proj4", "wkt"):
-                v = str(crs.get(k) or "").strip()
-                if v and v not in out:
-                    out.append(v)
-    return out
 
 
 def _duckdb_private_gis_to_parquet(
@@ -1458,180 +1395,18 @@ def _duckdb_private_gis_to_parquet(
     threads: int = 4,
     timeout: float = 600.0,
 ) -> int:
-    """Stream any ``.shp``/``.gpkg``/``.kml``/``.fgb``/``.geojson`` to ``GEOJSON_FEATURES_COLUMNS``.
-
-    Uses DuckDB spatial ``ST_Read`` with ``SET geometry_always_xy = true;`` and automatic WGS84
-    reprojection, preserving ALL attribute columns inside ``silver_private/v1/geojson/`` (no PII
-    column blocking).
-    """
-    src_lit = _sql_literal(str(gis_path.resolve()))
-    meta_sql = (
-        f"LOAD spatial;\nSET geometry_always_xy = true;\nSELECT * FROM ST_Read_Meta({src_lit});\n"
+    """Stream any GIS layer via shared DuckDB spatial reader preserving all enclave columns."""
+    return duckdb_spatial_to_geojson_parquet(
+        gis_path,
+        out_parquet,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        visibility="private",
+        tmp_root=tmp_root,
+        memory_limit=memory_limit,
+        threads=threads,
+        timeout=timeout,
     )
-    meta_rows = _run_duckdb_json(meta_sql, timeout=120.0)
-    if not meta_rows:
-        raise RuntimeError(f"DuckDB ST_Read_Meta returned no metadata for {gis_path.name}")
-
-    raw_layers = meta_rows[0].get("layers") or []
-    spatial_layers = [
-        ly for ly in raw_layers if isinstance(ly, dict) and (ly.get("geometry_fields") or [])
-    ]
-    if not spatial_layers:
-        raise RuntimeError(f"No spatial geometry layer found in {gis_path.name}")
-
-    layer_pqs: list[Path] = []
-    try:
-        for ly_idx, ly in enumerate(spatial_layers):
-            ly_name = str(ly.get("name") or "")
-            layer_arg = f", layer={_sql_literal(ly_name)}" if ly_name else ""
-            read_expr = f"ST_Read({src_lit}{layer_arg})"
-
-            desc_rows = _run_duckdb_json(
-                "LOAD spatial;\n"
-                "SET geometry_always_xy = true;\n"
-                f"DESCRIBE SELECT * FROM {read_expr};\n",
-                timeout=120.0,
-            )
-            if not desc_rows:
-                continue
-
-            geom_col = ""
-            attr_cols: list[str] = []
-            for drow in desc_rows:
-                cname = str(drow.get("column_name") or "")
-                ctype = str(drow.get("column_type") or "").upper()
-                if not geom_col and (ctype.startswith("GEOMETRY") or ctype == "WKB_BLOB"):
-                    geom_col = cname
-                elif ctype.startswith("GEOMETRY") or ctype in ("BLOB", "WKB_BLOB"):
-                    continue
-                elif cname.upper() == "OGC_FID":
-                    continue
-                else:
-                    attr_cols.append(cname)
-
-            if not geom_col:
-                continue
-
-            lower_attr_map = {c.lower(): c for c in attr_cols}
-            fid_col = next(
-                (lower_attr_map[cand] for cand in _GIS_FEATURE_ID_CANDS if cand in lower_attr_map),
-                None,
-            )
-            fid_expr = f"CAST(COALESCE({_sql_ident(fid_col)}, '') AS VARCHAR)" if fid_col else "''"
-
-            if attr_cols:
-                pack_items = ", ".join(f"{_sql_ident(c)} := {_sql_ident(c)}" for c in attr_cols)
-                if len(spatial_layers) > 1 and ly_name:
-                    pack_items += f', "_gis_layer" := {_sql_literal(ly_name)}'
-                props_expr = f"CAST(to_json(struct_pack({pack_items})) AS VARCHAR)"
-            elif len(spatial_layers) > 1 and ly_name:
-                ly_lit = _sql_literal(ly_name)
-                props_expr = f'CAST(to_json(struct_pack("_gis_layer" := {ly_lit})) AS VARCHAR)'
-            else:
-                props_expr = "'{}'"
-
-            crs_candidates = _extract_crs_candidates(ly)
-            # Always try detected CRS candidates; if already WGS84, crs_candidates == [].
-            attempts: list[str] = crs_candidates if crs_candidates else [""]
-            g_ident = _sql_ident(geom_col)
-            name_h6 = hashlib.sha256(gis_path.name.encode()).hexdigest()[:6]
-            layer_pq = tmp_root / f"priv_gis_layer_{ly_idx}_{name_h6}.parquet"
-            dst_lit = _sql_literal(str(layer_pq.resolve()))
-
-            last_err: Exception | None = None
-            wrote_rows = 0
-            for src_crs in attempts:
-                if src_crs:
-                    g_expr = (
-                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
-                        f"ELSE ST_Transform(ST_Force2D({g_ident}), "
-                        f"{_sql_literal(src_crs)}, 'EPSG:4326', true) END"
-                    )
-                else:
-                    g_expr = (
-                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
-                        f"ELSE ST_Force2D({g_ident}) END"
-                    )
-
-                gt_u = "upper(CAST(ST_GeometryType(__g) AS VARCHAR))"
-                copy_sql = (
-                    f"SET memory_limit = '{memory_limit}';\n"
-                    f"SET threads = {int(threads)};\n"
-                    "SET preserve_insertion_order = false;\n"
-                    "LOAD spatial;\n"
-                    "SET geometry_always_xy = true;\n"
-                    "COPY (\n"
-                    f"  WITH src AS (SELECT * FROM {read_expr}),\n"
-                    f"  norm AS (SELECT *, {g_expr} AS __g FROM src)\n"
-                    "  SELECT\n"
-                    f"    CAST({_sql_literal(source_r2_key)} AS VARCHAR) AS source_r2_key,\n"
-                    f"    CAST({_sql_literal(source_sha256)} AS VARCHAR) AS source_sha256,\n"
-                    "    CAST(ROW_NUMBER() OVER () - 1 AS BIGINT) AS feature_index,\n"
-                    f"    CAST({fid_expr} AS VARCHAR) AS feature_id,\n"
-                    "    CASE\n"
-                    "      WHEN __g IS NULL OR ST_IsEmpty(__g) THEN ''\n"
-                    f"      WHEN {gt_u} = 'POINT' THEN 'Point'\n"
-                    f"      WHEN {gt_u} = 'LINESTRING' THEN 'LineString'\n"
-                    f"      WHEN {gt_u} = 'POLYGON' THEN 'Polygon'\n"
-                    f"      WHEN {gt_u} = 'MULTIPOINT' THEN 'MultiPoint'\n"
-                    f"      WHEN {gt_u} = 'MULTILINESTRING' THEN 'MultiLineString'\n"
-                    f"      WHEN {gt_u} = 'MULTIPOLYGON' THEN 'MultiPolygon'\n"
-                    f"      WHEN {gt_u} = 'GEOMETRYCOLLECTION' THEN 'GeometryCollection'\n"
-                    "      ELSE CAST(ST_GeometryType(__g) AS VARCHAR)\n"
-                    "    END AS geometry_type,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_XMin(__g) AS DOUBLE) END AS lon_min,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_YMin(__g) AS DOUBLE) END AS lat_min,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_XMax(__g) AS DOUBLE) END AS lon_max,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_YMax(__g) AS DOUBLE) END AS lat_max,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_X(ST_Centroid(__g)) AS DOUBLE) END AS centroid_lon,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN NULL::DOUBLE "
-                    "ELSE CAST(ST_Y(ST_Centroid(__g)) AS DOUBLE) END AS centroid_lat,\n"
-                    "    CAST(\n"
-                    "      CASE\n"
-                    "        WHEN __g IS NULL OR ST_IsEmpty(__g) THEN FALSE\n"
-                    "        ELSE (\n"
-                    "          ST_XMin(__g) BETWEEN -180.0 AND 180.0\n"
-                    "          AND ST_XMax(__g) BETWEEN -180.0 AND 180.0\n"
-                    "          AND ST_YMin(__g) BETWEEN -90.0 AND 90.0\n"
-                    "          AND ST_YMax(__g) BETWEEN -90.0 AND 90.0\n"
-                    "        )\n"
-                    "      END AS BOOLEAN\n"
-                    "    ) AS coords_valid,\n"
-                    f"    CAST({props_expr} AS VARCHAR) AS properties_json,\n"
-                    "    CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN '{}' "
-                    "ELSE CAST(ST_AsGeoJSON(__g) AS VARCHAR) END AS geometry_json\n"
-                    "  FROM norm\n"
-                    f") TO {dst_lit} (FORMAT PARQUET, COMPRESSION ZSTD);\n"
-                    f"SELECT COUNT(*) AS n FROM read_parquet({dst_lit});\n"
-                )
-                try:
-                    res = _run_duckdb_json(copy_sql, timeout=timeout)
-                    wrote_rows = int(res[0]["n"]) if res else 0
-                    last_err = None
-                    break
-                except Exception as exc:
-                    layer_pq.unlink(missing_ok=True)
-                    last_err = exc
-                    continue
-
-            if last_err is not None:
-                raise last_err
-            if wrote_rows > 0:
-                layer_pqs.append(layer_pq)
-            else:
-                layer_pq.unlink(missing_ok=True)
-
-        if not layer_pqs:
-            return 0
-        return _concat_parquet_files_streaming(layer_pqs, out_parquet)
-    finally:
-        for lp in layer_pqs:
-            lp.unlink(missing_ok=True)
 
 
 def _extract_private_shapefile_zip_to_parquet(
@@ -1905,19 +1680,24 @@ def _detect_delim_and_header_state(
     *,
     delimiter: str = "",
     header_row_index: int = 0,
+    r2_key: str = "",
 ) -> tuple[str, int, bool]:
     """Return ``(effective_delimiter, skip_rows, is_headerless)`` without skipping row 0 data."""
-    sniff_delim, sniff_hdr_idx, _, _, _ = sniff_csv_header_and_dialect(head_text)
-    eff_delim = delimiter or sniff_delim or ","
+    probe = probe_csv_dialect_and_header(
+        head_text,
+        r2_key=r2_key,
+        delimiter=delimiter or None,
+    )
+    eff_delim = delimiter or probe.delimiter or ","
     if not delimiter:
         non_empty = [ln for ln in head_text.splitlines() if ln.strip()][:5]
         if len(non_empty) >= 2:
             tab_counts = [ln.count("\t") for ln in non_empty]
             if min(tab_counts) >= 2 and len(set(tab_counts)) == 1:
                 eff_delim = "\t"
-    if _is_headerless_delimited_sample(head_text, eff_delim):
+    if (not probe.has_header) or _is_headerless_delimited_sample(head_text, eff_delim):
         return eff_delim, 0, True
-    eff_hdr = header_row_index if delimiter else sniff_hdr_idx
+    eff_hdr = header_row_index if delimiter else probe.header_row_index
     return eff_delim, max(int(eff_hdr), 0), False
 
 
@@ -2073,6 +1853,43 @@ def _aggregate_private_cvr_delimited_file(
         )
 
 
+def _load_nyc_candidacy_lookup(xlsx_path: Path) -> dict[str, str]:
+    """Load NYC BOE ``CandidacyID -> DefaultBallotName`` lookup with ``dtype=str`` via calamine."""
+    return load_candidacy_id_lookup(Path(xlsx_path))
+
+
+def _apply_candidate_lookup(
+    df: pd.DataFrame,
+    lookup: Mapping[str, str] | None,
+) -> tuple[pd.DataFrame, int]:
+    """Substitute numeric candidacy IDs with names (never under/overvote) and re-collapse votes."""
+    if df.empty or not lookup or "selection_name" not in df.columns:
+        return df, 0
+    is_under = (
+        df["is_undervote"].astype(bool)
+        if "is_undervote" in df.columns
+        else pd.Series(False, index=df.index)
+    )
+    is_over = (
+        df["is_overvote"].astype(bool)
+        if "is_overvote" in df.columns
+        else pd.Series(False, index=df.index)
+    )
+    eligible = ~(is_under | is_over)
+    if not eligible.any():
+        return df, 0
+    before = df["selection_name"].astype(str).copy()
+    mapped_all = apply_candidacy_id_lookup(df.loc[eligible].copy(), dict(lookup))
+    resolved_count = int((mapped_all["selection_name"].astype(str) != before.loc[eligible]).sum())
+    if resolved_count <= 0:
+        return df, 0
+    out = df.copy()
+    out.loc[eligible, "selection_name"] = mapped_all["selection_name"].values
+    if "is_writein" in out.columns and "is_writein" in mapped_all.columns:
+        out.loc[eligible, "is_writein"] = mapped_all["is_writein"].values
+    return _collapse_cvr_frames([out]), resolved_count
+
+
 def _parse_private_cvr_zip(
     zip_path: Path,
     *,
@@ -2084,6 +1901,7 @@ def _parse_private_cvr_zip(
     tmp_root: Path,
     outer_lookups: tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]
     | None = None,
+    extra_candidate_lookup: Mapping[str, str] | None = None,
     depth: int = 0,
     max_depth: int = 3,
 ) -> pd.DataFrame:
@@ -2091,6 +1909,8 @@ def _parse_private_cvr_zip(
     frames: list[pd.DataFrame] = []
     contests: dict[str, str] = dict(outer_lookups[0]) if outer_lookups else {}
     candidates: dict[str, str] = dict(outer_lookups[1]) if outer_lookups else {}
+    if extra_candidate_lookup:
+        candidates.update({str(k): str(v) for k, v in extra_candidate_lookup.items()})
     precincts: dict[str, str] = dict(outer_lookups[2]) if outer_lookups else {}
     groups: dict[str, str] = dict(outer_lookups[3]) if outer_lookups else {}
     eff_label = str(cycle) if cycle > 0 else ""
@@ -2107,6 +1927,25 @@ def _parse_private_cvr_zip(
                 _merge_dominion_manifest_dict(zf.read(name), precincts)
             elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
                 _merge_dominion_manifest_dict(zf.read(name), groups)
+            elif is_cvr_lookup_member(name):
+                if base.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
+                    tmp_lu: Path | None = None
+                    try:
+                        with zf.open(name, "r") as zfh:
+                            tmp_lu = _write_stream_to_safe_path(
+                                zfh, tmp_root, f"nyc_lu_{depth}_{Path(base).name}"
+                            )
+                        candidates.update(_load_nyc_candidacy_lookup(tmp_lu))
+                    except Exception:
+                        pass
+                    finally:
+                        if tmp_lu is not None:
+                            tmp_lu.unlink(missing_ok=True)
+                else:
+                    try:
+                        candidates.update(load_candidacy_id_lookup(zf.read(name)))
+                    except Exception:
+                        pass
 
         merged_lookups = (contests, candidates, precincts, groups)
         for idx, name in enumerate(clean_names):
@@ -2114,6 +1953,8 @@ def _parse_private_cvr_zip(
             base = low.rsplit("/", 1)[-1]
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
             if "manifest" in base and base_no_comp.endswith(".json"):
+                continue
+            if is_cvr_lookup_member(name):
                 continue
             if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
                 continue
@@ -2136,6 +1977,7 @@ def _parse_private_cvr_zip(
                         source_trust=source_trust,
                         tmp_root=tmp_root,
                         outer_lookups=merged_lookups,
+                        extra_candidate_lookup=candidates,
                         depth=depth + 1,
                         max_depth=max_depth,
                     )
@@ -2247,7 +2089,10 @@ def _parse_private_cvr_zip(
 
     if not frames:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-    return _collapse_cvr_frames(frames)
+    collapsed = _collapse_cvr_frames(frames)
+    if candidates:
+        collapsed, _ = _apply_candidate_lookup(collapsed, candidates)
+    return collapsed
 
 
 def _parse_private_cvr_file(
@@ -2259,6 +2104,7 @@ def _parse_private_cvr_file(
     cycle: int,
     source_trust: str,
     tmp_root: Path,
+    extra_candidate_lookup: Mapping[str, str] | None = None,
 ) -> pd.DataFrame:
     """Aggregate one CVR file or archive into strictly aggregated ``CVR_CANONICAL_COLUMNS``."""
     with cvr_path.open("rb") as fh:
@@ -2282,6 +2128,7 @@ def _parse_private_cvr_file(
                 cycle=cycle,
                 source_trust=source_trust,
                 tmp_root=tmp_root,
+                extra_candidate_lookup=extra_candidate_lookup,
             )
 
     df = parse_cvr_path(
@@ -2293,7 +2140,10 @@ def _parse_private_cvr_file(
         source_trust=source_trust,
         reconciled_vs_official=False,
     )
-    return _sanitize_cvr_frame(df, source_trust=source_trust)
+    sanitized = _sanitize_cvr_frame(df, source_trust=source_trust)
+    if extra_candidate_lookup and not sanitized.empty:
+        sanitized, _ = _apply_candidate_lookup(sanitized, extra_candidate_lookup)
+    return sanitized
 
 
 def _extract_private_pdf_document(
@@ -2345,67 +2195,18 @@ def _read_small_delimited_private(
     delimiter: str = "",
     header_row_index: int = 0,
     encoding: str = "",
+    r2_key: str = "",
 ) -> pd.DataFrame:
-    """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file via ``decode_text_bytes``."""
+    """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file strictly via shared helper."""
     if raw[:3] == b"BZh":
         raw = bz2.decompress(raw)
-    text = decode_text_bytes(raw, hint_encoding=encoding)
-    head = text[:32_768]
-    stripped = head.lstrip()
-    if not stripped:
-        return pd.DataFrame()
-    if stripped.startswith(("\\section", "\\subsection", "<!DOCTYPE", "<html")):
-        raise ValueError("non_tabular_prose_or_html")
-    eff_delim, eff_hdr, is_headerless = _detect_delim_and_header_state(
-        head,
+    return read_delimited_text_checked(
+        raw,
         delimiter=delimiter,
         header_row_index=header_row_index,
-    )
-    use_quote_none = eff_delim == "\t" and not _sample_has_quoted_fields(head, eff_delim)
-    quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
-
-    if is_headerless:
-        if use_quote_none:
-            max_cols = max(
-                (len(ln.split(eff_delim)) for ln in text.splitlines() if ln.strip()),
-                default=0,
-            )
-            if max_cols <= 0:
-                return pd.DataFrame()
-            df = pd.read_csv(
-                io.StringIO(text),
-                sep=eff_delim,
-                header=None,
-                names=[f"col_{i}" for i in range(max_cols)],
-                dtype=str,
-                keep_default_na=False,
-                index_col=False,
-                quoting=csv.QUOTE_NONE,
-                on_bad_lines="skip",
-            )
-            return df
-        df = pd.read_csv(
-            io.StringIO(text),
-            sep=eff_delim,
-            header=None,
-            dtype=str,
-            keep_default_na=False,
-            index_col=False,
-            quoting=quoting_mode,
-            on_bad_lines="skip",
-        )
-        df.columns = [f"col_{i}" for i in range(len(df.columns))]
-        return df
-
-    return pd.read_csv(
-        io.StringIO(text),
-        sep=eff_delim,
-        skiprows=max(int(eff_hdr), 0),
-        dtype=str,
-        keep_default_na=False,
-        index_col=False,
-        quoting=quoting_mode,
-        on_bad_lines="skip",
+        encoding=encoding,
+        r2_key=r2_key,
+        return_stats=False,
     )
 
 
@@ -2588,78 +2389,39 @@ def _process_census_pl_zip(
     upload: bool,
     keep_local: bool,
 ) -> list[dict[str, Any]]:
-    """Extract ONLY ``*geo2020.pl`` / ``*geo2020.cd*`` geography summary from Census PL ZIPs."""
-    geo_pqs: list[Path] = []
-    try:
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            geo_members = sorted(
-                m
-                for m in zf.namelist()
-                if not is_macos_junk_member(m) and _CENSUS_GEO_MEMBER_RE.search(m)
-            )
-            for idx, mname in enumerate(geo_members):
-                geo_file = tmp_root / f"priv_census_geo_{idx}.pl"
-                try:
-                    with zf.open(mname, "r") as src_fh, geo_file.open("wb") as dst_fh:
-                        shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
-                    with geo_file.open("rb") as pf:
-                        sample = pf.read(8192).decode("utf-8-sig", errors="replace")
-                    first_line = sample.splitlines()[0] if sample.splitlines() else ""
-                    delim = "|" if "|" in first_line else ("," if "," in first_line else "\t")
-                    has_header = first_line.split(delim, 1)[0].strip().upper() == "FILEID"
-                    part_pq = tmp_root / f"priv_census_geo_{idx}.parquet"
-                    n_rows = _duckdb_private_csv_to_parquet(
-                        geo_file,
-                        part_pq,
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_member=mname,
-                        delimiter=delim,
-                        has_header=has_header,
-                        header_override=None if has_header else _CENSUS_2020_GEO_PREFIX_COLS,
-                        tmp_root=tmp_root,
-                    )
-                    if n_rows > 0:
-                        geo_pqs.append(part_pq)
-                    else:
-                        part_pq.unlink(missing_ok=True)
-                finally:
-                    geo_file.unlink(missing_ok=True)
-
-        if not geo_pqs:
-            return []
-        out_dir = stage_dir / "silver_private" / "v1" / "tabular"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"priv_tab_{slug}.parquet"
-        out_pq = out_dir / fname
-        silver_key = f"{PRIVATE_SILVER_PREFIX}/tabular/{fname}"
-        _concat_parquet_files_streaming(geo_pqs, out_pq)
-        pq_p, rec_p = _write_private_enclave_receipt(
-            out_pq,
-            silver_r2_key=silver_key,
-            source_urls=source_urls,
-            entity_grain="private_enclave_tabular",
-            raw_sha256=raw_sha256,
-            extra_meta={
-                "source_group": source_group,
-                "census_geo_only": True,
-                "extractor": "duckdb_read_csv",
-            },
+    """Stream ALL Census PL/CD118/CD119 segments via bounded DuckDB into enclave Parquets."""
+    _ = tmp_root
+    out_dir = stage_dir / "silver_private" / "v1" / "tabular"
+    seg_results, _stream_res = emit_census_cd_pl_zip_parquets(
+        zip_path,
+        out_dir=out_dir,
+        file_prefix=f"priv_tab_{slug}",
+        silver_dir_prefix=f"{PRIVATE_SILVER_PREFIX}/tabular",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_urls=source_urls,
+        raw_sha256=raw_sha256,
+        visibility="private",
+        entity_grain="private_enclave_tabular",
+        adapter_id="census_cd_pl_zip",
+        parser_version=adapter_parser_version("census_cd_pl_zip"),
+        extra_meta_base={
+            "source_group": source_group,
+            "extractor": "stream_census_cd_pl_zip_duckdb",
+        },
+    )
+    return [
+        _upload_private_pair(
+            client,
+            pq_p,
+            rec_p,
+            silver_key,
+            family="tabular",
+            upload=upload,
+            keep_local=keep_local,
         )
-        return [
-            _upload_private_pair(
-                client,
-                pq_p,
-                rec_p,
-                silver_key,
-                family="tabular",
-                upload=upload,
-                keep_local=keep_local,
-            )
-        ]
-    finally:
-        for p in geo_pqs:
-            p.unlink(missing_ok=True)
+        for pq_p, rec_p, silver_key, _item in seg_results
+    ]
 
 
 def _process_private_archive(
@@ -2682,6 +2444,7 @@ def _process_private_archive(
     min_free_gib: float,
     duckdb_csv_threshold_bytes: int,
     extra_meta_base: Mapping[str, Any] | None = None,
+    extra_candidate_lookup: Mapping[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[PdfExtractionResult], list[dict[str, str]]]:
     """Process a private ZIP or TAR archive cleanly into enclave Silver Parquets + PDF results."""
     state_abbr = _infer_state_abbr(source_r2_key)
@@ -2776,6 +2539,7 @@ def _process_private_archive(
                     cycle=cycle,
                     source_trust=source_trust,
                     tmp_root=tmp_root,
+                    extra_candidate_lookup=extra_candidate_lookup,
                 )
                 if not cvr_df.empty:
                     art = _emit_private_cvr_df(
@@ -3108,6 +2872,8 @@ def _process_private_archive(
 
         head_cols = _peek_delimited_columns(head_txt)
         head_is_non_cvr = _columns_indicate_non_cvr_table(head_cols)
+        if is_cvr_lookup_member(mname):
+            return
         if not is_voter_path and not head_is_non_cvr and _text_sample_looks_cvr(head_txt):
             try:
                 cdf = _aggregate_private_cvr_delimited_file(
@@ -3119,6 +2885,8 @@ def _process_private_archive(
                     election_label=str(cycle) if cycle > 0 else "",
                 )
                 if not cdf.empty:
+                    if extra_candidate_lookup:
+                        cdf, _ = _apply_candidate_lookup(cdf, extra_candidate_lookup)
                     cvr_frames.append(cdf)
                     if len(cvr_frames) >= 32:
                         cvr_frames[:] = [_collapse_cvr_frames(cvr_frames)]
@@ -3180,6 +2948,8 @@ def _process_private_archive(
                     election_label=str(cycle) if cycle > 0 else "",
                 )
                 if not cdf.empty:
+                    if extra_candidate_lookup:
+                        cdf, _ = _apply_candidate_lookup(cdf, extra_candidate_lookup)
                     cvr_frames.append(cdf)
                 return
             prov = pd.DataFrame(
@@ -3424,6 +3194,7 @@ def _process_single_private_file(
     max_pdf_pages: int,
     min_free_gib: float,
     duckdb_csv_threshold_bytes: int,
+    extra_candidate_lookup: Mapping[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[PdfExtractionResult], str]:
     """Dispatch a single local/downloaded private-enclave raw file by magic bytes + format."""
     rk = _clean_str(row.get("r2_key"))
@@ -3480,6 +3251,7 @@ def _process_single_private_file(
                 min_free_gib=min_free_gib,
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
                 extra_meta_base=base_meta,
+                extra_candidate_lookup=extra_candidate_lookup,
             )
         finally:
             if unpacked_zip is not None:
@@ -3625,6 +3397,7 @@ def _process_single_private_file(
                     cycle=cycle,
                     source_trust=source_trust,
                     tmp_root=tmp_root,
+                    extra_candidate_lookup=extra_candidate_lookup,
                 )
                 if not cdf.empty:
                     return (
@@ -3850,6 +3623,7 @@ def _process_single_private_file(
                 cycle=cycle,
                 source_trust=source_trust,
                 tmp_root=tmp_root,
+                extra_candidate_lookup=extra_candidate_lookup,
             )
             if not cdf.empty:
                 return (
@@ -3914,6 +3688,7 @@ def _process_single_private_file(
             cycle=cycle,
             source_trust=source_trust,
             tmp_root=tmp_root,
+            extra_candidate_lookup=extra_candidate_lookup,
         )
         if cdf.empty:
             return [], [], "empty_preflib_cvr"
@@ -3969,6 +3744,11 @@ def _process_single_private_file(
             election_label=str(cycle) if cycle > 0 else "",
         )
         cdf = _collapse_cvr_frames([cdf])
+        cvr_meta = dict(base_meta)
+        if extra_candidate_lookup and not cdf.empty:
+            cdf, resolved_n = _apply_candidate_lookup(cdf, extra_candidate_lookup)
+            cvr_meta["nyc_candidacy_lookup_size"] = len(extra_candidate_lookup)
+            cvr_meta["nyc_candidacy_ids_resolved"] = resolved_n
         if not cdf.empty:
             return (
                 [
@@ -3978,7 +3758,7 @@ def _process_single_private_file(
                         fname=f"priv_cvr_{slug}.parquet",
                         source_urls=src_urls,
                         raw_sha256=raw_shas,
-                        extra_meta=base_meta,
+                        extra_meta=cvr_meta,
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
@@ -4064,6 +3844,11 @@ def _process_single_private_file(
             election_label=str(cycle) if cycle > 0 else "",
         )
         cdf = _collapse_cvr_frames([cdf])
+        cvr_meta = dict(base_meta)
+        if extra_candidate_lookup and not cdf.empty:
+            cdf, resolved_n = _apply_candidate_lookup(cdf, extra_candidate_lookup)
+            cvr_meta["nyc_candidacy_lookup_size"] = len(extra_candidate_lookup)
+            cvr_meta["nyc_candidacy_ids_resolved"] = resolved_n
         if not cdf.empty:
             return (
                 [
@@ -4073,7 +3858,7 @@ def _process_single_private_file(
                         fname=f"priv_cvr_{slug}.parquet",
                         source_urls=src_urls,
                         raw_sha256=raw_shas,
-                        extra_meta=base_meta,
+                        extra_meta=cvr_meta,
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
@@ -4344,6 +4129,8 @@ def _run_one_single_row(
     max_pdf_pages: int,
     min_free_gib: float,
     duckdb_csv_threshold_bytes: int,
+    extra_candidate_lookup: Mapping[str, str] | None = None,
+    only_stale: bool = False,
 ) -> dict[str, Any]:
     """Process one single private-enclave object inside an immediately cleaned temp directory."""
     rk = _clean_str(row.get("r2_key"))
@@ -4360,7 +4147,36 @@ def _run_one_single_row(
             "pdf_results": [],
         }
 
-    if resume:
+    if only_stale:
+        existing = _find_verified_resume_artifacts(stage_dir, slug)
+        exp_sha = _clean_str(row.get("sha256"))
+        if existing and exp_sha:
+            all_fresh = True
+            for art in existing:
+                rel = str(art["silver_r2_key"]).removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
+                pq_f = stage_dir / "silver_private" / "v1" / rel
+                rec_f = receipt_path_for(pq_f)
+                if not rec_f.is_file():
+                    all_fresh = False
+                    break
+                rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                p_ver = str(rec_data.get("parser_version") or "")
+                if not is_output_fresh(
+                    pq_f,
+                    expected_raw_shas={rk: exp_sha},
+                    parser_version=p_ver,
+                    visibility="private",
+                ):
+                    all_fresh = False
+                    break
+            if all_fresh:
+                return {
+                    "r2_key": rk,
+                    "status": "resumed_fresh",
+                    "artifacts": existing,
+                    "pdf_results": [],
+                }
+    elif resume:
         existing = _find_verified_resume_artifacts(stage_dir, slug)
         if existing:
             return {
@@ -4405,6 +4221,7 @@ def _run_one_single_row(
                 max_pdf_pages=max_pdf_pages,
                 min_free_gib=min_free_gib,
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
+                extra_candidate_lookup=extra_candidate_lookup,
             )
             if arts or pdfs:
                 return {
@@ -4446,6 +4263,7 @@ def run_private_enclave_normalization(
     upload: bool = False,
     keep_local: bool = True,
     resume: bool = False,
+    only_stale: bool = False,
     only: str = "all",
     limit: int = 0,
     max_pdf_pages: int = 80,
@@ -4454,6 +4272,8 @@ def run_private_enclave_normalization(
     skip_keys: set[str] | frozenset[str] | None = None,
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
+    allowed_r2_keys: frozenset[str] | None = None,
+    allowed_clusters: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Normalize selected private-enclave archives and files into ``silver_private/v1/``."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -4467,6 +4287,60 @@ def run_private_enclave_normalization(
         only=only,
         limit=limit,
     )
+    if allowed_r2_keys is not None or allowed_clusters:
+        chunked_archives = [
+            arch
+            for arch in chunked_archives
+            if matches_selective_filters(
+                r2_keys=[arch.base_key, *(p.r2_key for p in arch.parts)],
+                source_group=arch.source_group,
+                slug=arch.slug,
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
+        single_rows = [
+            row
+            for row in single_rows
+            if matches_selective_filters(
+                r2_keys=_clean_str(row.get("r2_key")),
+                source_group=_clean_str(row.get("source_group")),
+                header_sig=_clean_str(row.get("header_sig")),
+                slug=private_slug(
+                    _clean_str(row.get("r2_key")),
+                    _clean_str(row.get("source_group")) or "private_enclave",
+                ),
+                allowed_r2_keys=allowed_r2_keys,
+                allowed_clusters=allowed_clusters,
+            )
+        ]
+    # Pre-load sibling NYC CandidacyID_To_Name lookup tables once per parent directory.
+    sibling_lookups: dict[str, dict[str, str]] = {}
+    lookup_keys: set[str] = set()
+    for row in single_rows:
+        rk = _clean_str(row.get("r2_key"))
+        if is_cvr_lookup_member(rk):
+            parent_dir = rk.rsplit("/", 1)[0] if "/" in rk else ""
+            with tempfile.TemporaryDirectory(dir=stage_dir, prefix="priv_lu_") as lu_td:
+                try:
+                    lu_path, lu_is_tmp = _resolve_or_download_single(
+                        client,
+                        r2_key=rk,
+                        dest_dir=Path(lu_td),
+                        expected_size=_clean_int(row.get("stored_bytes") or row.get("bytes")),
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
+                    )
+                    loaded = _load_nyc_candidacy_lookup(lu_path)
+                    if loaded:
+                        sibling_lookups.setdefault(parent_dir, {}).update(loaded)
+                        lookup_keys.add(rk)
+                    if lu_is_tmp:
+                        lu_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+    if lookup_keys:
+        single_rows = [r for r in single_rows if _clean_str(r.get("r2_key")) not in lookup_keys]
     resumed_pdf_parents = _load_verified_pdf_parent_keys(stage_dir) if resume else set()
     max_file_bytes = int(max_file_mib) * 1024 * 1024 if max_file_mib > 0 else 0
 
@@ -4488,7 +4362,42 @@ def run_private_enclave_normalization(
             f"key={archive.base_key}",
             flush=True,
         )
-        if resume:
+        if only_stale:
+            existing = _find_verified_resume_artifacts(stage_dir, archive.slug)
+            exp_shas = {p.r2_key: p.sha256 for p in archive.parts if p.sha256}
+            if existing and exp_shas:
+                all_fresh = True
+                for art in existing:
+                    rel = str(art["silver_r2_key"]).removeprefix(f"{PRIVATE_SILVER_PREFIX}/")
+                    pq_f = stage_dir / "silver_private" / "v1" / rel
+                    rec_f = receipt_path_for(pq_f)
+                    if not rec_f.is_file():
+                        all_fresh = False
+                        break
+                    rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
+                    p_ver = str(rec_data.get("parser_version") or "")
+                    if not is_output_fresh(
+                        pq_f,
+                        expected_raw_shas=rec_data.get("raw_input_sha256") or exp_shas,
+                        parser_version=p_ver,
+                        visibility="private",
+                    ):
+                        all_fresh = False
+                        break
+                if all_fresh:
+                    resumed_chunked += 1
+                    all_artifacts.extend(existing)
+                    chunked_reports.append(
+                        {
+                            "base_key": archive.base_key,
+                            "part_count": len(archive.parts),
+                            "total_bytes": archive.total_bytes,
+                            "status": "resumed_fresh",
+                            "artifacts": existing,
+                        }
+                    )
+                    continue
+        elif resume:
             existing = _find_verified_resume_artifacts(stage_dir, archive.slug)
             if existing:
                 resumed_chunked += 1
@@ -4643,6 +4552,8 @@ def run_private_enclave_normalization(
 
     if eff_workers == 1 or total_singles <= 1:
         for idx, row in enumerate(single_rows, start=1):
+            rk_row = _clean_str(row.get("r2_key"))
+            parent_dir = rk_row.rsplit("/", 1)[0] if "/" in rk_row else ""
             res = _run_one_single_row(
                 row,
                 client=client,
@@ -4658,6 +4569,8 @@ def run_private_enclave_normalization(
                 max_pdf_pages=max_pdf_pages,
                 min_free_gib=min_free_gib,
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
+                extra_candidate_lookup=sibling_lookups.get(parent_dir),
+                only_stale=only_stale,
             )
             _record_single_result(idx, res)
     else:
@@ -4679,6 +4592,12 @@ def run_private_enclave_normalization(
                     max_pdf_pages=max_pdf_pages,
                     min_free_gib=min_free_gib,
                     duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
+                    extra_candidate_lookup=sibling_lookups.get(
+                        _clean_str(row.get("r2_key")).rsplit("/", 1)[0]
+                        if "/" in _clean_str(row.get("r2_key"))
+                        else ""
+                    ),
+                    only_stale=only_stale,
                 )
                 for row in single_rows
             ]
@@ -4769,6 +4688,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
+    add_selective_replay_args(p)
     return p
 
 
@@ -4776,6 +4696,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     args.stage_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(args.stage_dir, min_free_gib=float(args.min_free_gib))
+
+    allowed_r2_keys = load_r2_keys_file(args.r2_keys_file)
+    allowed_clusters = parse_clusters_arg(args.clusters)
 
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
@@ -4842,6 +4765,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         upload=bool(args.upload),
         keep_local=bool(args.keep_local or not args.upload),
         resume=bool(args.resume),
+        only_stale=bool(args.only_stale),
         only=str(args.only),
         limit=int(args.limit),
         max_pdf_pages=int(args.max_pdf_pages),
@@ -4849,6 +4773,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         skip_keys=skip_keys,
         eavs_data_dir=args.eavs_data_dir,
         corpora_root=args.corpora_root,
+        allowed_r2_keys=allowed_r2_keys,
+        allowed_clusters=allowed_clusters,
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "private_enclave_silver_catalog.v1.json")
