@@ -63,7 +63,7 @@ in_original,2012,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 in_original,2016,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 in_original,2020,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
 wrong_counts_leave_total,2012,NY,all,NEW YORK,"Manhattan's row holds the voters of all of New York City, so the state's total is right."
-wrong_counts_leave_total,2010,VT,50023,Washington County,"Only the 155 inactive voters of Moretown are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2010,VT,50023,Washington County,"Moretown's active voters include its 155 inactive ones, which is less than 1% of the county's active voters."
 answers_agree.ways_of_voting,2008,NM,35041,ROOSEVELT COUNTY,"The three ways of voting come to 5,024 of 6,683 ballots, and none of them is far from the county's other years."
 answers_agree.ways_of_voting,2012,UT,49013,DUCHESNE COUNTY,"The county voted by mail. It counted 6,364 mail ballots of 6,384."
 answers_agree.ways_of_voting,2016,TX,48329,MIDLAND COUNTY,"The county gave no answer for early voters, and most Texans vote early."
