@@ -317,3 +317,49 @@ def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch)
     )
     state = pd.DataFrame({"Year": [2020], "State_Abbr": ["AZ"], "in_person_turnout": [30.0]})
     assert run["without_partial_counts"](state, survey)["in_person_turnout"].isna().all()
+
+
+def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
+    con = answer_tables(
+        [
+            {"place": "01001", "turnout_tot": 900.0, "regist_tot": 1000.0},
+            {"place": "01003", "turnout_tot": 50.0, "regist_tot": 1000.0},
+        ]
+    )
+    details = ", ".join(f'"{c}" DOUBLE' for c in answers.SOURCES["timeseries_details"]["columns"])
+    details = details.replace('"eavs_row_id" DOUBLE', '"eavs_row_id" VARCHAR')
+    con.execute(f"""
+        CREATE TABLE timeseries_details ({details});
+        INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
+        ALTER TABLE corrections ADD COLUMN erratum_id VARCHAR;
+        ALTER TABLE corrections ADD COLUMN cause VARCHAR;
+        CREATE TABLE upstream_errata (erratum_id VARCHAR, evidence_summary VARCHAR);
+        INSERT INTO upstream_errata VALUES ('A', 'Too few.'), ('B', 'Another count.');
+        INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
+          correct_value, erratum_id, cause) VALUES
+          (2022, 'AL', '01001', 'row', 'blank', 'turnout_*;mail_ret', NULL, 'A', 'size'),
+          (2022, 'AL', '01001', 'row', 'blank', 'turnout_tot', NULL, 'B', 'rows'),
+          (2022, 'AL', '01003', 'row', 'set', 'turnout_tot', 500, 'B', 'size'),
+          (2022, 'AL', NULL, 'state_total', 'blank', 'turnout_tot', NULL, 'A', 'size')""")
+    sql = answer_sql("survey_inconsistent_numbers").replace("make_array(", "list_value(")
+    sql = re.sub(
+        r"named_struct\('question', ('\w+'), 'filed', ", r"{'question': \1, 'filed': ", sql
+    )
+    sql = sql.replace("AS DOUBLE))", "AS DOUBLE)}").replace("* EXCEPT", "* EXCLUDE")
+    listed = con.sql(f"""
+        SELECT level, place_name, question, filed_number, number, reason, evidence, erratum_ids
+        FROM ({sql}) ORDER BY level, place_name""").fetchall()
+    assert listed == [
+        (
+            "office",
+            "01001",
+            "turnout_tot",
+            900,
+            None,
+            "conflicts",
+            "Another count. Too few.",
+            "A;B",
+        ),
+        ("office", "01003", "turnout_tot", 50, 500, "official_count", "Another count.", "B"),
+        ("state", None, "turnout_tot", 950, None, "conflicts", "Too few.", "A"),
+    ]

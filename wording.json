@@ -486,7 +486,8 @@
       "Ballots with no valid vote for president include voters who skipped that race on purpose.",
       "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
       "In some early years, a zero from a state means the number is missing. Those rows are marked.",
-      "Rates are left out where we know the reported numbers were wrong."
+      "Rates are left out where the reported numbers conflict with other records.",
+      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -505,7 +506,8 @@
       "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
       "Some counties reported more ballots accepted than returned. Rates are left out there.",
       "The late mail risk and the county mail scores are estimates.",
-      "State laws and state averages are repeated on every county's row. Don't add them up."
+      "State laws and state averages are repeated on every county's row. Don't add them up.",
+      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -537,7 +539,8 @@
       "Some people who don't answer a mailed notice still live at their address, so removal numbers don't show how accurate a list is.",
       "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
       "State figures are repeated on every county's row. Don't add them up.",
-      "Rates are left out where we know the reported numbers were wrong."
+      "Rates are left out where the reported numbers conflict with other records.",
+      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -566,7 +569,8 @@
       "County survey results rest on few voters. They are left out below 10 answers and are uncertain below 30.",
       "People tend to say they voted when they didn't, so use the turnout checked against voter records.",
       "More voters per polling place doesn't prove longer lines.",
-      "In some cities the list of polling places covers only the city, not the whole county."
+      "In some cities the list of polling places covers only the city, not the whole county.",
+      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -700,9 +704,9 @@
   "mart_9_vcu_jurisdictions": {
     "limitations": [
       "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
-      "Vermont's survey numbers are left out for 2014, 2016, 2020 and 2024, because the federal file mixed up its towns.",
       "Rates are left out for offices with fewer than 30 voters or ballots.",
-      "Votes for president by precinct come from two sources. A column says which one each row uses."
+      "Votes for president by precinct come from two sources. A column says which one each row uses.",
+      "An empty survey number can be one that conflicts with other records. The table of inconsistent numbers (survey_inconsistent_numbers) has it as filed, with the evidence."
     ],
     "publishers": [
       "eavs",
@@ -1032,6 +1036,19 @@
       "street"
     ]
   },
+  "survey_inconsistent_numbers": {
+    "limitations": [
+      "This lists the conflicts we found. A number that isn't here can still be wrong.",
+      "A conflict shows that two records can't both be right. It doesn't always show which one is wrong, or why.",
+      "The evidence often covers many places at once, so look for the place's name in it.",
+      "Don't add these numbers up. A county or state total includes its offices' numbers."
+    ],
+    "publishers": [
+      "eavs",
+      "mit_county",
+      "uf_turnout"
+    ]
+  },
   "tenex_hourly_checkins_2024_2026": {
     "title": "Voter check-ins by hour in 18 places",
     "description": "How many people checked in to vote each hour, from public dashboards for 18 places that use Tenex software. Covers early voting and Election Day, 2024 to 2026. The counts are unofficial.",
@@ -1066,7 +1083,7 @@
     "description": "What local election offices reported to the Election Assistance Commission about registration, voting by mail, turnout and rejected ballots, election by election. In some early years, a zero may mean the answer was missing.",
     "row_meaning": "One election office in one election year.",
     "limitations": [
-      "Local offices reported these numbers themselves, and some reported them wrong. We found errors that remain in this table.",
+      "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
       "In early years, such as 2006, some zeros also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",

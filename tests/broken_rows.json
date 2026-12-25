@@ -504,6 +504,13 @@
     {"row": {"observed_removal_rate": 0.1, "excess_churn_zscore": 2.7, "is_churn_anomaly_flag": true, "eb_posterior_churn_rate": 0.1, "eb_ci90_low": 0.09, "eb_ci90_high": 0.11, "nmf_reconstruction_residual": 0.4}, "wrong": {"observed_removal_rate": null, "excess_churn_zscore": null, "is_churn_anomaly_flag": null}},
     {"row": {"observed_removal_rate": null, "excess_churn_zscore": null, "is_churn_anomaly_flag": null, "eb_posterior_churn_rate": null, "eb_ci90_low": null, "eb_ci90_high": null, "nmf_reconstruction_residual": null}, "wrong": {"eb_posterior_churn_rate": 0.1, "eb_ci90_low": 0.09, "eb_ci90_high": 0.11, "nmf_reconstruction_residual": 0.4}}
   ],
+  "survey_inconsistent_numbers.known_words": [
+    {"row": {"level": "office", "reason": "conflicts", "eavs_row_id": "KS-20051-2004"}, "wrong": {"level": "town", "reason": "typing_mistake", "eavs_row_id": null}},
+    {"row": {"level": "state", "reason": "conflicts", "eavs_row_id": null}, "wrong": {"level": "office", "eavs_row_id": "KS-20051-2004"}}
+  ],
+  "survey_inconsistent_numbers.official_count_is_shown": [
+    {"row": {"reason": "official_count", "number": 1200.0}, "wrong": {"reason": "conflicts", "number": null}}
+  ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}
   ],

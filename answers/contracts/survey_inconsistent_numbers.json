@@ -1,0 +1,147 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_inconsistent_numbers",
+  "version": "1.0.0",
+  "name": "Inconsistent numbers in the federal election survey",
+  "status": "active",
+  "description": {
+    "purpose": "Every number in the federal election survey that conflicts with another record, as it was filed, with what it conflicts with. Rates and totals in the other tables leave these numbers out."
+  },
+  "schema": [
+    {
+      "id": "survey_inconsistent_numbers",
+      "name": "survey_inconsistent_numbers",
+      "physicalName": "survey_inconsistent_numbers.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One number that a local election office reported, or one county or state total, in one election year.",
+      "properties": [
+        {
+          "name": "number_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "A name for the row, made of the level, the office or place, the year and the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "level",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Whose number it is: `office` for one election office, or `county` or `state` for the sum of its offices.",
+          "required": true
+        },
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table. Empty for a county or state total."
+        },
+        {
+          "name": "place_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The place's Census code, or the state's postal code for a state total."
+        },
+        {
+          "name": "place_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey. Empty for a county or state total."
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey table's name for the question, such as turnout_tot for ballots cast.",
+          "required": true
+        },
+        {
+          "name": "filed_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number as the survey has it.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The state's own count, where our tables use it instead. Empty where nothing takes the number's place.",
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "reason",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`conflicts` when the number conflicts with another record or other years, `other_row` when it repeats another place's or another year's number, and `official_count` when the state's own count takes its place.",
+          "required": true
+        },
+        {
+          "name": "evidence",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What the number conflicts with. One text can cover many places in the state, each named with its numbers.",
+          "required": true
+        },
+        {
+          "name": "erratum_ids",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The lines in our public list of known errors, upstream_errata.csv, separated by semicolons.",
+          "required": true
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 10000,
+          "description": "At least 10,000 rows."
+        },
+        {
+          "id": "known_words",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'county', 'state') OR reason NOT IN ('conflicts', 'other_row', 'official_count') OR (level = 'office') <> (eavs_row_id IS NOT NULL)",
+          "mustBe": 0,
+          "description": "The level and the reason are known words, and only an office has a survey row."
+        },
+        {
+          "id": "official_count_is_shown",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (reason = 'official_count') <> (number IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Where the state's own count takes a number's place, it is there."
+        }
+      ]
+    }
+  ]
+}
