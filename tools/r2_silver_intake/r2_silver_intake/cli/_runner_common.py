@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from typing import Any
+import warnings
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -391,21 +392,51 @@ def _read_csv_checked_once(
         kwargs["header"] = header
 
     try:
-        df = pd.read_csv(io.StringIO(text), **kwargs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", pd.errors.ParserWarning)
+            df = pd.read_csv(io.StringIO(text), **kwargs)
         return df, 0
-    except pd.errors.ParserError as exc:
+    except (pd.errors.ParserError, pd.errors.ParserWarning) as exc:
         if bad_rows_allowed <= 0:
             raise ValueError(f"csv_bad_lines_blocked:{exc}") from exc
-        bad_lines: list[list[str]] = []
-        py_kwargs = dict(kwargs)
-        py_kwargs["engine"] = "python"
-        # engine="python" with index_col=False drops extra fields instead of firing on_bad_lines.
-        py_kwargs["index_col"] = None
-        py_kwargs["on_bad_lines"] = lambda row: (bad_lines.append(row), None)[1]
-        df = pd.read_csv(io.StringIO(text), **py_kwargs)
-        if len(bad_lines) > bad_rows_allowed:
-            raise ValueError(f"csv_rejects_exceeded:{len(bad_lines)}>{bad_rows_allowed}") from exc
-        return df, len(bad_lines)
+        raw_lines = text.splitlines()
+        eff_text = "\n".join(raw_lines[max(int(skiprows), 0) :])
+        reader = csv.reader(io.StringIO(eff_text), delimiter=sep, quoting=quoting)
+        non_empty_rows = [row for row in reader if row and any(cell.strip() for cell in row)]
+        if names is not None:
+            expected_cols = [str(c) for c in names]
+            data_rows = non_empty_rows
+        elif header == 0:
+            if not non_empty_rows:
+                return pd.DataFrame(), 0
+            seen_hdr: dict[str, int] = {}
+            expected_cols = []
+            for i, raw_col in enumerate(non_empty_rows[0]):
+                base = str(raw_col) or f"Unnamed: {i}"
+                cnt = seen_hdr.get(base, 0)
+                seen_hdr[base] = cnt + 1
+                expected_cols.append(base if cnt == 0 else f"{base}.{cnt}")
+            data_rows = non_empty_rows[1:]
+        elif header is None:
+            if not non_empty_rows:
+                return pd.DataFrame(), 0
+            expected_cols = [f"col_{i}" for i in range(len(non_empty_rows[0]))]
+            data_rows = non_empty_rows
+        else:
+            raise ValueError(f"csv_bad_lines_blocked:{exc}") from exc
+
+        width = len(expected_cols)
+        good_rows: list[list[str]] = []
+        bad_count = 0
+        for row in data_rows:
+            if len(row) != width:
+                bad_count += 1
+                continue
+            good_rows.append(row)
+        if bad_count > bad_rows_allowed:
+            raise ValueError(f"csv_rejects_exceeded:{bad_count}>{bad_rows_allowed}") from exc
+        df = pd.DataFrame(good_rows, columns=expected_cols, dtype=str).reset_index(drop=True)
+        return df, bad_count
 
 
 def read_delimited_text_checked(

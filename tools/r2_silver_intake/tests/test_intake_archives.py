@@ -1869,3 +1869,129 @@ def test_json_and_rescues_main_forwards_only_stale(
     )
     assert rc == 0
     assert seen == {"a": True, "b": True}
+
+
+def test_read_csv_checked_once_ragged_rows_no_truncation_or_multiindex() -> None:
+    """P1-A: C-engine ParserWarning and python MultiIndex bugs are prevented by csv.reader."""
+    import pandas as pd
+
+    from r2_silver_intake.cli._runner_common import _read_csv_checked_once
+
+    # Bug 1: Row 1 over-wide triggers C-engine ParserWarning (previously silent truncation).
+    ragged_row1 = "a,b,c\n1,2,3,4\n5,6,7\n"
+    with pytest.raises(ValueError, match="csv_bad_lines_blocked"):
+        _read_csv_checked_once(
+            ragged_row1,
+            sep=",",
+            header=0,
+            names=None,
+            skiprows=0,
+            quoting=0,
+            bad_rows_allowed=0,
+        )
+    df1, bad1 = _read_csv_checked_once(
+        ragged_row1,
+        sep=",",
+        header=0,
+        names=None,
+        skiprows=0,
+        quoting=0,
+        bad_rows_allowed=1,
+    )
+    assert bad1 == 1
+    assert list(df1.columns) == ["a", "b", "c"]
+    assert df1.values.tolist() == [["5", "6", "7"]]
+    assert isinstance(df1.index, pd.RangeIndex)
+
+    # Bug 2: Over-wide middle row previously caused MultiIndex + column shift + bad_rows=0.
+    ragged_mid = "a,b\n1,2\n3,4,5,6\n7,8\n"
+    df2, bad2 = _read_csv_checked_once(
+        ragged_mid,
+        sep=",",
+        header=0,
+        names=None,
+        skiprows=0,
+        quoting=0,
+        bad_rows_allowed=1,
+    )
+    assert bad2 == 1
+    assert list(df2.columns) == ["a", "b"]
+    assert df2.values.tolist() == [["1", "2"], ["7", "8"]]
+    assert isinstance(df2.index, pd.RangeIndex)
+
+
+def test_archives_json_zip_only_stale_resumes_cleanly(tmp_path: Path) -> None:
+    """P1-B: json_zip receipts stamped with json_zip@2.0.0 resume cleanly under --only-stale."""
+    import hashlib
+    import io
+    import zipfile
+
+    from r2_silver_intake.cli._runner_common import adapter_parser_version
+    from r2_silver_intake.cli.normalize_r2_archives import run_archive_normalization
+    from r2_silver_intake.common import verify_parquet_receipt
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr(
+            "CA/2024/bill/HB1.json",
+            json.dumps(
+                {
+                    "bill": {
+                        "bill_id": 101,
+                        "bill_number": "HB1",
+                        "title": "Test Election Bill",
+                        "state": "CA",
+                    }
+                }
+            ),
+        )
+    zip_bytes = zbuf.getvalue()
+    sha = hashlib.sha256(zip_bytes).hexdigest()
+    raw_key = "raw/legiscan/ca_2024_bills.zip"
+    row = {
+        "r2_key": raw_key,
+        "sha256": sha,
+        "stored_bytes": len(zip_bytes),
+        "source_group": "legiscan_json",
+        "source_trust": "official_or_primary",
+        "detected_format": "zip",
+        "route": "unmapped",
+        "license_class": "open_academic_civic",
+        "quarantine_reason": "",
+        "pii_flag": False,
+        "pii_risk": False,
+    }
+
+    class _ZipFakeClient:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            assert key == raw_key
+            dest.write_bytes(zip_bytes)
+
+    stage_dir = tmp_path / "stage"
+    rep1 = run_archive_normalization(
+        [row],
+        client=_ZipFakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("zip",),
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert rep1["summary"]["archives_processed"] == 1
+    assert rep1["summary"]["archives_resumed"] == 0
+    tab_pqs = list((stage_dir / "silver" / "v1" / "tabular").glob("*.parquet"))
+    assert len(tab_pqs) == 1
+    rec = verify_parquet_receipt(tab_pqs[0])
+    assert rec["parser_version"] == adapter_parser_version("json_zip")
+    assert rec["extra_meta"]["archive_kind"] == "json_zip"
+
+    # Second run with only_stale=True must skip (archives_resumed == 1, archives_processed == 0).
+    rep2 = run_archive_normalization(
+        [row],
+        client=_ZipFakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("zip",),
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert rep2["summary"]["archives_resumed"] == 1
+    assert rep2["summary"]["archives_processed"] == 0

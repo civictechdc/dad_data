@@ -97,6 +97,9 @@ ALL_ARCHIVE_KINDS: tuple[str, ...] = ("zip", "xz", "gpkg", "bz2", "ky_tar")
 UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".xz", ".gpkg.gz", ".bz2"})
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
 
+_VALID_TABULAR_ARCHIVE_KINDS: frozenset[str] = frozenset(
+    {"census_cd_pl_zip", "tabular_zip", "json_zip", "tar", "bz2"}
+)
 _SIDECAR_SKIP_SUFFIXES: tuple[str, ...] = (".parts.json", ".manifest.json", ".sha256.json")
 _PROVENANCE_COLS: frozenset[str] = frozenset(
     {
@@ -556,18 +559,20 @@ def _process_one_archive(
                 except (json.JSONDecodeError, OSError):
                     all_fresh = False
                     break
+                extra_meta = rec_data.get("extra_meta")
+                akind = (
+                    str(extra_meta.get("archive_kind") or "").strip()
+                    if isinstance(extra_meta, dict)
+                    else ""
+                )
                 if "/cvr_canonical/" in skey:
                     exp_pver = adapter_parser_version("cvr_canonical")
                 elif "/geojson/" in skey:
                     exp_pver = adapter_parser_version("geojson")
                 elif "/pdf_reports/" in skey:
                     exp_pver = adapter_parser_version("pdf_report")
-                elif (
-                    kind == "zip"
-                    and isinstance(rec_data.get("extra_meta"), dict)
-                    and rec_data["extra_meta"].get("archive_kind") == "census_cd_pl_zip"
-                ):
-                    exp_pver = adapter_parser_version("census_cd_pl_zip")
+                elif akind in _VALID_TABULAR_ARCHIVE_KINDS:
+                    exp_pver = adapter_parser_version(akind)
                 else:
                     exp_pver = adapter_parser_version(kind or "archive_tabular")
                 if not is_output_fresh(
