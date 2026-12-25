@@ -8,8 +8,11 @@ import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
 import { MIN_COVERAGE, MIN_FULL_COVERAGE } from '../../server/offices';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
-import { CONTACT_EMAIL, ERRATA_EDIT_URL, REPO_URL, SITE_NAME, usePageTitle } from '../site';
+import { CONTACT_EMAIL, ERRATA_EDIT_URL, MADE_BY, REPO_URL, SITE_NAME, SPONSOR, usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
+
+/** The list of known errors is over a thousand lines long, so the page opens with the first few. */
+const FIRST_ERRATA = 10;
 
 /** The newest year in a list such as "2020;2024". */
 function lastYear(years: string | undefined): number | null {
@@ -49,14 +52,14 @@ export function MethodPage() {
       detail: `Similar means about as many registered voters and about as rural or urban. “Its own past” is the last ${r.historyElections} federal elections it reported.`,
     },
     {
-      title: 'Check other records',
-      body: 'Do other records point the same way? We look at state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
+      title: 'Check it other ways',
+      body: 'Do other comparisons point the same way? Some use the same federal survey. Others use separate records, such as state files, the Postal Service, moves and deaths, and voting machine inventories. Each comparison is a “check.”',
       detail: 'A check can come out either way. If we have no record for a check, we say so, and it does not count as agreeing.',
     },
     {
       title: 'Count the checks that agree',
       body: 'Findings are ranked by how many checks agree, then by what share of them do.',
-      detail: `A county is listed only if more than half of its checks agree. A pattern needs at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted.`,
+      detail: `A finding is listed only if more than half of its checks agree, and a pattern also needs at least ${r.minPatternChecks}. State rules and reporting scores are shown for context and never counted.`,
     },
     {
       title: 'Show our work',
@@ -116,8 +119,8 @@ export function MethodPage() {
               <p className="eyebrow m-0 mb-2 text-[var(--orange-deep)]">One place stands out · {r.placesNow} now</p>
               <h3 className="font-serif text-[23px] font-semibold m-0 mb-2">Several checks flag the same county</h3>
               <p className="text-[15px] text-[var(--ink-soft)] m-0">
-                Useful for residents, reporters and lawyers: something specific may have gone wrong
-                here, and it's worth asking the election office about.
+                Useful for residents and reporters: the number is unusual, and it's worth asking the
+                election office why.
               </p>
             </div>
           </div>
@@ -129,11 +132,11 @@ export function MethodPage() {
             'Many checks compare the same federal survey with other places or other years. They show that a number is unusual, but they cannot rule out a mistake in what an office reported.',
             'A pattern is not proof. Findings say “look here”, never “this was illegal” or “this caused that”.',
             `Small places can swing a lot from one odd year. To be listed, a county needs at least ${n(r.placeMinimums.mailBallots)} mail ballots sent back, ${n(r.placeMinimums.registeredVoters)} registered voters, ${n(r.placeMinimums.votesCast)} votes cast or ${n(r.placeMinimums.pollingPlaces)} polling places, depending on the measure.`,
-            `Known reporting errors are left out of findings. We keep a public list of ${data.errata.length}, with the reason for each.`,
+            `Known reporting errors are left out of findings. We keep a public list of ${n(data.errata.length)}, with the reason for each.`,
             'Blank is not zero. Unanswered questions lower the reporting score. They never count as zero in a rate.',
             `A rate counts only the offices whose numbers fit together. We show one for a county or state when those offices have at least ${Math.round(MIN_COVERAGE * 100)}% of its voters, and say how many when they have less than ${Math.round(MIN_FULL_COVERAGE * 100)}%. A rate above 100% is a mistake, so we show none.`,
             'We use neutral words about voter lists. Removals are shown next to how many we would expect from people moving or dying, not as accusations.',
-            `Wait times are estimates. We show a county's own average only when at least ${r.minWaitResponses} voters there answered the survey.`,
+            `Wait times are estimates. We show a county's own average only when at least ${r.minWaitResponses} voters there answered the survey, and it counts as a check only from ${r.minWaitAnswersForCheck} answers.`,
           ]}
         />
 
@@ -167,7 +170,7 @@ export function MethodPage() {
             Which reporting errors do we know about?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-            {data.errata.length} so far. You can hide these places in{' '}
+            {n(data.errata.length)} so far. You can hide these places in{' '}
             <Link to="/explore?hideErrata=1" className="text-[var(--blue)] underline">
               Chart and compare
             </Link>
@@ -182,6 +185,7 @@ export function MethodPage() {
                 { label: 'Survey item', value: (row) => row.affected_columns || row.erratum_id || null },
               ]}
               rows={data.errata}
+              firstRows={FIRST_ERRATA}
             >
               {(row, idx) => (
                 <tr key={row.erratum_id || idx}>
@@ -282,8 +286,17 @@ export function MethodPage() {
           <section id="about" aria-labelledby="about-heading" className="dd-card p-6">
             <h2 id="about-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">About us</h2>
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              {SITE_NAME} is an open project. The code, the cleaning steps and the list of known
-              errors are public.
+              {SITE_NAME} was made by{' '}
+              <a href={MADE_BY.url} className="text-[var(--blue)] underline">
+                {MADE_BY.name}
+              </a>{' '}
+              and sponsored by{' '}
+              <a href={SPONSOR.url} className="text-[var(--blue)] underline">
+                {SPONSOR.name}
+              </a>
+              .
+              It is not a government site. Who won plays no part in choosing the findings. The code,
+              the cleaning steps and the list of known errors are public.
             </p>
             <a href={REPO_URL} className="inline-flex items-center min-h-[44px] text-[15px] font-semibold text-[var(--blue)] underline">
               See the code on GitHub

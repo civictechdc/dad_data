@@ -36,6 +36,8 @@ jobs:
           npm start &
           npm run test:e2e
       - name: Test the site as plain files
+        env:
+          SITE_URL: https://vote.civictechdc.org
         run: |
           npm run build:static
           npm run test:static

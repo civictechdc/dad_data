@@ -41,7 +41,10 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   const home = read('/api/ddk/summary.json');
   const has = (f: string) => assert.ok(fs.existsSync(path.join(SITE, f)), `${f} is missing`);
   for (const f of home.findings) [`/findings/${f.id}.html`, `/api/findings/${f.id}.json`].forEach(has);
-  for (const t of home.topics) [`/topics/${t.slug}.html`, `/api/topics/${t.slug}.json`].forEach(has);
+  for (const t of home.topics) {
+    [`/topics/${t.slug}.html`, `/api/topics/${t.slug}.json`].forEach(has);
+    for (const f of read(`/api/topics/${t.slug}.json`).notListed) [`/findings/${f.id}.html`, `/api/findings/${f.id}.json`].forEach(has);
+  }
   for (const t of read('/api/data.json').tables) [`/data/${t.alias}.html`, `/api/data/${t.alias}.json`].forEach(has);
   const states = read('/api/places/states.json').states;
   assert.equal(states.length, 51);
@@ -79,4 +82,24 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   assert.ok(vt.measures.find((m: any) => m.key === 'purge_rate')?.value, 'VT state JSON must carry its removal rate');
   has('/404.html');
   has('/.nojekyll');
+});
+
+test('A shared link shows the page it leads to, with a picture', { skip: !process.env.SITE_URL && 'needs a build with SITE_URL' }, () => {
+  const base = process.env.SITE_URL!.replace(/\/+$/, '');
+  const picture = fs.readFileSync(path.join(SITE, 'link-preview.png'));
+  assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 627], 'the picture must be as large as its tags say');
+  const home = read('/api/ddk/summary.json');
+  const finding = home.findings[0];
+  for (const [html, address] of [
+    ['index.html', '/'],
+    [`findings/${finding.id}.html`, `/findings/${finding.id}`],
+    ['places/tx/index.html', '/places/tx/'],
+  ] as const) {
+    const text = fs.readFileSync(path.join(SITE, html), 'utf-8');
+    const tag = (name: string) => text.match(new RegExp(`property="${name}"\\s+content="([^"]*)"`))?.[1];
+    assert.equal(tag('og:url'), `${base}${address}`);
+    assert.equal(tag('og:image'), `${base}/link-preview.png`);
+    assert.ok(tag('og:title') && tag('og:description'), `${html} needs a title and a description`);
+    assert.ok(text.includes(`<link rel="canonical" href="${base}${address}" />`));
+  }
 });

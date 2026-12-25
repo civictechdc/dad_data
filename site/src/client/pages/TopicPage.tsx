@@ -205,6 +205,21 @@ export function TopicPage({ kind = 'topic' }: { kind?: 'topic' | 'question' }) {
                 ))}
               </div>
             )}
+            {topic && topic.notListed.length > 0 && (
+              <div className="mt-6 max-w-[75ch]">
+                <h3 className="text-[16px] font-semibold m-0 mb-1">What else did we look into?</h3>
+                <ul className="list-none m-0 p-0 space-y-2 text-[15px] text-[var(--ink-soft)]">
+                  {topic.notListed.map((f) => (
+                    <li key={f.id}>
+                      <Link to={`/findings/${f.id}`} className="text-[var(--blue)] underline">
+                        {f.title}
+                      </Link>
+                      . Only {f.checksAgree} of {f.checksTotal} checks agree, so we don't count it as a finding.
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </section>
 
           {topic && topic.reportingBars.length > 0 && (

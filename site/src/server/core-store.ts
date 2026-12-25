@@ -407,7 +407,9 @@ export interface CoreStore {
   errataRows: Array<Record<string, string>>;
   errataByState: Map<string, Array<Record<string, string>>>;
   ericTimeline: Array<Record<string, string>>;
+  /** The findings that are listed: most of their checks agree. */
   findings: FindingDetail[];
+  /** Also holds those whose checks disagree. They have a page but are never listed. */
   findingsById: Map<string, FindingDetail>;
   latestYear: number;
   availableYears: number[];

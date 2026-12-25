@@ -75,7 +75,7 @@ export function FindingsIndexPage() {
         {findings.length === 0 ? (
           <div className="dd-card p-8">
             <p className="m-0 text-[var(--ink-soft)]">
-              Nothing on this topic has enough separate records behind it to call a finding.{' '}
+              Nothing on this topic has enough checks behind it to call a finding.{' '}
               <Link to={`/topics/${selectedTopic}`} className="text-[var(--blue)] underline">
                 See what we do know
               </Link>

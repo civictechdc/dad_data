@@ -71,8 +71,8 @@ export function HomePage() {
             <p className="text-[18px] leading-relaxed text-[var(--ink-soft)] m-0 mb-8 max-w-[68ch]">
               Not who won, but how the election was run. We bring the records together in one place: the
               federal election survey, state ballot files, the Postal Service, the Census, court
-              records, county budgets and more. Then we check them against each other and show you where
-              they point to the same problem.
+              records, county budgets and more. Then we compare them, and show you the places and patterns
+              that stand out.
             </p>
 
             <form
@@ -89,7 +89,7 @@ export function HomePage() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="ZIP code, county, town or topic"
+                placeholder="ZIP code, county or topic"
                 className="dd-input flex-1 min-w-[220px]"
               />
               <button type="submit" className="dd-btn dd-btn-primary px-6">
@@ -120,13 +120,13 @@ export function HomePage() {
         <div className="dd-container">
           <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
             <div>
-              <p className="eyebrow m-0 mb-2">Where the records agree</p>
+              <p className="eyebrow m-0 mb-2">Where the checks agree</p>
               <h2 id="stands-out-heading" className="font-serif text-[clamp(28px,3.6vw,38px)] font-semibold m-0">
-                What stands out this year?
+                What stands out in the {data.latestYear} election?
               </h2>
               <p className="text-[16px] text-[var(--on-night-muted)] mt-2 mb-0 max-w-[66ch]">
-                The strongest from different topics in the {data.latestYear} election. Ranked by how
-                many separate records point the same way, not by how big one number is.{' '}
+                The strongest finding from each of three topics. Ranked by how many checks point the same
+                way, not by how big one number is.{' '}
                 <Link to="/how-we-know" className="text-[var(--on-night)] underline">
                   How this works
                 </Link>

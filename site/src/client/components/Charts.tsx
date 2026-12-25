@@ -8,6 +8,7 @@ import type {
   StateTileDatum,
   TimeSeriesPoint,
 } from '../../server/types';
+import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis } from '../chart-scale';
 import { SortableTable } from './SortableTable';
 
 function formatAxisVal(v: number, unit: string): string {
@@ -20,6 +21,16 @@ function formatAxisVal(v: number, unit: string): string {
   if (unit === 'dollars') return `$${v.toFixed(0)}`;
   if (unit === 'points') return `${(v * 100).toFixed(1)}`;
   return `${Math.round(v)}`;
+}
+
+/** A mark on an axis, with only the decimals that its step needs. */
+function formatTick(v: number, unit: string): string {
+  const trim = (n: number) => String(Number(n.toFixed(2)));
+  if (unit === 'percent' || unit === 'score') return `${trim(v * 100)}%`;
+  if (unit === 'points') return trim(v * 100);
+  if (unit === 'minutes') return `${trim(v)}m`;
+  if (unit === 'dollars') return `$${v.toLocaleString('en-US')}`;
+  return Number(v.toFixed(2)).toLocaleString('en-US');
 }
 
 // ============================================================================
@@ -38,6 +49,7 @@ export function BandChart({
   unit: MeasureUnit;
   showTable: boolean;
 }) {
+  const [box, W] = useChartWidth(680);
   const valid = series.filter((s) => s.value !== null || s.peerMedian !== null);
   if (valid.length === 0) {
     return (
@@ -47,8 +59,7 @@ export function BandChart({
     );
   }
 
-  const W = 680;
-  const H = 260;
+  const H = chartHeight(W);
   const padL = 56;
   const padR = 24;
   const padT = 20;
@@ -61,7 +72,7 @@ export function BandChart({
     if (pt.peerP25 !== null) allVals.push(pt.peerP25);
     if (pt.peerP75 !== null) allVals.push(pt.peerP75);
   }
-  const maxY = Math.max(...allVals, 0.01) * 1.15;
+  const { max: maxY, ticks } = zeroAxis(Math.max(...allVals, 0.01), unit);
   const minY = 0;
 
   const xPos = (i: number) =>
@@ -95,8 +106,6 @@ export function BandChart({
     .filter(Boolean)
     .join(' ');
 
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => minY + t * (maxY - minY));
-
   return (
     <div className="dd-card p-5">
       <div className="flex flex-wrap items-center gap-5 mb-3 text-[13px] text-[var(--ink-soft)]">
@@ -118,6 +127,7 @@ export function BandChart({
         )}
       </div>
 
+      <div ref={box}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
@@ -146,7 +156,7 @@ export function BandChart({
               fontFamily="IBM Plex Mono, monospace"
               fill="#5b5f68"
             >
-              {formatAxisVal(t, unit)}
+              {formatTick(t, unit)}
             </text>
           </g>
         ))}
@@ -169,16 +179,18 @@ export function BandChart({
 
         {valid.map((pt, i) => (
           <g key={pt.year}>
-            <text
-              x={xPos(i)}
-              y={H - 12}
-              textAnchor="middle"
-              fontSize="12"
-              fontFamily="IBM Plex Mono, monospace"
-              fill="#3a3d45"
-            >
-              {pt.year}
-            </text>
+            {labelFits(i, valid.length, W - padL - padR) && (
+              <text
+                x={xPos(i)}
+                y={H - 12}
+                textAnchor="middle"
+                fontSize="12"
+                fontFamily="IBM Plex Mono, monospace"
+                fill="#3a3d45"
+              >
+                {pt.year}
+              </text>
+            )}
             {pt.value !== null && (
               <circle
                 cx={xPos(i)}
@@ -192,6 +204,7 @@ export function BandChart({
           </g>
         ))}
       </svg>
+      </div>
 
       {showTable && (
         <div className="table-scroll mt-4" tabIndex={0} role="region" aria-label={`Data table for ${placeLabel}`}>
@@ -265,15 +278,15 @@ export function BeforeAfterChart({
   unit: MeasureUnit;
   showTable: boolean;
 }) {
-  const W = 680;
-  const H = 265;
+  const [box, W] = useChartWidth(680);
+  const H = chartHeight(W);
   const padL = 56;
   const padR = 24;
   const padT = 26;
   const padB = 38;
 
   const vals = points.flatMap((p) => [p.groupA, p.groupB]).filter((v): v is number => v !== null);
-  const maxY = Math.max(...vals, 0.05) * 1.18;
+  const { max: maxY, ticks } = zeroAxis(Math.max(...vals, 0.05), unit);
   const minYear = points[0]?.year ?? eventYear;
   const maxYear = points[points.length - 1]?.year ?? eventYear;
   const xForYear = (yr: number) =>
@@ -290,8 +303,6 @@ export function BeforeAfterChart({
     .filter((p) => p.groupB !== null)
     .map((p) => `${xForYear(p.year)},${yPos(p.groupB!)}`)
     .join(' ');
-
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * maxY);
 
   return (
     <div className="dd-card p-5">
@@ -310,6 +321,7 @@ export function BeforeAfterChart({
         </span>
       </div>
 
+      <div ref={box}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
@@ -327,7 +339,7 @@ export function BeforeAfterChart({
               fontFamily="IBM Plex Mono, monospace"
               fill="#5b5f68"
             >
-              {formatAxisVal(t, unit)}
+              {formatTick(t, unit)}
             </text>
           </g>
         ))}
@@ -356,18 +368,20 @@ export function BeforeAfterChart({
         <polyline points={lineB} fill="none" stroke="#1d4ed8" strokeWidth="2.8" />
         <polyline points={lineA} fill="none" stroke="#c2410c" strokeWidth="3" />
 
-        {points.map((p) => (
+        {points.map((p, i) => (
           <g key={p.year}>
-            <text
-              x={xForYear(p.year)}
-              y={H - 12}
-              textAnchor="middle"
-              fontSize="12"
-              fontFamily="IBM Plex Mono, monospace"
-              fill="#3a3d45"
-            >
-              {p.year}
-            </text>
+            {labelFits(i, points.length, W - padL - padR) && (
+              <text
+                x={xForYear(p.year)}
+                y={H - 12}
+                textAnchor="middle"
+                fontSize="12"
+                fontFamily="IBM Plex Mono, monospace"
+                fill="#3a3d45"
+              >
+                {p.year}
+              </text>
+            )}
             {p.groupB !== null && (
               <circle cx={xForYear(p.year)} cy={yPos(p.groupB)} r="4" fill="#1d4ed8" stroke="#fff" strokeWidth="1.5" />
             )}
@@ -377,6 +391,7 @@ export function BeforeAfterChart({
           </g>
         ))}
       </svg>
+      </div>
 
       {showTable && (
         <div className="table-scroll mt-4" tabIndex={0} role="region" aria-label="Group comparison table">
@@ -826,6 +841,7 @@ export function ScatterPlot({
   pagePath: (point: { id: string; stateAbbr: string; countyFips: string | null }) => string;
 }) {
   const [selected, setSelected] = useState<(typeof points)[number] | null>(null);
+  const [box, W] = useChartWidth(720);
   if (points.length === 0) {
     return (
       <div className="dd-card p-8 text-center text-[var(--ink-muted)]">
@@ -834,19 +850,16 @@ export function ScatterPlot({
     );
   }
 
-  const W = 720;
-  const H = 340;
+  const H = Math.max(300, chartHeight(W));
   const padL = 62;
   const padR = 38;
   const padT = 20;
   const padB = 46;
 
   const formatLog10Tick = (v: number): string => {
-    const n = Math.round(Math.pow(10, v));
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 10_000) return `${Math.round(n / 1_000)}k`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-    return String(n);
+    const n = Math.round(10 ** v);
+    if (n >= 1_000_000) return `${n / 1_000_000}M`;
+    return n >= 1_000 ? `${n / 1_000}k` : String(n);
   };
 
   const xs = points.map((p) => p.x);
@@ -854,14 +867,13 @@ export function ScatterPlot({
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs) || minX + 1;
   const minY = 0;
-  const maxY = Math.max(...ys, 0.01) * 1.1;
+  const { max: maxY, ticks: yTicks } = zeroAxis(Math.max(...ys, 0.01), yUnit);
 
   const xPos = (v: number) =>
     maxX === minX ? (padL + W - padR) / 2 : padL + ((v - minX) / (maxX - minX)) * (W - padL - padR);
   const yPos = (v: number) => padT + (1 - (v - minY) / (maxY - minY)) * (H - padT - padB);
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minY + t * (maxY - minY));
-  const xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => minX + t * (maxX - minX));
+  const xTicks = xUnit === 'log10' ? logTicks(minX, maxX) : rangeTicks(minX, maxX);
 
   return (
     <div className="dd-card p-5">
@@ -894,6 +906,7 @@ export function ScatterPlot({
         </div>
       </div>
 
+      <div ref={box}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
@@ -904,14 +917,14 @@ export function ScatterPlot({
           <g key={idx}>
             <line x1={padL} y1={yPos(t)} x2={W - padR} y2={yPos(t)} stroke="#e5e1d7" strokeWidth="1" />
             <text x={padL - 8} y={yPos(t) + 4} textAnchor="end" fontSize="12" fontFamily="IBM Plex Mono, monospace" fill="#5b5f68">
-              {formatAxisVal(t, yUnit)}
+              {formatTick(t, yUnit)}
             </text>
           </g>
         ))}
 
         {xTicks.map((t, idx) => (
           <text key={idx} x={xPos(t)} y={H - 22} textAnchor="middle" fontSize="12" fontFamily="IBM Plex Mono, monospace" fill="#5b5f68">
-            {xUnit === 'log10' ? formatLog10Tick(t) : formatAxisVal(t, xUnit)}
+            {xUnit === 'log10' ? formatLog10Tick(t) : formatTick(t, xUnit)}
           </text>
         ))}
 
@@ -944,6 +957,7 @@ export function ScatterPlot({
           );
         })}
       </svg>
+      </div>
     </div>
   );
 }
@@ -1080,7 +1094,7 @@ export function StateMultiplesGrid({ section }: { section: StateMultiplesSection
                         x={eventLabelX}
                         y={11}
                         textAnchor={eventLabelAnchor}
-                        fontSize="9.5"
+                        fontSize="10"
                         fontFamily="IBM Plex Mono, monospace"
                         fill="#5b5f68"
                       >
