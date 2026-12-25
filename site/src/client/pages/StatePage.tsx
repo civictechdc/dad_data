@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { StateDetailResponse } from '../../server/types';
-import { ChangedBox, Count, InconsistentBox } from '../components/Inconsistent';
+import { ChangedBox, Count, InconsistentBox, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -140,6 +140,7 @@ export function StatePage() {
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
 
           {data.governanceBanner && (

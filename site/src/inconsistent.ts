@@ -1,6 +1,8 @@
-// The mark on a survey number that conflicts with another record. Shared by the server, the pages and the AI message.
+// The marks on survey numbers: one for a number that conflicts with another record, and a softer one for a number that
+// is only far from the office's other surveys. Shared by the server, the pages and the AI message.
 
 export const INCONSISTENT = 'Inconsistent';
+export const UNUSUAL = 'Unusual, not proven wrong';
 const MARK = ` (${INCONSISTENT.toLowerCase()})`;
 
 /** A number as the federal file has it, marked. */

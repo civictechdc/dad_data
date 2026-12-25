@@ -41,6 +41,7 @@ const WORDS = [
   { word: 'Check', meaning: 'One way of testing a finding, such as comparing a county with its own past. More checks that agree make a stronger finding.' },
   { word: 'No number', meaning: "We don't have it, most often because nobody reported it. It does not mean zero." },
   { word: 'Inconsistent', meaning: "A number was reported, but it conflicts with another record or with other years. We show it as the federal file has it, say what it conflicts with, and don't work out rates from it." },
+  { word: 'Unusual, not proven wrong', meaning: "The number is far from what the same office reported in its other surveys, but we found nothing that contradicts it. We keep using it." },
 ];
 
 const LINK = 'font-semibold text-[var(--blue)] underline';

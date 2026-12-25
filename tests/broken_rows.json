@@ -539,6 +539,10 @@
     {"row": {"reason": "whole_state", "filed_number": 0.0}, "wrong": {"reason": "typing_mistake"}},
     {"row": {"reason": "above_total", "filed_number": 12.0}, "wrong": {"reason": "other_numbers"}}
   ],
+  "survey_unusual_numbers.far_from_the_others": [
+    {"row": {"number": 3.0, "usual_number": 1000.0, "lowest_other": 900.0, "highest_other": 1100.0}, "wrong": {"number": 950.0}},
+    {"row": {"number": 9000.0, "usual_number": 1000.0, "lowest_other": 900.0, "highest_other": 1100.0}, "wrong": {"usual_number": 5000.0}}
+  ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}
   ],

@@ -4,8 +4,10 @@ import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
+import { loadUnusual } from './unusual-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { kindOf } from './offices.js';
 import { loadErrata } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -350,4 +352,22 @@ test('A page tells an error in numbers that it uses, even where it has nothing t
   const [inList, outside] = [await errors('05119', 2020), await errors('05001', 2020)];
   assert.ok(inList.some((text) => /provisional/i.test(text)), inList.join());
   assert.deepEqual(outside.filter((text) => /provisional/i.test(text)), []);
+});
+
+test('An unusual number that nothing contradicts is told and still used', async () => {
+  const store = await getCoreStore();
+  let told = 0;
+  for (const year of store.availableYears) {
+    const all = await loadUnusual(year);
+    const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
+    for (const office of offices) {
+      for (const u of all.get(office.surveyRow) ?? []) {
+        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        assert.ok(u.number > 2 * u.highest || 2 * u.number < u.lowest, office.surveyRow);
+        told += office[u.count] === u.number ? 1 : 0;
+      }
+    }
+  }
+  // The list is empty until the first release that has it.
+  if (store.catalog.datasets.some((d) => d.alias === 'survey-unusual-numbers')) assert.ok(told > 300, `${told} numbers`);
 });

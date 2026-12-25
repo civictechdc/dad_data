@@ -99,6 +99,8 @@ export interface WaitTimesPayload {
 }
 
 export interface MethodPayload {
+  /** The newest test of the survey checks: how many planted mistakes they caught. */
+  checkTest: { date?: string; planted?: string; caught?: string } | null;
   catalogVersion: string;
   activeReleaseId: string;
   releaseManifestUrl: string;
