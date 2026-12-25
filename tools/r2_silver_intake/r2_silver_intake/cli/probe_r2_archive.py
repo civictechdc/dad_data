@@ -7,7 +7,6 @@ import argparse
 from collections.abc import Sequence
 import json
 from pathlib import Path
-import time
 from typing import Any
 
 import httpx
@@ -107,58 +106,20 @@ def _fetch_r2_prefix_stream(
     retries: int = 6,
 ) -> bytes:
     """Read at most ``max_bytes`` from a private R2 object without downloading the full payload."""
-    url = client._object_url(r2_key)
-    base_headers = client._headers()
-    last_exc: Exception | None = None
-
-    for attempt in range(retries):
-        if hasattr(client, "_pace"):
-            client._pace()
-        req_headers = dict(base_headers)
-        req_headers["Range"] = f"bytes=0-{max(max_bytes - 1, 0)}"
-        # R2 REST v4 returns HTTP 200 streaming the full object; Connection: close avoids
-        # keep-alive drain stalls when closing early after 64 KiB.
-        req_headers["Connection"] = "close"
-        try:
-            if http_client is not None:
-                stream_ctx = http_client.stream("GET", url, headers=req_headers, timeout=20.0)
-            else:
-                stream_ctx = httpx.stream("GET", url, headers=req_headers, timeout=20.0)
-            with stream_ctx as resp:
-                if resp.status_code == 416:
-                    return b""
-                if resp.status_code == 429 or resp.status_code >= 500:
-                    raise httpx.HTTPStatusError(
-                        f"Retryable status {resp.status_code}",
-                        request=resp.request,
-                        response=resp,
-                    )
-                resp.raise_for_status()
-                buf = bytearray()
-                for chunk in resp.iter_bytes(chunk_size=16_384):
-                    buf.extend(chunk)
-                    if len(buf) >= max_bytes:
-                        break
-                return bytes(buf[:max_bytes])
-        except (httpx.HTTPError, OSError, TimeoutError) as exc:
-            last_exc = exc
-            if isinstance(exc, httpx.HTTPStatusError) and not (
-                exc.response.status_code == 429 or exc.response.status_code >= 500
-            ):
-                raise
-            if attempt + 1 < retries:
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
-                    ra = exc.response.headers.get("Retry-After")
-                    delay = (
-                        min(max(float(ra), 5.0), 65.0)
-                        if (ra and ra.isdigit())
-                        else min(15.0 * (attempt + 1), 65.0)
-                    )
-                else:
-                    delay = float(min(2**attempt, 10))
-                time.sleep(delay)
-    assert last_exc is not None
-    raise last_exc
+    if hasattr(client, "fetch_prefix_stream"):
+        return client.fetch_prefix_stream(
+            r2_key,
+            max_bytes,
+            http_client=http_client,
+            retries=retries,
+        )
+    return R2Client.fetch_prefix_stream(
+        client,
+        r2_key,
+        max_bytes,
+        http_client=http_client,
+        retries=retries,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

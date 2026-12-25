@@ -15,9 +15,14 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
+import inspect
 import json
 import math
+import os
 from pathlib import Path
+import re
+import sys
+import tempfile
 from typing import Any
 
 import pandas as pd
@@ -27,27 +32,518 @@ import pyarrow.parquet as pq
 from r2_silver_intake.cli import (
     DEFAULT_ACCOUNT_ID,
     DEFAULT_RAW_BUCKET,
+    MAX_SINGLE_PUT_BYTES,
     R2Client,
     assert_no_private_leaks,
     load_r2_token,
     sha256_and_md5_file,
     verify_etag_and_size,
 )
-from r2_silver_intake.cli.audit_silver_outputs import check_schema_catalog_no_leaks
+from r2_silver_intake.cli.audit_silver_outputs import (
+    audit_silver_directory,
+    check_schema_catalog_no_leaks,
+)
 from r2_silver_intake.cli.normalize_r2_silver import (
     TABULAR_INDEX_ARROW_SCHEMA,
     TABULAR_INDEX_COLUMNS,
 )
 from r2_silver_intake.intake.registry import canonical_header_sig
+from r2_silver_intake.intake.silver_odcs_gate import (
+    SILVER_FAMILY_TARGETS,
+    run_silver_odcs_quality_gate,
+)
 from r2_silver_intake.intake.writers import write_silver_parquet
 
-MAX_SINGLE_PUT_BYTES = 280 * 1024 * 1024
 DEFAULT_SHARD_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_SHARD_TARGET_BYTES = 135 * 1024 * 1024
+PRIVATE_ENCLAVE_CLASSIFICATION = "private_enclave_do_not_publish_public"
+_SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc_compact() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _call_audit_silver_directory(
+    silver_root: Path,
+    *,
+    schema_catalog_path: Path | None = None,
+    audit_json_path: Path | None = None,
+    visibility: str = "public",
+    require_receipts: bool = False,
+) -> dict[str, Any]:
+    """Call ``audit_silver_directory`` passing Wave 2C kwargs only when supported."""
+    params = inspect.signature(audit_silver_directory).parameters
+    kwargs: dict[str, Any] = {
+        "schema_catalog_path": schema_catalog_path,
+        "audit_json_path": audit_json_path,
+    }
+    if "visibility" in params:
+        kwargs["visibility"] = visibility
+    if "require_receipts" in params:
+        kwargs["require_receipts"] = require_receipts
+    return audit_silver_directory(silver_root, **kwargs)
+
+
+def _read_env_file_map(env_file: Path | None) -> dict[str, str]:
+    """Parse key=value pairs from an optional ``.env`` file without echoing values."""
+    if env_file is None or not env_file.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        cleaned = v.strip().strip('"').strip("'")
+        if cleaned:
+            out[k.strip()] = cleaned
+    return out
+
+
+def _try_build_verified_s3_cas_adapter(
+    *,
+    bucket: str,
+    account_id: str,
+    catalog_key: str,
+    env_file: Path | None = None,
+    s3_endpoint_url: str | None = None,
+    require_s3_cas: bool = False,
+) -> Any | None:
+    """Build and HEAD-verify ``R2S3StorageAdapter`` only for explicit bucket-matched creds.
+
+    Checks ``DAD_RAW_R2_ACCESS_KEY_ID`` + ``DAD_RAW_R2_SECRET_ACCESS_KEY``, or
+    ``R2_ACCESS_KEY_ID`` + ``R2_SECRET_ACCESS_KEY`` ONLY when ``R2_BUCKET_NAME == bucket``.
+    Never reads ``REFSPEC_R2_*`` or falls back to ambient ``AWS_*`` credentials.
+    """
+    file_env = _read_env_file_map(env_file)
+
+    def _get(name: str) -> str:
+        val = os.environ.get(name, "").strip()
+        if val:
+            return val
+        return file_env.get(name, "").strip()
+
+    access_key = _get("DAD_RAW_R2_ACCESS_KEY_ID")
+    secret_key = _get("DAD_RAW_R2_SECRET_ACCESS_KEY")
+    if not (access_key and secret_key):
+        r2_bucket_name = _get("R2_BUCKET_NAME")
+        if r2_bucket_name == bucket:
+            access_key = _get("R2_ACCESS_KEY_ID")
+            secret_key = _get("R2_SECRET_ACCESS_KEY")
+        else:
+            access_key = ""
+            secret_key = ""
+
+    if not (access_key and secret_key):
+        if require_s3_cas:
+            raise RuntimeError(
+                f"S3 CAS required for bucket {bucket!r}, but no bucket-matching S3 credentials "
+                f"were provided (expected DAD_RAW_R2_* or R2_* with R2_BUCKET_NAME={bucket!r})."
+            )
+        return None
+
+    try:
+        from ddk.platform import R2S3StorageAdapter
+    except ImportError as exc:
+        if require_s3_cas:
+            raise RuntimeError(
+                "S3 CAS required, but ddk.platform.R2S3StorageAdapter/boto3 is unavailable."
+            ) from exc
+        print(
+            "[publish_silver] WARNING: ddk.platform.R2S3StorageAdapter unavailable; "
+            "falling back to REST v4 snapshot + ETag guard.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+
+    adapter = R2S3StorageAdapter(
+        bucket=bucket,
+        account_id=account_id,
+        endpoint_url=s3_endpoint_url,
+        access_key_id=access_key,
+        secret_access_key=secret_key,
+        timeout_seconds=120.0,
+    )
+    try:
+        adapter.head_object(catalog_key)
+    except Exception as exc:
+        err_code = getattr(exc, "code", None)
+        if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
+            return adapter
+        if require_s3_cas:
+            raise RuntimeError(
+                f"S3 CAS verification HEAD failed for {bucket}/{catalog_key}: {exc}"
+            ) from exc
+        print(
+            f"[publish_silver] WARNING: S3 CAS HEAD probe denied/failed for "
+            f"{bucket}/{catalog_key} ({err_code or type(exc).__name__}); "
+            "falling back to REST v4 snapshot + ETag guard.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    return adapter
+
+
+def _normalize_etag(etag: str | None) -> str | None:
+    if etag is None:
+        return None
+    cleaned = str(etag).strip().strip('"').lower()
+    return cleaned or None
+
+
+def _base_unsharded_key(silver_r2_key: str) -> str | None:
+    m = _SHARDED_KEY_RE.match(silver_r2_key)
+    if not m:
+        return None
+    return f"{m.group(1)}.parquet"
+
+
+def _load_prune_keys_file(path: Path | None, *, allowed_prefix: str) -> set[str]:
+    """Load explicit orphan-prune R2 keys (newline text or JSON) scoped to ``allowed_prefix``."""
+    if path is None:
+        return set()
+    raw = path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return set()
+    items: list[str] = []
+    if raw.startswith(("[", "{")):
+        doc = json.loads(raw)
+        if isinstance(doc, list):
+            items = [str(x).strip() for x in doc if str(x).strip()]
+        elif isinstance(doc, dict):
+            seq = doc.get("prune_keys") or doc.get("r2_keys") or doc.get("keys") or []
+            items = [str(x).strip() for x in seq if str(x).strip()]
+        else:
+            raise ValueError(f"Unsupported prune-keys JSON structure in {path}")
+    else:
+        for line in raw.splitlines():
+            s = line.strip()
+            if s and not s.startswith("#"):
+                items.append(s)
+    out: set[str] = set()
+    for key in items:
+        if not key.startswith(allowed_prefix):
+            raise ValueError(
+                f"Refusing to prune key {key!r} outside allowed prefix {allowed_prefix!r}"
+            )
+        out.add(key)
+    return out
+
+
+def _fetch_live_catalog(
+    client: R2Client,
+    catalog_key: str,
+    pre_manifests: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Fetch and parse the live catalog JSON if present in ``pre_manifests``."""
+    if catalog_key not in pre_manifests:
+        return None
+    res = client.stream_verify_object(catalog_key, capture_max_bytes=50 * 1024 * 1024)
+    if res.body is None:
+        raise RuntimeError(f"Live catalog {catalog_key} exceeded 50 MiB capture bound.")
+    doc = json.loads(res.body.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise RuntimeError(f"Live catalog {catalog_key} is not a JSON object.")
+    return doc
+
+
+def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
+    """Recompute per-family and top-level summary totals deterministically from artifacts."""
+    total_parquets = 0
+    total_rows = 0
+    total_bytes = 0
+    families = catalog.get("families") or {}
+    for _fam, f_entry in families.items():
+        arts = sorted(
+            f_entry.get("artifacts") or [],
+            key=lambda a: str(a.get("silver_r2_key") or ""),
+        )
+        f_entry["artifacts"] = arts
+        f_entry["parquet_count"] = len(arts)
+        f_entry["row_count"] = sum(int(a.get("row_count") or 0) for a in arts)
+        f_entry["parquet_bytes"] = sum(int(a.get("parquet_bytes") or 0) for a in arts)
+        total_parquets += f_entry["parquet_count"]
+        total_rows += f_entry["row_count"]
+        total_bytes += f_entry["parquet_bytes"]
+    catalog["families"] = dict(sorted(families.items()))
+    summary = dict(catalog.get("summary") or {})
+    summary["total_silver_parquets"] = total_parquets
+    summary["total_silver_rows"] = total_rows
+    summary["total_silver_bytes"] = total_bytes
+    summary["families"] = sorted(families.keys())
+    catalog["summary"] = summary
+
+
+def _merge_live_catalog_entries(
+    catalog: dict[str, Any],
+    *,
+    live_catalog: dict[str, Any] | None,
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    superseded_unsharded_keys: set[str],
+    explicit_prune_keys: set[str],
+    prune_orphans: bool,
+) -> list[str]:
+    """Carry forward untouched verified live catalog artifacts into ``catalog``."""
+    if live_catalog is None:
+        return []
+    carried: list[str] = []
+    families = dict(catalog.get("families") or {})
+    for fam, live_f in sorted((live_catalog.get("families") or {}).items()):
+        for art in live_f.get("artifacts") or []:
+            ark = str(art.get("silver_r2_key") or "")
+            if not ark:
+                continue
+            if ark in staged_keys or ark in superseded_unsharded_keys:
+                continue
+            if prune_orphans and ark in explicit_prune_keys:
+                continue
+            live_obj = existing_objects.get(ark)
+            if live_obj is None:
+                raise RuntimeError(f"--merge-live cannot carry forward missing live object: {ark}")
+            verify_etag_and_size(
+                key=ark,
+                expected_size=int(art["parquet_bytes"])
+                if art.get("parquet_bytes") is not None
+                else None,
+                actual_size=live_obj.size,
+                expected_etag=live_obj.etag,
+                actual_md5=str(art.get("parquet_md5") or ""),
+            )
+            f_entry = families.setdefault(
+                fam,
+                {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
+            )
+            f_entry["artifacts"].append(dict(art))
+            carried.append(ark)
+        if (
+            fam in families
+            and "pipeline_stats" not in families[fam]
+            and live_f.get("pipeline_stats")
+        ):
+            families[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+    catalog["families"] = families
+    _recompute_catalog_totals(catalog)
+    return sorted(carried)
+
+
+def _merge_live_cluster_indexes(
+    silver_v1_root: Path,
+    *,
+    client: R2Client,
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    superseded_unsharded_keys: set[str],
+    explicit_prune_keys: set[str],
+    prune_orphans: bool,
+) -> list[str]:
+    """Preserve untouched cluster rows from live ``_<family>_cluster_index.parquet`` files."""
+    merged_families: list[str] = []
+    for family in ("tabular", "excel", "tar_bundle"):
+        fdir = silver_v1_root / family
+        if not fdir.is_dir():
+            continue
+        idx_pq = fdir / f"_{family}_cluster_index.parquet"
+        idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
+        if not idx_pq.is_file() or idx_key not in existing_objects:
+            continue
+        with tempfile.TemporaryDirectory() as td:
+            live_idx_path = Path(td) / idx_pq.name
+            live_obj = existing_objects[idx_key]
+            client.download_to_file(
+                idx_key,
+                live_idx_path,
+                expected_size=live_obj.size,
+                expected_etag=live_obj.etag,
+            )
+            live_df = pd.read_parquet(live_idx_path)
+        local_df = pd.read_parquet(idx_pq)
+        drop_keys = set(staged_keys) | set(superseded_unsharded_keys)
+        if prune_orphans:
+            drop_keys |= explicit_prune_keys
+        if "silver_r2_key" in live_df.columns:
+            kept_live = live_df[~live_df["silver_r2_key"].astype(str).isin(drop_keys)].copy()
+        else:
+            kept_live = live_df.iloc[0:0].copy()
+        if kept_live.empty:
+            continue
+        combined = pd.concat([kept_live, local_df], ignore_index=True)
+        if "silver_r2_key" in combined.columns:
+            combined = combined.drop_duplicates(subset=["silver_r2_key"], keep="last")
+            combined = combined.sort_values("silver_r2_key", kind="mergesort").reset_index(
+                drop=True
+            )
+        combined = combined.reindex(columns=list(TABULAR_INDEX_COLUMNS))
+        bucket_name = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
+        write_silver_parquet(
+            combined,
+            idx_pq,
+            expected_columns=TABULAR_INDEX_COLUMNS,
+            arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
+            source_urls=[f"r2://{bucket_name}/manifests/schema_catalog.parquet"],
+            entity_grain="voter_aggregate",
+            extra_meta={"family": family, "cluster_count": int(len(combined))},
+        )
+        merged_families.append(family)
+    return merged_families
+
+
+def _compute_orphan_keys(
+    *,
+    existing_objects: dict[str, Any],
+    expected_keys: set[str],
+    superseded_unsharded_keys: set[str],
+    explicit_prune_keys: set[str],
+    merge_live: bool,
+    prune_orphans: bool,
+) -> list[str]:
+    """Compute sorted orphan R2 keys eligible for deletion strictly post-commit."""
+    candidates: set[str] = set()
+    for unsharded in superseded_unsharded_keys:
+        if unsharded in existing_objects and unsharded not in expected_keys:
+            candidates.add(unsharded)
+        rec = f"{unsharded}.sha256.json"
+        if rec in existing_objects and rec not in expected_keys:
+            candidates.add(rec)
+    if prune_orphans:
+        if merge_live:
+            for key in explicit_prune_keys:
+                if key in existing_objects and key not in expected_keys:
+                    candidates.add(key)
+                if key.endswith(".parquet"):
+                    rec = f"{key}.sha256.json"
+                    if rec in existing_objects and rec not in expected_keys:
+                        candidates.add(rec)
+        else:
+            candidates |= set(existing_objects.keys()) - expected_keys
+    return sorted(candidates)
+
+
+def _commit_catalog_manifest(
+    *,
+    client: R2Client,
+    s3_adapter: Any | None,
+    catalog_key: str,
+    catalog: dict[str, Any],
+    prior_etag: str | None,
+    pre_manifests: dict[str, Any],
+    label: str,
+) -> tuple[str, str, bytes, str]:
+    """Commit an immutable catalog snapshot and live catalog pointer using Mode A or Mode B."""
+    assert_no_private_leaks(catalog, label=label)
+    catalog_bytes = (json.dumps(catalog, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    cat_sha = hashlib.sha256(catalog_bytes).hexdigest()
+    cat_md5 = hashlib.md5(catalog_bytes).hexdigest()
+    catalog_stem = Path(catalog_key).stem
+    snapshot_key = f"manifests/snapshots/{catalog_stem}.{_utc_compact()}.json"
+    if snapshot_key in pre_manifests:
+        snapshot_key = f"manifests/snapshots/{catalog_stem}.{_utc_compact()}.{cat_sha[:8]}.json"
+
+    if s3_adapter is not None:
+        try:
+            s3_adapter.put_bytes(
+                snapshot_key,
+                catalog_bytes,
+                content_type="application/json",
+                if_none_match=True,
+            )
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            if err_code == "CATALOG-REMOTE-CONFLICT" or "CATALOG-REMOTE-CONFLICT" in str(exc):
+                snapshot_key = (
+                    f"manifests/snapshots/{catalog_stem}.{_utc_compact()}.{cat_sha[:8]}.json"
+                )
+                s3_adapter.put_bytes(
+                    snapshot_key,
+                    catalog_bytes,
+                    content_type="application/json",
+                    if_none_match=True,
+                )
+            else:
+                raise
+        try:
+            if prior_etag is not None:
+                s3_adapter.put_bytes(
+                    catalog_key,
+                    catalog_bytes,
+                    content_type="application/json",
+                    if_match=prior_etag,
+                )
+            else:
+                s3_adapter.put_bytes(
+                    catalog_key,
+                    catalog_bytes,
+                    content_type="application/json",
+                    if_none_match=True,
+                )
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            if err_code == "CATALOG-REMOTE-CONFLICT" or "CATALOG-REMOTE-CONFLICT" in str(exc):
+                raise RuntimeError(
+                    f"Concurrent S3 CAS conflict detected on {catalog_key} "
+                    f"(expected etag={prior_etag!r})."
+                ) from exc
+            raise
+        readback = client.stream_verify_object(
+            catalog_key,
+            expected_size=len(catalog_bytes),
+            expected_etag=cat_md5,
+        )
+        if readback.sha256 != cat_sha:
+            raise RuntimeError(
+                f"Live catalog readback SHA-256 mismatch for {catalog_key}: "
+                f"{readback.sha256} != {cat_sha}"
+            )
+        return "s3_cas", snapshot_key, catalog_bytes, cat_md5
+
+    # Mode B: REST v4 immutable snapshot + pre-write ETag guard (never send fake If-Match).
+    client.put_json(snapshot_key, catalog)
+    mid_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+    cur_etag = (
+        _normalize_etag(mid_manifests[catalog_key].etag) if catalog_key in mid_manifests else None
+    )
+    if cur_etag != _normalize_etag(prior_etag):
+        raise RuntimeError(
+            f"Concurrent modification detected on {catalog_key}: "
+            f"expected etag={prior_etag!r}, found {cur_etag!r}"
+        )
+    written_bytes = client.put_json(catalog_key, catalog)
+    written_sha = hashlib.sha256(written_bytes).hexdigest()
+    written_md5 = hashlib.md5(written_bytes).hexdigest()
+    post_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+    verify_etag_and_size(
+        key=catalog_key,
+        expected_size=len(written_bytes),
+        actual_size=post_manifests[catalog_key].size,
+        expected_etag=post_manifests[catalog_key].etag,
+        actual_md5=written_md5,
+    )
+    readback = client.stream_verify_object(
+        catalog_key,
+        expected_size=len(written_bytes),
+        expected_etag=written_md5,
+    )
+    if readback.sha256 != written_sha:
+        raise RuntimeError(
+            f"Live catalog readback SHA-256 mismatch for {catalog_key}: "
+            f"{readback.sha256} != {written_sha}"
+        )
+    return "rest_v4_snapshot_etag_guard", snapshot_key, written_bytes, written_md5
+
+
+def _has_odcs_family_parquets(silver_v1_root: Path) -> bool:
+    for target in SILVER_FAMILY_TARGETS:
+        subdir = silver_v1_root / target.subdir
+        if subdir.is_dir() and any(subdir.glob(target.file_glob)):
+            return True
+    return False
 
 
 def _write_table_shards(
@@ -365,6 +861,7 @@ def build_final_silver_catalog(
     *,
     schema_catalog_path: Path,
     audit_receipt: dict[str, Any],
+    odcs_receipt: dict[str, Any] | None = None,
     wave_catalogs: Sequence[Path] = (),
     bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
@@ -453,6 +950,17 @@ def build_final_silver_catalog(
         },
         "families": dict(sorted(families.items())),
     }
+    if odcs_receipt is not None:
+        catalog["silver_odcs_quality_gate"] = {
+            "verdict": str(odcs_receipt.get("verdict") or ""),
+            "engine": str(odcs_receipt.get("engine") or ""),
+            "targets_checked": int(odcs_receipt.get("targets_checked") or 0),
+            "passed_rule_count": int(odcs_receipt.get("passed_rule_count") or 0),
+            "failed_rule_count": int(odcs_receipt.get("failed_rule_count") or 0),
+            "ddk_conformance_decision": str(
+                (odcs_receipt.get("ddk_conformance") or {}).get("decision") or ""
+            ),
+        }
     assert_no_private_leaks(catalog, label="silver_catalog.v1.json")
     return catalog
 
@@ -461,50 +969,185 @@ def publish_silver_release(
     *,
     silver_v1_root: Path,
     schema_catalog_path: Path,
-    audit_receipt_path: Path,
+    audit_receipt_path: Path | None = None,
+    audit_json_path: Path | None = None,
     out_catalog_path: Path,
     client: R2Client,
     invalid_audit_path: Path | None = None,
     wave_catalogs: Sequence[Path] = (),
     workers: int = 4,
     dry_run: bool = False,
+    auto_shard: bool = True,
+    auto_rebuild_indexes: bool = True,
+    run_odcs_gate: bool = True,
+    merge_live: bool = False,
+    prune_orphans: bool = False,
+    prune_keys_file: Path | None = None,
+    require_s3_cas: bool = False,
+    env_file: Path | None = None,
+    s3_endpoint_url: str | None = None,
 ) -> dict[str, Any]:
-    """Gate on zero-P0 audit receipt, upload Silver Parquets + manifests, and verify readback."""
-    audit_receipt = json.loads(audit_receipt_path.read_text(encoding="utf-8"))
-    if audit_receipt.get("verdict") != "PASS" or int(audit_receipt.get("p0_failure_count", 1)) != 0:
-        raise ValueError(
-            f"Refusing to publish Silver release: audit verdict={audit_receipt.get('verdict')!r}, "
-            f"p0_failure_count={audit_receipt.get('p0_failure_count')!r}"
-        )
+    """Gate on inline audit + ODCS quality gate, upload Silver Parquets + snapshot/CAS catalog."""
+    catalog_key = "manifests/silver_catalog.v1.json"
+    bucket = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
+    account_id = getattr(client, "account_id", DEFAULT_ACCOUNT_ID)
 
+    # 1. Optional external audit receipt pre-check (preserved negative-control order).
+    external_audit: dict[str, Any] | None = None
+    if audit_receipt_path is not None:
+        external_audit = json.loads(audit_receipt_path.read_text(encoding="utf-8"))
+        if (
+            external_audit.get("verdict") != "PASS"
+            or int(external_audit.get("p0_failure_count", 1)) != 0
+        ):
+            raise ValueError(
+                "Refusing to publish Silver release: "
+                f"audit verdict={external_audit.get('verdict')!r}, "
+                f"p0_failure_count={external_audit.get('p0_failure_count')!r}"
+            )
+
+    # 2. schema_catalog.parquet private leak guard (preserved negative-control order).
     sc_leaks = check_schema_catalog_no_leaks(schema_catalog_path)
     if sc_leaks:
         raise ValueError(
             f"Refusing to publish schema_catalog.parquet with private leaks: {sc_leaks[:3]}"
         )
 
-    rebuilt = {}
+    # 3. Auto-shard oversized Parquets and rebuild family cluster indexes.
+    sharding_report: dict[str, Any] = {
+        "sharded_source_count": 0,
+        "total_shards_written": 0,
+        "sharded_files": [],
+    }
+    if auto_shard:
+        sharding_report = shard_oversized_parquets(silver_v1_root)
+    rebuilt: dict[str, int] = {}
+    if auto_rebuild_indexes:
+        rebuilt = rebuild_cluster_indexes(silver_v1_root)
+
+    # 4. Inline visibility-aware blind audit.
+    inline_audit = _call_audit_silver_directory(
+        silver_v1_root,
+        schema_catalog_path=schema_catalog_path,
+        audit_json_path=audit_json_path,
+        visibility="public",
+        require_receipts=not dry_run,
+    )
+    if inline_audit.get("verdict") != "PASS" or int(inline_audit.get("p0_failure_count", 1)) != 0:
+        raise ValueError(
+            f"Refusing to publish Silver release: inline public audit FAIL "
+            f"(p0={inline_audit.get('p0_failure_count')}): "
+            f"{(inline_audit.get('p0_failures') or [])[:3]}"
+        )
+
+    # 5. Inline Silver ODCS v3.2.0 quality gate when canonical ODCS families are present.
+    odcs_receipt: dict[str, Any] | None = None
+    if run_odcs_gate and _has_odcs_family_parquets(silver_v1_root):
+        odcs_receipt = run_silver_odcs_quality_gate(silver_v1_root, require_all_families=False)
+        if odcs_receipt.get("verdict") != "PASS":
+            raise ValueError(
+                f"Refusing to publish Silver release: Silver ODCS quality gate FAIL "
+                f"(failed_rules={odcs_receipt.get('failed_rule_count')}): "
+                f"{(odcs_receipt.get('failures') or [])[:3]}"
+            )
+
+    explicit_prune_keys = _load_prune_keys_file(prune_keys_file, allowed_prefix="silver/v1/")
+    audit_for_catalog = inline_audit
+
+    if dry_run:
+        catalog = build_final_silver_catalog(
+            silver_v1_root,
+            schema_catalog_path=schema_catalog_path,
+            audit_receipt=audit_for_catalog,
+            odcs_receipt=odcs_receipt,
+            wave_catalogs=wave_catalogs,
+            bucket=bucket,
+        )
+        out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
+        out_catalog_path.write_text(
+            json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return {
+            "dry_run": True,
+            "sharding": sharding_report,
+            "rebuilt_indexes": rebuilt,
+            "odcs_gate": catalog.get("silver_odcs_quality_gate"),
+            "summary": catalog["summary"],
+        }
+
+    # Capture live manifest/ETag state and optional S3-CAS adapter before uploading.
+    s3_adapter = _try_build_verified_s3_cas_adapter(
+        bucket=bucket,
+        account_id=account_id,
+        catalog_key=catalog_key,
+        env_file=env_file,
+        s3_endpoint_url=s3_endpoint_url,
+        require_s3_cas=require_s3_cas,
+    )
+    pre_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+    prior_etag = (
+        _normalize_etag(pre_manifests[catalog_key].etag) if catalog_key in pre_manifests else None
+    )
+    if s3_adapter is not None:
+        try:
+            prior_etag = _normalize_etag(s3_adapter.head_object(catalog_key).get("etag"))
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
+                prior_etag = None
+            else:
+                raise
+
+    existing = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
+    staged_keys = {
+        f"silver/v1/{p.relative_to(silver_v1_root).as_posix()}"
+        for p in sorted(silver_v1_root.rglob("*.parquet"))
+    }
+    superseded_unsharded_keys = {
+        base for k in staged_keys if (base := _base_unsharded_key(k)) is not None
+    }
+
+    live_catalog: dict[str, Any] | None = None
+    merged_index_families: list[str] = []
+    if merge_live:
+        live_catalog = _fetch_live_catalog(client, catalog_key, pre_manifests)
+        if auto_rebuild_indexes:
+            merged_index_families = _merge_live_cluster_indexes(
+                silver_v1_root,
+                client=client,
+                existing_objects=existing,
+                staged_keys=staged_keys,
+                superseded_unsharded_keys=superseded_unsharded_keys,
+                explicit_prune_keys=explicit_prune_keys,
+                prune_orphans=prune_orphans,
+            )
+
     catalog = build_final_silver_catalog(
         silver_v1_root,
         schema_catalog_path=schema_catalog_path,
-        audit_receipt=audit_receipt,
+        audit_receipt=audit_for_catalog,
+        odcs_receipt=odcs_receipt,
         wave_catalogs=wave_catalogs,
-        bucket=client.bucket,
+        bucket=bucket,
     )
+    carried_forward_keys: list[str] = []
+    if merge_live:
+        carried_forward_keys = _merge_live_catalog_entries(
+            catalog,
+            live_catalog=live_catalog,
+            existing_objects=existing,
+            staged_keys=staged_keys,
+            superseded_unsharded_keys=superseded_unsharded_keys,
+            explicit_prune_keys=explicit_prune_keys,
+            prune_orphans=prune_orphans,
+        )
+
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
-    if dry_run:
-        return {
-            "dry_run": True,
-            "rebuilt_indexes": rebuilt,
-            "summary": catalog["summary"],
-        }
-
-    # Build upload plan: every Parquet + sanitized receipt under silver/v1/
-    existing = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
+    # Build upload plan: every staged Parquet + sanitized receipt under silver/v1/
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
     expected_silver: dict[str, tuple[int, str]] = {}
 
@@ -519,7 +1162,7 @@ def publish_silver_release(
             )
         expected_silver[silver_key] = (pq_sz, pq_md5)
         live_pq = existing.get(silver_key)
-        if not (live_pq and live_pq.size == pq_sz and live_pq.etag == pq_md5):
+        if not (live_pq and live_pq.size == pq_sz and _normalize_etag(live_pq.etag) == pq_md5):
             upload_tasks.append(("file", silver_key, pq_path))
 
         rec_path = Path(str(pq_path) + ".sha256.json")
@@ -536,8 +1179,20 @@ def publish_silver_release(
             rec_md5 = hashlib.md5(rec_bytes).hexdigest()
             expected_silver[rec_key] = (len(rec_bytes), rec_md5)
             live_rec = existing.get(rec_key)
-            if not (live_rec and live_rec.size == len(rec_bytes) and live_rec.etag == rec_md5):
+            if not (
+                live_rec
+                and live_rec.size == len(rec_bytes)
+                and _normalize_etag(live_rec.etag) == rec_md5
+            ):
                 upload_tasks.append(("json_bytes", rec_key, rec_bytes))
+
+    # Include carried-forward live artifacts in expected keys so orphan pruning never touches them.
+    expected_catalog_keys: set[str] = set(expected_silver.keys())
+    for art_key in carried_forward_keys:
+        expected_catalog_keys.add(art_key)
+        rec_key = f"{art_key}.sha256.json"
+        if rec_key in existing:
+            expected_catalog_keys.add(rec_key)
 
     uploaded_count = 0
     total_tasks = len(upload_tasks)
@@ -566,14 +1221,12 @@ def publish_silver_release(
                 ):
                     print(f"[publish_silver] uploaded {uploaded_count}/{total_tasks}", flush=True)
 
-    # Atomically publish manifests AFTER all silver/v1/ Parquets are uploaded.
+    # Publish supporting manifests AFTER all silver/v1/ Parquets are uploaded.
     sc_sha, sc_md5, sc_sz = client.put_file(
         "manifests/schema_catalog.parquet",
         schema_catalog_path,
         content_type="application/octet-stream",
     )
-    cat_bytes = client.put_json("manifests/silver_catalog.v1.json", catalog)
-    cat_md5 = hashlib.md5(cat_bytes).hexdigest()
 
     inv_bytes: bytes | None = None
     inv_md5 = ""
@@ -583,7 +1236,7 @@ def publish_silver_release(
         inv_bytes = client.put_json("manifests/raw_invalid_data_audit.v1.json", inv_payload)
         inv_md5 = hashlib.md5(inv_bytes).hexdigest()
 
-    # Live readback verification against R2 ListObjects + sampled GET checks.
+    # Verify uploaded Silver objects exist with matching size/ETag BEFORE committing catalog.
     post_silver = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
     missing_silver = sorted(set(expected_silver) - set(post_silver))
     if missing_silver:
@@ -608,13 +1261,6 @@ def publish_silver_release(
         expected_etag=post_manifests["manifests/schema_catalog.parquet"].etag,
         actual_md5=sc_md5,
     )
-    verify_etag_and_size(
-        key="manifests/silver_catalog.v1.json",
-        expected_size=len(cat_bytes),
-        actual_size=post_manifests["manifests/silver_catalog.v1.json"].size,
-        expected_etag=post_manifests["manifests/silver_catalog.v1.json"].etag,
-        actual_md5=cat_md5,
-    )
     if inv_bytes is not None:
         verify_etag_and_size(
             key="manifests/raw_invalid_data_audit.v1.json",
@@ -623,6 +1269,17 @@ def publish_silver_release(
             expected_etag=post_manifests["manifests/raw_invalid_data_audit.v1.json"].etag,
             actual_md5=inv_md5,
         )
+
+    # Dual-mode immutable snapshot + live catalog commit (Mode A S3 CAS or Mode B REST v4).
+    commit_mode, snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
+        client=client,
+        s3_adapter=s3_adapter,
+        catalog_key=catalog_key,
+        catalog=catalog,
+        prior_etag=prior_etag,
+        pre_manifests=pre_manifests,
+        label="silver_catalog.v1.json",
+    )
 
     # Stream-verify 1 live Silver Parquet per family from R2!
     sampled_readback: list[dict[str, Any]] = []
@@ -647,9 +1304,30 @@ def publish_silver_release(
             }
         )
 
+    # Delete orphaned/superseded keys STRICTLY AFTER snapshot + live catalog commit succeed.
+    orphan_keys = _compute_orphan_keys(
+        existing_objects=post_silver,
+        expected_keys=expected_catalog_keys,
+        superseded_unsharded_keys=superseded_unsharded_keys,
+        explicit_prune_keys=explicit_prune_keys,
+        merge_live=merge_live,
+        prune_orphans=prune_orphans,
+    )
+    pruned_orphan_keys: list[str] = []
+    for ok in orphan_keys:
+        client.delete_object(ok)
+        pruned_orphan_keys.append(ok)
+
     return {
         "dry_run": False,
+        "commit_mode": commit_mode,
+        "snapshot_r2_key": snapshot_key,
+        "sharding": sharding_report,
         "rebuilt_indexes": rebuilt,
+        "merged_index_families": merged_index_families,
+        "carried_forward_count": len(carried_forward_keys),
+        "pruned_orphan_keys": pruned_orphan_keys,
+        "odcs_gate": catalog.get("silver_odcs_quality_gate"),
         "uploaded_objects": uploaded_count,
         "skipped_already_live": len(expected_silver) - uploaded_count,
         "verified_silver_objects": len(expected_silver),
@@ -665,19 +1343,58 @@ def publish_silver_private_enclave(
     silver_private_v1_root: Path,
     out_catalog_path: Path,
     client: R2Client,
+    schema_catalog_path: Path | None = None,
+    audit_json_path: Path | None = None,
     workers: int = 4,
     dry_run: bool = False,
+    auto_shard: bool = True,
+    merge_live: bool = False,
+    prune_orphans: bool = False,
+    prune_keys_file: Path | None = None,
+    require_s3_cas: bool = False,
+    env_file: Path | None = None,
+    s3_endpoint_url: str | None = None,
 ) -> dict[str, Any]:
     """Fail-closed publisher for private-enclave ``silver_private/v1/`` Parquets in private R2.
 
     Every Parquet must carry a valid `.sha256.json` receipt stamped with
     ``enclave_classification == "private_enclave_do_not_publish_public"`` and zero private
-    host-path leaks. Publishes strictly under ``silver_private/v1/`` plus
-    ``manifests/silver_private_catalog.v1.json`` and verifies live R2 ETag/size + per-family
-    SHA-256 readback.
+    host-path or ``silver/v1/`` prefix leaks. Publishes strictly under ``silver_private/v1/``
+    plus snapshot + CAS/ETag-guarded ``manifests/silver_private_catalog.v1.json`` and verifies
+    live R2 ETag/size + per-family SHA-256 readback.
     """
     if not silver_private_v1_root.is_dir():
         raise FileNotFoundError(f"silver_private/v1 root missing: {silver_private_v1_root}")
+
+    catalog_key = "manifests/silver_private_catalog.v1.json"
+    bucket = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
+    account_id = getattr(client, "account_id", DEFAULT_ACCOUNT_ID)
+
+    sharding_report: dict[str, Any] = {
+        "sharded_source_count": 0,
+        "total_shards_written": 0,
+        "sharded_files": [],
+    }
+    if auto_shard:
+        sharding_report = shard_oversized_parquets(silver_private_v1_root)
+
+    priv_audit = _call_audit_silver_directory(
+        silver_private_v1_root,
+        schema_catalog_path=schema_catalog_path,
+        audit_json_path=audit_json_path,
+        visibility="private",
+        require_receipts=True,
+    )
+    if priv_audit.get("verdict") != "PASS" or int(priv_audit.get("p0_failure_count", 1)) != 0:
+        raise ValueError(
+            f"Refusing to publish private enclave: inline private audit FAIL "
+            f"(p0={priv_audit.get('p0_failure_count')}): "
+            f"{(priv_audit.get('p0_failures') or [])[:3]}"
+        )
+
+    explicit_prune_keys = _load_prune_keys_file(
+        prune_keys_file, allowed_prefix="silver_private/v1/"
+    )
 
     families: dict[str, dict[str, Any]] = {}
     upload_plan: list[tuple[Path, str, Path, bytes, str, int, str]] = []
@@ -698,6 +1415,19 @@ def publish_silver_private_enclave(
         rec_path = Path(str(pq_path) + ".sha256.json")
         if not rec_path.is_file():
             raise ValueError(f"Missing .sha256.json receipt for private enclave {silver_key}")
+        raw_rec = json.loads(rec_path.read_text(encoding="utf-8"))
+        raw_srk = str(raw_rec.get("silver_r2_key") or "")
+        if raw_srk.startswith("silver/v1/"):
+            raise ValueError(
+                f"Refusing to publish {silver_key}: public silver/v1/ prefix leak in receipt "
+                f"silver_r2_key={raw_srk!r}"
+            )
+        raw_pref = str(raw_rec.get("silver_prefix") or "")
+        if raw_pref.startswith("silver/v1"):
+            raise ValueError(
+                f"Refusing to publish {silver_key}: public silver/v1/ prefix leak in receipt "
+                f"silver_prefix={raw_pref!r}"
+            )
         rec_payload = sanitize_receipt_payload(
             rec_path,
             silver_key,
@@ -709,12 +1439,12 @@ def publish_silver_private_enclave(
         enclave_cls = rec_payload.get("enclave_classification") or extra.get(
             "enclave_classification"
         )
-        if enclave_cls != "private_enclave_do_not_publish_public":
+        if enclave_cls != PRIVATE_ENCLAVE_CLASSIFICATION:
             raise ValueError(
                 f"Refusing to publish {silver_key}: missing enclave_classification stamp "
                 f"(got {enclave_cls!r})"
             )
-        rec_payload["enclave_classification"] = "private_enclave_do_not_publish_public"
+        rec_payload["enclave_classification"] = PRIVATE_ENCLAVE_CLASSIFICATION
         rec_payload["silver_prefix"] = "silver_private/v1"
         assert_no_private_leaks(rec_payload, label=f"{silver_key}.sha256.json")
         rec_bytes = (json.dumps(rec_payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -744,12 +1474,18 @@ def publish_silver_private_enclave(
         total_rows += int(meta.num_rows)
         total_bytes += int(sz)
 
-    catalog = {
+    catalog: dict[str, Any] = {
         "schema_version": "eavs_silver_private_catalog.v1",
-        "enclave_classification": "private_enclave_do_not_publish_public",
+        "enclave_classification": PRIVATE_ENCLAVE_CLASSIFICATION,
         "silver_prefix": "silver_private/v1",
-        "bucket": client.bucket,
+        "bucket": bucket,
         "generated_at_utc": _utc_now(),
+        "pre_pin_blind_audit": {
+            "verdict": priv_audit["verdict"],
+            "parquets_audited": int(priv_audit["parquets_audited"]),
+            "p0_failure_count": int(priv_audit["p0_failure_count"]),
+            "p1_warning_count": int(priv_audit["p1_warning_count"]),
+        },
         "summary": {
             "total_silver_parquets": total_parquets,
             "total_silver_rows": total_rows,
@@ -764,22 +1500,75 @@ def publish_silver_private_enclave(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     if dry_run:
-        return {"dry_run": True, "summary": catalog["summary"]}
+        return {"dry_run": True, "sharding": sharding_report, "summary": catalog["summary"]}
+
+    s3_adapter = _try_build_verified_s3_cas_adapter(
+        bucket=bucket,
+        account_id=account_id,
+        catalog_key=catalog_key,
+        env_file=env_file,
+        s3_endpoint_url=s3_endpoint_url,
+        require_s3_cas=require_s3_cas,
+    )
+    pre_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+    prior_etag = (
+        _normalize_etag(pre_manifests[catalog_key].etag) if catalog_key in pre_manifests else None
+    )
+    if s3_adapter is not None:
+        try:
+            prior_etag = _normalize_etag(s3_adapter.head_object(catalog_key).get("etag"))
+        except Exception as exc:
+            err_code = getattr(exc, "code", None)
+            if err_code == "CATALOG-OBJECT-MISSING" or "CATALOG-OBJECT-MISSING" in str(exc):
+                prior_etag = None
+            else:
+                raise
 
     existing = {obj.key: obj for obj in client.list_objects(prefix="silver_private/v1/")}
+    staged_keys = {sk for _, sk, _, _, _, _, _ in upload_plan}
+    superseded_unsharded_keys = {
+        base for k in staged_keys if (base := _base_unsharded_key(k)) is not None
+    }
+    carried_forward_keys: list[str] = []
+    if merge_live:
+        live_catalog = _fetch_live_catalog(client, catalog_key, pre_manifests)
+        carried_forward_keys = _merge_live_catalog_entries(
+            catalog,
+            live_catalog=live_catalog,
+            existing_objects=existing,
+            staged_keys=staged_keys,
+            superseded_unsharded_keys=superseded_unsharded_keys,
+            explicit_prune_keys=explicit_prune_keys,
+            prune_orphans=prune_orphans,
+        )
+        out_catalog_path.write_text(
+            json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
     expected: dict[str, tuple[int, str]] = {}
     for pq_path, silver_key, _, rec_bytes, pq_md5, pq_sz, _ in upload_plan:
         expected[silver_key] = (pq_sz, pq_md5)
         live_pq = existing.get(silver_key)
-        if not (live_pq and live_pq.size == pq_sz and live_pq.etag == pq_md5):
+        if not (live_pq and live_pq.size == pq_sz and _normalize_etag(live_pq.etag) == pq_md5):
             upload_tasks.append(("file", silver_key, pq_path))
         rec_key = f"{silver_key}.sha256.json"
         rec_md5 = hashlib.md5(rec_bytes).hexdigest()
         expected[rec_key] = (len(rec_bytes), rec_md5)
         live_rec = existing.get(rec_key)
-        if not (live_rec and live_rec.size == len(rec_bytes) and live_rec.etag == rec_md5):
+        if not (
+            live_rec
+            and live_rec.size == len(rec_bytes)
+            and _normalize_etag(live_rec.etag) == rec_md5
+        ):
             upload_tasks.append(("json_bytes", rec_key, rec_bytes))
+
+    expected_catalog_keys: set[str] = set(expected.keys())
+    for art_key in carried_forward_keys:
+        expected_catalog_keys.add(art_key)
+        rec_key = f"{art_key}.sha256.json"
+        if rec_key in existing:
+            expected_catalog_keys.add(rec_key)
 
     uploaded_count = 0
     total_tasks = len(upload_tasks)
@@ -811,9 +1600,6 @@ def publish_silver_private_enclave(
                         flush=True,
                     )
 
-    cat_bytes = client.put_json("manifests/silver_private_catalog.v1.json", catalog)
-    cat_md5 = hashlib.md5(cat_bytes).hexdigest()
-
     post_priv = {obj.key: obj for obj in client.list_objects(prefix="silver_private/v1/")}
     missing = sorted(set(expected) - set(post_priv))
     if missing:
@@ -830,13 +1616,14 @@ def publish_silver_private_enclave(
             actual_md5=exp_md5,
         )
 
-    post_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
-    verify_etag_and_size(
-        key="manifests/silver_private_catalog.v1.json",
-        expected_size=len(cat_bytes),
-        actual_size=post_manifests["manifests/silver_private_catalog.v1.json"].size,
-        expected_etag=post_manifests["manifests/silver_private_catalog.v1.json"].etag,
-        actual_md5=cat_md5,
+    commit_mode, snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(
+        client=client,
+        s3_adapter=s3_adapter,
+        catalog_key=catalog_key,
+        catalog=catalog,
+        prior_etag=prior_etag,
+        pre_manifests=pre_manifests,
+        label="silver_private_catalog.v1.json",
     )
 
     sampled_readback: list[dict[str, Any]] = []
@@ -863,8 +1650,26 @@ def publish_silver_private_enclave(
             }
         )
 
+    orphan_keys = _compute_orphan_keys(
+        existing_objects=post_priv,
+        expected_keys=expected_catalog_keys,
+        superseded_unsharded_keys=superseded_unsharded_keys,
+        explicit_prune_keys=explicit_prune_keys,
+        merge_live=merge_live,
+        prune_orphans=prune_orphans,
+    )
+    pruned_orphan_keys: list[str] = []
+    for ok in orphan_keys:
+        client.delete_object(ok)
+        pruned_orphan_keys.append(ok)
+
     return {
         "dry_run": False,
+        "commit_mode": commit_mode,
+        "snapshot_r2_key": snapshot_key,
+        "sharding": sharding_report,
+        "carried_forward_count": len(carried_forward_keys),
+        "pruned_orphan_keys": pruned_orphan_keys,
         "uploaded_objects": uploaded_count,
         "skipped_already_live": len(expected) - uploaded_count,
         "verified_private_objects": len(expected),
@@ -878,7 +1683,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--silver-root", type=Path, required=True)
     p.add_argument("--schema-catalog", type=Path, required=True)
-    p.add_argument("--audit-receipt", type=Path, required=True)
+    p.add_argument("--audit-receipt", type=Path, default=None)
+    p.add_argument("--audit-json", type=Path, default=None)
     p.add_argument("--out-catalog", type=Path, required=True)
     p.add_argument("--silver-private-root", type=Path, default=None)
     p.add_argument("--out-private-catalog", type=Path, default=None)
@@ -887,6 +1693,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--env-file", type=Path, default=None)
     p.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
     p.add_argument("--bucket", default=DEFAULT_RAW_BUCKET)
+    p.add_argument("--s3-endpoint-url", default=None)
+    p.add_argument("--require-s3-cas", action="store_true")
+    p.add_argument("--merge-live", action="store_true")
+    p.add_argument("--prune-orphans", action="store_true")
+    p.add_argument("--prune-keys-file", type=Path, default=None)
+    p.add_argument("--no-auto-shard", action="store_true")
+    p.add_argument("--no-auto-rebuild-indexes", action="store_true")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--max-rps", type=float, default=3.5)
     p.add_argument("--dry-run", action="store_true")
@@ -906,12 +1719,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         silver_v1_root=args.silver_root,
         schema_catalog_path=args.schema_catalog,
         audit_receipt_path=args.audit_receipt,
+        audit_json_path=args.audit_json,
         out_catalog_path=args.out_catalog,
         client=client,
         invalid_audit_path=args.invalid_audit,
         wave_catalogs=args.wave_catalog,
         workers=args.workers,
         dry_run=args.dry_run,
+        auto_shard=not args.no_auto_shard,
+        auto_rebuild_indexes=not args.no_auto_rebuild_indexes,
+        merge_live=args.merge_live,
+        prune_orphans=args.prune_orphans,
+        prune_keys_file=args.prune_keys_file,
+        require_s3_cas=args.require_s3_cas,
+        env_file=args.env_file,
+        s3_endpoint_url=args.s3_endpoint_url,
     )
     if args.silver_private_root is not None:
         priv_out = args.out_private_catalog or (
@@ -921,8 +1743,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             silver_private_v1_root=args.silver_private_root,
             out_catalog_path=priv_out,
             client=client,
+            schema_catalog_path=args.schema_catalog,
+            audit_json_path=args.audit_json,
             workers=args.workers,
             dry_run=args.dry_run,
+            auto_shard=not args.no_auto_shard,
+            merge_live=args.merge_live,
+            prune_orphans=args.prune_orphans,
+            prune_keys_file=args.prune_keys_file,
+            require_s3_cas=args.require_s3_cas,
+            env_file=args.env_file,
+            s3_endpoint_url=args.s3_endpoint_url,
         )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

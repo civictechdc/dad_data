@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
 from r2_silver_intake.cli import (
     CONTROL_PLANE_KEYS,
+    MAX_SINGLE_PUT_BYTES,
+    R2Client,
     R2ObjectInfo,
     StreamVerificationResult,
     assert_no_private_leaks,
@@ -17,6 +21,7 @@ from r2_silver_intake.cli import (
     is_control_plane_key,
     verify_etag_and_size,
 )
+from r2_silver_intake.cli.probe_r2_archive import _fetch_r2_prefix_stream
 from r2_silver_intake.cli.reconcile_raw_archive import (
     EXCLUDED_SCRATCH_JSONS,
     load_fetch_report_items,
@@ -493,3 +498,124 @@ def test_reconcile_excludes_silver_prefix_and_expands_dot_manifest_json() -> Non
     assert sd_entry["sha256"] == sd_m_sha
     assert by_key[sd_p0_key]["sha256"] == p0_sha
     assert by_key[sd_p1_key]["sha256"] == p1_sha
+
+
+def test_r2_client_put_file_streams_chunks_retries_and_enforces_max_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "payload.bin"
+    raw_data = (b"chunkA-" * 200_000) + (b"chunkB-" * 200_000)
+    src.write_bytes(raw_data)
+    exp_sha, exp_md5, exp_sz = _hashes(raw_data)
+    assert exp_sz > (1 << 20)
+
+    # Guard: R2Client.put_file must never call Path.read_bytes().
+    orig_read_bytes = Path.read_bytes
+
+    def _forbid_read_bytes(self: Path) -> bytes:
+        if self == src:
+            raise AssertionError("put_file must stream chunks, never call src_path.read_bytes()")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _forbid_read_bytes)
+
+    attempts: list[dict[str, Any]] = []
+    sleeps: list[float] = []
+    monkeypatch.setattr("r2_silver_intake.cli.time.sleep", lambda s: sleeps.append(s))
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        body = request.read()
+        attempts.append(
+            {
+                "method": request.method,
+                "content_length": request.headers.get("content-length"),
+                "content_type": request.headers.get("content-type"),
+                "body_len": len(body),
+                "body_sha": hashlib.sha256(body).hexdigest(),
+            }
+        )
+        if len(attempts) == 1:
+            return httpx.Response(429, headers={"Retry-After": "3"}, text="rate limited")
+        if len(attempts) == 2:
+            return httpx.Response(503, text="transient outage")
+        return httpx.Response(200, json={"success": True, "result": {"key": "silver/v1/a.bin"}})
+
+    real_client = httpx.Client
+
+    def _mock_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["transport"] = httpx.MockTransport(_handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr("r2_silver_intake.cli.httpx.Client", _mock_client)
+
+    client = R2Client(token="tok-test", max_rps=0)
+    sha, md5, sz = client.put_file("silver/v1/a.bin", src, content_type="application/octet-stream")
+    assert (sha, md5, sz) == (exp_sha, exp_md5, exp_sz)
+    assert len(attempts) == 3
+    for att in attempts:
+        assert att["method"] == "PUT"
+        assert att["content_length"] == str(exp_sz)
+        assert att["content_type"] == "application/octet-stream"
+        assert att["body_len"] == exp_sz
+        assert att["body_sha"] == exp_sha
+    assert sleeps[0] == 3.0
+    assert sleeps[1] == 2.0
+
+    # Reject {"success": false} even on HTTP 200.
+    def _fail_json_handler(request: httpx.Request) -> httpx.Response:
+        request.read()
+        return httpx.Response(200, json={"success": False, "errors": [{"message": "nope"}]})
+
+    def _fail_client(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs["transport"] = httpx.MockTransport(_fail_json_handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr("r2_silver_intake.cli.httpx.Client", _fail_client)
+    with pytest.raises(RuntimeError, match="R2 PUT failed"):
+        client.put_file("silver/v1/b.bin", src)
+
+    # Enforce MAX_SINGLE_PUT_BYTES before issuing any network call.
+    monkeypatch.setattr("r2_silver_intake.cli.MAX_SINGLE_PUT_BYTES", exp_sz - 1)
+    assert MAX_SINGLE_PUT_BYTES == 280 * 1024 * 1024
+    with pytest.raises(ValueError, match="MAX_SINGLE_PUT_BYTES"):
+        client.put_file("silver/v1/too_big.bin", src)
+
+
+def test_r2_client_fetch_prefix_stream_416_truncation_and_probe_delegation() -> None:
+    seen_ranges: list[str | None] = []
+    seen_conn: list[str | None] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_ranges.append(request.headers.get("range"))
+        seen_conn.append(request.headers.get("connection"))
+        if request.url.path.endswith("/empty.csv"):
+            return httpx.Response(416)
+        return httpx.Response(200, content=b"0123456789abcdef" * 4096)
+
+    client = R2Client(token="tok-test", max_rps=0)
+    with httpx.Client(transport=httpx.MockTransport(_handler)) as http_client:
+        assert client.fetch_prefix_stream("raw/empty.csv", 64, http_client=http_client) == b""
+        prefix = _fetch_r2_prefix_stream(client, "raw/big.csv", 100, http_client=http_client)
+        assert len(prefix) == 100
+        assert prefix == (b"0123456789abcdef" * 7)[:100]
+
+    assert seen_ranges == ["bytes=0-63", "bytes=0-99"]
+    assert seen_conn == ["close", "close"]
+
+    # Confirm probe helper prefers client.fetch_prefix_stream when implemented.
+    called: list[tuple[str, int]] = []
+
+    class _DelegateClient:
+        def fetch_prefix_stream(
+            self,
+            key: str,
+            max_bytes: int,
+            *,
+            http_client: httpx.Client | None = None,
+            retries: int = 6,
+        ) -> bytes:
+            called.append((key, max_bytes))
+            return b"delegated"
+
+    assert _fetch_r2_prefix_stream(_DelegateClient(), "raw/x.csv", 32) == b"delegated"
+    assert called == [("raw/x.csv", 32)]
