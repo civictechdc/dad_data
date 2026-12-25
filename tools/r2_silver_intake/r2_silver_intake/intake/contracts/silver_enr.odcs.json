@@ -1,0 +1,267 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:eavs-clc:odcs:silver_enr",
+  "version": "1.0.0",
+  "name": "Silver Canonical Election Night Reporting (ENR)",
+  "status": "active",
+  "domain": "election-administration",
+  "dataProduct": "eavs-silver-intake",
+  "description": {
+    "purpose": "Canonical Silver Parquet contract for unified Election Night Reporting (EnhancedVoting JSON, Clarity detail.xml, AZ cdn1.arizona.vote) enforcing non-null provenance/ballot keys, non-negative vote counts, ballot-mode vote-type conservation, and declared source trust tiers."
+  },
+  "tags": [
+    "silver",
+    "enr",
+    "election-results"
+  ],
+  "customProperties": [
+    {
+      "vendor": "ddk",
+      "property": "mappingProfile",
+      "value": "urn:ddk:odcs:arrow-declaration:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "observerProfile",
+      "value": "urn:ddk:metadata:arrow-odcs:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "layer",
+      "value": "extracted"
+    },
+    {
+      "vendor": "eavs",
+      "property": "silver_family",
+      "value": "enr"
+    },
+    {
+      "vendor": "eavs",
+      "property": "entity_grain",
+      "value": "voter_aggregate"
+    },
+    {
+      "vendor": "eavs",
+      "property": "visibility",
+      "value": "public"
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_enr",
+      "name": "silver_enr",
+      "physicalName": "silver/v1/enr/*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Canonical Silver election results rows emitted by companions/intake/adapters/enr.py (ELECTION_RESULTS_COLUMNS).",
+      "properties": [
+        {
+          "name": "vendor",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Normalized ENR upstream vendor adapter identifier."
+        },
+        {
+          "name": "source_r2_key",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Raw R2 provenance key for the normalized upstream ENR artifact."
+        },
+        {
+          "name": "source_sha256",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "SHA-256 hex digest of the raw upstream ENR artifact."
+        },
+        {
+          "name": "source_trust",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "official_or_primary"
+            },
+            {
+              "value": "civic_or_academic_reference"
+            },
+            {
+              "value": "unverified_third_party_mirror"
+            }
+          ],
+          "description": "Provenance trust classification of the upstream ENR source."
+        },
+        {
+          "name": "election_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Election title reported by the upstream ENR payload."
+        },
+        {
+          "name": "election_date",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Election date label reported by the upstream ENR payload."
+        },
+        {
+          "name": "state_abbr",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Two-letter USPS state abbreviation when known."
+        },
+        {
+          "name": "jurisdiction_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Reporting county, municipality, or statewide jurisdiction label."
+        },
+        {
+          "name": "precinct_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Reporting precinct label when present (empty string for countywide totals)."
+        },
+        {
+          "name": "contest_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Vendor-supplied contest identifier."
+        },
+        {
+          "name": "contest_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "Contest title from the ENR feed."
+        },
+        {
+          "name": "contest_type",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Contest category (e.g., Candidate or BallotMeasure)."
+        },
+        {
+          "name": "vote_for",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Maximum selections permitted per voter in the contest."
+        },
+        {
+          "name": "choice_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Vendor-supplied choice or candidate identifier."
+        },
+        {
+          "name": "choice_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "Ballot choice or candidate display label."
+        },
+        {
+          "name": "party",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Political party abbreviation or label."
+        },
+        {
+          "name": "vote_type",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Ballot-mode vote split (e.g., Election Day, Mail, Early, TOTAL)."
+        },
+        {
+          "name": "votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Vote count for this contest/choice/vote_type row."
+        },
+        {
+          "name": "precincts_participating",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Count of precincts participating in the contest."
+        },
+        {
+          "name": "precincts_reported",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Count of precincts reporting results for the contest."
+        },
+        {
+          "name": "vendor_total_votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": false,
+          "description": "Top-level vendor choice total used for ballot-mode vote conservation checks."
+        },
+        {
+          "name": "is_virtual_precinct",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": false,
+          "description": "True when the row originates from a vendor virtual precinct group."
+        }
+      ],
+      "quality": [
+        {
+          "id": "enr-votes-non-negative",
+          "type": "sql",
+          "description": "Every ENR vote count must be non-null and >= 0.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE votes < 0 OR votes IS NULL",
+          "mustBe": 0
+        },
+        {
+          "id": "enr-vote-type-conservation",
+          "type": "sql",
+          "description": "Sum of ballot-mode votes per choice must equal vendor_total_votes (matching reconcile_vote_type_totals).",
+          "query": "SELECT COUNT(*) FROM (SELECT vendor, source_r2_key, jurisdiction_name, contest_id, contest_name, choice_id, choice_name, party, SUM(votes) AS sum_votes, MIN(vendor_total_votes) AS min_vendor_total, MAX(vendor_total_votes) AS max_vendor_total FROM ${table} WHERE vendor_total_votes IS NOT NULL GROUP BY vendor, source_r2_key, jurisdiction_name, contest_id, contest_name, choice_id, choice_name, party HAVING SUM(votes) IS NULL OR SUM(votes) <> MIN(vendor_total_votes) OR MIN(vendor_total_votes) <> MAX(vendor_total_votes)) AS _enr_vote_conservation",
+          "mustBe": 0
+        }
+      ]
+    }
+  ]
+}

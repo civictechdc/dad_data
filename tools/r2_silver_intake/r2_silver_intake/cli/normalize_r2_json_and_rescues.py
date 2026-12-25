@@ -1,0 +1,1313 @@
+#!/usr/bin/env python3
+"""Wave 4C Silver normalizer for structured JSON/Esri/Tally ENR and audited PII rescues.
+
+Phase A harvests non-EnhancedVoting / non-AZ-CDN ``route == "json_enr"`` objects while
+skipping control-plane metadata (``.odcs.json``, ``*_receipt.json``, ``*Manifest.json``, etc.):
+- Tally/Clarity/misc ENR JSON -> ``silver/v1/enr/enr_tally_and_misc.parquet``
+- Esri ArcGIS JSON & GeoJSON  -> ``silver/v1/geojson/json_gis_{slug}.parquet``
+- Tabular JSON / JSONL        -> ``silver/v1/tabular/json_tab_{slug}.parquet``
+
+Phase B audits ``route == "quarantine_pii_restricted"`` rows whose ``license_class`` is NOT
+``private_browser_or_terms_restricted`` via ``companions.intake.pii_policy.classify_pii_columns``:
+- Every inadmissible row stays quarantined and is explicitly logged in ``still_quarantined_pii``.
+- Every audited false-positive row is re-checked on its full parsed columns, stripped of
+  ``drop_cols``, safely aliased where needed for Silver audit compliance, and emitted to
+  ``silver/v1/geojson/rescued_gis_{slug}.parquet`` or
+  ``silver/v1/tabular/rescued_tab_{slug}.parquet`` with full provenance and ``.sha256.json``.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+import zipfile
+
+import pandas as pd
+
+from r2_silver_intake.cli import (
+    DEFAULT_ACCOUNT_ID,
+    DEFAULT_RAW_BUCKET,
+    R2Client,
+    assert_no_private_leaks,
+    load_r2_token,
+)
+from r2_silver_intake.cli.normalize_r2_silver import (
+    _BALLOT_ID_COOCCUR_COLS,
+    _FORBIDDEN_TABULAR_CVR_COLS,
+    _PROVENANCE_COLS,
+    _coerce_frame_to_arrow_strings,
+    _fetch_or_reuse_raw,
+    _gunzip_if_needed,
+    _has_shifted_cvr_header,
+    _infer_state_abbr,
+    _is_row_admissible,
+    _read_delimited_bytes,
+    _slug,
+    _upload_silver_pair,
+)
+from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
+from r2_silver_intake.common import (
+    assert_disk_headroom,
+    verify_parquet_receipt,
+    write_parquet_with_receipt,
+)
+from r2_silver_intake.intake.adapters.enr import (
+    ELECTION_RESULTS_ARROW_SCHEMA,
+    ELECTION_RESULTS_COLUMNS,
+    reconcile_vote_type_totals,
+)
+from r2_silver_intake.intake.adapters.geojson import (
+    GEOJSON_FEATURES_ARROW_SCHEMA,
+    GEOJSON_FEATURES_COLUMNS,
+)
+from r2_silver_intake.intake.adapters.json_structured import (
+    classify_json_payload,
+    extract_json_property_keys,
+    is_control_metadata_json,
+    parse_esri_json_to_geojson_df,
+    parse_structured_json_table,
+    parse_tally_enr_json,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    drop_subtotal_rows,
+    read_excel_workbook_calamine,
+    stream_tar_csv_bundle,
+)
+from r2_silver_intake.intake.oracle import (
+    KNOWN_MANUAL_REVIEW_GATES,
+    KNOWN_MISLABELED_MIRROR_KEYS,
+    detect_pii_zip_members,
+)
+from r2_silver_intake.intake.pii_policy import classify_pii_columns, sanitize_dataframe_for_silver
+from r2_silver_intake.intake.registry import canonical_header_sig
+from r2_silver_intake.intake.writers import write_silver_parquet
+
+MIN_WAVE4C_FREE_DISK_GIB: float = 25.0
+_LARGE_JSON_TAB_SPLIT_BYTES: int = 32 * 1024 * 1024
+_EXCLUDED_PHASE_A_VENDORS: frozenset[str] = frozenset({"enhancedvoting_json", "az_cdn_json"})
+_STRIP_EXT_RE = re.compile(
+    r"\.(?:tar\.gz|geojson\.gz|esri\.json\.gz|jsonl\.gz|ndjson\.gz|json\.gz|csv\.gz|"
+    r"tsv\.gz|txt\.gz|geojson|jsonl|ndjson|json|csv|tsv|txt|xlsx|xls|zip|tar|gz)$",
+    re.IGNORECASE,
+)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _file_slug(source_group: str, r2_key: str, sha256: str) -> str:
+    grp = _slug(source_group or "misc", max_len=24)
+    base = r2_key.rsplit("/", 1)[-1]
+    stem = _slug(_STRIP_EXT_RE.sub("", base), max_len=36)
+    short_h = sha256[:8] if sha256 else hashlib.sha256(r2_key.encode("utf-8")).hexdigest()[:8]
+    return f"{grp}__{stem}_{short_h}"
+
+
+def _sanitize_and_verify_receipt(rec_path: Path, silver_r2_key: str) -> None:
+    """Strip any local path keys from a written receipt and assert zero private leaks."""
+    payload = json.loads(rec_path.read_text(encoding="utf-8"))
+    for key in ("local_path", "output_path", "parquet_path", "stage_dir"):
+        payload.pop(key, None)
+    payload["silver_r2_key"] = silver_r2_key
+    assert_no_private_leaks(payload, label=f"{silver_r2_key}.sha256.json")
+    rec_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _resume_artifact_if_valid(
+    out_pq: Path,
+    silver_r2_key: str,
+    *,
+    expected_keys: Sequence[str],
+    client: R2Client | None,
+    upload: bool,
+    keep_local: bool,
+) -> dict[str, Any] | None:
+    """Reuse an already-verified local Silver Parquet + receipt when ``--resume`` is active."""
+    rec_path = Path(f"{out_pq}.sha256.json")
+    if not (out_pq.is_file() and rec_path.is_file()):
+        return None
+    try:
+        receipt = verify_parquet_receipt(out_pq)
+    except Exception:
+        return None
+    raw_shas = receipt.get("raw_sha256")
+    if isinstance(raw_shas, dict) and expected_keys:
+        if not set(expected_keys).issubset(set(raw_shas.keys())):
+            return None
+    _sanitize_and_verify_receipt(rec_path, silver_r2_key)
+    return _upload_silver_pair(
+        client,
+        out_pq,
+        rec_path,
+        silver_r2_key,
+        upload=upload,
+        keep_local=keep_local,
+    )
+
+
+def _has_forbidden_tabular_cvr(df: pd.DataFrame) -> bool:
+    col_set = set(df.columns)
+    if col_set & _FORBIDDEN_TABULAR_CVR_COLS:
+        return True
+    if "ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS):
+        return True
+    if any("\ufffd" in str(c) or "\x00" in str(c) for c in df.columns):
+        return True
+    return _has_shifted_cvr_header(df)
+
+
+def _emit_gis_parquet(
+    df: pd.DataFrame,
+    *,
+    out_pq: Path,
+    silver_r2_key: str,
+    source_keys: Sequence[str],
+    source_shas: dict[str, str],
+    extra_meta: dict[str, Any],
+    client: R2Client | None,
+    upload: bool,
+    keep_local: bool,
+) -> dict[str, Any]:
+    out_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq_path, rec_path = write_silver_parquet(
+        df,
+        out_pq,
+        expected_columns=GEOJSON_FEATURES_COLUMNS,
+        arrow_schema=GEOJSON_FEATURES_ARROW_SCHEMA,
+        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_keys)[:200]],
+        entity_grain="public_facility",
+        raw_sha256=source_shas,
+        extra_meta=extra_meta,
+    )
+    _sanitize_and_verify_receipt(rec_path, silver_r2_key)
+    return _upload_silver_pair(
+        client,
+        pq_path,
+        rec_path,
+        silver_r2_key,
+        upload=upload,
+        keep_local=keep_local,
+    )
+
+
+def _emit_tabular_parquet(
+    df: pd.DataFrame,
+    *,
+    out_pq: Path,
+    silver_r2_key: str,
+    source_keys: Sequence[str],
+    source_shas: dict[str, str],
+    extra_meta: dict[str, Any],
+    client: R2Client | None,
+    upload: bool,
+    keep_local: bool,
+) -> dict[str, Any]:
+    out_pq.parent.mkdir(parents=True, exist_ok=True)
+    pq_path, rec_path = write_parquet_with_receipt(
+        df,
+        out_pq,
+        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_keys)[:200]],
+        entity_grain="voter_aggregate",
+        tier="C",
+        raw_sha256=source_shas,
+        extra_meta=extra_meta,
+    )
+    _sanitize_and_verify_receipt(rec_path, silver_r2_key)
+    return _upload_silver_pair(
+        client,
+        pq_path,
+        rec_path,
+        silver_r2_key,
+        upload=upload,
+        keep_local=keep_local,
+    )
+
+
+def _parse_catalog_columns(row: dict[str, Any]) -> list[str]:
+    cols: list[str] = []
+    for field in ("columns_json", "pii_columns_json"):
+        raw = row.get(field)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        s = str(item)
+                        if s and s not in cols:
+                            cols.append(s)
+            except json.JSONDecodeError:
+                pass
+        elif isinstance(raw, list):
+            for item in raw:
+                s = str(item)
+                if s and s not in cols:
+                    cols.append(s)
+    return cols
+
+
+def run_phase_a_json_structured(
+    rows: Sequence[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    resume: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Phase A: Normalize all eligible non-EV/non-AZ ``json_enr`` rows into ENR/GIS/Tabular."""
+    assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+    enr_frames: list[pd.DataFrame] = []
+    enr_keys: list[str] = []
+    enr_shas: dict[str, str] = {}
+    conservation_mismatches: list[dict[str, Any]] = []
+
+    tab_clusters: dict[
+        tuple[str, str], list[tuple[pd.DataFrame, str, str, int, dict[str, Any]]]
+    ] = defaultdict(list)
+    artifacts: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    pii_blocked: list[dict[str, Any]] = []
+
+    processed_enr = 0
+    processed_gis = 0
+    processed_tab = 0
+    resumed_count = 0
+    control_meta_skipped = 0
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="wave4c_phase_a_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, row in enumerate(rows, start=1):
+            if idx == 1 or idx % 50 == 0 or idx == len(rows):
+                print(
+                    f"[wave4c:phase_a] {idx}/{len(rows)} enr={processed_enr} gis={processed_gis} "
+                    f"tab={processed_tab} skip={len(skipped)} pii_blk={len(pii_blocked)}",
+                    flush=True,
+                )
+            rk = str(row.get("r2_key") or "")
+            vhint = str(row.get("vendor_hint") or "")
+            if vhint in _EXCLUDED_PHASE_A_VENDORS:
+                skipped.append({"r2_key": rk, "reason": f"excluded_vendor:{vhint}"})
+                continue
+            if is_control_metadata_json(rk):
+                control_meta_skipped += 1
+                skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
+                continue
+            ok, reason = _is_row_admissible(row, extra_quarantine)
+            if not ok:
+                skipped.append({"r2_key": rk, "reason": reason})
+                continue
+            stored_bytes = int(row.get("stored_bytes") or 0)
+            if stored_bytes > max_bytes:
+                skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+
+            sha = str(row.get("sha256") or "")
+            s_group = str(row.get("source_group") or "misc")
+            lic = str(row.get("license_class") or "")
+            trust = str(row.get("source_trust") or "official_or_primary")
+            slug = _file_slug(s_group, rk, sha)
+
+            # Fast resume check for single-file GIS or large tabular outputs before downloading.
+            if resume:
+                gis_pq = stage_dir / "silver" / "v1" / "geojson" / f"json_gis_{slug}.parquet"
+                resumed_gis = _resume_artifact_if_valid(
+                    gis_pq,
+                    f"silver/v1/geojson/json_gis_{slug}.parquet",
+                    expected_keys=[rk],
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+                if resumed_gis is not None:
+                    artifacts.append(resumed_gis)
+                    processed_gis += 1
+                    resumed_count += 1
+                    continue
+                big_tab_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{slug}.parquet"
+                resumed_tab = _resume_artifact_if_valid(
+                    big_tab_pq,
+                    f"silver/v1/tabular/json_tab_{slug}.parquet",
+                    expected_keys=[rk],
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+                if resumed_tab is not None:
+                    artifacts.append(resumed_tab)
+                    processed_tab += 1
+                    resumed_count += 1
+                    continue
+
+            raw_path = tmp_root / f"phase_a_{idx}.bin"
+            try:
+                _fetch_or_reuse_raw(
+                    client,
+                    rk,
+                    raw_path,
+                    expected_size=stored_bytes,
+                    eavs_data_dir=eavs_data_dir,
+                    corpora_root=corpora_root,
+                )
+                raw = raw_path.read_bytes()
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"download_err:{str(exc)[:90]}"})
+                continue
+            finally:
+                raw_path.unlink(missing_ok=True)
+
+            kind = classify_json_payload(raw, r2_key=rk)
+            if kind == "control_metadata":
+                control_meta_skipped += 1
+                skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
+                continue
+            if kind == "unreadable":
+                skipped.append({"r2_key": rk, "reason": "unreadable_json"})
+                continue
+
+            if kind == "tally_enr":
+                try:
+                    df_enr = parse_tally_enr_json(
+                        raw,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=_infer_state_abbr(rk),
+                        source_trust=trust,
+                    )
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"enr_parse_err:{str(exc)[:90]}"})
+                    continue
+                if df_enr.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_parsed_enr"})
+                    continue
+                mismatches = reconcile_vote_type_totals(df_enr)
+                if mismatches:
+                    conservation_mismatches.append(
+                        {"r2_key": rk, "mismatch_count": len(mismatches), "sample": mismatches[:3]}
+                    )
+                    skipped.append({"r2_key": rk, "reason": "enr_conservation_mismatch"})
+                    continue
+                enr_frames.append(df_enr)
+                enr_keys.append(rk)
+                enr_shas[rk] = sha
+                processed_enr += 1
+                continue
+
+            if kind == "esri_gis":
+                assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+                try:
+                    prop_keys = extract_json_property_keys(raw)
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"gis_keys_err:{str(exc)[:90]}"})
+                    continue
+                policy = classify_pii_columns(
+                    prop_keys, r2_key=rk, license_class=lic, source_group=s_group
+                )
+                if not policy["admissible"]:
+                    pii_blocked.append(
+                        {
+                            "r2_key": rk,
+                            "source_group": s_group,
+                            "reason": policy["reason"],
+                            "real_pii_cols": policy["real_pii_cols"],
+                        }
+                    )
+                    continue
+                try:
+                    df_gis = parse_esri_json_to_geojson_df(
+                        raw,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_group=s_group,
+                        source_trust=trust,
+                        drop_cols=policy["drop_cols"],
+                    )
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"gis_parse_err:{str(exc)[:90]}"})
+                    continue
+                if df_gis.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_gis"})
+                    continue
+                out_pq = stage_dir / "silver" / "v1" / "geojson" / f"json_gis_{slug}.parquet"
+                silver_key = f"silver/v1/geojson/json_gis_{slug}.parquet"
+                artifacts.append(
+                    _emit_gis_parquet(
+                        df_gis,
+                        out_pq=out_pq,
+                        silver_r2_key=silver_key,
+                        source_keys=[rk],
+                        source_shas={rk: sha},
+                        extra_meta={
+                            "phase": "wave4c_phase_a_gis",
+                            "source_group": _slug(s_group),
+                            "source_file_count": 1,
+                            "invalid_coord_rows": int((~df_gis["coords_valid"]).sum()),
+                            "pii_policy_reason": policy["reason"],
+                            "pii_dropped_cols": policy["drop_cols"],
+                        },
+                        client=client,
+                        upload=upload,
+                        keep_local=keep_local,
+                    )
+                )
+                processed_gis += 1
+                continue
+
+            # Structured tabular JSON / JSONL
+            try:
+                df_tab = parse_structured_json_table(
+                    raw,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                )
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"tab_parse_err:{str(exc)[:90]}"})
+                continue
+            if df_tab.empty:
+                skipped.append({"r2_key": rk, "reason": "empty_json_table"})
+                continue
+
+            data_cols = [c for c in df_tab.columns if not str(c).startswith("_source_")]
+            policy = classify_pii_columns(
+                data_cols, r2_key=rk, license_class=lic, source_group=s_group
+            )
+            if not policy["admissible"]:
+                pii_blocked.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": policy["reason"],
+                        "real_pii_cols": policy["real_pii_cols"],
+                    }
+                )
+                continue
+
+            # Re-parse with drop_cols when present so nested JSON cells are also scrubbed.
+            if policy["drop_cols"]:
+                df_tab = parse_structured_json_table(
+                    raw,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                    drop_cols=policy["drop_cols"],
+                )
+                if df_tab.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
+                    continue
+
+            try:
+                df_clean, rename_map = sanitize_dataframe_for_silver(
+                    df_tab, policy, entity_grain="voter_aggregate", context=rk
+                )
+            except ValueError as exc:
+                pii_blocked.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": f"sanitize_gate:{str(exc)[:100]}",
+                        "real_pii_cols": policy["real_pii_cols"],
+                    }
+                )
+                continue
+
+            df_clean = _coerce_frame_to_arrow_strings(df_clean)
+            if _has_forbidden_tabular_cvr(df_clean):
+                skipped.append({"r2_key": rk, "reason": "cvr_ballot_level_blocked"})
+                continue
+
+            df_clean, dropped_sub = drop_subtotal_rows(df_clean)
+            if df_clean.empty:
+                skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                continue
+
+            eff_cols = [
+                c
+                for c in df_clean.columns
+                if not c.startswith("_source_") and c not in _PROVENANCE_COLS
+            ]
+            eff_sig = canonical_header_sig(eff_cols) or sha[:12]
+            grp_slug = _slug(s_group, max_len=30)
+
+            if stored_bytes >= _LARGE_JSON_TAB_SPLIT_BYTES:
+                assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+                out_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{slug}.parquet"
+                silver_key = f"silver/v1/tabular/json_tab_{slug}.parquet"
+                artifacts.append(
+                    _emit_tabular_parquet(
+                        df_clean,
+                        out_pq=out_pq,
+                        silver_r2_key=silver_key,
+                        source_keys=[rk],
+                        source_shas={rk: sha},
+                        extra_meta={
+                            "family": "tabular",
+                            "phase": "wave4c_phase_a_tabular",
+                            "source_group": grp_slug,
+                            "header_sig": eff_sig,
+                            "source_file_count": 1,
+                            "subtotals_dropped": dropped_sub,
+                            "pii_policy_reason": policy["reason"],
+                            "pii_dropped_cols": policy["drop_cols"],
+                            "pii_safe_column_renames": rename_map,
+                        },
+                        client=client,
+                        upload=upload,
+                        keep_local=keep_local,
+                    )
+                )
+            else:
+                tab_clusters[(grp_slug, eff_sig)].append(
+                    (
+                        df_clean,
+                        rk,
+                        sha,
+                        dropped_sub,
+                        {
+                            "reason": policy["reason"],
+                            "drop_cols": policy["drop_cols"],
+                            "renames": rename_map,
+                        },
+                    )
+                )
+            processed_tab += 1
+
+    # Emit consolidated Tally / Clarity / misc ENR Parquet
+    if enr_frames:
+        assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+        combined_enr = pd.concat(enr_frames, ignore_index=True)
+        out_enr = stage_dir / "silver" / "v1" / "enr" / "enr_tally_and_misc.parquet"
+        silver_enr_key = "silver/v1/enr/enr_tally_and_misc.parquet"
+        out_enr.parent.mkdir(parents=True, exist_ok=True)
+        pq_path, rec_path = write_silver_parquet(
+            combined_enr,
+            out_enr,
+            expected_columns=ELECTION_RESULTS_COLUMNS,
+            arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in enr_keys[:200]],
+            entity_grain="voter_aggregate",
+            raw_sha256=enr_shas,
+            extra_meta={
+                "phase": "wave4c_phase_a_enr",
+                "source_file_count": len(enr_keys),
+                "conservation_mismatch_files": len(conservation_mismatches),
+                "vendors": sorted(set(combined_enr["vendor"].astype(str))),
+            },
+        )
+        _sanitize_and_verify_receipt(rec_path, silver_enr_key)
+        artifacts.append(
+            _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                silver_enr_key,
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    # Emit clustered tabular JSON Parquets
+    for (grp_slug, eff_sig), items in sorted(tab_clusters.items()):
+        assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+        c_frames = [it[0] for it in items]
+        c_keys = [it[1] for it in items]
+        c_shas = {it[1]: it[2] for it in items}
+        c_subtotals = sum(it[3] for it in items)
+        c_dropped = sorted({c for it in items for c in (it[4].get("drop_cols") or ())})
+        c_renames: dict[str, str] = {}
+        for it in items:
+            c_renames.update(it[4].get("renames") or {})
+
+        combined_tab = _coerce_frame_to_arrow_strings(
+            pd.concat(c_frames, ignore_index=True, sort=False)
+        )
+        out_pq = stage_dir / "silver" / "v1" / "tabular" / f"json_tab_{grp_slug}__{eff_sig}.parquet"
+        silver_key = f"silver/v1/tabular/json_tab_{grp_slug}__{eff_sig}.parquet"
+        artifacts.append(
+            _emit_tabular_parquet(
+                combined_tab,
+                out_pq=out_pq,
+                silver_r2_key=silver_key,
+                source_keys=c_keys,
+                source_shas=c_shas,
+                extra_meta={
+                    "family": "tabular",
+                    "phase": "wave4c_phase_a_tabular",
+                    "source_group": grp_slug,
+                    "header_sig": eff_sig,
+                    "source_file_count": len(c_keys),
+                    "subtotals_dropped": c_subtotals,
+                    "pii_dropped_cols": c_dropped,
+                    "pii_safe_column_renames": c_renames,
+                },
+                client=client,
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    return {
+        "phase": "phase_a_json_structured",
+        "candidates": len(rows),
+        "processed_enr_files": processed_enr,
+        "processed_gis_files": processed_gis,
+        "processed_tabular_files": processed_tab,
+        "processed_files": processed_enr + processed_gis + processed_tab,
+        "resumed_files": resumed_count,
+        "control_metadata_skipped": control_meta_skipped,
+        "pii_blocked_count": len(pii_blocked),
+        "pii_blocked": pii_blocked,
+        "conservation_mismatch_files": len(conservation_mismatches),
+        "skipped_files": len(skipped),
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+        "artifacts": artifacts,
+    }
+
+
+def _read_rescued_tabular_file(
+    raw_path: Path,
+    *,
+    r2_key: str,
+    sha256: str,
+    source_group: str,
+    source_trust: str,
+    detected_format: str,
+    delimiter: str,
+    header_row_index: int,
+    encoding: str,
+    pre_drop_cols: Sequence[str] = (),
+) -> tuple[str, pd.DataFrame | bytes, bytes | None]:
+    """Read a rescued non-private raw file, returning ``('gis'|'tab', payload, json_raw)``."""
+    raw = raw_path.read_bytes()
+    low_key = r2_key.lower()
+    fmt = (detected_format or "").lower()
+
+    if fmt == "geojson" or low_key.endswith(
+        (".geojson", ".geojson.gz", ".esri.json", ".esri.json.gz")
+    ):
+        return ("gis", raw, None)
+
+    if fmt == "json" or low_key.endswith(
+        (".json", ".json.gz", ".jsonl", ".jsonl.gz", ".ndjson", ".ndjson.gz")
+    ):
+        kind = classify_json_payload(raw, r2_key=r2_key)
+        if kind == "esri_gis":
+            return ("gis", raw, None)
+        df = parse_structured_json_table(
+            raw,
+            source_r2_key=r2_key,
+            source_sha256=sha256,
+            source_group=source_group,
+            source_trust=source_trust,
+            drop_cols=pre_drop_cols,
+        )
+        return ("tab", df, raw)
+
+    if fmt in ("xlsx", "xls") or low_key.endswith((".xlsx", ".xls", ".xlsm")):
+        sheets = read_excel_workbook_calamine(raw_path)
+        s_frames: list[pd.DataFrame] = []
+        for sname, sdf in sheets.items():
+            if sdf.empty:
+                continue
+            sdf = _coerce_frame_to_arrow_strings(sdf)
+            sdf = pd.concat(
+                [sdf, pd.DataFrame({"_source_sheet": [str(sname)] * len(sdf)})],
+                axis=1,
+            )
+            s_frames.append(sdf)
+        combined = (
+            pd.concat(s_frames, ignore_index=True, sort=False) if s_frames else pd.DataFrame()
+        )
+        return ("tab", combined, None)
+
+    if fmt in ("tar", "tar.gz") or low_key.endswith((".tar.gz", ".tgz", ".tar")):
+        df, _ = stream_tar_csv_bundle(raw_path, source_r2_key=r2_key)
+        return ("tab", df, None)
+
+    if fmt == "zip" or raw[:4] in (b"PK\x03\x04", b"PK00") or low_key.endswith(".zip"):
+        with zipfile.ZipFile(raw_path) as zf:
+            names = zf.namelist()
+            pii_mem = detect_pii_zip_members(names)
+            if pii_mem:
+                raise PermissionError(f"pii_zip_members:{','.join(pii_mem[:3])}")
+            for name in names:
+                nl = name.lower()
+                if nl.endswith((".geojson", ".esri.json")):
+                    return ("gis", zf.read(name), None)
+            frames: list[pd.DataFrame] = []
+            for name in names:
+                nl = name.lower()
+                if nl.endswith((".csv", ".tsv", ".txt")):
+                    member_bytes = zf.read(name)
+                    mdf = _read_delimited_bytes(member_bytes, delimiter="", header_row_index=0)
+                    if not mdf.empty:
+                        mdf = _coerce_frame_to_arrow_strings(mdf)
+                        mdf["_source_member"] = name
+                        frames.append(mdf)
+                elif nl.endswith((".json", ".jsonl")):
+                    member_bytes = zf.read(name)
+                    mdf = parse_structured_json_table(
+                        member_bytes,
+                        source_r2_key=r2_key,
+                        source_sha256=sha256,
+                        source_group=source_group,
+                        source_trust=source_trust,
+                        drop_cols=pre_drop_cols,
+                    )
+                    if not mdf.empty:
+                        frames.append(mdf)
+            combined = (
+                pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
+            )
+            return ("tab", combined, None)
+
+    if fmt in ("csv", "tsv", "txt_tabular") or low_key.endswith(
+        (".csv", ".csv.gz", ".tsv", ".tsv.gz", ".txt", ".txt.gz", ".dat", ".tab")
+    ):
+        payload = _gunzip_if_needed(raw)
+        df = _read_delimited_bytes(
+            payload,
+            delimiter=delimiter,
+            header_row_index=header_row_index,
+            encoding=encoding,
+        )
+        return ("tab", df, None)
+
+    raise ValueError(f"unsupported_rescued_format:{fmt or 'unknown'}")
+
+
+def run_phase_b_pii_rescues(
+    rows: Sequence[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    resume: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Phase B: Audit ``quarantine_pii_restricted`` rows and rescue verified false positives."""
+    assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+    artifacts: list[dict[str, Any]] = []
+    still_quarantined_pii: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    rescued_gis = 0
+    rescued_tab = 0
+    resumed_count = 0
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="wave4c_phase_b_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, row in enumerate(rows, start=1):
+            if idx == 1 or idx % 25 == 0 or idx == len(rows):
+                print(
+                    f"[wave4c:phase_b] {idx}/{len(rows)} rescued_gis={rescued_gis} "
+                    f"rescued_tab={rescued_tab} kept_quarantined={len(still_quarantined_pii)}",
+                    flush=True,
+                )
+            rk = str(row.get("r2_key") or "")
+            sha = str(row.get("sha256") or "")
+            s_group = str(row.get("source_group") or "misc")
+            lic = str(row.get("license_class") or "")
+            trust = str(row.get("source_trust") or "official_or_primary")
+            q_reason = str(row.get("quarantine_reason") or "")
+            fmt = str(row.get("detected_format") or "")
+
+            # Hard fail-closed checks: private license, oracle blocks, manual review gates.
+            if lic == "private_browser_or_terms_restricted":
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": "blocked_license:private_browser_or_terms_restricted",
+                        "real_pii_cols": [],
+                    }
+                )
+                continue
+            if (
+                rk in KNOWN_MISLABELED_MIRROR_KEYS
+                or rk in KNOWN_MANUAL_REVIEW_GATES
+                or rk in extra_quarantine
+                or q_reason
+            ):
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": f"oracle_or_manual_quarantine:{q_reason or 'known_block'}",
+                        "real_pii_cols": [],
+                    }
+                )
+                continue
+            if is_control_metadata_json(rk):
+                skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
+                continue
+
+            catalog_cols = _parse_catalog_columns(row)
+            if not catalog_cols:
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": "empty_catalog_columns_fail_closed",
+                        "real_pii_cols": [],
+                    }
+                )
+                continue
+
+            pre_policy = classify_pii_columns(
+                catalog_cols, r2_key=rk, license_class=lic, source_group=s_group
+            )
+            if not pre_policy["admissible"]:
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": pre_policy["reason"],
+                        "real_pii_cols": pre_policy["real_pii_cols"],
+                    }
+                )
+                continue
+
+            stored_bytes = int(row.get("stored_bytes") or 0)
+            if stored_bytes > max_bytes:
+                skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+
+            slug = _file_slug(s_group, rk, sha)
+            if resume:
+                gis_pq = stage_dir / "silver" / "v1" / "geojson" / f"rescued_gis_{slug}.parquet"
+                resumed_g = _resume_artifact_if_valid(
+                    gis_pq,
+                    f"silver/v1/geojson/rescued_gis_{slug}.parquet",
+                    expected_keys=[rk],
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+                if resumed_g is not None:
+                    artifacts.append(resumed_g)
+                    rescued_gis += 1
+                    resumed_count += 1
+                    continue
+                tab_pq = stage_dir / "silver" / "v1" / "tabular" / f"rescued_tab_{slug}.parquet"
+                resumed_t = _resume_artifact_if_valid(
+                    tab_pq,
+                    f"silver/v1/tabular/rescued_tab_{slug}.parquet",
+                    expected_keys=[rk],
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+                if resumed_t is not None:
+                    artifacts.append(resumed_t)
+                    rescued_tab += 1
+                    resumed_count += 1
+                    continue
+
+            suffix = ".bin"
+            for ext in (
+                ".tar.gz",
+                ".geojson.gz",
+                ".esri.json.gz",
+                ".jsonl.gz",
+                ".json.gz",
+                ".csv.gz",
+                ".xlsx",
+                ".xls",
+                ".zip",
+                ".geojson",
+                ".jsonl",
+                ".json",
+                ".csv",
+                ".tsv",
+                ".txt",
+            ):
+                if rk.lower().endswith(ext):
+                    suffix = ext
+                    break
+
+            raw_path = tmp_root / f"phase_b_{idx}{suffix}"
+            json_raw_bytes: bytes | None = None
+            try:
+                _fetch_or_reuse_raw(
+                    client,
+                    rk,
+                    raw_path,
+                    expected_size=stored_bytes,
+                    eavs_data_dir=eavs_data_dir,
+                    corpora_root=corpora_root,
+                )
+                kind, payload, json_raw_bytes = _read_rescued_tabular_file(
+                    raw_path,
+                    r2_key=rk,
+                    sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                    detected_format=fmt,
+                    delimiter=str(row.get("delimiter") or ""),
+                    header_row_index=int(row.get("header_row_index") or 0),
+                    encoding=str(row.get("encoding") or ""),
+                    pre_drop_cols=pre_policy["drop_cols"],
+                )
+            except PermissionError as exc:
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": str(exc),
+                        "real_pii_cols": [],
+                    }
+                )
+                continue
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"rescue_read_err:{str(exc)[:90]}"})
+                continue
+            finally:
+                raw_path.unlink(missing_ok=True)
+
+            assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+
+            if kind == "gis":
+                assert isinstance(payload, bytes)
+                try:
+                    full_prop_keys = extract_json_property_keys(payload)
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"gis_keys_err:{str(exc)[:90]}"})
+                    continue
+                post_policy = classify_pii_columns(
+                    full_prop_keys, r2_key=rk, license_class=lic, source_group=s_group
+                )
+                if not post_policy["admissible"]:
+                    still_quarantined_pii.append(
+                        {
+                            "r2_key": rk,
+                            "source_group": s_group,
+                            "reason": f"post_parse_{post_policy['reason']}",
+                            "real_pii_cols": post_policy["real_pii_cols"],
+                        }
+                    )
+                    continue
+                try:
+                    df_gis = parse_esri_json_to_geojson_df(
+                        payload,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_group=s_group,
+                        source_trust=trust,
+                        drop_cols=post_policy["drop_cols"],
+                    )
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"gis_parse_err:{str(exc)[:90]}"})
+                    continue
+                if df_gis.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_rescued_gis"})
+                    continue
+                out_pq = stage_dir / "silver" / "v1" / "geojson" / f"rescued_gis_{slug}.parquet"
+                silver_key = f"silver/v1/geojson/rescued_gis_{slug}.parquet"
+                artifacts.append(
+                    _emit_gis_parquet(
+                        df_gis,
+                        out_pq=out_pq,
+                        silver_r2_key=silver_key,
+                        source_keys=[rk],
+                        source_shas={rk: sha},
+                        extra_meta={
+                            "phase": "wave4c_phase_b_rescued_gis",
+                            "source_group": _slug(s_group),
+                            "source_file_count": 1,
+                            "invalid_coord_rows": int((~df_gis["coords_valid"]).sum()),
+                            "pii_policy_reason": post_policy["reason"],
+                            "pii_benign_cols": post_policy["benign_cols"],
+                            "pii_dropped_cols": post_policy["drop_cols"],
+                        },
+                        client=client,
+                        upload=upload,
+                        keep_local=keep_local,
+                    )
+                )
+                rescued_gis += 1
+                continue
+
+            # Rescued tabular dataset: re-verify ALL actual parsed columns before writing!
+            assert isinstance(payload, pd.DataFrame)
+            df_tab = payload
+            if df_tab.empty:
+                skipped.append({"r2_key": rk, "reason": "empty_rescued_table"})
+                continue
+
+            data_cols = [
+                str(c)
+                for c in df_tab.columns
+                if not str(c).startswith("_source_") and str(c) not in _PROVENANCE_COLS
+            ]
+            post_policy = classify_pii_columns(
+                data_cols, r2_key=rk, license_class=lic, source_group=s_group
+            )
+            if not post_policy["admissible"]:
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": f"post_parse_{post_policy['reason']}",
+                        "real_pii_cols": post_policy["real_pii_cols"],
+                    }
+                )
+                continue
+
+            all_drop_cols = sorted(set(pre_policy["drop_cols"]) | set(post_policy["drop_cols"]))
+            all_benign_cols = sorted(
+                set(pre_policy["benign_cols"]) | set(post_policy["benign_cols"])
+            )
+            if json_raw_bytes is not None and post_policy["drop_cols"]:
+                df_tab = parse_structured_json_table(
+                    json_raw_bytes,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                    drop_cols=all_drop_cols,
+                )
+                if df_tab.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_after_drop_cols"})
+                    continue
+
+            try:
+                df_clean, rename_map = sanitize_dataframe_for_silver(
+                    df_tab, post_policy, entity_grain="voter_aggregate", context=rk
+                )
+            except ValueError as exc:
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": f"sanitize_gate:{str(exc)[:100]}",
+                        "real_pii_cols": post_policy["real_pii_cols"],
+                    }
+                )
+                continue
+
+            df_clean = _coerce_frame_to_arrow_strings(df_clean)
+            if _has_forbidden_tabular_cvr(df_clean):
+                still_quarantined_pii.append(
+                    {
+                        "r2_key": rk,
+                        "source_group": s_group,
+                        "reason": "cvr_ballot_level_blocked",
+                        "real_pii_cols": [],
+                    }
+                )
+                continue
+
+            df_clean, dropped_sub = drop_subtotal_rows(df_clean)
+            if df_clean.empty:
+                skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                continue
+
+            df_clean = df_clean.reset_index(drop=True)
+            prov_cols = {
+                "_source_r2_key": [rk] * len(df_clean),
+                "_source_sha256": [sha] * len(df_clean),
+                "_source_group": [s_group] * len(df_clean),
+                "_source_trust": [trust] * len(df_clean),
+            }
+            existing_prov = [c for c in prov_cols if c in df_clean.columns]
+            if existing_prov:
+                df_clean = df_clean.drop(columns=existing_prov)
+            df_clean = pd.concat([df_clean, pd.DataFrame(prov_cols)], axis=1)
+
+            eff_cols = [
+                c
+                for c in df_clean.columns
+                if not c.startswith("_source_") and c not in _PROVENANCE_COLS
+            ]
+            eff_sig = canonical_header_sig(eff_cols) or sha[:12]
+            out_pq = stage_dir / "silver" / "v1" / "tabular" / f"rescued_tab_{slug}.parquet"
+            silver_key = f"silver/v1/tabular/rescued_tab_{slug}.parquet"
+            artifacts.append(
+                _emit_tabular_parquet(
+                    df_clean,
+                    out_pq=out_pq,
+                    silver_r2_key=silver_key,
+                    source_keys=[rk],
+                    source_shas={rk: sha},
+                    extra_meta={
+                        "family": "tabular",
+                        "phase": "wave4c_phase_b_rescued_tabular",
+                        "source_group": _slug(s_group),
+                        "header_sig": eff_sig,
+                        "source_file_count": 1,
+                        "subtotals_dropped": dropped_sub,
+                        "pii_policy_reason": post_policy["reason"],
+                        "pii_benign_cols": all_benign_cols,
+                        "pii_dropped_cols": all_drop_cols,
+                        "pii_safe_column_renames": rename_map,
+                    },
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+            )
+            rescued_tab += 1
+
+    return {
+        "phase": "phase_b_pii_rescues",
+        "candidates": len(rows),
+        "rescued_gis_files": rescued_gis,
+        "rescued_tabular_files": rescued_tab,
+        "processed_files": rescued_gis + rescued_tab,
+        "resumed_files": resumed_count,
+        "still_quarantined_pii_count": len(still_quarantined_pii),
+        "still_quarantined_pii": still_quarantined_pii,
+        "skipped_files": len(skipped),
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+        "artifacts": artifacts,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--schema-catalog", type=Path, required=True)
+    p.add_argument("--stage-dir", type=Path, required=True)
+    p.add_argument("--out-catalog", type=Path, default=None)
+    p.add_argument("--audit-json", type=Path, default=None)
+    p.add_argument("--eavs-data-dir", type=Path, default=None)
+    p.add_argument("--corpora-root", type=Path, default=None)
+    p.add_argument("--env-file", type=Path, default=None)
+    p.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
+    p.add_argument("--bucket", default=DEFAULT_RAW_BUCKET)
+    p.add_argument("--max-file-mib", type=int, default=350)
+    p.add_argument("--max-rps", type=float, default=1.2)
+    p.add_argument("--upload", action="store_true")
+    p.add_argument("--keep-local", action="store_true")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--limit", type=int, default=0, help="0 = process all eligible rows per phase.")
+    p.add_argument(
+        "--phases",
+        default="all",
+        help="Comma-separated subset of 'a,b' or 'all'.",
+    )
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    args.stage_dir.mkdir(parents=True, exist_ok=True)
+    assert_disk_headroom(args.stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
+
+    raw_phases = args.phases.strip().lower()
+    if raw_phases == "all":
+        selected_phases = ("a", "b")
+    else:
+        selected_phases = tuple(p.strip() for p in raw_phases.split(",") if p.strip())
+        invalid = [p for p in selected_phases if p not in ("a", "b")]
+        if invalid:
+            raise ValueError(f"Invalid --phases values {invalid}; expected subset of ('a', 'b').")
+
+    cat_df = pd.read_parquet(args.schema_catalog)
+    records = cat_df.to_dict(orient="records")
+    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
+    token = load_r2_token(env_file=args.env_file)
+    client = R2Client(
+        account_id=args.account_id,
+        bucket=args.bucket,
+        token=token,
+        max_rps=float(args.max_rps),
+    )
+    max_bytes = int(args.max_file_mib) * 1024 * 1024
+
+    phase_reports: dict[str, Any] = {}
+
+    if "a" in selected_phases:
+        phase_a_rows = [
+            r
+            for r in records
+            if str(r.get("route") or "") == "json_enr"
+            and str(r.get("vendor_hint") or "") not in _EXCLUDED_PHASE_A_VENDORS
+        ]
+        if args.limit > 0:
+            phase_a_rows = phase_a_rows[: args.limit]
+        phase_reports["phase_a_json_structured"] = run_phase_a_json_structured(
+            phase_a_rows,
+            client=client,
+            stage_dir=args.stage_dir,
+            max_bytes=max_bytes,
+            upload=args.upload,
+            keep_local=args.keep_local,
+            resume=args.resume,
+            extra_quarantine=extra_quarantine,
+            eavs_data_dir=args.eavs_data_dir,
+            corpora_root=args.corpora_root,
+        )
+
+    if "b" in selected_phases:
+        phase_b_rows = [
+            r
+            for r in records
+            if str(r.get("route") or "") == "quarantine_pii_restricted"
+            and str(r.get("license_class") or "") != "private_browser_or_terms_restricted"
+        ]
+        if args.limit > 0:
+            phase_b_rows = phase_b_rows[: args.limit]
+        phase_reports["phase_b_pii_rescues"] = run_phase_b_pii_rescues(
+            phase_b_rows,
+            client=client,
+            stage_dir=args.stage_dir,
+            max_bytes=max_bytes,
+            upload=args.upload,
+            keep_local=args.keep_local,
+            resume=args.resume,
+            extra_quarantine=extra_quarantine,
+            eavs_data_dir=args.eavs_data_dir,
+            corpora_root=args.corpora_root,
+        )
+
+    all_artifacts = [art for rep in phase_reports.values() for art in (rep.get("artifacts") or ())]
+    still_quarantined = (
+        phase_reports.get("phase_b_pii_rescues", {}).get("still_quarantined_pii") or []
+    )
+    catalog = {
+        "schema_version": "eavs_silver_wave4c_catalog.v1",
+        "bucket": args.bucket,
+        "generated_at_utc": _utc_now(),
+        "phases_run": list(selected_phases),
+        "summary": {
+            "total_silver_parquets": len(all_artifacts),
+            "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
+            "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
+            "total_raw_files_processed": sum(
+                int(r.get("processed_files") or 0) for r in phase_reports.values()
+            ),
+            "still_quarantined_pii_count": len(still_quarantined),
+            "uploaded_to_r2": bool(args.upload),
+        },
+        "phases": phase_reports,
+        "still_quarantined_pii": still_quarantined,
+    }
+    assert_no_private_leaks(catalog, label="silver_catalog_wave4c.v1.json")
+
+    out_cat = args.out_catalog or (args.stage_dir / "silver_catalog_wave4c.v1.json")
+    out_cat.parent.mkdir(parents=True, exist_ok=True)
+    out_cat.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(catalog["summary"], indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

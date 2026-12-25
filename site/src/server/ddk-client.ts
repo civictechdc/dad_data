@@ -1,6 +1,6 @@
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
-import { datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { catalogRecords, datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
 import { correctionColumns, correctTable } from './table-corrections.js';
 
 const CURRENT_POINTER_URL = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
@@ -108,6 +108,7 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
       (catalog?.datasets ?? []).map((ds: Record<string, any>) => [String(ds.alias), ds]),
     );
 
+    const recordOf = catalogRecords(catalog);
     const datasets: CatalogDatasetMeta[] = [];
     for (const [alias, entry] of tableMap.entries()) {
       const meta = metaByAlias.get(alias);
@@ -129,7 +130,8 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
         sizeBytes: entry.sizeBytes,
         columns: columnDetails.map((c) => c.name),
         columnDetails,
-        limitations: String(meta?.contract?.description?.limitations ?? ''),
+        rowMeaning: String(meta?.rowMeaning ?? ''),
+        ...recordOf(String(meta?.id ?? ''), alias, String(meta?.contract?.description?.limitations ?? '')),
         origin: String(meta?.origin ?? ''),
         subjects: Array.isArray(meta?.contract?.tags) ? meta.contract.tags.map(String) : [],
         files: filesByTable.get(alias) ?? [],

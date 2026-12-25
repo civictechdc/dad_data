@@ -1,0 +1,332 @@
+"""Wave 3B selective official PDF layout-table & text-density adapter (zero PDF Python deps).
+
+Strictly uses Poppler CLI (``pdfinfo``, ``pdftotext -layout``) via ``subprocess`` so
+packaged ``companions`` retains its 8-dependency allowlist. Scanned PDFs (< 50 chars/page)
+are routed explicitly to ``needs_ocr=True`` (``pdf_needs_ocr``) instead of silently failing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any
+
+import pandas as pd
+import pyarrow as pa
+
+from r2_silver_intake.intake.oracle import extract_election_years
+
+PDF_DOCUMENT_SUMMARY_COLUMNS: tuple[str, ...] = (
+    "source_r2_key",
+    "source_sha256",
+    "source_group",
+    "source_trust",
+    "doc_category",
+    "page_count",
+    "extracted_pages",
+    "mean_chars_per_page",
+    "needs_ocr",
+    "pii_flagged",
+    "detected_years_json",
+    "table_rows_extracted",
+    "title_preview",
+    "extractor_tool",
+)
+
+PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA: pa.Schema = pa.schema(
+    [
+        ("source_r2_key", pa.string()),
+        ("source_sha256", pa.string()),
+        ("source_group", pa.string()),
+        ("source_trust", pa.string()),
+        ("doc_category", pa.string()),
+        ("page_count", pa.int64()),
+        ("extracted_pages", pa.int64()),
+        ("mean_chars_per_page", pa.float64()),
+        ("needs_ocr", pa.bool_()),
+        ("pii_flagged", pa.bool_()),
+        ("detected_years_json", pa.string()),
+        ("table_rows_extracted", pa.int64()),
+        ("title_preview", pa.string()),
+        ("extractor_tool", pa.string()),
+    ]
+)
+
+PDF_TABLE_ROWS_COLUMNS: tuple[str, ...] = (
+    "source_r2_key",
+    "source_sha256",
+    "source_group",
+    "source_trust",
+    "doc_category",
+    "page_num",
+    "row_index",
+    "label_col",
+    "cells_json",
+    "numeric_values_json",
+    "is_subtotal_row",
+)
+
+PDF_TABLE_ROWS_ARROW_SCHEMA: pa.Schema = pa.schema(
+    [
+        ("source_r2_key", pa.string()),
+        ("source_sha256", pa.string()),
+        ("source_group", pa.string()),
+        ("source_trust", pa.string()),
+        ("doc_category", pa.string()),
+        ("page_num", pa.int64()),
+        ("row_index", pa.int64()),
+        ("label_col", pa.string()),
+        ("cells_json", pa.string()),
+        ("numeric_values_json", pa.string()),
+        ("is_subtotal_row", pa.bool_()),
+    ]
+)
+
+_PAGE_COUNT_RE = re.compile(r"^Pages:\s*(\d+)\s*$", re.MULTILINE)
+_COL_SPLIT_RE = re.compile(r"\s{2,}")
+_NUM_CELL_RE = re.compile(r"^[\$]?[\-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$")
+_SUBTOTAL_LABEL_RE = re.compile(
+    r"^(?:grand\s+total|state(?:wide)?\s+total|county\s+total|total|subtotal)\b",
+    re.IGNORECASE,
+)
+_PDF_PII_MARKER_RE = re.compile(
+    r"\b(?:social\s+security|date\s+of\s+birth|voter\s+id\s*#|exit\s+checklist|"
+    r"residence\s+address\s+voter|street\s+address\s+dob)\b",
+    re.IGNORECASE,
+)
+_OCR_MIN_CHARS_PER_PAGE: float = 50.0
+_CONTROL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]+")
+
+
+def _scrub_pdf_text(text: str) -> str:
+    """Remove ASCII control bytes and Unicode replacement characters (U+FFFD)."""
+    return _CONTROL_OR_REPL_RE.sub("", text)
+
+
+@dataclass(frozen=True)
+class PdfExtractionResult:
+    """Result of extracting layout text and structured numeric table rows from one PDF."""
+
+    summary: dict[str, Any]
+    table_rows: list[dict[str, Any]]
+    needs_ocr: bool
+    pii_flagged: bool
+
+
+def infer_pdf_doc_category(r2_key: str, text_preview: str = "") -> str:
+    """Classify an official PDF report into a coarse analytical family."""
+    low = f"{r2_key} {text_preview[:600]}".lower()
+    if any(t in low for t in ("rla", "risk-limiting", "risk limiting", "hand count", "audit")):
+        return "post_election_audit"
+    if any(t in low for t in ("reject", "nvra", "list_maintenance", "purge", "provisional")):
+        return "rejection_or_nvra_report"
+    if any(t in low for t in ("section_203", "sec203", "language", "bilingual")):
+        return "language_access_sec203"
+    if any(t in low for t in ("drop_box", "dropbox", "polling", "vote_center", "early_voting")):
+        return "polling_or_dropbox_list"
+    if any(t in low for t in ("reconcil", "statement_of_vote", "canvass", "official_results")):
+        return "canvass_or_reconciliation"
+    return "official_election_pdf"
+
+
+def extract_pdf_pages_poppler(
+    pdf_path: Path,
+    *,
+    max_pages: int = 80,
+    timeout: float = 45.0,
+) -> tuple[list[str], int]:
+    """Run ``pdfinfo`` + ``pdftotext -layout`` via subprocess and return ``(pages, total)``."""
+    pdftotext_bin = shutil.which("pdftotext")
+    if not pdftotext_bin:
+        raise RuntimeError("Poppler 'pdftotext' CLI not found on PATH.")
+    pdfinfo_bin = shutil.which("pdfinfo")
+
+    total_pages = 0
+    if pdfinfo_bin:
+        info = subprocess.run(
+            [pdfinfo_bin, str(pdf_path)],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+        m = _PAGE_COUNT_RE.search(info.stdout or "")
+        if m:
+            total_pages = int(m.group(1))
+
+    cmd = [pdftotext_bin, "-layout"]
+    if max_pages > 0:
+        cmd.extend(["-l", str(int(max_pages))])
+    cmd.extend([str(pdf_path), "-"])
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_msg = proc.stderr.strip()[:200]
+        raise RuntimeError(f"pdftotext failed (exit {proc.returncode}): {err_msg}")
+
+    raw_pages = (proc.stdout or "").split("\f")
+    # pdftotext emits a trailing form-feed after the last page.
+    if raw_pages and not raw_pages[-1].strip():
+        raw_pages = raw_pages[:-1]
+    if total_pages <= 0:
+        total_pages = len(raw_pages)
+    return raw_pages, total_pages
+
+
+def _parse_numeric_cell(cell: str) -> float | None:
+    s = cell.strip()
+    if not _NUM_CELL_RE.match(s):
+        return None
+    cleaned = s.replace("$", "").replace(",", "").rstrip("%")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def parse_layout_table_rows(
+    pages: Sequence[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_group: str = "",
+    source_trust: str = "official_or_primary",
+    doc_category: str = "official_election_pdf",
+    max_rows: int = 5000,
+) -> list[dict[str, Any]]:
+    """Extract aligned multi-column numeric data rows from ``pdftotext -layout`` pages."""
+    rows: list[dict[str, Any]] = []
+    for p_idx, page_text in enumerate(pages, start=1):
+        row_idx = 0
+        for raw_line in page_text.splitlines():
+            stripped = _scrub_pdf_text(raw_line).strip()
+            if not stripped or len(stripped) < 4:
+                continue
+            cells = [c.strip() for c in _COL_SPLIT_RE.split(stripped) if c.strip()]
+            if len(cells) < 2:
+                continue
+            nums = [_parse_numeric_cell(c) for c in cells[1:]]
+            valid_nums = [n for n in nums if n is not None]
+            # Require at least one numeric column and a non-numeric leading label.
+            if not valid_nums or _parse_numeric_cell(cells[0]) is not None:
+                continue
+            label = cells[0]
+            if label.lower().startswith(("page ", "run date", "printed ")):
+                continue
+            row_idx += 1
+            rows.append(
+                {
+                    "source_r2_key": source_r2_key,
+                    "source_sha256": source_sha256,
+                    "source_group": source_group,
+                    "source_trust": source_trust,
+                    "doc_category": doc_category,
+                    "page_num": p_idx,
+                    "row_index": row_idx,
+                    "label_col": label,
+                    "cells_json": json.dumps(cells),
+                    "numeric_values_json": json.dumps(valid_nums),
+                    "is_subtotal_row": bool(_SUBTOTAL_LABEL_RE.match(label)),
+                }
+            )
+            if len(rows) >= max_rows:
+                return rows
+    return rows
+
+
+def extract_pdf_document(
+    pdf_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_group: str = "",
+    source_trust: str = "official_or_primary",
+    max_pages: int = 80,
+    min_chars_per_page: float = _OCR_MIN_CHARS_PER_PAGE,
+    timeout: float = 45.0,
+) -> PdfExtractionResult:
+    """Extract summary metadata + layout-table rows from one official PDF file."""
+    pages, total_pages = extract_pdf_pages_poppler(
+        pdf_path,
+        max_pages=max_pages,
+        timeout=timeout,
+    )
+    extracted_pages = len(pages)
+    total_chars = sum(len(p.strip()) for p in pages)
+    mean_chars = float(total_chars) / max(extracted_pages, 1)
+    needs_ocr = extracted_pages == 0 or mean_chars < min_chars_per_page
+
+    full_preview_raw = "\n".join(pages[:3])
+    garble_hits = len(_CONTROL_OR_REPL_RE.findall(full_preview_raw[:4096]))
+    garble_ratio = garble_hits / max(len(full_preview_raw[:4096].strip()), 1)
+    if garble_ratio >= 0.02:
+        needs_ocr = True
+    full_preview = _scrub_pdf_text(full_preview_raw)
+    title_preview = " ".join(full_preview.split())[:240]
+    pii_flagged = bool(_PDF_PII_MARKER_RE.search(full_preview[:8192]))
+    doc_cat = infer_pdf_doc_category(source_r2_key, full_preview)
+    years = extract_election_years(full_preview[:4096])
+
+    if needs_ocr or pii_flagged:
+        table_rows: list[dict[str, Any]] = []
+    else:
+        table_rows = parse_layout_table_rows(
+            pages,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_group=source_group,
+            source_trust=source_trust,
+            doc_category=doc_cat,
+        )
+
+    summary = {
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+        "source_group": source_group,
+        "source_trust": source_trust,
+        "doc_category": doc_cat,
+        "page_count": int(total_pages),
+        "extracted_pages": int(extracted_pages),
+        "mean_chars_per_page": round(mean_chars, 2),
+        "needs_ocr": bool(needs_ocr),
+        "pii_flagged": bool(pii_flagged),
+        "detected_years_json": json.dumps(years),
+        "table_rows_extracted": len(table_rows),
+        "title_preview": title_preview,
+        "extractor_tool": "poppler-pdftotext-layout",
+    }
+    return PdfExtractionResult(
+        summary=summary,
+        table_rows=table_rows,
+        needs_ocr=needs_ocr,
+        pii_flagged=pii_flagged,
+    )
+
+
+def pdf_results_to_frames(
+    results: Sequence[PdfExtractionResult],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Convert a batch of :class:`PdfExtractionResult` objects into typed Silver DataFrames."""
+    summaries = [r.summary for r in results]
+    table_rows = [row for r in results for row in r.table_rows]
+    df_sum = (
+        pd.DataFrame(summaries, columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
+        if summaries
+        else pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
+    )
+    df_rows = (
+        pd.DataFrame(table_rows, columns=list(PDF_TABLE_ROWS_COLUMNS))
+        if table_rows
+        else pd.DataFrame(columns=list(PDF_TABLE_ROWS_COLUMNS))
+    )
+    return df_sum, df_rows

@@ -34,3 +34,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest
+  r2_silver_intake:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/r2_silver_intake
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install poppler, tesseract, qpdf, and duckdb CLI
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils tesseract-ocr qpdf unzip
+          curl -fsSL https://install.duckdb.org | sh
+          echo "$HOME/.duckdb/cli/latest" >> "$GITHUB_PATH"
+          "$HOME/.duckdb/cli/latest/duckdb" -c "INSTALL spatial;"
+      - run: uv sync --locked
+      - run: uv run ruff check . && uv run ruff format --check .
+      - env:
+          EAVS_REQUIRE_DDK_QUALITY: "1"
+        run: uv run pytest

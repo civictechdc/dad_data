@@ -1,0 +1,194 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:eavs-clc:odcs:silver_geojson",
+  "version": "1.0.0",
+  "name": "Silver Canonical GeoJSON Features",
+  "status": "active",
+  "domain": "civic-geography",
+  "dataProduct": "eavs-silver-intake",
+  "description": {
+    "purpose": "Canonical Silver Parquet contract for flattened GeoJSON/GIS features enforcing non-null provenance, geometry type, and coords_valid flags plus strict WGS84 bounding-box invariants whenever coords_valid = TRUE."
+  },
+  "tags": [
+    "silver",
+    "geojson",
+    "spatial"
+  ],
+  "customProperties": [
+    {
+      "vendor": "ddk",
+      "property": "mappingProfile",
+      "value": "urn:ddk:odcs:arrow-declaration:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "observerProfile",
+      "value": "urn:ddk:metadata:arrow-odcs:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "layer",
+      "value": "extracted"
+    },
+    {
+      "vendor": "eavs",
+      "property": "silver_family",
+      "value": "geojson"
+    },
+    {
+      "vendor": "eavs",
+      "property": "entity_grain",
+      "value": "public_facility"
+    },
+    {
+      "vendor": "eavs",
+      "property": "visibility",
+      "value": "public"
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_geojson",
+      "name": "silver_geojson",
+      "physicalName": "silver/v1/geojson/*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Typed GeoJSON FeatureCollection rows with bounding boxes and centroids emitted by companions/intake/adapters/geojson.py (GEOJSON_FEATURES_COLUMNS).",
+      "properties": [
+        {
+          "name": "source_r2_key",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Raw R2 provenance key for the normalized GeoJSON or GIS artifact."
+        },
+        {
+          "name": "source_sha256",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "SHA-256 hex digest of the raw upstream GeoJSON or GIS artifact."
+        },
+        {
+          "name": "feature_index",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64",
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Zero-based feature ordinal within the source GeoJSON FeatureCollection."
+        },
+        {
+          "name": "feature_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Source GeoJSON feature id property when present."
+        },
+        {
+          "name": "geometry_type",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "GeoJSON geometry type (e.g., Point, Polygon, MultiPolygon)."
+        },
+        {
+          "name": "lon_min",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Minimum longitude of the feature bounding box."
+        },
+        {
+          "name": "lat_min",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Minimum latitude of the feature bounding box."
+        },
+        {
+          "name": "lon_max",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Maximum longitude of the feature bounding box."
+        },
+        {
+          "name": "lat_max",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Maximum latitude of the feature bounding box."
+        },
+        {
+          "name": "centroid_lon",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Arithmetic centroid longitude across feature vertices."
+        },
+        {
+          "name": "centroid_lat",
+          "logicalType": "number",
+          "logicalTypeOptions": {
+            "format": "f64"
+          },
+          "physicalType": "Float64",
+          "required": false,
+          "description": "Arithmetic centroid latitude across feature vertices."
+        },
+        {
+          "name": "coords_valid",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True only when feature coordinates satisfy valid WGS84 longitude/latitude bounds."
+        },
+        {
+          "name": "properties_json",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "JSON-serialized GeoJSON feature properties map."
+        },
+        {
+          "name": "geometry_json",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "JSON-serialized GeoJSON geometry object."
+        }
+      ],
+      "quality": [
+        {
+          "id": "geojson-wgs84-bounds-when-valid",
+          "type": "sql",
+          "description": "Every feature with coords_valid = TRUE must satisfy valid WGS84 bounds (-180..180, -90..90) and ordered min <= max.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE coords_valid = TRUE AND NOT COALESCE(lon_min >= -180 AND lon_max <= 180 AND lat_min >= -90 AND lat_max <= 90 AND lon_min <= lon_max AND lat_min <= lat_max, FALSE)",
+          "mustBe": 0
+        }
+      ]
+    }
+  ]
+}

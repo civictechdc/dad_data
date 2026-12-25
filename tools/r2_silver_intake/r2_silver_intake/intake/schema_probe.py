@@ -1,0 +1,843 @@
+"""Bounded 64 KiB peek-and-hash schema profiler and DRY router for raw R2 archives.
+
+Reuses existing eavs_clc primitives:
+- ``companions.common.assert_disk_headroom``
+- ``companions.intake.registry`` (PII regexes, normalized column signatures, adapter routing)
+- ``companions.intake.oracle`` (KNOWN_MISLABELED_MIRROR_KEYS, PII zip members)
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+from dataclasses import asdict, dataclass
+import gzip
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+import zipfile
+import zlib
+
+import pandas as pd
+
+from r2_silver_intake.common import assert_disk_headroom
+from r2_silver_intake.intake.oracle import (
+    KNOWN_MANUAL_REVIEW_GATES,
+    KNOWN_MISLABELED_MIRROR_KEYS,
+    detect_pii_zip_members,
+)
+from r2_silver_intake.intake.registry import (
+    AdapterRoute,
+    canonical_header_sig,
+    default_adapter_specs,
+    detect_pii_columns,
+    route_probe_record,
+)
+from r2_silver_intake.intake.writers import write_schema_catalog
+
+DEFAULT_PEEK_BYTES: int = 65_536
+MIN_INTAKE_FREE_DISK_GIB: float = 22.0
+_XML_ROOT_RE = re.compile(r"<([A-Za-z_][A-Za-z0-9_:\-]*)\b")
+_HTML_GATE_RE = re.compile(r"<!doctype\s+html|<html\b", re.I)
+_DOMINION_4ROW_TOKENS = ("cast vote record", "tabulator", "batch", "record id", "precinct")
+_ESS_HEADER_TOKENS = ("cast vote record", "precinct", "ballot style")
+_SUBTOTAL_RE = re.compile(r"^(total|subtotal|grand\s+total)\b", re.I)
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    """One deterministic schema-catalog row per raw object (zero raw voter data)."""
+
+    r2_key: str
+    sha256: str
+    source_group: str
+    source_slug: str
+    license_class: str
+    stored_bytes: int
+    raw_bytes: int
+    declared_ext: str
+    detected_format: str
+    encoding: str
+    delimiter: str
+    has_bom: bool
+    header_row_index: int
+    header_row_span: int
+    col_count: int
+    header_sig: str
+    columns_json: str
+    vendor_hint: str
+    quarantine_reason: str
+    pii_columns_json: str
+    route: AdapterRoute
+    source_trust: str
+    sample_preview: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _declared_ext(key: str) -> str:
+    name = key.rsplit("/", 1)[-1].lower()
+    if name.endswith(".tar.gz"):
+        return ".tar.gz"
+    if name.endswith(".gz"):
+        base = name[:-3]
+        if "." in base:
+            return "." + base.rsplit(".", 1)[1] + ".gz"
+        return ".gz"
+    if ".part" in name:
+        return ".partNNN"
+    if "." in name:
+        return "." + name.rsplit(".", 1)[1]
+    return ""
+
+
+def _infer_source_trust(r2_key: str, source_group: str) -> str:
+    low = f"{r2_key} {source_group}".lower()
+    if "votedatabase" in low or "hcr_mirror" in low or "activist" in low:
+        return "unverified_third_party_mirror"
+    if any(t in low for t in ("openelections", "medsl", "fairvote", "rdh", "census", "eac")):
+        return "civic_or_academic_reference"
+    return "official_or_primary"
+
+
+def _decompress_gzip_prefix(raw: bytes, max_out: int = DEFAULT_PEEK_BYTES) -> bytes:
+    """Decompress the start of a possibly-truncated gzip stream cleanly."""
+    try:
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out = dec.decompress(raw, max_out)
+        if out:
+            return out
+    except zlib.error:
+        pass
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+            return gz.read(max_out)
+    except (OSError, EOFError, zlib.error):
+        return b""
+
+
+_NON_TABULAR_TEXT_EXTS: frozenset[str] = frozenset(
+    {".qmd", ".md", ".markdown", ".log", ".py", ".yml", ".yaml", ".js", ".css", ".sh", ".sql", ".r"}
+)
+_PROSE_KEY_MARKERS = ("documentation", "codebook", "_doc.txt", "readme", "write_up", "write-up")
+_SANITIZE_HOME_RE = re.compile("/" + "(?:Users|home)" + r"/[^\s\"'<>]+")
+_SANITIZE_TMP_RE = re.compile("/" + "(?:private/)?" + "tmp" + r"(?:/[^\s\"'<>]*)?")
+_SANITIZE_DOT_RE = re.compile(r"\." + "(?:gemini|anti" + "gravity)" + r"(?:\b|/[^\s\"'<>]*)")
+_SANITIZE_TILDE_RE = re.compile("~" + r"/[^\s\"'<>]*")
+_SANITIZE_SECRET_RE = re.compile(r"(?:R2_ADMIN_TOKEN|API_GOV)\s*=\s*\S+")
+
+
+def sanitize_preview_text(text: str) -> str:
+    """Redact any local host paths or inline secrets from probed preview strings."""
+    if not text:
+        return ""
+    out = _SANITIZE_HOME_RE.sub("<REDACTED_LOCAL_PATH>", text)
+    out = _SANITIZE_TMP_RE.sub("<REDACTED_TMP_PATH>", out)
+    out = _SANITIZE_DOT_RE.sub("<REDACTED_DOT_DIR>", out)
+    out = _SANITIZE_TILDE_RE.sub("<REDACTED_HOME_PATH>", out)
+    out = _SANITIZE_SECRET_RE.sub("<REDACTED_SECRET>", out)
+    return out
+
+
+def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
+    """Detect true container/payload format from magic bytes before trusting extensions."""
+    low_key = r2_key.lower()
+    if low_key.endswith(".parquet") or data[:4] == b"PAR1":
+        return "parquet"
+    if data[:4] == b"%PDF":
+        return "pdf"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    if data[:3] == b"BZh":
+        return "bzip2"
+    if data[:16] == b"SQLite format 3\x00":
+        return "sqlite"
+    if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return "xls"
+    if data[:4] in (b"PK\x03\x04", b"PK00"):
+        # Distinguish OOXML (.xlsx/.docx) from generic/spanned ZIP via ZipFile when available.
+        if low_key.endswith((".xlsx", ".xlsm")):
+            return "xlsx"
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                names = set(zf.namelist())
+                if "xl/workbook.xml" in names:
+                    return "xlsx"
+                if "word/document.xml" in names:
+                    return "docx"
+        except zipfile.BadZipFile:
+            pass
+        return "zip"
+    if data[:2] == b"\x1f\x8b":
+        if low_key.endswith(".tar.gz") or low_key.endswith(".tgz"):
+            return "tar.gz"
+        inner = _decompress_gzip_prefix(data, max_out=8192)
+        if len(inner) >= 262 and inner[257:262] == b"ustar":
+            return "tar.gz"
+        if inner:
+            inner_key = low_key[:-3] if low_key.endswith(".gz") else low_key
+            return sniff_magic_format(inner, inner_key)
+        return "gzip"
+    if len(data) >= 262 and data[257:262] == b"ustar":
+        return "tar"
+
+    # Guard against raw binary payloads (e.g., .rds, .dta, .gpkg), while permitting UTF-16 BOM text.
+    is_utf16_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    sample_head = data[:4096]
+    if not is_utf16_bom and sample_head and (sample_head.count(b"\x00") / len(sample_head)) > 0.005:
+        return "binary"
+
+    if is_utf16_bom:
+        try:
+            decoded_head = sample_head.decode("utf-16", errors="ignore").encode("utf-8")
+            sample_head = decoded_head
+        except UnicodeDecodeError:
+            return "binary"
+
+    # Text-based formats
+    stripped = sample_head.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped[:1] in (b"{", b"["):
+        if b'"FeatureCollection"' in sample_head or b"'FeatureCollection'" in sample_head:
+            return "geojson"
+        return "json"
+    if stripped.startswith(b"<?xml") or (
+        stripped[:1] == b"<" and not _HTML_GATE_RE.search(stripped[:256].decode("utf-8", "ignore"))
+    ):
+        return "xml"
+    if _HTML_GATE_RE.search(stripped[:512].decode("utf-8", "ignore")):
+        return "html"
+
+    # Do not misclassify Markdown/Quarto prose, LaTeX, codebooks, logs, or source code as CSV.
+    dec_ext = _declared_ext(r2_key)
+    if dec_ext in _NON_TABULAR_TEXT_EXTS:
+        return "text_doc"
+    if any(m in low_key for m in _PROSE_KEY_MARKERS) or stripped.startswith(
+        (b"\\section", b"\\subsection")
+    ):
+        return "text_doc"
+
+    if b"," in sample_head or b"\t" in sample_head or b"|" in sample_head:
+        if sample_head.count(b"\t") > sample_head.count(b",") and sample_head.count(b"\t") >= 2:
+            return "tsv"
+        return "csv"
+    return "binary"
+
+
+def _row_looks_header(cells: Sequence[str]) -> float:
+    """Score a candidate row as a table header (inspired by CleverCSV row-pattern scoring)."""
+    non_empty = [c.strip() for c in cells if c.strip()]
+    if len(non_empty) < 2:
+        return -1.0
+    alpha = sum(1 for c in non_empty if any(ch.isalpha() for ch in c))
+    numeric = sum(1 for c in non_empty if re.fullmatch(r"[\-+]?[\d,]+(\.\d+)?%?", c) is not None)
+    unique_ratio = len(set(c.lower() for c in non_empty)) / len(non_empty)
+    fill_ratio = len(non_empty) / max(len(cells), 1)
+    return (
+        (alpha / len(non_empty)) * 2.0
+        + unique_ratio
+        + fill_ratio
+        - (numeric / len(non_empty)) * 2.0
+    )
+
+
+def sniff_csv_header_and_dialect(
+    text: str,
+) -> tuple[str, int, int, list[str], str]:
+    """Detect delimiter, header row index, header span (1 or 4), columns, and vendor hint.
+
+    Returns ``(delimiter, header_row_index, header_row_span, columns, vendor_hint)``.
+    """
+    sample_lines = [ln for ln in text.splitlines()[:25] if ln != ""]
+    if not sample_lines:
+        return (",", 0, 1, [], "")
+
+    # Score candidate delimiters strictly by modal column count consistency.
+    best_delim = ","
+    best_score = -1.0
+    for delim in (",", "\t", "|", ";"):
+        counts = []
+        for ln in sample_lines[:12]:
+            try:
+                counts.append(len(next(csv.reader([ln], delimiter=delim))))
+            except csv.Error:
+                counts.append(0)
+        if not counts:
+            continue
+        modal_cnt, freq = Counter(counts).most_common(1)[0]
+        if modal_cnt >= 2:
+            score = freq * 2.0 + min(modal_cnt, 40) * 0.05
+            if score > best_score:
+                best_score = score
+                best_delim = delim
+
+    parsed_rows: list[list[str]] = []
+    for ln in sample_lines[:15]:
+        try:
+            parsed_rows.append(next(csv.reader([ln], delimiter=best_delim)))
+        except csv.Error:
+            parsed_rows.append([])
+
+    # Detect Dominion 4-row CVR CSV export across rows 2..5 (some exports start CvrNumber on row 3
+    # or row 4, e.g., NV Clark/Washoe/Mariposa CA). Guard against Clarity summary CSVs.
+    if len(parsed_rows) >= 4:
+        r1_low = " ".join(c.lower() for c in parsed_rows[1][:12])
+        r0_non_empty = sum(1 for c in parsed_rows[0] if c.strip())
+        r1_has_vote_for_eq = "vote for=" in r1_low
+        r1_has_numeric = sum(
+            1 for c in parsed_rows[1][:12] if re.fullmatch(r"[\d,]+(\.\d+)?", c.strip())
+        )
+        cvr_meta_row_idx = next(
+            (
+                idx
+                for idx in range(2, min(6, len(parsed_rows)))
+                if any(
+                    tok in " ".join(c.lower() for c in parsed_rows[idx][:12])
+                    for tok in ("cast vote record", "cvrnumber", "tabulatornum", "imprintedid")
+                )
+            ),
+            None,
+        )
+        if (r1_has_vote_for_eq and r1_has_numeric <= 1) or (
+            cvr_meta_row_idx is not None and r0_non_empty <= 5 and r1_has_numeric <= 1
+        ):
+            meta_row = (
+                parsed_rows[cvr_meta_row_idx] if cvr_meta_row_idx is not None else parsed_rows[4]
+            )
+            r4_cols = [c.strip() for c in meta_row if c.strip()][:8]
+            cols = [c.strip() for c in parsed_rows[1] if c.strip()][:64]
+            if not cols:
+                cols = r4_cols
+            return (best_delim, 0, max(cvr_meta_row_idx or 4, 3), cols, "dominion_csv_4row")
+
+    # Otherwise pick the best-scoring header row in lines 0..11.
+    best_idx = 0
+    best_hdr_score = -999.0
+    for idx, row in enumerate(parsed_rows[:12]):
+        sc = _row_looks_header(row)
+        # Mild preference for earlier rows on ties.
+        sc -= idx * 0.02
+        if sc > best_hdr_score:
+            best_hdr_score = sc
+            best_idx = idx
+
+    cols = [c.strip() for c in parsed_rows[best_idx] if c.strip()]
+    joined_low = " ".join(c.lower() for c in cols[:15])
+    vendor = ""
+    if (
+        all(tok in joined_low for tok in ("cast vote record", "precinct"))
+        and "ballot style" in joined_low
+    ):
+        vendor = "ess_cvr_csv"
+    elif "cast vote record" in joined_low and any(
+        tok in joined_low for tok in ("tabulator", "batch")
+    ):
+        vendor = "dominion_csv_flat"
+    elif all(tok in joined_low for tok in ("county", "precinct", "office", "votes")):
+        vendor = "openelections_or_precinct_csv"
+    elif _SUBTOTAL_RE.match(cols[0]) if cols else False:
+        vendor = "subtotal_preamble"
+
+    return (best_delim, best_idx, 1, cols, vendor)
+
+
+def _sniff_json(text: str) -> tuple[list[str], str]:
+    """Extract top-level JSON keys or array-of-objects keys + vendor hint."""
+    stripped = text.lstrip("\ufeff \t\r\n")
+    # Try exact parse first; fallback to regex key peek on truncated samples.
+    try:
+        obj = json.loads(stripped)
+    except json.JSONDecodeError:
+        keys = sorted(set(re.findall(r'"([A-Za-z_][A-Za-z0-9_]{1,40})"\s*:', stripped[:8192])))[:40]
+        low = " ".join(k.lower() for k in keys)
+        vendor = _infer_json_vendor(low)
+        return (keys, vendor)
+
+    if isinstance(obj, dict):
+        keys = [str(k) for k in list(obj.keys())[:64]]
+        if obj.get("type") == "FeatureCollection" and "features" in obj:
+            props = []
+            feats = obj.get("features") or []
+            if feats and isinstance(feats[0], dict):
+                props = [str(k) for k in list((feats[0].get("properties") or {}).keys())[:48]]
+            return (props or keys, "geojson")
+        vendor = _infer_json_vendor(" ".join(k.lower() for k in keys))
+        return (keys, vendor)
+    if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+        keys = [str(k) for k in list(obj[0].keys())[:64]]
+        vendor = _infer_json_vendor(" ".join(k.lower() for k in keys))
+        return (keys, vendor)
+    return ([], "")
+
+
+def _infer_json_vendor(keys_low: str) -> str:
+    if all(t in keys_low for t in ("countyname", "contestname", "choicetotalvotes")):
+        return "az_cdn_json"
+    if any(t in keys_low for t in ("ballotinternaluuid", "expected_ballots")):
+        return "macomb_ballot_verifier_jsonl"
+    # Check Dominion JSON CVRs before EnhancedVoting because Dominion cards also carry "Contests".
+    if any(
+        t in keys_low for t in ("sessions", "tabulatorid", "castvoterecords", "precinctportionid")
+    ):
+        return "dominion_json_cvr"
+    if any(
+        t in keys_low
+        for t in ("ballotitems", "groupresults", "precinctsreporting", "electoralgroups")
+    ):
+        return "enhancedvoting_json"
+    if "featurecollection" in keys_low or ("geometry" in keys_low and "properties" in keys_low):
+        return "geojson"
+    return ""
+
+
+def _sniff_xml(text: str) -> tuple[list[str], str]:
+    m = _XML_ROOT_RE.search(text.lstrip("\ufeff \t\r\n")[:2048].replace("<?xml", "   "))
+    root = m.group(1) if m else ""
+    rl = root.lower()
+    if rl == "electionresult":
+        return ([root], "clarity_xml")
+    if "castvoterecord" in rl or rl in ("cvr", "batch", "hartcvr"):
+        return ([root], "hart_verity_xml")
+    return ([root] if root else [], "")
+
+
+def _detect_encoding_bytes(data: bytes) -> tuple[str, bool]:
+    if data.startswith(b"\xef\xbb\xbf"):
+        return ("utf-8-sig", True)
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return ("utf-16", True)
+    try:
+        data.decode("utf-8")
+        return ("utf-8", False)
+    except UnicodeDecodeError:
+        return ("cp1252", False)
+
+
+def _known_quarantine_reason(
+    r2_key: str,
+    extra_quarantine_keys: Mapping[str, str] | None = None,
+) -> str:
+    if r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
+        return KNOWN_MISLABELED_MIRROR_KEYS[r2_key][0]
+    if r2_key in KNOWN_MANUAL_REVIEW_GATES:
+        return KNOWN_MANUAL_REVIEW_GATES[r2_key][0]
+    if extra_quarantine_keys and r2_key in extra_quarantine_keys:
+        return str(extra_quarantine_keys[r2_key])
+    return ""
+
+
+def probe_bytes_sample(
+    data: bytes,
+    *,
+    r2_key: str,
+    sha256: str,
+    source_group: str = "",
+    source_slug: str = "",
+    license_class: str = "open_academic_civic",
+    stored_bytes: int | None = None,
+    raw_bytes: int | None = None,
+    local_pdf_path: Path | None = None,
+    extra_quarantine_keys: Mapping[str, str] | None = None,
+) -> ProbeResult:
+    """Profile one raw object from a bounded sample (never decodes multi-GB payloads)."""
+    s_bytes = len(data) if stored_bytes is None else int(stored_bytes)
+    r_bytes = s_bytes if raw_bytes is None else int(raw_bytes)
+    dec_ext = _declared_ext(r2_key)
+    trust = _infer_source_trust(r2_key, source_group)
+    quarantine = _known_quarantine_reason(r2_key, extra_quarantine_keys)
+
+    detected_fmt = sniff_magic_format(data, r2_key)
+    encoding = ""
+    has_bom = False
+    delim = ""
+    hdr_idx = 0
+    hdr_span = 1
+    cols: list[str] = []
+    vendor = ""
+    preview = ""
+
+    # Unwrap gzip prefix for text sniffing
+    inspect_bytes = data
+    if data[:2] == b"\x1f\x8b" and detected_fmt not in ("tar.gz", "parquet"):
+        unpacked = _decompress_gzip_prefix(data, max_out=DEFAULT_PEEK_BYTES)
+        if unpacked:
+            inspect_bytes = unpacked
+
+    if detected_fmt in ("csv", "tsv"):
+        encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
+        text = inspect_bytes.decode(encoding, errors="replace")
+        delim, hdr_idx, hdr_span, cols, vendor = sniff_csv_header_and_dialect(text)
+        preview = " | ".join(text.splitlines()[:2])[:240]
+    elif detected_fmt in ("json", "geojson"):
+        encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
+        text = inspect_bytes.decode(encoding, errors="replace")
+        cols, vendor = _sniff_json(text)
+        if not vendor and "az_cdn" in r2_key.lower():
+            vendor = "az_cdn_json"
+        if vendor == "geojson":
+            detected_fmt = "geojson"
+        preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
+    elif detected_fmt == "xml":
+        encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
+        text = inspect_bytes.decode(encoding, errors="replace")
+        cols, vendor = _sniff_xml(text)
+        preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
+    elif detected_fmt == "zip":
+        low_key = r2_key.lower()
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                names = zf.namelist()
+                pii_mem = detect_pii_zip_members(names)
+                if pii_mem and not quarantine:
+                    quarantine = f"PII_REVIEW_REQUIRED:{','.join(pii_mem[:3])}"
+                preview = f"zip({len(names)}): " + ", ".join(names[:5])[:200]
+                for n in names:
+                    nl = n.lower()
+                    if nl.endswith(".xml") and "detail.xml" in nl:
+                        vendor = "clarity_xml"
+                        cols = ["ElectionResult"]
+                        break
+                    if nl.endswith("detail.txt") or nl.endswith("detail.xls"):
+                        vendor = "clarity_detail_zip"
+                        cols = [nl]
+                        break
+                    if nl.endswith(".csv"):
+                        with zf.open(n) as f:
+                            txt = f.read(16_384).decode("utf-8", errors="replace")
+                        delim, hdr_idx, hdr_span, cols, vendor = sniff_csv_header_and_dialect(txt)
+                        if "clarity" in low_key and "summary" in low_key:
+                            vendor = "clarity_summary_csv"
+                        break
+        except zipfile.BadZipFile:
+            preview = "zip_prefix_only"
+            if "detailxml" in low_key:
+                vendor = "clarity_xml"
+                cols = ["ElectionResult"]
+            elif "clarity" in low_key and "summary" in low_key:
+                vendor = "clarity_summary_csv"
+            elif "clarity" in low_key and ("detailtxt" in low_key or "detailxls" in low_key):
+                vendor = "clarity_detail_zip"
+    elif detected_fmt == "pdf":
+        preview = "pdf"
+        if local_pdf_path is not None and local_pdf_path.is_file():
+            try:
+                proc = subprocess.run(
+                    ["pdftotext", "-l", "3", str(local_pdf_path), "-"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                txt = (proc.stdout or "").strip()
+                if len(txt) < 150:
+                    vendor = "pdf_scanned_needs_ocr"
+                else:
+                    vendor = "pdf_text"
+                    preview = txt[:240].replace("\n", " ")
+            except (FileNotFoundError, subprocess.TimeoutExpired):
+                vendor = "pdf_unprobed"
+
+    pii_cols = detect_pii_columns(cols, entity_grain="voter_aggregate")
+    sig = canonical_header_sig(cols)
+
+    route_input: dict[str, object] = {
+        "r2_key": r2_key,
+        "detected_format": detected_fmt,
+        "license_class": license_class,
+        "quarantine_reason": quarantine,
+        "vendor_hint": vendor,
+        "header_row_span": hdr_span,
+        "has_pii_columns": bool(pii_cols),
+    }
+    route = route_probe_record(route_input)
+
+    return ProbeResult(
+        r2_key=r2_key,
+        sha256=sha256,
+        source_group=source_group,
+        source_slug=source_slug,
+        license_class=license_class,
+        stored_bytes=s_bytes,
+        raw_bytes=r_bytes,
+        declared_ext=dec_ext,
+        detected_format=detected_fmt,
+        encoding=encoding,
+        delimiter=delim,
+        has_bom=has_bom,
+        header_row_index=hdr_idx,
+        header_row_span=hdr_span,
+        col_count=len(cols),
+        header_sig=sig,
+        columns_json=json.dumps([sanitize_preview_text(c) for c in cols]),
+        vendor_hint=vendor,
+        quarantine_reason=sanitize_preview_text(quarantine),
+        pii_columns_json=json.dumps(pii_cols),
+        route=route,
+        source_trust=trust,
+        sample_preview=sanitize_preview_text(preview),
+    )
+
+
+def probe_local_file(
+    path: Path,
+    *,
+    r2_key: str | None = None,
+    sha256: str = "",
+    source_group: str = "",
+    source_slug: str = "",
+    license_class: str = "open_academic_civic",
+) -> ProbeResult:
+    """Probe a local file by reading at most ``DEFAULT_PEEK_BYTES`` (or full ZIP central dir)."""
+    p = Path(path)
+    sz = p.stat().st_size
+    with p.open("rb") as f:
+        head = f.read(DEFAULT_PEEK_BYTES)
+    # For modest ZIPs (<= 5 MiB), pass full bytes so central directory + first CSV member peek work.
+    if head[:4] == b"PK\x03\x04" and sz <= 5 * 1024 * 1024:
+        head = p.read_bytes()
+    return probe_bytes_sample(
+        head,
+        r2_key=r2_key or p.name,
+        sha256=sha256,
+        source_group=source_group,
+        source_slug=source_slug,
+        license_class=license_class,
+        stored_bytes=sz,
+        raw_bytes=sz,
+        local_pdf_path=p if head[:4] == b"%PDF" else None,
+    )
+
+
+def probe_manifest_entries(
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    fetch_sample_fn: Any,
+    out_parquet: Path,
+    unmapped_json: Path | None = None,
+    min_free_gib: float = MIN_INTAKE_FREE_DISK_GIB,
+    max_workers: int = 1,
+    checkpoint_jsonl: Path | None = None,
+    extra_quarantine_keys: Mapping[str, str] | None = None,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Deduplicate manifest entries by SHA-256, skip non-intake tiers, emit schema catalog."""
+    assert_disk_headroom(out_parquet.parent, min_free_gib=min_free_gib)
+    specs = default_adapter_specs()
+    seen_sha: set[str] = set()
+    rows_by_idx: dict[int, dict[str, Any]] = {}
+    route_counts: Counter[str] = Counter()
+
+    cached_by_key_sha: dict[tuple[str, str], dict[str, Any]] = {}
+    if checkpoint_jsonl is not None and checkpoint_jsonl.is_file():
+        for raw_line in checkpoint_jsonl.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ck = (str(obj.get("r2_key") or ""), str(obj.get("sha256") or ""))
+            if ck[0] and obj.get("detected_format") != "probe_error":
+                cached_by_key_sha[ck] = obj
+
+    to_fetch: list[tuple[int, str, str, str, str, str, int, int]] = []
+
+    for idx, entry in enumerate(entries):
+        r2_key = str(entry.get("r2_key") or "")
+        sha = str(entry.get("sha256") or "")
+        s_group = str(entry.get("source_group") or "")
+        s_slug = str(entry.get("source_slug") or "")
+        lic = str(entry.get("license_class") or "open_academic_civic")
+        s_bytes = int(entry.get("bytes") or 0)
+        r_bytes = int(entry.get("raw_bytes") or s_bytes)
+        is_chunked = bool(entry.get("chunked_manifest"))
+        q_reason = _known_quarantine_reason(r2_key, extra_quarantine_keys)
+
+        # Cheap metadata-only skip check BEFORE fetching any bytes!
+        pre_route = route_probe_record(
+            {
+                "r2_key": r2_key,
+                "detected_format": "parquet" if r2_key.lower().endswith(".parquet") else "",
+                "license_class": lic,
+                "quarantine_reason": q_reason,
+                "vendor_hint": "",
+                "header_row_span": 1,
+                "has_pii_columns": False,
+                "chunked_manifest": is_chunked,
+            },
+            specs=specs,
+        )
+        if pre_route in (
+            "skip_control_plane",
+            "skip_already_parquet",
+            "skip_ballot_image_parts",
+            "quarantine_mislabel",
+            "quarantine_pii_restricted",
+            "pdf_needs_ocr",
+        ):
+            rec = ProbeResult(
+                r2_key=r2_key,
+                sha256=sha,
+                source_group=s_group,
+                source_slug=s_slug,
+                license_class=lic,
+                stored_bytes=s_bytes,
+                raw_bytes=r_bytes,
+                declared_ext=_declared_ext(r2_key),
+                detected_format=(
+                    "parquet"
+                    if pre_route == "skip_already_parquet"
+                    else ("pdf" if pre_route == "pdf_needs_ocr" else "skipped")
+                ),
+                encoding="",
+                delimiter="",
+                has_bom=False,
+                header_row_index=0,
+                header_row_span=1,
+                col_count=0,
+                header_sig="",
+                columns_json="[]",
+                vendor_hint="pdf_scanned_needs_ocr" if pre_route == "pdf_needs_ocr" else "",
+                quarantine_reason=q_reason,
+                pii_columns_json="[]",
+                route=pre_route,
+                source_trust=_infer_source_trust(r2_key, s_group),
+                sample_preview="",
+            )
+            rows_by_idx[idx] = rec.to_dict()
+            continue
+
+        if sha and sha in seen_sha:
+            continue
+        if sha:
+            seen_sha.add(sha)
+
+        cached = cached_by_key_sha.get((r2_key, sha))
+        if cached is not None:
+            rows_by_idx[idx] = cached
+            continue
+
+        to_fetch.append((idx, r2_key, sha, s_group, s_slug, lic, s_bytes, r_bytes))
+
+    def _fetch_and_probe(
+        task: tuple[int, str, str, str, str, str, int, int],
+    ) -> tuple[int, dict[str, Any]]:
+        idx, r2_key, sha, s_group, s_slug, lic, s_bytes, r_bytes = task
+        try:
+            sample = fetch_sample_fn(r2_key, DEFAULT_PEEK_BYTES)
+            rec = probe_bytes_sample(
+                sample,
+                r2_key=r2_key,
+                sha256=sha,
+                source_group=s_group,
+                source_slug=s_slug,
+                license_class=lic,
+                stored_bytes=s_bytes,
+                raw_bytes=r_bytes,
+                extra_quarantine_keys=extra_quarantine_keys,
+            )
+            return idx, rec.to_dict()
+        except Exception as exc:
+            err_rec = ProbeResult(
+                r2_key=r2_key,
+                sha256=sha,
+                source_group=s_group,
+                source_slug=s_slug,
+                license_class=lic,
+                stored_bytes=s_bytes,
+                raw_bytes=r_bytes,
+                declared_ext=_declared_ext(r2_key),
+                detected_format="probe_error",
+                encoding="",
+                delimiter="",
+                has_bom=False,
+                header_row_index=0,
+                header_row_span=1,
+                col_count=0,
+                header_sig="",
+                columns_json="[]",
+                vendor_hint="",
+                quarantine_reason=f"PROBE_ERROR:{type(exc).__name__}:{str(exc)[:120]}",
+                pii_columns_json="[]",
+                route="unmapped",
+                source_trust=_infer_source_trust(r2_key, s_group),
+                sample_preview="",
+            )
+            return idx, err_rec.to_dict()
+
+    if to_fetch:
+        ckpt_fh = None
+        if checkpoint_jsonl is not None:
+            checkpoint_jsonl.parent.mkdir(parents=True, exist_ok=True)
+            ckpt_fh = checkpoint_jsonl.open("a", encoding="utf-8")
+        try:
+            if max_workers <= 1:
+                for task in to_fetch:
+                    idx, row_dict = _fetch_and_probe(task)
+                    rows_by_idx[idx] = row_dict
+                    if ckpt_fh is not None:
+                        ckpt_fh.write(json.dumps(row_dict, sort_keys=True) + "\n")
+                        ckpt_fh.flush()
+            else:
+                workers = max(1, min(int(max_workers), len(to_fetch)))
+                done_n = 0
+                total_n = len(to_fetch)
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    # Submit in bounded batches so pool shutdown never stalls on giant queues.
+                    batch_sz = max(workers * 16, 128)
+                    for start in range(0, total_n, batch_sz):
+                        batch = to_fetch[start : start + batch_sz]
+                        futs = [pool.submit(_fetch_and_probe, task) for task in batch]
+                        for fut in as_completed(futs):
+                            idx, row_dict = fut.result()
+                            rows_by_idx[idx] = row_dict
+                            done_n += 1
+                            if ckpt_fh is not None:
+                                ckpt_fh.write(json.dumps(row_dict, sort_keys=True) + "\n")
+                                ckpt_fh.flush()
+                        if done_n % 500 < batch_sz or done_n == total_n:
+                            print(
+                                f"[schema_probe] {done_n}/{total_n} fetched "
+                                f"({len(cached_by_key_sha)} cached)",
+                                flush=True,
+                            )
+        finally:
+            if ckpt_fh is not None:
+                ckpt_fh.close()
+
+    rows = [rows_by_idx[i] for i in sorted(rows_by_idx)]
+    for r in rows:
+        r["sample_preview"] = sanitize_preview_text(str(r.get("sample_preview") or ""))
+        r["quarantine_reason"] = sanitize_preview_text(str(r.get("quarantine_reason") or ""))
+        r["columns_json"] = sanitize_preview_text(str(r.get("columns_json") or "[]"))
+        route_counts[str(r["route"])] += 1
+
+    df = pd.DataFrame(rows)
+    write_schema_catalog(df, out_parquet)
+
+    if unmapped_json is not None:
+        unmapped_clusters: Counter[tuple[str, str, str]] = Counter()
+        for r in rows:
+            if r["route"] == "unmapped" or not r["vendor_hint"]:
+                if r["route"] in ("tabular", "json_enr", "excel", "unmapped"):
+                    unmapped_clusters[(r["route"], r["detected_format"], r["header_sig"])] += 1
+        payload = {
+            "total_probed": len(rows),
+            "by_route": dict(sorted(route_counts.items())),
+            "top_header_clusters": [
+                {"route": k[0], "detected_format": k[1], "header_sig": k[2], "count": v}
+                for k, v in unmapped_clusters.most_common(50)
+            ],
+        }
+        unmapped_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    return df, dict(route_counts)
