@@ -37,6 +37,8 @@ CHECKS = (
     "survey_moved_lists",
     "survey_proven_totals",
     "survey_own_sums",
+    "survey_filed_again",
+    "survey_traded_answers",
 )
 IN_2016 = """"Year" = 2016 AND question"""
 OFFICE = f"""place = 30 AND {IN_2016}"""
@@ -50,7 +52,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
         CREATE TABLE filed AS
           SELECT place, survey_year AS "Year", question,
             concat_ws('|', survey_year, 'AL', lpad(CAST(place AS VARCHAR), 5, '0'), 'OFFICE ' || place, '1') AS eavs_row_id,
-            round(exp(9 + place * place * 7 % 41 / 10.0) * share / 1000 * (1 + (place * 13 + survey_year) % 7 / 100.0)) AS number
+            round(exp(11 + place * place * 7 % 41 / 10.0) * share / 1000 * (1 + (place * 13 + survey_year) % 17 / 240.0)) AS number
           FROM range(40) AS list (place),
             (SELECT unnest([2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022]) AS survey_year),
             (SELECT unnest({list(SHARES)}) AS question, unnest({list(SHARES.values())}) AS share);
@@ -70,7 +72,12 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
 
 def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
     """What the check says is wrong: the reading or question, and for one office also the question."""
-    columns = {"survey_odd_offices": slice(3, 5), "survey_odd_states": slice(2, 4)}
+    columns = {
+        "survey_odd_offices": slice(3, 5),
+        "survey_odd_states": slice(2, 4),
+        "survey_filed_again": slice(0, 1),
+        "survey_traded_answers": slice(0, 2),
+    }
     return {row[columns.get(check, slice(2, 3))] for row in wrong_rows(con, check)}
 
 
@@ -239,3 +246,59 @@ def test_a_total_fits_the_parts_of_its_own_office(mistake, mark, wrong):
       INSERT INTO survey_numbers SELECT place, "Year", 'turnout_ed', eavs_row_id, sum(CASE question WHEN 'turnout_tot' THEN number - floor(number / 4) ELSE -number END)
         FROM filed WHERE question IN ('turnout_tot', 'turnout_uocava') GROUP BY place, "Year", eavs_row_id"""
     assert found(state(f"{adds_up}; {mistake}", mark), "survey_own_sums") == wrong
+
+
+def last_time(where: str) -> str:
+    """The numbers of 2012, filed again in 2016."""
+    return f"""UPDATE survey_numbers SET number = filed.number FROM filed
+      WHERE filed.question = survey_numbers.question AND filed.place = survey_numbers.place
+        AND filed."Year" = 2012 AND survey_numbers."Year" = 2016 AND survey_numbers.question = 'reg_dup' AND {where}"""
+
+
+@pytest.mark.parametrize(
+    ("offices", "wrong"),
+    [
+        ("true", {("reg_dup",)}),
+        # Most offices changed the old number a little.
+        ("filed.place % 3 > 0", {("reg_dup",)}),
+        ("filed.place = 30", set()),
+    ],
+)
+def test_a_state_may_not_file_an_old_answer_again(offices, wrong):
+    changed = "UPDATE survey_numbers SET number = round(number * 1.01) WHERE \"Year\" = 2016 AND question = 'reg_dup' AND place % 2 = 0"
+    assert found(state(f"{last_time(offices)}; {changed}"), "survey_filed_again") == wrong
+
+
+def traded(where: str, one: str, other: str) -> str:
+    return f"""UPDATE survey_numbers SET number = filed.number FROM filed
+      WHERE filed.eavs_row_id = survey_numbers.eavs_row_id AND survey_numbers."Year" = 2016 AND survey_numbers.{where}
+        AND filed.question = CASE survey_numbers.question WHEN '{one}' THEN '{other}' WHEN '{other}' THEN '{one}' END"""
+
+
+@pytest.mark.parametrize(
+    ("offices", "pair", "wrong"),
+    [
+        # Far from each other, so one office is enough.
+        ("place = 30", ("mail_ret", "mail_rej_late"), {30}),
+        # Closer to each other: chance in one office, but not in three.
+        ("place = 30", ("reg_valid", "reg_dup"), set()),
+        ("place IN (10, 20, 30)", ("reg_valid", "reg_dup"), {10, 20, 30}),
+    ],
+)
+def test_two_answers_of_an_office_may_not_trade(offices, pair, wrong):
+    lines = {(f"2016|AL|{place:05d}|OFFICE {place}|1", min(pair)) for place in wrong}
+    assert {
+        line
+        for line in found(state(traded(offices, *pair)), "survey_traded_answers")
+        if line[1] == min(pair)
+    } == lines
+
+
+def test_a_marked_answer_has_not_traded():
+    mark = "INSERT INTO survey_corrections SELECT DISTINCT 'row', '2016|AL|00030|OFFICE 30', '^(mail_ret|mail_rej_late)$'"
+    assert (
+        found(
+            state(traded("place = 30", "mail_ret", "mail_rej_late"), mark), "survey_traded_answers"
+        )
+        == set()
+    )
