@@ -315,7 +315,12 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
 
 
 def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
-    monkeypatch.setitem(publish.CONTRACTS, "new_table", publish.CONTRACTS["dim_state"])
+    contract = publish.public_contract("survey_place_codes")  # read by ddk, so it has more in it
+    assert not contract.keys() & {"servers"}
+    assert not contract["schema"][0].keys() & {"quality", "customProperties"}
+    assert "transformLogic" not in json.dumps(contract)
+    contract["schema"][0]["dataGranularityDescription"] = "One office."
+    monkeypatch.setattr(publish, "public_contract", lambda name: contract)
     monkeypatch.setattr(
         publish,
         "contract_columns",
@@ -352,6 +357,7 @@ def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
     publish.add_tables(descriptor, concepts, added)
     table = descriptor["tables"][1]
     assert (table["catalog_id"], table["layer"]) == ("urn:x:dataset:new-table", "linked")
+    assert (table["title"], table["row_meaning"]) == (contract["name"], "One office.")
     assert table["contract"]["tags"] == ["waits"]
     assert descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"][1] == {
         "target": {"datasetId": "urn:x:dataset:new-table", "kind": "dataset"},
