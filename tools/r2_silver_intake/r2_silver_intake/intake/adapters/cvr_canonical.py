@@ -1923,14 +1923,19 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
             and any("precinct" in k for k in norm_set)
         ):
             return True
+        # 9. Unisyn OpenElect multi-record-type precinct summary export (Coles IL 2018-2021)
+        if {"recordtype", "source", "electionid"} <= norm_set and (
+            "precinctbysplit" in norm_set or "includespecialprecincts" in norm_set
+        ):
+            return True
 
-    # 9. GEMS Sovereign 24-col headerless precinct summary (Coles, Macon IL)
+    # 10. GEMS Sovereign 24-col headerless precinct summary (Coles, Macon IL)
     gems_hits = 0
     for r in rows[:6]:
         if (
             len(r) >= 20
             and r[1].strip().isdigit()
-            and r[3].strip().isdigit()
+            and (r[3].strip() == "" or r[3].strip().isdigit())
             and (
                 r[5].strip().lower() == "race statistics"
                 or r[4].strip() == "999999"

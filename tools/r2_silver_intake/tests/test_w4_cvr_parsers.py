@@ -976,3 +976,38 @@ def test_los_alamos_shifted_dominion_4row_header_and_version_col_bound(tmp_path:
     assert _row_is_dominion_version(far_row) is False
     late_row = ["Banner", ""] + [""] * 8 + ["5.4.17.5"]
     assert _row_is_dominion_version(late_row) is False
+
+
+def test_coles_gems_blank_col3_and_unisyn_summary_classification(tmp_path: Path) -> None:
+    gems_blank_col3 = (
+        '"",10,"CHARLESTON 1","",999999,"Race Statistics","",0,"NP","",0,"NP","",'
+        '999999,"Number of Precincts","",0,"NP","",999999,"Total","",1,\n'
+        '"",10,"CHARLESTON 1","",999999,"Race Statistics","",0,"NP","",0,"NP","",'
+        '999998,"Number of Precincts Reporting","",0,"NP","",999999,"Total","",1,\n'
+    )
+    unisyn_summary = (
+        '"#  RecordType","Source","Timestamp","SourceHost","ElectionID",'
+        '"IsPrimary","RunID","PrecinctBySplit","IncludeSpecialPrecincts"\n'
+        '"0","OE_TABULATOR_UNISYN","Thu Apr 05 11:03:17 CDT 2018","UVSOVS210",'
+        '"114","1","4","1","1"\n'
+    )
+    assert is_non_cvr_summary_or_log_csv(gems_blank_col3.splitlines(keepends=True)) is True
+    assert is_non_cvr_summary_or_log_csv(unisyn_summary.splitlines(keepends=True)) is True
+
+    zp = tmp_path / "Coles__Coles_County_2006-2021_CVRs.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("2007+feb+27+il+coles.txt", gems_blank_col3)
+        zf.writestr("2018+mar+20+il+coles.txt", unisyn_summary)
+        zf.writestr("2018+nov+6+il+coles.txt", unisyn_summary)
+        zf.writestr("2019+apr+2+il+coles.txt", unisyn_summary)
+        zf.writestr("2020+mar+17+il+coles.txt", unisyn_summary)
+    assert (
+        inspect_and_classify_zip(
+            zp,
+            r2_key=(
+                "raw/fetched-tier-bc/votedatabase_cvr_mirror/il/"
+                "Coles__Coles_County_2006-2021_CVRs.zip"
+            ),
+        )["kind"]
+        == "tabular_zip"
+    )
