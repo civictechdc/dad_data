@@ -98,6 +98,16 @@ def other_office(where: str, other: str) -> str:
         (f"UPDATE survey_numbers SET number = number * 30 WHERE {OFFICE} = 'confnotc_tot'", 0, ("more_than_the_voters", "confnotc_tot")),
         (f"UPDATE survey_numbers SET number = number * 60 WHERE {OFFICE} = 'reg_dup'", 0, ("more_than_the_voters", "reg_dup")),
         (f"UPDATE survey_numbers SET number = number / 1000 WHERE {IN_2016} = 'mail_ret'", 1, ("in_thousands", "mail_ret")),
+        (f"UPDATE survey_numbers SET number = number + 0.5 WHERE {OFFICE} = 'mail_ret'", 0, ("a_fraction", "mail_ret")),
+        (f"UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'remov_tot') WHERE {OFFICE} = 'remov_novote'", 0, ("part_is_the_total", "remov_novote")),
+        # The state's rejected ballots hold everything that was sent and not counted.
+        (
+            """UPDATE survey_numbers SET number = sent.number - counted.number FROM filed sent, filed counted
+              WHERE survey_numbers."Year" = 2016 AND survey_numbers.question = 'mail_rej_tot' AND sent.question = 'mail_trans_tot' AND counted.question = 'mail_count'
+                AND sent.eavs_row_id = survey_numbers.eavs_row_id AND counted.eavs_row_id = survey_numbers.eavs_row_id""",
+            1,
+            ("rejected_include_others", "mail_rej_tot"),
+        ),
         ("""DELETE FROM survey_numbers WHERE "Year" = 2016 AND number = 0""", 1, ("zeros_left_out", "all")),
         (
             """UPDATE survey_numbers SET number = filed.number FROM filed
@@ -162,3 +172,32 @@ def test_a_fitting_sum_proves_nothing_against_all_other_years():
     assert found(con, "survey_proven_totals") == set()
     seen = con.sql("SELECT is_marked, other_years_disagree FROM survey_proven_totals").fetchall()
     assert (True, True) in seen
+
+
+@pytest.mark.parametrize(("year", "states_like_it"), [("2016", 0), ("all", 3)])
+def test_one_question_under_another_counts_only_where_it_is_rare(year, states_like_it):
+    # Duplicate forms are the voters who died. In a question pair that is often equal, that is how states count.
+    years = "2016" if year == "2016" else 'filed."Year"'
+    mistake = f"""UPDATE survey_numbers SET number = filed.number FROM filed
+      WHERE survey_numbers.question = 'reg_dup' AND filed.question = 'remov_death' AND filed.eavs_row_id = survey_numbers.eavs_row_id AND survey_numbers."Year" = {years};
+      INSERT INTO survey_numbers SELECT place + 100, "Year", question, replace(eavs_row_id, '|AL|', '|GA|'), CASE question WHEN 'reg_dup' THEN number + 1 ELSE number END FROM filed"""
+    wrong = ("same_as_another_question", "reg_dup_and_remov_death") in found(
+        state(mistake), "survey_odd_states"
+    )
+    assert wrong == (states_like_it == 0)
+
+
+def test_sources_must_fit_their_total():
+    # The sources of new voters hold everyone who sent a form.
+    mistake = """INSERT INTO survey_numbers SELECT place, "Year", 'regnew_mail', eavs_row_id, CASE "Year" WHEN 2016 THEN number * 3 ELSE number END
+      FROM filed WHERE question = 'reg_valid'"""
+    assert found(state(mistake), "survey_odd_states") == {("sources_far_from_total", "reg_valid")}
+
+
+def test_poll_workers_worked_out_from_the_precincts():
+    mistake = """INSERT INTO survey_numbers SELECT place, "Year", 'precinct_tot', eavs_row_id, 3 + place FROM filed WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'pworker_tot', eavs_row_id, CASE "Year" WHEN 2016 THEN 5 * (3 + place) ELSE 4 * (3 + place) + place % 7 END
+      FROM filed WHERE question = 'regist_tot'"""
+    assert found(state(mistake), "survey_odd_states") == {
+        ("poll_workers_worked_out", "pworker_tot")
+    }

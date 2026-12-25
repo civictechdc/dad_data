@@ -91,6 +91,21 @@ readings AS (
       AND (numbers.number >= voters.registered
         OR (2 * numbers.number >= voters.registered AND numbers.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr'))))
   )
+  UNION ALL
+  SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
+  UNION ALL
+  -- The total filed as one of its parts, next to other parts.
+  SELECT whole.eavs_row_id, 'part_is_the_total', part.question, part.number, whole.parts
+  FROM (
+    SELECT total.eavs_row_id, totals.parts AS names, total.number, sum(part.number) AS parts, max(part.number) AS largest
+    FROM totals JOIN numbers total ON total.question = totals.total
+    JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
+      -- All-mail states file one voter under two ways of voting.
+      AND part.question <> 'turnout_allmail'
+    WHERE totals.total IN ('remov_tot', 'turnout_tot', 'confnotc_tot', 'mail_rej_tot', 'prov_rej_tot')
+    GROUP BY total.eavs_row_id, totals.parts, total.number
+  ) AS whole JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, whole.names) AND part.number = whole.number
+  WHERE whole.largest = whole.number AND whole.number >= 20 AND whole.parts - whole.number >= 20 AND 10 * whole.parts >= 11 * whole.number
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,

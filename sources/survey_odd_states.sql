@@ -35,6 +35,44 @@ steady AS (
   WHERE numbers.number > 0
   GROUP BY usual."State_Abbr", usual.office_code, usual.question, usual.number HAVING count(CASE WHEN 20 * numbers.number < usual.number THEN 1 END) <= 1
 ),
+-- A copy of another question's number in every office. Other states show whether two questions are the same by nature.
+countable AS (
+  SELECT "State_Abbr", "Year", office_code, question, section, number FROM numbers
+  WHERE number > 0 AND question NOT LIKE '%_oth%' AND "Year" >= 2006 AND question <> 'pworker_ed'
+    AND section IN ('reg', 'regnew', 'regdup', 'regrej', 'regtot', 'remov', 'confnotc', 'pworker', 'pollplace', 'trans', 'retrn')
+),
+pairs AS (
+  SELECT one."State_Abbr", one."Year", one.question, other.question AS other_question, count(*) AS offices,
+    count(CASE WHEN one.number = other.number THEN 1 END) AS same_offices, count(CASE WHEN one.number = other.number AND one.number >= 20 THEN 1 END) AS large_offices
+  FROM countable one JOIN countable other ON other."State_Abbr" = one."State_Abbr" AND other."Year" = one."Year" AND other.office_code = one.office_code
+    AND other.question > one.question
+  -- One section has parts and totals, which can be equal. New and all forms are equal where a state counts only new ones.
+  WHERE (one.section <> other.section OR one.question IN ('reg_dup', 'pworker_41to60', 'pworker_ev'))
+    AND NOT (one.section IN ('regnew', 'regdup', 'regrej') AND other.section = 'regtot') AND NOT (one.section = 'reg' AND one.question IN ('reg_rej', 'reg_prereg'))
+    AND NOT (one.section = 'pollplace' AND other.section = 'pollplace')
+    AND (one.section NOT IN ('trans', 'retrn') OR (one.question IN ('retrn_tot', 'retrn_oc') AND other.question = replace(one.question, 'retrn', 'trans')))
+  GROUP BY one."State_Abbr", one."Year", one.question, other.question HAVING count(*) >= 8
+),
+rare AS (
+  SELECT question, other_question FROM pairs GROUP BY question, other_question
+  HAVING count(CASE WHEN 20 * same_offices >= 19 * offices AND large_offices >= 5 THEN 1 END) <= 3 AND count(*) >= 10
+),
+-- The sources of the registration forms, next to the total they belong to.
+sources AS (
+  SELECT total."State_Abbr", total."Year", total.office_code, total.question, max(total.number) AS number, sum(part.number) AS parts, count(*) AS answers
+  FROM numbers total JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND total.question = replace(replace(replace(replace(part.section,
+    'regtot', 'reg_tot'), 'regnew', 'reg_valid'), 'regdup', 'reg_dup'), 'regrej', 'reg_rej')
+  WHERE part.section IN ('regtot', 'regnew', 'regdup', 'regrej') AND total.number > 0
+  GROUP BY total."State_Abbr", total."Year", total.office_code, total.question
+),
+mail_ballots AS (
+  SELECT "State_Abbr", "Year", eavs_row_id, max(CASE WHEN question = 'mail_rej_tot' THEN number END) AS rejected,
+    max(CASE WHEN question = 'mail_ret' THEN number END) - max(CASE WHEN question = 'mail_count' THEN number END) AS not_counted,
+    max(CASE WHEN question = 'mail_trans_tot' THEN number END) - max(CASE WHEN question = 'mail_count' THEN number END) AS sent_not_counted,
+    coalesce(max(CASE WHEN question = 'mail_undel' THEN number END), 0) + coalesce(max(CASE WHEN question = 'mail_spoil' THEN number END), 0) AS never_votes
+  FROM numbers WHERE question IN ('mail_rej_tot', 'mail_ret', 'mail_count', 'mail_trans_tot', 'mail_undel', 'mail_spoil')
+  GROUP BY "State_Abbr", "Year", eavs_row_id
+),
 readings AS (
   SELECT 'zeros_left_out' AS reading, 'all' AS list, one."State_Abbr", one."Year", one.zeros AS found,
     CAST(median(CAST(other.zeros AS DOUBLE) / other.numbers) * one.numbers AS BIGINT) AS compared_with
@@ -55,6 +93,34 @@ readings AS (
   WHERE numbers.number > 0
   GROUP BY numbers.question, numbers."State_Abbr", numbers."Year"
   HAVING count(*) >= 5 AND 5 * count(CASE WHEN 300 * numbers.number < steady.number THEN 1 END) >= 4 * count(*)
+  UNION ALL
+  SELECT 'same_as_another_question', concat(pairs.question, '_and_', pairs.other_question), "State_Abbr", "Year", same_offices, offices
+  FROM pairs JOIN rare ON rare.question = pairs.question AND rare.other_question = pairs.other_question
+  WHERE 20 * same_offices >= 19 * offices AND large_offices >= 5
+  UNION ALL
+  SELECT 'sources_far_from_total', question, "State_Abbr", "Year", CAST(sum(parts) AS BIGINT), CAST(sum(number) AS BIGINT)
+  FROM sources WHERE "Year" >= 2008
+  GROUP BY question, "State_Abbr", "Year"
+  HAVING count(*) >= 8 AND ((sum(parts) >= 3000 AND 5 * count(CASE WHEN 10 * parts > 13 * number + 100 THEN 1 END) > 3 * count(*))
+    OR (question <> 'reg_tot' AND avg(answers) >= 4 AND sum(number) >= 3000 AND 5 * sum(parts) < sum(number)))
+  UNION ALL
+  -- Ballots that never came back, could not be delivered or were spoiled are no rejected votes.
+  SELECT 'rejected_include_others', 'mail_rej_tot', "State_Abbr", "Year",
+    count(CASE WHEN rejected >= 5 AND rejected <> not_counted AND rejected IN (sent_not_counted, not_counted + never_votes) THEN 1 END), count(*)
+  FROM mail_ballots WHERE rejected > 0 AND not_counted >= 0
+  GROUP BY "State_Abbr", "Year"
+  HAVING count(CASE WHEN rejected >= 5 AND rejected <> not_counted AND rejected IN (sent_not_counted, not_counted + never_votes) THEN 1 END) >= 5
+    AND 10 * count(CASE WHEN rejected >= 5 AND rejected <> not_counted AND rejected IN (sent_not_counted, not_counted + never_votes) THEN 1 END) >= 3 * count(*)
+  UNION ALL
+  -- Nearly every office has the same number of poll workers for each precinct.
+  SELECT 'poll_workers_worked_out', 'pworker_tot', "State_Abbr", "Year", max(offices), sum(offices)
+  FROM (
+    SELECT workers."State_Abbr", workers."Year", workers.number / precincts.number AS each_precinct, count(*) AS offices
+    FROM numbers workers JOIN numbers precincts ON precincts.eavs_row_id = workers.eavs_row_id AND precincts.question = 'precinct_tot'
+    WHERE workers.question = 'pworker_tot' AND workers.number > 0 AND precincts.number >= 3
+    GROUP BY workers."State_Abbr", workers."Year", workers.number / precincts.number
+  ) AS ratio
+  GROUP BY "State_Abbr", "Year" HAVING sum(offices) >= 15 AND 10 * max(offices) >= 9 * sum(offices)
 )
 SELECT reading, list, "State_Abbr", "Year", found, compared_with,
   EXISTS (

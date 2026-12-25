@@ -6,7 +6,7 @@
   "name": "Survey numbers that don't belong to their year",
   "status": "active",
   "description": {
-    "purpose": "Each state and year whose numbers as a whole can't be that year's: zeros that became blanks, another year's military and overseas voters, a section filed again two years later, or numbers cut to thousands.",
+    "purpose": "Each state and year whose numbers as a whole can't be that year's: zeros that became blanks, another year's military and overseas voters, a section filed again two years later, numbers cut to thousands, one question's numbers under another question, sources that don't fit their total, rejected ballots that include undelivered ones, or poll workers worked out from the precincts.",
     "limitations": "Needs at least three to eight offices that show the same mistake."
   },
   "authoritativeDefinitions": [
@@ -37,7 +37,7 @@
       "quality": [
         {
           "id": "fits_its_year",
-          "description": "No state lost its zeros, has another year's numbers, or has a question in thousands.",
+          "description": "No state lost its zeros, has another year's numbers, has a question in thousands, or has a question with another question's numbers.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", reading, list, found, compared_with FROM ${object} WHERE NOT answered) AS wrong_rows",
@@ -57,7 +57,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again` or `in_thousands`.",
+          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others` or `poll_workers_worked_out`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 1
@@ -66,7 +66,7 @@
           "name": "list",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The question or the section, or `all`.",
+          "description": "The question, two questions or the section, or `all`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2
@@ -99,14 +99,14 @@
           "name": "found",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "How many zeros the state has, or how many offices show the mistake.",
+          "description": "How many zeros the state has, what the sources add up to, or how many offices show the mistake.",
           "required": true
         },
         {
           "name": "compared_with",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "The zeros it would have in another year, the offices that fit their own year, or all offices compared.",
+          "description": "The zeros it would have in another year, the offices that fit their own year, the total of the sources, or all offices compared.",
           "required": true
         },
         {
