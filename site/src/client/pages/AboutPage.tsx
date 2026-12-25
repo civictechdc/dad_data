@@ -14,23 +14,23 @@ const SECTIONS = [
 
 const READERS = [
   {
-    who: 'You vote, or you are just curious',
-    what: "See how your county ran its last election. You don't need to know anything about election records.",
+    who: 'You are curious about your own elections',
+    what: "How many mail ballots were rejected in your county? How many people were taken off the voter list? Look it up by ZIP code and see how similar counties did. You don't need to know anything about election records.",
     link: { label: 'Find your county', to: '/places' },
   },
   {
-    who: 'You report the news or work with a community group',
-    what: 'See which places and patterns stand out, how many checks agree, and what is still unknown.',
+    who: 'You are a journalist',
+    what: 'Find a story to look into. Each finding names the place or pattern that stands out, shows the checks for and against it, and says what is still unknown.',
     link: { label: 'Read the findings', to: '/findings' },
   },
   {
-    who: 'You run elections or write the rules for them',
-    what: 'Put up to four places side by side, and see each one against similar places.',
-    link: { label: 'Compare places', to: '/places/compare' },
+    who: 'You are a transparency advocate',
+    what: 'See what election offices left out. States and counties get a score for how much of the federal survey they answered, so you can ask about the parts they left blank.',
+    link: { label: 'See what was left out', to: '/topics/records' },
   },
   {
-    who: 'You study elections or work with data',
-    what: 'Download the tables, and read what each one holds and what to watch for.',
+    who: 'You are a data scientist or researcher',
+    what: "Skip the cleanup and start from tables that are ready to use in R or Python. Each table's page says where the data came from, what the columns mean and what to watch for.",
     link: { label: 'Open the data library', to: '/data' },
   },
 ];
@@ -157,7 +157,7 @@ export function AboutPage() {
 
         <section aria-labelledby="who-for">
           <Heading id="who-for">Who is it for?</Heading>
-          <p className="text-[16px] text-[var(--ink-soft)] m-0 mb-6">Anyone who wants to know how an election was run. For example:</p>
+          <p className="text-[16px] text-[var(--ink-soft)] m-0 mb-6">Anyone who wants elections to be transparent, and wants to use data to look inside them. For example:</p>
           <ul className="list-none m-0 p-0 border-b border-[var(--line-strong)]">
             {READERS.map((r) => (
               <li
