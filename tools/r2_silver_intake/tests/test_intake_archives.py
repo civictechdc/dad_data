@@ -1066,3 +1066,271 @@ def test_posix_truncated_magic_parquet_fixed_width_and_fail_closed_bad_rows(
     assert res_bad["tabular_df"].empty
     assert res_bad["conservation"]["archive_members_skipped"] == 1
     assert "csv_bad_rows_exceeded" in res_bad["skipped_members"][0]["reason"]
+
+
+def test_census_txgeo_zzzzzz_row_12k_segment_dot_and_decimal_past_10k(tmp_path: Path) -> None:
+    """P0-1/P0-2: txgeo2020 ZZZZZZ at row 12k+, '.' and '38.4' past row 10k, metadata, fallback."""
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import stream_census_cd_pl_zip_duckdb
+
+    n_rows = 12_100
+    tx_zip = tmp_path / "tx2020.cd19.zip"
+    geo_lines: list[str] = []
+    seg_lines: list[str] = []
+    for r in range(1, n_rows + 1):
+        # Put 'ZZZZZZ' in VTD (idx 77), 'ZZ' in CD119 (idx 64), leading-zero STATE/COUNTY
+        vtd = "ZZZZZZ" if r == 12_050 else "000101"
+        cd119 = "ZZ" if r == 12_050 else "01"
+        pop = "." if r == 12_010 else str(r * 10)
+        lat = "." if r == 12_011 else "+30.2672"
+        lon = "-" if r == 12_012 else "-097.7431"
+        row = ["01" if c in (12, 14) else ("040" if c == 2 else str(c)) for c in range(97)]
+        row[0] = "CD119"
+        row[1] = "TX"
+        row[7] = f"{r:07d}"
+        row[8] = f"1000000US48{r:010d}"
+        row[12] = "48"
+        row[14] = "001"
+        row[64] = cd119
+        row[77] = vtd
+        row[84] = str(r * 100)  # AREALAND
+        row[85] = str(r * 5)  # AREAWATR
+        row[86] = f"Block {r}"  # BASENAME
+        row[87] = f"Block {r}, TX"  # NAME
+        row[90] = pop  # POP100
+        row[91] = str(r * 4)  # HU100
+        row[92] = lat  # INTPTLAT
+        row[93] = lon  # INTPTLON
+        geo_lines.append("|".join(row))
+
+        # Segment past row 10,000 has '.' and decimal '38.4'
+        val = "38.4" if r == 10_500 else ("." if r == 10_600 else str(r))
+        seg_lines.append(f"CD119|TX|000|01|{r:07d}|{val}")
+
+    with zipfile.ZipFile(tx_zip, "w") as zf:
+        zf.writestr("txgeo2020.cd19", "\n".join(geo_lines) + "\n")
+        zf.writestr("tx000012020.cd19", "\n".join(seg_lines) + "\n")
+
+    receipt = stream_census_cd_pl_zip_duckdb(
+        tx_zip,
+        out_dir=tmp_path / "tx_out",
+        source_r2_key="raw/census/cd119/tx2020.cd19.zip",
+        source_sha256="a" * 64,
+    )
+    assert receipt["member_conservation_ok"] is True
+    assert receipt["census_vintage"] == "2020"
+    assert receipt["congress_vintage"] == "cd119"
+    assert receipt["has_das_noise"] is True
+
+    geo_out = next(e for e in receipt["outputs"] if e["is_geo"])
+    seg_out = next(e for e in receipt["outputs"] if not e["is_geo"])
+    assert geo_out["census_vintage"] == "2020"
+    assert geo_out["congress_vintage"] == "cd119"
+    assert geo_out["has_das_noise"] is True
+    assert geo_out["all_varchar_fallback"] is False
+
+    con = duckdb.connect(":memory:")
+    geo_desc = dict(
+        (r[0], r[1])
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{geo_out['parquet_path']}')"
+        ).fetchall()
+    )
+    # Exactly the 6 numeric cols are BIGINT/DOUBLE; all 91 others are VARCHAR.
+    assert geo_desc["column84"] == "BIGINT"  # AREALAND
+    assert geo_desc["column85"] == "BIGINT"  # AREAWATR
+    assert geo_desc["column90"] == "BIGINT"  # POP100
+    assert geo_desc["column91"] == "BIGINT"  # HU100
+    assert geo_desc["column92"] == "DOUBLE"  # INTPTLAT
+    assert geo_desc["column93"] == "DOUBLE"  # INTPTLON
+    assert geo_desc["column12"] == "VARCHAR"  # STATE
+    assert geo_desc["column14"] == "VARCHAR"  # COUNTY '001'
+    assert geo_desc["column64"] == "VARCHAR"  # CD119 'ZZ'
+    assert geo_desc["column77"] == "VARCHAR"  # VTD 'ZZZZZZ'
+    assert sum(1 for t in geo_desc.values() if t == "VARCHAR") == 91
+
+    zz_row = con.execute(
+        f"SELECT column14, column64, column77 FROM read_parquet('{geo_out['parquet_path']}') "
+        "WHERE column07 = '0012050'"
+    ).fetchone()
+    assert zz_row == ("001", "ZZ", "ZZZZZZ")
+
+    dot_pop = con.execute(
+        f"SELECT column90 FROM read_parquet('{geo_out['parquet_path']}') WHERE column07 = '0012010'"
+    ).fetchone()
+    assert dot_pop == (None,)
+
+    seg_desc = dict(
+        (r[0], r[1])
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{seg_out['parquet_path']}')"
+        ).fetchall()
+    )
+    assert seg_desc["column5"] == "DOUBLE"
+    dec_val = con.execute(
+        f"SELECT column5 FROM read_parquet('{seg_out['parquet_path']}') WHERE column4 = '0010500'"
+    ).fetchone()
+    dot_val = con.execute(
+        f"SELECT column5 FROM read_parquet('{seg_out['parquet_path']}') WHERE column4 = '0010600'"
+    ).fetchone()
+    assert dec_val == (38.4,)
+    assert dot_val == (None,)
+    con.close()
+
+    # Non-97-col geo2020 falls back cleanly to all_varchar=True.
+    odd_zip = tmp_path / "odd2020.pl.zip"
+    with zipfile.ZipFile(odd_zip, "w") as zf:
+        zf.writestr("zzgeo2020.pl", "PLST|ZZ|040|00|00|000|00|0000001|0400000US01|01|Extra\n")
+    odd_rec = stream_census_cd_pl_zip_duckdb(
+        odd_zip, out_dir=tmp_path / "odd_out", source_r2_key="raw/census/odd2020.pl.zip"
+    )
+    assert odd_rec["member_conservation_ok"] is True
+    assert odd_rec["congress_vintage"] == "pl94_171"
+    assert odd_rec["outputs"][0]["all_varchar_fallback"] is True
+
+
+@pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
+def test_duckdb_gis_aleutians_antimeridian_centroid(tmp_path: Path) -> None:
+    """P0-3: DuckDB GIS path computes [0, 360) antimeridian centroid for AK Aleutians."""
+    gpkg = tmp_path / "ak_aleutians.gpkg"
+    sql = (
+        "LOAD spatial;\n"
+        "SET geometry_always_xy = true;\n"
+        "COPY (\n"
+        "  SELECT 1 AS fid, 'Aleutians West' AS name,\n"
+        "  ST_GeomFromText('MULTIPOINT((172.9 52.8), (-176.6 51.9))') AS geom\n"
+        f") TO '{gpkg}' WITH (FORMAT GDAL, DRIVER 'GPKG', SRS 'EPSG:4326');\n"
+    )
+    proc = subprocess.run(
+        ["duckdb", "-no-init", "-dark-mode"],
+        input=sql,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    df = convert_gis_to_geojson_silver(gpkg, source_r2_key="raw/ak/aleutians.gpkg")
+    assert len(df) == 1
+    assert abs(float(df.loc[0, "centroid_lon"]) - 178.15) < 1e-3
+    assert bool(df.loc[0, "coords_valid"]) is True
+
+
+def test_unpack_json_zip_atomic_pii_conservation_and_source_member(tmp_path: Path) -> None:
+    """P0-6 & Nit 1: atomic member PII rejection, full conservation, _source_member preserved."""
+    from r2_silver_intake.intake.adapters.archive_unpacker import unpack_json_zip
+
+    zpath = tmp_path / "mixed_json.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("clean.json", json.dumps([{"county": "Ada", "votes": 100}]))
+        # Record 0 is clean, record 1 has voter_id -> BOTH records MUST be blocked!
+        zf.writestr(
+            "partial_pii.json",
+            json.dumps(
+                [
+                    {"county": "Boise", "votes": 50},
+                    {"county": "Boise", "votes": 60, "voter_id": "V123"},
+                ]
+            ),
+        )
+        # GeoJSON with PII only on feature 1 (not feature 0) -> MUST be blocked!
+        zf.writestr(
+            "gj_pii.geojson",
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "geometry": {"type": "Point", "coordinates": [-77.0, 38.9]},
+                            "properties": {"precinct": "P1"},
+                        },
+                        {
+                            "type": "Feature",
+                            "geometry": {"type": "Point", "coordinates": [-77.1, 38.9]},
+                            "properties": {"precinct": "P2", "voter_id": "999"},
+                        },
+                    ],
+                }
+            ),
+        )
+
+    res = unpack_json_zip(zpath, source_r2_key="raw/test/mixed_json.zip", source_sha256="c" * 64)
+    cons = res["conservation"]
+    assert cons["archive_members_total"] == 3
+    assert cons["archive_members_ingested"] == 1
+    assert cons["archive_members_skipped"] == 2
+    assert (
+        cons["archive_members_ingested"] + cons["archive_members_skipped"]
+        == (cons["archive_members_total"])
+    )
+    assert set(res["pii_blocked_members"]) == {"partial_pii.json", "gj_pii.geojson"}
+    # Only clean.json leaked through — zero rows from partial_pii.json!
+    assert len(res["tabular_df"]) == 1
+    assert "_source_member" in res["tabular_df"].columns
+    assert "source_member" not in res["tabular_df"].columns
+    assert res["tabular_df"]["_source_member"].iloc[0] == "clean.json"
+
+
+def test_posix_early_dot_gz_fixed_width_year_headers_xlsx_skip_and_hdr_span_zero(
+    tmp_path: Path,
+) -> None:
+    """P1-4, P1-5, P1-6 & 1A hdr_span==0 regression checks."""
+    from unittest.mock import patch
+
+    import pandas as pd
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _read_delimited_text_to_df,
+        _read_fixed_width_text_to_df,
+        detect_fixed_width_colspecs,
+    )
+
+    # 1. Early-dot truncated POSIX name (>4 char suffix) + truncated gzipped CSV stream
+    csv_plain = "county,votes\nAda,10\nBoise,20\n"
+    csv_gz = gzip.compress(csv_plain.encode("utf-8"))
+    posix_zip = tmp_path / "posix_early_dot.zip"
+    with zipfile.ZipFile(posix_zip, "w") as zf:
+        zf.writestr("report.2024_very_long_truncated_posix_name", csv_plain)
+        zf.writestr("report.2024_very_long_gzipped_stream", csv_gz)
+
+    info = inspect_and_classify_zip(posix_zip, r2_key="raw/posix/test.zip")
+    assert info["kind"] == "tabular_zip"
+    assert len(info["tabular_members"]) == 2
+    res = unpack_tabular_zip(posix_zip, source_r2_key="raw/posix/test.zip", source_sha256="d" * 64)
+    assert res["conservation"]["archive_members_ingested"] == 2
+    assert res["conservation"]["archive_members_skipped"] == 0
+    assert len(res["tabular_df"]) == 4
+
+    # 2. Fixed-width year headers (2020/2024) are NOT demoted to col_0..col_N
+    fw_years = "COUNTY    2020   2024\nAdams      100    120\nBoulder    200    240\n"
+    colspecs = detect_fixed_width_colspecs(fw_years.splitlines())
+    df_fw = _read_fixed_width_text_to_df(fw_years, colspecs)
+    assert list(df_fw.columns) == ["COUNTY", "2020", "2024"]
+    assert len(df_fw) == 2
+
+    # 3. .xlsx member with 2 PII-blocked sheets counts ONCE in skipped_members
+    xlsx_zip = tmp_path / "pii_wb.zip"
+    with zipfile.ZipFile(xlsx_zip, "w") as zf:
+        zf.writestr("bad_wb.xlsx", b"PK\x03\x04fake")
+    fake_sheets = {
+        "Sheet1": pd.DataFrame({"voter_id": ["1"], "first_name": ["A"]}),
+        "Sheet2": pd.DataFrame({"voter_id": ["2"], "last_name": ["B"]}),
+    }
+    with patch(
+        "r2_silver_intake.intake.adapters.archive_unpacker.read_excel_workbook_calamine",
+        return_value=fake_sheets,
+    ):
+        res_wb = unpack_tabular_zip(xlsx_zip, source_r2_key="raw/wb/pii_wb.zip")
+    assert res_wb["conservation"]["archive_members_total"] == 1
+    assert res_wb["conservation"]["archive_members_ingested"] == 0
+    assert res_wb["conservation"]["archive_members_skipped"] == 1
+
+    # 4. Cross-stream 1A note: hdr_span == 0 from sniff_csv_header_and_dialect preserves row 0
+    with patch(
+        "r2_silver_intake.intake.adapters.archive_unpacker.sniff_csv_header_and_dialect",
+        return_value=(",", 0, 0, [], ""),
+    ):
+        df_h0 = _read_delimited_text_to_df("Ada,10\nBoise,20\n")
+    assert list(df_h0.columns) == ["col_0", "col_1"]
+    assert len(df_h0) == 2

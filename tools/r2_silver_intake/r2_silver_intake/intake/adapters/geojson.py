@@ -264,9 +264,12 @@ def reproject_geojson_geometries_duckdb(
     non_empty_idx: list[int] = []
     non_empty_json: list[str] = []
     for idx, geom in enumerate(geometries):
-        if isinstance(geom, dict) and geom.get("type") and "coordinates" in geom:
-            non_empty_idx.append(idx)
-            non_empty_json.append(json.dumps(geom))
+        if isinstance(geom, dict) and geom.get("type"):
+            if "coordinates" in geom or (
+                geom.get("type") == "GeometryCollection" and "geometries" in geom
+            ):
+                non_empty_idx.append(idx)
+                non_empty_json.append(json.dumps(geom))
 
     out: list[dict[str, Any]] = [{} for _ in geometries]
     if not non_empty_idx:
@@ -327,6 +330,40 @@ def _iter_coords(node: Any) -> list[tuple[float, float]]:
     return pts
 
 
+def _iter_geom_coords(geom: Any) -> list[tuple[float, float]]:
+    """Extract all finite (lon, lat) vertices from any GeoJSON geometry (incl. collections)."""
+    if not isinstance(geom, dict):
+        return []
+    if geom.get("type") == "GeometryCollection":
+        pts: list[tuple[float, float]] = []
+        for sub in geom.get("geometries") or []:
+            pts.extend(_iter_geom_coords(sub))
+        return pts
+    return _iter_coords(geom.get("coordinates"))
+
+
+def compute_antimeridian_safe_centroid(
+    lons: Sequence[float],
+    lats: Sequence[float],
+) -> tuple[float, float]:
+    """Compute arithmetic (lon, lat) centroid, unwrapping longitudes across the ±180° meridian.
+
+    When ``max(lons) - min(lons) > 180.0`` (e.g., Alaska Aleutians West spanning +172°..-176°),
+    shifts negative longitudes into ``[180, 360)``, averages, and wraps back to ``[-180, 180]``.
+    """
+    if not lons or not lats:
+        raise ValueError("Cannot compute centroid of empty coordinate sequence.")
+    if (max(lons) - min(lons)) > 180.0:
+        shifted = [lon + 360.0 if lon < 0.0 else lon for lon in lons]
+        c_lon = sum(shifted) / len(shifted)
+        if c_lon > 180.0:
+            c_lon -= 360.0
+    else:
+        c_lon = sum(lons) / len(lons)
+    c_lat = sum(lats) / len(lats)
+    return c_lon, c_lat
+
+
 def _lon_lat_in_alaska(lon: float, lat: float) -> bool:
     return (
         _AK_LAT_MIN <= lat <= _AK_LAT_MAX and (lon <= _AK_WEST_LON_MAX or lon >= _AK_EAST_LON_MIN)
@@ -369,6 +406,22 @@ def _bbox_in_state(
     )
 
 
+def _matching_us_states(
+    lon_min: float,
+    lat_min: float,
+    lon_max: float,
+    lat_max: float,
+) -> list[str]:
+    """Return US state/territory codes whose buffered bbox contains the feature bbox."""
+    hits: list[str] = []
+    if _lon_lat_in_alaska(lon_min, lat_min) and _lon_lat_in_alaska(lon_max, lat_max):
+        hits.append("AK")
+    for st, bb in US_STATE_BBOXES.items():
+        if _point_in_bbox(lon_min, lat_min, bb) and _point_in_bbox(lon_max, lat_max, bb):
+            hits.append(st)
+    return hits
+
+
 def validate_state_bbox(
     df: pd.DataFrame,
     *,
@@ -376,30 +429,45 @@ def validate_state_bbox(
     is_multi_state: bool = False,
     min_in_bbox_ratio: float = 0.8,
 ) -> dict[str, Any]:
-    """Check whether Silver GIS feature bounding boxes fall inside the expected US/state region.
+    """Two-tier US/state bounding-box check for Silver GIS feature DataFrames.
 
-    Allows Alaska ``±180°`` Aleutian antimeridian crossings, Hawaii, DC, US territories
-    (``PR``, ``GU``, ``VI``, ``AS``, ``MP``), and explicitly multi-state datasets while catching
-    typos like NM ``(lon=+106.5, lat=5.08)`` and single-state swaps (e.g., WY -> MN).
+    Hard-fails (``valid=False``) ONLY when:
+    - ``in_us_ratio < min_in_bbox_ratio`` (``reason="out_of_us_bbox"``), OR
+    - ``state_abbr`` is specified and ``in_state_rows == 0``
+      (``reason="zero_state_match_swap:<ST>"``, e.g., MN dataset tagged as WY).
+
+    When ``state_abbr`` is specified, ``in_state_rows > 0``, ``in_state_ratio < min_in_bbox_ratio``,
+    and ``in_us_ratio >= min_in_bbox_ratio`` (e.g., 43-state VTD superset containing CO), returns
+    ``valid=True`` with ``multi_state_superset=True`` and ``warning="multi_state_superset:<ST>"``.
     """
     norm_state = "" if is_multi_state else (state_abbr or "").strip().upper()
     if norm_state in ("US", "USA", "MULTI", "ALL", "NATIONAL"):
         norm_state = ""
+    scope = norm_state or "US"
 
     if df.empty:
         return {
             "valid": True,
-            "state_abbr": norm_state or "US",
+            "state_abbr": scope,
             "checked_rows": 0,
             "in_bbox_rows": 0,
             "out_of_bbox_rows": 0,
             "in_bbox_ratio": 1.0,
+            "in_state_rows": 0,
+            "in_state_ratio": 1.0,
+            "in_us_rows": 0,
+            "in_us_ratio": 1.0,
+            "distinct_states_hit": [],
+            "multi_state_superset": False,
+            "warning": "",
             "reason": "",
             "sample_out_of_bbox": [],
         }
 
     checked = 0
-    in_bbox = 0
+    in_state = 0
+    in_us = 0
+    states_hit: set[str] = set()
     samples: list[dict[str, float]] = []
     for rec in df[["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]].to_dict("records"):
         gtype = str(rec.get("geometry_type") or "").strip()
@@ -410,34 +478,75 @@ def validate_state_bbox(
         if any(v is None or pd.isna(v) for v in vals):
             continue
         lo0, la0, lo1, la1 = float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3])
-        if _bbox_in_state(lo0, la0, lo1, la1, norm_state):
-            in_bbox += 1
-        elif len(samples) < 5:
-            samples.append({"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1})
+        us_ok = _bbox_in_state(lo0, la0, lo1, la1, "")
+        if us_ok:
+            in_us += 1
+            states_hit.update(_matching_us_states(lo0, la0, lo1, la1))
+        if norm_state:
+            st_ok = _bbox_in_state(lo0, la0, lo1, la1, norm_state)
+            if st_ok:
+                in_state += 1
+                states_hit.add(norm_state)
+            elif len(samples) < 5:
+                samples.append({"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1})
+        else:
+            if us_ok:
+                in_state += 1
+            elif len(samples) < 5:
+                samples.append({"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1})
 
     if checked == 0:
         return {
             "valid": True,
-            "state_abbr": norm_state or "US",
+            "state_abbr": scope,
             "checked_rows": 0,
             "in_bbox_rows": 0,
             "out_of_bbox_rows": 0,
             "in_bbox_ratio": 1.0,
+            "in_state_rows": 0,
+            "in_state_ratio": 1.0,
+            "in_us_rows": 0,
+            "in_us_ratio": 1.0,
+            "distinct_states_hit": [],
+            "multi_state_superset": False,
+            "warning": "",
             "reason": "",
             "sample_out_of_bbox": [],
         }
 
-    ratio = in_bbox / checked
-    valid = ratio >= min_in_bbox_ratio
-    scope = norm_state or "US"
+    in_state_ratio = in_state / checked
+    in_us_ratio = in_us / checked
+    multi_state_superset = False
+    warning = ""
+    reason = ""
+    if in_us_ratio < min_in_bbox_ratio:
+        valid = False
+        reason = "out_of_us_bbox"
+    elif norm_state and in_state == 0:
+        valid = False
+        reason = f"zero_state_match_swap:{norm_state}"
+    elif norm_state and in_state_ratio < min_in_bbox_ratio:
+        valid = True
+        multi_state_superset = True
+        warning = f"multi_state_superset:{norm_state}"
+    else:
+        valid = True
+
     return {
         "valid": valid,
         "state_abbr": scope,
         "checked_rows": checked,
-        "in_bbox_rows": in_bbox,
-        "out_of_bbox_rows": checked - in_bbox,
-        "in_bbox_ratio": round(ratio, 6),
-        "reason": "" if valid else f"out_of_state_bbox:{scope}",
+        "in_bbox_rows": in_state,
+        "out_of_bbox_rows": checked - in_state,
+        "in_bbox_ratio": round(in_state_ratio, 6),
+        "in_state_rows": in_state,
+        "in_state_ratio": round(in_state_ratio, 6),
+        "in_us_rows": in_us,
+        "in_us_ratio": round(in_us_ratio, 6),
+        "distinct_states_hit": sorted(states_hit),
+        "multi_state_superset": multi_state_superset,
+        "warning": warning,
+        "reason": reason,
         "sample_out_of_bbox": samples,
     }
 
@@ -515,20 +624,20 @@ def parse_geojson_features(
     rows: list[dict[str, Any]] = []
     for idx, (feat, geom) in enumerate(zip(raw_features, geoms, strict=True)):
         gtype = str(geom.get("type") or "") if isinstance(geom, dict) else ""
-        coords = _iter_coords(geom.get("coordinates")) if isinstance(geom, dict) else []
+        coords = _iter_geom_coords(geom) if isinstance(geom, dict) else []
         if coords:
             lons = [p[0] for p in coords]
             lats = [p[1] for p in coords]
             lon_min, lon_max = min(lons), max(lons)
             lat_min, lat_max = min(lats), max(lats)
-            c_lon = sum(lons) / len(lons)
-            c_lat = sum(lats) / len(lats)
+            c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
             valid = (
                 all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
                 and (-180.0 <= lon_min <= lon_max <= 180.0)
                 and (-90.0 <= lat_min <= lat_max <= 90.0)
             )
         else:
+            gtype = ""
             lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
             valid = False
         rows.append(
@@ -558,6 +667,8 @@ __all__ = [
     "GEOJSON_FEATURES_ARROW_SCHEMA",
     "GEOJSON_FEATURES_COLUMNS",
     "US_STATE_BBOXES",
+    "_iter_geom_coords",
+    "compute_antimeridian_safe_centroid",
     "deduplicate_gis_features",
     "extract_geojson_crs",
     "extract_source_crs_from_meta",

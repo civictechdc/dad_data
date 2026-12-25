@@ -34,6 +34,8 @@ from r2_silver_intake.intake.adapters.enr import (
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
+    _iter_geom_coords,
+    compute_antimeridian_safe_centroid,
     extract_geojson_crs,
     normalize_crs_string,
     reproject_geojson_geometries_duckdb,
@@ -194,22 +196,94 @@ def _extract_dict_ci(d: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+_NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "ME", "MA", "NH", "RI", "VT"})
+_DISTRICT_LEVEL_RE = re.compile(
+    r"\b(?:house\s+district|senate\s+district|assembly\s+district|congressional\s+district"
+    r"|state\s+(?:house|senate)|legislative\s+district|hd|sd|ad|cd)\s*[\-#]?\s*[a-z0-9]+",
+    re.IGNORECASE,
+)
+_ARCGIS_SERVICE_TYPES: frozenset[str] = frozenset(
+    {
+        "feature service",
+        "map service",
+        "featureserver",
+        "mapserver",
+        "image service",
+        "imageserver",
+        "vector tile service",
+        "vectortileserver",
+        "wms",
+        "wfs",
+        "wmts",
+    }
+)
+
+
 def _infer_jurisdiction_level(
     jurisdiction_name: str,
     precinct_name: str,
     *,
+    state_abbr: str = "",
+    state_name: str = "",
     default_level: str = "unknown",
 ) -> str:
     if (precinct_name or "").strip():
         return "precinct"
-    j_low = (jurisdiction_name or "").strip().lower()
+    j_raw = (jurisdiction_name or "").strip()
+    j_low = j_raw.lower()
     if not j_low:
         return default_level
-    if j_low in ("statewide", "state") or j_low.startswith("state of "):
+    st = (state_abbr or "").strip().upper()
+    st_name_low = (state_name or "").strip().lower()
+
+    if (
+        j_low in ("statewide", "state")
+        or j_low.startswith("state of ")
+        or (st_name_low and j_low == st_name_low)
+    ):
         return "statewide"
+
+    # Legislative/congressional districts (e.g., AK House District 1, HD 12, Senate District A).
+    if _DISTRICT_LEVEL_RE.search(j_raw):
+        return "district"
+
+    # CT Planning Regions (county-equivalent COGs) vs CT towns.
+    if "planning region" in j_low:
+        return "county"
+
+    # Alaska organized boroughs, city-and-boroughs, municipality of anchorage, and census areas
+    # are county-equivalents.
+    if st == "AK" and any(
+        tok in j_low for tok in ("borough", "census area", "municipality of anchorage", "anchorage")
+    ):
+        return "county"
+
+    # IL/MO (and similar) municipal election boards vs county election commissions.
+    if "election commission" in j_low or "board of election" in j_low or "election board" in j_low:
+        if "county" in j_low:
+            return "county"
+        return "local"
+
+    # Standard counties and LA parishes.
     if "county" in j_low or "parish" in j_low:
         return "county"
-    if any(tok in j_low for tok in ("city of ", "town of ", "municipality", "village", "borough")):
+
+    # Virginia independent cities are county-equivalents.
+    if st == "VA" and (j_low.startswith("city of ") or j_low.endswith(" city")):
+        return "county"
+
+    # New England MCDs (towns, cities, plantations) and trailing local-government designations.
+    if st in _NEW_ENGLAND_STATES and (
+        j_low.startswith(("town of ", "city of "))
+        or j_low.endswith((" town", " city", " plantation"))
+    ):
+        return "local"
+
+    if j_low.startswith(("city of ", "town of ", "village of ", "township of ")) or j_low.endswith(
+        (" city", " town", " township", " twp", " village", " borough", " municipality")
+    ):
+        return "local"
+    if "municipality" in j_low or "borough" in j_low or "village" in j_low:
         return "local"
     return default_level
 
@@ -217,12 +291,23 @@ def _infer_jurisdiction_level(
 def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return _empty_results_df()
-    # Mark statewide rollup rows as is_summary=True when subordinate rows also exist.
-    levels = {str(r.get("jurisdiction_level") or "unknown") for r in rows}
-    if "statewide" in levels and (levels & {"county", "local", "precinct"}):
-        for r in rows:
-            if r.get("jurisdiction_level") == "statewide":
-                r["is_summary"] = True
+    # Mark higher-level rollup rows as is_summary=True when subordinate rows exist in the
+    # same contest (statewide > county/local/district/precinct; county > local/district/precinct;
+    # local/district > precinct).
+    levels_by_contest: dict[tuple[str, str], set[str]] = {}
+    for r in rows:
+        ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
+        levels_by_contest.setdefault(ck, set()).add(str(r.get("jurisdiction_level") or "unknown"))
+    for r in rows:
+        ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
+        lvls = levels_by_contest[ck]
+        lvl = str(r.get("jurisdiction_level") or "unknown")
+        if lvl == "statewide" and (lvls & {"county", "local", "district", "precinct"}):
+            r["is_summary"] = True
+        elif lvl == "county" and (lvls & {"local", "district", "precinct"}):
+            r["is_summary"] = True
+        elif lvl in ("local", "district") and ("precinct" in lvls):
+            r["is_summary"] = True
 
     df = pd.DataFrame(rows)
     if df.empty:
@@ -323,6 +408,7 @@ def _append_choice_rows(
     total_votes: int | None,
     vote_types: Sequence[tuple[str, int]] = (),
     jurisdiction_level: str = "",
+    state_name: str = "",
     is_summary: bool = False,
 ) -> None:
     if raw_party:
@@ -331,7 +417,9 @@ def _append_choice_rows(
     else:
         ch_clean, party = _split_trailing_party(raw_choice_name)
 
-    eff_level = jurisdiction_level or _infer_jurisdiction_level(jurisdiction_name, precinct_name)
+    eff_level = jurisdiction_level or _infer_jurisdiction_level(
+        jurisdiction_name, precinct_name, state_abbr=state_abbr, state_name=state_name
+    )
     eff_choice_id = (choice_id or "").strip() or (
         normalize_col_name(ch_clean) or f"choice_{len(rows)}"
     )
@@ -529,6 +617,12 @@ def parse_tally_enr_json(
         m = _REPORTING_PRECINCT_RE.search(rep_txt)
         p_rep = _opt_int(m.group(1)) if m else None
         p_part = _opt_int(m.group(2)) if m else None
+        ca_state_name = str(_extract_dict_ci(obj, "StateName") or "").strip()
+        ca_juris = str(
+            _extract_dict_ci(obj, "JurisdictionName", "CountyName", "County", "StateName") or ""
+        ).strip()
+        if not ca_juris and obj.get("isStatewide") is True:
+            ca_juris = "STATEWIDE"
         rows: list[dict[str, Any]] = []
         for idx, cand in enumerate(obj["candidates"]):
             if not isinstance(cand, dict):
@@ -545,7 +639,7 @@ def parse_tally_enr_json(
                 election_name=str(obj.get("electionName") or ""),
                 election_date=str(obj.get("electionDate") or ""),
                 state_abbr=state_abbr,
-                jurisdiction_name="STATEWIDE",
+                jurisdiction_name=ca_juris,
                 precinct_name="",
                 contest_id=str(obj.get("raceId") or "0"),
                 contest_name=str(obj.get("raceTitle") or "").strip(),
@@ -557,6 +651,7 @@ def parse_tally_enr_json(
                 raw_choice_name=str(_extract_dict_ci(cand, "Name", "CandidateName") or ""),
                 raw_party=str(_extract_dict_ci(cand, "Party", "PartyName") or ""),
                 total_votes=votes,
+                state_name=ca_state_name,
             )
         return _finalize_enr_df(rows)
 
@@ -586,6 +681,9 @@ def parse_tally_enr_json(
         _extract_dict_ci(el_meta, "ElectionName", "Name", "Title", "Description") or ""
     ).strip()
     e_date = str(_extract_dict_ci(el_meta, "ElectionDate", "Date", "ElectionDay") or "").strip()
+    meta_state_name = str(
+        _extract_dict_ci(el_meta, "StateName") or _extract_dict_ci(turnout_meta, "StateName") or ""
+    ).strip()
     default_juris = str(
         _extract_dict_ci(el_meta, "JurisdictionName", "CountyName", "County", "StateName", "Region")
         or _extract_dict_ci(turnout_meta, "JurisdictionName", "CountyName", "StateName")
@@ -651,15 +749,11 @@ def parse_tally_enr_json(
         vf = _opt_int(
             _extract_dict_ci(contest, "VoteFor", "NumberToElect", "Seats", "MaxSelections")
         )
-        c_juris = (
-            str(
-                _extract_dict_ci(
-                    contest, "JurisdictionName", "CountyName", "County", "Town", "Region"
-                )
-                or default_juris
-            ).strip()
-            or "STATEWIDE"
-        )
+        c_juris = str(
+            _extract_dict_ci(contest, "JurisdictionName", "CountyName", "County", "Town", "Region")
+            or default_juris
+            or ("STATEWIDE" if contest.get("isStatewide") is True else "")
+        ).strip()
         c_precinct = str(_extract_dict_ci(contest, "PrecinctName", "Precinct") or "").strip()
         p_part = (
             _opt_int(
@@ -775,8 +869,13 @@ def parse_tally_enr_json(
                     total_votes=total_v,
                     vote_types=vt_pairs,
                     jurisdiction_level=_infer_jurisdiction_level(
-                        eff_j, eff_p, default_level=bucket_level or "unknown"
+                        eff_j,
+                        eff_p,
+                        state_abbr=state_abbr,
+                        state_name=meta_state_name,
+                        default_level=bucket_level or "unknown",
                     ),
+                    state_name=meta_state_name,
                 )
 
     return _finalize_enr_df(rows)
@@ -817,9 +916,16 @@ def _esri_geom_to_geojson_raw(geom: Any) -> tuple[dict[str, Any], str]:
         return {}, ""
     geom_crs = _extract_esri_sr_crs(geom.get("spatialReference"))
 
-    # Already a GeoJSON geometry object
+    # Already a GeoJSON geometry object (incl. GeometryCollection)
     if "type" in geom and "coordinates" in geom:
         return {"type": str(geom["type"]), "coordinates": geom["coordinates"]}, geom_crs
+    if geom.get("type") == "GeometryCollection" and isinstance(geom.get("geometries"), list):
+        sub_geoms: list[dict[str, Any]] = []
+        for sub in geom["geometries"]:
+            conv_sub, _ = _esri_geom_to_geojson_raw(sub)
+            if conv_sub:
+                sub_geoms.append(conv_sub)
+        return ({"type": "GeometryCollection", "geometries": sub_geoms}, geom_crs)
 
     # Esri Point
     if "x" in geom and "y" in geom:
@@ -1093,7 +1199,17 @@ def _detect_socrata_geom_key(items: Sequence[Any]) -> str | None:
             continue
         for gk in _SOCRATA_GEOM_KEYS:
             val = item.get(gk)
-            if isinstance(val, dict) and "type" in val and "coordinates" in val:
+            if (
+                isinstance(val, dict)
+                and "type" in val
+                and (
+                    "coordinates" in val
+                    or (
+                        val.get("type") == "GeometryCollection"
+                        and isinstance(val.get("geometries"), list)
+                    )
+                )
+            ):
                 return gk
     return None
 
@@ -1212,20 +1328,20 @@ def parse_esri_json_to_geojson_df(
     ):
         clean_props = _scrub_nested_drop_keys(raw_props, drop_norm)
         gtype = str(geojson_geom.get("type") or "")
-        coords = _iter_xy(geojson_geom.get("coordinates")) if geojson_geom else []
+        coords = _iter_geom_coords(geojson_geom) if geojson_geom else []
         if coords:
             lons = [p[0] for p in coords]
             lats = [p[1] for p in coords]
             lon_min, lon_max = min(lons), max(lons)
             lat_min, lat_max = min(lats), max(lats)
-            c_lon = sum(lons) / len(lons)
-            c_lat = sum(lats) / len(lats)
+            c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
             valid = (
                 all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
                 and (-180.0 <= lon_min <= lon_max <= 180.0)
                 and (-90.0 <= lat_min <= lat_max <= 90.0)
             )
         else:
+            gtype = ""
             lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
             valid = False
 
@@ -1361,14 +1477,17 @@ def _extract_tabular_records(
             cols = list(dict.fromkeys(k for r in topo_rows for k in r))
             return cols, topo_rows, False
 
-    # 3. BEA API JSON: {"BEAAPI": {"Results": {"Data": [...] | "ParamValue": [...]}}}
+    # 3. BEA API JSON: {"BEAAPI": {"Results": {"Data"|"ParamValue": [...] | {...}}}}
     bea = cleaned_obj.get("BEAAPI")
     if isinstance(bea, dict):
         res = bea.get("Results")
         if isinstance(res, dict):
             for bea_key in ("Data", "ParamValue"):
-                if isinstance(res.get(bea_key), list):
-                    dict_rows = [r for r in res[bea_key] if isinstance(r, dict)]
+                raw_bea = res.get(bea_key)
+                if isinstance(raw_bea, dict):
+                    raw_bea = [raw_bea]
+                if isinstance(raw_bea, list):
+                    dict_rows = [r for r in raw_bea if isinstance(r, dict)]
                     if dict_rows:
                         cols = list(dict.fromkeys(k for r in dict_rows for k in r))
                         return cols, dict_rows, False
@@ -1377,8 +1496,11 @@ def _extract_tabular_records(
             for block in res:
                 if isinstance(block, dict):
                     for bea_key in ("Data", "ParamValue"):
-                        if isinstance(block.get(bea_key), list):
-                            bea_rows.extend(r for r in block[bea_key] if isinstance(r, dict))
+                        raw_bea = block.get(bea_key)
+                        if isinstance(raw_bea, dict):
+                            raw_bea = [raw_bea]
+                        if isinstance(raw_bea, list):
+                            bea_rows.extend(r for r in raw_bea if isinstance(r, dict))
             if bea_rows:
                 cols = list(dict.fromkeys(k for r in bea_rows for k in r))
                 return cols, bea_rows, False
@@ -1414,7 +1536,8 @@ def _extract_tabular_records(
             return cols, flat_rows, False
 
     # 5b. Concatenate homogeneous multi-state / partitioned dicts of list[dict]
-    # (prevents dropping sibling states as happened in json_tab_tier5).
+    # (groups ALL compatible entries by schema Jaccard >= 0.5 and picks the largest group,
+    # never anchoring only on list_entries[0]).
     list_entries: list[tuple[str, list[dict[str, Any]]]] = []
     for k, val in cleaned_obj.items():
         if isinstance(val, list) and val:
@@ -1422,20 +1545,28 @@ def _extract_tabular_records(
             if cand and len(cand) >= len(val) // 2:
                 list_entries.append((str(k), cand))
     if len(list_entries) >= 2:
-        ref_keys = set(list_entries[0][1][0].keys())
-        matching_entries = [
-            (k, rows_l)
-            for k, rows_l in list_entries
-            if ref_keys
-            and (
-                len(ref_keys & set(rows_l[0].keys()))
-                / max(len(ref_keys | set(rows_l[0].keys())), 1)
-            )
-            >= 0.5
-        ]
-        if len(matching_entries) >= 2:
+        groups: list[tuple[set[str], list[tuple[str, list[dict[str, Any]]]]]] = []
+        for entry in list_entries:
+            ekeys = set(entry[1][0].keys())
+            if not ekeys:
+                continue
+            placed = False
+            for ref_keys, grp in groups:
+                jacc = len(ref_keys & ekeys) / max(len(ref_keys | ekeys), 1)
+                if jacc >= 0.5:
+                    grp.append(entry)
+                    placed = True
+                    break
+            if not placed:
+                groups.append((ekeys, [entry]))
+        best_grp = max(
+            (grp for _, grp in groups),
+            key=lambda g: (len(g), sum(len(r) for _, r in g)),
+            default=[],
+        )
+        if len(best_grp) >= 2:
             merged_rows: list[dict[str, Any]] = []
-            for part_k, rows_l in matching_entries:
+            for part_k, rows_l in best_grp:
                 for rec in _flatten_row_dicts(rows_l, drop_norm=drop_norm):
                     if "_partition_key" not in rec:
                         merged_rows.append({"_partition_key": part_k, **rec})
@@ -1563,6 +1694,46 @@ def parse_structured_json_table(
     return pd.concat([df.reset_index(drop=True), prov], axis=1)
 
 
+def _is_arcgis_service_catalog(obj: Any) -> bool:
+    """Return True for ArcGIS/OGC Feature or Map Service URL catalog metadata JSON."""
+    if isinstance(obj, dict):
+        if isinstance(obj.get("features"), list) and obj["features"]:
+            return False
+        obj_type = str(obj.get("type") or "").strip().lower()
+        if obj_type in _ARCGIS_SERVICE_TYPES and obj.get("url"):
+            return True
+        services = obj.get("services")
+        if isinstance(services, list) and services:
+            svc_hits = sum(
+                1
+                for item in services[:20]
+                if isinstance(item, dict)
+                and (
+                    str(item.get("type") or "").strip().lower() in _ARCGIS_SERVICE_TYPES
+                    or (isinstance(item.get("url"), str) and "service" in item["url"].lower())
+                )
+            )
+            if svc_hits > 0:
+                return True
+        if (
+            ("serviceDescription" in obj or "capabilities" in obj)
+            and isinstance(obj.get("layers"), list)
+            and "features" not in obj
+        ):
+            return True
+        return False
+    if isinstance(obj, list) and obj:
+        dict_items = [it for it in obj[:20] if isinstance(it, dict)]
+        if dict_items and all(
+            str(it.get("type") or "").strip().lower() in _ARCGIS_SERVICE_TYPES
+            and isinstance(it.get("url"), str)
+            and "geometry" not in it
+            for it in dict_items
+        ):
+            return True
+    return False
+
+
 def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
     """Route a raw JSON/JSONL/GeoJSON payload to ``control_metadata``, ``tally_enr``,
     ``esri_gis``, ``tabular``, or ``unreadable``.
@@ -1584,6 +1755,9 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
         except Exception:
             pass
         return "unreadable"
+
+    if _is_arcgis_service_catalog(obj):
+        return "control_metadata"
 
     if isinstance(obj, dict):
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
@@ -1640,8 +1814,14 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
 
 
 def extract_json_property_keys(raw: bytes | dict[str, Any] | list[Any]) -> list[str]:
-    """Collect the union of property/attribute keys across all GeoJSON/Esri/Socrata GIS features."""
+    """Collect the union of property/attribute keys across GeoJSON/TopoJSON/Esri/Socrata GIS."""
     obj = _load_json_payload(raw)
+    if (
+        isinstance(obj, dict)
+        and obj.get("type") == "Topology"
+        and isinstance(obj.get("objects"), dict)
+    ):
+        obj = topojson_to_geojson(obj)
     keys: set[str] = set()
     items: list[Any] = []
     if isinstance(obj, dict) and isinstance(obj.get("features"), list):

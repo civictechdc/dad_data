@@ -1041,17 +1041,37 @@ def test_state_bbox_guard_dedup_and_odcs_p0_coords_rule() -> None:
             "geometry_json": json.dumps({"type": "Point", "coordinates": [lon, lat]}),
         }
 
-    # NM typo (lon=+106.5, lat=5.08) MUST fail!
+    # NM typo (lon=+106.5, lat=5.08) MUST fail with out_of_us_bbox!
     df_nm_bad = pd.DataFrame([_row("nm.geojson", "1", 106.5, 5.08, {"name": "typo"})])
     res_nm = validate_state_bbox(df_nm_bad, state_abbr="NM")
     assert res_nm["valid"] is False
-    assert res_nm["reason"] == "out_of_state_bbox:NM"
+    assert res_nm["reason"] == "out_of_us_bbox"
 
-    # Single-state swap: MN ISD 314 coords tagged as WY MUST fail!
+    # Single-state swap: MN ISD 314 coords tagged as WY MUST fail with zero_state_match_swap:WY!
     df_wy_swap = pd.DataFrame([_row("wy.geojson", "1", -94.68, 46.52, {"district": "ISD 314"})])
     res_wy = validate_state_bbox(df_wy_swap, state_abbr="WY")
     assert res_wy["valid"] is False
-    assert res_wy["reason"] == "out_of_state_bbox:WY"
+    assert res_wy["reason"] == "zero_state_match_swap:WY"
+
+    # Multi-state US superset (e.g., 43-state VTDs tagged CO) passes with warning!
+    df_co_superset = pd.DataFrame(
+        [
+            _row("vtd.geojson", "1", -104.99, 39.74, {"st": "CO"}),
+            _row("vtd.geojson", "2", -74.00, 40.71, {"st": "NY"}),
+            _row("vtd.geojson", "3", -118.24, 34.05, {"st": "CA"}),
+            _row("vtd.geojson", "4", -87.63, 41.88, {"st": "IL"}),
+            _row("vtd.geojson", "5", -95.37, 29.76, {"st": "TX"}),
+        ]
+    )
+    res_co = validate_state_bbox(df_co_superset, state_abbr="CO")
+    assert res_co["valid"] is True
+    assert res_co["multi_state_superset"] is True
+    assert res_co["warning"] == "multi_state_superset:CO"
+    assert res_co["in_state_rows"] == 1
+    assert res_co["in_us_rows"] == 5
+    assert res_co["in_us_ratio"] == 1.0
+    assert res_co["reason"] == ""
+    assert {"CO", "NY", "CA", "IL", "TX"}.issubset(set(res_co["distinct_states_hit"]))
 
     # Alaska antimeridian crossing (Aleutian islands on both sides of +/-180) MUST pass!
     df_ak = pd.DataFrame(
@@ -1213,3 +1233,231 @@ def test_json_control_harvest_summary_paths_topojson_multistate_and_bloat_guard(
     }
     with pytest.raises(ValueError, match="oversized_single_row_json_blob"):
         parse_structured_json_table(oversized_single, source_r2_key="raw/os/blob.json")
+
+
+def test_antimeridian_centroid_geometry_collection_and_empty_coords() -> None:
+    """AK Aleutians [0, 360) centroid, GeometryCollection recursion, and empty geometry_type."""
+    from r2_silver_intake.intake.adapters.geojson import parse_geojson_features
+
+    # Aleutians West MultiPoint spanning +172.9 (Attu) and -176.6 (Adak):
+    # naive mean would be (-176.6 + 172.9)/2 = -1.85; [0,360) mean is 178.15!
+    ak_gj = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "id": "aleutians",
+                "properties": {"name": "Aleutians West"},
+                "geometry": {
+                    "type": "MultiPoint",
+                    "coordinates": [[172.9, 52.8], [-176.6, 51.9]],
+                },
+            },
+            {
+                "type": "Feature",
+                "id": "empty_poly",
+                "properties": {"name": "Empty"},
+                "geometry": {"type": "Polygon", "coordinates": []},
+            },
+            {
+                "type": "Feature",
+                "id": "gc_feat",
+                "properties": {"name": "Collection"},
+                "geometry": {
+                    "type": "GeometryCollection",
+                    "geometries": [
+                        {"type": "Point", "coordinates": [173.0, 52.5]},
+                        {"type": "Point", "coordinates": [-177.0, 52.1]},
+                    ],
+                },
+            },
+            {
+                "type": "Feature",
+                "id": "gc_empty",
+                "properties": {"name": "EmptyCollection"},
+                "geometry": {"type": "GeometryCollection", "geometries": []},
+            },
+        ],
+    }
+
+    df_gj = parse_geojson_features(ak_gj, source_r2_key="raw/ak/aleutians.geojson")
+    assert len(df_gj) == 4
+    # MultiPoint Aleutians centroid near +178.15 (NOT -1.85)
+    assert abs(float(df_gj.loc[0, "centroid_lon"])) > 175.0
+    assert math.isclose(float(df_gj.loc[0, "centroid_lon"]), 178.15, abs_tol=1e-4)
+    assert bool(df_gj.loc[0, "coords_valid"]) is True
+    # Empty Polygon emits geometry_type == "" (no ODCS false-fail)
+    assert df_gj.loc[1, "geometry_type"] == ""
+    assert bool(df_gj.loc[1, "coords_valid"]) is False
+    # GeometryCollection recurses geometries and uses antimeridian-safe centroid (178.0)
+    assert df_gj.loc[2, "geometry_type"] == "GeometryCollection"
+    assert bool(df_gj.loc[2, "coords_valid"]) is True
+    assert math.isclose(float(df_gj.loc[2, "centroid_lon"]), 178.0, abs_tol=1e-4)
+    # Empty GeometryCollection emits geometry_type == ""
+    assert df_gj.loc[3, "geometry_type"] == ""
+    assert bool(df_gj.loc[3, "coords_valid"]) is False
+
+    # Same guarantees in parse_esri_json_to_geojson_df
+    df_esri = parse_esri_json_to_geojson_df(ak_gj, source_r2_key="raw/ak/aleutians.esri.json")
+    assert len(df_esri) == 4
+    assert math.isclose(float(df_esri.loc[0, "centroid_lon"]), 178.15, abs_tol=1e-4)
+    assert df_esri.loc[1, "geometry_type"] == ""
+    assert df_esri.loc[2, "geometry_type"] == "GeometryCollection"
+    assert math.isclose(float(df_esri.loc[2, "centroid_lon"]), 178.0, abs_tol=1e-4)
+    assert df_esri.loc[3, "geometry_type"] == ""
+
+    # Reproject non-WGS84 GeometryCollection via DuckDB Spatial
+    import duckdb
+
+    con = duckdb.connect(":memory:")
+    con.execute("LOAD spatial; SET geometry_always_xy = true;")
+    x, y = con.execute(
+        "SELECT ST_X(p), ST_Y(p) FROM ("
+        "SELECT ST_Transform(ST_Point(-104.9903, 39.7392), 'EPSG:4326', 'EPSG:3857', true) AS p)"
+    ).fetchone()
+    con.close()
+    gc_3857 = {
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": "EPSG:3857"}},
+        "features": [
+            {
+                "type": "Feature",
+                "id": "gc-3857",
+                "properties": {"name": "Denver"},
+                "geometry": {
+                    "type": "GeometryCollection",
+                    "geometries": [{"type": "Point", "coordinates": [x, y]}],
+                },
+            }
+        ],
+    }
+    df_gc_reproj = parse_geojson_features(gc_3857, source_r2_key="raw/co/gc_3857.geojson")
+    assert bool(df_gc_reproj.loc[0, "coords_valid"]) is True
+    assert math.isclose(float(df_gc_reproj.loc[0, "centroid_lon"]), -104.9903, abs_tol=1e-4)
+    assert math.isclose(float(df_gc_reproj.loc[0, "centroid_lat"]), 39.7392, abs_tol=1e-4)
+
+
+def test_topojson_pii_gate_and_arcgis_service_catalog_classification() -> None:
+    """TopoJSON PII keys unwrapped in extract_json_property_keys; ArcGIS catalogs -> control."""
+    from r2_silver_intake.intake.adapters.json_structured import extract_json_property_keys
+
+    topo_pii = {
+        "type": "Topology",
+        "objects": {
+            "voters": {
+                "type": "GeometryCollection",
+                "geometries": [
+                    {
+                        "type": "Point",
+                        "coordinates": [-77.0, 38.9],
+                        "properties": {"voter_id": "12345", "ssn": "123-45-6789"},
+                    }
+                ],
+            }
+        },
+        "arcs": [],
+    }
+    keys = extract_json_property_keys(topo_pii)
+    assert "voter_id" in keys
+    assert "ssn" in keys
+
+    # ArcGIS Feature/Map Service catalogs classify as control_metadata (NOT esri_gis).
+    svc_dir = {
+        "currentVersion": 11.1,
+        "services": [
+            {"name": "Precincts", "type": "FeatureServer"},
+            {"name": "Basemap", "type": "MapServer"},
+        ],
+    }
+    assert classify_json_payload(json.dumps(svc_dir).encode(), r2_key="raw/gis/services.json") == (
+        "control_metadata"
+    )
+    svc_item = {
+        "type": "Feature Service",
+        "url": "https://services.example.gov/arcgis/rest/services/Precincts/FeatureServer",
+    }
+    assert (
+        classify_json_payload(json.dumps(svc_item).encode(), r2_key="raw/gis/item.json")
+        == "control_metadata"
+    )
+    map_item = {
+        "type": "Map Service",
+        "url": "https://maps.example.gov/arcgis/rest/services/Districts/MapServer",
+    }
+    assert (
+        classify_json_payload(json.dumps(map_item).encode(), r2_key="raw/gis/map.json")
+        == "control_metadata"
+    )
+
+
+def test_multistate_dict_metadata_first_bea_single_dict_and_enr_institutional_rules() -> None:
+    """Step 5b skips metadata list, BEA wraps single dict, ENR applies M1 rules."""
+    from r2_silver_intake.intake.adapters.json_structured import (
+        _infer_jurisdiction_level,
+    )
+
+    # 1. Multi-state dict where list_entries[0] is an unrelated metadata list!
+    ms_with_meta = {
+        "metadata": [{"schema_version": "2.0", "generated_at": "2024-11-06"}],
+        "AL": [{"county": "Autauga", "votes": 100}],
+        "CA": [{"county": "Alameda", "votes": 200}],
+        "TX": [{"county": "Travis", "votes": 300}],
+    }
+    df_ms = parse_structured_json_table(ms_with_meta, source_r2_key="raw/tier5/ms_meta.json")
+    assert len(df_ms) == 3
+    assert set(df_ms["partition_key"]) == {"AL", "CA", "TX"}
+
+    # 2. BEA single-dict wrapper for ParamValue and Data
+    bea_single_pv = {
+        "BEAAPI": {"Results": {"ParamValue": {"Key": "00000", "Desc": "United States"}}}
+    }
+    df_pv = parse_structured_json_table(bea_single_pv, source_r2_key="raw/bea/pv_single.json")
+    assert len(df_pv) == 1
+    assert df_pv["key"].iloc[0] == "00000"
+    bea_single_data = {
+        "BEAAPI": {
+            "Results": [{"Data": {"GeoFips": "01001", "TimePeriod": "2024", "DataValue": "99"}}]
+        }
+    }
+    df_sd = parse_structured_json_table(bea_single_data, source_r2_key="raw/bea/data_single.json")
+    assert len(df_sd) == 1
+    assert df_sd["geo_fips"].iloc[0] == "01001"
+
+    # 3. M1 institutional rules in _infer_jurisdiction_level
+    assert _infer_jurisdiction_level("Matanuska-Susitna Borough", "", state_abbr="AK") == "county"
+    assert _infer_jurisdiction_level("House District 12", "", state_abbr="AK") == "district"
+    assert _infer_jurisdiction_level("Capitol Planning Region", "", state_abbr="CT") == "county"
+    assert _infer_jurisdiction_level("Greenwich town", "", state_abbr="CT") == "local"
+    assert _infer_jurisdiction_level("Town of Greenwich", "", state_abbr="CT") == "local"
+    assert _infer_jurisdiction_level("Burlington city", "", state_abbr="VT") == "local"
+    assert (
+        _infer_jurisdiction_level("Chicago Board of Election Commissioners", "", state_abbr="IL")
+        == "local"
+    )
+    assert (
+        _infer_jurisdiction_level("DuPage County Election Commission", "", state_abbr="IL")
+        == "county"
+    )
+    assert _infer_jurisdiction_level("City of Richmond", "", state_abbr="VA") == "county"
+    assert _infer_jurisdiction_level("Alexandria City", "", state_abbr="VA") == "county"
+    assert _infer_jurisdiction_level("Bloomfield township", "", state_abbr="MI") == "local"
+    assert _infer_jurisdiction_level("Milwaukee city", "", state_abbr="WI") == "local"
+    assert _infer_jurisdiction_level("Missouri", "", state_abbr="MO", state_name="Missouri") == (
+        "statewide"
+    )
+    assert _infer_jurisdiction_level("", "", state_abbr="MO") == "unknown"
+
+    # 4. Blank jurisdiction must NOT default to "STATEWIDE" when no statewide metadata exists!
+    blank_j_enr = {
+        "Contests": [
+            {
+                "ContestId": "1",
+                "ContestName": "Local Measure",
+                "Choices": [{"ChoiceId": "1", "ChoiceName": "Yes", "Votes": 42}],
+            }
+        ]
+    }
+    df_bj = parse_tally_enr_json(
+        blank_j_enr, source_r2_key="raw/local/measure.json", state_abbr="CA"
+    )
+    assert df_bj["jurisdiction_name"].iloc[0] == ""
