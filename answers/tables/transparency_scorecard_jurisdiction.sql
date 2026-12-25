@@ -33,7 +33,10 @@ WITH cells AS (
   FROM cells
   GROUP BY row
 ), lost AS (
-  SELECT eavs_row_id AS row, count(*) AS n_lost FROM lost_answer_errors GROUP BY eavs_row_id
+  SELECT eavs_row_id AS row, count(*) AS n_lost
+  FROM lost_answer_errors
+  WHERE variable IN (SELECT variable FROM scorecard_questions)
+  GROUP BY eavs_row_id
 ), sorted AS (
   SELECT c.* REPLACE (n_not_asked + coalesce(l.n_lost, 0) AS n_not_asked, n_blank - coalesce(l.n_lost, 0) AS n_blank)
   FROM counted c
