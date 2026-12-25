@@ -25,10 +25,11 @@ from typing import Any
 import pandas as pd
 
 from r2_silver_intake.intake.adapters.enr import (
-    ELECTION_RESULTS_COLUMNS,
+    ELECTION_RESULTS_ARROW_SCHEMA,
     _empty_results_df,
     _opt_int,
     _split_trailing_party,
+    finalize_enr_frame,
     reconcile_vote_type_totals,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -199,7 +200,7 @@ def _extract_dict_ci(d: dict[str, Any], *keys: str) -> Any:
 _NEW_ENGLAND_STATES: frozenset[str] = frozenset({"CT", "ME", "MA", "NH", "RI", "VT"})
 _DISTRICT_LEVEL_RE = re.compile(
     r"\b(?:house\s+district|senate\s+district|assembly\s+district|congressional\s+district"
-    r"|state\s+(?:house|senate)|legislative\s+district|hd|sd|ad|cd)\s*[\-#]?\s*[a-z0-9]+",
+    r"|state\s+(?:house|senate)|legislative\s+district|district|hd|sd|ad|cd)\s*[\-#]?\s*[a-z0-9]+",
     re.IGNORECASE,
 )
 _ARCGIS_SERVICE_TYPES: frozenset[str] = frozenset(
@@ -243,9 +244,10 @@ def _infer_jurisdiction_level(
     ):
         return "statewide"
 
-    # Legislative/congressional districts (e.g., AK House District 1, HD 12, Senate District A).
+    # Legislative/congressional districts (e.g., AK House District 1, District 12, HD 12)
+    # map to "local" to strictly satisfy silver_enr.odcs.json's 5-value enum.
     if _DISTRICT_LEVEL_RE.search(j_raw):
-        return "district"
+        return "local"
 
     # CT Planning Regions (county-equivalent COGs) vs CT towns.
     if "planning region" in j_low:
@@ -292,8 +294,7 @@ def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return _empty_results_df()
     # Mark higher-level rollup rows as is_summary=True when subordinate rows exist in the
-    # same contest (statewide > county/local/district/precinct; county > local/district/precinct;
-    # local/district > precinct).
+    # same contest (statewide > county/local/precinct; county > local/precinct; local > precinct).
     levels_by_contest: dict[tuple[str, str], set[str]] = {}
     for r in rows:
         ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
@@ -302,32 +303,24 @@ def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
         ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
         lvls = levels_by_contest[ck]
         lvl = str(r.get("jurisdiction_level") or "unknown")
-        if lvl == "statewide" and (lvls & {"county", "local", "district", "precinct"}):
+        if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
             r["is_summary"] = True
-        elif lvl == "county" and (lvls & {"local", "district", "precinct"}):
+        elif lvl == "county" and (lvls & {"local", "precinct"}):
             r["is_summary"] = True
-        elif lvl in ("local", "district") and ("precinct" in lvls):
+        elif lvl == "local" and ("precinct" in lvls):
             r["is_summary"] = True
 
-    df = pd.DataFrame(rows)
-    if df.empty:
+    raw_df = pd.DataFrame(rows)
+    if raw_df.empty:
         return _empty_results_df()
-    for col in ("election_name", "jurisdiction_name"):
-        if col in df.columns:
-            df[col] = df[col].fillna("").astype(str).str.strip()
-    if "choice_id" in df.columns:
-        empty_mask = df["choice_id"].fillna("").astype(str).str.strip() == ""
-        if empty_mask.any():
-            df.loc[empty_mask, "choice_id"] = [f"choice_{i}" for i in df.index[empty_mask]]
-    # Align dynamically to ELECTION_RESULTS_COLUMNS (22 cols pre-1B, 24 cols post-1B).
-    for col in ELECTION_RESULTS_COLUMNS:
-        if col not in df.columns:
-            df[col] = False if col == "is_summary" else ""
-    df = df.loc[:, list(ELECTION_RESULTS_COLUMNS)]
-    # Reject empty/negative vote totals and ensure clean integer votes.
-    if (df["votes"] < 0).any():
+    # Reject negative vote totals and skip zero-vote pre-election stubs before finalizing.
+    if (raw_df["votes"] < 0).any():
         raise ValueError("Negative vote count encountered while parsing ENR JSON.")
-    if int(df["votes"].sum()) <= 0:
+    if int(raw_df["votes"].sum()) <= 0:
+        return _empty_results_df()
+
+    df = finalize_enr_frame(raw_df)
+    if df.empty:
         return _empty_results_df()
     mismatches = reconcile_vote_type_totals(df)
     if mismatches:
@@ -420,9 +413,7 @@ def _append_choice_rows(
     eff_level = jurisdiction_level or _infer_jurisdiction_level(
         jurisdiction_name, precinct_name, state_abbr=state_abbr, state_name=state_name
     )
-    eff_choice_id = (choice_id or "").strip() or (
-        normalize_col_name(ch_clean) or f"choice_{len(rows)}"
-    )
+    eff_choice_id = (choice_id or "").strip()
 
     vt_list = list(vote_types)
     vt_sum = sum(v for _, v in vt_list)
@@ -528,7 +519,7 @@ def _parse_clarity_summary_list(
             ch_id = (
                 str(id_list[i])
                 if isinstance(id_list, list) and i < len(id_list) and id_list[i] is not None
-                else str(i)
+                else ""
             )
             party = (
                 str(p_list[i] or "")
@@ -556,6 +547,7 @@ def _parse_clarity_summary_list(
                 raw_choice_name=str(ch_raw or ""),
                 raw_party=party,
                 total_votes=votes,
+                is_summary=True,
             )
     return _finalize_enr_df(rows)
 
@@ -817,11 +809,11 @@ def parse_tally_enr_json(
                         sub_juris_buckets.append((sj, sp, sc_list, bucket_level))
 
         for bucket_juris, bucket_prec, choices_iter, bucket_level in sub_juris_buckets:
-            for ch_idx, choice in enumerate(choices_iter):
+            for choice in choices_iter:
                 if not isinstance(choice, dict):
                     continue
                 ch_id = str(
-                    _extract_dict_ci(choice, "ChoiceId", "CandidateId", "Id", "Key") or ch_idx
+                    _extract_dict_ci(choice, "ChoiceId", "CandidateId", "Id", "Key") or ""
                 ).strip()
                 ch_name = str(
                     _extract_dict_ci(
@@ -1153,20 +1145,6 @@ def detect_arcgis_truncation(
             f"ArcGIS response reported exceededTransferLimit=true after {feature_count} features."
         ),
     }
-
-
-def _iter_xy(node: Any) -> list[tuple[float, float]]:
-    if not isinstance(node, (list, tuple)):
-        return []
-    if len(node) >= 2 and isinstance(node[0], (int, float)) and isinstance(node[1], (int, float)):
-        x, y = float(node[0]), float(node[1])
-        if math.isfinite(x) and math.isfinite(y):
-            return [(x, y)]
-        return []
-    pts: list[tuple[float, float]] = []
-    for child in node:
-        pts.extend(_iter_xy(child))
-    return pts
 
 
 def _scrub_nested_drop_keys(value: Any, drop_norm: frozenset[str]) -> Any:
@@ -1844,6 +1822,7 @@ def extract_json_property_keys(raw: bytes | dict[str, Any] | list[Any]) -> list[
 
 
 __all__ = [
+    "ELECTION_RESULTS_ARROW_SCHEMA",
     "GEOJSON_CANONICAL_ARROW_SCHEMA",
     "GEOJSON_CANONICAL_COLUMNS",
     "MAX_SINGLE_ROW_JSON_CELL_BYTES",

@@ -1425,7 +1425,8 @@ def test_multistate_dict_metadata_first_bea_single_dict_and_enr_institutional_ru
 
     # 3. M1 institutional rules in _infer_jurisdiction_level
     assert _infer_jurisdiction_level("Matanuska-Susitna Borough", "", state_abbr="AK") == "county"
-    assert _infer_jurisdiction_level("House District 12", "", state_abbr="AK") == "district"
+    assert _infer_jurisdiction_level("House District 12", "", state_abbr="AK") == "local"
+    assert _infer_jurisdiction_level("District 5", "", state_abbr="AK") == "local"
     assert _infer_jurisdiction_level("Capitol Planning Region", "", state_abbr="CT") == "county"
     assert _infer_jurisdiction_level("Greenwich town", "", state_abbr="CT") == "local"
     assert _infer_jurisdiction_level("Town of Greenwich", "", state_abbr="CT") == "local"
@@ -1461,3 +1462,115 @@ def test_multistate_dict_metadata_first_bea_single_dict_and_enr_institutional_ru
         blank_j_enr, source_r2_key="raw/local/measure.json", state_abbr="CA"
     )
     assert df_bj["jurisdiction_name"].iloc[0] == ""
+    assert df_bj["jurisdiction_level"].iloc[0] == "unknown"
+
+
+def test_json_enr_outputs_pass_silver_enr_odcs_gate_on_duckdb(tmp_path: Path) -> None:
+    """Verify tally ENR, Clarity summary JSON, and AK House District rows pass silver_enr ODCS."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from r2_silver_intake.intake.adapters.enr import ELECTION_RESULTS_ARROW_SCHEMA
+    from r2_silver_intake.intake.silver_odcs_gate import run_silver_odcs_quality_gate
+
+    # 1. Tally ENR with AK House District ("local") + statewide rollup (is_summary=True)
+    #    + missing ChoiceId (deterministic synth choice_id) + untrimmed labels.
+    ak_tally = {
+        "ElectionData": {
+            "ElectionName": " 2024 Alaska General ",
+            "ElectionDate": " 2024-11-05 ",
+            "StateName": "Alaska",
+        },
+        "ContestData": [
+            {
+                "ContestId": "ak-gov",
+                "ContestName": " Governor ",
+                "JurisdictionName": " Alaska ",
+                "Choices": [
+                    {
+                        "ChoiceName": " Candidate A (DEM) ",
+                        "TotalVotes": 1000,
+                        "VoteTypes": [
+                            {"Name": "Election Day", "Votes": 600},
+                            {"Name": "Absentee", "Votes": 400},
+                        ],
+                    }
+                ],
+            },
+            {
+                "ContestId": "ak-gov",
+                "ContestName": " Governor ",
+                "JurisdictionName": " House District 12 ",
+                "Choices": [
+                    {"ChoiceName": " Candidate A (DEM) ", "TotalVotes": 250},
+                    {"ChoiceName": " Write-In ", "TotalVotes": 15},
+                ],
+            },
+        ],
+    }
+    df_ak = parse_tally_enr_json(
+        ak_tally,
+        source_r2_key="raw/ak/FullDataFile.json",
+        source_sha256="a" * 64,
+        state_abbr="AK",
+    )
+    assert list(df_ak.columns) == list(ELECTION_RESULTS_COLUMNS)
+    assert len(df_ak) == 4
+    hd_rows = df_ak.loc[df_ak["jurisdiction_name"] == "House District 12"]
+    assert set(hd_rows["jurisdiction_level"]) == {"local"}
+    assert bool((~hd_rows["is_summary"]).all()) is True
+    sw_rows = df_ak.loc[df_ak["jurisdiction_name"] == "Alaska"]
+    assert set(sw_rows["jurisdiction_level"]) == {"statewide"}
+    assert bool(sw_rows["is_summary"].all()) is True
+    # Deterministic non-empty choice_id synthesized by enr.finalize_enr_frame
+    assert all(str(cid).startswith(("synth:", "writein:")) for cid in df_ak["choice_id"])
+    assert (df_ak["election_name"] == "2024 Alaska General").all()
+    assert reconcile_vote_type_totals(df_ak) == []
+
+    # 2. Clarity summary.json (is_summary=True via _SUMMARY_VENDORS / explicit flag)
+    clarity_sum = {
+        "sum": [
+            {
+                "C": " US Senate ",
+                "K": "101",
+                "CH": [" Alice ", " Bob "],
+                "P": [" DEM ", " REP "],
+                "V": [500, 450],
+            }
+        ],
+        "settings": {
+            "sequoiaelectiondetails": {
+                "electionname": " 2024 Clarity General ",
+                "electiondate": "2024-11-05",
+                "clientname": " State of Iowa ",
+            }
+        },
+    }
+    df_cl = parse_tally_enr_json(
+        clarity_sum,
+        source_r2_key="raw/ia/summary.json",
+        source_sha256="b" * 64,
+        state_abbr="IA",
+    )
+    assert list(df_cl.columns) == list(ELECTION_RESULTS_COLUMNS)
+    assert bool(df_cl["is_summary"].all()) is True
+    assert set(df_cl["jurisdiction_level"]) == {"statewide"}
+    assert reconcile_vote_type_totals(df_cl) == []
+
+    # Write both as canonical Silver Parquet under silver/v1/enr/ and run ODCS gate on DuckDB.
+    enr_dir = tmp_path / "silver" / "v1" / "enr"
+    enr_dir.mkdir(parents=True, exist_ok=True)
+    for name, frame in (("ak_tally.parquet", df_ak), ("ia_clarity.parquet", df_cl)):
+        tbl = pa.Table.from_pandas(
+            frame, schema=ELECTION_RESULTS_ARROW_SCHEMA, preserve_index=False
+        )
+        pq.write_table(tbl, enr_dir / name)
+
+    report = run_silver_odcs_quality_gate(
+        tmp_path / "silver" / "v1",
+        engine="duckdb",
+        families=["enr"],
+    )
+    assert report["verdict"] == "PASS", report.get("failures")
+    assert report["families"]["enr"]["failed_rule_count"] == 0
+    assert report["families"]["enr"]["unmapped_rule_count"] == 0

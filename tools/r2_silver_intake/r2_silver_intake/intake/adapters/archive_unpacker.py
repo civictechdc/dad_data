@@ -118,7 +118,6 @@ _PREFLIB_DATE_RE = re.compile(
 )
 _CENSUS_CD_GEO_RE = re.compile(r"geo2020\.(?:cd\d+|pl)$", re.IGNORECASE)
 _CENSUS_CD_SEGMENT_RE = re.compile(r"(\d{5})2020\.(?:cd\d+|pl)$", re.IGNORECASE)
-_LEADING_ZERO_CODE_RE = re.compile(r"^0\d+$")
 _PROSE_TXT_MARKERS: tuple[str, ...] = (
     "readme",
     "license",
