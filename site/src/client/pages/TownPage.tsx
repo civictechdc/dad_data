@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
-import { ChangedBox, Count, InconsistentBox } from '../components/Inconsistent';
+import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -120,12 +120,13 @@ export function TownPage() {
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>
-                <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count>{value}</Count></dd>
+                <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count unusual={isUnusual(data.unusual, label!)}>{value}</Count></dd>
               </div>
             ))}
           </dl>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
         </div>
       </header>

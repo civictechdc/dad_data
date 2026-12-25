@@ -20,7 +20,7 @@ interface Change {
 
 type Changes = Map<string, Map<Count, Change>>;
 
-const COUNT_OF = new Map(Object.entries(OFFICE_COLUMNS).map(([count, column]) => [column as string, count as Count]));
+export const COUNT_OF = new Map(Object.entries(OFFICE_COLUMNS).map(([count, column]) => [column as string, count as Count]));
 const COUNTS = [...COUNT_OF.values()];
 
 /** Counts that the list of wrong numbers has no words for. */
@@ -30,7 +30,7 @@ const MORE_WORDS: Partial<Record<Count, string>> = {
   provisionalCast: 'provisional ballots',
 };
 const words = (count: Count) => MORE_WORDS[count] ?? COUNT_WORDS[kindOf(count)];
-const label = (count: Count) => words(count).charAt(0).toUpperCase() + words(count).slice(1);
+export const label = (count: Count) => words(count).charAt(0).toUpperCase() + words(count).slice(1);
 const say = (n: number | null) => n?.toLocaleString('en-US') ?? 'No number';
 
 const read = new Map<number, { from: unknown[]; changes: Changes }>();
@@ -53,10 +53,10 @@ export async function loadChanges(year: number): Promise<Changes> {
   return changes;
 }
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
 /** The row's name ends in a number that tells rows with the same code and name apart. */
-const officeRow = (r: Row) => String(r.eavs_row_id).replace(/\|\d+$/, '');
+export const officeRow = (r: Row) => String(r.eavs_row_id).replace(/\|\d+$/, '');
 
 /** The counts that the answer tables read as no answer, by survey row. */
 export function unansweredCounts(rows: Row[]): Map<string, Count[]> {

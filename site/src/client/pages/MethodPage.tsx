@@ -6,6 +6,7 @@ import { IS_STATIC } from '../transport';
 import { ErrorState, LoadingState, UnknownsBox } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
 import { MIN_PEERS, UNUSUAL_SPREAD } from '../../server/analytics';
+import { INCONSISTENT, UNUSUAL } from '../../inconsistent';
 import { MIN_COVERAGE, MIN_FULL_COVERAGE } from '../../server/offices';
 import { SURVEY_ITEM_YEAR } from '../../server/thresholds';
 import { CONTACT_EMAIL, ERRATA_EDIT_URL, SITE_NAME, usePageTitle } from '../site';
@@ -68,6 +69,26 @@ export function MethodPage() {
     },
   ];
 
+  const test = data.checkTest;
+  const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
+  const kinds = [
+    {
+      name: INCONSISTENT,
+      table: 'survey-inconsistent-numbers',
+      body: "Another record contradicts the number, or it can't be true: a part is larger than its total, there are far fewer ballots than votes for president, or two counties hold each other's numbers. We show it with this mark and the reason. We leave it out of rates and totals.",
+    },
+    {
+      name: 'Read as no answer',
+      table: 'survey-unanswered-numbers',
+      body: "The office filed a number that can't be an answer, most often a 0 where it reports voters or ballots elsewhere. We treat it as a blank, and list it with the reason.",
+    },
+    {
+      name: UNUSUAL,
+      table: 'survey-unusual-numbers',
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing contradicts it. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep using it.",
+    },
+  ];
+
   const citation = `${SITE_NAME}. Data release ${data.catalogVersion}. ${window.location.origin}`;
   const apiExamples = [
     { path: '/api/findings', what: 'Every finding, with its checks' },
@@ -124,6 +145,54 @@ export function MethodPage() {
               </p>
             </div>
           </div>
+        </section>
+
+        <section id="mistake-or-unusual" aria-labelledby="mistake-heading">
+          <h2 id="mistake-heading" className="font-serif text-[30px] font-semibold m-0 mb-3">
+            How do we tell a mistake from an unusual number?
+          </h2>
+          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[75ch]">
+            Election offices report these numbers to the federal government, and some are wrong. Being unusual isn't
+            enough for us to call a number a mistake. With one exception, below, something has to contradict it.
+          </p>
+          <div className="dd-card divide-y divide-[var(--line)]">
+            {kinds.map((k) => (
+              <div key={k.name} className="p-4 sm:p-5">
+                <h3 className="text-[16px] font-semibold m-0 mb-1">{k.name}</h3>
+                <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[80ch]">{k.body}</p>
+                {listed.has(k.table) && (
+                  <p className="text-[14px] m-0 mt-2">
+                    <Link to={`/data/${k.table}`} className="text-[var(--blue)] underline">
+                      See all {n(listed.get(k.table)!)}
+                    </Link>
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+          <h3 className="text-[18px] font-semibold m-0 mt-6 mb-2">Where we can be wrong</h3>
+          <ul className="m-0 pl-5 space-y-2 text-[15px] text-[var(--ink-soft)] max-w-[80ch]">
+            <li>
+              <strong className="text-[var(--ink)]">Some marks are judgment calls.</strong> We also mark a number as
+              inconsistent when it is at least 50 times below what the office usually reports, its other surveys are steady and the rest of its
+              state looks normal. That looks like a typing mistake or a blank, but
+              only the office knows. The reason next to each mark says what we compared.
+            </li>
+            <li>
+              <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
+              {test
+                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. The checks caught ${test.caught}. So some numbers on this site are wrong without a mark.`
+                : 'Some numbers on this site are wrong without a mark.'}
+            </li>
+            <li>
+              <strong className="text-[var(--ink)]">We may mark a number that is right.</strong> That is why it stays on
+              the page as it was reported, with the reason.{' '}
+              <a href="#mistakes" className="text-[var(--blue)] underline">
+                Tell us if you know better
+              </a>
+              .
+            </li>
+          </ul>
         </section>
 
         <UnknownsBox

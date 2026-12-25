@@ -415,6 +415,37 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
     )
 
 
+def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
+    con = duckdb.connect()
+    con.execute("SET integer_division = true")  # as in DocSpec
+    add_functions(con, "with_commas")
+    sql = answer_sql("survey_unusual_numbers").replace("make_array(", "list_value(")
+    sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
+    pair = r"named_struct\('question', ('\w+'), 'number', (j\.\w+)\)"
+    questions = sorted({name.strip("'") for name, _ in re.findall(pair, sql)})
+    sql = re.sub(pair, r"{'question': \1, 'number': \2}", sql)
+    columns = ", ".join(f"NULL::DOUBLE AS {name}" for name in questions if name != "turnout_tot")
+    # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
+    # office 1 gave 3 in 2012, office 2 gave 3 in 2014 and is marked as inconsistent,
+    # and in 2016 three offices gave ten times as many, so the whole state did something else.
+    con.execute(f"""
+        CREATE TABLE timeseries AS
+        SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
+          'office ' || o AS "FIPSCode", 'Office ' || o AS "Jurisdiction_Name",
+          CASE WHEN (o, y) IN ((1, 2012), (2, 2014)) THEN 3
+               WHEN y = 2016 AND o IN (3, 4, 5) THEN 10000
+               ELSE 1000 + o END AS turnout_tot, {columns}
+        FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
+        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id FROM timeseries;
+        CREATE TABLE survey_inconsistent_numbers AS
+          SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level""")
+    listed = con.sql(f"SELECT * EXCLUDE (place_id, place_name) FROM ({sql})").fetchall()
+    evidence = "The office's 6 other surveys with a usable number have 1,001."
+    assert listed == [
+        ("1-2012", "turnout_tot", 2012, "AL", 3, 1001, 1001, 1001, 6, evidence),
+    ]
+
+
 def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
     con = duckdb.connect()
     add_functions(con, "proportion", "completeness_tier")
