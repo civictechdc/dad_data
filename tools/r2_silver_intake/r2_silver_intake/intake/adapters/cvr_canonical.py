@@ -162,6 +162,27 @@ _META_COLS = frozenset(
         "contest id",
         "contestname",
         "contest name",
+        "contest_name",
+        "county_name",
+        "county name",
+        "countyname",
+        "storage_location",
+        "storage location",
+        "storagelocation",
+        "audit_board_comment",
+        "audit board comment",
+        "auditboardcomment",
+        "audit_reason",
+        "audit reason",
+        "auditreason",
+        "audit_random_seed",
+        "audit random seed",
+        "auditrandomseed",
+        "record_type",
+        "record type",
+        "recordtype",
+        "consensus",
+        "audited",
         "partyid",
         "party id",
         "party_id",
@@ -252,11 +273,20 @@ CVR_META_CONTEST_RE = re.compile(
     r"ballots?|"
     r"ballot[\s_]?type(?:[\s_]?id)?|"
     r"choice[\s_]?name|"
+    r"contest[\s_]?name|"
+    r"county[\s_]?name|"
     r"precinct[\s_]?name|"
     r"party[\s_]?id|"
     r"device[\s_]?serial|"
     r"scanner[\s_]?id|"
     r"#?\s*precinct[\s_]?styles|"
+    r"storage[\s_]?location|"
+    r"audit[\s_]?board[\s_]?comment|"
+    r"audit[\s_]?reason|"
+    r"audit[\s_]?random[\s_]?seed|"
+    r"record[\s_]?type|"
+    r"consensus|"
+    r"audited|"
     r"audit[\s_]?board[\s_]?selection|"
     r"choice[\s_]?per[\s_]?audit[\s_]?board|"
     r"choice[\s_]?per[\s_]?voting[\s_]?computer|"
@@ -1962,11 +1992,40 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
     """Detect non-CVR summary, ENR, GEMS precinct tally, adjudication log, and RLA sheets."""
     if not rows:
         return False
-    # Check rows 0..2 for recognizable non-CVR header signatures.
-    for r in rows[:3]:
+    # Check rows 0..11 for strong RLA/summary signatures; restrict row-level
+    # header heuristics (rules 1..5, 7..11) to rows 0..2 so legitimate CVR ballot data
+    # at rows 3..11 (e.g. a Redacted ballot in an ES&S flat CVR) is never misclassified.
+    for idx, r in enumerate(rows[:12]):
         norm_set = {_norm_header_key(c) for c in r if _normalize_cell_ws(c)}
         if not norm_set:
             continue
+        strong_rla = norm_set & {
+            "auditboard",
+            "auditboardcomment",
+            "auditreason",
+            "storagelocation",
+            "auditrandomseed",
+            "randomseed",
+            "roundsummary",
+            "risklimitmet",
+            "dilutedmargin",
+            "choiceperauditboard",
+            "choicepervotingcomputer",
+            "reauditballotcomment",
+            "auditedsamplecount",
+            "totalballotcardsaudited",
+            "numberofballotcardsaudited",
+        }
+        if strong_rla:
+            return True
+        if {"recordtype", "consensus"} <= norm_set:
+            return True
+        if any(k.endswith("countysummaryreport") for k in norm_set):
+            return True
+
+        if idx >= 3:
+            continue
+
         # 1. Clarity / ticket summary CSV (eaton__summary, essex__2020_Cast_Vote_Records)
         if "linenumber" in norm_set and "contestname" in norm_set:
             return True
@@ -1986,19 +2045,11 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
             "adjudicationtype" in norm_set or "adjudicationcount" in norm_set
         ):
             return True
-        # 6. RLA audit round / comparison sheets (nealmcb_auditcenter_repo.zip)
-        rla_hits = norm_set & {
-            "auditboard",
-            "multiplicity",
-            "auditedsamplecount",
-            "minmargin",
-            "randomseed",
-            "roundsummary",
-        }
+        # 6. RLA header-level multiplicity/margin/round fallback on rows 0..2
         has_contest_cand = bool(norm_set & {"contest", "contestname"}) and bool(
             norm_set & {"candidate", "candidatename", "selection", "choice"}
         )
-        if rla_hits and not has_contest_cand:
+        if (norm_set & {"multiplicity", "minmargin"}) and not has_contest_cand:
             return True
         if {"round", "counted", "scannerid"} <= norm_set and not has_contest_cand:
             return True
@@ -2059,7 +2110,7 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
 
 def is_non_cvr_summary_or_log_csv(lines: Sequence[str], *, delimiter: str = "") -> bool:
     """Detect non-CVR summary/ENR/GEMS/adjudication-log/RLA CSV text lines."""
-    non_empty = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+    non_empty = [ln[:16_384] for ln in lines[:20] if ln.strip()][:12]
     if not non_empty:
         return False
     eff_delim = delimiter or _detect_delimiter(non_empty)
@@ -2087,15 +2138,15 @@ def is_unlabeled_binary_cvr_rows(rows: Sequence[Sequence[str]]) -> bool:
 def sniff_cvr_vendor_and_delimiter(lines: Sequence[str], *, r2_key: str = "") -> tuple[str, str]:
     """Classify CVR CSV lines into vendor format + delimiter using logical CSV rows."""
     _ = r2_key
-    sample_phys = [ln[:16_384] for ln in lines[:16] if ln.strip()][:10]
+    sample_phys = [ln[:16_384] for ln in lines[:20] if ln.strip()][:12]
     if not sample_phys:
         return "ess_cvr_csv", ","
     eff_delim = _detect_delimiter(sample_phys)
 
     # Parse logical rows directly across multiline quoted headers (e.g. El Dorado spans 272 lines).
-    head_rows = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 8))
+    head_rows = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 12))
     if not head_rows:
-        head_rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys[:8]]
+        head_rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys[:12]]
 
     if is_non_cvr_summary_or_log_rows(head_rows):
         return "non_cvr_summary", eff_delim
@@ -2140,19 +2191,19 @@ def aggregate_cvr_delimited_lines(
         # (never ",".join(r)!), then parse head_rows with eff_delim before sniffing vfmt.
         if delimiter:
             eff_delim = delimiter
-            head_rows, stream = _peek_logical_csv_rows(lines, eff_delim, max_logical_rows=8)
+            head_rows, stream = _peek_logical_csv_rows(lines, eff_delim, max_logical_rows=12)
         else:
             raw_buf: list[str] = []
             for ln in lines:
                 raw_buf.append(ln)
-                if sum(1 for x in raw_buf if x.strip()) >= 8 or len(raw_buf) >= 24:
+                if sum(1 for x in raw_buf if x.strip()) >= 12 or len(raw_buf) >= 32:
                     break
             if not raw_buf:
                 return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-            sample_phys = [ln[:16_384] for ln in raw_buf if ln.strip()][:10]
+            sample_phys = [ln[:16_384] for ln in raw_buf if ln.strip()][:12]
             eff_delim = _detect_delimiter(sample_phys) if sample_phys else ","
             stream_raw = itertools.chain(raw_buf, lines)
-            head_rows, stream = _peek_logical_csv_rows(stream_raw, eff_delim, max_logical_rows=8)
+            head_rows, stream = _peek_logical_csv_rows(stream_raw, eff_delim, max_logical_rows=12)
         if not head_rows:
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
         if is_non_cvr_summary_or_log_rows(head_rows):
@@ -3343,7 +3394,7 @@ def _sheet_is_non_cvr_summary(csv_lines: Sequence[str]) -> bool:
     """Return True for non-CVR summary/redaction/tabulator/RLA Excel sheets."""
     if not csv_lines:
         return True
-    rows = list(itertools.islice(_iter_logical_csv_rows(csv_lines[:10], ","), 6))
+    rows = list(itertools.islice(_iter_logical_csv_rows(csv_lines[:20], ","), 12))
     return is_non_cvr_summary_or_log_rows(rows)
 
 
@@ -3375,11 +3426,11 @@ def aggregate_ess_xlsx_cvr(
         csv_lines = buf.getvalue().splitlines(keepends=True)
         if not csv_lines:
             continue
+        if _sheet_is_non_cvr_summary(csv_lines):
+            continue
         if _sheet_looks_dominion_4row(csv_lines):
             has_dominion_4row_sheet = True
             loaded_sheets.append((sname, csv_lines, "dominion_xlsx_4row"))
-        elif _sheet_is_non_cvr_summary(csv_lines):
-            continue
         else:
             vfmt, _ = sniff_cvr_vendor_and_delimiter(csv_lines, r2_key=source_r2_key)
             if vfmt == "non_cvr_summary":

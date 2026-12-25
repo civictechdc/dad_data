@@ -18,12 +18,16 @@ import pytest
 from r2_silver_intake.cli import DEFAULT_RAW_BUCKET
 from r2_silver_intake.cli._runner_common import (
     compact_census_cd_segments,
+    duckdb_stream_csv_to_parquet,
     emit_census_cd_pl_zip_parquets,
 )
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_chunked import (
     _CVR_SKIP_MEMBER_MARKERS,
+    ChunkedArchive,
+    ChunkPart,
     _member_looks_like_cvr,
+    _process_mixed_archive_members,
 )
 from r2_silver_intake.cli.normalize_r2_silver import _effective_silver_route
 from r2_silver_intake.cli.publish_silver_release import (
@@ -34,15 +38,18 @@ from r2_silver_intake.cli.publish_silver_release import (
 from r2_silver_intake.common import _emit_receipt_v2, stamp_parquet_receipt
 from r2_silver_intake.intake.adapters.archive_unpacker import census_segment_column_names
 from r2_silver_intake.intake.adapters.cvr_canonical import (
+    CVR_CANONICAL_COLUMNS,
     _rows_from_counter,
     aggregate_cvr_delimited_lines,
     aggregate_cvr_zip_bytes,
     aggregate_dominion_json_cvr,
+    aggregate_ess_xlsx_cvr,
     aggregate_nist_or_hart_xml,
     is_clearballot_sidecar_member,
     is_cvr_meta_column,
     is_dominion_long_header,
     is_dominion_manifest_or_config_key,
+    is_non_cvr_summary_or_log_csv,
     is_non_cvr_summary_or_log_rows,
     load_dominion_manifest_bundle_from_mapping,
     sniff_cvr_vendor_and_delimiter,
@@ -63,7 +70,11 @@ from r2_silver_intake.intake.adapters.tabular import (
     is_suspect_header_token,
     strip_rla_ballot_serial_cols,
 )
-from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE, has_individual_pii
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    classify_pii_columns,
+    has_individual_pii,
+)
 from r2_silver_intake.intake.writers import write_silver_parquet
 
 
@@ -912,3 +923,351 @@ def test_blind_review_regression_fixes(tmp_path: Path) -> None:
     assert len(summed) == 1
     assert int(summed.iloc[0]["votes"]) == 5
     assert summed.iloc[0]["contest_name"] == "Mayor Austin"
+
+
+def test_mercer_nj_provisional_fed_cvr_exempt_while_voter_lists_stay_blocked() -> None:
+    """Aggregated NJ mirror CVR exports with Provisional_FED in filename pass when PII-clean."""
+    mercer_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/"
+        "pre2024__mercer__2022__Mercer_County_NJ_2022_Gen_CVR_Export_20221130161808_-_"
+        "Mercer_Nov_GEN_Mail-In_Early_Voting_Provisional_FED.csv.gz"
+    )
+    ok_res = classify_pii_columns(list(CVR_CANONICAL_COLUMNS), r2_key=mercer_key)
+    assert ok_res["admissible"] is True
+    assert ok_res["real_pii_cols"] == []
+
+    # Negative: CVR_Export + Provisional_FED containing voter PII must stay blocked.
+    bad_cols = list(CVR_CANONICAL_COLUMNS) + ["voter_name"]
+    bad_pii_res = classify_pii_columns(bad_cols, r2_key=mercer_key)
+    assert bad_pii_res["admissible"] is False
+    assert "blocked_path:provisional_" in bad_pii_res["reason"]
+
+    # Negative: non-CVR provisional voter list remains blocked.
+    bad_list = classify_pii_columns(
+        ["county", "precinct", "status"],
+        r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/nj/provisional_voter_list.csv.gz",
+    )
+    assert bad_list["admissible"] is False
+    assert "blocked_path:provisional_" in bad_list["reason"]
+
+    # Negative: NC non-mirror provisional path stays strictly blocked.
+    bad_nc = classify_pii_columns(["county", "votes"], r2_key="raw/nc/provisional_2024.csv")
+    assert bad_nc["admissible"] is False
+    assert "blocked_path:provisional_" in bad_nc["reason"]
+
+
+def test_nealmcb_co_rla_routing_serial_strip_and_xlsx_cvr_rejection(tmp_path: Path) -> None:
+    """CO RLA comparison CSVs and No-Data summary workbooks route to tabular and reject CVR."""
+    # 1. CO RLA CSV with consensus/storage_location/audit_board_comment/audit_reason.
+    rla_cols = [
+        "county_name",
+        "contest_name",
+        "storage_location",
+        "audit_board_comment",
+        "audit_reason",
+        "consensus",
+        "audited",
+        "imprinted_id",
+        "votes",
+    ]
+    assert is_rla_audit_report(rla_cols, source_name="co/2022/rla_comparison.csv") is True
+    rla_csv_txt = (
+        ",".join(rla_cols)
+        + "\n"
+        + "Adams,Governor,box 1,Clear mark,STATE_WIDE_CONTEST,YES,Yes,102-1-1,1\n"
+    )
+    assert _member_looks_like_cvr("co/2022/rla_cvr_comparison.csv", rla_csv_txt) is False
+
+    # Check CVR meta column & regex coverage for RLA headers.
+    for tok in (
+        "contest_name",
+        "storage_location",
+        "audit_board_comment",
+        "audit_reason",
+        "audit_random_seed",
+        "county_name",
+        "record_type",
+        "consensus",
+        "audited",
+    ):
+        assert is_cvr_meta_column(tok) is True
+
+    # 2. duckdb_stream_csv_to_parquet strips imprinted_id on RLA CSVs while blocking cvr_number.
+    rla_path = tmp_path / "co_rla.csv"
+    rla_path.write_text(rla_csv_txt, encoding="utf-8")
+    rla_pq = tmp_path / "co_rla.parquet"
+    res = duckdb_stream_csv_to_parquet(
+        rla_path,
+        rla_pq,
+        source_r2_key="raw/nealmcb_auditcenter_repo.zip",
+        source_sha256="e" * 64,
+        source_member="2022/rla_comparison.csv",
+        visibility="public",
+    )
+    assert res.silver_rows == 1
+    out_cols = pq.read_schema(rla_pq).names
+    assert "imprinted_id" not in out_cols
+    assert "storage_location" in out_cols
+
+    bad_cvr_path = tmp_path / "co_rla_bad_cvr.csv"
+    bad_cvr_path.write_text(
+        "county_name,contest_name,storage_location,consensus,cvr_number,votes\n"
+        "Adams,Gov,box1,YES,999,1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="cvr_ballot_level_blocked"):
+        duckdb_stream_csv_to_parquet(
+            bad_cvr_path,
+            tmp_path / "bad.parquet",
+            source_r2_key="raw/nealmcb_auditcenter_repo.zip",
+            source_sha256="e" * 64,
+            source_member="2022/rla_bad.csv",
+            visibility="public",
+        )
+
+    # 3. No-Data-padded CO RLA workbook with Audit Random Seed + County Summary Report rejects CVR.
+    assert is_non_cvr_summary_or_log_rows(
+        [
+            ["No Data", "No Data", "No Data"],
+            ["No Data", "No Data", "No Data"],
+            ["No Data", "No Data", "No Data"],
+            ["No Data", "No Data", "No Data"],
+            ["Audit Random Seed", "92076602804272786701", ""],
+            ["Rio Grande County Summary Report", "Round 1", ""],
+            ["contest_name", "choice", "consensus"],
+        ]
+    )
+
+    rla_wb = tmp_path / "co_rla_cvr_summary.xlsx"
+    with pd.ExcelWriter(rla_wb, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["No Data", "No Data", "No Data", "No Data"],
+                ["No Data", "No Data", "No Data", "No Data"],
+                ["No Data", "No Data", "No Data", "No Data"],
+                ["Audit Random Seed", "92076602804272786701", "", ""],
+                ["Rio Grande County Summary Report", "Round 1", "", ""],
+                ["county_name", "contest_name", "record_type", "consensus"],
+                ["Rio Grande", "Governor", "UPLOADED", "YES"],
+            ]
+        ).to_excel(writer, sheet_name="Summary", index=False, header=False)
+    rla_cdf = aggregate_ess_xlsx_cvr(rla_wb, source_r2_key="raw/nealmcb.zip")
+    assert rla_cdf.empty
+
+    # Positive control: genuine Dominion 4/5-row .xlsx still aggregates normally.
+    dom_wb = tmp_path / "genuine_dom.xlsx"
+    with pd.ExcelWriter(dom_wb, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["5.10.1.1", "", "", "", ""],
+                ["", "", "", "Governor (Vote For=1)", "Governor (Vote For=1)"],
+                ["", "", "", "Alice", "Bob"],
+                ["", "", "", "DEM", "REP"],
+                ["CvrNumber", "PrecinctPortion", "BallotType", "", ""],
+                ["1", "Pct 1", "Mail", "1", "0"],
+                ["2", "Pct 1", "Mail", "0", "1"],
+            ]
+        ).to_excel(writer, sheet_name="CVR", index=False, header=False)
+    dom_cdf = aggregate_ess_xlsx_cvr(dom_wb, source_r2_key="raw/co/genuine_dom.xlsx")
+    assert not dom_cdf.empty
+    assert set(dom_cdf["vendor_format"]) == {"dominion_xlsx_4row"}
+    assert int(dom_cdf["votes"].sum()) == 2
+
+    # 4. CamelCase & duplicate RLA serial stripping + non-RLA imprintedid block in duckdb_stream.
+    camel_csv = tmp_path / "camel_rla.csv"
+    camel_csv.write_text(
+        "CountyName,ContestName,StorageLocation,AuditBoardComment,AuditReason,"
+        "Consensus,ImprintedId,ImprintedId,ScannerID,DbId,Votes\n"
+        "Adams,Gov,box1,ok,STATE_WIDE,YES,102-1,102-2,55,9,1\n",
+        encoding="utf-8",
+    )
+    camel_pq = tmp_path / "camel_rla.parquet"
+    camel_res = duckdb_stream_csv_to_parquet(
+        camel_csv,
+        camel_pq,
+        source_r2_key="raw/nealmcb_auditcenter_repo.zip",
+        source_sha256="e" * 64,
+        source_member="2022/camel_rla.csv",
+        visibility="public",
+    )
+    assert camel_res.silver_rows == 1
+    camel_cols = pq.read_schema(camel_pq).names
+    for stripped in ("imprintedid", "imprintedid_1", "imprinted_id", "scannerid", "dbid"):
+        assert stripped not in camel_cols
+    assert "storagelocation" in camel_cols
+
+    non_rla_imp = tmp_path / "non_rla_imp.csv"
+    non_rla_imp.write_text("County,ImprintedId,Votes\nAdams,102-1,5\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cvr_ballot_level_blocked"):
+        duckdb_stream_csv_to_parquet(
+            non_rla_imp,
+            tmp_path / "non_rla_imp.parquet",
+            source_r2_key="raw/co/plain.csv",
+            source_sha256="e" * 64,
+            visibility="public",
+        )
+
+    # 5. ES&S CSV with 5th ballot having Redacted cell stays intact; 10-row banner RLA rejected.
+    ess_redacted = [
+        "Precinct,Ballot Style,President,Governor",
+        "Pct 1,Style 1,Alice,Bob",
+        "Pct 1,Style 1,Alice,Bob",
+        "Pct 2,Style 1,Alice,Bob",
+        "Pct 2,Style 1,Alice,Bob",
+        "Pct 3,Pct 3,Redacted,",
+    ]
+    ess_res = aggregate_cvr_delimited_lines(ess_redacted, source_r2_key="raw/co/ess.csv")
+    assert int(ess_res["votes"].sum()) == 9
+
+    banner_csv_lines = ["No Data,No Data,No Data\n" for _ in range(9)] + [
+        "contest_name,choice,consensus,storage_location\n",
+        "Governor,Alice,YES,box 1\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(banner_csv_lines) is True
+    assert aggregate_cvr_delimited_lines(iter(banner_csv_lines), source_r2_key="raw/rla.csv").empty
+
+    # 6. Mixed workbook (Sheet 1 = RLA summary w/ No Data + ImprintedId, Sheet 2 = ES&S CVR)
+    # must reject Sheet 1 BEFORE Dominion-4row detection so Sheet 2 survives.
+    mixed_wb = tmp_path / "mixed_rla_ess.xlsx"
+    with pd.ExcelWriter(mixed_wb, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["Custer County Summary Report", "No Data", "No Data", "No Data", "No Data"],
+                ["Round 1", "No Data", "Number of Ballot Cards Audited: 23", "No Data", "No Data"],
+                ["No Discrepancies Recorded", "No Data", "No Data", "No Data", "No Data"],
+                ["Ballot Cards Selected", "", "", "", ""],
+                ["ImprintedId", "Audited", "Discrepancy", "Disagreement", "Ballot Type"],
+            ]
+        ).to_excel(writer, sheet_name="RLA", index=False, header=False)
+        pd.DataFrame(
+            [
+                ["Cast Vote Record", "Precinct", "Governor"],
+                ["101", "P1", "Alice"],
+                ["102", "P1", "Alice"],
+            ]
+        ).to_excel(writer, sheet_name="CVR", index=False, header=False)
+    mixed_cdf = aggregate_ess_xlsx_cvr(mixed_wb, source_r2_key="raw/co/mixed.xlsx")
+    assert not mixed_cdf.empty
+    assert int(mixed_cdf["votes"].sum()) == 2
+    assert set(mixed_cdf["selection_name"]) == {"Alice"}
+
+    # 7. End-to-end _process_mixed_archive_members on Excel fallthrough, binary CVR block,
+    #    _RLA_FILENAME_RE banner skip, and forbidden-col fallthrough skip.
+    zpath = tmp_path / "mixed_archive.zip"
+    rla_xlsx = tmp_path / "m_rla.xlsx"
+    with pd.ExcelWriter(rla_xlsx, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["No Data", "No Data", "No Data", "No Data"],
+                ["No Data", "No Data", "No Data", "No Data"],
+                ["Audit Random Seed", "92076602804272786701", "", ""],
+                ["Rio Grande County Summary Report", "Round 1", "", ""],
+                ["county_name", "contest_name", "record_type", "consensus"],
+                ["Rio Grande", "Governor", "UPLOADED", "YES"],
+            ]
+        ).to_excel(writer, sheet_name="Summary", index=False, header=False)
+
+    bin_xlsx = tmp_path / "m_bin.xlsx"
+    with pd.ExcelWriter(bin_xlsx, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [[0, 1, 0, 1, 0, 1, 0], [1, 0, 1, 0, 1, 0, 1], [0, 1, 1, 0, 0, 1, 0]]
+        ).to_excel(writer, sheet_name="CVR", index=False, header=False)
+
+    ban_xlsx = tmp_path / "m_ban.xlsx"
+    with pd.ExcelWriter(ban_xlsx, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [["Generated 11/15/2020 12:00", "County", "Votes"], ["Adams", "Adams", "12"]]
+        ).to_excel(writer, sheet_name="Report", index=False, header=False)
+
+    forb_xlsx = tmp_path / "m_forb.xlsx"
+    with pd.ExcelWriter(forb_xlsx, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["No Data", "No Data", "No Data"],
+                ["cvr_number", "ballot_style", "empty_votes"],
+                ["1", "BS1", ""],
+            ]
+        ).to_excel(writer, sheet_name="CVR", index=False, header=False)
+
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.write(rla_xlsx, "2022/cvr_co_rla_summary.xlsx")
+        zf.write(bin_xlsx, "2022/county_cvr.xlsx")
+        zf.write(ban_xlsx, "2022/R1_ActivityReport.xlsx")
+        zf.write(forb_xlsx, "2022/cvr_empty_forbidden.xlsx")
+
+    arch = ChunkedArchive(
+        base_key="raw/fetched-tier-bc/nealmcb_auditcenter/test_mixed.zip",
+        slug="test_mixed",
+        category="canvass",
+        source_group="nealmcb_auditcenter",
+        source_trust="civic_or_academic_reference",
+        parts=(
+            ChunkPart(
+                r2_key="raw/fetched-tier-bc/nealmcb_auditcenter/test_mixed.zip.part000",
+                part_index=0,
+                sha256="f" * 64,
+                stored_bytes=1024,
+                license_class="public",
+                quarantine_reason="",
+                route="chunked",
+                source_group="nealmcb_auditcenter",
+                source_trust="civic_or_academic_reference",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=1024,
+    )
+    stage_dir = tmp_path / "mixed_stage"
+    work_tmp = tmp_path / "mixed_work"
+    work_tmp.mkdir(parents=True, exist_ok=True)
+    res_mix = _process_mixed_archive_members(
+        arch,
+        zpath,
+        "f" * 64,
+        tab_prefix="c4_tab",
+        cvr_prefix="c4_cvr",
+        gis_prefix="c4_gis",
+        pdf_prefix=None,
+        pdf_accumulator=None,
+        tmp_root=work_tmp,
+        stage_dir=stage_dir,
+        client=None,
+        bucket=DEFAULT_RAW_BUCKET,
+        upload=False,
+        keep_local=True,
+    )
+    assert res_mix["status"] == "processed"
+    assert res_mix["processed_members"] == 1
+    assert res_mix["skipped_members"] == 3
+    assert not (stage_dir / "silver" / "v1" / "cvr_canonical").exists()
+
+    # Only the legitimate CO RLA summary table survived into silver/v1/tabular and passes audit!
+    emitted_tabs = list((stage_dir / "silver" / "v1" / "tabular").glob("*.parquet"))
+    assert len(emitted_tabs) == 1
+    tab_df = pd.read_parquet(emitted_tabs[0])
+    assert set(tab_df["source_member"]) == {"2022/cvr_co_rla_summary.xlsx::Summary"}
+    assert set(tab_df["county_name"]) == {"Rio Grande"}
+    mix_audit = audit_silver_directory(
+        stage_dir / "silver" / "v1", require_receipts=True, workers=2
+    )
+    assert mix_audit["verdict"] == "PASS"
+    assert mix_audit["p0_failure_count"] == 0
+
+    # Batch-count manifest comparison retains scanner_id entity key while routing to tabular.
+    batch_csv = tmp_path / "batch_count_comparison.csv"
+    batch_csv.write_text(
+        "county_name,scanner_id,batch_id,count_per_manifest,count_per_cvr_file,difference\n"
+        "Adams,101,1,500,500,0\n",
+        encoding="utf-8",
+    )
+    batch_pq = tmp_path / "batch_cmp.parquet"
+    batch_res = duckdb_stream_csv_to_parquet(
+        batch_csv,
+        batch_pq,
+        source_r2_key="raw/nealmcb_auditcenter_repo.zip",
+        source_sha256="e" * 64,
+        source_member="2020/general/batch_count_comparison.csv",
+        visibility="public",
+    )
+    assert batch_res.silver_rows == 1
+    assert "scanner_id" in pq.read_schema(batch_pq).names

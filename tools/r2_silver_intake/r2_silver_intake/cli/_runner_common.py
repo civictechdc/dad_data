@@ -42,9 +42,11 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     sniff_cvr_vendor_and_delimiter,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    _RLA_BALLOT_SERIAL_COLS,
     _is_pure_number_cell,
     _is_year_header_token,
     is_headerless_first_row,
+    is_rla_audit_report,
     read_csv_text_strict,
     strip_leading_hash_header,
     unwrap_dataframe_formula_literals,
@@ -54,7 +56,10 @@ from r2_silver_intake.intake.overrides import (
     load_intake_overrides,
     match_intake_override,
 )
-from r2_silver_intake.intake.pii_policy import detect_pii_columns
+from r2_silver_intake.intake.pii_policy import (
+    detect_pii_columns,
+    normalize_policy_col_name,
+)
 from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
 from r2_silver_intake.io_utils import (
     apply_default_file_mode,
@@ -77,10 +82,23 @@ _GIS_FEATURE_ID_CANDS: tuple[str, ...] = (
 )
 _FORBIDDEN_TABULAR_CVR_COLS: frozenset[str] = frozenset(
     {
+        "cast_vote_record",
         "cast_vote_record_id",
         "ballot_serial",
         "ballot_sequence",
         "cvr_number",
+        "cvrnumber",
+        "cvr_id",
+        "tabulator_cvr",
+        "tabulator_num",
+        "tabulatornum",
+        "imprinted_id",
+        "imprintedid",
+        "unique_voting_identifier",
+        "voting_session_identifier",
+        "ballot_internal_uuid",
+        "original_ballot_exception",
+        "remaining_ballot_exception",
         "record_id_ballot",
     }
 )
@@ -972,15 +990,40 @@ def duckdb_stream_csv_to_parquet(
         raise ValueError("empty_csv_schema")
 
     if header_override is not None:
-        assigned = [
+        raw_header_cols = [
             header_override[i] if i < len(header_override) else f"col_{i}"
             for i in range(len(raw_cols))
         ]
-        norm_cols = deduplicate_columns(assigned)
+        norm_cols = deduplicate_columns(raw_header_cols)
     elif not eff_has_header:
-        norm_cols = [f"col_{i}" for i in range(len(raw_cols))]
+        raw_header_cols = [f"col_{i}" for i in range(len(raw_cols))]
+        norm_cols = list(raw_header_cols)
     else:
+        raw_header_cols = list(raw_cols)
         norm_cols = deduplicate_columns(raw_cols)
+
+    rla_source_ctx = f"{source_r2_key}::{source_member}" if source_member else source_r2_key
+    if is_rla_audit_report(raw_header_cols, source_name=rla_source_ctx):
+
+        def _is_rla_serial(pre_col: str, norm_col: str) -> bool:
+            cands = (
+                pre_col,
+                norm_col,
+                re.sub(r"(?:_|\.)\d+$", "", str(pre_col).strip()),
+                re.sub(r"_\d+$", "", str(norm_col).strip()),
+            )
+            return any(normalize_policy_col_name(c) in _RLA_BALLOT_SERIAL_COLS for c in cands)
+
+        kept_triples = [
+            (orig, pre, norm)
+            for orig, pre, norm in zip(raw_cols, raw_header_cols, norm_cols, strict=True)
+            if not _is_rla_serial(pre, norm)
+        ]
+        raw_cols = [orig for orig, _, _ in kept_triples]
+        raw_header_cols = [pre for _, pre, _ in kept_triples]
+        norm_cols = [norm for _, _, norm in kept_triples]
+        if not raw_cols:
+            raise ValueError("empty_csv_schema")
 
     if visibility == "public":
         if any("\ufffd" in c or "\x00" in c for c in norm_cols):

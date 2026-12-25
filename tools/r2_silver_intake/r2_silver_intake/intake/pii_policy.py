@@ -376,12 +376,17 @@ def classify_pii_columns(
     matched_hard_blocks = _match_hard_block_paths(r2_key, source_group)
     if matched_hard_blocks:
         r2_low = r2_key.lower()
-        is_ri_agg_provisional = (
+        base_low = r2_low.rsplit("/", 1)[-1]
+        is_agg_provisional_exempt = (
             matched_hard_blocks == ["provisional_"]
             and not all_pii_candidates
-            and ("ri/provisional/" in r2_low or "provisional_ballot_report" in r2_low)
+            and (
+                "ri/provisional/" in r2_low
+                or "provisional_ballot_report" in r2_low
+                or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
+            )
         )
-        if not is_ri_agg_provisional:
+        if not is_agg_provisional_exempt:
             return {
                 "admissible": False,
                 "real_pii_cols": all_pii_candidates,

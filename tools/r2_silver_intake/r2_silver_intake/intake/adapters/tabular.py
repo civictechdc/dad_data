@@ -57,11 +57,21 @@ _GENERATED_TS_HEADER_RE = re.compile(r"^generated[\s_]+\d{1,2}[/_-]", re.IGNOREC
 _RLA_AUDIT_REPORT_COLS: frozenset[str] = frozenset(
     {
         "audit_board",
+        "audit_board_comment",
+        "audit_reason",
+        "storage_location",
+        "audited",
+        "audit_random_seed",
+        "random_seed",
+        "random_audit_status",
+        "total_ballot_cards_audited",
+        "ballot_cards_audited",
         "discrepancy",
         "consensus",
         "re_audit_ballot_comment",
         "time_of_submission",
         "choice_per_audit_board",
+        "choice_per_voting_computer",
         "valid_interpretation",
         "risk_limit_met",
         "risk_measurement",
@@ -79,7 +89,16 @@ _RLA_FILENAME_RE = re.compile(
     re.IGNORECASE,
 )
 _RLA_BALLOT_SERIAL_COLS: frozenset[str] = frozenset(
-    {"imprinted_id", "imprintedid", "record_id", "recordid", "db_id", "scanner_id"}
+    {
+        "imprinted_id",
+        "imprintedid",
+        "record_id",
+        "recordid",
+        "db_id",
+        "dbid",
+        "scanner_id",
+        "scannerid",
+    }
 )
 _DIM_COL_NAME_RE = re.compile(
     r"(?:county|precinct|jurisdiction|candidate|office|party|unnamed|col_\d+)",

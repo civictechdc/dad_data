@@ -104,6 +104,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     finalize_nist_or_hart_xml_counts,
     is_cvr_meta_column,
     is_non_cvr_summary_or_log_csv,
+    is_unlabeled_binary_cvr_rows,
     is_votekit_non_cvr_member,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -120,9 +121,14 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     pdf_results_to_frames,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    _NO_DATA_HEADER_RE,
+    _SYNTH_HEADER_RE,
     _looks_like_delimited_text_bytes,
+    detect_row0_header_inversion,
     drop_subtotal_rows,
+    is_headerless_first_row,
     is_rla_audit_report,
+    is_suspect_header_token,
     read_excel_workbook_calamine,
     strip_rla_ballot_serial_cols,
 )
@@ -2778,9 +2784,11 @@ def _process_mixed_archive_members(
         # Excel member (.xlsx / .xls)
         if ml.endswith((".xlsx", ".xls")) or mhead[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
             try:
+                tried_xlsx_cvr = False
                 if not is_rla_audit_report((), source_name=ml) and any(
                     tok in ml for tok in ("_cvr", "cvr_", "cast_vote_record")
                 ):
+                    tried_xlsx_cvr = True
                     cdf = aggregate_ess_xlsx_cvr(
                         mpath,
                         source_r2_key=archive.base_key,
@@ -2791,14 +2799,15 @@ def _process_mixed_archive_members(
                     if not cdf.empty:
                         cvr_frames.append(cdf)
                         processed_members += 1
-                    return
+                        return
                 sheets = read_excel_workbook_calamine(mpath)
                 for sname, sdf in sheets.items():
                     if sdf.empty:
                         continue
                     sdf = _coerce_frame_to_arrow_strings(sdf)
                     col_set = set(sdf.columns)
-                    if is_rla_audit_report(list(sdf.columns), source_name=ml):
+                    is_rla_sheet = is_rla_audit_report(list(sdf.columns), source_name=ml)
+                    if is_rla_sheet:
                         sdf = strip_rla_ballot_serial_cols(sdf)
                         col_set = set(sdf.columns)
                         if (col_set & _FORBIDDEN_TABULAR_CVR_COLS) or (
@@ -2813,6 +2822,14 @@ def _process_mixed_archive_members(
                         or ("ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS))
                         or _has_shifted_cvr_header(sdf)
                     ):
+                        if tried_xlsx_cvr:
+                            skipped_members.append(
+                                {
+                                    "member": f"{mname}:{sname}",
+                                    "reason": "cvr_xlsx_empty_forbidden_col",
+                                }
+                            )
+                            continue
                         cdf = aggregate_ess_xlsx_cvr(
                             mpath,
                             source_r2_key=archive.base_key,
@@ -2824,6 +2841,66 @@ def _process_mixed_archive_members(
                             cvr_frames.append(cdf)
                             processed_members += 1
                         return
+                    data_cols_sheet = [
+                        c
+                        for c in sdf.columns
+                        if not str(c).startswith("_source_") and c not in _PROVENANCE_COLS
+                    ]
+                    row0_vals = (
+                        sdf[data_cols_sheet].iloc[0].tolist()
+                        if (not sdf.empty and data_cols_sheet)
+                        else None
+                    )
+                    no_data_cols = [
+                        c for c in data_cols_sheet if _NO_DATA_HEADER_RE.match(str(c).strip())
+                    ]
+                    if (
+                        any(is_suspect_header_token(c) for c in data_cols_sheet)
+                        or len(no_data_cols) >= 2
+                        or detect_row0_header_inversion(data_cols_sheet, row0_vals)
+                    ):
+                        skipped_members.append(
+                            {
+                                "member": f"{mname}:{sname}",
+                                "reason": "non_cvr_summary_banner_sheet",
+                            }
+                        )
+                        continue
+                    if tried_xlsx_cvr and not is_rla_sheet:
+                        is_all_synth = bool(data_cols_sheet) and all(
+                            _SYNTH_HEADER_RE.match(str(c).strip()) for c in data_cols_sheet
+                        )
+                        head_rows_mat = (
+                            [[str(c) for c in data_cols_sheet]]
+                            + [
+                                [str(v or "") for v in r]
+                                for r in sdf[data_cols_sheet]
+                                .head(5)
+                                .itertuples(index=False, name=None)
+                            ]
+                            if data_cols_sheet
+                            else []
+                        )
+                        body_rows_mat = head_rows_mat[1:]
+                        if (
+                            is_all_synth
+                            or (
+                                len(head_rows_mat) >= 2
+                                and is_unlabeled_binary_cvr_rows(head_rows_mat)
+                            )
+                            or (
+                                len(body_rows_mat) >= 2
+                                and is_unlabeled_binary_cvr_rows(body_rows_mat)
+                            )
+                            or is_headerless_first_row(data_cols_sheet, row1=row0_vals)
+                        ):
+                            skipped_members.append(
+                                {
+                                    "member": f"{mname}:{sname}",
+                                    "reason": "unlabeled_binary_cvr_blocked",
+                                }
+                            )
+                            continue
                     if detect_pii_columns(list(sdf.columns), entity_grain="voter_aggregate"):
                         skipped_members.append({"member": f"{mname}:{sname}", "reason": "pii_col"})
                         continue
