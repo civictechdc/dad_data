@@ -41,7 +41,7 @@ export function DataLibraryPage() {
     (t) =>
       (!layer || t.layer === layer) &&
       (!topic || t.topics.some((x) => x.slug === topic)) &&
-      words.every((w) => `${t.alias} ${t.description}`.toLowerCase().includes(w)),
+      words.every((w) => `${t.name} ${t.alias} ${t.description} ${t.publishers.join(' ')}`.toLowerCase().includes(w)),
   );
   const filtered = Boolean(layer || topic || words.length);
 
@@ -53,8 +53,8 @@ export function DataLibraryPage() {
             <p className="eyebrow m-0 mb-2">Data library</p>
             <h1 className="font-serif text-[clamp(30px,4vw,42px)] font-semibold m-0">Want the data itself?</h1>
             <p className="text-[17px] text-[var(--ink-soft)] mt-2 mb-0 max-w-[68ch]">
-              All {data.tables.length} tables behind this site, free to download. The list comes
-              straight from the data catalog. Table names are the ones used in code.
+              All {data.tables.length} tables behind this site, free to download. Each one has
+              a page that says where it came from and what to watch for.
             </p>
           </div>
           <Link to="/explore" className="dd-btn dd-btn-secondary">
@@ -99,7 +99,7 @@ export function DataLibraryPage() {
           </div>
           <div className="flex-1 min-w-[220px] max-w-md">
             <label htmlFor="data-text" className="block text-[14px] font-medium text-[var(--ink-soft)] mb-1">
-              Word in the name or description
+              Word in the name, description or source
             </label>
             <input
               id="data-text"

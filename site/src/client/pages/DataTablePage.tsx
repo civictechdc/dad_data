@@ -4,13 +4,245 @@ import { api } from '../api';
 import type { TableDetailResponse } from '../../server/types';
 import { ErrorState, LoadingState } from '../components/UiPrimitives';
 import { SortableTable } from '../components/SortableTable';
+import { cellText, readRows, toCsv, type Row } from '../parquet';
 import { usePageTitle } from '../site';
 import { useLatest } from '../use-latest';
 
 const FIRST_FILES = 6;
+const FIRST_ROWS = 5;
+/** Files up to this size show their first rows right away. Bigger ones wait for a click. */
+const SMALL_FILE = 2_000_000;
+/** The most that a browser turns into a CSV file without trouble, and that Excel opens. */
+const CSV_LIMIT = { sizeBytes: 10_000_000, rows: 1_000_000 };
 
 function fileSize(bytes: number): string {
   return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
+}
+
+/** A note for analysts, with column names and codes set apart from the words. */
+function TechnicalNote({ text }: { text: string }) {
+  return text.split(/((?:\b[\w.]*_[\w.*]*)(?:='[^']*')?)/).map((part, i) =>
+    i % 2 ? (
+      <code key={i} className="font-mono-data text-[13px] break-all">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
+function SourceList({ data }: { data: TableDetailResponse }) {
+  return (
+    <section aria-labelledby="source-heading" className="dd-card p-5 sm:p-6">
+      <h2 id="source-heading" className="font-serif text-[24px] font-semibold m-0 mb-3">
+        Where did it come from?
+      </h2>
+      {data.sources.length > 0 ? (
+        <ul className="list-none m-0 p-0 divide-y divide-[var(--line)]">
+          {data.sources.map((s) => (
+            <li key={s.name} className="py-3 first:pt-0">
+              <p className="m-0 text-[16px] font-medium break-words">
+                {s.url ? (
+                  <a href={s.url} className="text-[var(--blue)] underline">
+                    {s.name}
+                  </a>
+                ) : (
+                  s.name
+                )}
+              </p>
+              {s.license && (
+                <p className="m-0 mt-1 text-[14px] text-[var(--ink-soft)] max-w-[72ch]">
+                  License:{' '}
+                  {s.license.url ? (
+                    <a href={s.license.url} className="text-[var(--blue)] underline">
+                      {s.license.name}
+                    </a>
+                  ) : (
+                    s.license.name
+                  )}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[15px] text-[var(--ink-soft)] m-0">The catalog doesn't name the original publisher yet.</p>
+      )}
+      {!data.sources.some((s) => s.license) && (
+        <p className="text-[14px] text-[var(--ink-soft)] mt-3 mb-0 max-w-[72ch]">
+          {data.hasLicenseColumn
+            ? 'A column in this table gives the license for each row. Check it before you republish.'
+            : 'The catalog does not record a license for this table. Check with the publisher before you republish it.'}
+        </p>
+      )}
+      {data.origin && (
+        <p className="text-[15px] mt-4 mb-0">
+          <span className="font-semibold">How it was made:</span> {data.origin}.
+        </p>
+      )}
+      {data.madeFrom.length > 0 && (
+        <div className="text-[15px] mt-4">
+          <h3 className="text-[15px] font-semibold m-0 mb-1">Tables here that it uses</h3>
+          <ul className="m-0 pl-5 list-disc sm:columns-2 gap-x-8">
+            {data.madeFrom.map((t) => (
+              <li key={t.alias} className="py-1 break-inside-avoid">
+                <Link to={`/data/${t.alias}`} className="text-[var(--blue)] underline">
+                  {t.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {data.citation && (
+        <p className="text-[15px] mt-4 mb-0 max-w-[75ch] break-words">
+          <span className="font-semibold">To cite it:</span> {data.citation}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Warnings({ data }: { data: TableDetailResponse }) {
+  const { warnings, technicalNotes } = data;
+  if (warnings.length + technicalNotes.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="limits-heading"
+      className="bg-[var(--paper-sunk)] border-l-4 border-[var(--ink)] rounded-r-[6px] p-5 sm:p-6"
+    >
+      <h2 id="limits-heading" className="font-serif text-[24px] font-semibold m-0 mb-3">
+        What should I watch for?
+      </h2>
+      {warnings.length > 0 && (
+        <ul className="m-0 pl-5 list-disc space-y-2 text-[16px] max-w-[72ch]">
+          {warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {technicalNotes.length > 0 && (
+        <details className={warnings.length > 0 ? 'mt-4' : undefined}>
+          <summary className="cursor-pointer text-[15px] font-medium text-[var(--blue)] py-2">
+            Technical notes for people who work with the file ({technicalNotes.length})
+          </summary>
+          <ul className="m-0 mt-2 pl-5 list-disc space-y-2 text-[14px] text-[var(--ink-soft)] max-w-[80ch] break-words">
+            {technicalNotes.map((note) => (
+              <li key={note}>
+                <TechnicalNote text={note} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+type TableFile = TableDetailResponse['files'][number];
+
+function FirstRows({ data, file }: { data: TableDetailResponse; file: TableFile }) {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [state, setState] = useState<'waiting' | 'loading' | 'failed'>('waiting');
+  const latest = useLatest();
+
+  const load = () => {
+    setState('loading');
+    latest(readRows(file, FIRST_ROWS), setRows, () => setState('failed'));
+  };
+  useEffect(() => {
+    setRows(null);
+    setState('waiting');
+    if (file.sizeBytes <= SMALL_FILE) load();
+  }, [data.alias]);
+
+  return (
+    <section aria-labelledby="rows-heading">
+      <h2 id="rows-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
+        What does it look like?
+      </h2>
+      {rows ? (
+        <>
+          <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-3">
+            The first {rows.length} of {data.rows.toLocaleString('en-US')} rows. A dash means there is no value.
+          </p>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label={`First rows of ${data.name}`}>
+            <SortableTable
+              columns={data.columns.map((c) => ({
+                label: c.name,
+                value: (row: Row) => {
+                  const v = row[c.name];
+                  return typeof v === 'number' ? v : cellText(v) || null;
+                },
+              }))}
+              rows={rows}
+            >
+              {(row, i) => (
+                <tr key={i}>
+                  {data.columns.map((c) => {
+                    const text = cellText(row[c.name]);
+                    return (
+                      <td key={c.name} className="font-mono-data text-[13px] whitespace-nowrap max-w-[280px] truncate" title={text}>
+                        {text || '–'}
+                      </td>
+                    );
+                  })}
+                </tr>
+              )}
+            </SortableTable>
+          </div>
+        </>
+      ) : state === 'loading' ? (
+        <p role="status" className="text-[15px] text-[var(--ink-soft)] m-0">
+          Loading the first rows...
+        </p>
+      ) : (
+        <>
+          {state === 'failed' && (
+            <p role="alert" className="text-[15px] m-0 mb-3">
+              The rows didn't load.
+            </p>
+          )}
+          <button type="button" onClick={load} className="dd-btn dd-btn-secondary">
+            {state === 'failed' ? 'Try again' : `Show the first ${FIRST_ROWS} rows`}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CsvButton({ data, file }: { data: TableDetailResponse; file: TableFile }) {
+  const [state, setState] = useState<'ready' | 'working' | 'failed'>('ready');
+  const save = async () => {
+    setState('working');
+    try {
+      const rows = await readRows(file);
+      // The first character tells Excel that the text is UTF-8.
+      const csv = new Blob(['\uFEFF', toCsv(data.columns.map((c) => c.name), rows)], { type: 'text/csv' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(csv);
+      link.download = `${data.alias}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      setState('ready');
+    } catch {
+      setState('failed');
+    }
+  };
+  return (
+    <div className="mb-4">
+      <button type="button" onClick={save} disabled={state === 'working'} className="dd-btn dd-btn-primary">
+        {state === 'working' ? 'Making the file...' : 'Download for Excel (CSV)'}
+      </button>
+      <p role="status" className="text-[14px] text-[var(--ink-soft)] m-0 mt-2 max-w-[72ch]">
+        {state === 'failed'
+          ? "The file couldn't be made. Try again, or download the Parquet file below."
+          : 'Excel drops the zeros at the start of codes. To keep them, import those columns as text.'}
+      </p>
+    </div>
+  );
 }
 
 export function DataTablePage() {
@@ -19,7 +251,7 @@ export function DataTablePage() {
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   const [allFiles, setAllFiles] = useState(false);
-  usePageTitle(data ? data.alias : null);
+  usePageTitle(data ? data.name : null);
 
   const load = () => {
     setError(null);
@@ -35,6 +267,8 @@ export function DataTablePage() {
   if (!data) return <LoadingState message="Loading this table..." />;
 
   const files = allFiles ? data.files : data.files.slice(0, FIRST_FILES);
+  const firstFile = data.files[0];
+  const csvFile = data.files.length === 1 && data.sizeBytes <= CSV_LIMIT.sizeBytes && data.rows <= CSV_LIMIT.rows ? firstFile : undefined;
   const described = data.columns.some((c) => c.description);
 
   return (
@@ -46,23 +280,26 @@ export function DataTablePage() {
               Data library
             </Link>
             <span aria-hidden="true">/</span>
-            <span className="break-all">{data.alias}</span>
+            <span>{data.name}</span>
           </nav>
           <p className="eyebrow m-0 mb-2">
             <Link to={`/data?layer=${data.layer}`} className="text-inherit hover:underline">
               {data.layerName}
             </Link>
           </p>
-          <h1 className="font-mono-data text-[clamp(22px,3.4vw,32px)] font-semibold m-0 mb-3 break-words">{data.alias}</h1>
+          <h1 className="font-serif text-[clamp(28px,4vw,40px)] font-semibold leading-tight m-0 mb-3">{data.name}</h1>
           <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[72ch] break-words">{data.description}</p>
           <dl className="flex flex-wrap gap-x-8 gap-y-3 mt-6 mb-0">
             {[
-              ['Rows', data.rows.toLocaleString('en-US')],
-              ['Columns', String(data.columnCount)],
-              ['Size', fileSize(data.sizeBytes)],
-              ['How it was made', data.origin || 'Not recorded'],
-            ].map(([k, v]) => (
-              <div key={k}>
+              ['Each row is', data.rowMeaning.replace(/\.$/, '')],
+              ['Years', data.years],
+              ['Places', data.geography],
+              ['Size', `${data.rows.toLocaleString('en-US')} rows, ${data.columnCount} columns`],
+              ['Name in code', data.alias],
+            ]
+              .filter(([, v]) => v)
+              .map(([k, v]) => (
+              <div key={k} className="max-w-[44ch]">
                 <dt className="eyebrow">{k}</dt>
                 <dd className="m-0 mt-0.5 text-[16px] font-semibold">{v}</dd>
               </div>
@@ -84,6 +321,10 @@ export function DataTablePage() {
           </p>
         </header>
 
+        <SourceList data={data} />
+        <Warnings data={data} />
+        {firstFile && <FirstRows data={data} file={firstFile} />}
+
         <section aria-labelledby="download-heading" className="dd-card p-5 sm:p-6">
           <h2 id="download-heading" className="font-serif text-[24px] font-semibold m-0 mb-2">
             How do I get it?
@@ -93,6 +334,7 @@ export function DataTablePage() {
             Files are in Parquet format, which R, Python, DuckDB and many data tools can open. Excel can't
             open it without an add-on.
           </p>
+          {csvFile && <CsvButton data={data} file={csvFile} />}
           <ul className="list-none m-0 p-0 space-y-2">
             {files.map((f) => (
               <li key={f.url} className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -113,35 +355,17 @@ export function DataTablePage() {
               {allFiles ? 'Show fewer files' : `Show all ${data.files.length} files`}
             </button>
           )}
-          <p className="text-[14px] text-[var(--ink-soft)] mt-4 mb-0 max-w-[72ch]">
-            {data.hasLicenseColumn
-              ? 'A column in this table gives the license for each row. Check it before you republish.'
-              : 'The catalog does not record a license for this table. Check with the publisher before you republish it.'}
-          </p>
         </section>
-
-        {data.limitations && (
-          <section
-            aria-labelledby="limits-heading"
-            className="bg-[var(--paper-sunk)] border-l-4 border-[var(--ink)] rounded-r-[6px] p-5 sm:p-6"
-          >
-            <h2 id="limits-heading" className="font-serif text-[22px] font-semibold m-0 mb-2">
-              What should I watch for?
-            </h2>
-            <p className="text-[13px] text-[var(--ink-muted)] m-0 mb-2">In the words of the data catalog, written for analysts.</p>
-            <p className="text-[15px] text-[var(--ink-soft)] m-0 max-w-[75ch] break-words">{data.limitations}</p>
-          </section>
-        )}
 
         <section aria-labelledby="columns-heading">
           <h2 id="columns-heading" className="font-serif text-[24px] font-semibold m-0 mb-4">
             What are the columns?
           </h2>
           <div
-            className="table-scroll max-h-[640px] overflow-y-auto"
+            className="table-scroll max-h-[640px] overflow-y-auto max-sm:[&_:is(th,td):nth-child(n+2)]:hidden"
             tabIndex={0}
             role="region"
-            aria-label={`Columns of ${data.alias}`}
+            aria-label={`Columns of ${data.name}`}
           >
             <SortableTable
               columns={[
@@ -153,7 +377,11 @@ export function DataTablePage() {
             >
               {(c) => (
                 <tr key={c.name}>
-                  <td className="font-mono-data text-[13px]">{c.name}</td>
+                  <td className="text-[13px]">
+                    <span className="font-mono-data break-all">{c.name}</span>
+                    {/* A phone has room for one column, so the rest goes under the name. */}
+                    <span className="sm:hidden block mt-1 text-[14px] text-[var(--ink-soft)]">{c.description || c.type}</span>
+                  </td>
                   <td className="text-[14px] text-[var(--ink-soft)]">{c.type}</td>
                   {described && <td className="text-[14px] text-[var(--ink-soft)]">{c.description || 'No description yet'}</td>}
                 </tr>

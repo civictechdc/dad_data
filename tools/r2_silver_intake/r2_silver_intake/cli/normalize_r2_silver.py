@@ -1,0 +1,1555 @@
+#!/usr/bin/env python3
+"""Streaming DRY Silver Parquet normalizer for reconciled R2 raw archives.
+
+Reads ``schema_catalog.parquet`` produced by ``probe_r2_archive.py``, streams eligible
+unique SHA-256 raw objects per format family (ENR, GeoJSON, Tabular/Excel/Tar bundles,
+CVR canonical counts, and selective official PDF reports), enforces fail-closed PII,
+mislabel quarantine, and vote-conservation gates, writes ZSTD Silver Parquets with
+``.sha256.json`` receipts, and optionally uploads them to private R2 under ``silver/v1/``.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import tempfile
+from typing import Any
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from r2_silver_intake.cli import (
+    DEFAULT_ACCOUNT_ID,
+    DEFAULT_RAW_BUCKET,
+    R2Client,
+    assert_no_private_leaks,
+    load_r2_token,
+    sha256_and_md5_file,
+)
+from r2_silver_intake.cli.probe_r2_archive import (
+    load_extra_quarantine_keys,
+    resolve_local_asset_path,
+)
+from r2_silver_intake.common import (
+    assert_disk_headroom,
+    assert_entity_grain_pii_clean,
+    write_parquet_with_receipt,
+)
+from r2_silver_intake.intake.adapters.cvr_canonical import (
+    CVR_CANONICAL_ARROW_SCHEMA,
+    CVR_CANONICAL_COLUMNS,
+    aggregate_cvr_zip_bytes,
+    aggregate_dominion_4row_csv,
+    aggregate_dominion_json_cvr,
+    aggregate_ess_flat_csv,
+    aggregate_ess_xlsx_cvr,
+    aggregate_macomb_jsonl_cvr,
+    aggregate_nist_or_hart_xml,
+    assert_cvr_source_allowed,
+    decode_text_bytes,
+)
+from r2_silver_intake.intake.adapters.enr import (
+    ELECTION_RESULTS_ARROW_SCHEMA,
+    ELECTION_RESULTS_COLUMNS,
+    parse_az_cdn_json,
+    parse_clarity_detail_xml,
+    parse_clarity_summary_csv,
+    parse_enhancedvoting_json,
+    reconcile_vote_type_totals,
+)
+from r2_silver_intake.intake.adapters.geojson import (
+    GEOJSON_FEATURES_ARROW_SCHEMA,
+    GEOJSON_FEATURES_COLUMNS,
+    parse_geojson_features,
+)
+from r2_silver_intake.intake.adapters.pdf_tables import (
+    PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
+    PDF_DOCUMENT_SUMMARY_COLUMNS,
+    PDF_TABLE_ROWS_ARROW_SCHEMA,
+    PDF_TABLE_ROWS_COLUMNS,
+    PdfExtractionResult,
+    extract_pdf_document,
+    pdf_results_to_frames,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    drop_subtotal_rows,
+    read_excel_workbook_calamine,
+    stream_tar_csv_bundle,
+)
+from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.registry import (
+    canonical_header_sig,
+    detect_pii_columns,
+    normalize_col_name,
+)
+from r2_silver_intake.intake.schema_probe import (
+    MIN_INTAKE_FREE_DISK_GIB,
+    sniff_csv_header_and_dialect,
+)
+from r2_silver_intake.intake.writers import write_silver_parquet
+
+ALL_FAMILIES: tuple[str, ...] = (
+    "enr",
+    "geojson",
+    "tabular",
+    "excel",
+    "tar_bundle",
+    "cvr_canonical",
+    "pdf_report",
+)
+
+TABULAR_INDEX_COLUMNS: tuple[str, ...] = (
+    "silver_r2_key",
+    "family",
+    "source_group",
+    "header_sig",
+    "source_file_count",
+    "row_count",
+    "col_count",
+    "subtotals_dropped",
+    "parquet_bytes",
+    "parquet_sha256",
+    "columns_json",
+    "source_r2_keys_json",
+)
+
+TABULAR_INDEX_ARROW_SCHEMA: pa.Schema = pa.schema(
+    [
+        ("silver_r2_key", pa.string()),
+        ("family", pa.string()),
+        ("source_group", pa.string()),
+        ("header_sig", pa.string()),
+        ("source_file_count", pa.int64()),
+        ("row_count", pa.int64()),
+        ("col_count", pa.int64()),
+        ("subtotals_dropped", pa.int64()),
+        ("parquet_bytes", pa.int64()),
+        ("parquet_sha256", pa.string()),
+        ("columns_json", pa.string()),
+        ("source_r2_keys_json", pa.string()),
+    ]
+)
+
+_SAFE_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+_STATE_ABBR_SET = frozenset(
+    {
+        "AL",
+        "AK",
+        "AZ",
+        "AR",
+        "CA",
+        "CO",
+        "CT",
+        "DE",
+        "DC",
+        "FL",
+        "GA",
+        "HI",
+        "ID",
+        "IL",
+        "IN",
+        "IA",
+        "KS",
+        "KY",
+        "LA",
+        "ME",
+        "MD",
+        "MA",
+        "MI",
+        "MN",
+        "MS",
+        "MO",
+        "MT",
+        "NE",
+        "NV",
+        "NH",
+        "NJ",
+        "NM",
+        "NY",
+        "NC",
+        "ND",
+        "OH",
+        "OK",
+        "OR",
+        "PA",
+        "RI",
+        "SC",
+        "SD",
+        "TN",
+        "TX",
+        "UT",
+        "VT",
+        "VA",
+        "WA",
+        "WV",
+        "WI",
+        "WY",
+        "PR",
+        "GU",
+        "VI",
+        "AS",
+        "MP",
+    }
+)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_FORBIDDEN_TABULAR_CVR_COLS: frozenset[str] = frozenset(
+    {
+        "cast_vote_record",
+        "tabulator_cvr",
+        "cvr_number",
+        "cvrnumber",
+        "cvr_id",
+        "tabulator_num",
+        "tabulatornum",
+        "imprinted_id",
+        "imprintedid",
+        "unique_voting_identifier",
+        "voting_session_identifier",
+        "ballot_internal_uuid",
+        "original_ballot_exception",
+        "remaining_ballot_exception",
+    }
+)
+_BALLOT_ID_COOCCUR_COLS: frozenset[str] = frozenset(
+    {"ballot_style", "ballot_style_id", "precinct_id", "tabulator", "batch", "choice_1_1"}
+)
+_SHIFTED_CVR_TOKENS = ("cvrnumber", "tabulatornum", "imprintedid", "cast vote record")
+_PROVENANCE_COLS: frozenset[str] = frozenset(
+    {
+        "source_r2_key",
+        "source_sha256",
+        "source_sheet",
+        "source_bundle_key",
+        "source_member",
+        "source_cols_json",
+    }
+)
+
+
+def _has_shifted_cvr_header(df: pd.DataFrame) -> bool:
+    """Detect shifted Dominion/ES&S CVR headers hiding inside data rows 0..4."""
+    head = df.head(5)
+    for _, row in head.iterrows():
+        cells = " ".join(str(v).strip().lower() for v in list(row.values)[:14])
+        hits = sum(1 for tok in _SHIFTED_CVR_TOKENS if tok in cells)
+        if hits >= 2 or ("cvrnumber" in cells and "batchid" in cells):
+            return True
+    return False
+
+
+def _slug(val: str, max_len: int = 48) -> str:
+    cleaned = _SAFE_SLUG_RE.sub("_", (val or "").lower()).strip("_")
+    return (cleaned or "misc")[:max_len]
+
+
+_MULTI_STATE_TIER_SEG_RE = re.compile(r"^tier\d+[a-z]?_", re.IGNORECASE)
+
+
+def _infer_state_abbr(r2_key: str) -> str:
+    """Infer 2-letter US state/territory code without multi-state tier folder collisions."""
+    path_segs = [s for s in r2_key.split("/") if s]
+    if not path_segs:
+        return ""
+    dir_segs = path_segs[:-1]
+    filename = path_segs[-1]
+
+    # 1. Exact 2-letter directory segment (rightmost / deepest wins).
+    for seg in reversed(dir_segs):
+        up = seg.upper()
+        if len(up) == 2 and up in _STATE_ABBR_SET:
+            return up
+
+    # 2. Filename sub-tokens (e.g. rcv_report_CA_sfo_2024_11.tar.xz, ga_fulton_2024.csv).
+    for tok in re.split(r"[_\-.]+", filename):
+        up = tok.upper()
+        if len(up) == 2 and up in _STATE_ABBR_SET:
+            return up
+
+    # 3. Parent folder sub-tokens (rightmost first), skipping multi-state tier umbrella folders.
+    for seg in reversed(dir_segs):
+        sub_matches = [
+            tok.upper()
+            for tok in re.split(r"[_\-.]+", seg)
+            if len(tok) == 2 and tok.upper() in _STATE_ABBR_SET
+        ]
+        if _MULTI_STATE_TIER_SEG_RE.match(seg) and len(set(sub_matches)) > 1:
+            continue
+        if sub_matches:
+            return sub_matches[0]
+    return ""
+
+
+def _gunzip_if_needed(raw: bytes) -> bytes:
+    if raw[:2] == b"\x1f\x8b":
+        return gzip.decompress(raw)
+    return raw
+
+
+def _fetch_or_reuse_raw(
+    client: R2Client,
+    r2_key: str,
+    dest_path: Path,
+    *,
+    expected_size: int = 0,
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> Path:
+    """Reuse matching local disk asset when available; otherwise stream from R2."""
+    local_path = resolve_local_asset_path(
+        r2_key,
+        eavs_data_dir=eavs_data_dir,
+        corpora_root=corpora_root,
+    )
+    if local_path is not None and (
+        expected_size <= 0 or local_path.stat().st_size == expected_size
+    ):
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(local_path.read_bytes())
+        return dest_path
+    client.download_to_file(r2_key, dest_path)
+    return dest_path
+
+
+def _is_row_admissible(
+    row: dict[str, Any],
+    extra_quarantine: dict[str, str],
+) -> tuple[bool, str]:
+    """Fail-closed admission gate enforced before ANY raw object enters Silver."""
+    rk = str(row.get("r2_key") or "")
+    route = str(row.get("route") or "")
+    lic = str(row.get("license_class") or "")
+    q_reason = str(row.get("quarantine_reason") or "")
+    if rk in KNOWN_MISLABELED_MIRROR_KEYS:
+        return False, KNOWN_MISLABELED_MIRROR_KEYS[rk][0]
+    if rk in KNOWN_MANUAL_REVIEW_GATES:
+        return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
+    if rk in extra_quarantine:
+        return False, extra_quarantine[rk]
+    if lic == "private_browser_or_terms_restricted":
+        return False, "private_browser_or_terms_restricted"
+    if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
+        return False, route
+    if q_reason:
+        return False, q_reason
+    return True, ""
+
+
+def _deduplicate_columns(raw_cols: Sequence[Any]) -> list[str]:
+    """Normalize and deduplicate column names cleanly without dropping columns."""
+    seen: Counter[str] = Counter()
+    out: list[str] = []
+    for idx, col in enumerate(raw_cols):
+        base = normalize_col_name(str(col)) or f"col_{idx}"
+        seen[base] += 1
+        out.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
+    return out
+
+
+def _coerce_frame_to_arrow_strings(df: pd.DataFrame) -> pd.DataFrame:
+    """Safely prepare heterogeneous tabular columns for ZSTD Parquet emission."""
+    clean = df.copy()
+    clean.columns = _deduplicate_columns(list(clean.columns))
+    for col in clean.columns:
+        if pd.api.types.is_object_dtype(clean[col]) or pd.api.types.is_string_dtype(clean[col]):
+            clean[col] = clean[col].map(lambda v: "" if pd.isna(v) else str(v))
+    return clean
+
+
+def _upload_silver_pair(
+    client: R2Client | None,
+    pq_path: Path,
+    rec_path: Path,
+    silver_r2_key: str,
+    *,
+    upload: bool,
+    keep_local: bool,
+) -> dict[str, Any]:
+    """Record SHA-256/row metadata, optionally upload Parquet + receipt to R2, and cleanup."""
+    sha_hex, md5_hex, size_bytes = sha256_and_md5_file(pq_path)
+    meta = pq.read_metadata(pq_path)
+    rec_r2_key = f"{silver_r2_key}.sha256.json"
+    uploaded = False
+    if upload and client is not None:
+        client.put_file(silver_r2_key, pq_path, content_type="application/octet-stream")
+        rec_payload = json.loads(rec_path.read_text(encoding="utf-8"))
+        # Strip any local filesystem path inside receipt before private R2 upload.
+        rec_payload.pop("local_path", None)
+        rec_payload["silver_r2_key"] = silver_r2_key
+        client.put_json(rec_r2_key, rec_payload)
+        uploaded = True
+        if not keep_local:
+            pq_path.unlink(missing_ok=True)
+            rec_path.unlink(missing_ok=True)
+    return {
+        "silver_r2_key": silver_r2_key,
+        "receipt_r2_key": rec_r2_key,
+        "parquet_bytes": int(size_bytes),
+        "parquet_sha256": sha_hex,
+        "parquet_md5": md5_hex,
+        "row_count": int(meta.num_rows),
+        "col_count": int(meta.num_columns),
+        "uploaded": uploaded,
+    }
+
+
+def _parse_clarity_summary_csv(
+    raw: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    state_abbr: str,
+    source_trust: str,
+) -> pd.DataFrame:
+    """Normalize Clarity ``summary.zip`` / CSVs via ``enr.parse_clarity_summary_csv``."""
+    return parse_clarity_summary_csv(
+        raw,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        state_abbr=state_abbr,
+        source_trust=source_trust,
+    )
+
+
+def run_enr_family(
+    rows: list[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Normalize all eligible Clarity XML/summary, EnhancedVoting, and AZ cdn1 ENR files."""
+    frames: list[pd.DataFrame] = []
+    processed: list[str] = []
+    skipped: list[dict[str, Any]] = []
+    conservation_mismatches: list[dict[str, Any]] = []
+    source_shas: dict[str, str] = {}
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="enr_raw_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, row in enumerate(rows, start=1):
+            if idx == 1 or idx % 50 == 0 or idx == len(rows):
+                print(
+                    f"[silver:enr] {idx}/{len(rows)} ok={len(processed)} skip={len(skipped)}",
+                    flush=True,
+                )
+            ok, reason = _is_row_admissible(row, extra_quarantine)
+            rk = str(row["r2_key"])
+            if not ok:
+                skipped.append({"r2_key": rk, "reason": reason})
+                continue
+            if int(row.get("stored_bytes") or 0) > max_bytes:
+                skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+            vhint = str(row.get("vendor_hint") or "")
+            route = str(row.get("route") or "")
+            if route == "json_enr" and vhint not in ("enhancedvoting_json", "az_cdn_json"):
+                skipped.append({"r2_key": rk, "reason": "non_enr_json_metadata"})
+                continue
+
+            raw_path = tmp_root / f"obj_{len(processed)}.bin"
+            try:
+                _fetch_or_reuse_raw(
+                    client,
+                    rk,
+                    raw_path,
+                    expected_size=int(row.get("stored_bytes") or 0),
+                    eavs_data_dir=eavs_data_dir,
+                    corpora_root=corpora_root,
+                )
+                raw = raw_path.read_bytes()
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"download_err:{str(exc)[:80]}"})
+                continue
+            finally:
+                raw_path.unlink(missing_ok=True)
+
+            sha = str(row.get("sha256") or "")
+            trust = str(row.get("source_trust") or "official_or_primary")
+            st = _infer_state_abbr(rk)
+            try:
+                if vhint == "clarity_xml":
+                    payload = _gunzip_if_needed(raw) if raw[:2] == b"\x1f\x8b" else raw
+                    df = parse_clarity_detail_xml(
+                        payload,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=st,
+                        source_trust=trust,
+                    )
+                elif vhint == "clarity_summary_csv":
+                    df = _parse_clarity_summary_csv(
+                        raw,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=st,
+                        source_trust=trust,
+                    )
+                elif vhint == "enhancedvoting_json":
+                    df = parse_enhancedvoting_json(
+                        _gunzip_if_needed(raw),
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=st,
+                        source_trust=trust,
+                    )
+                elif vhint == "az_cdn_json":
+                    df = parse_az_cdn_json(
+                        _gunzip_if_needed(raw),
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_trust=trust,
+                    )
+                else:
+                    skipped.append({"r2_key": rk, "reason": f"unsupported_enr_hint:{vhint}"})
+                    continue
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:100]}"})
+                continue
+
+            if df.empty:
+                skipped.append({"r2_key": rk, "reason": "empty_parsed_enr"})
+                continue
+
+            mismatches = reconcile_vote_type_totals(df)
+            if mismatches:
+                conservation_mismatches.append(
+                    {
+                        "r2_key": rk,
+                        "mismatch_count": len(mismatches),
+                        "sample": mismatches[:3],
+                    }
+                )
+            frames.append(df)
+            processed.append(rk)
+            source_shas[rk] = sha
+
+    artifacts: list[dict[str, Any]] = []
+    if frames:
+        combined = pd.concat(frames, ignore_index=True)
+        out_dir = stage_dir / "silver" / "v1" / "enr"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_pq = out_dir / "election_results_canonical.parquet"
+        pq_path, rec_path = write_silver_parquet(
+            combined,
+            out_pq,
+            expected_columns=ELECTION_RESULTS_COLUMNS,
+            arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in processed[:200]],
+            entity_grain="voter_aggregate",
+            raw_sha256=source_shas,
+            extra_meta={
+                "source_file_count": len(processed),
+                "conservation_mismatch_files": len(conservation_mismatches),
+                "vendors": sorted(set(combined["vendor"].astype(str))),
+            },
+        )
+        artifacts.append(
+            _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                "silver/v1/enr/election_results_canonical.parquet",
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    return {
+        "family": "enr",
+        "candidates": len(rows),
+        "processed_files": len(processed),
+        "skipped_files": len(skipped),
+        "conservation_mismatch_files": len(conservation_mismatches),
+        "conservation_mismatches_sample": conservation_mismatches[:10],
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
+def run_geojson_family(
+    rows: list[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Normalize GeoJSON FeatureCollections partitioned cleanly by ``source_group``."""
+    by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    skipped: list[dict[str, Any]] = []
+    for row in rows:
+        ok, reason = _is_row_admissible(row, extra_quarantine)
+        rk = str(row["r2_key"])
+        if not ok:
+            skipped.append({"r2_key": rk, "reason": reason})
+            continue
+        if int(row.get("stored_bytes") or 0) > max_bytes:
+            skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+            continue
+        by_group[_slug(str(row.get("source_group") or "misc"))].append(row)
+
+    artifacts: list[dict[str, Any]] = []
+    processed_total = 0
+    invalid_coord_rows = 0
+    total_features = 0
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="geo_raw_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for g_idx, (group_slug, grp_rows) in enumerate(sorted(by_group.items()), start=1):
+            if g_idx == 1 or g_idx % 10 == 0 or g_idx == len(by_group):
+                print(
+                    f"[silver:geojson] grp {g_idx}/{len(by_group)} ({group_slug}, "
+                    f"files={len(grp_rows)}) ok={processed_total}",
+                    flush=True,
+                )
+            frames: list[pd.DataFrame] = []
+            grp_keys: list[str] = []
+            grp_shas: dict[str, str] = {}
+            for row in grp_rows:
+                rk = str(row["r2_key"])
+                sha = str(row.get("sha256") or "")
+                raw_path = tmp_root / "geo.bin"
+                try:
+                    _fetch_or_reuse_raw(
+                        client,
+                        rk,
+                        raw_path,
+                        expected_size=int(row.get("stored_bytes") or 0),
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
+                    )
+                    raw = _gunzip_if_needed(raw_path.read_bytes())
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"download_err:{str(exc)[:80]}"})
+                    continue
+                finally:
+                    raw_path.unlink(missing_ok=True)
+                try:
+                    df = parse_geojson_features(raw, source_r2_key=rk, source_sha256=sha)
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:80]}"})
+                    continue
+                if df.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_geojson"})
+                    continue
+                frames.append(df)
+                grp_keys.append(rk)
+                grp_shas[rk] = sha
+
+            if not frames:
+                continue
+            combined = pd.concat(frames, ignore_index=True)
+            total_features += len(combined)
+            invalid_coord_rows += int((~combined["coords_valid"]).sum())
+            processed_total += len(grp_keys)
+
+            out_dir = stage_dir / "silver" / "v1" / "geojson"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_pq = out_dir / f"{group_slug}.parquet"
+            pq_path, rec_path = write_silver_parquet(
+                combined,
+                out_pq,
+                expected_columns=GEOJSON_FEATURES_COLUMNS,
+                arrow_schema=GEOJSON_FEATURES_ARROW_SCHEMA,
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
+                entity_grain="public_facility",
+                raw_sha256=grp_shas,
+                extra_meta={
+                    "source_group": group_slug,
+                    "source_file_count": len(grp_keys),
+                    "invalid_coord_rows": int((~combined["coords_valid"]).sum()),
+                },
+            )
+            artifacts.append(
+                _upload_silver_pair(
+                    client,
+                    pq_path,
+                    rec_path,
+                    f"silver/v1/geojson/{group_slug}.parquet",
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+            )
+
+    return {
+        "family": "geojson",
+        "candidates": len(rows),
+        "processed_files": processed_total,
+        "skipped_files": len(skipped),
+        "total_features": total_features,
+        "invalid_coord_rows": invalid_coord_rows,
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
+def _read_delimited_bytes(
+    raw: bytes,
+    delimiter: str,
+    header_row_index: int,
+    *,
+    encoding: str = "",
+) -> pd.DataFrame:
+    text = decode_text_bytes(raw, hint_encoding=encoding)
+    head_txt = text[:16_384]
+    stripped = head_txt.lstrip()
+    if stripped.startswith(("\\section", "\\subsection")):
+        raise ValueError("prose_latex_not_tabular")
+    sniff_delim, sniff_hdr_idx, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_txt)
+    if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
+        raise ValueError("multirow_or_cvr_header")
+    eff_delim = delimiter or sniff_delim or ","
+    eff_hdr = header_row_index if delimiter else sniff_hdr_idx
+    return pd.read_csv(
+        io.StringIO(text),
+        sep=eff_delim,
+        skiprows=max(int(eff_hdr), 0),
+        dtype=str,
+        keep_default_na=False,
+        index_col=False,
+        on_bad_lines="skip",
+    )
+
+
+def run_tabular_cluster_family(
+    rows: list[dict[str, Any]],
+    *,
+    family: str,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Normalize ``tabular``, ``excel``, or ``tar_bundle`` objects grouped by schema cluster."""
+    assert family in ("tabular", "excel", "tar_bundle")
+    clusters: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    skipped: list[dict[str, Any]] = []
+
+    for row in rows:
+        ok, reason = _is_row_admissible(row, extra_quarantine)
+        rk = str(row["r2_key"])
+        if not ok:
+            skipped.append({"r2_key": rk, "reason": reason})
+            continue
+        if int(row.get("stored_bytes") or 0) > max_bytes:
+            skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+            continue
+        grp = _slug(str(row.get("source_group") or "misc"), max_len=36)
+        sig = str(row.get("header_sig") or "")
+        if not sig:
+            sig = hashlib.sha256(rk.encode("utf-8")).hexdigest()[:12]
+        clusters[(grp, sig)].append(row)
+
+    artifacts: list[dict[str, Any]] = []
+    index_rows: list[dict[str, Any]] = []
+    processed_total = 0
+    subtotals_dropped_total = 0
+    pii_quarantined_runtime: list[str] = []
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix=f"{family}_raw_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for c_idx, ((grp, sig), c_rows) in enumerate(sorted(clusters.items()), start=1):
+            if c_idx == 1 or c_idx % 25 == 0 or c_idx == len(clusters):
+                print(
+                    f"[silver:{family}] cluster {c_idx}/{len(clusters)} ({grp}__{sig}) "
+                    f"ok={processed_total} skip={len(skipped)}",
+                    flush=True,
+                )
+            assert_disk_headroom(stage_dir, min_free_gib=MIN_INTAKE_FREE_DISK_GIB)
+            frames: list[pd.DataFrame] = []
+            c_keys: list[str] = []
+            c_shas: dict[str, str] = {}
+            c_subtotals = 0
+
+            for row in c_rows:
+                rk = str(row["r2_key"])
+                sha = str(row.get("sha256") or "")
+                suffix = ".bin"
+                for ext in (".tar.gz", ".xlsx", ".xls", ".csv.gz", ".csv", ".tsv", ".txt"):
+                    if rk.lower().endswith(ext):
+                        suffix = ext
+                        break
+                raw_path = tmp_root / f"item{suffix}"
+                try:
+                    _fetch_or_reuse_raw(
+                        client,
+                        rk,
+                        raw_path,
+                        expected_size=int(row.get("stored_bytes") or 0),
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
+                    )
+                    if family == "tabular":
+                        df = _read_delimited_bytes(
+                            raw_path.read_bytes(),
+                            delimiter=str(row.get("delimiter") or ""),
+                            header_row_index=int(row.get("header_row_index") or 0),
+                            encoding=str(row.get("encoding") or ""),
+                        )
+                    elif family == "excel":
+                        sheets = read_excel_workbook_calamine(raw_path)
+                        s_frames: list[pd.DataFrame] = []
+                        for sname, sdf in sheets.items():
+                            if sdf.empty:
+                                continue
+                            sdf = _coerce_frame_to_arrow_strings(sdf)
+                            sdf = pd.concat(
+                                [sdf, pd.DataFrame({"_source_sheet": [str(sname)] * len(sdf)})],
+                                axis=1,
+                            )
+                            s_frames.append(sdf)
+                        df = (
+                            pd.concat(s_frames, ignore_index=True, sort=False)
+                            if s_frames
+                            else pd.DataFrame()
+                        )
+                    else:
+                        df, _ = stream_tar_csv_bundle(raw_path, source_r2_key=rk)
+                except Exception as exc:
+                    skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})
+                    continue
+                finally:
+                    raw_path.unlink(missing_ok=True)
+
+                if df.empty:
+                    skipped.append({"r2_key": rk, "reason": "empty_table"})
+                    continue
+
+                df = _coerce_frame_to_arrow_strings(df)
+                col_set = set(df.columns)
+                if (
+                    (col_set & _FORBIDDEN_TABULAR_CVR_COLS)
+                    or ("ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS))
+                    or _has_shifted_cvr_header(df)
+                ):
+                    skipped.append({"r2_key": rk, "reason": "cvr_ballot_level_blocked"})
+                    continue
+                pii_hits = detect_pii_columns(list(df.columns), entity_grain="voter_aggregate")
+                if pii_hits:
+                    pii_quarantined_runtime.append(rk)
+                    skipped.append(
+                        {"r2_key": rk, "reason": f"pii_col_gate:{','.join(pii_hits[:3])}"}
+                    )
+                    continue
+
+                df, dropped_n = drop_subtotal_rows(df)
+                c_subtotals += dropped_n
+                if df.empty:
+                    skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                    continue
+                df = df.reset_index(drop=True)
+                df = pd.concat(
+                    [
+                        df,
+                        pd.DataFrame(
+                            {
+                                "_source_r2_key": [rk] * len(df),
+                                "_source_sha256": [sha] * len(df),
+                            }
+                        ),
+                    ],
+                    axis=1,
+                )
+                frames.append(df)
+                c_keys.append(rk)
+                c_shas[rk] = sha
+
+            if not frames:
+                continue
+            combined = pd.concat(frames, ignore_index=True, sort=False)
+            combined = _coerce_frame_to_arrow_strings(combined)
+            try:
+                assert_entity_grain_pii_clean(
+                    combined,
+                    entity_grain="voter_aggregate",
+                    context=f"{family}/{grp}__{sig}",
+                )
+            except ValueError:
+                pii_quarantined_runtime.extend(c_keys)
+                for rk in c_keys:
+                    skipped.append({"r2_key": rk, "reason": "pii_entity_grain_gate"})
+                continue
+
+            subtotals_dropped_total += c_subtotals
+            processed_total += len(c_keys)
+            eff_sig = (
+                canonical_header_sig(
+                    [
+                        c
+                        for c in combined.columns
+                        if not c.startswith("_source_") and c not in _PROVENANCE_COLS
+                    ]
+                )
+                or sig
+            )
+            out_dir = stage_dir / "silver" / "v1" / family
+            out_dir.mkdir(parents=True, exist_ok=True)
+            fname = f"{grp}__{sig}.parquet"
+            out_pq = out_dir / fname
+            silver_key = f"silver/v1/{family}/{fname}"
+            pq_path, rec_path = write_parquet_with_receipt(
+                combined,
+                out_pq,
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in c_keys[:200]],
+                entity_grain="voter_aggregate",
+                tier="C",
+                raw_sha256=c_shas,
+                extra_meta={
+                    "family": family,
+                    "source_group": grp,
+                    "header_sig": eff_sig,
+                    "source_file_count": len(c_keys),
+                    "subtotals_dropped": c_subtotals,
+                },
+            )
+            art = _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                silver_key,
+                upload=upload,
+                keep_local=keep_local,
+            )
+            artifacts.append(art)
+            index_rows.append(
+                {
+                    "silver_r2_key": silver_key,
+                    "family": family,
+                    "source_group": grp,
+                    "header_sig": eff_sig,
+                    "source_file_count": len(c_keys),
+                    "row_count": art["row_count"],
+                    "col_count": art["col_count"],
+                    "subtotals_dropped": c_subtotals,
+                    "parquet_bytes": art["parquet_bytes"],
+                    "parquet_sha256": art["parquet_sha256"],
+                    "columns_json": json.dumps(list(combined.columns)),
+                    "source_r2_keys_json": json.dumps(c_keys),
+                }
+            )
+
+    if index_rows:
+        idx_df = pd.DataFrame(index_rows, columns=list(TABULAR_INDEX_COLUMNS))
+        idx_dir = stage_dir / "silver" / "v1" / family
+        idx_dir.mkdir(parents=True, exist_ok=True)
+        idx_pq = idx_dir / f"_{family}_cluster_index.parquet"
+        pq_path, rec_path = write_silver_parquet(
+            idx_df,
+            idx_pq,
+            expected_columns=TABULAR_INDEX_COLUMNS,
+            arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/manifests/schema_catalog.parquet"],
+            entity_grain="voter_aggregate",
+            extra_meta={"family": family, "cluster_count": len(index_rows)},
+        )
+        artifacts.append(
+            _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                f"silver/v1/{family}/_{family}_cluster_index.parquet",
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    return {
+        "family": family,
+        "candidates": len(rows),
+        "processed_files": processed_total,
+        "skipped_files": len(skipped),
+        "clusters_emitted": len(index_rows),
+        "subtotals_dropped": subtotals_dropped_total,
+        "pii_quarantined_runtime_count": len(pii_quarantined_runtime),
+        "pii_quarantined_runtime_sample": pii_quarantined_runtime[:10],
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
+def run_cvr_family(
+    rows: list[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Stream-aggregate CVRs to precinct/ballot_type/contest/selection counts (zero ballot rows)."""
+    by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    skipped: list[dict[str, Any]] = []
+
+    for row in rows:
+        rk = str(row["r2_key"])
+        ok, reason = _is_row_admissible(row, extra_quarantine)
+        if not ok:
+            skipped.append({"r2_key": rk, "reason": reason})
+            continue
+        try:
+            assert_cvr_source_allowed(
+                rk,
+                license_class=str(row.get("license_class") or "open_academic_civic"),
+                quarantine_reason=str(row.get("quarantine_reason") or ""),
+                extra_quarantine_keys=extra_quarantine,
+            )
+        except ValueError as exc:
+            skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
+            continue
+        if int(row.get("stored_bytes") or 0) > max_bytes:
+            skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+            continue
+        by_group[_slug(str(row.get("source_group") or "cvr"), max_len=40)].append(row)
+
+    artifacts: list[dict[str, Any]] = []
+    processed_total = 0
+    total_votes_summed = 0
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="cvr_raw_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for g_idx, (grp_slug, grp_rows) in enumerate(sorted(by_group.items()), start=1):
+            print(
+                f"[silver:cvr] grp {g_idx}/{len(by_group)} ({grp_slug}, files={len(grp_rows)}) "
+                f"ok={processed_total}",
+                flush=True,
+            )
+            assert_disk_headroom(stage_dir, min_free_gib=MIN_INTAKE_FREE_DISK_GIB)
+            frames: list[pd.DataFrame] = []
+            grp_keys: list[str] = []
+            grp_shas: dict[str, str] = {}
+
+            def _process_one_cvr(
+                item: tuple[int, dict[str, Any]],
+            ) -> tuple[str, str, pd.DataFrame | None, str]:
+                f_idx, row = item
+                rk = str(row["r2_key"])
+                sha = str(row.get("sha256") or "")
+                trust = str(row.get("source_trust") or "unverified_third_party_mirror")
+                vhint = str(row.get("vendor_hint") or "")
+                fmt = str(row.get("detected_format") or "")
+                raw_path = tmp_root / f"cvr_{g_idx}_{f_idx}.bin"
+                try:
+                    _fetch_or_reuse_raw(
+                        client,
+                        rk,
+                        raw_path,
+                        expected_size=int(row.get("stored_bytes") or 0),
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
+                    )
+                    raw_bytes = raw_path.read_bytes()
+                    head4 = raw_bytes[:4]
+                    head8 = raw_bytes[:8]
+                    rk_low = rk.lower()
+                    if vhint == "macomb_ballot_verifier_jsonl":
+                        text = decode_text_bytes(raw_bytes)
+                        df = aggregate_macomb_jsonl_cvr(
+                            text.splitlines(),
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_trust="official_or_primary",
+                        )
+                    elif (
+                        fmt in ("xlsx", "xls")
+                        or rk_low.endswith((".xlsx", ".xls"))
+                        or head8 == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+                    ):
+                        df = aggregate_ess_xlsx_cvr(
+                            raw_path,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_trust=trust,
+                        )
+                    elif (
+                        fmt == "zip" or head4 in (b"PK\x03\x04", b"PK00") or rk_low.endswith(".zip")
+                    ):
+                        vfmt = (
+                            "dominion_json_cvr"
+                            if "json" in vhint
+                            else (
+                                "hart_or_nist_xml"
+                                if "hart" in vhint or "xml" in vhint
+                                else ("dominion_csv_4row" if "dominion" in vhint else "ess_cvr_csv")
+                            )
+                        )
+                        df = aggregate_cvr_zip_bytes(
+                            raw_bytes,
+                            source_r2_key=rk,
+                            vendor_format=vfmt,
+                            source_sha256=sha,
+                            source_trust=trust,
+                            license_class=str(row.get("license_class") or "open_academic_civic"),
+                            quarantine_reason=str(row.get("quarantine_reason") or ""),
+                            extra_quarantine_keys=extra_quarantine,
+                        )
+                    elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
+                        return rk, sha, None, "tar_cvr_deferred"
+                    elif vhint == "dominion_json_cvr" or fmt == "json":
+                        df = aggregate_dominion_json_cvr(
+                            raw_bytes,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_trust=trust,
+                        )
+                    elif vhint == "hart_verity_xml" or fmt == "xml":
+                        df = aggregate_nist_or_hart_xml(
+                            _gunzip_if_needed(raw_bytes),
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_trust=trust,
+                        )
+                    else:
+                        text = decode_text_bytes(
+                            raw_bytes,
+                            hint_encoding=str(row.get("encoding") or ""),
+                        )
+                        lines = text.splitlines()
+                        delim = str(row.get("delimiter") or "")
+                        if (
+                            vhint == "dominion_csv_4row"
+                            or int(row.get("header_row_span") or 1) >= 3
+                        ):
+                            df = aggregate_dominion_4row_csv(
+                                lines,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_trust=trust,
+                                delimiter=delim,
+                            )
+                        else:
+                            df = aggregate_ess_flat_csv(
+                                lines,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_trust=trust,
+                                delimiter=delim,
+                            )
+                except Exception as exc:
+                    return rk, sha, None, f"parse_err:{str(exc)[:90]}"
+                finally:
+                    raw_path.unlink(missing_ok=True)
+                if df.empty:
+                    return rk, sha, None, "empty_cvr"
+                return rk, sha, df, ""
+
+            cvr_workers = min(4, max(1, len(grp_rows)))
+            if cvr_workers == 1:
+                results_iter = [_process_one_cvr((0, grp_rows[0]))]
+            else:
+                results_iter = []
+                with ThreadPoolExecutor(max_workers=cvr_workers) as pool:
+                    futs = [pool.submit(_process_one_cvr, (fi, r)) for fi, r in enumerate(grp_rows)]
+                    for fut in as_completed(futs):
+                        results_iter.append(fut.result())
+
+            for rk, sha, df, skip_reason in sorted(results_iter, key=lambda x: x[0]):
+                if df is None:
+                    skipped.append({"r2_key": rk, "reason": skip_reason})
+                    continue
+                frames.append(df)
+                grp_keys.append(rk)
+                grp_shas[rk] = sha
+
+            if not frames:
+                continue
+            combined = pd.concat(frames, ignore_index=True)
+            total_votes_summed += int(combined["votes"].sum())
+            processed_total += len(grp_keys)
+
+            out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_pq = out_dir / f"{grp_slug}.parquet"
+            pq_path, rec_path = write_silver_parquet(
+                combined,
+                out_pq,
+                expected_columns=CVR_CANONICAL_COLUMNS,
+                arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
+                entity_grain="voter_aggregate",
+                raw_sha256=grp_shas,
+                extra_meta={
+                    "source_group": grp_slug,
+                    "source_file_count": len(grp_keys),
+                    "total_votes_aggregated": int(combined["votes"].sum()),
+                    "vendor_formats": sorted(set(combined["vendor_format"].astype(str))),
+                },
+            )
+            artifacts.append(
+                _upload_silver_pair(
+                    client,
+                    pq_path,
+                    rec_path,
+                    f"silver/v1/cvr_canonical/{grp_slug}.parquet",
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+            )
+
+    return {
+        "family": "cvr_canonical",
+        "candidates": len(rows),
+        "processed_files": processed_total,
+        "skipped_files": len(skipped),
+        "total_votes_aggregated": total_votes_summed,
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
+def run_pdf_family(
+    rows: list[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    max_pages: int = 80,
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+) -> dict[str, Any]:
+    """Extract layout-aligned numeric tables & OCR queue from official text-selectable PDFs."""
+    results: list[PdfExtractionResult] = []
+    skipped: list[dict[str, Any]] = []
+    ocr_queue: list[dict[str, Any]] = []
+    pii_blocked: list[str] = []
+    source_shas: dict[str, str] = {}
+
+    with tempfile.TemporaryDirectory(dir=stage_dir, prefix="pdf_raw_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for p_idx, row in enumerate(rows, start=1):
+            if p_idx == 1 or p_idx % 100 == 0 or p_idx == len(rows):
+                print(
+                    f"[silver:pdf] {p_idx}/{len(rows)} ok={len(results)} "
+                    f"ocr={len(ocr_queue)} skip={len(skipped)}",
+                    flush=True,
+                )
+            rk = str(row["r2_key"])
+            ok, reason = _is_row_admissible(row, extra_quarantine)
+            if not ok:
+                skipped.append({"r2_key": rk, "reason": reason})
+                continue
+            if int(row.get("stored_bytes") or 0) > max_bytes:
+                skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+            sha = str(row.get("sha256") or "")
+            raw_path = tmp_root / "doc.pdf"
+            try:
+                _fetch_or_reuse_raw(
+                    client,
+                    rk,
+                    raw_path,
+                    expected_size=int(row.get("stored_bytes") or 0),
+                    eavs_data_dir=eavs_data_dir,
+                    corpora_root=corpora_root,
+                )
+                res = extract_pdf_document(
+                    raw_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=str(row.get("source_group") or ""),
+                    source_trust=str(row.get("source_trust") or "official_or_primary"),
+                    max_pages=max_pages,
+                )
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"pdf_err:{str(exc)[:90]}"})
+                continue
+            finally:
+                raw_path.unlink(missing_ok=True)
+
+            if res.pii_flagged:
+                pii_blocked.append(rk)
+                skipped.append({"r2_key": rk, "reason": "pdf_pii_marker_blocked"})
+                continue
+            if res.needs_ocr:
+                ocr_queue.append(
+                    {
+                        "r2_key": rk,
+                        "sha256": sha,
+                        "page_count": res.summary["page_count"],
+                        "mean_chars_per_page": res.summary["mean_chars_per_page"],
+                    }
+                )
+            results.append(res)
+            source_shas[rk] = sha
+
+    artifacts: list[dict[str, Any]] = []
+    df_sum, df_rows = pdf_results_to_frames(results)
+    out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if not df_sum.empty:
+        pq_path, rec_path = write_silver_parquet(
+            df_sum,
+            out_dir / "pdf_document_summary.parquet",
+            expected_columns=PDF_DOCUMENT_SUMMARY_COLUMNS,
+            arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
+            entity_grain="voter_aggregate",
+            raw_sha256=source_shas,
+            extra_meta={
+                "documents_extracted": len(df_sum),
+                "ocr_queue_count": len(ocr_queue),
+                "pii_blocked_count": len(pii_blocked),
+            },
+        )
+        artifacts.append(
+            _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                "silver/v1/pdf_reports/pdf_document_summary.parquet",
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    if not df_rows.empty:
+        pq_path, rec_path = write_silver_parquet(
+            df_rows,
+            out_dir / "pdf_layout_tables.parquet",
+            expected_columns=PDF_TABLE_ROWS_COLUMNS,
+            arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
+            entity_grain="voter_aggregate",
+            raw_sha256=source_shas,
+            extra_meta={"table_rows_extracted": len(df_rows)},
+        )
+        artifacts.append(
+            _upload_silver_pair(
+                client,
+                pq_path,
+                rec_path,
+                "silver/v1/pdf_reports/pdf_layout_tables.parquet",
+                upload=upload,
+                keep_local=keep_local,
+            )
+        )
+
+    return {
+        "family": "pdf_report",
+        "candidates": len(rows),
+        "processed_files": len(results),
+        "skipped_files": len(skipped),
+        "text_pdfs_with_tables": int((df_sum["table_rows_extracted"] > 0).sum())
+        if not df_sum.empty
+        else 0,
+        "table_rows_extracted": len(df_rows),
+        "ocr_queue_count": len(ocr_queue),
+        "ocr_queue_sample": ocr_queue[:25],
+        "pii_blocked_count": len(pii_blocked),
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--schema-catalog", type=Path, required=True)
+    p.add_argument("--stage-dir", type=Path, required=True)
+    p.add_argument("--audit-json", type=Path, default=None)
+    p.add_argument("--eavs-data-dir", type=Path, default=None)
+    p.add_argument("--corpora-root", type=Path, default=None)
+    p.add_argument("--env-file", type=Path, default=None)
+    p.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
+    p.add_argument("--bucket", default=DEFAULT_RAW_BUCKET)
+    p.add_argument("--max-rps", type=float, default=3.5)
+    p.add_argument(
+        "--families",
+        default="all",
+        help=f"Comma-separated subset of {','.join(ALL_FAMILIES)} or 'all'.",
+    )
+    p.add_argument("--max-file-mib", type=int, default=256)
+    p.add_argument("--limit-per-family", type=int, default=0)
+    p.add_argument("--upload", action="store_true")
+    p.add_argument("--keep-local", action="store_true")
+    p.add_argument("--out-catalog", type=Path, default=None)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    args.stage_dir.mkdir(parents=True, exist_ok=True)
+    assert_disk_headroom(args.stage_dir, min_free_gib=MIN_INTAKE_FREE_DISK_GIB)
+
+    if args.families.strip().lower() == "all":
+        selected = list(ALL_FAMILIES)
+    else:
+        selected = [f.strip() for f in args.families.split(",") if f.strip()]
+        invalid = [f for f in selected if f not in ALL_FAMILIES]
+        if invalid:
+            raise ValueError(f"Invalid families {invalid}; valid={ALL_FAMILIES}")
+
+    cat_df = pd.read_parquet(args.schema_catalog)
+    records = cat_df.to_dict(orient="records")
+    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
+    token = load_r2_token(env_file=args.env_file)
+    client = R2Client(
+        account_id=args.account_id,
+        bucket=args.bucket,
+        token=token,
+        max_rps=float(args.max_rps),
+    )
+    max_bytes = int(args.max_file_mib) * 1024 * 1024
+
+    def _slice_for(routes: tuple[str, ...]) -> list[dict[str, Any]]:
+        matched = [r for r in records if str(r.get("route") or "") in routes]
+        if args.limit_per_family > 0:
+            matched = matched[: args.limit_per_family]
+        return matched
+
+    def _slice_enr() -> list[dict[str, Any]]:
+        matched = [
+            r
+            for r in records
+            if str(r.get("route") or "") == "clarity_xml"
+            or (
+                str(r.get("route") or "") == "json_enr"
+                and str(r.get("vendor_hint") or "") in ("enhancedvoting_json", "az_cdn_json")
+            )
+        ]
+        if args.limit_per_family > 0:
+            matched = matched[: args.limit_per_family]
+        return matched
+
+    def _slice_pdf() -> list[dict[str, Any]]:
+        # Skip w3_pdf_extract PDFs already extracted into verified Tier C companions-cache Parquets.
+        matched = [
+            r
+            for r in records
+            if str(r.get("route") or "") == "pdf_report"
+            and str(r.get("source_group") or "") != "w3_pdf_extract"
+        ]
+        if args.limit_per_family > 0:
+            matched = matched[: args.limit_per_family]
+        return matched
+
+    family_reports: dict[str, Any] = {}
+    for fam in selected:
+        if fam == "enr":
+            family_reports[fam] = run_enr_family(
+                _slice_enr(),
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+            )
+        elif fam == "geojson":
+            family_reports[fam] = run_geojson_family(
+                _slice_for(("geojson",)),
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+            )
+        elif fam in ("tabular", "excel", "tar_bundle"):
+            family_reports[fam] = run_tabular_cluster_family(
+                _slice_for((fam,)),
+                family=fam,
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+            )
+        elif fam == "cvr_canonical":
+            family_reports[fam] = run_cvr_family(
+                _slice_for(("cvr_canonical",)),
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+            )
+        elif fam == "pdf_report":
+            family_reports[fam] = run_pdf_family(
+                _slice_pdf(),
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+            )
+
+    all_artifacts = [art for rep in family_reports.values() for art in (rep.get("artifacts") or ())]
+    silver_catalog = {
+        "schema_version": "eavs_silver_catalog.v1",
+        "bucket": args.bucket,
+        "generated_at_utc": _utc_now(),
+        "families_run": selected,
+        "summary": {
+            "total_silver_parquets": len(all_artifacts),
+            "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
+            "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
+            "total_raw_files_processed": sum(
+                int(r.get("processed_files") or 0) for r in family_reports.values()
+            ),
+            "total_raw_files_skipped": sum(
+                int(r.get("skipped_files") or 0) for r in family_reports.values()
+            ),
+            "uploaded_to_r2": bool(args.upload),
+        },
+        "families": family_reports,
+    }
+    assert_no_private_leaks(silver_catalog, label="silver_catalog.v1.json")
+
+    out_cat = args.out_catalog or (args.stage_dir / "silver_catalog.v1.json")
+    out_cat.parent.mkdir(parents=True, exist_ok=True)
+    out_cat.write_text(
+        json.dumps(silver_catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(json.dumps(silver_catalog["summary"], indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

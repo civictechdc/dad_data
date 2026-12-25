@@ -1,0 +1,230 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:eavs-clc:odcs:silver_cvr_canonical",
+  "version": "1.0.0",
+  "name": "Silver Canonical Aggregated Cast Vote Records (CVR)",
+  "status": "active",
+  "domain": "election-administration",
+  "dataProduct": "eavs-silver-intake",
+  "description": {
+    "purpose": "Canonical aggregated Silver Parquet contract for NIST SP 1500-103-modeled Cast Vote Record counts enforcing strictly positive vote tallies, honest unverified-mirror reconciliation provenance, zero ballot/scanner metadata-as-contest leaks, and zero binary/UTF-16 replacement-character corruption."
+  },
+  "tags": [
+    "silver",
+    "cvr",
+    "cast-vote-records"
+  ],
+  "customProperties": [
+    {
+      "vendor": "ddk",
+      "property": "mappingProfile",
+      "value": "urn:ddk:odcs:arrow-declaration:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "observerProfile",
+      "value": "urn:ddk:metadata:arrow-odcs:3"
+    },
+    {
+      "vendor": "ddk",
+      "property": "layer",
+      "value": "extracted"
+    },
+    {
+      "vendor": "eavs",
+      "property": "silver_family",
+      "value": "cvr_canonical"
+    },
+    {
+      "vendor": "eavs",
+      "property": "entity_grain",
+      "value": "voter_aggregate"
+    },
+    {
+      "vendor": "eavs",
+      "property": "visibility",
+      "value": "public"
+    }
+  ],
+  "schema": [
+    {
+      "id": "silver_cvr_canonical",
+      "name": "silver_cvr_canonical",
+      "physicalName": "silver/v1/cvr_canonical/*.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "description": "Aggregated canonical CVR contest-selection counts emitted by companions/intake/adapters/cvr_canonical.py (CVR_CANONICAL_COLUMNS).",
+      "properties": [
+        {
+          "name": "vendor_format",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Normalized CVR parser format identifier."
+        },
+        {
+          "name": "source_r2_key",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Raw R2 provenance key for the source CVR artifact."
+        },
+        {
+          "name": "source_sha256",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "SHA-256 hex digest of the raw source CVR artifact."
+        },
+        {
+          "name": "source_trust",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "official_or_primary"
+            },
+            {
+              "value": "civic_or_academic_reference"
+            },
+            {
+              "value": "unverified_third_party_mirror"
+            }
+          ],
+          "description": "Provenance trust tier for the CVR source."
+        },
+        {
+          "name": "reconciled_vs_official",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True only when aggregated counts have been verified against official canvass totals."
+        },
+        {
+          "name": "jurisdiction_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Jurisdiction name reported for the CVR dataset."
+        },
+        {
+          "name": "election_label",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Election title or cycle label extracted from the CVR source."
+        },
+        {
+          "name": "precinct_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Aggregate precinct label."
+        },
+        {
+          "name": "ballot_type",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Ballot style, counting group, or voting mode label."
+        },
+        {
+          "name": "contest_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "description": "Election contest title (must never contain ballot/scanner metadata column names)."
+        },
+        {
+          "name": "selection_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "description": "Candidate, measure choice, OVERVOTE, or UNDERVOTE selection label."
+        },
+        {
+          "name": "party",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": false,
+          "description": "Party label associated with the selection."
+        },
+        {
+          "name": "is_overvote",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True when the row tallies explicit overvotes."
+        },
+        {
+          "name": "is_undervote",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True when the row tallies explicit undervotes."
+        },
+        {
+          "name": "is_writein",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True when the selection represents a write-in vote."
+        },
+        {
+          "name": "votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "format": "i64"
+          },
+          "physicalType": "Int64",
+          "required": true,
+          "description": "Aggregated vote count (must be strictly > 0)."
+        }
+      ],
+      "quality": [
+        {
+          "id": "cvr-votes-positive",
+          "type": "sql",
+          "description": "Every aggregated CVR row must carry votes > 0 and non-null.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE votes <= 0 OR votes IS NULL",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-unverified-mirror-reconciled",
+          "type": "sql",
+          "description": "Unverified third-party mirrors must never claim reconciled_vs_official = TRUE.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE source_trust = 'unverified_third_party_mirror' AND reconciled_vs_official = TRUE",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-metadata-contest-leak",
+          "type": "sql",
+          "description": "Ballot, tabulator, serial, and Unnamed:* metadata columns must never leak into contest_name.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_like(lower(trim(contest_name)), '^(unnamed[:\\s_]*[0-9]*|col_?[0-9]+|cid|count|status|ballots?|cast vote record|cvr|tabulator|batch|precinct|machine|sheet|version|disposition|.*(ballot[\\s_]?id|cvr[\\s_]?(num|number|id)|tabulator[\\s_]?(cvr|num|id)|row[\\s_]?num(ber)?|audit[\\s_]?num(ber)?|record[\\s_]?id|imprinted[\\s_]?id|serial[\\s_]?num(ber)?|box[\\s_]?(id|pos)|image[\\s_]?(path|mask)|pdf[\\s_]?name|voting[\\s_]?(id|session)|unique[\\s_]?voting|timestamp|uuid))$')",
+          "mustBe": 0
+        },
+        {
+          "id": "cvr-no-binary-corruption",
+          "type": "sql",
+          "description": "contest_name and selection_name must contain zero U+FFFD replacement characters or ASCII control bytes.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE (contest_name IS NOT NULL AND regexp_like(contest_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')) OR (selection_name IS NOT NULL AND regexp_like(selection_name, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]'))",
+          "mustBe": 0
+        }
+      ]
+    }
+  ]
+}

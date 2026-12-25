@@ -1,0 +1,883 @@
+"""Comprehensive unit tests & planted negative controls for Wave 4A archive normalizer."""
+
+from __future__ import annotations
+
+import bz2
+import gzip
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+from typing import Any
+import zipfile
+
+import pytest
+
+from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+from r2_silver_intake.cli.normalize_r2_archives import (
+    KY_RECAP_TAR_R2_KEY,
+    build_parser,
+    run_archive_normalization,
+)
+from r2_silver_intake.intake.adapters.archive_unpacker import (
+    GEOJSON_CANONICAL_COLUMNS,
+    convert_gis_to_geojson_silver,
+    inspect_and_classify_zip,
+    parse_preflib_toi_bytes,
+    parse_rcv_tar_xz,
+    unpack_bz2_tabular_or_cvr,
+    unpack_tabular_zip,
+)
+from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+from r2_silver_intake.intake.adapters.geojson import GEOJSON_FEATURES_COLUMNS
+from r2_silver_intake.intake.oracle import KNOWN_MISLABELED_MIRROR_KEYS
+
+
+def _make_minimal_text_pdf(lines: list[str]) -> bytes:
+    """Build a valid single-page PDF 1.4 containing text lines readable by Poppler."""
+    escaped_cmds: list[str] = ["BT", "/F1 11 Tf", "40 740 Td", "16 TL"]
+    for idx, line in enumerate(lines):
+        esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        escaped_cmds.append(f"({esc}) Tj" if idx == 0 else f"T* ({esc}) Tj")
+    escaped_cmds.append("ET")
+    stream = ("\n".join(escaped_cmds) + "\n").encode("ascii")
+
+    objs: list[bytes] = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        ),
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+        (
+            f"5 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+            + stream
+            + b"endstream\nendobj\n"
+        ),
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objs:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        (
+            f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(buf)
+
+
+def _duckdb_create_gpkg(out_gpkg: Path, *, srs: str = "EPSG:4326") -> None:
+    """Create a real GeoPackage via DuckDB spatial COPY (FORMAT GDAL, DRIVER 'GPKG')."""
+    poly_wkt = "POLYGON((-77.1 38.8, -77.0 38.8, -77.0 38.9, -77.1 38.9, -77.1 38.8))"
+    if srs == "EPSG:3857":
+        geom_a = "ST_Transform(ST_Point(-77.0365, 38.8977), 'EPSG:4326', 'EPSG:3857', true)"
+        geom_b = f"ST_Transform(ST_GeomFromText('{poly_wkt}'), 'EPSG:4326', 'EPSG:3857', true)"
+    else:
+        geom_a = "ST_Point(-77.0365, 38.8977)"
+        geom_b = f"ST_GeomFromText('{poly_wkt}')"
+    sql = (
+        "LOAD spatial;\n"
+        "SET geometry_always_xy = true;\n"
+        "COPY (\n"
+        f"  SELECT 1 AS fid, 'Drop Box 1' AS facility_name, 120 AS voters, {geom_a} AS geom\n"
+        "  UNION ALL\n"
+        f"  SELECT 2 AS fid, 'Precinct 2' AS facility_name, 340 AS voters, {geom_b} AS geom\n"
+        f") TO '{out_gpkg}' WITH (FORMAT GDAL, DRIVER 'GPKG', SRS '{srs}');\n"
+    )
+    proc = subprocess.run(
+        ["duckdb", "-no-init", "-dark-mode"],
+        input=sql,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"DuckDB GPKG creation failed: {proc.stderr}"
+
+
+def _duckdb_create_shapefile_zip(out_zip: Path, *, include_pii_col: bool = False) -> None:
+    """Create a real ESRI Shapefile via DuckDB spatial and package into a ZIP."""
+    shp_dir = out_zip.parent / f"{out_zip.stem}_shp_tmp"
+    shp_dir.mkdir(parents=True, exist_ok=True)
+    shp_path = shp_dir / "precincts.shp"
+    extra_col = ", '123456' AS voter_id" if include_pii_col else ", 'Ward 4' AS district"
+    poly_wkt = "POLYGON((-122.5 37.7, -122.4 37.7, -122.4 37.8, -122.5 37.8, -122.5 37.7))"
+    sql = (
+        "LOAD spatial;\n"
+        "SET geometry_always_xy = true;\n"
+        "COPY (\n"
+        f"  SELECT 10 AS fid, 'Pct A' AS name{extra_col}, "
+        f"ST_GeomFromText('{poly_wkt}') AS geom\n"
+        f") TO '{shp_path}' WITH (FORMAT GDAL, DRIVER 'ESRI Shapefile', SRS 'EPSG:4326');\n"
+    )
+    proc = subprocess.run(
+        ["duckdb", "-no-init", "-dark-mode"],
+        input=sql,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"DuckDB SHP creation failed: {proc.stderr}"
+    with zipfile.ZipFile(out_zip, "w") as zf:
+        for f in sorted(shp_dir.iterdir()):
+            zf.write(f, arcname=f"shapefile/{f.name}")
+        # Add macOS AppleDouble junk to assert it is ignored cleanly.
+        zf.writestr("__MACOSX/shapefile/._precincts.shp", b"\x00\x05\x16\x07junk")
+    shutil.rmtree(shp_dir, ignore_errors=True)
+
+
+class _FakeR2Client:
+    def __init__(self, blobs: dict[str, bytes]) -> None:
+        self.blobs = blobs
+        self.downloads: list[str] = []
+        self.uploaded_files: dict[str, bytes] = {}
+        self.uploaded_jsons: dict[str, Any] = {}
+
+    def download_to_file(self, key: str, dest_path: Path) -> None:
+        self.downloads.append(key)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(self.blobs[key])
+
+    def put_file(self, key: str, src_path: Path, *, content_type: str = "") -> tuple[str, str, int]:
+        raw = src_path.read_bytes()
+        self.uploaded_files[key] = raw
+        return "a" * 64, "b" * 32, len(raw)
+
+    def put_json(self, key: str, payload: Any) -> bytes:
+        self.uploaded_jsons[key] = payload
+        return json.dumps(payload).encode("utf-8")
+
+
+def test_parse_preflib_toi_ranks_undervote_writein_and_vote_conservation() -> None:
+    toi_bytes = (
+        "# FILE NAME: 00042-00000001.toi\n"
+        "# TITLE: Minneapolis 2021 Mayor\n"
+        "# DATA TYPE: toi\n"
+        "# NUMBER ALTERNATIVES: 3\n"
+        "# NUMBER VOTERS: 105\n"
+        "# ALTERNATIVE NAME 1: Jacob Frey\n"
+        "# ALTERNATIVE NAME 2: Sheila Nezhad\n"
+        "# ALTERNATIVE NAME 3: Write-In\n"
+        "50: 1,2\n"
+        "30: 2,1,3\n"
+        "9: 3\n"
+        "11:\n"
+        "5: {1,2},3\n"
+    ).encode("utf-8")
+
+    df = parse_preflib_toi_bytes(
+        toi_bytes,
+        source_r2_key="raw/rcv/mn_minneapolis_2021.toi",
+        source_sha256="1" * 64,
+        state_abbr="MN",
+        county_or_jurisdiction="Minneapolis",
+        cycle=2021,
+    )
+    assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
+    assert (df["vendor_format"] == "preflib_rcv").all()
+    assert (df["reconciled_vs_official"] == False).all()  # noqa: E712
+    assert (df["source_trust"] == "unverified_third_party_mirror").all()
+    assert set(df["jurisdiction_name"]) == {"Minneapolis, MN"}
+    assert set(df["election_label"]) == {"2021"}
+
+    # Exact rank-1 total vote conservation: 50 + 30 + 9 + 11 (undervote) + 5 (tied overvote) = 105!
+    r1 = df.loc[df["ballot_type"] == "rcv_rank_1"]
+    assert int(r1["votes"].sum()) == 105
+    assert int(r1.loc[r1["selection_name"] == "Jacob Frey", "votes"].sum()) == 50
+    assert int(r1.loc[r1["selection_name"] == "Sheila Nezhad", "votes"].sum()) == 30
+    assert int(r1.loc[r1["is_undervote"], "votes"].sum()) == 11
+    assert set(r1.loc[r1["is_undervote"], "selection_name"]) == {"UNDERVOTE"}
+    assert int(r1.loc[r1["is_overvote"], "votes"].sum()) == 5
+    assert set(r1.loc[r1["is_overvote"], "selection_name"]) == {"OVERVOTE"}
+
+    # Higher ranks preserved without inflating rank-1 totals:
+    r2 = df.loc[df["ballot_type"] == "rcv_rank_2"]
+    assert int(r2["votes"].sum()) == 85  # 50 + 30 + 5
+    r3 = df.loc[df["ballot_type"] == "rcv_rank_3"]
+    assert int(r3["votes"].sum()) == 30
+
+    # Write-In flag accurately stamped across all ranks:
+    wi = df.loc[df["is_writein"]]
+    assert set(wi["selection_name"]) == {"Write-In"}
+    assert int(wi["votes"].sum()) == 9 + 30 + 5
+
+
+def test_parse_rcv_tar_xz_ignores_macos_appledouble_and_combines_members(tmp_path: Path) -> None:
+    toi_a = (
+        "# TITLE: Portland 2024 Mayor\n"
+        "# ALTERNATIVE NAME 1: Alice\n"
+        "# ALTERNATIVE NAME 2: Write-In\n"
+        "40: 1,2\n"
+        "10:\n"
+    ).encode("utf-8")
+    ess_csv = (
+        "Cast Vote Record,Precinct,Ballot Style,City Council\n"
+        "1,P01,BS1,Candidate X\n"
+        "2,P01,BS1,Candidate X\n"
+        "3,P02,BS1,Undervote\n"
+    ).encode("utf-8")
+    appledouble_garbage = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x00\xff\xfe"
+
+    tar_path = tmp_path / "rcv_bundle_2024.tar.xz"
+    with tarfile.open(tar_path, "w:xz") as tf:
+        for name, data in (
+            ("2024/portland_mayor.toi", toi_a),
+            ("2024/._portland_mayor.toi", appledouble_garbage),
+            ("__MACOSX/2024/._portland_mayor.toi", appledouble_garbage),
+            ("2024/council_cvr.csv", ess_csv),
+            ("2024/._council_cvr.csv", appledouble_garbage),
+        ):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+    df = parse_rcv_tar_xz(
+        tar_path,
+        source_r2_key="raw/rcv/or_portland_2024.tar.xz",
+        source_sha256="2" * 64,
+        state_abbr="OR",
+        cycle=2024,
+    )
+    assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
+    assert set(df["contest_name"]) == {"Portland 2024 Mayor", "City Council"}
+    # Rank-1 PrefLib (40 + 10) + 3 ES&S ballots (plus 40 rank-2 PrefLib)
+    mayor_r1 = df.loc[
+        (df["contest_name"] == "Portland 2024 Mayor") & (df["ballot_type"] == "rcv_rank_1")
+    ]
+    assert int(mayor_r1["votes"].sum()) == 50
+    council = df.loc[df["contest_name"] == "City Council"]
+    assert int(council["votes"].sum()) == 3
+
+
+@pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
+def test_convert_gis_gpkg_gz_and_projected_crs_to_geojson_silver(tmp_path: Path) -> None:
+    gpkg_4326 = tmp_path / "sites.gpkg"
+    _duckdb_create_gpkg(gpkg_4326, srs="EPSG:4326")
+    gpkg_gz = tmp_path / "sites.gpkg.gz"
+    gpkg_gz.write_bytes(gzip.compress(gpkg_4326.read_bytes()))
+
+    df = convert_gis_to_geojson_silver(
+        gpkg_gz,
+        source_r2_key="raw/gis/dc_sites.gpkg.gz",
+        source_sha256="3" * 64,
+        source_group="gis_sites",
+    )
+    assert list(df.columns) == list(GEOJSON_CANONICAL_COLUMNS)
+    assert list(df.columns) == list(GEOJSON_FEATURES_COLUMNS)
+    assert len(df) == 2
+    assert bool(df["coords_valid"].all()) is True
+    assert set(df["geometry_type"]) == {"Point", "Polygon"}
+    props0 = json.loads(df.loc[0, "properties_json"])
+    assert props0["facility_name"] in ("Drop Box 1", "Precinct 2")
+    geom0 = json.loads(df.loc[0, "geometry_json"])
+    assert geom0["type"] in ("Point", "Polygon")
+
+    # Also verify non-WGS84 EPSG:3857 GeoPackage reprojects accurately to WGS84!
+    gpkg_3857 = tmp_path / "projected_3857.gpkg"
+    _duckdb_create_gpkg(gpkg_3857, srs="EPSG:3857")
+    gpkg_3857_gz = tmp_path / "projected_3857.gpkg.gz"
+    gpkg_3857_gz.write_bytes(gzip.compress(gpkg_3857.read_bytes()))
+    df_proj = convert_gis_to_geojson_silver(
+        gpkg_3857_gz,
+        source_r2_key="raw/gis/dc_3857.gpkg.gz",
+        source_sha256="4" * 64,
+    )
+    assert len(df_proj) == 2
+    assert bool(df_proj["coords_valid"].all()) is True
+    pt_row = df_proj.loc[df_proj["geometry_type"] == "Point"].iloc[0]
+    assert abs(float(pt_row["lon_min"]) - (-77.0365)) < 1e-3
+    assert abs(float(pt_row["lat_min"]) - 38.8977) < 1e-3
+
+
+@pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
+def test_convert_shapefile_zip_and_gis_pii_negative_control(tmp_path: Path) -> None:
+    shp_zip = tmp_path / "ca_precincts.zip"
+    _duckdb_create_shapefile_zip(shp_zip, include_pii_col=False)
+
+    info = inspect_and_classify_zip(shp_zip, r2_key="raw/gis/ca_precincts.zip")
+    assert info["kind"] == "shapefile_zip"
+    assert info["shp_members"] == ["shapefile/precincts.shp"]
+
+    df = convert_gis_to_geojson_silver(
+        shp_zip,
+        source_r2_key="raw/gis/ca_precincts.zip",
+        source_sha256="5" * 64,
+    )
+    assert list(df.columns) == list(GEOJSON_CANONICAL_COLUMNS)
+    assert len(df) == 1
+    assert bool(df.loc[0, "coords_valid"]) is True
+    assert df.loc[0, "geometry_type"] == "Polygon"
+
+    # Planted negative control: Shapefile containing voter_id column MUST fail closed!
+    pii_shp_zip = tmp_path / "bad_voter_shp.zip"
+    _duckdb_create_shapefile_zip(pii_shp_zip, include_pii_col=True)
+    with pytest.raises(ValueError, match="pii_columns_in_gis_layer"):
+        convert_gis_to_geojson_silver(
+            pii_shp_zip,
+            source_r2_key="raw/gis/bad_voter_shp.zip",
+            source_sha256="6" * 64,
+        )
+
+
+def test_bz2_tabular_and_zip_pii_and_hidden_cvr_negative_controls(tmp_path: Path) -> None:
+    # 1. Clean .csv.bz2 parses cleanly to tabular & strips Total subtotal row.
+    bz2_path = tmp_path / "county_turnout.csv.bz2"
+    csv_text = "county,precinct,ballots_cast\nAda,P01,420\nBoise,P02,310\nTotal,,730\n"
+    bz2_path.write_bytes(bz2.compress(csv_text.encode("utf-8")))
+    fam, df_bz, dropped, reason = unpack_bz2_tabular_or_cvr(
+        bz2_path,
+        source_r2_key="raw/id/county_turnout.csv.bz2",
+        source_sha256="7" * 64,
+    )
+    assert fam == "tabular"
+    assert reason == ""
+    assert dropped == 1
+    assert len(df_bz) == 2
+
+    # 2. Planted negative control: PII CSV inside a .zip fails closed (NOT emitted to tabular).
+    pii_zip = tmp_path / "mixed_pii.zip"
+    with zipfile.ZipFile(pii_zip, "w") as zf:
+        zf.writestr(
+            "voters_dump.csv",
+            "voter_id,first_name,last_name,precinct\n1001,Jane,Doe,P01\n1002,John,Smith,P02\n",
+        )
+    res_pii = unpack_tabular_zip(
+        pii_zip,
+        source_r2_key="raw/fl/mixed_pii.zip",
+        source_sha256="8" * 64,
+    )
+    assert res_pii["tabular_df"].empty
+    assert res_pii["pii_blocked_members"] == ["voters_dump.csv"]
+
+    # 3. Planted negative control: ballot-level CVR CSV hidden inside an innocuously named .zip
+    # MUST be routed to cvr_canonical (aggregated) and NEVER emitted raw to tabular!
+    hidden_cvr_zip = tmp_path / "county_export_2024.zip"
+    dominion_4row = (
+        "Mariposa County 2024 General,5.17.18.1,,,,\n"
+        ",,,President (Vote For=1),President (Vote For=1),President (Vote For=1)\n"
+        ",,,Alice,Bob,Undervote\n"
+        ",,,DEM,REP,\n"
+        "Cast Vote Record,Precinct,Ballot Type,ColA,ColB,ColC\n"
+        "1,P01,Mail,1,0,0\n"
+        "2,P01,Mail,1,0,0\n"
+        "3,P02,InPerson,0,1,0\n"
+    )
+    with zipfile.ZipFile(hidden_cvr_zip, "w") as zf:
+        zf.writestr("export_data.csv", dominion_4row)
+        zf.writestr("county_summary.csv", "county,precinct,votes\nMariposa,P01,2\n")
+
+    # Even when unpacked through unpack_tabular_zip, the hidden CVR member routes to cvr_df!
+    res_mixed = unpack_tabular_zip(
+        hidden_cvr_zip,
+        source_r2_key="raw/ca/county_export_2024.zip",
+        source_sha256="9" * 64,
+    )
+    assert res_mixed["cvr_rerouted_members"] == ["export_data.csv"]
+    assert not res_mixed["cvr_df"].empty
+    assert list(res_mixed["cvr_df"].columns) == list(CVR_CANONICAL_COLUMNS)
+    assert int(res_mixed["cvr_df"]["votes"].sum()) == 3
+    # Tabular output contains ONLY the clean summary row, ZERO ballot-level CVR columns/rows!
+    assert len(res_mixed["tabular_df"]) == 1
+    assert set(res_mixed["tabular_df"]["_source_member"]) == {"county_summary.csv"}
+
+    # Pure hidden-CVR zip classifies directly as cvr_zip via content peek!
+    pure_hidden_cvr = tmp_path / "innocent_name.zip"
+    with zipfile.ZipFile(pure_hidden_cvr, "w") as zf:
+        zf.writestr("data.csv", dominion_4row)
+    cls = inspect_and_classify_zip(pure_hidden_cvr, r2_key="raw/ca/innocent_name.zip")
+    assert cls["kind"] == "cvr_zip"
+
+
+def test_inspect_and_classify_zip_census_cd_pl_and_other_kinds(tmp_path: Path) -> None:
+    # Census CD18/CD19 PL zip selects ONLY *geo2020.cd* and skips 44 numeric segment files!
+    cd_zip = tmp_path / "al2020.cd18.zip"
+    with zipfile.ZipFile(cd_zip, "w") as zf:
+        zf.writestr("algeo2020.cd18", "PLST|AL|040|00|00|000|00|0000001|0400000US01|01|Alabama\n")
+        for seg in range(1, 45):
+            zf.writestr(f"al000{seg:02d}2020.cd18", f"PLST|AL|000|00|{seg}|100|200\n")
+    info_cd = inspect_and_classify_zip(cd_zip, r2_key="raw/census/al2020.cd18.zip")
+    assert info_cd["kind"] == "census_cd_pl_zip"
+    assert info_cd["selected_members"] == ["algeo2020.cd18"]
+
+    # PDF bundle with readme.txt classifies as pdf_bundle_zip (NOT tabular_zip)!
+    pdf_zip = tmp_path / "audits.zip"
+    with zipfile.ZipFile(pdf_zip, "w") as zf:
+        zf.writestr("readme.txt", "This archive contains official 2024 post-election audits.\n")
+        zf.writestr("county_audit.pdf", _make_minimal_text_pdf(["Audit Report 2024"]))
+    info_pdf = inspect_and_classify_zip(pdf_zip, r2_key="raw/co/audits.zip")
+    assert info_pdf["kind"] == "pdf_bundle_zip"
+
+    # JSON zip
+    json_zip = tmp_path / "bills.zip"
+    with zipfile.ZipFile(json_zip, "w") as zf:
+        zf.writestr("bill/HB1.json", json.dumps({"bill": {"bill_id": 1, "state": "VA"}}))
+    info_json = inspect_and_classify_zip(json_zip, r2_key="raw/legiscan/bills.zip")
+    assert info_json["kind"] == "json_zip"
+
+    # Binary/image-only zip -> other_unparsed
+    bin_zip = tmp_path / "scans.zip"
+    with zipfile.ZipFile(bin_zip, "w") as zf:
+        zf.writestr("ballot_001.png", b"\x89PNG\r\n\x1a\nfake")
+    info_bin = inspect_and_classify_zip(bin_zip, r2_key="raw/scans/scans.zip")
+    assert info_bin["kind"] == "other_unparsed"
+
+
+@pytest.mark.skipif(
+    shutil.which("duckdb") is None or shutil.which("pdftotext") is None,
+    reason="duckdb and pdftotext CLIs required for full end-to-end archive test",
+)
+def test_end_to_end_archive_normalizer_resume_and_blind_audit_pass(tmp_path: Path) -> None:
+    # Prepare synthetic archives for ALL 5 kinds + planted quarantine/PII/CVR-leak controls!
+    # 1. RCV .tar.xz
+    tar_xz_p = tmp_path / "src_rcv.tar.xz"
+    with tarfile.open(tar_xz_p, "w:xz") as tf:
+        toi = (
+            b"# TITLE: Alaska 2022 House\n"
+            b"# ALTERNATIVE NAME 1: Peltola\n"
+            b"# ALTERNATIVE NAME 2: Write-In\n"
+            b"60: 1,2\n"
+            b"15:\n"
+        )
+        ti = tarfile.TarInfo("ak_2022.toi")
+        ti.size = len(toi)
+        tf.addfile(ti, io.BytesIO(toi))
+
+    # 2. .gpkg.gz
+    gpkg_p = tmp_path / "src.gpkg"
+    _duckdb_create_gpkg(gpkg_p, srs="EPSG:4326")
+    gpkg_gz_bytes = gzip.compress(gpkg_p.read_bytes())
+
+    # 3. .csv.bz2
+    bz2_bytes = bz2.compress(b"county,office,votes\nFayette,Governor,900\nTotal,,900\n")
+
+    # 4. Shapefile .zip
+    shp_zip_p = tmp_path / "src_shp.zip"
+    _duckdb_create_shapefile_zip(shp_zip_p, include_pii_col=False)
+
+    # 5. Census CD18 .zip
+    cd_buf = io.BytesIO()
+    with zipfile.ZipFile(cd_buf, "w") as zf:
+        zf.writestr("degeo2020.cd18", "PLST|DE|040|00|00|000|00|0000001|0400000US10|10|Delaware\n")
+        zf.writestr("de000012020.cd18", "PLST|DE|000|00|01|999\n")
+
+    # 6. Hidden-CVR .zip
+    hid_cvr_buf = io.BytesIO()
+    with zipfile.ZipFile(hid_cvr_buf, "w") as zf:
+        zf.writestr(
+            "ballots.csv",
+            "Cast Vote Record,Precinct,Ballot Style,Governor\n1,P1,Mail,Alice\n2,P1,Mail,Alice\n",
+        )
+
+    # 7. PII-only .zip (MUST fail closed!)
+    pii_buf = io.BytesIO()
+    with zipfile.ZipFile(pii_buf, "w") as zf:
+        zf.writestr("rolls.csv", "voter_id,first_name,last_name\n1,Jane,Doe\n")
+
+    # 8. KY recap PDF tar.gz (1 valid text PDF + 1 PII-flagged PDF that MUST be blocked!)
+    ky_tar_buf = io.BytesIO()
+    good_pdf = _make_minimal_text_pdf(
+        [
+            "2022 General Election Official Recap Report - Fayette County KY",
+            "Contest                   Machine Votes   Absentee Votes   Total",
+            "US Senate                        12,450            2,310  14,760",
+            "Statewide Total                  12,450            2,310  14,760",
+        ]
+    )
+    pii_pdf = _make_minimal_text_pdf(
+        [
+            "Confidential Exit Checklist - Social Security and Date of Birth",
+            "Voter ID #12345  Jane Doe  1980-01-01",
+        ]
+    )
+    with tarfile.open(fileobj=ky_tar_buf, mode="w:gz") as tf:
+        for name, data in (
+            ("fayette_2022_recap.pdf", good_pdf),
+            ("leaked_checklist.pdf", pii_pdf),
+            ("._fayette_2022_recap.pdf", b"\x00\x05\x16\x07junk"),
+        ):
+            ti = tarfile.TarInfo(name=name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+    bad_known_key = next(iter(KNOWN_MISLABELED_MIRROR_KEYS))
+    blobs = {
+        "raw/rcv/ak_2022.tar.xz": tar_xz_p.read_bytes(),
+        "raw/gis/dc_sites.gpkg.gz": gpkg_gz_bytes,
+        "raw/ky/turnout.csv.bz2": bz2_bytes,
+        "raw/gis/ca_precincts.zip": shp_zip_p.read_bytes(),
+        "raw/census/de2020.cd18.zip": cd_buf.getvalue(),
+        "raw/ca/hidden_cvr.zip": hid_cvr_buf.getvalue(),
+        "raw/fl/pii_only.zip": pii_buf.getvalue(),
+        KY_RECAP_TAR_R2_KEY: ky_tar_buf.getvalue(),
+        "raw/priv/restricted.zip": cd_buf.getvalue(),
+        bad_known_key: bz2_bytes,
+    }
+
+    records = [
+        {
+            "r2_key": "raw/rcv/ak_2022.tar.xz",
+            "sha256": "a" * 64,
+            "source_group": "rcv_fairvote",
+            "license_class": "open_academic_civic",
+            "stored_bytes": len(blobs["raw/rcv/ak_2022.tar.xz"]),
+            "declared_ext": ".xz",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "unverified_third_party_mirror",
+        },
+        {
+            "r2_key": "raw/gis/dc_sites.gpkg.gz",
+            "sha256": "b" * 64,
+            "source_group": "gis_dc",
+            "license_class": "public_domain_state",
+            "stored_bytes": len(blobs["raw/gis/dc_sites.gpkg.gz"]),
+            "declared_ext": ".gpkg.gz",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": "raw/ky/turnout.csv.bz2",
+            "sha256": "c" * 64,
+            "source_group": "tier2_ky",
+            "license_class": "public_domain_state",
+            "stored_bytes": len(blobs["raw/ky/turnout.csv.bz2"]),
+            "declared_ext": ".bz2",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": "raw/gis/ca_precincts.zip",
+            "sha256": "d" * 64,
+            "source_group": "gis_ca",
+            "license_class": "public_domain_county",
+            "stored_bytes": len(blobs["raw/gis/ca_precincts.zip"]),
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": "raw/census/de2020.cd18.zip",
+            "sha256": "e" * 64,
+            "source_group": "census_cd18",
+            "license_class": "public_domain_federal",
+            "stored_bytes": len(blobs["raw/census/de2020.cd18.zip"]),
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": "raw/ca/hidden_cvr.zip",
+            "sha256": "f" * 64,
+            "source_group": "tier4_serp_ca",
+            "license_class": "public_domain_county",
+            "stored_bytes": len(blobs["raw/ca/hidden_cvr.zip"]),
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": "raw/fl/pii_only.zip",
+            "sha256": "0" * 64,
+            "source_group": "tier4_serp_fl",
+            "license_class": "public_domain_county",
+            "stored_bytes": len(blobs["raw/fl/pii_only.zip"]),
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": KY_RECAP_TAR_R2_KEY,
+            "sha256": "1" * 64,
+            "source_group": "tier2_ky",
+            "license_class": "public_domain_state",
+            "stored_bytes": len(blobs[KY_RECAP_TAR_R2_KEY]),
+            "declared_ext": ".tar.gz",
+            "route": "tar_bundle",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        # Sidecar .parts.json must be skipped cleanly!
+        {
+            "r2_key": "raw/huge/images.zip.parts.json",
+            "sha256": "2" * 64,
+            "source_group": "images",
+            "license_class": "public_domain_county",
+            "stored_bytes": 100,
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        # Private restricted license MUST be skipped fail-closed!
+        {
+            "r2_key": "raw/priv/restricted.zip",
+            "sha256": "3" * 64,
+            "source_group": "priv",
+            "license_class": "private_browser_or_terms_restricted",
+            "stored_bytes": len(blobs["raw/priv/restricted.zip"]),
+            "declared_ext": ".zip",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "official_or_primary",
+        },
+        # Known mislabeled mirror key MUST be skipped fail-closed!
+        {
+            "r2_key": bad_known_key,
+            "sha256": "4" * 64,
+            "source_group": "vdb",
+            "license_class": "open_academic_civic",
+            "stored_bytes": 100,
+            "declared_ext": ".bz2",
+            "route": "unmapped",
+            "quarantine_reason": "",
+            "source_trust": "unverified_third_party_mirror",
+        },
+    ]
+
+    stage_dir = tmp_path / "stage"
+    client = _FakeR2Client(blobs)
+    cat = run_archive_normalization(
+        records,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        workers=2,
+        keep_local=True,
+        upload=False,
+        min_free_gib=0.1,
+    )
+    assert_no_private_leaks(cat, label="test_archives_catalog")
+
+    # 7 clean archives processed (rcv tar.xz, gpkg.gz, bz2, shp, cd18, hidden cvr, ky_tar)
+    assert cat["summary"]["archives_processed"] == 7
+    assert cat["summary"]["archives_skipped"] == 3  # pii_only.zip, restricted.zip, bad_known_key
+    assert set(cat["families"].keys()) == {"cvr_canonical", "geojson", "pdf_reports", "tabular"}
+    assert cat["families"]["cvr_canonical"]["parquet_count"] == 2
+    assert cat["families"]["geojson"]["parquet_count"] == 2
+    assert cat["families"]["tabular"]["parquet_count"] == 2
+    assert cat["summary"]["pdf_documents_extracted"] == 1  # leaked_checklist.pdf blocked!
+
+    # Verify distinct arch_ prefixes across all silver/v1/ families!
+    silver_v1 = stage_dir / "silver" / "v1"
+    for pq_file in silver_v1.rglob("*.parquet"):
+        assert pq_file.name.startswith("arch_"), f"Missing arch_ prefix on {pq_file.name}"
+
+    # Verify Phase 3 blind audit gate passes with ZERO P0 failures!
+    audit_receipt = audit_silver_directory(silver_v1, sample_size=25, seed=42)
+    assert audit_receipt["verdict"] == "PASS", f"Audit failed: {audit_receipt['p0_failures']}"
+    assert audit_receipt["p0_failure_count"] == 0
+
+    # Verify --resume skips all already-processed archives without re-downloading!
+    client2 = _FakeR2Client(blobs)
+    cat_resume = run_archive_normalization(
+        records,
+        client=client2,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        workers=2,
+        keep_local=True,
+        upload=False,
+        resume=True,
+        min_free_gib=0.1,
+    )
+    assert cat_resume["summary"]["archives_resumed"] == 7
+    assert cat_resume["summary"]["archives_processed"] == 0
+    # Only non-resumed pii_only.zip was downloaded (restricted/bad_known blocked pre-download).
+    assert client2.downloads == ["raw/fl/pii_only.zip"]
+
+
+def test_preflib_legacy_format_utf16_bz2_dominion_json_zip_and_corrupt_gpkg(
+    tmp_path: Path,
+) -> None:
+    # 1. Legacy pre-2022 PrefLib format
+    legacy_toi = (
+        "3\n1,Candidate A\n2,Candidate B\n3,Write-In\n30,30,3\n15,1,2\n10,2,3\n5,\n"
+    ).encode("utf-8")
+    df_leg = parse_preflib_toi_bytes(
+        legacy_toi,
+        source_r2_key="raw/rcv/me_2018_cd2.toi",
+        source_sha256="a" * 64,
+        state_abbr="ME",
+    )
+    assert list(df_leg.columns) == list(CVR_CANONICAL_COLUMNS)
+    assert int(df_leg.loc[df_leg["ballot_type"] == "rcv_rank_1", "votes"].sum()) == 30
+    assert int(df_leg.loc[df_leg["is_undervote"], "votes"].sum()) == 5
+    assert int(df_leg.loc[df_leg["is_writein"], "votes"].sum()) == 10
+
+    # 2. UTF-16 BOM .csv.bz2 with a stray SQL Server NUL byte decodes cleanly
+    utf16_text = "county\tprecinct\tvotes\n" + ("ANSON\tP01\t12\n" * 20) + "ANSON\tP02\t34\x00\n"
+    utf16_bz2 = tmp_path / "nc_utf16.csv.bz2"
+    utf16_bz2.write_bytes(bz2.compress(utf16_text.encode("utf-16")))
+    fam, df_u16, _, reason = unpack_bz2_tabular_or_cvr(
+        utf16_bz2,
+        source_r2_key="raw/nc/nc_utf16.csv.bz2",
+        source_sha256="b" * 64,
+    )
+    assert fam == "tabular"
+    assert reason == ""
+    assert len(df_u16) == 21
+    assert all("\ufffd" not in c and "\x00" not in c for c in df_u16.columns)
+
+    # 3. Dominion JSON CVR .zip with manifests + stray binary .txt member still succeeds!
+    dom_zip = tmp_path / "dom_json_bundle.zip"
+    with zipfile.ZipFile(dom_zip, "w") as zf:
+        zf.writestr(
+            "ContestManifest.json",
+            json.dumps({"List": [{"Id": 7, "Description": "Governor"}]}),
+        )
+        zf.writestr(
+            "CandidateManifest.json",
+            json.dumps({"List": [{"Id": 71, "Description": "Jane Doe"}]}),
+        )
+        zf.writestr(
+            "CvrExport_0.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "CountingGroupId": "Mail",
+                            "Original": {
+                                "PrecinctPortionId": "P1",
+                                "Cards": [
+                                    {
+                                        "Contests": [
+                                            {
+                                                "Id": 7,
+                                                "Marks": [{"CandidateId": 71, "IsVote": True}],
+                                            }
+                                        ]
+                                    }
+                                ],
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+        zf.writestr("binary_junk.txt", b"\x00\x01\x02\x03" * 200)
+
+    info_dom = inspect_and_classify_zip(dom_zip, r2_key="raw/vdb/dom_json_bundle.zip")
+    assert info_dom["kind"] == "cvr_zip"
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+
+    df_dom = parse_cvr_zip(
+        dom_zip,
+        source_r2_key="raw/vdb/dom_json_bundle.zip",
+        source_sha256="c" * 64,
+    )
+    assert list(df_dom.columns) == list(CVR_CANONICAL_COLUMNS)
+    assert int(df_dom["votes"].sum()) == 1
+    assert set(df_dom["contest_name"]) == {"Governor"}
+    assert set(df_dom["selection_name"]) == {"Jane Doe"}
+
+    # 4. Corrupt .gpkg raises cleanly without leaking private host paths!
+    if shutil.which("duckdb") is not None:
+        bad_gpkg = tmp_path / "broken.gpkg"
+        bad_gpkg.write_bytes(b"not a valid geopackage sqlite database")
+        with pytest.raises(RuntimeError) as exc_info:
+            convert_gis_to_geojson_silver(
+                bad_gpkg,
+                source_r2_key="raw/gis/broken.gpkg",
+                source_sha256="d" * 64,
+            )
+        assert_no_private_leaks(str(exc_info.value), label="corrupt_gpkg_error")
+
+
+def test_cli_parser_smoke() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "--schema-catalog",
+            "schema_catalog.parquet",
+            "--stage-dir",
+            "stage",
+            "--max-file-mib",
+            "350",
+            "--max-rps",
+            "1.2",
+            "--workers",
+            "2",
+            "--keep-local",
+            "--resume",
+            "--limit",
+            "5",
+            "--kinds",
+            "zip,xz,gpkg,bz2,ky_tar",
+        ]
+    )
+    assert args.max_file_mib == 350
+    assert args.max_rps == 1.2
+    assert args.workers == 2
+    assert args.keep_local is True
+    assert args.resume is True
+    assert args.limit == 5
+
+
+def test_unpack_tabular_zip_headerless_census_acs_preserves_all_rows_and_uniform_schema(
+    tmp_path: Path,
+) -> None:
+    """BUG-4a: Headerless Census ACS sequence ZIPs retain row 0 with uniform col_0..N schema."""
+    acs_zip = tmp_path / "20191mi0178000.zip"
+    e_lines = (
+        "ACSSF,2019e1,mi,000,0178,0000001,7562464,1565440,1672945,2581484\n"
+        "ACSSF,2019e1,mi,000,0178,0000002,5557024,1256811,1262002,1830424\n"
+        "ACSSF,2019e1,mi,000,0178,0000003,2005440,308629,410943,751060\n"
+    )
+    m_lines = (
+        "ACSSF,2019m1,mi,000,0178,0000001,9607,5480,6851,5876\n"
+        "ACSSF,2019m1,mi,000,0178,0000002,18604,9069,9711,10126\n"
+        "ACSSF,2019m1,mi,000,0178,0000003,17909,7812,8369,9724\n"
+    )
+    with zipfile.ZipFile(acs_zip, "w") as zf:
+        zf.writestr("e20191mi0178000.txt", e_lines)
+        zf.writestr("m20191mi0178000.txt", m_lines)
+
+    res = unpack_tabular_zip(
+        acs_zip,
+        source_r2_key="raw/core-and-tier-a/raw/census_cvap/2019/20191mi0178000.zip",
+        source_sha256="a" * 64,
+    )
+    df = res["tabular_df"]
+    assert len(df) == 6  # 0 rows dropped (both row 0s preserved!)
+    expected_data_cols = [f"col_{i}" for i in range(10)]
+    assert list(df.columns) == expected_data_cols + [
+        "_source_r2_key",
+        "_source_sha256",
+        "_source_member",
+    ]
+    # First data rows from both members are intact, not promoted to numeric column names.
+    assert "7562464" not in df.columns
+    assert "9607" not in df.columns
+    e_rows = df.loc[df["_source_member"] == "e20191mi0178000.txt"]
+    m_rows = df.loc[df["_source_member"] == "m20191mi0178000.txt"]
+    assert list(e_rows["col_6"]) == ["7562464", "5557024", "2005440"]
+    assert list(m_rows["col_6"]) == ["9607", "18604", "17909"]
+
+    # Normal headed CSV with year columns inside a ZIP must preserve real headers.
+    headed_zip = tmp_path / "state_turnout_years.zip"
+    with zipfile.ZipFile(headed_zip, "w") as zf:
+        zf.writestr(
+            "turnout.csv",
+            "County,State,2018,2020,2022,2024\nAdams,CO,100,200,300,400\nBoulder,CO,150,250,350,450\n",
+        )
+    res_headed = unpack_tabular_zip(
+        headed_zip,
+        source_r2_key="raw/co/state_turnout_years.zip",
+        source_sha256="b" * 64,
+    )
+    df_h = res_headed["tabular_df"]
+    assert len(df_h) == 2
+    assert list(df_h.columns)[:6] == ["county", "state", "2018", "2020", "2022", "2024"]
