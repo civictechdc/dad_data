@@ -1403,26 +1403,51 @@ def _try_unwrap_singleton_row(
     drop_norm: frozenset[str],
     _depth: int,
 ) -> tuple[list[str], list[dict[str, Any]]] | None:
-    """Unwrap a 1-row wrapper dict whose nested ``list[dict]`` holds the real child records."""
+    """Unwrap a 1-row wrapper dict by selecting its largest nested ``list[dict]`` child table.
+
+    Evaluates ALL candidate ``list[dict]`` keys in ``only_row`` (never short-circuiting on
+    ``_TABULAR_WRAPPER_KEYS`` order) and breaks ties by ``_TABULAR_WRAPPER_KEYS`` rank, then
+    dict order. Attaches scalar parent fields onto each child row (prefixing ``parent_`` on
+    key collision).
+    """
     if len(flat_rows) != 1 or not isinstance(flat_rows[0], dict) or _depth >= 3:
         return None
     only_row = flat_rows[0]
-    has_nested_list_dict = any(
-        isinstance(v, list) and v and any(isinstance(it, dict) for it in v)
-        for v in only_row.values()
-    )
-    if not has_nested_list_dict:
+    wrapper_rank_map = {k: idx for idx, k in enumerate(_TABULAR_WRAPPER_KEYS)}
+    fallback_rank = len(_TABULAR_WRAPPER_KEYS)
+
+    best_score: tuple[int, int, int] | None = None
+    best_rows: list[dict[str, Any]] | None = None
+
+    for ord_idx, (k, val) in enumerate(only_row.items()):
+        if not isinstance(val, list) or not val:
+            continue
+        dict_items = [r for r in val if isinstance(r, dict)]
+        if not dict_items or len(dict_items) < len(val) // 2:
+            continue
+        cand_rows = _flatten_row_dicts(dict_items, drop_norm=drop_norm)
+        if len(cand_rows) == 1:
+            rec = _try_unwrap_singleton_row(cand_rows, drop_norm=drop_norm, _depth=_depth + 1)
+            if rec is None:
+                continue
+            cand_rows = rec[1]
+        if len(cand_rows) < 2:
+            continue
+        rank = wrapper_rank_map.get(str(k), fallback_rank)
+        score = (len(cand_rows), -rank, -ord_idx)
+        if best_score is None or score > best_score:
+            best_score = score
+            best_rows = cand_rows
+
+    if best_rows is None:
         return None
-    sub_cols, sub_rows, sub_fallback = _extract_tabular_records(
-        only_row, drop_norm=drop_norm, _depth=_depth + 1
-    )
-    if sub_fallback or len(sub_rows) < 2 or not sub_cols:
-        return None
+
     parent_scalars = {k: v for k, v in only_row.items() if not isinstance(v, (dict, list))}
     if not parent_scalars:
-        return sub_cols, sub_rows
+        cols = list(dict.fromkeys(k for r in best_rows for k in r))
+        return cols, best_rows
     enriched: list[dict[str, Any]] = []
-    for child in sub_rows:
+    for child in best_rows:
         merged = dict(child)
         for pk, pv in parent_scalars.items():
             dest_k = pk if pk not in merged else f"parent_{pk}"
@@ -1464,6 +1489,9 @@ def _extract_tabular_records(
         dict_rows = [r for r in obj if isinstance(r, dict)]
         if dict_rows:
             cleaned = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
+            unwrapped = _try_unwrap_singleton_row(cleaned, drop_norm=drop_norm, _depth=_depth)
+            if unwrapped is not None:
+                return unwrapped[0], unwrapped[1], False
             cols = list(dict.fromkeys(k for r in cleaned for k in r))
             return cols, cleaned, False
         return [], [], False
@@ -1537,6 +1565,9 @@ def _extract_tabular_records(
             dict_rows = [r for r in outer[inner_k] if isinstance(r, dict)]
             if dict_rows:
                 flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
+                unwrapped = _try_unwrap_singleton_row(flat_rows, drop_norm=drop_norm, _depth=_depth)
+                if unwrapped is not None:
+                    return unwrapped[0], unwrapped[1], False
                 cols = list(dict.fromkeys(k for r in flat_rows for k in r))
                 return cols, flat_rows, False
 
@@ -1673,7 +1704,7 @@ def parse_structured_json_table(
                         parsed_lines.append(item)
                 obj = parsed_lines
 
-    raw_cols, records, used_fallback = _extract_tabular_records(obj, drop_norm=drop_norm)
+    raw_cols, records, _ = _extract_tabular_records(obj, drop_norm=drop_norm)
     if not records or not raw_cols:
         return pd.DataFrame()
 

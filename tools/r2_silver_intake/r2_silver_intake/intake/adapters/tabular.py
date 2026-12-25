@@ -1002,6 +1002,39 @@ _PARQUET_SHEET_ID_COOCCUR_COLS: frozenset[str] = frozenset(
         "precinct_split",
     }
 )
+_PARQUET_BALLOT_ID_COOCCUR_COLS: frozenset[str] = frozenset(
+    {
+        "ballot_style",
+        "ballot_style_id",
+        "precinct_id",
+        "tabulator",
+        "batch",
+        "choice_1_1",
+        "contest",
+        "contest_name",
+        "choice",
+        "candidate",
+        "selection",
+        "precinct",
+        "counting_group",
+        "tabulator_num",
+        "batch_id",
+    }
+)
+_SUBHEADER_REJECT_EXACT: frozenset[str] = frozenset(
+    {"total", "totals", "subtotal", "grand total", "n/a", "-"}
+)
+_SUBHEADER_REJECT_SUB_RE = re.compile(
+    r"\b(?:totals?|subtotals?|grand\s+total)\b|[%$]",
+    re.IGNORECASE,
+)
+
+
+def _has_subheader_reject_marker(val: str) -> bool:
+    s = val.strip().lower()
+    if not s:
+        return False
+    return s in _SUBHEADER_REJECT_EXACT or bool(_SUBHEADER_REJECT_SUB_RE.search(s))
 
 
 def strip_leading_hash_header(col: str) -> str:
@@ -1053,6 +1086,17 @@ def read_csv_text_strict(
     eff_has_header = info.has_header if has_header is None else has_header
     hdr_idx = info.header_row_index if eff_has_header else 0
 
+    if eff_has_header:
+        raw_text_lines = text.splitlines(keepends=True)
+        eff_non_empty = [i for i, ln in enumerate(raw_text_lines) if ln.strip()]
+        if hdr_idx < len(eff_non_empty):
+            target_i = eff_non_empty[hdr_idx]
+            if re.match(r'^\s*#+(?=")', raw_text_lines[target_i]):
+                raw_text_lines[target_i] = re.sub(
+                    r'^\s*#+(?=")', "", raw_text_lines[target_i], count=1
+                )
+                text = "".join(raw_text_lines)
+
     all_rows = list(csv.reader(io.StringIO(text), delimiter=eff_delim))
     if not all_rows:
         return pd.DataFrame(), {
@@ -1094,27 +1138,37 @@ def read_csv_text_strict(
         data_rows = non_blank_rows[hdr_idx + 1 :]
         expected_width = len(header_row)
         col_names = _make_unique_col_names(header_row)
-        # Fold 2-row party/group CSV subheaders (e.g. MA PD43+ exports).
+        # Fold 2-row party/group CSV subheaders (e.g. MA PD43+ exports) with structural contrast.
         if (
             len(data_rows) >= 2
             and len(data_rows[0]) <= expected_width
             and data_rows[0]
             and data_rows[0][0].strip() == ""
             and any(c.strip() for c in data_rows[0])
-            and all(not _is_pure_number_cell(c) for c in data_rows[0] if c.strip())
+            and all(
+                not _is_pure_number_cell(c) and not _has_subheader_reject_marker(c)
+                for c in data_rows[0]
+                if c.strip()
+            )
+            and data_rows[1]
+            and data_rows[1][0].strip() != ""
             and (
                 len(data_rows[1]) == expected_width
                 or (len(data_rows[1]) == expected_width + 1 and data_rows[1][-1].strip() == "")
             )
         ):
-            folded_cols = list(col_names)
-            for j, raw_sub in enumerate(data_rows[0]):
-                sub_j = raw_sub.strip()
-                if sub_j and sub_j.lower() not in folded_cols[j].lower():
-                    folded_cols[j] = f"{folded_cols[j]} ({sub_j})"
-            col_names = _make_unique_col_names(folded_cols)
-            data_rows = data_rows[1:]
-            header_rows += 1
+            sub_cols = [j for j, c in enumerate(data_rows[0]) if c.strip()]
+            if sub_cols and len(data_rows[1]) > max(sub_cols):
+                num_hits = sum(1 for j in sub_cols if _is_pure_number_cell(data_rows[1][j]))
+                if num_hits >= 1 and num_hits * 2 >= len(sub_cols):
+                    folded_cols = list(col_names)
+                    for j in sub_cols:
+                        sub_j = data_rows[0][j].strip()
+                        if sub_j.lower() not in folded_cols[j].lower():
+                            folded_cols[j] = f"{folded_cols[j]} ({sub_j})"
+                    col_names = _make_unique_col_names(folded_cols)
+                    data_rows = data_rows[1:]
+                    header_rows += 1
     else:
         banner_rows = 0
         header_rows = 0
@@ -1123,11 +1177,9 @@ def read_csv_text_strict(
         col_names = [f"col_{i}" for i in range(expected_width)]
 
     sample_data = data_rows[:20]
+    match_cnt = sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
     data_has_trailing_comma = (
-        eff_has_header
-        and bool(sample_data)
-        and sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
-        >= max(1, int(0.9 * len(sample_data)))
+        eff_has_header and bool(sample_data) and match_cnt * 10 >= 9 * len(sample_data)
     )
     align_trailing = (info.has_trailing_comma or data_has_trailing_comma) and eff_has_header
     accepted: list[list[str]] = []
@@ -1253,8 +1305,12 @@ def stream_tar_csv_bundle(
                 try:
                     pf = pq.ParquetFile(io.BytesIO(raw))
                     col_norm = {normalize_policy_col_name(c) for c in pf.schema_arrow.names}
-                    if (col_norm & _PARQUET_FORBIDDEN_CVR_COLS) or (
-                        "sheet_id" in col_norm and (col_norm & _PARQUET_SHEET_ID_COOCCUR_COLS)
+                    if (
+                        (col_norm & _PARQUET_FORBIDDEN_CVR_COLS)
+                        or (
+                            "ballot_id" in col_norm and (col_norm & _PARQUET_BALLOT_ID_COOCCUR_COLS)
+                        )
+                        or ("sheet_id" in col_norm and (col_norm & _PARQUET_SHEET_ID_COOCCUR_COLS))
                     ):
                         skipped.append(
                             {

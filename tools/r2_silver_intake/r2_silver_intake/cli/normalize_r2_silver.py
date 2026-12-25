@@ -100,7 +100,10 @@ from r2_silver_intake.intake.adapters.tabular import (
     stream_tar_csv_bundle,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
-from r2_silver_intake.intake.pii_policy import classify_pii_columns
+from r2_silver_intake.intake.pii_policy import (
+    classify_pii_columns,
+    sanitize_dataframe_for_silver,
+)
 from r2_silver_intake.intake.registry import (
     canonical_header_sig,
     normalize_col_name,
@@ -1005,9 +1008,17 @@ def run_tabular_cluster_family(
                     )
                     skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{reason_tok}"})
                     continue
-                drop_cols = [c for c in (pii_cls.get("drop_cols") or ()) if c in df.columns]
-                if drop_cols:
-                    df = df.drop(columns=drop_cols)
+                try:
+                    df, _ = sanitize_dataframe_for_silver(
+                        df,
+                        pii_cls,
+                        entity_grain="voter_aggregate",
+                        context=rk,
+                    )
+                except ValueError as exc:
+                    pii_quarantined_runtime.append(rk)
+                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{str(exc)[:80]}"})
+                    continue
                 if df.empty or len(df.columns) == 0:
                     skipped.append({"r2_key": rk, "reason": "empty_table"})
                     continue

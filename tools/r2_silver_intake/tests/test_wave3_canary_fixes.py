@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli._runner_common import (
+    _read_csv_checked_once,
     read_delimited_text_checked,
     sniff_cvr_format_from_lines,
     sniff_cvr_zip_vendor_format,
@@ -22,8 +23,12 @@ from r2_silver_intake.cli._runner_common import (
 from r2_silver_intake.cli.normalize_r2_silver import run_tabular_cluster_family
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     inspect_and_classify_zip,
+    parse_cvr_zip,
 )
-from r2_silver_intake.intake.adapters.cvr_canonical import aggregate_dominion_4row_csv
+from r2_silver_intake.intake.adapters.cvr_canonical import (
+    aggregate_cvr_zip_bytes,
+    aggregate_dominion_4row_csv,
+)
 from r2_silver_intake.intake.adapters.json_structured import parse_structured_json_table
 from r2_silver_intake.intake.adapters.tabular import (
     read_csv_text_strict,
@@ -107,6 +112,18 @@ def test_f1_stream_tar_blocks_cvr_parquets_and_enforces_row_cap(tmp_path: Path) 
     assert len([m for m, r in reasons.items() if r == "ballot_level_cvr_parquet_blocked"]) == 15
     assert reasons["agg/too_big.parquet"] == "parquet_exceeds_row_cap:50"
 
+    # Also verify ballot_id + co-occurring CVR column guard on Parquet metadata.
+    tar_bid = tmp_path / "ballot_id_bundle.tar.gz"
+    with tarfile.open(tar_bid, "w:gz") as tf:
+        bid_tbl = pa.table({"ballot_id": ["b1", "b2"], "precinct_id": ["p1", "p2"]})
+        ok_tbl = pa.table({"precinct_id": ["p1"], "total_votes": [10]})
+        _add_tar_bytes(tf, "bad.parquet", _table_to_parquet_bytes(bid_tbl))
+        _add_tar_bytes(tf, "good.parquet", _table_to_parquet_bytes(ok_tbl))
+    bid_df, bid_skip = stream_tar_csv_bundle(tar_bid, source_r2_key="raw/tx/ballot_id.tar.gz")
+    assert len(bid_df) == 1
+    assert set(bid_df["_source_member"]) == {"good.parquet"}
+    assert bid_skip == [{"member": "bad.parquet", "reason": "ballot_level_cvr_parquet_blocked"}]
+
 
 def test_f2_nested_singleton_wrapper_unwraps_and_rejects_oversized_single_row() -> None:
     """Delaware ExpressPoll singleton wrapper unwraps children; oversized 1-row wrapper fails."""
@@ -149,6 +166,37 @@ def test_f2_nested_singleton_wrapper_unwraps_and_rejects_oversized_single_row() 
             oversized_wrapper, source_r2_key="raw/de/oversized_wrapper.json"
         )
 
+    # Finding 4: do NOT short-circuit on _TABULAR_WRAPPER_KEYS order ("history" before
+    # "polling_places"); pick the largest >=2-row child list!
+    history_smaller = {
+        "elections": [
+            {
+                "id": "e2",
+                "history": [{"ts": "t1"}, {"ts": "t2"}],
+                "polling_places": [{"id": f"pp-{i}"} for i in range(5)],
+            }
+        ]
+    }
+    df_largest = parse_structured_json_table(
+        history_smaller, source_r2_key="raw/de/history_vs_polling.json"
+    )
+    assert len(df_largest) == 5
+    assert list(df_largest["id"]) == [f"pp-{i}" for i in range(5)]
+    assert list(df_largest["parent_id"]) == ["e2"] * 5
+
+    # Step 2 (top-level list len 1) and Step 4 (data.results len 1) also unwrap.
+    step2 = [{"id": "root2", "items": [{"k": "a"}, {"k": "b"}, {"k": "c"}]}]
+    df_s2 = parse_structured_json_table(step2, source_r2_key="raw/test/step2.json")
+    assert len(df_s2) == 3
+    assert list(df_s2["k"]) == ["a", "b", "c"]
+    assert list(df_s2["id"]) == ["root2"] * 3
+
+    step4 = {"data": {"results": [{"id": "root4", "records": [{"v": 1}, {"v": 2}]}]}}
+    df_s4 = parse_structured_json_table(step4, source_r2_key="raw/test/step4.json")
+    assert len(df_s4) == 2
+    assert list(df_s4["v"]) == ["1", "2"]
+    assert list(df_s4["id"]) == ["root4"] * 2
+
 
 def test_f3_banner_header_index_and_leading_hash_stripping() -> None:
     """Caller delimiter + bad header_row_index still finds L1 header and strips leading #."""
@@ -174,10 +222,44 @@ def test_f3_banner_header_index_and_leading_hash_stripping() -> None:
     assert strip_leading_hash_header("#1") == "#1"
     assert strip_leading_hash_header("# of Votes") == "# of Votes"
 
-    # Strict tabular reader also strips leading # on col 0.
+    # Strict tabular reader also strips leading # on col 0 (even with embedded comma).
     tdf, _ = read_csv_text_strict(raw.decode("utf-8"), r2_key="raw/hi/media_2024.csv")
     assert list(tdf.columns) == ["Precinct_Name", "Split_Name", "Votes"]
     assert len(tdf) == 1
+
+    raw_comma_hdr = '#"Precinct, Name","Votes"\n"01-01","10"\n'
+    cdf, _ = read_csv_text_strict(raw_comma_hdr, r2_key="raw/hi/comma_hdr.csv")
+    assert list(cdf.columns) == ["Precinct, Name", "Votes"]
+    assert cdf.iloc[0]["Precinct, Name"] == "01-01"
+
+    # Finding 6: _read_csv_checked_once fallback reuses eff_text_for_pandas.
+    ragged_hash = '#"Precinct, Name","Votes"\n"01-01","10"\n"BAD","1","EXTRA"\n'
+    fb_df, fb_bad = _read_csv_checked_once(
+        ragged_hash,
+        sep=",",
+        header=0,
+        names=None,
+        skiprows=0,
+        quoting=0,
+        bad_rows_allowed=1,
+    )
+    assert list(fb_df.columns) == ["Precinct, Name", "Votes"]
+    assert fb_bad == 1
+    assert len(fb_df) == 1
+
+    # Finding 6: reject stale caller_idx=1 when row 0 has no non-year numeric cell and
+    # cand_row has a pure numeric non-year cell (3-col row that wouldn't look headerless).
+    raw_stale = b"County,Office,Party\nAdams,Mayor,42\nBaker,Clerk,DEM\n"
+    st_df, st_stats = read_delimited_text_checked(
+        raw_stale,
+        delimiter=",",
+        header_row_index=1,
+        r2_key="raw/test/stale_hdr.csv",
+        return_stats=True,
+    )
+    assert list(st_df.columns) == ["County", "Office", "Party"]
+    assert len(st_df) == 2
+    assert st_stats["banner_rows"] == 0
 
 
 def test_f4_tabular_cluster_drops_audit_user_col_and_blocks_real_pii(tmp_path: Path) -> None:
@@ -243,6 +325,67 @@ def test_f4_tabular_cluster_drops_audit_user_col_and_blocks_real_pii(tmp_path: P
     assert len(out_df) == 1
     assert out_df["votes"].iloc[0] == "1200"
 
+    # Finding 2: benign_cols aliasing via sanitize_dataframe_for_silver prevents poisoning
+    # healthy siblings in the same cluster.
+    law_ok = b"state,general_voterid\nRI,1\n"
+    law_bad = b"state,general_voterid,ssn\nRI,1,123-45-6789\n"
+    law_client = _FakeR2Client(
+        {
+            "raw/jloffredo/law_ok.csv": law_ok,
+            "raw/jloffredo/law_bad.csv": law_bad,
+        }
+    )
+    law_dir = tmp_path / "law_stage"
+    law_dir.mkdir()
+    law_rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": "raw/jloffredo/law_ok.csv",
+                "sha256": "3" * 64,
+                "stored_bytes": len(law_ok),
+                "source_group": "jloffredo_law",
+                "header_sig": "law_sig",
+                "delimiter": ",",
+                "header_row_index": 0,
+                "encoding": "utf-8",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+            },
+            {
+                "r2_key": "raw/jloffredo/law_bad.csv",
+                "sha256": "4" * 64,
+                "stored_bytes": len(law_bad),
+                "source_group": "jloffredo_law",
+                "header_sig": "law_sig",
+                "delimiter": ",",
+                "header_row_index": 0,
+                "encoding": "utf-8",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+            },
+        ],
+        client=law_client,
+        stage_dir=law_dir,
+        family="tabular",
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert law_rep["processed_files"] == 1
+    assert law_rep["skipped_files"] == 1
+    assert law_rep["pii_quarantined_runtime_sample"] == ["raw/jloffredo/law_bad.csv"]
+    law_pqs = [
+        p
+        for p in (law_dir / "silver" / "v1" / "tabular").glob("*.parquet")
+        if not p.name.startswith("_")
+    ]
+    assert len(law_pqs) == 1
+    law_out = pq.read_table(law_pqs[0]).to_pandas()
+    assert "general_voterid" not in law_out.columns
+    assert "general_voter_ident_policy" in law_out.columns
+    assert len(law_out) == 1
+
 
 def test_f5_zip_with_many_json_and_extensionless_hash_classifies_json_zip(tmp_path: Path) -> None:
     """ZIP with 100 .json members + extensionless HASH file classifies as json_zip."""
@@ -293,29 +436,68 @@ def test_f6b_ultra_wide_dominion_4row_zip_detected_across_all_sniffers(tmp_path:
     row5 = '"1","1","1",' + ",".join('"0"' for _ in pad_contests)
     assert len(row1) > 35_000
     assert len(row2) > 35_000
-    wide_csv = "\n".join([row0, row1, row2, row3, row4, row5]) + "\n"
 
     # Direct line sniffer (even when probe_csv_dialect_and_header truncates at 64 KiB)
     vfmt, delim = sniff_cvr_format_from_lines([row0, row1, row2, row3, row4, row5])
     assert vfmt == "dominion_csv_4row"
     assert delim == ","
 
-    # Plain ZIP and gzipped member ZIP
+    # Finding 5: IPv4 strings or <4 lines must NOT false-positive as dominion_csv_4row.
+    ipv4_vfmt, _ = sniff_cvr_format_from_lines(
+        ["Scanner1,192.168.1.10,OK", "a,b,c", "1,2,3", "4,5,6"]
+    )
+    assert ipv4_vfmt == "ess_cvr_csv"
+    short_vfmt, _ = sniff_cvr_format_from_lines([row0, row1])
+    assert short_vfmt == "ess_cvr_csv"
+
+    # Finding 3: non-CvrExport filename forces inspect_and_classify_zip to use
+    # read_zip_member_head_bytes; test BOTH parse_cvr_zip AND aggregate_cvr_zip_bytes
+    # on plain AND .csv.gz members with real vote rows!
+    row5_voted = '"1","1","1","1",' + ",".join('"0"' for _ in pad_contests[1:])
+    wide_voted_csv = "\n".join([row0, row1, row2, row3, row4, row5_voted]) + "\n"
+
     zpath_plain = tmp_path / "salem_wide.zip"
     with zipfile.ZipFile(zpath_plain, "w") as zf:
-        zf.writestr("CvrExport.csv", wide_csv)
+        zf.writestr("export_data.csv", wide_voted_csv)
     assert sniff_cvr_zip_vendor_format(zpath_plain) == "dominion_csv_4row"
     cls_plain = inspect_and_classify_zip(zpath_plain, r2_key="raw/nj/salem_wide.zip")
     assert cls_plain["kind"] == "cvr_zip"
-    assert "CvrExport.csv" in cls_plain["cvr_members"]
+    assert "export_data.csv" in cls_plain["cvr_members"]
+    p_df = parse_cvr_zip(
+        zpath_plain,
+        source_r2_key="raw/nj/salem_wide.zip",
+        state_abbr="NJ",
+        county_or_jurisdiction="Salem",
+    )
+    assert not p_df.empty
+    assert int(p_df["votes"].sum()) == 1
+    assert p_df["selection_name"].iloc[0] == pad_choices[0]
 
     zpath_gz = tmp_path / "salem_wide_gz.zip"
     with zipfile.ZipFile(zpath_gz, "w") as zf:
-        zf.writestr("CvrExport.csv.gz", gzip.compress(wide_csv.encode("utf-8")))
+        zf.writestr("export_data.csv.gz", gzip.compress(wide_voted_csv.encode("utf-8")))
     assert sniff_cvr_zip_vendor_format(zpath_gz) == "dominion_csv_4row"
     cls_gz = inspect_and_classify_zip(zpath_gz, r2_key="raw/nj/salem_wide_gz.zip")
     assert cls_gz["kind"] == "cvr_zip"
-    assert "CvrExport.csv.gz" in cls_gz["cvr_members"]
+    assert "export_data.csv.gz" in cls_gz["cvr_members"]
+    gz_parse_df = parse_cvr_zip(
+        zpath_gz,
+        source_r2_key="raw/nj/salem_wide_gz.zip",
+        state_abbr="NJ",
+        county_or_jurisdiction="Salem",
+    )
+    assert not gz_parse_df.empty
+    assert int(gz_parse_df["votes"].sum()) == 1
+
+    gz_agg_df = aggregate_cvr_zip_bytes(
+        zpath_gz.read_bytes(),
+        source_r2_key="raw/nj/salem_wide_gz.zip",
+        vendor_format="dominion_csv_4row",
+        jurisdiction_name="Salem, NJ",
+    )
+    assert not gz_agg_df.empty
+    assert int(gz_agg_df["votes"].sum()) == 1
+    assert gz_agg_df["selection_name"].iloc[0] == pad_choices[0]
 
 
 def test_f7_ma_2row_party_subheader_and_nm_multiline_trailing_comma() -> None:
@@ -350,3 +532,34 @@ def test_f7_ma_2row_party_subheader_and_nm_multiline_trailing_comma() -> None:
     assert nm_stats["bad_rows"] == 0
     assert nm_stats["has_trailing_comma"] is True
     assert nm_df["Votes"].tolist() == ["42", "19", "31"]
+
+    # Finding 1: reject 2-row subheader false positives (total/$/%/N/A/- markers, blank col 0
+    # in row 1, or non-numeric data under sub_cols).
+    fp_total = "Name,GroupA,GroupB\n,Total,Share%\nAbington,100,200\nActon,150,175\n"
+    fp_total_df, fp_total_stats = read_csv_text_strict(fp_total, r2_key="raw/test/fp_total.csv")
+    assert list(fp_total_df.columns) == ["Name", "GroupA", "GroupB"]
+    assert fp_total_stats["header_rows"] == 1
+    assert len(fp_total_df) == 3
+
+    fp_blank_r1 = "Name,GroupA,GroupB\n,North,South\n,100,200\nActon,150,175\n"
+    fp_blank_df, fp_blank_stats = read_csv_text_strict(
+        fp_blank_r1, r2_key="raw/test/fp_blank_r1.csv"
+    )
+    assert list(fp_blank_df.columns) == ["Name", "GroupA", "GroupB"]
+    assert fp_blank_stats["header_rows"] == 1
+
+    fp_text_r1 = "Name,GroupA,GroupB\n,North,South\nAbington,East,West\nActon,Up,Down\n"
+    fp_text_df, fp_text_stats = read_csv_text_strict(fp_text_r1, r2_key="raw/test/fp_text_r1.csv")
+    assert list(fp_text_df.columns) == ["Name", "GroupA", "GroupB"]
+    assert fp_text_stats["header_rows"] == 1
+
+    # Finding 7: exact integer math for trailing-comma detection (2 of 3 rows = 66.7% < 90%).
+    mixed_tc = "County,Note,Votes\nAdams,ok,10,\nBaker,ok,20,\nClark,ok,30\n"
+    with pytest.raises(ValueError, match="csv_bad_rows_exceeded"):
+        read_csv_text_strict(mixed_tc, r2_key="raw/test/mixed_tc.csv", max_bad_rows=0)
+    mixed_df, mixed_stats = read_csv_text_strict(
+        mixed_tc, r2_key="raw/test/mixed_tc.csv", max_bad_rows=2
+    )
+    assert mixed_stats["has_trailing_comma"] is False
+    assert mixed_stats["bad_rows"] == 2
+    assert len(mixed_df) == 1

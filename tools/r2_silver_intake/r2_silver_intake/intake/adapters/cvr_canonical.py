@@ -21,6 +21,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import bz2
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 import csv
@@ -1537,16 +1538,70 @@ def aggregate_macomb_jsonl_cvr(
     )
 
 
+def has_dominion_version_header_cue(
+    lines: Sequence[str],
+    *,
+    delimiter: str = ",",
+) -> bool:
+    """Return True when leading lines carry a Dominion version string plus structural cues.
+
+    Prevents IPv4 / non-CVR lines like ``Scanner1,192.168.1.10,OK`` from matching
+    ``_DOMINION_VERSION_RE`` without confirming Dominion multi-row structure across rows 1..5.
+    """
+    non_empty = [ln for ln in lines[:10] if ln.strip()]
+    if len(non_empty) < 4:
+        return False
+    try:
+        r0 = next(csv.reader([non_empty[0]], delimiter=delimiter), [])
+    except csv.Error:
+        return False
+    if len(r0) < 2:
+        return False
+    if not _DOMINION_VERSION_RE.match(_unwrap_excel_formula(r0[1]).strip()):
+        return False
+    r0_non_empty = sum(1 for c in r0 if c.strip())
+    if r0_non_empty > 5:
+        return False
+
+    parsed_after: list[list[str]] = []
+    for ln in non_empty[1:6]:
+        try:
+            parsed_after.append(next(csv.reader([ln], delimiter=delimiter), []))
+        except csv.Error:
+            parsed_after.append([])
+    if not parsed_after:
+        return False
+
+    r1 = parsed_after[0]
+    r1_low = " ".join(c.lower() for c in r1[:12])
+    if "vote for=" in r1_low:
+        return True
+    if (
+        len(r1) > r0_non_empty
+        and len(r1) >= 4
+        and r1[0].strip() == ""
+        and any(c.strip() for c in r1)
+    ):
+        return True
+    for row in parsed_after[1:]:
+        low = " ".join(c.lower() for c in row[:12])
+        if any(
+            tok in low for tok in ("cast vote record", "cvrnumber", "tabulatornum", "imprintedid")
+        ):
+            return True
+    return False
+
+
 def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
     """Check whether an Excel/CSV sheet uses Dominion 4-row headers across ALL columns."""
     if len(csv_lines) < 5:
         return False
+    if has_dominion_version_header_cue(csv_lines, delimiter=","):
+        return True
     rows = [next(csv.reader([ln])) for ln in csv_lines[:6]]
     r0_nonempty = [
         c.strip() for c in rows[0] if c.strip() and not c.strip().lower().startswith("unnamed:")
     ]
-    if any(_DOMINION_VERSION_RE.match(tok) for tok in r0_nonempty):
-        return True
     r1_low = " ".join(c.lower() for c in rows[1])
     if "vote for=" in r1_low:
         return True
@@ -1755,10 +1810,27 @@ def aggregate_cvr_zip_bytes(
                         reconciled_vs_official=reconciled_vs_official,
                     )
                 )
-            elif nl.endswith((".csv", ".tsv", ".txt")):
+            elif nl.endswith(
+                (
+                    ".csv",
+                    ".tsv",
+                    ".txt",
+                    ".csv.gz",
+                    ".tsv.gz",
+                    ".txt.gz",
+                    ".csv.bz2",
+                    ".tsv.bz2",
+                    ".txt.bz2",
+                )
+            ):
                 try:
-                    lines = open_text_lines_from_bytes(zf.read(name))
-                except ValueError:
+                    raw_member = zf.read(name)
+                    if nl.endswith(".gz") or raw_member[:2] == b"\x1f\x8b":
+                        raw_member = gzip.decompress(raw_member)
+                    elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
+                        raw_member = bz2.decompress(raw_member)
+                    lines = open_text_lines_from_bytes(raw_member)
+                except (ValueError, OSError, EOFError):
                     continue
                 if vendor_format == "dominion_csv_4row" or _sheet_looks_dominion_4row(lines[:8]):
                     frames.append(

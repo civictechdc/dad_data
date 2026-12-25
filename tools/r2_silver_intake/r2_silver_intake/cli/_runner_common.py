@@ -37,10 +37,11 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
     stream_census_cd_pl_zip_duckdb,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
-    _DOMINION_VERSION_RE,
-    _unwrap_excel_formula,
+    has_dominion_version_header_cue,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    _is_pure_number_cell,
+    _is_year_header_token,
     is_headerless_first_row,
     strip_leading_hash_header,
 )
@@ -420,7 +421,7 @@ def _read_csv_checked_once(
     except (pd.errors.ParserError, pd.errors.ParserWarning) as exc:
         if bad_rows_allowed <= 0:
             raise ValueError(f"csv_bad_lines_blocked:{exc}") from exc
-        raw_lines = text.splitlines()
+        raw_lines = eff_text_for_pandas.splitlines()
         eff_text = "\n".join(raw_lines[max(int(skiprows), 0) :])
         reader = csv.reader(io.StringIO(eff_text), delimiter=sep, quoting=quoting)
         non_empty_rows = [row for row in reader if row and any(cell.strip() for cell in row)]
@@ -578,7 +579,29 @@ def read_delimited_text_checked(
                     if raw_lines_all[j].strip():
                         next_row = next(csv.reader([raw_lines_all[j]], delimiter=eff_delim), [])
                         break
-                if cand_row and not is_headerless_first_row(cand_row, next_row):
+                row0_parsed = (
+                    next(
+                        csv.reader([raw_lines_all[raw_non_empty_indices[0]]], delimiter=eff_delim),
+                        [],
+                    )
+                    if raw_non_empty_indices
+                    else []
+                )
+                cand_has_num = any(
+                    _is_pure_number_cell(c) and not _is_year_header_token(c)
+                    for c in cand_row
+                    if str(c).strip()
+                )
+                row0_has_num = any(
+                    _is_pure_number_cell(c) and not _is_year_header_token(c)
+                    for c in row0_parsed
+                    if str(c).strip()
+                )
+                if (
+                    cand_row
+                    and not is_headerless_first_row(cand_row, next_row)
+                    and not (cand_has_num and not row0_has_num)
+                ):
                     use_caller = True
             eff_skip = (
                 caller_idx
@@ -1338,19 +1361,8 @@ def sniff_cvr_format_from_lines(lines: Sequence[str], *, r2_key: str = "") -> tu
     delim = probe.delimiter or ","
     if probe.vendor_hint == "dominion_csv_4row" or probe.header_row_span >= 3:
         return "dominion_csv_4row", delim
-    first_non_empty = next((ln for ln in lines if ln.strip()), "")
-    if first_non_empty:
-        try:
-            r0 = next(csv.reader([first_non_empty], delimiter=delim), [])
-        except csv.Error:
-            r0 = []
-        r0_non_empty = sum(1 for c in r0 if c.strip())
-        if (
-            len(r0) >= 2
-            and _DOMINION_VERSION_RE.match(_unwrap_excel_formula(r0[1]).strip())
-            and r0_non_empty <= 5
-        ):
-            return "dominion_csv_4row", delim
+    if has_dominion_version_header_cue(lines, delimiter=delim):
+        return "dominion_csv_4row", delim
     return "ess_cvr_csv", delim
 
 

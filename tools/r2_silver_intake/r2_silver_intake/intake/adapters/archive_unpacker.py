@@ -38,6 +38,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
     decode_text_bytes,
+    has_dominion_version_header_cue,
     is_cvr_meta_column,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -440,18 +441,21 @@ def is_ballot_level_cvr_dataframe(df: pd.DataFrame) -> bool:
     return False
 
 
-def _looks_dominion_4row_lines(lines: Sequence[str]) -> bool:
+def _looks_dominion_4row_lines(lines: Sequence[str], *, delimiter: str = ",") -> bool:
     """Check whether leading CSV lines match Dominion's 4-row multi-header CVR layout."""
     non_empty = [ln for ln in lines[:10] if ln.strip()]
     if len(non_empty) < 4:
         return False
-    _, _, hdr_span, _, vendor = sniff_csv_header_and_dialect("\n".join(non_empty))
+    det_delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect("\n".join(non_empty))
+    eff_delim = delimiter or det_delim or ","
     if hdr_span >= 3 or vendor == "dominion_csv_4row":
+        return True
+    if has_dominion_version_header_cue(non_empty, delimiter=eff_delim):
         return True
     parsed = []
     for ln in non_empty[:6]:
         try:
-            parsed.append(next(csv.reader([ln])))
+            parsed.append(next(csv.reader([ln], delimiter=eff_delim)))
         except csv.Error:
             parsed.append([])
     if len(parsed) >= 4:
@@ -762,7 +766,30 @@ def _iter_decoded_text_lines_from_path(path: Path) -> tuple[list[str], Iterable[
         return path.open("rb")
 
     with _open_bin() as bfh:
-        sample = bfh.read(65_536)
+        max_lines = 10
+        max_bytes = 524_288
+        line_limit = 131_072
+        magic2 = bfh.read(2)
+        if not magic2:
+            sample = b""
+        elif magic2 in (b"\xff\xfe", b"\xfe\xff"):
+            sample = magic2 + bfh.read(max(max_bytes - len(magic2), 0))
+        else:
+            chunks: list[bytes] = []
+            first_rem = min(line_limit, max_bytes) - len(magic2)
+            first_line = magic2 + (bfh.readline(first_rem) if first_rem > 0 else b"")
+            chunks.append(first_line)
+            total = len(first_line)
+            for _ in range(max_lines - 1):
+                remaining = max_bytes - total
+                if remaining <= 0:
+                    break
+                nxt = bfh.readline(min(line_limit, remaining))
+                if not nxt:
+                    break
+                chunks.append(nxt)
+                total += len(nxt)
+            sample = b"".join(chunks)
 
     # Validate non-binary & decode sample via shared strict guard.
     sample_text = decode_text_bytes(sample)
@@ -1000,7 +1027,11 @@ def parse_cvr_path(
     if pii_hits:
         raise ValueError(f"pii_columns_in_cvr:{','.join(pii_hits[:3])}")
     delim, _, hdr_span, _, vendor = sniff_csv_header_and_dialect(head_block)
-    if hdr_span >= 3 or vendor == "dominion_csv_4row" or _looks_dominion_4row_lines(head_lines):
+    if (
+        hdr_span >= 3
+        or vendor == "dominion_csv_4row"
+        or _looks_dominion_4row_lines(head_lines, delimiter=delim)
+    ):
         df = aggregate_dominion_4row_csv(
             line_stream,
             source_r2_key=source_r2_key,
