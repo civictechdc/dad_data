@@ -47,9 +47,9 @@ SINGLE_COLUMNS = {
     *("mail_trans_tot", "mail_ret", "mail_count", "mail_unret", "mail_oth1", "mail_rej_tot"),
     *("mail_rej_nomatchsign", "sdr_tot", "drenovvpat_use", "rej_tot", "rej_late_tot"),
     *("mail_rej_late", "mail_rej_novotersign", "regist_actv", "regist_inctv"),
-    *("remov_tot", "remov_moved", "remov_novote", "remov_convic", "mail_ret_dropbox_tot"),
-    *("trans_tot", "retrn_tot", "count_tot", "prov_tot", "prov_countfull"),
-    *("confnotc_tot", "confnotc_unret", "confnotc_nochange"),
+    *("remov_tot", "remov_moved", "remov_novote", "remov_convic", "remov_voterreq"),
+    *("trans_tot", "retrn_tot", "count_tot", "prov_tot", "prov_countfull", "mail_ret_dropbox_tot"),
+    *("confnotc_tot", "confnotc_unret", "confnotc_nochange", "confnotc_invalid"),
     *(f"mail_rej_oth{number}" for number in (1, 2, 3, 4)),
     *(
         "pollplace_tot",

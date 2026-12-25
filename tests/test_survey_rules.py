@@ -686,3 +686,20 @@ def test_small_leads_count_when_many_questions_have_the_same_one():
       FROM (VALUES ('CT', 7), ('WI', 6)) AS s (state, questions), range(7) AS q (question) WHERE question < questions""")
     assert wrong_rows(con, "survey_slipped_rows") == []
     assert wrong_rows(con, "survey_slipped_rows", 1) == [(2018, "CT", "name", 1, 7, 70)]
+
+
+def test_two_questions_that_traded_numbers_are_found():
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("""
+        CREATE TABLE survey_numbers AS
+          SELECT concat_ws('|', survey_year, state, place, 'OFFICE', '1') AS eavs_row_id, question,
+            -- Only in 2014, and only in South Carolina, does each question have the other's numbers.
+            place * CASE WHEN (question = 'remov_death') = (state = 'SC' AND survey_year = 2014) THEN 5 ELSE 100 END AS number
+          FROM range(1, 21) AS p (place), (VALUES ('SC'), ('NC')) AS s (state),
+            (SELECT unnest([2008, 2010, 2012, 2014, 2016]) AS survey_year), (VALUES ('remov_death'), ('remov_novote')) AS q (question);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)""")
+    query = (HERE / "survey_traded_questions.sql").read_text()
+    con.execute(f"CREATE TABLE survey_traded_questions AS {query}")
+    [found] = wrong_rows(con, "survey_traded_questions")
+    assert found[:5] == (2014, "SC", "remov_death", "remov_novote", 20)

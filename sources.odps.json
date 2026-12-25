@@ -171,6 +171,7 @@
     {"name": "survey_slipped_rows", "contractId": "urn:dad-data:contract:survey_slipped_rows", "version": "1.0.0"},
     {"name": "survey_traded_rows", "contractId": "urn:dad-data:contract:survey_traded_rows", "version": "1.0.0"},
     {"name": "survey_mixed_lists", "contractId": "urn:dad-data:contract:survey_mixed_lists", "version": "1.0.0"},
+    {"name": "survey_traded_questions", "contractId": "urn:dad-data:contract:survey_traded_questions", "version": "1.0.0"},
     {"name": "survey_usual_numbers", "contractId": "urn:dad-data:contract:survey_usual_numbers", "version": "1.0.0"},
     {"name": "survey_counts", "contractId": "urn:dad-data:contract:survey_counts", "version": "1.0.0"},
     {"name": "survey_place_codes", "contractId": "urn:dad-data:contract:survey_place_codes", "version": "1.0.0"},

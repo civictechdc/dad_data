@@ -128,6 +128,7 @@
     "survey-slipped-rows": {"kind": "dataset", "path": "sources/survey_slipped_rows.json", "object": "survey_slipped_rows", "catalogId": "urn:dad-data:dataset:survey_slipped_rows", "role": "derived", "origin": "rule"},
     "survey-traded-rows": {"kind": "dataset", "path": "sources/survey_traded_rows.json", "object": "survey_traded_rows", "catalogId": "urn:dad-data:dataset:survey_traded_rows", "role": "derived", "origin": "rule"},
     "survey-mixed-lists": {"kind": "dataset", "path": "sources/survey_mixed_lists.json", "object": "survey_mixed_lists", "catalogId": "urn:dad-data:dataset:survey_mixed_lists", "role": "derived", "origin": "rule"},
+    "survey-traded-questions": {"kind": "dataset", "path": "sources/survey_traded_questions.json", "object": "survey_traded_questions", "catalogId": "urn:dad-data:dataset:survey_traded_questions", "role": "derived", "origin": "rule"},
     "survey-usual-numbers": {"kind": "dataset", "path": "sources/survey_usual_numbers.json", "object": "survey_usual_numbers", "catalogId": "urn:dad-data:dataset:survey_usual_numbers", "role": "derived", "origin": "rule"},
     "survey-counts": {"kind": "dataset", "path": "sources/survey_counts.json", "object": "survey_counts", "catalogId": "urn:dad-data:dataset:survey_counts", "role": "source_record", "origin": "publisher"},
     "survey-place-codes": {"kind": "dataset", "path": "sources/survey_place_codes.json", "object": "survey_place_codes", "catalogId": "urn:dad-data:dataset:survey_place_codes", "role": "source_record", "origin": "publisher"},
