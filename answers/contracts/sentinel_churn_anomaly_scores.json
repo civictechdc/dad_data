@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Estimates of which counties changed their voter rolls more than expected. A statistical model produced the scores. A high score is a reason to look closer. It doesn't show anything was done wrong.",
-    "limitations": "The model ran on an older copy of the federal survey, and no code here runs it again. A county's scores are left out when its removal rate has been corrected since, or is no longer shown because of a known mistake."
+    "limitations": "The model ran on an older copy of the federal survey, and no code here runs it again. A county's scores are left out when its removal rate has been corrected since, or is no longer shown because of a known mistake. The score for the mix of reasons is also left out where the survey's reasons have been corrected."
   },
   "schema": [
     {
