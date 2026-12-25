@@ -177,17 +177,13 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['provisional', 'provisionalRejected'],
 ];
 
-/** In this election the federal file has 0 where an office gave no answer. */
-const ZERO_IS_BLANK = 2006;
-
 /** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
 export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
     const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
-    const total = answers.reduce((sum, n) => sum + n, 0);
-    if (answers.length && !(total === 0 && offices[0]!.year === ZERO_IS_BLANK)) filed[kind] = total;
+    if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;
 }

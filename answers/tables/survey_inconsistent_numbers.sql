@@ -1,8 +1,7 @@
 -- Every number in the federal survey that conflicts with another record, as it was filed, with the evidence. The
 -- other tables keep these out of rates and totals and leave their cells empty, so this says what is behind an empty
 -- cell. `corrections` names the numbers, and `upstream_errata` holds the evidence. A county's or a state's total is
--- here when its offices' inconsistent numbers throw it off. In 2006 the federal file has 0 where an office gave no
--- answer, so a 0 there is not a number.
+-- here when its offices' inconsistent numbers throw it off.
 WITH marked AS (
   -- `regist_*;turnout_tot` becomes a pattern for every name that starts with regist_, and for turnout_tot.
   SELECT c."Year", c."State_Abbr", c.level, c."FIPSCode", c."Jurisdiction_Name", c.canonical_geo_id, c.erratum_id,
@@ -56,5 +55,4 @@ SELECT concat_ws('|', level, coalesce(eavs_row_id, concat_ws('|', "Year", place_
        array_to_string(array_sort(array_agg(DISTINCT erratum_id)), ';') AS erratum_ids
 FROM numbers
 WHERE regexp_like(answer['question'], names) AND answer['filed'] IS NOT NULL
-  AND NOT ("Year" = 2006 AND answer['filed'] = 0)
 GROUP BY level, eavs_row_id, "Year", "State_Abbr", place_id, answer['question']
