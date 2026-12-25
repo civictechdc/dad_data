@@ -606,7 +606,7 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
   if (held.has('mail_sent')) v.mailTrans = null;
   if (held.has('mail_returned')) v.mailRet = null;
   if (held.has('mail_rejected')) v.mailRej = null;
-  if (held.has('poll_workers')) v.votersPerPollworker = null;
+  if (held.has('election_day') || held.has('early_voting') || held.has('poll_workers')) v.votersPerPollworker = null;
 }
 
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
@@ -623,11 +623,12 @@ function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   }
   if (held.has('ballots')) {
     c.turnoutTot = c.heldBack?.official?.ballots ?? null;
-    c.electionDayVoters = c.votersPerPollworker = c.siteLoadSpikePct = null;
+    c.electionDayVoters = c.earlyVoters = c.votersPerPollworker = c.siteLoadSpikePct = null;
   }
   if (held.has('mail_sent')) c.mailTrans = null;
   if (held.has('mail')) c.mailCureTot = c.mailCureCount = c.mailCureSuccess = null;
-  if (held.has('election_day')) c.electionDayVoters = c.siteLoadSpikePct = null;
+  if (held.has('election_day')) c.electionDayVoters = c.votersPerPollworker = c.siteLoadSpikePct = null;
+  if (held.has('early_voting')) c.earlyVoters = c.votersPerPollworker = null;
   if (held.has('mail_returned')) c.mailRet = c.dropboxShare = null;
   if (held.has('mail_rejected')) {
     c.mailRej = c.heldBack?.official?.mail_rejected ?? null;
@@ -637,6 +638,8 @@ function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   if (held.has('provisional')) c.provRej = null;
   if (held.has('polling_places')) c.pollingPlaces = c.siteLoadSpikePct = null;
   if (held.has('poll_workers')) c.votersPerPollworker = null;
+  // The tables have no total for the county where one of its towns left the poll workers out.
+  if (offices.some((o) => o.pollWorkers)) c.pollWorkersMissing ??= 'incomplete';
 }
 
 /**
@@ -1007,7 +1010,8 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         ? null
         : rawVotersPerPw;
     rec.electionDayVoters = cleanNumeric(r.eavs_turnout_ed);
-    rec.pollWorkersMissing = rec.votersPerPollworker === null ? workersWithoutRate(r, rec.turnoutTot) : null;
+    rec.earlyVoters = cleanNumeric(r.eavs_turnout_ev);
+    rec.pollWorkersMissing = workersWithoutRate(r, rec.turnoutTot);
     rec.dropboxes = cleanNumeric(r.eavs_dropbox_tot);
     rec.siteLoadSpikePct = cleanNumeric(r.site_load_spike_pct, { allowNegative: true }) ?? rec.siteLoadSpikePct;
   }
@@ -1162,7 +1166,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       heldBack: heldBackForTown(yr, abbr, geoId, displayName),
       smallNSuppressedFlag: smallN,
       pworkerStatutoryFloorFlag: pwFloor,
-      pollWorkersMissing: cleanNumeric(r.eavs_voters_per_pollworker) ? null : workersWithoutRate(r, turnTot, regTot ?? turnTot),
+      pollWorkersMissing: workersWithoutRate(r, turnTot, regTot ?? turnTot),
     };
     vcuRows.push(row);
     townTables.push({
@@ -1207,6 +1211,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (row.heldBack) row.heldBack = heldBackForTown(row.year, row.stateAbbr, row.canonicalGeoId, row.jurisdictionName, (kinds) => (office ? filedCounts([office], kinds) : {}));
     if (!office) return;
     officeOfTown.set(row, office);
+    if (office.pollWorkers) row.pollWorkersMissing ??= 'incomplete';
     // The tables leave a small town's rate out because it says little about the town. The state still counts its ballots.
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
     rejectWithTables(office, rates);
@@ -1650,6 +1655,7 @@ const countyNumbers = (c: CountyYearRecord): Partial<Record<HeldCount, number | 
   removed_not_voting: c.removA12e,
   ballots: c.turnoutTot,
   election_day: c.electionDayVoters,
+  early_voting: c.earlyVoters,
   mail_sent: c.mailTrans,
   mail_returned: c.mailRet,
   mail_rejected: c.mailRej,

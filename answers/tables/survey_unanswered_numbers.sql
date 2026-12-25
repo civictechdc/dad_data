@@ -61,7 +61,7 @@ WITH cells AS (
 )
 SELECT eavs_row_id, question, "Year", "State_Abbr", place_id, "Jurisdiction_Name" AS place_name, filed_number, reason,
        CASE reason
-         WHEN 'legal_minimum' THEN 'Nearly all offices in the state report the same number of poll workers for each precinct or polling place. It looks like the smallest number the law allows, not a count.'
+         WHEN 'legal_minimum' THEN 'Nearly all offices in the state report the same number of poll workers for each precinct or polling place. It seems worked out, not counted.'
          WHEN 'above_total' THEN 'The office says that it took ' || with_commas(remov_tot) || ' voters off the list in all, but its reasons add up to ' || with_commas(reasons_sum) || '.'
          WHEN 'parts_above_zero' THEN 'The office gave 0 as the total, but one of its parts is ' || with_commas(largest_part) || '.'
          WHEN 'whole_state' THEN with_commas(answered - above_zero) || ' of the ' || with_commas(answered) || ' offices in the state that filled in this number have 0, so the 0 stands for no answer.'

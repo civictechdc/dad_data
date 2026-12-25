@@ -325,6 +325,7 @@ export interface CountyYearRecord {
   reportingTier: string | null;
   // Polling places, money and local context
   electionDayVoters: number | null;
+  earlyVoters: number | null;
   /** True where any voter in the county can use any polling place. */
   voteCenters: boolean | null;
   pollingPlaces: number | null;
@@ -341,6 +342,7 @@ export interface CountyYearRecord {
 /** Starting values for the fields that not every county-year has a row for. */
 export const NO_LOCAL_DETAIL = {
   electionDayVoters: null,
+  earlyVoters: null,
   voteCenters: null,
   pollingPlaces: null,
   dropboxes: null,
@@ -722,9 +724,14 @@ export const peerGroupOf = (c: CountyYearRecord) =>
   computePeerBucket(c.groupVoters, c.ruralPct, { isStatisticalCountyRollup: c.isStatisticalCountyRollup });
 
 /** A mistake in any of these spoils the voters per poll worker. */
-const POLL_WORKER_COUNTS: readonly HeldCount[] = ['ballots', 'election_day', 'poll_workers'];
-const whyNoWorkerRate = (r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' | 'heldBack' | 'pollWorkersMissing'>): Missing =>
-  r.pworkerStatutoryFloorFlag ? 'worked_out' : r.heldBack?.counts.some((c) => POLL_WORKER_COUNTS.includes(c)) ? 'inconsistent' : (r.pollWorkersMissing ?? 'not_reported');
+const VOTERS_IN_PERSON: readonly HeldCount[] = ['ballots', 'election_day', 'early_voting'];
+function whyNoWorkerRate(r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' | 'heldBack' | 'pollWorkersMissing'>): Missing {
+  if (r.pworkerStatutoryFloorFlag) return 'worked_out';
+  const held = r.heldBack?.counts ?? [];
+  // A mistake in the voters isn't why there is no rate where nobody filed the poll workers.
+  const spoiled = held.includes('poll_workers') || (r.pollWorkersMissing !== null && VOTERS_IN_PERSON.some((count) => held.includes(count)));
+  return spoiled ? 'inconsistent' : (r.pollWorkersMissing ?? 'not_reported');
+}
 
 export function getMetricFromCounty(r: CountyYearRecord, key: string): Metric {
   if (isRateKey(key)) return r.rates[key] ?? noMetric('not_reported');

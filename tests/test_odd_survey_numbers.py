@@ -36,6 +36,7 @@ CHECKS = (
     "survey_same_order",
     "survey_moved_lists",
     "survey_proven_totals",
+    "survey_own_sums",
 )
 IN_2016 = """"Year" = 2016 AND question"""
 OFFICE = f"""place = 30 AND {IN_2016}"""
@@ -201,3 +202,40 @@ def test_poll_workers_worked_out_from_the_precincts():
     assert found(state(mistake), "survey_odd_states") == {
         ("poll_workers_worked_out", "pworker_tot")
     }
+
+
+@pytest.mark.parametrize(
+    ("mistake", "mark", "wrong"),
+    [
+        ("SELECT 1", "SELECT 1", set()),
+        (f"UPDATE survey_numbers SET number = floor(number / 10) WHERE {OFFICE} = 'turnout_ed'", "SELECT 1", {("turnout_tot",)}),
+        # A part that is marked as wrong is settled.
+        (
+            f"UPDATE survey_numbers SET number = floor(number / 10) WHERE {OFFICE} = 'turnout_ed'",
+            "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(turnout_ed)$')",
+            set(),
+        ),
+        # Voters by mail are missing, and the office said nothing about them.
+        (f"DELETE FROM survey_numbers WHERE {OFFICE} = 'turnout_mail'", "SELECT 1", set()),
+        # A blank explains a total above the parts, but never one below them.
+        (
+            f"DELETE FROM survey_numbers WHERE {OFFICE} = 'turnout_mail'; UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = 'turnout_ed'",
+            "SELECT 1",
+            {("turnout_tot",)},
+        ),
+        # All voters voted by mail, so they are in two of the parts.
+        (
+            f"""UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'turnout_tot') WHERE {OFFICE} IN ('turnout_mail', 'turnout_allmail');
+              UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('turnout_ed', 'turnout_uocava')""",
+            "SELECT 1",
+            set(),
+        ),
+    ],
+)  # fmt: skip
+def test_a_total_fits_the_parts_of_its_own_office(mistake, mark, wrong):
+    # Everywhere else, the ways of voting add up to all voters.
+    adds_up = """INSERT INTO survey_numbers SELECT place, "Year", 'turnout_mail', eavs_row_id, floor(number / 4) FROM filed WHERE question = 'turnout_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'turnout_allmail', eavs_row_id, 0 FROM filed WHERE question = 'turnout_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'turnout_ed', eavs_row_id, sum(CASE question WHEN 'turnout_tot' THEN number - floor(number / 4) ELSE -number END)
+        FROM filed WHERE question IN ('turnout_tot', 'turnout_uocava') GROUP BY place, "Year", eavs_row_id"""
+    assert found(state(f"{adds_up}; {mistake}", mark), "survey_own_sums") == wrong
