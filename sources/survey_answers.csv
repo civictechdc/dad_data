@@ -150,7 +150,7 @@ totals_keep_their_parts.reg_tot,2022,HI,all,All counties,"Each county's total mi
 same_as_original,2006,AK,02000,ALASKA,"The 2006 file has Alaska twice, and the comparison adds the two rows up. Ours has the row with the registered voters. The other one has 123 more early ballots."
 same_as_original,2012,NH,3300776580,THOMPSON & MESERVE'S PURCHASE 00,"The 2012 file has a 0 for these questions, and the 2004 to 2024 file has no answer."
 same_as_original.removals,2006,IL,1714000000,CHICAGO CITY,"The 2006 file has a 0, and the 2004 to 2024 file has no answer. Neither one is a count: the city sent 294,028 notices that year."
-same_as_original.notices,2014,WA,53003,ASOTIN COUNTY,"The 2014 file leaves out the county's notices. The 2004 to 2024 file has a 0."
+same_as_original.notices,2014,WA,53003,ASOTIN COUNTY,The 2014 file leaves out the county's notices. The 2004 to 2024 file has a 0.
 questions_have_not_traded.remov_moved,2012,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
 questions_have_not_traded.remov_moved,2010,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
 questions_have_not_traded.confnotc_invalid,2014,MI,all,MICHIGAN,Both questions are marked as inconsistent in the list of corrections.
@@ -211,3 +211,4 @@ fits_its_year.same_as_another_question.confnotc_unret_and_remov_novote,2012,WY,a
 fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2020,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
 fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2022,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
 fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2024,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
+number_can_be_right.reg_tot,2016,MO,29103,Knox County,"The 3,407 forms are exactly the new, changed and duplicate ones together, and 3,141 of them are changes of address. One voter can send several."
