@@ -202,3 +202,9 @@ One rule covers what no list could: zero ballots from a place with 30 or more re
 ## Where Maine's townships are
 
 Maine reports absentee ballots for hundreds of townships that no survey row names. `answers/assets/maine_places.csv` gives the county of each one. It comes from the state's own map of [towns and townships](https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Town_and_Townships_Boundary_Polygons/FeatureServer/0) (`METWP24P`), read on 2026-12-23, plus six names from the U.S. Geological Survey's place names (`GNIS`).
+
+## License
+
+The code is copyright 2026 Civic Tech DC, under the [GNU Affero General Public License, version 3](LICENSE) only. You may use and change it. If you share a changed version, or run one as a website or service, you must offer its users your code under the same license. Parts that began in [eavs_clc](https://github.com/civictechdc/eavs_clc) also keep their [MIT notice](LICENSES/eavs_clc-MIT.txt).
+
+This is about the code. The tables we made are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): reuse them with credit to Civic Tech DC. Each source's own terms still apply to its data.

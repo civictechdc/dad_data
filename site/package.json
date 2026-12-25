@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "The website at vote.civictechdc.org.",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "vite build && tsc -p tsconfig.server.json && node -e \"const fs=require('node:fs');fs.cpSync('src/data','dist/data',{recursive:true});for(const f of ['corrections.csv','upstream_errata.csv'])fs.copyFileSync('../answers/assets/'+f,'dist/data/'+f);\"",
