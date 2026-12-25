@@ -8,6 +8,7 @@ DuckDB CLI (``duckdb -no-init -dark-mode`` + ``LOAD spatial;``) via subprocess.
 from __future__ import annotations
 
 import bz2
+import codecs
 from collections import Counter
 from collections.abc import Iterable, Sequence
 import csv
@@ -2705,6 +2706,31 @@ def _infer_census_congress_vintage(source_r2_key: str, member_name: str = "") ->
     return ""
 
 
+def _detect_census_member_encoding(path: Path, *, chunk_size: int = 1 << 20) -> str:
+    """Detect whether a Census delimited member is valid UTF-8 or requires Latin-1.
+
+    Streams in ``chunk_size`` byte chunks through an incremental strict UTF-8 decoder
+    (O(1) RAM) so multi-byte sequences spanning chunk boundaries are handled cleanly.
+    Returns ``"utf-8"`` if the entire file decodes strictly as UTF-8; otherwise stops
+    on the first ``UnicodeDecodeError`` and returns ``"latin-1"``.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            try:
+                decoder.decode(chunk, final=False)
+            except UnicodeDecodeError:
+                return "latin-1"
+        try:
+            decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            return "latin-1"
+    return "utf-8"
+
+
 def _build_census_varchar_types(
     member_path: Path,
     *,
@@ -2844,11 +2870,13 @@ def stream_census_cd_pl_zip_duckdb(
                 )
                 src_sql = _sql_quote(str(tmp_member.resolve()))
                 dst_sql = _sql_quote(str(out_pq.resolve()))
+                enc = _detect_census_member_encoding(tmp_member)
                 if use_all_varchar:
                     csv_opts = (
                         f"    delim={_sql_quote(delim)},\n"
                         "    header=false,\n"
                         "    all_varchar=true,\n"
+                        f"    encoding={_sql_quote(enc)},\n"
                         "    nullstr=['', '.', '-']\n"
                     )
                 else:
@@ -2865,6 +2893,7 @@ def stream_census_cd_pl_zip_duckdb(
                         "    header=false,\n"
                         "    auto_detect=true,\n"
                         f"    sample_size={int(sample_size)},\n"
+                        f"    encoding={_sql_quote(enc)},\n"
                         "    nullstr=['', '.', '-'],\n"
                         f"    types={types_sql}\n"
                     )

@@ -1191,6 +1191,80 @@ def test_census_txgeo_zzzzzz_row_12k_segment_dot_and_decimal_past_10k(tmp_path: 
     assert odd_rec["outputs"][0]["all_varchar_fallback"] is True
 
 
+def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> None:
+    """Latin-1 bytes in Census CD119 geo2020 decode cleanly to valid UTF-8 Parquet."""
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import stream_census_cd_pl_zip_duckdb
+
+    pr_zip = tmp_path / "pr2020.cd19.zip"
+    geo_row = ["01" if c in (12, 14) else ("040" if c == 2 else str(c)) for c in range(97)]
+    geo_row[0] = "CD119"
+    geo_row[1] = "PR"
+    geo_row[7] = "0000007"
+    geo_row[8] = "5101900US72980"
+    geo_row[12] = "72"
+    geo_row[14] = "011"
+    geo_row[84] = "102123456"
+    geo_row[85] = "54321"
+    geo_row[86] = "Añasco"
+    geo_row[87] = "Doña Ana"
+    geo_row[88] = "Cañon City"
+    geo_row[90] = "25590"
+    geo_row[91] = "11000"
+    geo_row[92] = "+18.2856"
+    geo_row[93] = "-067.1404"
+    geo_bytes = ("|".join(geo_row) + "\n").encode("latin-1")
+    # Confirm fixture actually contains raw Latin-1 non-UTF-8 bytes.
+    assert b"A\xf1asco|Do\xf1a Ana|Ca\xf1on City" in geo_bytes
+
+    seg_bytes = b"CD119|PR|000|01|0000007|25590|11000\n"
+    with zipfile.ZipFile(pr_zip, "w") as zf:
+        zf.writestr("prgeo2020.cd19", geo_bytes)
+        zf.writestr("pr000012020.cd19", seg_bytes)
+
+    receipt = stream_census_cd_pl_zip_duckdb(
+        pr_zip,
+        out_dir=tmp_path / "pr_out",
+        source_r2_key="raw/census/cd119/pr2020.cd19.zip",
+        source_sha256="b" * 64,
+    )
+    assert receipt["archive_members_total"] == 2
+    assert receipt["archive_members_ingested"] == 2
+    assert receipt["archive_members_skipped"] == 0
+    assert receipt["member_conservation_ok"] is True
+
+    seg_ids = {e["segment_id"] for e in receipt["outputs"]}
+    assert seg_ids == {"geo2020", "seg00001"}
+
+    geo_entry = next(e for e in receipt["outputs"] if e["segment_id"] == "geo2020")
+    con = duckdb.connect(":memory:")
+    decoded = con.execute(
+        f"SELECT column86, column87, column88 FROM read_parquet('{geo_entry['parquet_path']}')"
+    ).fetchone()
+    con.close()
+    assert decoded == ("Añasco", "Doña Ana", "Cañon City")
+
+    # Also verify the all_varchar fallback branch decodes Latin-1 cleanly.
+    odd_zip = tmp_path / "pr_odd.cd19.zip"
+    with zipfile.ZipFile(odd_zip, "w") as zf:
+        zf.writestr("prgeo2020.cd19", b"CD119|PR|040|A\xf1asco|Do\xf1a Ana|Ca\xf1on City\n")
+    odd_rec = stream_census_cd_pl_zip_duckdb(
+        odd_zip,
+        out_dir=tmp_path / "pr_odd_out",
+        source_r2_key="raw/census/cd119/pr_odd.cd19.zip",
+    )
+    assert odd_rec["member_conservation_ok"] is True
+    assert odd_rec["outputs"][0]["all_varchar_fallback"] is True
+    odd_pq = odd_rec["outputs"][0]["parquet_path"]
+    con = duckdb.connect(":memory:")
+    odd_decoded = con.execute(
+        f"SELECT column3, column4, column5 FROM read_parquet('{odd_pq}')"
+    ).fetchone()
+    con.close()
+    assert odd_decoded == ("Añasco", "Doña Ana", "Cañon City")
+
+
 @pytest.mark.skipif(shutil.which("duckdb") is None, reason="duckdb CLI not installed")
 def test_duckdb_gis_aleutians_antimeridian_centroid(tmp_path: Path) -> None:
     """P0-3: DuckDB GIS path computes [0, 360) antimeridian centroid for AK Aleutians."""
