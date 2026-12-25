@@ -101,7 +101,7 @@ async function saveAnswers(): Promise<Page[]> {
   const library = await save<DataLibraryResponse>('/api/data');
   for (const t of library.tables) {
     await save(`/api/data/${t.alias}`);
-    pages.push({ path: `/data/${t.alias}`, title: t.alias, description: t.description.slice(0, 200) });
+    pages.push({ path: `/data/${t.alias}`, title: t.name, description: t.description.slice(0, 200) });
   }
 
   // Every year and measure of the national map, and the first view of each measure in Explore.

@@ -119,11 +119,17 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
           <div className="min-w-0">
             <Link
               to={`/data/${t.alias}`}
-              className="font-mono-data text-[14px] font-semibold text-[var(--blue)] hover:underline break-words"
+              className="text-[17px] font-semibold text-[var(--blue)] hover:underline break-words"
             >
-              {t.alias}
+              {t.name}
             </Link>
             <p className="text-[15px] text-[var(--ink-soft)] m-0 mt-1 max-w-[75ch] line-clamp-3 break-words">{t.description}</p>
+            {t.publishers.length > 0 && (
+              <p className="text-[13px] text-[var(--ink-soft)] m-0 mt-1.5 break-words">
+                From {t.publishers.slice(0, 2).join(' and ')}
+                {t.publishers.length > 2 && `, and ${t.publishers.length - 2} more`}
+              </p>
+            )}
             {showTopics && (
               <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5">
                 {t.topics.map((x, i) => (
@@ -140,6 +146,7 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
           <div className="font-mono-data text-[13px] text-[var(--ink-muted)] shrink-0 md:text-right">
             <div className="text-[var(--ink-soft)]">{t.layerName}</div>
             <div>{t.rows.toLocaleString('en-US')} rows</div>
+            <div className="break-all">{t.alias}</div>
           </div>
         </li>
       ))}

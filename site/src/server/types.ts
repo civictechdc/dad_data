@@ -1,3 +1,4 @@
+import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
@@ -295,6 +296,8 @@ export interface TableSummary {
   rows: number;
   sizeBytes: number;
   columnCount: number;
+  /** Who released the original data. */
+  publishers: string[];
 }
 
 export interface DataLibraryResponse {
@@ -306,7 +309,15 @@ export interface DataLibraryResponse {
 
 export interface TableDetailResponse extends TableSummary {
   releaseId: string;
-  limitations: string;
+  rowMeaning: string;
+  warnings: string[];
+  technicalNotes: string[];
+  sources: CatalogPublisher[];
+  /** Tables in this library that it was made from. */
+  madeFrom: Array<{ alias: string; name: string }>;
+  geography: string;
+  years: string;
+  citation: string;
   origin: string;
   columns: Array<{ name: string; type: string; description: string }>;
   /** True when a column in the table states the license of each row. */
