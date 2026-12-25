@@ -371,6 +371,30 @@ _COUNTY_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _GENERIC_STEMS = frozenset({"cvr", "ballot", "export", "file", "xyz", "data", "results"})
+_PART_SUFFIX_RE = re.compile(r"\.part\d+$", re.IGNORECASE)
+
+
+def strip_part_suffix(r2_key: str) -> str:
+    """Strip trailing ``.partNNN`` chunk suffix from an R2 key when present."""
+    return _PART_SUFFIX_RE.sub("", (r2_key or "").strip())
+
+
+def lookup_known_mirror_entry(
+    r2_key: str,
+    mapping: dict[str, tuple[str, str, str]],
+) -> tuple[str, str, str] | None:
+    """Look up an R2 key in a quarantine map with exact match and ``.partNNN`` fallback."""
+    if r2_key in mapping:
+        return mapping[r2_key]
+    base_key = strip_part_suffix(r2_key)
+    if base_key != r2_key:
+        if base_key in mapping:
+            return mapping[base_key]
+        prefix = f"{base_key}.part"
+        for known_key, entry in mapping.items():
+            if known_key.startswith(prefix):
+                return entry
+    return None
 
 
 def _unique_preserve_order(items: Iterable[str]) -> list[str]:
@@ -493,8 +517,8 @@ def evaluate_mirror_batch(records: Sequence[MirrorFileInput]) -> list[MirrorInta
         action = "allow_with_audit_note"
         admissible = True
 
-        known = KNOWN_MISLABELED_MIRROR_KEYS.get(rec.r2_key)
-        gate = KNOWN_MANUAL_REVIEW_GATES.get(rec.r2_key)
+        known = lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+        gate = lookup_known_mirror_entry(rec.r2_key, KNOWN_MANUAL_REVIEW_GATES)
         state_folder = rec.state_folder.strip().upper()
         url_state = _state_from_url(rec.source_url)
         expected_year = rec.expected_year.strip()

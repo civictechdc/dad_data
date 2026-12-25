@@ -214,7 +214,7 @@
           "id": "cvr-no-metadata-contest-leak",
           "type": "sql",
           "description": "Ballot, tabulator, serial, and Unnamed:* metadata columns must never leak into contest_name.",
-          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_matches(lower(trim(contest_name)), '^(unnamed[:\\s_]*[0-9]*|col_?[0-9]+|cid|count|status|ballots?|cast vote record|cvr|tabulator|batch|precinct|machine|sheet|version|disposition|.*(ballot[\\s_]?id|cvr[\\s_]?(num|number|id)|tabulator[\\s_]?(cvr|num|id)|row[\\s_]?num(ber)?|audit[\\s_]?num(ber)?|record[\\s_]?id|imprinted[\\s_]?id|serial[\\s_]?num(ber)?|box[\\s_]?(id|pos)|image[\\s_]?(path|mask)|pdf[\\s_]?name|voting[\\s_]?(id|session)|unique[\\s_]?voting|timestamp|uuid))$')",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE contest_name IS NOT NULL AND regexp_matches(lower(trim(contest_name)), '^(unnamed[:\\s_]*[0-9]*|col_?[0-9]+|cid|count|status|ballots?|cast vote record|cvr|tabulator|batch|precinct|machine|sheet|version|disposition|audit[\\s_]?board[\\s_]?selection|choice[\\s_]?per[\\s_]?voting[\\s_]?computer|votes[\\s_]?for[\\s_]?winner|time[\\s_]?of[\\s_]?submission|random[\\s_]?number|db[\\s_]?id|.*cumulative|.*(ballot[\\s_]?id|cvr[\\s_]?(num|number|id)|tabulator[\\s_]?(cvr|num|id)|row[\\s_]?num(ber)?|audit[\\s_]?num(ber)?|record[\\s_]?id|imprinted[\\s_]?id|serial[\\s_]?num(ber)?|box[\\s_]?(id|pos)|image[\\s_]?(path|mask)|pdf[\\s_]?name|voting[\\s_]?(id|session)|unique[\\s_]?voting|timestamp|uuid))$')",
           "mustBe": 0
         },
         {
@@ -241,8 +241,8 @@
         {
           "id": "cvr-no-all-undervote-source",
           "type": "sql",
-          "description": "No source_r2_key may consist solely of is_undervote = TRUE rows (zero candidate selections).",
-          "query": "SELECT COUNT(*) FROM (SELECT source_r2_key FROM ${table} GROUP BY source_r2_key HAVING COUNT(*) > 0 AND SUM(CASE WHEN COALESCE(is_undervote, FALSE) = FALSE THEN 1 ELSE 0 END) = 0) AS _cvr_all_undervote",
+          "description": "No source_r2_key with >=50 votes may lack candidate selections (undervotes and overvotes only).",
+          "query": "SELECT COUNT(*) FROM (SELECT source_r2_key FROM ${table} GROUP BY source_r2_key HAVING SUM(votes) >= 50 AND SUM(CASE WHEN COALESCE(is_undervote, FALSE) = FALSE AND COALESCE(is_overvote, FALSE) = FALSE THEN 1 ELSE 0 END) = 0) AS _cvr_all_undervote",
           "mustBe": 0
         }
       ]

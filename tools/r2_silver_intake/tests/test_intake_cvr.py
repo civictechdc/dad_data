@@ -670,17 +670,72 @@ def test_oracle_blocks_new_mislabeled_mirrors_and_cvr_odcs_duckdb2(tmp_path: Pat
                 "is_overvote": False,
                 "is_undervote": True,
                 "is_writein": False,
+                "votes": 30,
+            },
+            {
+                "vendor_format": "ess_cvr_csv",
+                "source_r2_key": "raw/bad_all_uv.xml",
+                "source_sha256": "abc",
+                "source_trust": "unverified_third_party_mirror",
+                "reconciled_vs_official": False,
+                "jurisdiction_name": "CA",
+                "election_label": "2024",
+                "precinct_name": "P1",
+                "ballot_type": "Mail",
+                "contest_name": "audit_board_selection",
+                "selection_name": "OVERVOTE",
+                "party": "",
+                "is_overvote": True,
+                "is_undervote": False,
+                "is_writein": False,
+                "votes": 25,
+            },
+            # Small undervote-only source (<50 votes) must NOT trigger cvr-no-all-undervote-source.
+            {
+                "vendor_format": "ess_cvr_csv",
+                "source_r2_key": "raw/small_uv.xml",
+                "source_sha256": "xyz",
+                "source_trust": "unverified_third_party_mirror",
+                "reconciled_vs_official": False,
+                "jurisdiction_name": "CA",
+                "election_label": "2024",
+                "precinct_name": "P1",
+                "ballot_type": "Mail",
+                "contest_name": "Mayor",
+                "selection_name": "UNDERVOTE",
+                "party": "",
+                "is_overvote": False,
+                "is_undervote": True,
+                "is_writein": False,
                 "votes": 5,
-            }
+            },
         ]
     )
     con.register("cvr_bad", bad_df)
-    for qid in (
-        "cvr-no-excel-formula-selection",
-        "cvr-no-dominion-version-contest",
-        "cvr-no-all-undervote-source",
-    ):
-        assert con.execute(quality[qid].replace("${table}", "cvr_bad")).fetchall()[0][0] == 1, qid
+    assert (
+        con.execute(
+            quality["cvr-no-excel-formula-selection"].replace("${table}", "cvr_bad")
+        ).fetchall()[0][0]
+        == 1
+    )
+    assert (
+        con.execute(
+            quality["cvr-no-dominion-version-contest"].replace("${table}", "cvr_bad")
+        ).fetchall()[0][0]
+        == 1
+    )
+    assert (
+        con.execute(
+            quality["cvr-no-all-undervote-source"].replace("${table}", "cvr_bad")
+        ).fetchall()[0][0]
+        == 1
+    )
+    assert (
+        con.execute(
+            quality["cvr-no-metadata-contest-leak"].replace("${table}", "cvr_bad")
+        ).fetchall()[0][0]
+        == 1
+    )
     # Clean rows pass all quality checks natively in DuckDB 2.0.1 (no regexp_like macro).
     clean_df = pd.DataFrame(
         [
@@ -707,3 +762,267 @@ def test_oracle_blocks_new_mislabeled_mirrors_and_cvr_odcs_duckdb2(tmp_path: Pat
     con.register("cvr_good", clean_df)
     for qid, sql in quality.items():
         assert con.execute(sql.replace("${table}", "cvr_good")).fetchall()[0][0] == 0, qid
+
+
+def test_nist_is_allocable_precedence_contest_selection_id_and_blank_guard() -> None:
+    xml_data = b"""<?xml version="1.0"?>
+<CastVoteRecordReport>
+  <CVR>
+    <Precinct>P01</Precinct>
+    <BallotType>Mail</BallotType>
+    <CVRContest>
+      <Id>race-99</Id>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-alloc-no</ContestSelectionId>
+        <SelectionPosition>
+          <IsAllocable>no</IsAllocable>
+          <HasIndication>yes</HasIndication>
+          <NumberVotes>1</NumberVotes>
+        </SelectionPosition>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-attr-alloc-no</ContestSelectionId>
+        <SelectionPosition IsAllocable="no" NumberVotes="2"/>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-ind-no</ContestSelectionId>
+        <SelectionPosition>
+          <HasIndication>no</HasIndication>
+          <NumberVotes>1</NumberVotes>
+        </SelectionPosition>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-isvote-false</ContestSelectionId>
+        <SelectionPosition IsVote="false" NumberVotes="2"/>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-ok-42</ContestSelectionId>
+        <SelectionPosition>
+          <IsAllocable>yes</IsAllocable>
+          <HasIndication>yes</HasIndication>
+          <NumberVotes>1</NumberVotes>
+        </SelectionPosition>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <ContestSelectionId>cand-ind-only</ContestSelectionId>
+        <SelectionPosition HasIndication="yes"/>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <WriteInData>Jane Doe</WriteInData>
+        <SelectionPosition HasIndication="yes" NumberVotes="1"/>
+      </CVRContestSelection>
+      <CVRContestSelection>
+        <SelectionPosition HasIndication="yes" NumberVotes="1"/>
+      </CVRContestSelection>
+    </CVRContest>
+  </CVR>
+</CastVoteRecordReport>"""
+    df = aggregate_nist_or_hart_xml(xml_data, source_r2_key="raw/nist/alloc.xml")
+    assert set(df["contest_name"]) == {"race-99"}
+    assert set(df["selection_name"]) == {"cand-ok-42", "cand-ind-only", "WRITE-IN"}
+    assert "" not in set(df["selection_name"])
+    assert int(df["votes"].sum()) == 3
+    assert int(df.loc[df["is_writein"], "votes"].sum()) == 1
+
+
+def test_nist_multi_snapshot_current_and_modified_fallback() -> None:
+    xml_data = b"""<?xml version="1.0"?>
+<CastVoteRecordReport>
+  <CVR>
+    <CurrentSnapshotId>snap-mod</CurrentSnapshotId>
+    <CVRSnapshot ObjectId="snap-orig">
+      <Type>original</Type>
+      <CVRContest>
+        <ContestId>Governor</ContestId>
+        <CVRContestSelection><SelectionId>WrongOrig</SelectionId></CVRContestSelection>
+      </CVRContest>
+    </CVRSnapshot>
+    <CVRSnapshot ObjectId="snap-mod">
+      <Type>modified</Type>
+      <CVRContest>
+        <ContestId>Governor</ContestId>
+        <CVRContestSelection><SelectionId>RightAdj</SelectionId></CVRContestSelection>
+      </CVRContest>
+    </CVRSnapshot>
+  </CVR>
+  <CVR>
+    <CVRSnapshot ObjectId="s1">
+      <Type>original</Type>
+      <CVRContest>
+        <ContestId>Mayor</ContestId>
+        <CVRContestSelection><SelectionId>OrigMayor</SelectionId></CVRContestSelection>
+      </CVRContest>
+    </CVRSnapshot>
+    <CVRSnapshot ObjectId="s2">
+      <Type>modified</Type>
+      <CVRContest>
+        <ContestId>Mayor</ContestId>
+        <CVRContestSelection><SelectionId>ModMayor</SelectionId></CVRContestSelection>
+      </CVRContest>
+    </CVRSnapshot>
+  </CVR>
+</CastVoteRecordReport>"""
+    df = aggregate_nist_or_hart_xml(xml_data, source_r2_key="raw/nist/multi_snap.xml")
+    assert set(df["selection_name"]) == {"RightAdj", "ModMayor"}
+    assert int(df["votes"].sum()) == 2
+
+
+def test_dominion_rcv_formula_unwrap_forward_fill_and_json_is_current() -> None:
+    # Dominion 4-row with Excel formula wrappers, blank r1 forward-fill, RCV & cumulative races.
+    lines = [
+        '="Alameda 2024",5.17.18.1,,,,,,,,',
+        ",,,Mayor (RCV),,,City Council (Cumulative),,Board,",
+        ",,,Alice,Bob,Carol,Dan,Eve,Frank,Grace",
+        ",,,DEM,REP,IND,NP,NP,NP,NP",
+        "Cast Vote Record,Precinct,Ballot Type,,,,,,,",
+        '1,="P01",="Mail",="1",="2",="5",="3",="0",="1",="0"',
+        '2,="P01",="Mail",="0",="0",="0",="0",="0",="1",="0"',
+        '3,="P01",="Mail",="0",="0",="0",="0",="0",="1",="2"',
+    ]
+    df = aggregate_dominion_4row_csv(lines, source_r2_key="raw/ca/alameda.csv.gz")
+    assert set(df["precinct_name"]) == {"P01"}
+    mayor = df[df["contest_name"] == "Mayor (RCV)"]
+    assert int(mayor["votes"].sum()) == 3
+    assert set(mayor["ballot_type"]) == {"Mail|rcv_rank_1", "Mail|rcv_rank_2", "Mail|rcv_rank_5"}
+    council = df[df["contest_name"] == "City Council (Cumulative)"]
+    assert int(council["votes"].sum()) == 3
+    # Unlabeled contest with distinct ranks 1 and 2 on ballot 3 -> RCV (+=1 per mark, never +=2).
+    board = df[df["contest_name"] == "Board"]
+    assert int(board["votes"].sum()) == 4
+    assert set(board["ballot_type"]) == {"Mail|rcv_rank_1", "Mail|rcv_rank_2"}
+
+    # Dominion JSON CVR: skip IsCurrent=False and preserve multi-rank in ballot_type.
+    df_json = aggregate_dominion_json_cvr(
+        {
+            "Sessions": [
+                {
+                    "IsCurrent": False,
+                    "CountingGroupId": "Mail",
+                    "Original": {
+                        "PrecinctPortionId": "P1",
+                        "Contests": [
+                            {"Id": "Mayor", "Marks": [{"CandidateId": "Stale", "IsVote": True}]}
+                        ],
+                    },
+                },
+                {
+                    "IsCurrent": True,
+                    "CountingGroupId": "Mail",
+                    "Modified": {
+                        "PrecinctPortionId": "P1",
+                        "Contests": [
+                            {
+                                "Id": "Mayor",
+                                "Marks": [
+                                    {"CandidateId": "Alice", "IsVote": True, "Rank": 1},
+                                    {"CandidateId": "Bob", "IsVote": True, "Rank": 2},
+                                ],
+                            }
+                        ],
+                    },
+                },
+            ]
+        },
+        source_r2_key="raw/dom/rcv.json",
+    )
+    assert set(df_json["selection_name"]) == {"Alice", "Bob"}
+    assert set(df_json["ballot_type"]) == {"Mail|rcv_rank_1", "Mail|rcv_rank_2"}
+    assert int(df_json["votes"].sum()) == 2
+
+
+def test_ess_per_contest_binary_detector_beyond_200_rows_and_formula_unwrap() -> None:
+    lines = ["Precinct,Ballot Style,BinaryRace,Measure1,NoisyBinary"]
+    # 220 leading "1" rows so a 200-row sample would miss "0" completely.
+    for _ in range(220):
+        lines.append('="P1",Mail,="1",Yes,="1"')
+    for _ in range(100):
+        lines.append('="P1",Mail,="0",No,="0"')
+    lines.append('="P1",Mail,="0",No,Write-In: Zed')
+
+    df = aggregate_ess_flat_csv(lines, source_r2_key="raw/nj/bergen.csv")
+    assert set(df["precinct_name"]) == {"P1"}
+    bin_r = df[df["contest_name"] == "BinaryRace"]
+    assert "0" not in set(bin_r["selection_name"])
+    assert int(bin_r["votes"].sum()) == 220
+    meas = df[df["contest_name"] == "Measure1"]
+    assert set(meas["selection_name"]) == {"Yes", "No"}
+    noisy = df[df["contest_name"] == "NoisyBinary"]
+    assert "0" not in set(noisy["selection_name"])
+    assert set(noisy["selection_name"]) == {"1", "Write-In: Zed"}
+
+
+def test_meta_contest_regex_lookup_suffix_json_leading_zero_and_multiline_xlsx(
+    tmp_path: Path,
+) -> None:
+    import io
+    import json
+    import zipfile
+
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        aggregate_ess_xlsx_cvr,
+        apply_candidacy_id_lookup,
+        is_cvr_lookup_member,
+        is_cvr_meta_column,
+        load_candidacy_id_lookup,
+    )
+
+    for col in (
+        "President Cumulative",
+        "audit_board_selection",
+        "choice_per_voting_computer",
+        "votes for winner",
+        "time of submission",
+        "random number",
+        "db id",
+    ):
+        assert is_cvr_meta_column(col) is True, col
+
+    assert is_cvr_lookup_member("2021_CandidacyID_To_Name_v2.xlsx") is True
+    assert is_cvr_lookup_member("dir/2021_CandidacyID_To_Name_rev1.json") is True
+    assert is_cvr_lookup_member("2021_CandidacyID_To_Name_readme.pdf") is False
+
+    assert load_candidacy_id_lookup(json.dumps({"001": "Alice"}).encode()) == {"001": "Alice"}
+    assert load_candidacy_id_lookup(
+        json.dumps([{"CandidacyID": "2", "DefaultBallotName": "Bob"}]).encode()
+    ) == {"2": "Bob"}
+
+    df_ids = pd.DataFrame(
+        [
+            {"selection_name": "1", "is_writein": False},
+            {"selection_name": "002", "is_writein": False},
+        ]
+    )
+    mapped = apply_candidacy_id_lookup(df_ids, {"001": "Alice", "2": "Bob"})
+    assert list(mapped["selection_name"]) == ["Alice", "Bob"]
+
+    # Corrupt lookup JSON inside ZIP must not abort archive aggregation.
+    ballot_path = tmp_path / "ballots_ml.xlsx"
+    pd.DataFrame(
+        [
+            ["Precinct", "Mayor\nGeneral"],
+            ["P1", "Alice\nSmith"],
+            ["P1", "Bob"],
+        ]
+    ).to_excel(ballot_path, index=False, header=False)
+    df_ml = aggregate_ess_xlsx_cvr(ballot_path, source_r2_key="raw/test/multiline.xlsx")
+    assert set(df_ml["contest_name"]) == {"Mayor General"}
+    assert set(df_ml["selection_name"]) == {"Alice Smith", "Bob"}
+    assert int(df_ml["votes"].sum()) == 2
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("CandidacyID_To_Name_bad.json", b"{not-valid-json")
+        zf.write(ballot_path, arcname="ballots_ml.xlsx")
+    df_zip = aggregate_cvr_zip_bytes(
+        zbuf.getvalue(), source_r2_key="raw/test/bad_lookup.zip", vendor_format="ess_cvr_xlsx"
+    )
+    assert int(df_zip["votes"].sum()) == 2
+
+
+def test_oracle_blocks_part_suffix_variants() -> None:
+    part_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__riverside__Election_Data_Nov_2020_1.zip.part009"
+    )
+    with pytest.raises(ValueError, match="quarantined"):
+        assert_cvr_source_allowed(part_key)

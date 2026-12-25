@@ -43,6 +43,8 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
+    lookup_known_mirror_entry,
+    strip_part_suffix,
 )
 
 CVR_CANONICAL_COLUMNS: tuple[str, ...] = (
@@ -191,6 +193,13 @@ CVR_META_CONTEST_RE = re.compile(
     r"ballots?|"
     r"ballot[\s_]?type(?:[\s_]?id)?|"
     r"choice[\s_]?name|"
+    r"audit[\s_]?board[\s_]?selection|"
+    r"choice[\s_]?per[\s_]?voting[\s_]?computer|"
+    r"votes[\s_]?for[\s_]?winner|"
+    r"time[\s_]?of[\s_]?submission|"
+    r"random[\s_]?number|"
+    r"db[\s_]?id|"
+    r".*cumulative|"
     r".*__votes|"
     r".*(?:ballot[\s_]?id|cvr[\s_]?(?:num|number|id)|tabulator[\s_]?(?:cvr|num|id)|"
     r"row[\s_]?num(?:ber)?|audit[\s_]?num(?:ber)?|record[\s_]?id|imprinted[\s_]?id|"
@@ -199,6 +208,20 @@ CVR_META_CONTEST_RE = re.compile(
     r")$",
     re.IGNORECASE,
 )
+
+_EXCEL_FORMULA_RE = re.compile(r'^=\s*"(.*)"$', re.DOTALL)
+_RCV_CONTEST_RE = re.compile(r"\b(?:rcv|ranked[\s\-]?choice|rank)\b", re.IGNORECASE)
+_CUMULATIVE_CONTEST_RE = re.compile(r"\bcumulative\b", re.IGNORECASE)
+
+
+def _unwrap_excel_formula(val: str) -> str:
+    """Strip Excel string formula wrappers such as ``=\"1\"`` -> ``1``."""
+    s = (val or "").strip()
+    if s.startswith("="):
+        m = _EXCEL_FORMULA_RE.match(s)
+        if m:
+            return m.group(1).replace('""', '"').strip()
+    return s
 
 
 def is_cvr_meta_column(name: str) -> bool:
@@ -303,17 +326,19 @@ def assert_cvr_source_allowed(
     """Fail closed on known mislabeled mirrors or PII-restricted CVR inputs."""
     if allow_quarantined:
         return
-    if source_r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
-        verdict = KNOWN_MISLABELED_MIRROR_KEYS[source_r2_key][0]
-        raise ValueError(f"Refusing quarantined mirror key {source_r2_key!r}: {verdict}")
-    if source_r2_key in KNOWN_MANUAL_REVIEW_GATES:
-        verdict = KNOWN_MANUAL_REVIEW_GATES[source_r2_key][0]
-        raise ValueError(f"Refusing manual-review gated key {source_r2_key!r}: {verdict}")
-    if extra_quarantine_keys and source_r2_key in extra_quarantine_keys:
-        raise ValueError(
-            f"Refusing audit-quarantined key {source_r2_key!r}: "
-            f"{extra_quarantine_keys[source_r2_key]}"
+    known = lookup_known_mirror_entry(source_r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+    if known is not None:
+        raise ValueError(f"Refusing quarantined mirror key {source_r2_key!r}: {known[0]}")
+    gate = lookup_known_mirror_entry(source_r2_key, KNOWN_MANUAL_REVIEW_GATES)
+    if gate is not None:
+        raise ValueError(f"Refusing manual-review gated key {source_r2_key!r}: {gate[0]}")
+    if extra_quarantine_keys:
+        base_key = strip_part_suffix(source_r2_key)
+        extra_reason = extra_quarantine_keys.get(source_r2_key) or extra_quarantine_keys.get(
+            base_key
         )
+        if extra_reason is not None:
+            raise ValueError(f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}")
     if license_class == "private_browser_or_terms_restricted":
         raise ValueError(f"Refusing PII-restricted CVR input {source_r2_key!r}")
     ql = (quarantine_reason or "").lower()
@@ -453,11 +478,11 @@ def aggregate_dominion_4row_csv(
         min(4, len(parsed_head) - 1),
     )
 
-    r0 = parsed_head[0]
-    r1 = parsed_head[1]
-    r2 = parsed_head[2] if meta_idx > 2 else []
-    r3 = parsed_head[3] if meta_idx > 3 else []
-    meta_row = parsed_head[meta_idx]
+    r0 = [_unwrap_excel_formula(c) for c in parsed_head[0]]
+    r1 = [_unwrap_excel_formula(c) for c in parsed_head[1]]
+    r2 = [_unwrap_excel_formula(c) for c in parsed_head[2]] if meta_idx > 2 else []
+    r3 = [_unwrap_excel_formula(c) for c in parsed_head[3]] if meta_idx > 3 else []
+    meta_row = [_unwrap_excel_formula(c) for c in parsed_head[meta_idx]]
 
     eff_election = election_label or (r0[0].strip() if r0 else "")
     meta_norm = [c.strip().lower() for c in meta_row]
@@ -495,37 +520,102 @@ def aggregate_dominion_4row_csv(
         party = r3[i].strip() if i < len(r3) else ""
         metas.append(_DominionColMeta(idx=i, contest=contest, choice=choice, party=party))
 
-    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, str | None]] = Counter()
+    rcv_contests: set[str] = {m.contest for m in metas if _RCV_CONTEST_RE.search(m.contest)}
 
     def _consume_row(row: list[str]) -> None:
         if not row:
             return
-        prec = row[prec_idx].strip() if prec_idx is not None and prec_idx < len(row) else ""
-        btype = row[btype_idx].strip() if btype_idx is not None and btype_idx < len(row) else ""
+        prec = (
+            _unwrap_excel_formula(row[prec_idx])
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _unwrap_excel_formula(row[btype_idx])
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        ranks_on_ballot: dict[str, set[str]] = defaultdict(set)
         for m in metas:
             if m.idx >= len(row):
                 continue
-            val = row[m.idx].strip()
+            val = _unwrap_excel_formula(row[m.idx])
             low = val.lower()
-            if not low or low == "0":
+            if not low or low == "0" or (val.isdigit() and int(val) == 0):
                 continue
             ch_low = m.choice.lower()
             is_over = ch_low in _OVERVOTE_TOKENS or low in _OVERVOTE_TOKENS
             is_under = ch_low in _UNDERVOTE_TOKENS or low in _UNDERVOTE_TOKENS
             is_wi = bool(_WRITEIN_RE.search(m.choice) or _WRITEIN_RE.search(val))
-            if low in _ACTIVE_MARK_TOKENS or is_over or is_under:
-                key = (prec, btype, m.contest, m.choice or val, m.party, is_over, is_under, is_wi)
-                counts[key] += 1
-            elif val.isdigit() and int(val) <= 10:
-                # Multi-mark rank or vote count within a single ballot is small (<=10);
-                # never sum giant IDs/serials accidentally caught in a cell.
-                key = (prec, btype, m.contest, m.choice, m.party, is_over, is_under, is_wi)
-                counts[key] += int(val)
+            if is_over or is_under:
+                key = (
+                    prec,
+                    btype,
+                    m.contest,
+                    m.choice or val,
+                    m.party,
+                    is_over,
+                    is_under,
+                    is_wi,
+                    None,
+                )
+                raw_counts[key] += 1
+            elif val.isdigit() and 0 < int(val) <= 10:
+                norm_digit = str(int(val))
+                ranks_on_ballot[m.contest].add(norm_digit)
+                key = (
+                    prec,
+                    btype,
+                    m.contest,
+                    m.choice or val,
+                    m.party,
+                    False,
+                    False,
+                    is_wi,
+                    norm_digit,
+                )
+                raw_counts[key] += 1
+            elif low in _ACTIVE_MARK_TOKENS:
+                key = (prec, btype, m.contest, m.choice or val, m.party, False, False, is_wi, None)
+                raw_counts[key] += 1
+        for cname, rset in ranks_on_ballot.items():
+            if len(rset) >= 2 and not _CUMULATIVE_CONTEST_RE.search(cname):
+                rcv_contests.add(cname)
 
     for row in parsed_head[meta_idx + 1 :]:
         _consume_row(row)
     for row in csv.reader(line_iter, delimiter=eff_delim):
         _consume_row(row)
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for (
+        prec,
+        btype,
+        contest,
+        choice,
+        party,
+        is_over,
+        is_under,
+        is_wi,
+        digit_val,
+    ), occ in raw_counts.items():
+        if digit_val is None:
+            counts[(prec, btype, contest, choice, party, is_over, is_under, is_wi)] += occ
+        elif contest in rcv_contests:
+            eff_btype = f"{btype}|rcv_rank_{digit_val}" if btype else f"rcv_rank_{digit_val}"
+            counts[(prec, eff_btype, contest, choice, party, is_over, is_under, is_wi)] += occ
+        elif _CUMULATIVE_CONTEST_RE.search(contest):
+            counts[(prec, btype, contest, choice, party, is_over, is_under, is_wi)] += occ * int(
+                digit_val
+            )
+        elif digit_val == "1":
+            counts[(prec, btype, contest, choice, party, is_over, is_under, is_wi)] += occ
+        else:
+            # Non-cumulative digit 2..10 without explicit RCV label: still count as 1 vote per mark,
+            # never inflate by multiplying by rank value!
+            eff_btype = f"{btype}|rcv_rank_{digit_val}" if btype else f"rcv_rank_{digit_val}"
+            counts[(prec, eff_btype, contest, choice, party, is_over, is_under, is_wi)] += occ
 
     return _rows_from_counter(
         counts,
@@ -546,7 +636,7 @@ _CONTINUATION_HEADER_RE = re.compile(
 _DOMINION_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 _CVR_LOOKUP_MEMBER_RE = re.compile(
     r"(?:candidacy[\s_]?id[\s_]?to[\s_]?name|candidate[\s_]?id[\s_]?to[\s_]?name|"
-    r"lookup[\s_]?table|id[\s_]?mapping)(?:\.(?:xlsx|xls|csv|tsv|json))?$",
+    r"lookup[\s_]?table|id[\s_]?mapping)[^/]*\.(?:xlsx|xls|xlsm|csv|tsv|json)$",
     re.IGNORECASE,
 )
 
@@ -574,14 +664,48 @@ def _normalize_lookup_id(val: str) -> str:
     return cleaned
 
 
+def _lookup_from_json_obj(doc: Any) -> dict[str, str]:
+    """Extract a ``CandidacyID -> CandidateName`` map from a JSON dict or list."""
+    if isinstance(doc, dict):
+        if isinstance(doc.get("List"), list):
+            return _lookup_from_json_obj(doc["List"])
+        direct: dict[str, str] = {}
+        for k, v in doc.items():
+            cid = _normalize_lookup_id(str(k))
+            if isinstance(v, str) and cid and v.strip():
+                direct[cid] = v.strip()
+            elif isinstance(v, dict):
+                name = str(
+                    v.get("DefaultBallotName")
+                    or v.get("BallotName")
+                    or v.get("CandidateName")
+                    or v.get("DisplayName")
+                    or v.get("Name")
+                    or ""
+                ).strip()
+                if cid and name:
+                    direct[cid] = name
+        return direct
+    if isinstance(doc, list):
+        items = [it for it in doc if isinstance(it, dict)]
+        if not items:
+            return {}
+        return load_candidacy_id_lookup(pd.DataFrame(items))
+    return {}
+
+
 def load_candidacy_id_lookup(source: Path | bytes | bytearray | pd.DataFrame) -> dict[str, str]:
-    """Load a ``CandidacyID -> CandidateName`` lookup table from XLSX, CSV/TSV, or DataFrame."""
+    """Load a ``CandidacyID -> CandidateName`` lookup from XLSX, CSV/TSV, JSON, or DataFrame."""
     df: pd.DataFrame | None = None
     if isinstance(source, pd.DataFrame):
         df = source.copy()
     elif isinstance(source, Path):
-        if source.suffix.lower() in (".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"):
+        suf = source.suffix.lower()
+        if suf in (".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"):
             df = read_excel_calamine(source, dtype=str)
+        elif suf == ".json":
+            doc = json.loads(decode_text_bytes(source.read_bytes()))
+            return _lookup_from_json_obj(doc)
         else:
             text = decode_text_bytes(source.read_bytes())
             lines = [ln for ln in text.splitlines() if ln.strip()]
@@ -600,6 +724,9 @@ def load_candidacy_id_lookup(source: Path | bytes | bytearray | pd.DataFrame) ->
                 df = read_excel_calamine(tmp_path, dtype=str)
             finally:
                 tmp_path.unlink(missing_ok=True)
+        elif raw.lstrip().startswith((b"{", b"[")):
+            doc = json.loads(decode_text_bytes(raw))
+            return _lookup_from_json_obj(doc)
         else:
             text = decode_text_bytes(raw)
             lines = [ln for ln in text.splitlines() if ln.strip()]
@@ -647,8 +774,27 @@ def apply_candidacy_id_lookup(df: pd.DataFrame, lookup: dict[str, str]) -> pd.Da
     """Map numeric ``selection_name`` candidacy IDs to real candidate names when present."""
     if df.empty or not lookup or "selection_name" not in df.columns:
         return df
+    norm_lookup: dict[str, str] = {}
+    for raw_k, raw_v in lookup.items():
+        nk = _normalize_lookup_id(str(raw_k))
+        if nk:
+            norm_lookup[nk] = raw_v
+            if nk.isdigit():
+                norm_lookup.setdefault(nk.lstrip("0") or "0", raw_v)
+
+    def _resolve(val: Any) -> str:
+        s = str(val)
+        nk = _normalize_lookup_id(s)
+        if nk in norm_lookup:
+            return norm_lookup[nk]
+        if nk.isdigit():
+            stripped = nk.lstrip("0") or "0"
+            if stripped in norm_lookup:
+                return norm_lookup[stripped]
+        return s
+
     out = df.copy()
-    mapped = out["selection_name"].map(lambda v: lookup.get(_normalize_lookup_id(str(v)), str(v)))
+    mapped = out["selection_name"].map(_resolve)
     out["selection_name"] = mapped
     if "is_writein" in out.columns:
         out["is_writein"] = out["is_writein"].astype(bool) | mapped.map(
@@ -689,7 +835,7 @@ def aggregate_ess_flat_csv(
         (i for i, r in enumerate(parsed_head[:5]) if sum(1 for c in r if c.strip()) >= 2),
         0,
     )
-    header = parsed_head[hdr_idx]
+    header = [_unwrap_excel_formula(c) for c in parsed_head[hdr_idx]]
     norm = [c.strip().lower() for c in header]
     prec_idx = next((i for i, c in enumerate(norm) if "precinct" in c), None)
     btype_idx = next(
@@ -720,42 +866,27 @@ def aggregate_ess_flat_csv(
     if not contest_cols:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    # Buffer a bounded sample of data rows to detect binary 0/1 indicator matrices (e.g.
-    # Burlington NJ) so non-selected "0" cells are never tallied as votes for candidate "0".
     csv_iter = csv.reader(line_iter, delimiter=eff_delim)
-    sample_rows: list[list[str]] = list(parsed_head[hdr_idx + 1 :])
-    for _ in range(200):
-        try:
-            sample_rows.append(next(csv_iter))
-        except StopIteration:
-            break
-
-    seen_vals: set[str] = set()
-    for row in sample_rows:
-        for i, _ in contest_cols:
-            if i < len(row):
-                v = row[i].strip()
-                if v:
-                    seen_vals.add(v.lower())
-    non_special_vals = seen_vals - _UNDERVOTE_TOKENS - _OVERVOTE_TOKENS
-    is_binary_matrix = (
-        bool(non_special_vals) and non_special_vals <= {"0", "1"} and ("0" in non_special_vals)
-    )
-
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
 
     def _consume_row(row: list[str]) -> None:
         if not row:
             return
-        prec = row[prec_idx].strip() if prec_idx is not None and prec_idx < len(row) else ""
-        btype = row[btype_idx].strip() if btype_idx is not None and btype_idx < len(row) else ""
+        prec = (
+            _unwrap_excel_formula(row[prec_idx])
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _unwrap_excel_formula(row[btype_idx])
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
         for i, c_name in contest_cols:
-            val = row[i].strip() if i < len(row) else ""
+            val = _unwrap_excel_formula(row[i]) if i < len(row) else ""
             if not val:
                 # Empty cell in a wide ES&S matrix means contest not on this ballot style;
                 # NEVER fabricate an undervote!
-                continue
-            if is_binary_matrix and val == "0":
                 continue
             low = val.lower()
             is_under = low in _UNDERVOTE_TOKENS
@@ -764,10 +895,39 @@ def aggregate_ess_flat_csv(
             sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else val)
             counts[(prec, btype, c_name, sel, "", is_over, is_under, is_wi)] += 1
 
-    for row in sample_rows:
+    for row in parsed_head[hdr_idx + 1 :]:
         _consume_row(row)
     for row in csv_iter:
         _consume_row(row)
+
+    # Per-contest binary 0/1 indicator matrix detector across ALL rows (never a 200-row sample
+    # and never triggering on "Yes"/"No" ballot measures).
+    non_special_by_contest: dict[str, Counter[str]] = defaultdict(Counter)
+    for (_, _, cname, sname, _, is_over, is_under, _), v in counts.items():
+        if is_over or is_under:
+            continue
+        non_special_by_contest[cname][sname.strip()] += v
+
+    binary_zero_contests: set[str] = set()
+    for cname, val_counts in non_special_by_contest.items():
+        total_n = sum(val_counts.values())
+        zero_n = val_counts.get("0", 0)
+        if total_n <= 0 or zero_n <= 0:
+            continue
+        bin_n = zero_n + val_counts.get("1", 0)
+        if bin_n == total_n or ((bin_n / total_n) >= 0.95 and (zero_n / total_n) >= 0.30):
+            binary_zero_contests.add(cname)
+
+    if binary_zero_contests:
+        counts = Counter(
+            {
+                k: v
+                for k, v in counts.items()
+                if not (
+                    k[2] in binary_zero_contests and not k[5] and not k[6] and k[3].strip() == "0"
+                )
+            }
+        )
 
     return _rows_from_counter(
         counts,
@@ -810,21 +970,66 @@ def _iter_contest_entries(contest: ET.Element) -> Iterable[ET.Element]:
             yield child
 
 
+def _elem_attr_ci(elem: ET.Element, *names: str) -> str:
+    targets = {n.lower() for n in names}
+    for k, v in elem.attrib.items():
+        if _strip_ns(k).lower() in targets:
+            val = (v or "").strip()
+            if val:
+                return val
+    return ""
+
+
+def _select_active_cvr_snapshot(cvr: ET.Element) -> ET.Element:
+    """Select the single active ``<CVRSnapshot>`` inside ``<CVR>`` to prevent double-counting."""
+    snapshots = [el for el in cvr.iter() if _strip_ns(el.tag).lower() == "cvrsnapshot"]
+    if not snapshots:
+        return cvr
+    current_snap_id = _elem_attr_ci(cvr, "currentsnapshotid")
+    if not current_snap_id:
+        for el in cvr.iter():
+            if _strip_ns(el.tag).lower() == "currentsnapshotid" and (el.text or "").strip():
+                current_snap_id = el.text.strip()
+                break
+    if current_snap_id:
+        for snap in snapshots:
+            if _elem_attr_ci(snap, "objectid", "id") == current_snap_id:
+                return snap
+
+    def _snap_type(snap: ET.Element) -> str:
+        t = _elem_attr_ci(snap, "type")
+        if t:
+            return t.lower()
+        for ch in snap:
+            if _strip_ns(ch.tag).lower() == "type" and (ch.text or "").strip():
+                return ch.text.strip().lower()
+        return ""
+
+    mod_snaps = [s for s in snapshots if _snap_type(s) == "modified"]
+    if mod_snaps:
+        return mod_snaps[-1]
+    orig_snaps = [s for s in snapshots if _snap_type(s) == "original"]
+    if orig_snaps:
+        return orig_snaps[0]
+    return snapshots[-1]
+
+
 def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
     """Extract ``(selection_name, is_writein, vote_count)`` from a Hart/NIST selection node.
 
     Honors explicit voted indicators (``Value``, ``IsVote``, ``HasIndication``,
-    ``SelectionPosition/NumberVotes``) so unvoted ``<Value>0</Value>`` options are never counted,
-    while preserving backward compatibility for flat NIST ``<CVRContestSelection>`` nodes that
-    omit explicit indicators.
+    ``IsAllocable``, ``SelectionPosition/NumberVotes``) on both element children and attributes
+    so unvoted or non-allocable options are never counted, while preserving backward compatibility
+    for flat NIST ``<CVRContestSelection>`` nodes that omit explicit indicators.
     """
-    display_name = (sel_elem.attrib.get("name") or "").strip()
-    fallback_id = (sel_elem.attrib.get("id") or "").strip()
+    display_name = _elem_attr_ci(sel_elem, "name")
+    fallback_id = _elem_attr_ci(sel_elem, "contestselectionid", "selectionid", "optionid", "id")
     is_wi = False
     has_indicator = False
     direct_value: str | None = None
     direct_is_vote: str | None = None
     direct_has_ind: str | None = None
+    direct_is_alloc: str | None = None
     direct_num_votes: str | None = None
     pos_elems: list[ET.Element] = []
 
@@ -839,49 +1044,71 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
         elif ak == "hasindication":
             has_indicator = True
             direct_has_ind = attr_v
+        elif ak == "isallocable":
+            has_indicator = True
+            direct_is_alloc = attr_v
         elif ak == "numbervotes":
             has_indicator = True
             direct_num_votes = attr_v
         elif ak == "iswritein" and (attr_v or "").strip().lower() in _TRUTHY_VOTE_TOKENS:
             is_wi = True
 
-    for ssub in sel_elem.iter():
-        if ssub is sel_elem:
-            continue
-        sst = _strip_ns(ssub.tag).lower()
-        txt = (ssub.text or "").strip()
-        if sst in ("name", "description", "text") and txt:
-            if not display_name:
-                display_name = txt
-        elif sst in ("selectionid", "optionid", "id") and txt:
-            if not fallback_id:
-                fallback_id = txt
-        elif sst == "selectionposition":
-            pos_elems.append(ssub)
-            has_indicator = True
-        elif sst == "value":
-            has_indicator = True
-            direct_value = txt
-        elif sst == "isvote":
-            has_indicator = True
-            direct_is_vote = txt
-        elif sst == "hasindication":
-            has_indicator = True
-            direct_has_ind = txt
-        elif sst == "numbervotes":
-            has_indicator = True
-            if direct_num_votes is None:
-                direct_num_votes = txt
-        elif sst in ("iswritein", "writein") and txt.lower() in _TRUTHY_VOTE_TOKENS:
-            is_wi = True
-        elif sst == "writeindata":
-            is_wi = True
+    def _walk_sel(node: ET.Element) -> None:
+        nonlocal display_name, fallback_id, is_wi, has_indicator
+        nonlocal direct_value, direct_is_vote, direct_has_ind, direct_is_alloc, direct_num_votes
+        for ssub in node:
+            sst = _strip_ns(ssub.tag).lower()
+            txt = (ssub.text or "").strip()
+            if sst == "selectionposition":
+                pos_elems.append(ssub)
+                has_indicator = True
+                continue
+            if sst in ("name", "description", "text") and txt:
+                if not display_name:
+                    display_name = txt
+            elif sst in ("contestselectionid", "selectionid", "optionid", "id") and txt:
+                if not fallback_id:
+                    fallback_id = txt
+            elif sst == "value":
+                has_indicator = True
+                direct_value = txt
+            elif sst == "isvote":
+                has_indicator = True
+                direct_is_vote = txt
+            elif sst == "hasindication":
+                has_indicator = True
+                direct_has_ind = txt
+            elif sst == "isallocable":
+                has_indicator = True
+                direct_is_alloc = txt
+            elif sst == "numbervotes":
+                has_indicator = True
+                if direct_num_votes is None:
+                    direct_num_votes = txt
+            elif sst in ("iswritein", "writein") and txt.lower() in _TRUTHY_VOTE_TOKENS:
+                is_wi = True
+            elif sst == "writeindata":
+                is_wi = True
+            if len(ssub):
+                _walk_sel(ssub)
+
+    _walk_sel(sel_elem)
 
     s_name = display_name or fallback_id
     is_wi = is_wi or bool(_WRITEIN_RE.search(s_name))
+    if not s_name and is_wi:
+        s_name = "WRITE-IN"
 
     if not has_indicator:
         return s_name, is_wi, (1 if s_name else 0)
+
+    # Selection-level explicit falsy overrides any NumberVotes/child position tally.
+    if (
+        (direct_is_alloc is not None and direct_is_alloc.strip().lower() in _FALSY_VOTE_TOKENS)
+        or (direct_has_ind is not None and direct_has_ind.strip().lower() in _FALSY_VOTE_TOKENS)
+        or (direct_is_vote is not None and direct_is_vote.strip().lower() in _FALSY_VOTE_TOKENS)
+    ):
+        return s_name, is_wi, 0
 
     if pos_elems:
         pos_votes = 0
@@ -889,7 +1116,20 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
             p_num: str | None = None
             p_ind: str | None = None
             p_is_vote: str | None = None
+            p_is_alloc: str | None = None
+            for attr_k, attr_v in pos.attrib.items():
+                ak = _strip_ns(attr_k).lower()
+                if ak == "numbervotes":
+                    p_num = attr_v
+                elif ak == "hasindication":
+                    p_ind = attr_v
+                elif ak == "isvote":
+                    p_is_vote = attr_v
+                elif ak == "isallocable":
+                    p_is_alloc = attr_v
             for psub in pos.iter():
+                if psub is pos:
+                    continue
                 pst = _strip_ns(psub.tag).lower()
                 ptxt = (psub.text or "").strip()
                 if pst == "numbervotes":
@@ -898,12 +1138,22 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
                     p_ind = ptxt
                 elif pst == "isvote":
                     p_is_vote = ptxt
-            if p_num is not None:
-                pos_votes += _parse_nonneg_int(p_num)
-            elif p_ind is not None and p_ind.lower() in _TRUTHY_VOTE_TOKENS:
-                pos_votes += 1
-            elif p_is_vote is not None and p_is_vote.lower() in _TRUTHY_VOTE_TOKENS:
-                pos_votes += 1
+                elif pst == "isallocable":
+                    p_is_alloc = ptxt
+            if (
+                (p_is_alloc is not None and p_is_alloc.strip().lower() in _FALSY_VOTE_TOKENS)
+                or (p_ind is not None and p_ind.strip().lower() in _FALSY_VOTE_TOKENS)
+                or (p_is_vote is not None and p_is_vote.strip().lower() in _FALSY_VOTE_TOKENS)
+            ):
+                continue
+            num_val = _parse_nonneg_int(p_num) if p_num is not None else 0
+            has_pos_ind = (
+                (p_ind is not None and p_ind.strip().lower() in _TRUTHY_VOTE_TOKENS)
+                or (p_is_vote is not None and p_is_vote.strip().lower() in _TRUTHY_VOTE_TOKENS)
+                or num_val > 0
+            )
+            if has_pos_ind:
+                pos_votes += num_val if p_num is not None else 1
         return s_name, is_wi, pos_votes
 
     if direct_num_votes is not None:
@@ -940,13 +1190,25 @@ def aggregate_nist_or_hart_xml(
             continue
         prec = ""
         btype = ""
-        for child in cvr.iter():
-            t = _strip_ns(child.tag).lower()
-            if t in ("precinct", "gpunitid", "precinctsplit") and (child.text or "").strip():
-                prec = prec or child.text.strip()
-            elif t in ("ballottype", "ballotstyleid", "batchid") and (child.text or "").strip():
-                btype = btype or child.text.strip()
-        for contest in cvr.iter():
+        for child in cvr:
+            ct = _strip_ns(child.tag).lower()
+            if ct == "cvrsnapshot":
+                continue
+            for node in child.iter():
+                t = _strip_ns(node.tag).lower()
+                if t in ("precinct", "gpunitid", "precinctsplit") and (node.text or "").strip():
+                    prec = prec or node.text.strip()
+                elif t in ("ballottype", "ballotstyleid", "batchid") and (node.text or "").strip():
+                    btype = btype or node.text.strip()
+        active_snap = _select_active_cvr_snapshot(cvr)
+        if active_snap is not cvr:
+            for node in active_snap.iter():
+                t = _strip_ns(node.tag).lower()
+                if t in ("precinct", "gpunitid", "precinctsplit") and (node.text or "").strip():
+                    prec = prec or node.text.strip()
+                elif t in ("ballottype", "ballotstyleid", "batchid") and (node.text or "").strip():
+                    btype = btype or node.text.strip()
+        for contest in active_snap.iter():
             if _strip_ns(contest.tag).lower() not in ("cvrcontest", "contest"):
                 continue
             c_display = ""
@@ -956,11 +1218,11 @@ def aggregate_nist_or_hart_xml(
                 st = _strip_ns(sub.tag).lower()
                 if st in ("name", "description") and (sub.text or "").strip():
                     c_display = c_display or sub.text.strip()
-                elif st == "contestid" and (sub.text or "").strip():
+                elif st in ("contestid", "id") and (sub.text or "").strip():
                     c_id = c_id or sub.text.strip()
                 elif st in ("cvrcontestselection", "selection", "option"):
                     s_name, is_wi, n_votes = _extract_xml_selection_votes(sub)
-                    if n_votes > 0:
+                    if n_votes > 0 and s_name:
                         sels.append((s_name, False, False, is_wi, n_votes))
                 elif st == "overvotes":
                     n_over = _parse_nonneg_int(sub.text)
@@ -1105,7 +1367,8 @@ def aggregate_dominion_json_cvr(
     p_map = precinct_lookup or {}
     cg_map = counting_group_lookup or {}
 
-    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = Counter()
+    ranks_by_contest: dict[str, set[int]] = defaultdict(set)
     sessions: list[dict[str, Any]] = []
     if isinstance(obj, dict):
         if isinstance(obj.get("Sessions"), list):
@@ -1118,6 +1381,8 @@ def aggregate_dominion_json_cvr(
         sessions = [s for s in obj if isinstance(s, dict)]
 
     for sess in sessions:
+        if sess.get("IsCurrent") is False:
+            continue
         cg_id = str(sess.get("CountingGroupId") or sess.get("SessionType") or "")
         btype = cg_map.get(cg_id, cg_id)
         ballot_state = sess.get("Modified") or sess.get("Original") or sess
@@ -1145,9 +1410,13 @@ def aggregate_dominion_json_cvr(
                 overvotes = int(contest.get("Overvotes") or 0)
                 undervotes = int(contest.get("Undervotes") or 0)
                 if overvotes > 0:
-                    counts[(prec, btype, cname, "OVERVOTE", "", True, False, False)] += overvotes
+                    raw_counts[(prec, btype, cname, "OVERVOTE", "", True, False, False, None)] += (
+                        overvotes
+                    )
                 if undervotes > 0:
-                    counts[(prec, btype, cname, "UNDERVOTE", "", False, True, False)] += undervotes
+                    raw_counts[(prec, btype, cname, "UNDERVOTE", "", False, True, False, None)] += (
+                        undervotes
+                    )
                 for mark in contest.get("Marks") or ():
                     if not isinstance(mark, dict):
                         continue
@@ -1160,7 +1429,42 @@ def aggregate_dominion_json_cvr(
                         or mark.get("IsWriteIn")
                         or _WRITEIN_RE.search(sel_name)
                     )
-                    counts[(prec, btype, cname, sel_name, "", False, False, is_wi)] += 1
+                    raw_rank = mark.get("Rank")
+                    rank_val: int | None = None
+                    if raw_rank is not None and not isinstance(raw_rank, bool):
+                        try:
+                            parsed_r = int(raw_rank)
+                            if parsed_r > 0:
+                                rank_val = parsed_r
+                                ranks_by_contest[cname].add(parsed_r)
+                        except (TypeError, ValueError):
+                            pass
+                    raw_counts[
+                        (prec, btype, cname, sel_name, "", False, False, is_wi, rank_val)
+                    ] += 1
+
+    multi_rank_contests = {
+        cname
+        for cname, rset in ranks_by_contest.items()
+        if len(rset) > 1 or any(r > 1 for r in rset) or _RCV_CONTEST_RE.search(cname)
+    }
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for (
+        prec,
+        btype,
+        cname,
+        sel_name,
+        party,
+        is_over,
+        is_under,
+        is_wi,
+        rank_val,
+    ), occ in raw_counts.items():
+        if rank_val is not None and cname in multi_rank_contests:
+            eff_btype = f"{btype}|rcv_rank_{rank_val}" if btype else f"rcv_rank_{rank_val}"
+        else:
+            eff_btype = btype
+        counts[(prec, eff_btype, cname, sel_name, party, is_over, is_under, is_wi)] += occ
 
     return _rows_from_counter(
         counts,
@@ -1314,7 +1618,7 @@ def aggregate_ess_xlsx_cvr(
         if df.empty:
             continue
         buf = io.StringIO()
-        df.fillna("").to_csv(buf, index=False, header=False)
+        df.fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(buf, index=False, header=False)
         csv_lines = buf.getvalue().splitlines()
         if _sheet_looks_dominion_4row(csv_lines):
             part = aggregate_dominion_4row_csv(
@@ -1432,7 +1736,10 @@ def aggregate_cvr_zip_bytes(
             if nl.endswith("/") or nl.startswith("__macosx/"):
                 continue
             if is_cvr_lookup_member(name):
-                candidacy_lookup.update(load_candidacy_id_lookup(zf.read(name)))
+                try:
+                    candidacy_lookup.update(load_candidacy_id_lookup(zf.read(name)))
+                except (ValueError, json.JSONDecodeError, OSError, UnicodeDecodeError):
+                    continue
         for name in zf.namelist():
             nl = name.lower()
             if nl.endswith("/") or nl.startswith("__macosx/"):
