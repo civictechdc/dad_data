@@ -72,35 +72,54 @@ ways AS (
   FROM numbers WHERE question IN ('turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_uocava', 'turnout_prov', 'turnout_oth')
   GROUP BY eavs_row_id, "Year", "State_Abbr", office_code
 ),
+-- With a number that is marked already, nobody can tell how many voters are left over. Overseas voters are too few to matter,
+-- and where they are marked, they are most often the voters by mail.
+marked_ways AS (
+  SELECT DISTINCT filed.eavs_row_id
+  FROM survey_numbers filed LEFT JOIN numbers ON numbers.eavs_row_id = filed.eavs_row_id AND numbers.question = filed.question
+  WHERE filed.question IN ('turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov') AND numbers.eavs_row_id IS NULL
+),
 offered AS (
   SELECT "Year", "State_Abbr", 2 * count(CASE WHEN early > 0 THEN 1 END) >= count(*) AS early, 2 * count(CASE WHEN by_mail > 0 THEN 1 END) >= count(*) AS by_mail,
-    2 * count(CASE WHEN all_mail > 0 THEN 1 END) >= count(*) AS all_mail
+    2 * count(CASE WHEN all_mail > 0 THEN 1 END) >= count(*) AS all_mail, count(CASE WHEN early > 0 THEN 1 END) = 0 AS nobody_early
   FROM ways WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
 ),
 left_over AS (
-  SELECT ways.*, ways.ballots - ways.added AS voters, offered.early AS early_offered, offered.by_mail AS mail_offered
+  SELECT ways.*, ways.ballots - ways.added AS voters, offered.early AS early_offered, offered.by_mail AS mail_offered,
+    ways."Year" <> 2020 AND ways.by_mail IS NOT NULL AND (ways.early IS NOT NULL OR offered.nobody_early) AS nothing_blank
   FROM ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
-  WHERE ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20 AND ways.office_code <> 'NA'
+  LEFT JOIN marked_ways ON marked_ways.eavs_row_id = ways.eavs_row_id
+  WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20 AND ways.office_code <> 'NA'
     AND (ways.early IS NOT NULL OR NOT offered.early) AND (ways.by_mail IS NOT NULL OR NOT offered.by_mail)
     AND (ways.all_mail IS NOT NULL OR NOT offered.all_mail)
 ),
 short AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", office_code, 'turnout_mail' AS question, by_mail AS number, voters FROM left_over WHERE mail_offered AND by_mail IS NOT NULL
+  SELECT eavs_row_id, "Year", "State_Abbr", office_code, 'turnout_ed' AS question, election_day AS number, ballots, voters FROM left_over WHERE nothing_blank
   UNION ALL
-  SELECT eavs_row_id, "Year", "State_Abbr", office_code, 'turnout_ev', early, voters FROM left_over WHERE early_offered AND early IS NOT NULL
+  SELECT eavs_row_id, "Year", "State_Abbr", office_code, 'turnout_mail', by_mail, ballots, voters FROM left_over WHERE mail_offered AND by_mail IS NOT NULL
+  UNION ALL
+  SELECT eavs_row_id, "Year", "State_Abbr", office_code, 'turnout_ev', early, ballots, voters FROM left_over WHERE early_offered AND early IS NOT NULL
 ),
--- Elections of the same kind where the office has two of them, or else all others.
-expected AS (
-  SELECT short.eavs_row_id, short.question, short.number, short.voters,
-    CASE WHEN count(CASE WHEN (other."Year" - short."Year") % 4 = 0 THEN 1 END) >= 2 THEN median(CASE WHEN (other."Year" - short."Year") % 4 = 0 THEN other.number END)
-      ELSE median(other.number) END AS usual_number
+-- What to expect: the elections four years before and after, or the middle of all others. 2020 is like no other election.
+other_surveys AS (
+  SELECT short.*, other.number AS other_number, abs(other."Year" - short."Year") = 4 AS is_next
   FROM short JOIN numbers other ON other."State_Abbr" = short."State_Abbr" AND other.office_code = short.office_code AND other.question = short.question AND other."Year" <> short."Year"
-  GROUP BY short.eavs_row_id, short.question, short.number, short.voters HAVING count(*) >= 2
+  WHERE other."Year" <> 2020
+),
+expected AS (
+  SELECT eavs_row_id, question, number, ballots, voters, other_number AS usual_number FROM other_surveys WHERE is_next
+  UNION ALL
+  SELECT eavs_row_id, question, number, ballots, voters, median(other_number)
+  FROM other_surveys GROUP BY eavs_row_id, question, number, ballots, voters HAVING count(*) >= 2
 ),
 readings AS (
   -- A way of voting far below usual, or mail voters far below the mail ballots counted, where about as many voters are left over.
   SELECT eavs_row_id, 'voters_left_over' AS reading, question, number, voters AS other_number
-  FROM expected WHERE usual_number >= 40 AND 4 * number < usual_number AND 2 * voters >= usual_number AND voters <= 2 * usual_number
+  FROM expected WHERE question <> 'turnout_ed' AND usual_number >= 40 AND 4 * number < usual_number AND 2 * voters >= usual_number AND voters <= 2 * usual_number
+  UNION
+  -- A fifth of all voters are left over, and one way of voting is below usual by that many.
+  SELECT eavs_row_id, 'voters_left_over', question, number, voters
+  FROM expected WHERE 5 * voters >= ballots AND 10 * voters >= 8 * (usual_number - number) AND 4 * voters <= 5 * (usual_number - number)
   UNION
   SELECT left_over.eavs_row_id, 'voters_left_over', 'turnout_mail', left_over.by_mail, left_over.voters
   FROM left_over JOIN numbers counted ON counted.eavs_row_id = left_over.eavs_row_id AND counted.question = 'mail_count'
@@ -117,6 +136,17 @@ readings AS (
   JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
   WHERE part.number > total.number
   GROUP BY total.eavs_row_id, total.question
+  UNION ALL
+  -- More than another answer allows, such as more ballots counted than came back.
+  SELECT part.eavs_row_id, 'above_its_limit', part.question, part.number, min(allowed.number)
+  FROM survey_limits limits JOIN numbers part ON part.question = limits.question
+  JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = limits.limit_question
+  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question = 'turnout_uocava'
+  JOIN voters ON voters.eavs_row_id = part.eavs_row_id
+  -- The tables already read 0 mail ballots sent or returned as no answer where the office counted some.
+  WHERE 10 * part.number >= 13 * (allowed.number + coalesce(write_in.number, 0)) + 200
+    AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(voters.mail_counted, voters.mail_returned), 0) = 0)))
+  GROUP BY part.eavs_row_id, part.question, part.number
   UNION ALL
   SELECT numbers.eavs_row_id, 'voters_as_places', numbers.question, numbers.number, voters.ballots
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id

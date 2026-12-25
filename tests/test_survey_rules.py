@@ -495,8 +495,9 @@ STEADY = {
             "mail_count",
             "mail_counted",
         ),
-        ({"mail_count": 6_800}, "mail_count", "mail_back"),
-        ({"mail_trans_tot": 3_000}, "mail_trans_tot", "mail_sent"),
+        # Each place entered twice, or only the election office.
+        ({"pollplace_tot": 30, "pollplace_ed_tot": 60, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
+        ({"pollplace_tot": 30, "pollplace_ed_tot": 1, "pollplace_ev_tot": 2}, "pollplace_ed_tot", "polling_places"),
         ({"mail_trans_tot": None, "mail_ret": 53_000, "mail_count": None}, "mail_ret", "mail_ballots"),
         ({"remov_tot": 0, "remov_death": 5}, "remov_tot", "removals"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),

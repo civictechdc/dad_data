@@ -143,6 +143,7 @@
     "survey-place-codes": {"kind": "dataset", "path": "sources/survey_place_codes.json", "object": "survey_place_codes", "catalogId": "urn:dad-data:dataset:survey_place_codes", "role": "source_record", "origin": "publisher"},
     "survey-corrections": {"kind": "dataset", "path": "sources/survey_corrections.json", "object": "survey_corrections", "catalogId": "urn:dad-data:dataset:survey_corrections", "role": "source_record", "origin": "publisher"},
     "survey-answers": {"kind": "dataset", "path": "sources/survey_answers.json", "object": "survey_answers", "catalogId": "urn:dad-data:dataset:survey_answers", "role": "source_record", "origin": "publisher"},
+    "survey-limits": {"kind": "dataset", "path": "sources/survey_limits.json", "object": "survey_limits", "catalogId": "urn:dad-data:dataset:survey_limits", "role": "source_record", "origin": "publisher"},
     "census-places": {"kind": "dataset", "path": "sources/census_places.json", "object": "census_places", "catalogId": "urn:dad-data:dataset:census_places", "role": "source_record", "origin": "publisher"},
     "presidential-votes": {"kind": "dataset", "path": "sources/presidential_votes.json", "object": "presidential_votes", "catalogId": "urn:dad-data:dataset:presidential_votes", "role": "source_record", "origin": "publisher"},
     "acs-commuting-county-2024": {"kind": "dataset", "path": "sources/acs_commuting_county_2024.json", "object": "acs_commuting_county_2024", "catalogId": "urn:dad-data:dataset:acs_commuting_county_2024", "role": "source_record", "origin": "publisher"},

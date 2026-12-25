@@ -186,6 +186,7 @@
     {"name": "survey_place_codes", "contractId": "urn:dad-data:contract:survey_place_codes", "version": "1.0.0"},
     {"name": "survey_corrections", "contractId": "urn:dad-data:contract:survey_corrections", "version": "1.0.0"},
     {"name": "survey_answers", "contractId": "urn:dad-data:contract:survey_answers", "version": "1.0.0"},
+    {"name": "survey_limits", "contractId": "urn:dad-data:contract:survey_limits", "version": "1.0.0"},
     {"name": "census_places", "contractId": "urn:dad-data:contract:census_places", "version": "1.0.0"},
     {"name": "presidential_votes", "contractId": "urn:dad-data:contract:presidential_votes", "version": "1.0.0"},
     {"name": "counties", "contractId": "urn:dad-data:contract:counties", "version": "1.0.0"},

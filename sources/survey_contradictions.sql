@@ -21,7 +21,9 @@ readings AS (
   UNION ALL
   SELECT eavs_row_id, 'mail_voters', turnout_mail, mail_count
   FROM counts
-  WHERE mail_count > 1000 AND 20 * turnout_mail < mail_count AND 2 * coalesce(turnout_allmail, 0) < mail_count
+  WHERE ballots > 0 AND "Year" >= 2008 AND mail_count >= 20 AND 10 * turnout_mail < mail_count AND 2 * coalesce(turnout_allmail, 0) < mail_count
+    -- Some offices count their voters by mail as early voters.
+    AND 10 * abs(turnout_mail + coalesce(turnout_ev, 0) - mail_count) > mail_count
   UNION ALL
   SELECT eavs_row_id, 'mail_counted', mail_count, mail_ret
   FROM counts
@@ -37,15 +39,6 @@ readings AS (
   FROM counts
   WHERE remov_tot = 0 AND coalesce(remov_moved, 0) + coalesce(remov_death, 0) + coalesce(remov_convic, 0) + coalesce(remov_novote, 0) > 0
   UNION ALL
-  -- A total of 0 with a part above 0 counts as no answer in the tables already.
-  SELECT eavs_row_id, 'mail_back', mail_count, mail_ret
-  FROM counts
-  WHERE mail_ret > 0 AND 10 * mail_count > 13 * mail_ret + 1000
-  UNION ALL
-  SELECT eavs_row_id, 'mail_sent', mail_ret, mail_trans_tot
-  FROM counts
-  WHERE mail_trans_tot > 0 AND 10 * mail_ret > 13 * mail_trans_tot + 1000
-  UNION ALL
   SELECT eavs_row_id, 'mail_ballots', mail_ret, ballots
   FROM counts
   WHERE 100 * mail_ret > 105 * ballots + 10000
@@ -53,6 +46,12 @@ readings AS (
   SELECT eavs_row_id, 'inactive_voters', regist_inctv, registered_voters
   FROM counts
   WHERE registered_voters >= 500 AND 10 * regist_inctv > 6 * registered_voters
+  UNION ALL
+  -- More places for one way of voting than in all, or a total that the places for Election Day and early voting leave far behind.
+  SELECT eavs_row_id, 'polling_places', greatest(pollplace_ed_tot, coalesce(pollplace_ev_tot, 0)), pollplace_tot
+  FROM counts
+  WHERE pollplace_ed_tot > 0 AND ((pollplace_tot > 0 AND 10 * greatest(pollplace_ed_tot, coalesce(pollplace_ev_tot, 0)) > 13 * pollplace_tot + 50)
+    OR ("Year" >= 2008 AND pollplace_tot >= 5 * (pollplace_ed_tot + coalesce(pollplace_ev_tot, 0)) + 5))
   UNION ALL
   -- Many offices write to every voter, and some more than once. So a number above the registered voters
   -- is only wrong where the total that it belongs to is wrong as well.
@@ -76,10 +75,10 @@ SELECT
       WHEN 'mail_voters' THEN regexp_like('turnout_mail', wrong.wrong_columns) OR regexp_like('mail_count', wrong.wrong_columns)
       WHEN 'mail_counted' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
       WHEN 'active_voters' THEN regexp_like('regist_actv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
-      WHEN 'mail_back' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
-      WHEN 'mail_sent' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('mail_trans_tot', wrong.wrong_columns)
       WHEN 'mail_ballots' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('turnout_tot', wrong.wrong_columns)
       WHEN 'removals' THEN regexp_like('remov_tot', wrong.wrong_columns)
+      WHEN 'polling_places' THEN regexp_like('pollplace_ed_tot', wrong.wrong_columns) OR regexp_like('pollplace_tot', wrong.wrong_columns)
+        OR regexp_like('pollplace_ev_tot', wrong.wrong_columns)
       WHEN 'inactive_voters' THEN regexp_like('regist_inctv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
       ELSE regexp_like('confnotc_unret', wrong.wrong_columns) OR regexp_like('confnotc_nochange', wrong.wrong_columns)
         OR regexp_like('regist_tot', wrong.wrong_columns)
