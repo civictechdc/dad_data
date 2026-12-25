@@ -1075,7 +1075,7 @@
       "A number here isn't a mistake that we found. It can be real, for example after a new law or a one-time cleanup of the voter list. We didn't ask the offices.",
       "The list isn't complete. It leaves out offices with fewer than five other surveys to compare with, small numbers, and questions about \"other\" kinds.",
       "Where several offices of a state are far from their other surveys in the same year, none of them is here for that question, because the state probably did something else that year.",
-      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here."
+      "Numbers that we mark as inconsistent (survey_inconsistent_numbers) or read as no answer (survey_unanswered_numbers) aren't here. Neither are numbers that another answer of the same office contradicts, such as fewer mail ballots sent back than counted."
     ],
     "publishers": [
       "eavs"
