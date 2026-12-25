@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Collection, Iterable, Mapping, Sequence
 import csv
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import gzip
 import hashlib
 import io
@@ -28,7 +29,6 @@ from r2_silver_intake.common import (
     ReceiptVisibility,
     assert_entity_grain_pii_clean,
     receipt_path_for,
-    stamp_parquet_receipt,
     verify_parquet_receipt,
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
@@ -61,6 +61,11 @@ from r2_silver_intake.intake.pii_policy import (
     normalize_policy_col_name,
 )
 from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
+from r2_silver_intake.intake.writers import (
+    sanitize_excluded_input_reasons,
+    sanitize_excluded_input_sha256,
+    stamp_parquet_receipt,
+)
 from r2_silver_intake.io_utils import (
     apply_default_file_mode,
     decode_text_bytes,
@@ -69,6 +74,7 @@ from r2_silver_intake.io_utils import (
 
 PARSER_VERSION: str = "2.0.0"
 PRIVATE_SILVER_PREFIX: str = "silver_private/v1"
+ARCHIVE_COMPLETION_MANIFEST_VERSION: str = "archive_completion_manifest.v1"
 DUCKDB_MAX_LINE_SIZE: int = 10_485_760
 
 _ARLO_SECTION_RE = re.compile(r"^\s*#{4,}\s*")
@@ -314,8 +320,9 @@ def is_output_fresh(
     expected_raw_shas: Mapping[str, str] | str,
     parser_version: str,
     visibility: ReceiptVisibility,
+    expected_excluded_sha256: Mapping[str, str] | None = None,
 ) -> bool:
-    """Strict staleness check keyed on ``(raw_sha256, parser_version, visibility)``."""
+    """Strict staleness check on raw/excluded SHA-256, parser_version, and visibility."""
     target = Path(parquet_path)
     if not target.is_file() or not receipt_path_for(target).is_file():
         return False
@@ -350,6 +357,22 @@ def is_output_fresh(
     if actual_raw is None:
         actual_raw = receipt.get("raw_sha256")
 
+    actual_excluded_raw = receipt.get("excluded_input_sha256")
+    if actual_excluded_raw is None:
+        act_excl: dict[str, str] = {}
+    else:
+        norm_act_excl = _normalize_sha_mapping(actual_excluded_raw)
+        if norm_act_excl is None or any(not v for v in norm_act_excl.values()):
+            return False
+        act_excl = norm_act_excl
+
+    if expected_excluded_sha256 is not None:
+        exp_excl = _normalize_sha_mapping(expected_excluded_sha256)
+        if exp_excl is None or any(not v for v in exp_excl.values()):
+            return False
+        if act_excl != exp_excl:
+            return False
+
     if isinstance(expected_raw_shas, Mapping):
         exp_map = _normalize_sha_mapping(expected_raw_shas)
         act_map = _normalize_sha_mapping(actual_raw)
@@ -357,14 +380,279 @@ def is_output_fresh(
             return False
         if any(not v for v in exp_map.values()):
             return False
-        return act_map == exp_map
+        combined_act = act_map | act_excl
+        if expected_excluded_sha256 is not None:
+            return act_map == exp_map or combined_act == exp_map
+        return combined_act == exp_map
 
     exp_str = str(expected_raw_shas or "").strip().lower()
     if not exp_str:
         return False
+    if expected_excluded_sha256 is None and act_excl:
+        return False
     if isinstance(actual_raw, str):
         return actual_raw.strip().lower() == exp_str
     return False
+
+
+def archive_completion_manifest_path(out_dir: Path, slug: str) -> Path:
+    """Return canonical path for an atomic per-archive completion manifest."""
+    clean_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(slug).strip()).strip("._") or "archive"
+    return Path(out_dir) / "_completion_manifests" / f"{clean_slug}.complete.json"
+
+
+def _strip_silver_v1_prefix(silver_r2_key: str) -> str:
+    key = str(silver_r2_key).strip().lstrip("/")
+    for prefix in ("silver/v1/", "silver_private/v1/"):
+        if key.startswith(prefix):
+            return key[len(prefix) :]
+    return key
+
+
+def _resolve_manifest_artifact_path(
+    silver_v1_root: Path,
+    art: Mapping[str, Any],
+) -> tuple[str, str, Path] | None:
+    """Resolve an artifact entry safely within ``silver_v1_root`` (rejecting path traversal)."""
+    silver_key = str(art.get("silver_r2_key") or "").strip()
+    rel_path = str(art.get("relative_path") or "").strip()
+    if not rel_path and silver_key:
+        rel_path = _strip_silver_v1_prefix(silver_key)
+    if not rel_path:
+        return None
+    if Path(rel_path).is_absolute():
+        return None
+    root_resolved = Path(silver_v1_root).resolve()
+    pq_path = (root_resolved / rel_path).resolve()
+    try:
+        norm_rel = pq_path.relative_to(root_resolved).as_posix()
+    except ValueError:
+        return None
+    if not silver_key:
+        silver_key = f"silver/v1/{norm_rel}"
+    return silver_key, norm_rel, pq_path
+
+
+def write_archive_completion_manifest(
+    manifest_path: Path,
+    *,
+    base_key: str,
+    category: str,
+    raw_sha256: Mapping[str, str] | str,
+    parser_version: str,
+    visibility: ReceiptVisibility,
+    silver_v1_root: Path,
+    artifacts: Sequence[Mapping[str, Any]],
+    skipped_members_by_reason: Mapping[str, int] | None = None,
+    processed_members: int = 0,
+    skipped_members: int = 0,
+    excluded_input_sha256: Mapping[str, str] | None = None,
+    excluded_input_reasons: Mapping[str, str] | None = None,
+    extra_meta: Mapping[str, Any] | None = None,
+) -> Path:
+    """Atomically write a leak-checked per-archive completion manifest verified against disk."""
+    from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
+
+    if visibility not in ("public", "private"):
+        raise ValueError(f"Invalid manifest visibility: {visibility!r}")
+    clean_base_key = str(base_key).strip()
+    if not clean_base_key:
+        raise ValueError("base_key must be non-empty for archive completion manifest.")
+
+    if isinstance(raw_sha256, Mapping):
+        norm_raw: dict[str, str] | str = {
+            str(k).strip(): str(v).strip().lower()
+            for k, v in sorted(raw_sha256.items())
+            if str(k).strip() and str(v).strip()
+        }
+        if not norm_raw:
+            raise ValueError("raw_sha256 mapping must be non-empty.")
+    else:
+        norm_raw = str(raw_sha256 or "").strip().lower()
+        if not norm_raw:
+            raise ValueError("raw_sha256 string must be non-empty.")
+
+    norm_excl_shas = sanitize_excluded_input_sha256(excluded_input_sha256)
+    norm_excl_reasons = sanitize_excluded_input_reasons(excluded_input_reasons)
+    norm_skipped_by_reason = {
+        str(k): int(v)
+        for k, v in sorted((skipped_members_by_reason or {}).items())
+        if str(k).strip() and int(v) > 0
+    }
+
+    verified_by_key: dict[str, dict[str, Any]] = {}
+    for art in artifacts:
+        if not isinstance(art, Mapping):
+            raise ValueError("Every artifact entry must be a mapping.")
+        resolved = _resolve_manifest_artifact_path(silver_v1_root, art)
+        if resolved is None:
+            raise ValueError(f"Cannot resolve artifact under silver_v1_root: {art!r}")
+        silver_key, norm_rel, pq_path = resolved
+        if not pq_path.is_file():
+            raise FileNotFoundError(f"Missing Parquet artifact for completion manifest: {pq_path}")
+        rec_path = receipt_path_for(pq_path)
+        if not rec_path.is_file():
+            raise FileNotFoundError(
+                f"Missing sibling receipt for completion manifest artifact: {rec_path}"
+            )
+        rec = verify_parquet_receipt(pq_path)
+        sha_hex, md5_hex, size_bytes = sha256_and_md5_file(pq_path)
+        meta = pq.read_metadata(pq_path)
+        verified_by_key[silver_key] = {
+            "silver_r2_key": silver_key,
+            "receipt_r2_key": f"{silver_key}.sha256.json",
+            "relative_path": norm_rel,
+            "parquet_bytes": int(size_bytes),
+            "parquet_sha256": sha_hex.lower(),
+            "parquet_md5": md5_hex.lower(),
+            "row_count": int(meta.num_rows),
+            "col_count": int(meta.num_columns),
+            "parser_version": str(rec.get("parser_version") or parser_version),
+        }
+
+    payload: dict[str, Any] = {
+        "manifest_version": ARCHIVE_COMPLETION_MANIFEST_VERSION,
+        "base_key": clean_base_key,
+        "category": str(category).strip(),
+        "parser_version": str(parser_version),
+        "visibility": visibility,
+        "raw_sha256": norm_raw,
+        "completed_at_utc": datetime.now(UTC).isoformat(),
+        "processed_members": int(processed_members),
+        "skipped_members": int(skipped_members),
+        "skipped_members_by_reason": norm_skipped_by_reason,
+        "artifacts": [verified_by_key[k] for k in sorted(verified_by_key)],
+    }
+    if norm_excl_shas:
+        payload["excluded_input_sha256"] = norm_excl_shas
+    if norm_excl_reasons:
+        payload["excluded_input_reasons"] = norm_excl_reasons
+    if extra_meta:
+        payload["extra_meta"] = dict(extra_meta)
+
+    target = Path(manifest_path)
+    assert_no_private_leaks(payload, label=target.name)
+    write_text_atomic(json.dumps(payload, indent=2, sort_keys=True) + "\n", target)
+    return target
+
+
+def load_verified_archive_completion_manifest(
+    manifest_path: Path,
+    *,
+    base_key: str,
+    raw_sha256: Mapping[str, str] | str,
+    parser_version: str,
+    visibility: ReceiptVisibility,
+    silver_v1_root: Path,
+    expected_excluded_sha256: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Fail-closed verification of a per-archive completion manifest and every disk artifact."""
+    from r2_silver_intake.cli import HEX_SHA256_RE, sha256_and_md5_file
+
+    target = Path(manifest_path)
+    if not target.is_file():
+        return None
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("manifest_version") != ARCHIVE_COMPLETION_MANIFEST_VERSION:
+        return None
+    if str(payload.get("base_key") or "") != str(base_key).strip():
+        return None
+    if payload.get("visibility") != visibility:
+        return None
+    if str(payload.get("parser_version") or "") != str(parser_version):
+        return None
+
+    act_excl_raw = payload.get("excluded_input_sha256")
+    if act_excl_raw is None:
+        act_excl: dict[str, str] = {}
+    else:
+        norm_act_excl = _normalize_sha_mapping(act_excl_raw)
+        if norm_act_excl is None or any(not v for v in norm_act_excl.values()):
+            return None
+        act_excl = norm_act_excl
+
+    if expected_excluded_sha256 is not None:
+        exp_excl = _normalize_sha_mapping(expected_excluded_sha256)
+        if exp_excl is None or any(not v for v in exp_excl.values()):
+            return None
+        if act_excl != exp_excl:
+            return None
+
+    act_raw = payload.get("raw_sha256")
+    if isinstance(raw_sha256, Mapping):
+        exp_raw = _normalize_sha_mapping(raw_sha256)
+        act_raw_map = _normalize_sha_mapping(act_raw)
+        if not exp_raw or act_raw_map is None or any(not v for v in exp_raw.values()):
+            return None
+        combined_act = act_raw_map | act_excl
+        if expected_excluded_sha256 is not None:
+            if act_raw_map != exp_raw and combined_act != exp_raw:
+                return None
+        elif combined_act != exp_raw:
+            return None
+    else:
+        exp_str = str(raw_sha256 or "").strip().lower()
+        if not exp_str:
+            return None
+        if expected_excluded_sha256 is None and act_excl:
+            return None
+        if not isinstance(act_raw, str) or act_raw.strip().lower() != exp_str:
+            return None
+
+    raw_arts = payload.get("artifacts")
+    if not isinstance(raw_arts, list):
+        return None
+
+    verified_receipts: list[dict[str, Any]] = []
+    for art in raw_arts:
+        if not isinstance(art, Mapping):
+            return None
+        resolved = _resolve_manifest_artifact_path(silver_v1_root, art)
+        if resolved is None:
+            return None
+        _silver_key, _norm_rel, pq_path = resolved
+        if not pq_path.is_file() or not receipt_path_for(pq_path).is_file():
+            return None
+        exp_bytes = art.get("parquet_bytes")
+        exp_sha = str(art.get("parquet_sha256") or "").strip().lower()
+        if (
+            isinstance(exp_bytes, bool)
+            or not isinstance(exp_bytes, int)
+            or exp_bytes < 0
+            or not HEX_SHA256_RE.match(exp_sha)
+        ):
+            return None
+        try:
+            actual_sha, _actual_md5, actual_bytes = sha256_and_md5_file(pq_path)
+            if int(actual_bytes) != exp_bytes or actual_sha.lower() != exp_sha:
+                return None
+            rec = verify_parquet_receipt(pq_path)
+        except Exception:
+            return None
+        if rec.get("receipt_version") != RECEIPT_VERSION_V2:
+            return None
+        if rec.get("visibility") != visibility:
+            return None
+        if visibility == "private" and rec.get("enclave_classification") != ENCLAVE_CLASSIFICATION:
+            return None
+        rec_raw = rec.get("raw_input_sha256")
+        if rec_raw is None:
+            rec_raw = rec.get("raw_sha256")
+        if not rec_raw:
+            return None
+        art_pver = str(art.get("parser_version") or "")
+        if art_pver and str(rec.get("parser_version") or "") != art_pver:
+            return None
+        verified_receipts.append(rec)
+
+    if verified_receipts and not are_archive_receipts_complete(verified_receipts):
+        return None
+    return payload
 
 
 def redact_error(exc: BaseException | str, *, max_len: int = 240) -> str:
@@ -1448,6 +1736,8 @@ def stamp_silver_receipt_v2(
     source_urls: Sequence[str],
     entity_grain: Any,
     raw_sha256: str | Mapping[str, str] | None = None,
+    excluded_input_sha256: Mapping[str, str] | None = None,
+    excluded_input_reasons: Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
     visibility: ReceiptVisibility = "public",
     parser_version: str = PARSER_VERSION,
@@ -1467,6 +1757,8 @@ def stamp_silver_receipt_v2(
         entity_grain=entity_grain,
         tier="C",
         raw_sha256=raw_sha256,
+        excluded_input_sha256=excluded_input_sha256,
+        excluded_input_reasons=excluded_input_reasons,
         extra_meta=merged_extra,
         visibility=visibility,
         parser_version=parser_version,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 from pathlib import Path
+import re
 from typing import Any
 
 import pandas as pd
@@ -14,18 +16,100 @@ from r2_silver_intake.common import (
     EntityGrain,
     ReceiptVisibility,
     assert_entity_grain_pii_clean,
-    stamp_parquet_receipt,
-    write_parquet_with_receipt,
+    receipt_path_for,
+)
+from r2_silver_intake.common import (
+    stamp_parquet_receipt as _common_stamp_parquet_receipt,
+)
+from r2_silver_intake.common import (
+    write_parquet_with_receipt as _common_write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.registry import SCHEMA_CATALOG_ARROW_SCHEMA, SCHEMA_CATALOG_COLUMNS
-from r2_silver_intake.io_utils import apply_arrow_schema, write_parquet_atomic
+from r2_silver_intake.io_utils import apply_arrow_schema, write_parquet_atomic, write_text_atomic
+
+_MAX_EXCLUDED_REASON_CHARS: int = 240
 
 __all__ = [
+    "sanitize_excluded_input_reasons",
+    "sanitize_excluded_input_sha256",
     "stamp_parquet_receipt",
     "validate_table_columns",
+    "write_parquet_with_receipt",
     "write_schema_catalog",
     "write_silver_parquet",
 ]
+
+
+def sanitize_excluded_input_sha256(
+    excluded_input_sha256: Mapping[str, str] | None,
+) -> dict[str, str]:
+    """Normalize optional ``excluded_input_sha256`` mapping to deterministic lowercase hex."""
+    if excluded_input_sha256 is None:
+        return {}
+    if not isinstance(excluded_input_sha256, Mapping):
+        raise ValueError("excluded_input_sha256 must be a mapping or None.")
+    cleaned: dict[str, str] = {}
+    for raw_k, raw_v in excluded_input_sha256.items():
+        key = str(raw_k).strip()
+        val = str(raw_v).strip().lower()
+        if key and val:
+            cleaned[key] = val
+    return {k: cleaned[k] for k in sorted(cleaned)}
+
+
+def sanitize_excluded_input_reasons(
+    excluded_input_reasons: Mapping[str, str] | None,
+) -> dict[str, str]:
+    """Normalize optional ``excluded_input_reasons`` mapping with bounded clean strings."""
+    if excluded_input_reasons is None:
+        return {}
+    if not isinstance(excluded_input_reasons, Mapping):
+        raise ValueError("excluded_input_reasons must be a mapping or None.")
+    cleaned: dict[str, str] = {}
+    for raw_k, raw_v in excluded_input_reasons.items():
+        key = str(raw_k).strip()
+        val = re.sub(r"\s+", " ", str(raw_v or "")).strip()[:_MAX_EXCLUDED_REASON_CHARS]
+        if key and val:
+            cleaned[key] = val
+    return {k: cleaned[k] for k in sorted(cleaned)}
+
+
+def _prepare_excluded_receipt_fields(
+    excluded_input_sha256: Mapping[str, str] | None,
+    excluded_input_reasons: Mapping[str, str] | None,
+    *,
+    label: str,
+) -> dict[str, dict[str, str]]:
+    """Sanitize and leak-check excluded-input receipt fields before any disk write."""
+    from r2_silver_intake.cli import assert_no_private_leaks
+
+    norm_shas = sanitize_excluded_input_sha256(excluded_input_sha256)
+    norm_reasons = sanitize_excluded_input_reasons(excluded_input_reasons)
+    fields: dict[str, dict[str, str]] = {}
+    if norm_shas:
+        fields["excluded_input_sha256"] = norm_shas
+    if norm_reasons:
+        fields["excluded_input_reasons"] = norm_reasons
+    if fields:
+        assert_no_private_leaks(fields, label=label)
+    return fields
+
+
+def _attach_excluded_receipt_fields(
+    rec_path: Path,
+    fields: Mapping[str, Mapping[str, str]],
+) -> Path:
+    """Attach sanitized excluded-input fields to a written v2 receipt atomically."""
+    if not fields:
+        return rec_path
+    from r2_silver_intake.cli import assert_no_private_leaks
+
+    payload = json.loads(rec_path.read_text(encoding="utf-8"))
+    for key, val in fields.items():
+        payload[key] = dict(val)
+    assert_no_private_leaks(payload, label=rec_path.name)
+    write_text_atomic(json.dumps(payload, indent=2, sort_keys=True) + "\n", rec_path)
+    return rec_path
 
 
 def validate_table_columns(
@@ -57,6 +141,94 @@ def write_schema_catalog(df: pd.DataFrame, out_path: Path) -> Path:
     return write_parquet_atomic(typed, Path(out_path), single_row_group=True)
 
 
+def stamp_parquet_receipt(
+    parquet_path: Path,
+    *,
+    source_urls: Sequence[str],
+    entity_grain: EntityGrain = "voter_aggregate",
+    tier: ConnectorTier = "C",
+    raw_sha256: str | Mapping[str, str] | None = None,
+    excluded_input_sha256: Mapping[str, str] | None = None,
+    excluded_input_reasons: Mapping[str, str] | None = None,
+    extra_meta: Mapping[str, Any] | None = None,
+    visibility: ReceiptVisibility = "public",
+    parser_version: str = "",
+    adapter_id: str = "",
+    conservation: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    enclave_classification: str | None = None,
+) -> tuple[Path, Path]:
+    """Validate and stamp a ``silver_receipt.v2`` (with optional excluded-input parity)."""
+    rec_label = receipt_path_for(Path(parquet_path)).name
+    excluded_fields = _prepare_excluded_receipt_fields(
+        excluded_input_sha256,
+        excluded_input_reasons,
+        label=rec_label,
+    )
+    target, rec_path = _common_stamp_parquet_receipt(
+        parquet_path,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility=visibility,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
+    _attach_excluded_receipt_fields(rec_path, excluded_fields)
+    return target, rec_path
+
+
+def write_parquet_with_receipt(
+    df: pd.DataFrame | pa.Table,
+    out_path: Path,
+    *,
+    source_urls: Sequence[str],
+    entity_grain: EntityGrain,
+    tier: ConnectorTier,
+    raw_sha256: str | Mapping[str, str] | None = None,
+    excluded_input_sha256: Mapping[str, str] | None = None,
+    excluded_input_reasons: Mapping[str, str] | None = None,
+    extra_meta: Mapping[str, Any] | None = None,
+    single_row_group: bool = True,
+    visibility: ReceiptVisibility = "public",
+    parser_version: str = "",
+    adapter_id: str = "",
+    conservation: Mapping[str, Any] | None = None,
+    silver_r2_key: str | None = None,
+    enclave_classification: str | None = None,
+) -> tuple[Path, Path]:
+    """Write atomic ZSTD-3 Parquet and emit ``silver_receipt.v2`` with excluded-input parity."""
+    rec_label = receipt_path_for(Path(out_path)).name
+    excluded_fields = _prepare_excluded_receipt_fields(
+        excluded_input_sha256,
+        excluded_input_reasons,
+        label=rec_label,
+    )
+    target, rec_path = _common_write_parquet_with_receipt(
+        df,
+        out_path,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        single_row_group=single_row_group,
+        visibility=visibility,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
+    _attach_excluded_receipt_fields(rec_path, excluded_fields)
+    return target, rec_path
+
+
 def write_silver_parquet(
     df: pd.DataFrame | pa.Table,
     out_path: Path,
@@ -67,6 +239,8 @@ def write_silver_parquet(
     entity_grain: EntityGrain = "voter_aggregate",
     tier: ConnectorTier = "C",
     raw_sha256: str | Mapping[str, str] | None = None,
+    excluded_input_sha256: Mapping[str, str] | None = None,
+    excluded_input_reasons: Mapping[str, str] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
     visibility: ReceiptVisibility = "public",
     parser_version: str = "",
@@ -95,6 +269,8 @@ def write_silver_parquet(
         entity_grain=entity_grain,
         tier=tier,
         raw_sha256=raw_sha256,
+        excluded_input_sha256=excluded_input_sha256,
+        excluded_input_reasons=excluded_input_reasons,
         extra_meta=extra_meta,
         visibility=visibility,
         parser_version=parser_version,
