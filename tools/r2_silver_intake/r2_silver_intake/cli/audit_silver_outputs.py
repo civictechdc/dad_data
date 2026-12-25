@@ -44,7 +44,6 @@ from r2_silver_intake.common import (
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS, is_cvr_meta_column
 from r2_silver_intake.intake.adapters.enr import reconcile_vote_type_totals
 from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
-from r2_silver_intake.intake.adapters.tabular import _SUBTOTAL_EXACT as _TABULAR_SUBTOTAL_EXACT
 from r2_silver_intake.intake.adapters.tabular import (
     is_headerless_first_row,
     subtotal_row_mask,
@@ -62,7 +61,6 @@ AuditVisibility = Literal["public", "private"]
 _PRIVATE_HARD_BLOCK_VERDICTS: frozenset[str] = frozenset(
     {"MISLABELED_STATE", "MISLABELED_CYCLE", "EMPTY_OR_CORRUPT"}
 )
-_SUBTOTAL_EXACT = frozenset(_TABULAR_SUBTOTAL_EXACT)
 _US_STATE_TERR_ABBRS = frozenset(
     {
         "AL",
@@ -510,37 +508,59 @@ def _collect_tar_member_col0_sources(
     *,
     cols_json_col: str,
     data_col_set: set[str],
-) -> dict[str, set[str]]:
-    """Map member col-0 names to exact ``source_cols_json`` strings referencing them."""
+) -> tuple[dict[tuple[str, str], set[str]], set[str]]:
+    """Map ``(physical_col, logical_col)`` pairs to exact ``source_cols_json`` strings.
+
+    Returns ``(col0_sources, valid_member_json)`` where ``valid_member_json`` holds every
+    JSON array string that yielded a valid non-provenance string column-0 name so callers
+    can apply fallback scanning only on null/empty/corrupt rows.
+    """
     unique_json: set[str] = set()
     for batch in pf.iter_batches(columns=[cols_json_col], batch_size=262_144):
-        for raw_val in batch.column(0).to_pandas().dropna().unique():
-            raw_s = str(raw_val)
-            if raw_s.strip():
-                unique_json.add(raw_s)
+        for raw_val in batch.column(0).unique().to_pylist():
+            if isinstance(raw_val, str) and raw_val.strip():
+                unique_json.add(raw_val)
 
-    col0_sources: dict[str, set[str]] = defaultdict(set)
+    sibling_cache: dict[str, list[str]] = {}
+    col0_sources: dict[tuple[str, str], set[str]] = defaultdict(set)
+    valid_member_json: set[str] = set()
     for raw_s in unique_json:
         try:
             parsed = json.loads(raw_s)
         except (ValueError, TypeError):
             continue
-        if not isinstance(parsed, list) or not parsed:
+        if not isinstance(parsed, list) or not parsed or not isinstance(parsed[0], str):
             continue
-        raw_c0 = str(parsed[0])
+        raw_c0 = parsed[0]
         if not raw_c0 or raw_c0.startswith("_source_"):
             continue
         norm_c0 = normalize_col_name(raw_c0)
-        if (
-            norm_c0
-            and not norm_c0.startswith("_source_")
-            and norm_c0 not in _PROVENANCE_COLS
-            and norm_c0 in data_col_set
-        ):
-            col0_sources[norm_c0].add(raw_s)
-        elif raw_c0 in data_col_set:
-            col0_sources[raw_c0].add(raw_s)
-    return dict(col0_sources)
+        if norm_c0 and not norm_c0.startswith("_source_") and norm_c0 not in _PROVENANCE_COLS:
+            if norm_c0 in data_col_set:
+                valid_member_json.add(raw_s)
+                col0_sources[(norm_c0, norm_c0)].add(raw_s)
+                dup_count = sum(
+                    1 for c in parsed if isinstance(c, str) and normalize_col_name(c) == norm_c0
+                )
+                if dup_count == 1:
+                    if norm_c0 not in sibling_cache:
+                        prefix = f"{norm_c0}_"
+                        sibling_cache[norm_c0] = sorted(
+                            col
+                            for col in data_col_set
+                            if col.startswith(prefix)
+                            and col[len(prefix) :].isascii()
+                            and col[len(prefix) :].isdigit()
+                            and int(col[len(prefix) :]) >= 2
+                        )
+                    for sib in sibling_cache[norm_c0]:
+                        col0_sources[(sib, norm_c0)].add(raw_s)
+                continue
+        if raw_c0 in data_col_set:
+            valid_member_json.add(raw_s)
+            logical = norm_c0 if norm_c0 and norm_c0 not in _PROVENANCE_COLS else raw_c0
+            col0_sources[(raw_c0, logical)].add(raw_s)
+    return dict(col0_sources), valid_member_json
 
 
 def _check_tabular_formula_literals(
@@ -1218,60 +1238,92 @@ def audit_silver_directory(
                                 }
                             )
 
-            first_col = col_names[0]
-            cols_json_col = next(
-                (c for c in ("source_cols_json", "_source_cols_json") if c in col_names),
-                None,
-            )
-            secondary_col0_sources: dict[str, set[str]] = {}
-            if cols_json_col is not None:
-                member_col0 = _collect_tar_member_col0_sources(
-                    pf,
-                    cols_json_col=cols_json_col,
-                    data_col_set=set(data_cols),
+            if data_cols:
+                first_col = data_cols[0]
+                cols_json_col = next(
+                    (c for c in ("source_cols_json", "_source_cols_json") if c in col_names),
+                    None,
                 )
-                secondary_col0_sources = {
-                    col_k: srcs for col_k, srcs in member_col0.items() if col_k != first_col
-                }
+                member_col0: dict[tuple[str, str], set[str]] = {}
+                valid_member_json: set[str] = set()
+                if cols_json_col is not None:
+                    member_col0, valid_member_json = _collect_tar_member_col0_sources(
+                        pf,
+                        cols_json_col=cols_json_col,
+                        data_col_set=set(data_cols),
+                    )
 
-            sub_hit_counts: dict[str, int] = {}
-            first_hits = 0
-            for batch in pf.iter_batches(columns=[first_col], batch_size=262_144):
-                series = batch.column(0).to_pandas()
-                first_hits += int(subtotal_row_mask(series, first_col).sum())
-            if first_hits > 0:
-                sub_hit_counts[first_col] = first_hits
+                sub_hit_counts: dict[str, int] = {}
+                if cols_json_col is not None and member_col0:
+                    targets_by_col: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)
+                    for (phys_col, logical_col), srcs in sorted(member_col0.items()):
+                        targets_by_col[phys_col].append((logical_col, srcs))
+                    check_cols = sorted(set(targets_by_col) | {first_col})
+                    for chunk_start in range(0, len(check_cols), 64):
+                        chunk_cols = check_cols[chunk_start : chunk_start + 64]
+                        for batch in pf.iter_batches(
+                            columns=[cols_json_col, *chunk_cols],
+                            batch_size=262_144,
+                        ):
+                            src_series = batch.column(0).to_pandas().fillna("").astype(str)
+                            fallback_mask = (
+                                ~src_series.isin(valid_member_json)
+                                if first_col in chunk_cols
+                                else None
+                            )
+                            for offset, phys_col in enumerate(chunk_cols, start=1):
+                                col_series = batch.column(offset).to_pandas()
+                                col_mask_total = pd.Series(False, index=col_series.index)
+                                col_targets = targets_by_col.get(phys_col, [])
+                                for logical_col, srcs in col_targets:
+                                    row_mask = src_series.isin(srcs)
+                                    if phys_col == first_col and fallback_mask is not None:
+                                        row_mask = row_mask | fallback_mask
+                                    if not bool(row_mask.any()):
+                                        continue
+                                    hit_mask = subtotal_row_mask(
+                                        col_series.loc[row_mask], logical_col
+                                    )
+                                    col_mask_total.loc[row_mask] = (
+                                        col_mask_total.loc[row_mask] | hit_mask
+                                    )
+                                if (
+                                    not col_targets
+                                    and phys_col == first_col
+                                    and fallback_mask is not None
+                                    and bool(fallback_mask.any())
+                                ):
+                                    hit_mask = subtotal_row_mask(
+                                        col_series.loc[fallback_mask], first_col
+                                    )
+                                    col_mask_total.loc[fallback_mask] = (
+                                        col_mask_total.loc[fallback_mask] | hit_mask
+                                    )
+                                hits = int(col_mask_total.sum())
+                                if hits > 0:
+                                    sub_hit_counts[phys_col] = (
+                                        sub_hit_counts.get(phys_col, 0) + hits
+                                    )
+                else:
+                    first_hits = 0
+                    for batch in pf.iter_batches(columns=[first_col], batch_size=262_144):
+                        series = batch.column(0).to_pandas()
+                        first_hits += int(subtotal_row_mask(series, first_col).sum())
+                    if first_hits > 0:
+                        sub_hit_counts[first_col] = first_hits
 
-            if secondary_col0_sources and cols_json_col is not None:
-                sec_cols = sorted(secondary_col0_sources)
-                for chunk_start in range(0, len(sec_cols), 64):
-                    chunk_cols = sec_cols[chunk_start : chunk_start + 64]
-                    for batch in pf.iter_batches(
-                        columns=[cols_json_col, *chunk_cols],
-                        batch_size=262_144,
-                    ):
-                        src_series = batch.column(0).to_pandas().astype(str)
-                        for offset, sub_col in enumerate(chunk_cols, start=1):
-                            row_mask = src_series.isin(secondary_col0_sources[sub_col])
-                            if not bool(row_mask.any()):
-                                continue
-                            col_series = batch.column(offset).to_pandas()
-                            hits = int(subtotal_row_mask(col_series.loc[row_mask], sub_col).sum())
-                            if hits > 0:
-                                sub_hit_counts[sub_col] = sub_hit_counts.get(sub_col, 0) + hits
-
-            for sub_col, sub_hits in sub_hit_counts.items():
-                p1_warnings.append(
-                    {
-                        "gate": "tabular_subtotal_residual",
-                        "file": rel,
-                        "col": sub_col,
-                        "rows": sub_hits,
-                    }
-                )
-                adversarial_slices["subtotal_edge_hits"].append(
-                    {"file": rel, "col": sub_col, "subtotal_rows": sub_hits}
-                )
+                for sub_col, sub_hits in sub_hit_counts.items():
+                    p1_warnings.append(
+                        {
+                            "gate": "tabular_subtotal_residual",
+                            "file": rel,
+                            "col": sub_col,
+                            "rows": sub_hits,
+                        }
+                    )
+                    adversarial_slices["subtotal_edge_hits"].append(
+                        {"file": rel, "col": sub_col, "subtotal_rows": sub_hits}
+                    )
 
         # Gate 2c: Spot-check sampled rows across row groups + collect stratified sample pool
         n_pick = 15 if family in ("enr", "pdf_reports") else 4

@@ -801,7 +801,7 @@ def _normalize_excel_sheet_df(raw_df: pd.DataFrame) -> pd.DataFrame:
 def subtotal_row_mask(series: pd.Series, col_name: str) -> pd.Series:
     """Return boolean mask of subtotal/aggregate rows for a key column."""
     col_str = str(col_name)
-    norm = series.astype(str).str.strip().str.lower()
+    norm = series.fillna("").astype(str).str.strip().str.lower()
     mask = norm.isin(_SUBTOTAL_EXACT)
     if _DIM_COL_NAME_RE.search(col_str):
         mask = (
@@ -812,7 +812,7 @@ def subtotal_row_mask(series: pd.Series, col_name: str) -> pd.Series:
         )
     if col_str.lower().strip() == "precinct":
         mask = mask | norm.eq("cumulative")
-    return mask
+    return mask.fillna(False).astype(bool)
 
 
 def drop_subtotal_rows(df: pd.DataFrame, *, key_col: str | None = None) -> tuple[pd.DataFrame, int]:

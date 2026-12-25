@@ -55,6 +55,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     detect_excel_header_row,
     drop_subtotal_rows,
     stream_tar_csv_bundle,
+    subtotal_row_mask,
 )
 from r2_silver_intake.intake.writers import write_silver_parquet
 from r2_silver_intake.io_utils import decode_text_bytes
@@ -1083,3 +1084,283 @@ def test_m4_residual_normalize_and_audit_tar_bundle_subtotals(
         ("tar_bundle/legacy_raw_prov.parquet", "City/Town"): 1,
         ("tar_bundle/legacy_raw_prov.parquet", "Locality"): 1,
     }
+
+
+def _make_tar_bytes(tmp_path: Path, name: str, members: list[tuple[str, bytes]]) -> bytes:
+    tar_path = tmp_path / name
+    with tarfile.open(tar_path, "w:gz") as tf:
+        for mname, data in members:
+            _add_tar_member(tf, mname, data)
+    return tar_path.read_bytes()
+
+
+def test_m4_residual_p1_1_subtotals_not_leaked_before_admission_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import r2_silver_intake.cli.normalize_r2_silver as mod_sil
+
+    healthy_bytes = _make_tar_bytes(
+        tmp_path,
+        "healthy.tar.gz",
+        [("a.csv", b"City/Town,Votes\nBoston,100\nTOTALS,100\nCambridge,50\n")],
+    )
+    only_sub_bytes = _make_tar_bytes(
+        tmp_path,
+        "only_sub.tar.gz",
+        [("b.csv", b"City/Town,Votes\nTOTALS,90\nGrand Total,90\n")],
+    )
+    pii_bytes = _make_tar_bytes(
+        tmp_path,
+        "pii.tar.gz",
+        [("c.csv", b"City/Town,SSN,Votes\nBoston,123-45-6789,10\nTOTALS,,10\n")],
+    )
+    payloads = {
+        "raw/ma/healthy.tar.gz": healthy_bytes,
+        "raw/ma/only_sub.tar.gz": only_sub_bytes,
+        "raw/ma/pii.tar.gz": pii_bytes,
+    }
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(payloads[r2_key])
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_sil, "_fetch_or_reuse_raw", _fake_fetch)
+
+    # (a) Single all-subtotal tar_bundle reports "only_subtotal_rows".
+    stage_a = tmp_path / "stage_p1_1a"
+    stage_a.mkdir()
+    rep_a = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": "raw/ma/only_sub.tar.gz",
+                "sha256": hashlib.sha256(only_sub_bytes).hexdigest(),
+                "stored_bytes": len(only_sub_bytes),
+                "source_group": "ma_only_sub",
+                "header_sig": "sig_only_sub",
+                "license_class": "open_academic_civic",
+            }
+        ],
+        family="tar_bundle",
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage_a,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep_a["processed_files"] == 0
+    assert rep_a["skipped_reasons"] == {"only_subtotal_rows": 1}
+    assert rep_a["subtotals_dropped"] == 0
+
+    # (b) Multi-file cluster counts ONLY healthy_tar's subtotals in receipt conservation.
+    stage_b = tmp_path / "stage_p1_1b"
+    stage_b.mkdir()
+    rows = [
+        {
+            "r2_key": rk,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "stored_bytes": len(data),
+            "source_group": "ma_cluster",
+            "header_sig": "sig_cluster",
+            "license_class": "open_academic_civic",
+        }
+        for rk, data in payloads.items()
+    ]
+    rep_b = run_tabular_cluster_family(
+        rows,
+        family="tar_bundle",
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage_b,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep_b["processed_files"] == 1
+    assert rep_b["skipped_reasons"] == {"only_subtotal_rows": 1, "pii_col_gate": 1}
+    assert rep_b["pii_quarantined_runtime_sample"] == ["raw/ma/pii.tar.gz"]
+    assert rep_b["subtotals_dropped"] == 1
+    pq_path = stage_b / "silver" / "v1" / "tar_bundle" / "ma_cluster__sig_cluster.parquet"
+    rec = json.loads(pq_path.with_name(pq_path.name + ".sha256.json").read_text(encoding="utf-8"))
+    assert rec["conservation"]["raw_rows"] == 3
+    assert rec["conservation"]["silver_rows"] == 2
+    assert rec["conservation"]["footer_rows"] == 1
+    assert rec["extra_meta"]["subtotals_dropped"] == 1
+
+
+def test_m4_residual_p1_2_non_col0_totals_preserved_and_not_false_positive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import r2_silver_intake.cli.normalize_r2_silver as mod_sil
+
+    tar_bytes = _make_tar_bytes(
+        tmp_path,
+        "non_col0.tar.gz",
+        [
+            ("m1.csv", b"City/Town,Votes\nBoston,100\nTOTALS,100\n"),
+            ("m2.csv", b"Locality,City/Town,Votes\nBedford,TOTALS,15\n"),
+        ],
+    )
+
+    def _fake_fetch(client, r2_key, dest_path, **kwargs):
+        Path(dest_path).write_bytes(tar_bytes)
+        return Path(dest_path)
+
+    monkeypatch.setattr(mod_sil, "_fetch_or_reuse_raw", _fake_fetch)
+    stage = tmp_path / "stage_p1_2"
+    stage.mkdir()
+    rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": "raw/ma/non_col0.tar.gz",
+                "sha256": hashlib.sha256(tar_bytes).hexdigest(),
+                "stored_bytes": len(tar_bytes),
+                "source_group": "ma_non_col0",
+                "header_sig": "sig_non_col0",
+                "license_class": "open_academic_civic",
+            }
+        ],
+        family="tar_bundle",
+        client=None,  # type: ignore[arg-type]
+        stage_dir=stage,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 1
+    pq_path = stage / "silver" / "v1" / "tar_bundle" / "ma_non_col0__sig_non_col0.parquet"
+    out_df = pd.read_parquet(pq_path)
+    assert len(out_df) == 2
+    assert "TOTALS" in set(out_df["city_town"].astype(str))
+    rec = json.loads(pq_path.with_name(pq_path.name + ".sha256.json").read_text(encoding="utf-8"))
+    assert rec["extra_meta"]["subtotals_dropped"] == 1
+
+    audit = audit_silver_directory(stage / "silver" / "v1")
+    assert audit["verdict"] == "PASS"
+    assert audit["adversarial_slices"]["subtotal_edge_hits"] == []
+
+    # Fallback: null source_cols_json row with subtotal in data_cols[0] MUST still be flagged.
+    fb_root = tmp_path / "fb_silver" / "v1"
+    fb_dir = fb_root / "tar_bundle"
+    fb_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "city_town": "Boston",
+                "locality": "",
+                "source_cols_json": json.dumps(["City/Town", "Locality"]),
+            },
+            {
+                "city_town": "totals",
+                "locality": "",
+                "source_cols_json": None,
+            },
+        ]
+    ).to_parquet(fb_dir / "fb.parquet", index=False)
+    fb_audit = audit_silver_directory(fb_root)
+    assert fb_audit["adversarial_slices"]["subtotal_edge_hits"] == [
+        {"file": "tar_bundle/fb.parquet", "col": "city_town", "subtotal_rows": 1}
+    ]
+
+
+def test_m4_residual_p1_3_dedup_suffixed_col0_audit_parity(tmp_path: Path) -> None:
+    root = tmp_path / "dedup_silver" / "v1"
+    tdir = root / "tar_bundle"
+    tdir.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(
+        [
+            {
+                "city_town": "Boston",
+                "city_town_2": "",
+                "precinct": "",
+                "precinct_2": "",
+                "votes": "100",
+                "source_cols_json": json.dumps(["City/Town", "Votes"]),
+            },
+            {
+                "city_town": "",
+                "city_town_2": "TOTALS",
+                "precinct": "",
+                "precinct_2": "",
+                "votes": "100",
+                "source_cols_json": json.dumps(["CITY/TOWN", "Votes"]),
+            },
+            {
+                "city_town": "",
+                "city_town_2": "",
+                "precinct": "P01",
+                "precinct_2": "",
+                "votes": "50",
+                "source_cols_json": json.dumps(["Precinct", "Votes"]),
+            },
+            {
+                "city_town": "",
+                "city_town_2": "",
+                "precinct": "",
+                "precinct_2": "Cumulative",
+                "votes": "50",
+                "source_cols_json": json.dumps(["PRECINCT", "Votes"]),
+            },
+            {
+                # Non-string parsed[0] (JSON null) must not crash or turn into "none".
+                "city_town": "Cambridge",
+                "city_town_2": "",
+                "precinct": "",
+                "precinct_2": "",
+                "votes": "25",
+                "source_cols_json": json.dumps([None, "Votes"]),
+            },
+        ]
+    )
+    df.to_parquet(tdir / "dedup.parquet", index=False)
+
+    audit = audit_silver_directory(root)
+    hit_map = {
+        (h["file"], h["col"]): h["subtotal_rows"]
+        for h in audit["adversarial_slices"]["subtotal_edge_hits"]
+    }
+    assert hit_map == {
+        ("tar_bundle/dedup.parquet", "city_town_2"): 1,
+        ("tar_bundle/dedup.parquet", "precinct_2"): 1,
+    }
+
+
+def test_m4_residual_p2_2_rescued_tar_bundle_no_double_drop(tmp_path: Path) -> None:
+    from r2_silver_intake.cli.normalize_r2_json_and_rescues import _read_rescued_tabular_file
+
+    tar_path = tmp_path / "rescued.tar.gz"
+    tar_path.write_bytes(
+        _make_tar_bytes(
+            tmp_path,
+            "rescued_src.tar.gz",
+            [
+                ("m1.csv", b"City/Town,Votes\nBoston,100\nTOTALS,100\n"),
+                ("m2.csv", b"Locality,City/Town,Votes\nBedford,TOTALS,15\n"),
+            ],
+        )
+    )
+    stats: dict = {}
+    kind, df, _ = _read_rescued_tabular_file(
+        tar_path,
+        r2_key="raw/ma/rescued.tar.gz",
+        sha256="a" * 64,
+        source_group="ma_rescue",
+        source_trust="official_or_primary",
+        detected_format="tar.gz",
+        delimiter="",
+        header_row_index=0,
+        encoding="utf-8",
+        stats_out=stats,
+    )
+    assert kind == "tab"
+    assert stats == {"is_tar_bundle": True, "subtotals_dropped": 1}
+    assert isinstance(df, pd.DataFrame)
+    assert len(df) == 2
+
+
+def test_m4_residual_p2_4_subtotal_row_mask_nullable_string_dtype() -> None:
+    s = pd.Series(["TOTALS", pd.NA, "Boston", "Cumulative"], dtype="string")
+    mask = subtotal_row_mask(s, "precinct")
+    assert mask.dtype == bool
+    assert mask.tolist() == [True, False, False, True]

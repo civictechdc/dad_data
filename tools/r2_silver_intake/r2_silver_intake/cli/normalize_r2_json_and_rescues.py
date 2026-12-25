@@ -794,6 +794,7 @@ def _read_rescued_tabular_file(
     header_row_index: int,
     encoding: str,
     pre_drop_cols: Sequence[str] = (),
+    stats_out: dict[str, Any] | None = None,
 ) -> tuple[str, pd.DataFrame | bytes, bytes | None]:
     """Read a rescued non-private raw file, returning ``('gis'|'tab', payload, json_raw)``."""
     raw = raw_path.read_bytes()
@@ -839,7 +840,15 @@ def _read_rescued_tabular_file(
         return ("tab", combined, None)
 
     if fmt in ("tar", "tar.gz") or low_key.endswith((".tar.gz", ".tgz", ".tar")):
-        df, _ = stream_tar_csv_bundle(raw_path, source_r2_key=r2_key)
+        tar_stats: dict[str, int] = {}
+        df, _ = stream_tar_csv_bundle(
+            raw_path,
+            source_r2_key=r2_key,
+            stats_out=tar_stats,
+        )
+        if stats_out is not None:
+            stats_out["is_tar_bundle"] = True
+            stats_out["subtotals_dropped"] = int(tar_stats.get("subtotals_dropped") or 0)
         return ("tab", df, None)
 
     if fmt == "zip" or raw[:4] in (b"PK\x03\x04", b"PK00") or low_key.endswith(".zip"):
@@ -1068,6 +1077,7 @@ def run_phase_b_pii_rescues(
                     eavs_data_dir=eavs_data_dir,
                     corpora_root=corpora_root,
                 )
+                read_stats: dict[str, Any] = {}
                 kind, payload, json_raw_bytes = _read_rescued_tabular_file(
                     raw_path,
                     r2_key=rk,
@@ -1079,6 +1089,7 @@ def run_phase_b_pii_rescues(
                     header_row_index=int(row.get("header_row_index") or 0),
                     encoding=str(row.get("encoding") or ""),
                     pre_drop_cols=pre_policy["drop_cols"],
+                    stats_out=read_stats,
                 )
             except PermissionError as exc:
                 still_quarantined_pii.append(
@@ -1164,7 +1175,12 @@ def run_phase_b_pii_rescues(
             assert isinstance(payload, pd.DataFrame)
             df_tab = payload
             if df_tab.empty:
-                skipped.append({"r2_key": rk, "reason": "empty_rescued_table"})
+                reason = (
+                    "only_subtotal_rows"
+                    if int(read_stats.get("subtotals_dropped") or 0) > 0
+                    else "empty_rescued_table"
+                )
+                skipped.append({"r2_key": rk, "reason": reason})
                 continue
 
             data_cols = [
@@ -1232,10 +1248,13 @@ def run_phase_b_pii_rescues(
                 )
                 continue
 
-            df_clean, dropped_sub = drop_subtotal_rows(df_clean)
-            if df_clean.empty:
-                skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
-                continue
+            if read_stats.get("is_tar_bundle"):
+                dropped_sub = int(read_stats.get("subtotals_dropped") or 0)
+            else:
+                df_clean, dropped_sub = drop_subtotal_rows(df_clean)
+                if df_clean.empty:
+                    skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                    continue
 
             df_clean = df_clean.reset_index(drop=True)
             prov_cols = {

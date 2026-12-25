@@ -953,6 +953,7 @@ def run_tabular_cluster_family(
                         suffix = ext
                         break
                 raw_path = tmp_root / f"item{suffix}"
+                file_subtotals = 0
                 try:
                     _fetch_or_reuse_raw(
                         client,
@@ -980,7 +981,7 @@ def run_tabular_cluster_family(
                                 continue
                             sdf = _coerce_frame_to_arrow_strings(sdf)
                             sdf, sheet_dropped = drop_subtotal_rows(sdf)
-                            c_subtotals += sheet_dropped
+                            file_subtotals += sheet_dropped
                             if sdf.empty:
                                 continue
                             sdf = pd.concat(
@@ -1000,7 +1001,7 @@ def run_tabular_cluster_family(
                             source_r2_key=rk,
                             stats_out=tar_stats,
                         )
-                        c_subtotals += int(tar_stats.get("subtotals_dropped") or 0)
+                        file_subtotals += int(tar_stats.get("subtotals_dropped") or 0)
                 except Exception as exc:
                     skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})
                     continue
@@ -1008,7 +1009,8 @@ def run_tabular_cluster_family(
                     raw_path.unlink(missing_ok=True)
 
                 if df.empty:
-                    skipped.append({"r2_key": rk, "reason": "empty_table"})
+                    reason = "only_subtotal_rows" if file_subtotals > 0 else "empty_table"
+                    skipped.append({"r2_key": rk, "reason": reason})
                     continue
 
                 df = _coerce_frame_to_arrow_strings(df)
@@ -1051,11 +1053,13 @@ def run_tabular_cluster_family(
                     skipped.append({"r2_key": rk, "reason": "empty_table"})
                     continue
 
-                df, dropped_n = drop_subtotal_rows(df)
-                c_subtotals += dropped_n
-                if df.empty:
-                    skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
-                    continue
+                if family not in ("tar_bundle", "excel"):
+                    df, dropped_n = drop_subtotal_rows(df)
+                    file_subtotals += dropped_n
+                    if df.empty:
+                        skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                        continue
+                c_subtotals += file_subtotals
                 df = df.reset_index(drop=True)
                 df = pd.concat(
                     [
