@@ -489,14 +489,20 @@ STEADY = {
         ({"turnout_ed": 300, "turnout_ev": None}, "turnout_ed", "ways_of_voting"),
         ({"turnout_mail": 0}, "turnout_mail", "mail_voters"),
         ({"mail_count": 500}, "mail_count", "mail_counted"),
+        # A small office whose voters by mail were worked out from the ballots counted.
+        (
+            {"ballots": 1_000, "turnout_ed": 700, "turnout_ev": 298, "turnout_mail": 2, "mail_trans_tot": 180, "mail_ret": 160, "mail_count": 2},
+            "mail_count",
+            "mail_counted",
+        ),
         ({"mail_count": 6_800}, "mail_count", "mail_back"),
         ({"mail_trans_tot": 3_000}, "mail_trans_tot", "mail_sent"),
-        ({"mail_trans_tot": None, "mail_ret": 53_000}, "mail_ret", "mail_ballots"),
+        ({"mail_trans_tot": None, "mail_ret": 53_000, "mail_count": None}, "mail_ret", "mail_ballots"),
         ({"remov_tot": 0, "remov_death": 5}, "remov_tot", "removals"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
         ({"regist_actv": 30_000, "regist_inctv": 60_000}, "regist_inctv", "inactive_voters"),
     ],
-)
+)  # fmt: skip
 def test_answers_that_contradict_each_other_are_found(change, column, reading):
     correction = ("2024|AL|0100300000|OFFICE", "row", "01003", f"^({column})$")
     for office, lines, found in (

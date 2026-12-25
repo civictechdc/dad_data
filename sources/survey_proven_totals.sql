@@ -2,8 +2,8 @@
 -- or the other parts together, give exactly the total. Then the part is wrong, and a correction may not name the total,
 -- unless all parts together fit the office's other years far better: then the total may leave a kind out.
 -- Three more proofs: all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts,
--- so the total is wrong and the parts are right; and registered voters equal to the active ones that fit the surveys before
--- and after while the active ones don't. The first needs a second sign, since a total can also leave a real part out: the part
+-- so the total is wrong and the parts are right; and where registered and active voters are the same number although there are
+-- inactive ones, the surveys before and after show which of the two that number is. The first needs a second sign, since a total can also leave a real part out: the part
 -- repeats another part or the total, another list of parts gives the total too, or the office's other years fit it.
 WITH answers AS (
   SELECT eavs_row_id, max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_returned, max(CASE WHEN question = 'mail_count' THEN number END) AS mail_counted,
@@ -59,11 +59,11 @@ usual AS (
     AND other.office_code = split_part(sums.eavs_row_id, '|', 3) AND CAST(other."Year" AS VARCHAR) <> split_part(sums.eavs_row_id, '|', 1)
   GROUP BY sums.eavs_row_id, sums.question HAVING count(*) >= 3
 ),
--- Numbers marked because a total and its parts don't fit. A total that is right in this sum can be marked for another reason.
+-- Numbers marked because a total and its parts don't fit, or because registered voters leave out or include the inactive ones. A total that is right in this sum can be marked for another reason.
 marked AS (
   SELECT DISTINCT numbers.eavs_row_id, numbers.question
   FROM survey_corrections correction JOIN survey_numbers numbers ON regexp_replace(numbers.eavs_row_id, '[|][0-9]+$', '') = correction.survey_row
-  WHERE correction.level = 'row' AND regexp_like(correction.erratum_id, 'ITS_PARTS?$') AND regexp_like(numbers.question, correction.wrong_columns)
+  WHERE correction.level = 'row' AND regexp_like(correction.erratum_id, '(ITS_PARTS?|COUNTS_OTHER_VOTERS)$') AND regexp_like(numbers.question, correction.wrong_columns)
 ),
 -- Numbers below 20 can fit by chance.
 listed AS (
@@ -101,20 +101,29 @@ registered AS (
     split_part(numbers.eavs_row_id, '|', 3) AS office_code,
     max(CASE WHEN numbers.question = 'regist_tot' THEN numbers.number END) AS registered,
     max(CASE WHEN numbers.question = 'regist_actv' THEN numbers.number END) AS active,
-    count(unmarked.eavs_row_id) AS unmarked_answers
+    max(CASE WHEN numbers.question = 'regist_inctv' THEN numbers.number END) AS inactive,
+    count(CASE WHEN unmarked.eavs_row_id IS NULL THEN 1 END) AS marked_answers
   FROM survey_numbers numbers
   LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = numbers.eavs_row_id AND unmarked.question = numbers.question
-  WHERE numbers.question IN ('regist_tot', 'regist_actv')
+  WHERE numbers.question IN ('regist_tot', 'regist_actv', 'regist_inctv')
   GROUP BY numbers.eavs_row_id
 ),
-voters AS (
-  SELECT office.eavs_row_id, office.registered AS number, (before.registered + after.registered) / 2 AS usual_number
+-- What the surveys before and after lead us to expect. Both must tell the two apart, or one of them may have the same mistake.
+expected AS (
+  SELECT office.eavs_row_id, office.registered AS number, office.inactive, exp(avg(ln(other.registered))) AS registered,
+    exp(avg(ln(other.active))) AS active
   FROM registered office
-  JOIN registered before ON before."State_Abbr" = office."State_Abbr" AND before.office_code = office.office_code AND before."Year" = office."Year" - 2
-  JOIN registered after ON after."State_Abbr" = office."State_Abbr" AND after.office_code = office.office_code AND after."Year" = office."Year" + 2
-  WHERE office.registered = office.active AND before.unmarked_answers = 2 AND after.unmarked_answers = 2
-    -- Only the surveys that also give inactive voters show how many active ones to expect.
-    AND office.active > 1.05 * greatest(CASE WHEN before.registered > before.active THEN before.active END, CASE WHEN after.registered > after.active THEN after.active END)
+  JOIN registered other ON other."State_Abbr" = office."State_Abbr" AND other.office_code = office.office_code AND abs(other."Year" - office."Year") = 2
+  WHERE office.registered = office.active AND office.inactive >= 10 AND office.inactive < office.registered
+    AND other.marked_answers = 0 AND other.active > 0 AND other.registered > 1.01 * other.active AND office.office_code <> 'NA'
+  GROUP BY office.eavs_row_id, office.registered, office.inactive HAVING count(*) = 2
+),
+-- How far both counts are off if the number holds all voters, and if it holds only the active ones.
+voters AS (
+  SELECT eavs_row_id, number, registered, active,
+    abs(ln(number / registered)) + abs(ln((number - inactive) / active)) AS off_as_all,
+    abs(ln((number + inactive) / registered)) + abs(ln(number / active)) AS off_as_active
+  FROM expected
 ),
 proven AS (
   SELECT sums.eavs_row_id, sums.question, 'other_answers' AS proof, sums.number, sums.largest_part, sums.other_parts, sums.sum_of_answers, usual.usual_number,
@@ -133,8 +142,9 @@ proven AS (
   SELECT eavs_row_id, question, 'twice_its_parts', number, largest_part, parts_added - largest_part, CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), FALSE
   FROM by_parts WHERE is_double
   UNION ALL
-  SELECT eavs_row_id, 'regist_tot', 'surveys_before_and_after', number, number, CAST(0 AS DOUBLE), CAST(NULL AS DOUBLE), usual_number, FALSE
-  FROM voters WHERE abs(number / usual_number - 1) <= 0.05
+  SELECT eavs_row_id, CASE WHEN off_as_all < off_as_active THEN 'regist_tot' ELSE 'regist_actv' END, 'surveys_before_and_after', number,
+    CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), CASE WHEN off_as_all < off_as_active THEN registered ELSE active END, FALSE
+  FROM voters WHERE 2 * least(off_as_all, off_as_active) <= greatest(off_as_all, off_as_active)
 )
 SELECT proven.eavs_row_id, proven.question, proven.proof, CAST(split_part(proven.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(proven.eavs_row_id, '|', 2) AS "State_Abbr", split_part(proven.eavs_row_id, '|', 4) AS office_name,

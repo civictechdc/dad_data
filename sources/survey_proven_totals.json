@@ -6,8 +6,8 @@
   "name": "Survey totals that are right although a part is larger",
   "status": "active",
   "description": {
-    "purpose": "Each total that the office's other answers prove right, or whose parts they prove right, and whether a correction marks the right one as wrong. The proofs: ballots that came back less those counted, or the other parts together, give exactly the total although one part is larger; all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts, so the parts are right; registered voters equal to the active ones fit the surveys before and after, and the active ones don't.",
-    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out. A sum can fit by chance, most of all where the numbers are small. Looks only at corrections that say a total doesn't fit its parts."
+    "purpose": "Each total that the office's other answers prove right, or whose parts they prove right, and whether a correction marks the right one as wrong. The proofs: ballots that came back less those counted, or the other parts together, give exactly the total although one part is larger; all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts, so the parts are right; where registered and active voters are the same number although there are inactive ones, the surveys before and after show which of the two that number is.",
+    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out. A sum can fit by chance, most of all where the numbers are small. Looks only at corrections that say a total doesn't fit its parts, or that an office counts other voters than the state's other offices."
   },
   "authoritativeDefinitions": [
     {
@@ -114,22 +114,20 @@
           "name": "number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The total as filed.",
+          "description": "The total, or the number of active voters, as filed.",
           "required": true
         },
         {
           "name": "largest_part",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "Its largest part.",
-          "required": true
+          "description": "Its largest part. Empty for registered and active voters, which have no parts here."
         },
         {
           "name": "other_parts",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "All other parts together.",
-          "required": true
+          "description": "All other parts together. Empty for registered and active voters, which have no parts here."
         },
         {
           "name": "sum_of_answers",
@@ -141,7 +139,7 @@
           "name": "usual_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The middle value of the office's other years, where there are at least three. For registered voters, the middle of the surveys before and after."
+          "description": "The middle value of the office's other years, where there are at least three. For registered and active voters, the middle of the surveys before and after."
         },
         {
           "name": "other_years_disagree",
@@ -154,7 +152,7 @@
           "name": "is_marked",
           "logicalType": "boolean",
           "physicalType": "Boolean",
-          "description": "Whether a correction that says the total doesn't fit its parts marks the number that is proven right.",
+          "description": "Whether one of these corrections marks the number that is proven right.",
           "required": true
         },
         {

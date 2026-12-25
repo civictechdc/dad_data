@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each answer to the federal election survey that can't be right next to the same office's other answers, such as no voters by mail next to 58,272 mail ballots counted. Its rule stops the build until the answer has a correction or a reason.",
-    "limitations": "Finds large contradictions only. Small offices are left out, because a few voters move their numbers a lot."
+    "limitations": "Finds large contradictions only. Most comparisons leave small offices out, because a few voters move their numbers a lot."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
@@ -18,7 +18,7 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_contradictions.sql", "from": ["survey_counts", "survey_place_codes", "survey_corrections", "survey_answers"]}}],
       "quality": [
-        {"id": "answers_agree", "description": "The ways of voting add up to at least 80% of the ballots, mail ballots counted and voters by mail are alike, active and inactive voters add up to at least 70% of the registered voters, inactive voters are at most 60% of them, no office counted far more mail ballots than came back, got back far more than it sent or than all its ballots, no office that took nobody off its list gives reasons for taking voters off, and no kind of notice is above the registered voters where the total is left out. A number that is wrong has a correction, and one that is right has a line in survey_answers.csv.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, reading, number, other_number FROM ${object} WHERE NOT answered) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+        {"id": "answers_agree", "description": "The ways of voting add up to at least 80% of the ballots, mail ballots counted and voters by mail are alike, at least half of the mail ballots that came back were counted or rejected, active and inactive voters add up to at least 70% of the registered voters, inactive voters are at most 60% of them, no office counted far more mail ballots than came back, got back far more than it sent or than all its ballots, no office that took nobody off its list gives reasons for taking voters off, and no kind of notice is above the registered voters where the total is left out. A number that is wrong has a correction, and one that is right has a line in survey_answers.csv.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, reading, number, other_number FROM ${object} WHERE NOT answered) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},

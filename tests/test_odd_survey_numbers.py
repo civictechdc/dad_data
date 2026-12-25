@@ -9,8 +9,13 @@ from test_survey_rules import HERE, wrong_rows
 SHARES = {
     "regist_tot": 1000,
     "turnout_tot": 600,
+    "turnout_ed": 398,
+    "turnout_ev": 90,
+    "turnout_mail": 110,
     "reg_tot": 200,
     "reg_valid": 80,
+    "regnew_dmv": 45,
+    "regnew_mail": 35,
     "reg_dup": 20,
     "mail_trans_tot": 130,
     "mail_ret": 120,
@@ -104,11 +109,17 @@ def other_office(where: str, other: str) -> str:
         (f"UPDATE survey_numbers SET number = number / 9 WHERE {OFFICE} = 'confnotc_tot'", 0, ("total_below_a_part", "confnotc_tot")),
         (f"UPDATE survey_numbers SET number = number * 700 WHERE {OFFICE} = 'pollplace_ed_tot'", 0, ("voters_as_places", "pollplace_ed_tot")),
         (f"UPDATE survey_numbers SET number = number * 55 WHERE {OFFICE} = 'turnout_uocava'", 0, ("not_overseas_voters", "turnout_uocava")),
+        (f"UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'mail_ret') WHERE {OFFICE} = 'count_tot'", 0, ("mail_ballots_as_overseas", "count_tot")),
         (f"UPDATE survey_numbers SET number = number * 30 WHERE {OFFICE} = 'confnotc_tot'", 0, ("more_than_the_voters", "confnotc_tot")),
         (f"UPDATE survey_numbers SET number = number * 60 WHERE {OFFICE} = 'reg_dup'", 0, ("more_than_the_voters", "reg_dup")),
         (f"UPDATE survey_numbers SET number = number / 1000 WHERE {IN_2016} = 'mail_ret'", 1, ("in_thousands", "mail_ret")),
         (f"UPDATE survey_numbers SET number = number + 0.5 WHERE {OFFICE} = 'mail_ret'", 0, ("a_fraction", "mail_ret")),
         (f"UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'remov_tot') WHERE {OFFICE} = 'remov_novote'", 0, ("part_is_the_total", "remov_novote")),
+        (f"UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'reg_valid') WHERE {OFFICE} = 'regnew_mail'", 0, ("part_is_the_total", "regnew_mail")),
+        (f"UPDATE survey_numbers SET number = number * 4 WHERE {OFFICE} = 'regnew_dmv'", 0, ("total_below_a_part", "reg_valid")),
+        # Early voters are missing from the sum of all ways, and so are the voters by mail.
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'turnout_ev'", 0, ("voters_left_over", "turnout_ev")),
+        (f"UPDATE survey_numbers SET number = 3 WHERE {OFFICE} = 'turnout_mail'", 0, ("voters_left_over", "turnout_mail")),
         # The state's rejected ballots hold everything that was sent and not counted.
         (
             """UPDATE survey_numbers SET number = sent.number - counted.number FROM filed sent, filed counted
@@ -217,7 +228,8 @@ def test_one_question_under_another_counts_only_where_it_is_rare(year, states_li
 
 def test_sources_must_fit_their_total():
     # The sources of new voters hold everyone who sent a form.
-    mistake = """INSERT INTO survey_numbers SELECT place, "Year", 'regnew_mail', eavs_row_id, CASE "Year" WHEN 2016 THEN number * 3 ELSE number END
+    mistake = """DELETE FROM survey_numbers WHERE question LIKE 'regnew_%';
+      INSERT INTO survey_numbers SELECT place, "Year", 'regnew_mail', eavs_row_id, CASE "Year" WHEN 2016 THEN number * 3 ELSE number END
       FROM filed WHERE question = 'reg_valid'"""
     assert found(state(mistake), "survey_odd_states") == {("sources_far_from_total", "reg_valid")}
 
@@ -261,7 +273,8 @@ def test_poll_workers_worked_out_from_the_precincts():
 )  # fmt: skip
 def test_a_total_fits_the_parts_of_its_own_office(mistake, mark, wrong):
     # Everywhere else, the ways of voting add up to all voters.
-    adds_up = """INSERT INTO survey_numbers SELECT place, "Year", 'turnout_mail', eavs_row_id, floor(number / 4) FROM filed WHERE question = 'turnout_tot';
+    adds_up = """DELETE FROM survey_numbers WHERE question IN ('turnout_ed', 'turnout_ev', 'turnout_mail');
+      INSERT INTO survey_numbers SELECT place, "Year", 'turnout_mail', eavs_row_id, floor(number / 4) FROM filed WHERE question = 'turnout_tot';
       INSERT INTO survey_numbers SELECT place, "Year", 'turnout_allmail', eavs_row_id, 0 FROM filed WHERE question = 'turnout_tot';
       INSERT INTO survey_numbers SELECT place, "Year", 'turnout_ed', eavs_row_id, sum(CASE question WHEN 'turnout_tot' THEN number - floor(number / 4) ELSE -number END)
         FROM filed WHERE question IN ('turnout_tot', 'turnout_uocava') GROUP BY place, "Year", eavs_row_id"""

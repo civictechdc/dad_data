@@ -39,7 +39,7 @@
       "quality": [
         {
           "id": "number_can_be_right",
-          "description": "No total is far below one of its parts, or 0 next to a part above 0, no number is a fiftieth of what the office reports in each other year, no count of polling places holds voters, no count of military and overseas ballots holds everyone's mail ballots, no office has twice as many notices as voters, or ten times its usual number and more than all its voters, and no office with 5,000 voters took nobody off its list. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "description": "No total is far below one of its parts, or 0 next to a part above 0, no number is a fiftieth of what the office reports in each other year, no count of polling places holds voters, no count of military and overseas ballots holds everyone's mail ballots or repeats their number, no part repeats a total that has other parts too, no way of voting is far too low while about as many voters are missing from the sum of all ways, no office has twice as many notices as voters, or ten times its usual number and more than all its voters, and no office with 5,000 voters took nobody off its list. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, reading, question, number, other_number FROM ${object} WHERE clearly_wrong AND NOT answered) AS wrong_rows",
@@ -68,7 +68,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `voters_as_places` with the ballots cast, `a_fraction` with the whole number below it, `part_is_the_total` with all parts together, `more_than_the_voters` or `nobody_removed` with the registered voters, `counts_other_voters` with the registered voters counted the way the state's other offices do.",
+          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `mail_ballots_as_overseas` with the overseas ballots it usually has, `voters_as_places` with the ballots cast, `a_fraction` with the whole number below it, `part_is_the_total` with all parts together, `voters_left_over` with the voters who aren't under any way of voting, `more_than_the_voters` or `nobody_removed` with the registered voters, `counts_other_voters` with the registered voters counted the way the state's other offices do.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2

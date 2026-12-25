@@ -25,7 +25,9 @@ readings AS (
   UNION ALL
   SELECT eavs_row_id, 'mail_counted', mail_count, mail_ret
   FROM counts
-  WHERE mail_ret > 500 AND turnout_mail > 500 AND 2 * mail_count < turnout_mail AND 2 * mail_count < mail_ret
+  -- What came back is counted or rejected. Voters by mail can't tell: some states work them out from the ballots counted.
+  WHERE (mail_ret >= 20 AND 2 * (mail_count + coalesce(mail_rej_tot, 0)) < mail_ret)
+    OR (mail_ret > 500 AND turnout_mail > 500 AND 2 * mail_count < turnout_mail AND 2 * mail_count < mail_ret)
   UNION ALL
   SELECT eavs_row_id, 'active_voters', regist_actv + coalesce(regist_inctv, 0), registered_voters
   FROM counts
@@ -72,7 +74,7 @@ SELECT
       WHEN 'ways_of_voting' THEN regexp_like('turnout_ed', wrong.wrong_columns) OR regexp_like('turnout_ev', wrong.wrong_columns)
         OR regexp_like('turnout_mail', wrong.wrong_columns) OR regexp_like('turnout_tot', wrong.wrong_columns)
       WHEN 'mail_voters' THEN regexp_like('turnout_mail', wrong.wrong_columns) OR regexp_like('mail_count', wrong.wrong_columns)
-      WHEN 'mail_counted' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('turnout_mail', wrong.wrong_columns)
+      WHEN 'mail_counted' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
       WHEN 'active_voters' THEN regexp_like('regist_actv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
       WHEN 'mail_back' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
       WHEN 'mail_sent' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('mail_trans_tot', wrong.wrong_columns)
