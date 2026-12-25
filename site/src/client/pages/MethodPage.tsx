@@ -176,7 +176,7 @@ export function MethodPage() {
           <ul className="m-0 pl-5 space-y-2 text-[15px] text-[var(--ink-soft)] max-w-[80ch]">
             <li>
               <strong className="text-[var(--ink)]">Some marks are judgment calls.</strong> We also mark some numbers as inconsistent
-              that nothing strictly contradicts, because they look like a known kind of mistake. Examples are an office's number
+              that we can't prove to be the wrong ones, because they look like a known kind of mistake. Examples are an office's number
               that is at least 50 times below its usual one, an answer that repeats the office's earlier survey, two
               answers that seem to have traded places, and poll workers that a state seems to have worked out from its number of
               polling places. Only the offices know. The reason next to each mark says what we compared.
