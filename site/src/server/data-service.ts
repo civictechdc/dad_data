@@ -25,7 +25,9 @@ import {
   MIN_PEERS,
   minGapFor,
   normalizeVcuSearchBaseName,
-  resolveWaitTimeEstimate,
+  MIN_WAIT_ANSWERS,
+  surveyWait,
+  waitSource,
   sortEventsNewestFirst,
   standing,
   toCsv,
@@ -51,6 +53,7 @@ import {
   computeStateMetric,
   getCountyUniverseForMeasure,
   getMetricFromCounty,
+  getTypicalWait,
   getNonTerritoryCountyCount,
   HIGH_REPORTING_THRESHOLD,
   inferStateGrain,
@@ -58,8 +61,6 @@ import {
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
   MEASURE_SPECS,
-  MIN_RANKED_WAIT_RESPONSES,
-  MIN_WAIT_RESPONSES,
   normalizeFips,
   peerGroupOf,
   NO_LOCAL_DETAIL,
@@ -77,7 +78,8 @@ import {
   townCounts,
   TOWN_RATES,
 } from './core-store.js';
-import { buildFindings, FINDING_RULES, PLACE_LIMITS } from './findings.js';
+import { plainErratum } from './errata-text.js';
+import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail } from './data-library.js';
@@ -693,12 +695,15 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     if (geoId) dimVcuByGeoId.set(geoId, d);
   }
 
-  const waitsByFips = new Map<string, Record<string, any>>();
+  const waitsByFips: CoreStore['waitsByFips'] = new Map();
+  const waitsByState: CoreStore['waitsByState'] = new Map();
   const waitYear = waits.length > 0 ? Math.max(...waits.map((w) => cleanNumeric(w.Year) ?? 0)) : 2024;
   for (const w of waits) {
     if (cleanNumeric(w.Year) !== waitYear) continue;
     const fips = normalizeFips(w.county_fips_2022);
-    if (fips) waitsByFips.set(fips, w);
+    const inState = surveyWait(w, 'state');
+    if (inState) waitsByState.set(str(w.State_Abbr).toUpperCase(), inState);
+    if (fips) waitsByFips.set(fips, surveyWait(w, 'county') ?? inState);
   }
 
   // Aggregate jurisdiction scorecard to county-year weighted by applicable cells,
@@ -763,7 +768,6 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
       const resolvedState = stateAbbr || meta?.stateAbbr || '';
       const stMeta = statesByAbbr.get(resolvedState);
       const sc = jurisScoreAgg.get(key);
-      const waitEst = resolveWaitTimeEstimate(year === waitYear ? waitsByFips.get(fips) : undefined);
       const reportingPct = sc
         ? sc.applicableSum > 0
           ? Math.min(1, sc.reportedSum / sc.applicableSum)
@@ -829,7 +833,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         pollWorkersMissing: null,
         dropboxShare: null,
         siteLoadSpikePct: null,
-        waitMinutes: waitEst?.minutes ?? null,
+        waitMinutes: year === waitYear ? (waitsByFips.get(fips)?.minutes ?? null) : null,
         provRej: null,
         ruralPct: null,
         sviThemes: null,
@@ -1279,6 +1283,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     vvInventory,
     vvDreAudit,
     waitsByFips,
+    waitsByState,
     waitYear,
     equipmentYear,
     measureYears: new Map(),
@@ -1291,8 +1296,9 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     availableYears,
   };
 
-  store.findings = buildFindings(store);
-  for (const f of store.findings) {
+  const findings = buildFindings(store);
+  store.findings = findings.filter(isListed);
+  for (const f of findings) {
     store.findingsById.set(f.id, f);
   }
 
@@ -1595,9 +1601,11 @@ const SIMILAR_SHOWN = 9;
 /** One comparison for every page that shows a county, so no two pages label the same number differently. */
 function compareWithSimilar(store: CoreStore, rec: CountyYearRecord, measureKey: string): PeerComparison {
   const unit = MEASURE_SPECS[measureKey]!.unit;
+  // Most counties show their state's average wait, so comparing counties would compare states.
+  const peers = measureKey === 'wait_minutes' ? [] : similarCounties(store, rec);
   return classifyVsPeers(
     getMetricFromCounty(rec, measureKey).value,
-    similarCounties(store, rec).map((p) => getMetricFromCounty(p, measureKey).value),
+    peers.map((p) => getMetricFromCounty(p, measureKey).value),
     { minAbsoluteDiff: minGapFor(unit) },
   );
 }
@@ -1924,7 +1932,7 @@ export async function getStateDetail(
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data',
+      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
     })),
   };
@@ -1999,9 +2007,6 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const rec: CountyYearRecord =
     store.countyYearMap.get(`${year}:${fips}`) ?? buildSyntheticCountyRecord(store, meta, year);
 
-  const waitRow = store.waitsByFips.get(fips);
-  const waitEst = waitRow ? resolveWaitTimeEstimate(waitRow) : null;
-
   const st = store.statesByAbbr.get(rec.stateAbbr);
   const peers = similarCounties(store, rec);
 
@@ -2022,7 +2027,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
   const measures: StateMeasureCompare[] = measureKeys.map((mk) => {
     const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
-    if (mk === 'wait_minutes' && waitEst && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitEst.sourceLabel}.` };
+    if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
     return line;
   });
 
@@ -2047,7 +2052,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data',
+      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
     }));
 
@@ -2860,7 +2865,7 @@ export async function getWaitTimesPayload() {
 
   const feeds = FEED_REGISTRY.feeds.map((f) => {
     const fips = normalizeFips(f.county_fips_2022);
-    const est = resolveWaitTimeEstimate(store.waitsByFips.get(fips));
+    const wait = store.waitsByFips.get(fips);
     const meta = store.countiesByFips.get(fips);
     const countyName = meta?.name ?? f.jurisdiction_name;
     const displayName = (feedCountByFips.get(fips) ?? 0) > 1 ? `${countyName} (${f.adapter === 'tenex_mapbox_html' ? 'second' : 'first'} source)` : countyName;
@@ -2875,37 +2880,17 @@ export async function getWaitTimesPayload() {
       countyFips: fips,
       adapter: f.adapter ?? 'arcgis_feature_layer',
       pollSchedule: f.poll_schedule ?? 'active_window',
-      waitMinutes: est.minutes,
-      over30Share: est.over30Share,
-      waitSource: est.source,
-      waitSourceLabel: est.sourceLabel,
-      sampleN: est.sampleN,
+      waitMinutes: wait?.minutes ?? null,
+      over30Share: wait?.over30Share ?? null,
+      waitSource: waitSource(wait),
       lastStatus,
       lastSuccessUtc: health?.last_success_utc ?? null,
     };
   });
 
-  const resolvedAll = Array.from(store.waitsByFips.entries()).map(([fips, r]) => {
-    const est = resolveWaitTimeEstimate(r);
-    const meta = store.countiesByFips.get(fips);
-    const abbr = str(r.State_Abbr).toUpperCase();
-    return {
-      fips,
-      countyName: meta?.name ?? fips,
-      stateAbbr: abbr,
-      stateName: store.statesByAbbr.get(abbr)?.name ?? abbr,
-      waitMinutes: est.minutes,
-      over30Share: est.over30Share,
-      source: est.source,
-      sourceLabel: est.sourceLabel,
-      sampleN: est.sampleN,
-    };
-  });
-
-  const estimatedAll = resolvedAll.filter((c) => c.waitMinutes !== null);
-  const ranked = estimatedAll
-    .filter((c) => c.source === 'county_survey' && (c.sampleN ?? 0) >= MIN_RANKED_WAIT_RESPONSES)
-    .sort((a, b) => (b.waitMinutes ?? 0) - (a.waitMinutes ?? 0));
+  const ownWaits = [...store.waitsByFips]
+    .flatMap(([fips, wait]) => (wait?.of === 'county' ? [{ fips, wait }] : []))
+    .sort((a, b) => b.wait.minutes - a.wait.minutes);
 
   return {
     checkedUtc: nowIso,
@@ -2915,12 +2900,13 @@ export async function getWaitTimesPayload() {
     feeds,
     pastWaits: {
       year: store.waitYear,
-      minResponses: MIN_WAIT_RESPONSES,
-      countiesEstimated: estimatedAll.length,
-      rankedCounties: ranked.length,
-      minRankedResponses: MIN_RANKED_WAIT_RESPONSES,
-      medianMinutes: computeQuantiles(estimatedAll.map((c) => c.waitMinutes))?.median ?? null,
-      longestCounties: ranked.slice(0, 12),
+      minAnswers: MIN_WAIT_ANSWERS,
+      countiesWithOwn: ownWaits.length,
+      typicalMinutes: getTypicalWait(store),
+      longestCounties: ownWaits.slice(0, 12).map(({ fips, wait }) => {
+        const meta = store.countiesByFips.get(fips);
+        return { fips, countyName: meta?.name ?? fips, stateAbbr: meta?.stateAbbr ?? '', source: waitSource(wait), ...wait };
+      }),
     },
   };
 }
@@ -2948,7 +2934,7 @@ export async function getMethodPayload() {
       sizeKb: Math.round(d.sizeBytes / 1024),
       columnCount: d.columns.length,
     })),
-    errata: store.errataRows,
+    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: plainErratum(e.evidence_summary || e.pipeline_handling || '') })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),
@@ -2964,7 +2950,7 @@ export async function getMethodPayload() {
         pollingPlaces: PLACE_LIMITS.voters_per_polling_place.minBase,
       },
       lowReportingPct: Math.round(LOW_REPORTING_THRESHOLD * 100),
-      minWaitResponses: MIN_WAIT_RESPONSES,
+      minWaitAnswers: MIN_WAIT_ANSWERS,
       placesNow: store.findings.filter((f) => f.kind === 'place').length,
       patternsNow: store.findings.filter((f) => f.kind === 'pattern').length,
     },

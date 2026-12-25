@@ -181,7 +181,7 @@ export function StatePage() {
             </>
           ) : (
             <p className="text-[15px] text-[var(--ink-soft)] m-0">
-              No county here reached our front page. That takes an unusual number and other records
+              No county here reached our front page. That takes an unusual number and several checks
               that point the same way. You can still compare every county below.
             </p>
           )}

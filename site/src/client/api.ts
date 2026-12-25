@@ -79,28 +79,21 @@ export interface WaitTimesPayload {
     waitMinutes: number | null;
     over30Share: number | null;
     waitSource: string;
-    waitSourceLabel: string;
-    sampleN: number | null;
     lastStatus: string;
     lastSuccessUtc: string | null;
   }>;
   pastWaits: {
     year: number;
-    minResponses: number;
-    countiesEstimated: number;
-    rankedCounties: number;
-    minRankedResponses: number;
-    medianMinutes: number | null;
+    minAnswers: number;
+    countiesWithOwn: number;
+    typicalMinutes: number | null;
     longestCounties: Array<{
       fips: string;
       countyName: string;
       stateAbbr: string;
-      stateName: string;
-      waitMinutes: number | null;
+      minutes: number;
       over30Share: number | null;
       source: string;
-      sourceLabel: string;
-      sampleN: number | null;
     }>;
   };
 }
@@ -144,7 +137,7 @@ export interface MethodPayload {
     minPatternChecks: number;
     placeMinimums: { mailBallots: number; registeredVoters: number; votesCast: number; pollingPlaces: number };
     lowReportingPct: number;
-    minWaitResponses: number;
+    minWaitAnswers: number;
     placesNow: number;
     patternsNow: number;
   };

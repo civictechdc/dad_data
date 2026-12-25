@@ -1,7 +1,7 @@
 // Words for a number that isn't there, or that covers only part of a place. A page never says "not reported" about a
 // number that an office did send in.
 
-import { formatMeasureValue } from './analytics.js';
+import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing } from './offices.js';
 
@@ -13,6 +13,7 @@ export const MISSING_LABEL: Record<Missing, string> = {
   incomplete: 'Not reported in full',
   few_offices: 'Too few reported',
   too_small: 'Too small to say',
+  few_answers: 'Too few answers',
   other_years: 'Not checked',
   no_counties: 'No county reports',
 };
@@ -47,6 +48,8 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
+    case 'few_answers':
+      return { label, sentence: `Fewer than ${MIN_WAIT_ANSWERS} voters in ${place} told a national survey how long they waited in ${year}. That is too few for an average.` };
     case 'other_years': {
       const years = isRateKey(key) ? RATES[key].checkedYears : undefined;
       return { label, sentence: `We don't show ${year}. Offices' answers to this question have been checked for mistakes only for ${years}.` };

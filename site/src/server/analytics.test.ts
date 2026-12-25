@@ -19,7 +19,8 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   MIN_PEERS,
-  resolveWaitTimeEstimate,
+  surveyWait,
+  waitSource,
   sortEventsNewestFirst,
   sumPairedRatio,
   toCsv,
@@ -130,23 +131,20 @@ test('sumPairedRatio pairs numerators and denominators and excludes rows missing
   assert.equal(res.matchedCount, 2);
 });
 
-test('a county wait comes from its own answers, or from its state when fewer than 10 people answered', () => {
-  const state = { spae_state_wait_mean_minutes: 11.4, spae_state_wait_over_30m_share: 0.14, spae_state_wait_valid_n: 150 };
-  const county = { spae_direct_wait_mean_minutes: 18.2, spae_direct_wait_over_30m_share: 0.22 };
-  assert.deepEqual(resolveWaitTimeEstimate({ ...state, ...county, spae_direct_wait_valid_n: 25 }), {
-    minutes: 18.2,
-    over30Share: 0.22,
-    source: 'county_survey',
-    sourceLabel: 'Survey answers from 25 voters here',
-    sampleN: 25,
-  });
-  const few = resolveWaitTimeEstimate({ ...state, ...county, spae_direct_wait_valid_n: 9 });
-  assert.equal(few.source, 'state_survey');
-  assert.equal(few.minutes, 11.4);
-  assert.equal(few.sourceLabel, 'Survey answers from 150 voters in the whole state');
-  for (const row of [undefined, { ...state, spae_state_wait_valid_n: 9 }]) {
-    assert.equal(resolveWaitTimeEstimate(row).minutes, null);
-  }
+test('a wait time needs 30 survey answers, and says whose they are', () => {
+  const row = {
+    spae_direct_wait_valid_n: 30,
+    spae_direct_wait_mean_minutes: 18.2,
+    spae_direct_wait_over_30m_share: 0.22,
+    spae_state_wait_valid_n: 29,
+    spae_state_wait_mean_minutes: 11.4,
+    spae_state_wait_over_30m_share: 0.14,
+  };
+  const county = surveyWait(row, 'county');
+  assert.deepEqual(county, { minutes: 18.2, over30Share: 0.22, answers: 30, of: 'county' });
+  assert.equal(waitSource(county), 'Survey answers from 30 voters here');
+  assert.equal(surveyWait(row, 'state'), null);
+  assert.equal(waitSource(surveyWait({ ...row, spae_state_wait_valid_n: 150 }, 'state')), 'Survey answers from 150 voters in the whole state');
 });
 
 test('describeTwoGroupShift distinguishes narrowing gap from diverging gap', () => {

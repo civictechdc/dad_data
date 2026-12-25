@@ -26,17 +26,15 @@ test('mail question counts ballot-curing states accurately (33 states and D.C., 
   assert.equal(cureKpi.value, '33 states and D.C.');
 });
 
-test('every county has a wait time from the 2024 survey, and only averages of enough answers are ranked', async () => {
-  const wt = await getWaitTimesPayload();
-  assert.ok(wt.pastWaits.countiesEstimated > 0, 'expected non-zero estimated counties');
-  assert.ok(wt.pastWaits.longestCounties.length > 0, 'expected top wait counties populated');
-  assert.ok(
-    wt.feeds.filter((f) => f.waitMinutes !== null).length === wt.feeds.length,
-    'expected all registered live feeds to have a 2024 average',
-  );
-  assert.ok(wt.pastWaits.longestCounties.every((c) => c.source === 'county_survey' && (c.sampleN ?? 0) >= wt.pastWaits.minRankedResponses));
+test('longest waits are averages of enough voters, and every row says whose answers it shows', async () => {
+  const { pastWaits, feeds } = await getWaitTimesPayload();
+  assert.equal(pastWaits.longestCounties.length, 12);
+  assert.ok(pastWaits.longestCounties.every((c) => c.answers >= pastWaits.minAnswers && /^Survey answers from \d+ voters here$/.test(c.source)));
+  assert.ok(pastWaits.countiesWithOwn < 100, 'only the largest counties have enough answers of their own');
+  assert.ok(pastWaits.typicalMinutes !== null && pastWaits.typicalMinutes > 5 && pastWaits.typicalMinutes < 30);
+  assert.ok(feeds.every((f) => (f.waitMinutes === null) === (f.waitSource === 'Too few survey answers')));
   // Burlington County NJ has two distinct feeds — their display labels must be distinguishable
-  const burl = wt.feeds.filter((f) => f.countyFips === '34005');
+  const burl = feeds.filter((f) => f.countyFips === '34005');
   assert.equal(burl.length, 2);
   assert.notEqual(burl[0]!.displayName, burl[1]!.displayName);
 });
@@ -152,12 +150,15 @@ test('ExploreResponse carries typed compareWithUnit matching MEASURE_SPECS', asy
   assert.equal(data.compareWithUnit, 'minutes');
 });
 
-test('Alaska boroughs (e.g. Matanuska-Susitna 02170) resolve cleanly with wait baseline instead of 404', async () => {
+test('Alaska boroughs without 30 survey answers show the average wait for all of Alaska', async () => {
   const ak = await getCountyDetail('02170', 2024);
   assert.ok(ak, 'expected Matanuska-Susitna Borough (02170) to resolve instead of returning null');
   assert.equal(ak.stateAbbr, 'AK');
   const wait = ak.measures.find((m) => m.key === 'wait_minutes');
-  assert.ok(wait && wait.value !== null && wait.value > 30, `expected SPAE wait ~40.9m, got ${wait?.value}`);
+  const state = await getStateDetail('AK', 2024, 'wait_minutes');
+  assert.ok(wait && wait.value !== null && wait.value === state?.measures.find((m) => m.key === 'wait_minutes')?.value);
+  assert.match(wait.plainSentence, /voters in the whole state\.$/);
+  assert.equal(wait.status, 'no_comparison', "a state's average is not compared with other counties");
   assert.match(ak.summarySentence, /statewide/i);
 });
 
@@ -206,7 +207,7 @@ test('Alaska state overview surfaces all 30 boroughs instead of 0 counties and e
   assert.equal(akDetail.kpis.countyCount, 30);
   assert.equal(akDetail.countyGrid.length, 30);
   const matSu = akDetail.countyGrid.find((c) => c.fips === '02170');
-  assert.ok(matSu && matSu.value !== null && matSu.value > 30, `expected Mat-Su wait baseline in AK grid, got ${matSu?.formattedValue}`);
+  assert.ok(matSu && matSu.value !== null, `expected a wait time for Mat-Su in the grid, got ${matSu?.formattedValue}`);
 });
 
 test('State court logs and Question law events have clean plain-English formatting and accurate topic filtering', async () => {

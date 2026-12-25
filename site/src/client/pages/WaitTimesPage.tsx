@@ -124,7 +124,7 @@ export function WaitTimesPage() {
                 { label: 'State', value: (f) => f.stateName },
                 { key: 'wait', label: `Average wait in ${past.year}`, value: (f) => f.waitMinutes },
                 { label: 'Waited over 30 minutes', value: (f) => f.over30Share },
-                { label: 'Where that comes from', value: (f) => f.waitSourceLabel },
+                { label: 'Where that comes from', value: (f) => f.waitSource },
               ]}
               rows={visibleFeeds}
               empty={<>No county on this list matches “{query}”.</>}
@@ -149,12 +149,12 @@ export function WaitTimesPage() {
                     </Link>
                   </td>
                   <td className="font-mono-data font-semibold">
-                    {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No estimate'}
+                    {f.waitMinutes !== null ? `${f.waitMinutes.toFixed(1)} min` : 'No average'}
                   </td>
                   <td className="font-mono-data">
-                    {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No estimate'}
+                    {f.over30Share !== null ? `${Math.round(f.over30Share * 100)}%` : 'No average'}
                   </td>
-                  <td className="text-[13px] text-[var(--ink-soft)]">{f.waitSourceLabel}</td>
+                  <td className="text-[13px] text-[var(--ink-soft)]">{f.waitSource}</td>
                 </tr>
               )}
             </SortableTable>
@@ -166,10 +166,9 @@ export function WaitTimesPage() {
             Where did people wait longest in {past.year}?
           </h2>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5 max-w-[72ch]">
-            {past.medianMinutes !== null &&
-              `The typical wait was about ${Math.round(past.medianMinutes)} minutes. `}
-            These counties had the longest averages among the {n(past.rankedCounties)} where at least{' '}
-            {past.minRankedResponses} voters answered a national survey.
+            {past.typicalMinutes !== null && `In the typical state, voters waited about ${Math.round(past.typicalMinutes)} minutes on average. `}
+            These counties had the longest averages among the {n(past.countiesWithOwn)} where at least{' '}
+            {past.minAnswers} voters answered a national survey.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -184,10 +183,10 @@ export function WaitTimesPage() {
                     <h3 className="font-serif text-[19px] font-semibold text-[var(--ink)] m-0">
                       {c.countyName}, {c.stateAbbr}
                     </h3>
-                    <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">{c.sourceLabel}</p>
+                    <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">{c.source}</p>
                   </div>
                   <span className="font-mono-data text-[20px] font-semibold text-[var(--orange-deep)] whitespace-nowrap">
-                    {c.waitMinutes !== null ? `${Math.round(c.waitMinutes)} min` : 'No estimate'}
+                    {Math.round(c.minutes)} min
                   </span>
                 </div>
                 {c.over30Share !== null && (
@@ -205,8 +204,8 @@ export function WaitTimesPage() {
             "This page doesn't show each polling place's posted times yet. It lists the counties that post them.",
             "Posted times are the county's own estimate, often from poll workers. We don't measure lines ourselves.",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
-            `The ${past.year} averages come from voters' answers to a survey, so counties with few answers can be off by a lot.`,
-            `Where fewer than ${past.minResponses} voters answered, we show the average for the whole state instead.`,
+            `The ${past.year} averages come from a survey of 200 voters in each state, so they can be off by several minutes.`,
+            `Where fewer than ${past.minAnswers} voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
           ]}
         />
       </div>

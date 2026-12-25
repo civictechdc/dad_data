@@ -12,7 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'vite';
 import { handleApi } from '../server/api-routes.js';
-import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary } from '../server/types.js';
+import type { HomeSummaryResponse, StateDetailResponse, DataLibraryResponse, DistrictSummary, TopicDetailResponse } from '../server/types.js';
 import { townPath } from '../places.js';
 import { getDdkCatalog, loadedTables } from '../server/ddk-client.js';
 import type { SearchIndex } from '../server/search.js';
@@ -46,9 +46,27 @@ interface Page {
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** Fills in the page's own title and description, for search engines and link previews. */
-function pageHtml(shell: string, page: Page): string {
-  let html = shell;
+/** The picture that LinkedIn, Slack and others show beside a link. `npm run preview:image` draws it again. */
+const PREVIEW = { file: 'link-preview.png', width: 1200, height: 627, alt: 'Data and Democracy: what happened in your local elections? A map of the United States with one tile for each state.' };
+
+/** Tags that need the site's full address, so only a build for a known address has them. */
+function addressTags(address: string): string {
+  const image = `${SITE_URL}/${PREVIEW.file}`;
+  return [
+    `<link rel="canonical" href="${address}" />`,
+    `<meta property="og:url" content="${address}" />`,
+    `<meta property="og:image" content="${image}" />`,
+    `<meta property="og:image:type" content="image/png" />`,
+    `<meta property="og:image:width" content="${PREVIEW.width}" />`,
+    `<meta property="og:image:height" content="${PREVIEW.height}" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(PREVIEW.alt)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+  ].join('\n    ');
+}
+
+/** Fills in the page's own title, description and address, for search engines and link previews. */
+function pageHtml(shell: string, page: Page, address: string): string {
+  let html = SITE_URL ? shell.replace('</head>', () => `  ${addressTags(address)}\n  </head>`) : shell;
   if (page.title) {
     html = html
       .replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(`${page.title} · ${SITE_NAME}`)}</title>`)
@@ -90,8 +108,13 @@ async function saveAnswers(): Promise<Page[]> {
   }
   for (const t of home.topics) {
     await save(`/api/findings?topic=${t.slug}`);
-    const detail = await save<{ plainIntro: string }>(`/api/topics/${t.slug}`);
+    const detail = await save<Pick<TopicDetailResponse, 'plainIntro' | 'notListed'>>(`/api/topics/${t.slug}`);
     pages.push({ path: `/topics/${t.slug}`, title: t.title, description: detail.plainIntro });
+    // Looked into, but the checks disagree. The topic links to it, so it needs a page too.
+    for (const f of detail.notListed) {
+      await save(`/api/findings/${f.id}`);
+      pages.push({ path: `/findings/${f.id}`, title: f.title, description: f.plainSentence });
+    }
   }
   for (const q of home.questions) {
     await save(`/api/questions/${q.slug}`);
@@ -178,22 +201,24 @@ async function saveTables(buildId: string): Promise<void> {
 async function savePages(pages: Page[]): Promise<void> {
   const shell = await fs.readFile(path.join(OUT, 'index.html'), 'utf-8');
   const parents = new Set(pages.map((p) => p.path.slice(0, p.path.lastIndexOf('/'))));
+  // A page with its own folder is served with a slash at the end, so that is its address.
+  const addressOf = (p: Page) => `${SITE_URL}${p.path === '/' || !parents.has(p.path) ? p.path : `${p.path}/`}`;
   for (const page of pages) {
     // A page with others under it needs its own folder. The rest are single files.
     const file = page.path === '/' ? '/index.html' : parents.has(page.path) ? `${page.path}/index.html` : `${page.path}.html`;
-    await write(file, pageHtml(shell, page));
+    await write(file, pageHtml(shell, page, addressOf(page)));
   }
   // The host sends this for any other address. The site then finds the page, or says there isn't one.
   await write('/404.html', shell);
   await write('/.nojekyll', '');
-  // The rest of public/ isn't for visitors, so only the icons are copied.
-  for (const icon of ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png']) await write(`/${icon}`, await fs.readFile(path.join('public', icon)));
+  // The rest of public/ isn't for visitors, so only these are copied.
+  for (const icon of ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', PREVIEW.file]) await write(`/${icon}`, await fs.readFile(path.join('public', icon)));
   if (SITE_URL) {
     await write('/CNAME', `${new URL(SITE_URL).host}\n`);
     await write('/robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`);
     const urls = pages
       .filter((p) => p.path !== '/search')
-      .map((p) => `<url><loc>${SITE_URL}${p.path === '/' ? '/' : parents.has(p.path) ? `${p.path}/` : p.path}</loc></url>`);
+      .map((p) => `<url><loc>${addressOf(p)}</loc></url>`);
     await write('/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`);
   }
 }

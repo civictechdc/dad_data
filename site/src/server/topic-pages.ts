@@ -9,6 +9,7 @@ import {
   formatCompactNumber,
   formatMeasureValue,
   hasBallotCuring,
+  MIN_WAIT_ANSWERS,
   sumPairedRatio,
 } from './analytics.js';
 import {
@@ -17,7 +18,7 @@ import {
   computeStateMetric,
   getMetricFromCounty,
   is50StateOrDc,
-  MIN_WAIT_RESPONSES,
+  getTypicalWait,
   str,
   type CoreStore,
   type CountyYearRecord,
@@ -30,6 +31,7 @@ import { loadParquetTable } from './sources.js';
 import { capitalize, countOf, countStates, joinWords, perHundred, yearSpan } from './narrative.js';
 import { buildPage, buildQuestionOverviews, nationalTotals, questionPageSpec, type Kpis, type PageConfig, type PageSpec } from './question-pages.js';
 import { ELECTION_RESULTS_TOPIC, SHOW_ELECTION_RESULTS, TOPIC_BY_SLUG, TOPICS } from './topics.js';
+import { toCardSummary } from './views.js';
 import type { DataPanel, StateReportingBar, TopicCardData, TopicDetailResponse } from './types.js';
 
 type Row = Record<string, any>;
@@ -360,7 +362,7 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       const load = computeQuantiles(t.counties.map((c) => getMetricFromCounty(c, 'voters_per_polling_place').value))?.median ?? null;
       const boxes = t.counties.reduce((sum, c) => sum + (c.dropboxes ?? 0), 0);
       const boxCounties = t.counties.filter((c) => (c.dropboxes ?? 0) > 0).length;
-      const wait = computeQuantiles((store.countiesByYear.get(store.waitYear) ?? []).map((c) => c.waitMinutes))?.median ?? null;
+      const wait = getTypicalWait(store);
       const kpis: Kpis = [
         {
           label: 'Polling places open',
@@ -383,8 +385,8 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
         {
           label: 'Typical wait to vote',
           value: wait !== null ? `${wait.toFixed(1)} min` : none,
-          detail: `Estimate for the typical county, ${store.waitYear}`,
-          technical: `County survey mean where n ≥ ${MIN_WAIT_RESPONSES}, else state survey mean`,
+          detail: `Average in the typical state, ${store.waitYear}`,
+          technical: `Median of the states' weighted SPAE means, where n ≥ ${MIN_WAIT_ANSWERS}`,
         },
       ];
       return {
@@ -865,5 +867,6 @@ export async function buildTopicDetail(store: CoreStore, slug: string): Promise<
     tables: tablesForTopic(store.catalog, slug),
     reportingBars: slug === 'records' ? reportingBars(store) : [],
     showElectionResults: SHOW_ELECTION_RESULTS && slug === ELECTION_RESULTS_TOPIC,
+    notListed: [...store.findingsById.values()].filter((f) => f.topicSlug === slug && !store.findings.includes(f)).map(toCardSummary),
   };
 }

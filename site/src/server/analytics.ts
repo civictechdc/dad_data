@@ -343,36 +343,29 @@ export function sumPairedRatio<T>(
   };
 }
 
-export interface WaitTimeEstimate {
-  minutes: number | null;
+/** An average of fewer answers is often far off by chance, so pages don't show it. The table has those from 10 on. */
+export const MIN_WAIT_ANSWERS = 30;
+
+/** How long the voters of one place told a national survey they waited. */
+export interface SurveyWait {
+  minutes: number;
   over30Share: number | null;
-  source: 'county_survey' | 'state_survey' | 'unavailable';
-  sourceLabel: string;
-  sampleN: number | null;
+  answers: number;
+  of: 'county' | 'state';
 }
 
-/** How long voters in a county said they waited, or voters in its whole state where too few answered. */
-export function resolveWaitTimeEstimate(
-  row: Record<string, unknown> | null | undefined,
-  minAnswers = 10,
-): WaitTimeEstimate {
-  for (const [source, prefix, place] of [
-    ['county_survey', 'spae_direct', 'here'],
-    ['state_survey', 'spae_state', 'in the whole state'],
-  ] as const) {
-    const minutes = cleanNumeric(row?.[`${prefix}_wait_mean_minutes`]);
-    const answers = cleanNumeric(row?.[`${prefix}_wait_valid_n`]);
-    if (minutes === null || answers === null || answers < minAnswers) continue;
-    return {
-      minutes,
-      over30Share: cleanNumeric(row?.[`${prefix}_wait_over_30m_share`], { maxRate: 1 }),
-      source,
-      sourceLabel: `Survey answers from ${Math.round(answers)} voters ${place}`,
-      sampleN: Math.round(answers),
-    };
-  }
-  return { minutes: null, over30Share: null, source: 'unavailable', sourceLabel: 'Too few survey answers', sampleN: null };
+/** A county's own average, or its state's when `of` says so, if enough voters answered. */
+export function surveyWait(row: Record<string, unknown>, of: SurveyWait['of']): SurveyWait | null {
+  const prefix = of === 'county' ? 'spae_direct_wait' : 'spae_state_wait';
+  const minutes = cleanNumeric(row[`${prefix}_mean_minutes`]);
+  const answers = cleanNumeric(row[`${prefix}_valid_n`]) ?? 0;
+  if (minutes === null || answers < MIN_WAIT_ANSWERS) return null;
+  return { minutes, over30Share: cleanNumeric(row[`${prefix}_over_30m_share`], { maxRate: 1 }), answers, of };
 }
+
+/** Whose answers a county's wait time comes from. */
+export const waitSource = (wait: SurveyWait | null | undefined): string =>
+  wait ? `Survey answers from ${wait.answers} voters ${wait.of === 'county' ? 'here' : 'in the whole state'}` : 'Too few survey answers';
 
 /**
  * Compares the gap between two groups across two election cycles so narrative headlines

@@ -101,6 +101,8 @@ export type Missing =
   | 'few_offices'
   /** Reported, but too small for a rate to mean much. */
   | 'too_small'
+  /** Too few people answered the survey that this comes from. */
+  | 'few_answers'
   /** Reported, but not checked for mistakes that year. */
   | 'other_years'
   /** Worked out from a state's counties, and the state files one report. */
