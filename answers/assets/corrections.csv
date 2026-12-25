@@ -21171,7 +21171,6 @@ NC_2014_FILED_AGAIN,2014,NC,row,3706100000,DUPLIN COUNTY,37061,size,blank,pworke
 NC_2014_FILED_AGAIN,2014,NC,row,3715500000,ROBESON COUNTY,37155,size,blank,pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_tot,
 OH_2012_FILED_AGAIN,2012,OH,row,3911100000,MONROE COUNTY,39111,size,blank,pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_tot;pworker_under18,
 OH_2014_FILED_AGAIN,2014,OH,row,3911100000,MONROE COUNTY,39111,size,blank,pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_tot;pworker_under18,
-TN_2024_FILED_AGAIN,2024,TN,row,4713500000,PERRY COUNTY,47135,size,blank,pworker_41to60;pworker_61to70;pworker_ed;pworker_ev;pworker_over70;pworker_tot,
 SC_2016_NOTICE_ANSWERS_TRADED,2016,SC,state_total,,,SC,size,blank,confnotc_nochange;confnotc_unret,
 MT_2010_NEW_VOTERS_BY_SOURCE_INCLUDE_ALL_FORMS,2010,MT,state_total,,,MT,size,blank,regnew_*,
 CT_2016_MAIL_FORMS_ARE_THE_TOTAL,2016,CT,state_total,,,CT,size,blank,regtot_mail;regnew_mail,
