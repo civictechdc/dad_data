@@ -87,7 +87,7 @@ export function StatusChip({
       : status === 'lower'
         ? 'Lower than most'
         : status === 'not_reported'
-          ? 'Not reported'
+          ? 'No number'
           : 'Typical');
 
   if (status === 'higher') {

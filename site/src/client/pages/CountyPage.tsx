@@ -154,16 +154,15 @@ export function CountyPage() {
 
           {data.heldBack && <HeldBackNote note={data.heldBack.note} />}
 
-          {data.leftOut && (
-            <div role="note" aria-label="What these numbers leave out" className="mt-5 bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] p-4 rounded-r-[6px] text-[15px] text-[var(--ink)]">
-              These numbers leave out{' '}
-              <Link to={`${townPath(data.stateAbbr, data.leftOut.id)}?year=${data.year}`} className="font-semibold text-[var(--blue)] underline">
-                {data.leftOut.name}
+          {data.crossingCity && (
+            <p className="mt-5 mb-0 text-[15px] text-[var(--ink-soft)]">
+              These numbers include all of{' '}
+              <Link to={`${townPath(data.stateAbbr, data.crossingCity.id)}?year=${data.year}`} className="text-[var(--blue)] underline">
+                {data.crossingCity.name}
               </Link>
-              {data.leftOut.others > 0 && ` and ${data.leftOut.others} smaller ${data.leftOut.others === 1 ? 'place' : 'places'}`}, which{' '}
-              {data.leftOut.others > 0 ? 'cross county lines and report' : 'crosses county lines and reports'} separately.{' '}
-              {data.leftOut.name} has {data.leftOut.registeredVoters.toLocaleString('en-US')} registered voters.
-            </div>
+              {data.crossingCity.others > 0 && ` and ${data.crossingCity.others} smaller ${data.crossingCity.others === 1 ? 'place' : 'places'}`}, which{' '}
+              {data.crossingCity.others > 0 ? 'cross county lines and report as one place each' : 'crosses county lines and reports as one place'}.
+            </p>
           )}
 
           {data.isStatisticalCountyRollup && (
@@ -296,9 +295,7 @@ export function CountyPage() {
                       </Link>
                       {v.isMultiCountyVcu && (
                         <span className="ml-2 inline-block text-[12px] font-mono-data text-[var(--orange-deep)] bg-[var(--orange-soft)] border border-[#f5b97d] rounded px-1.5 py-0.5 whitespace-nowrap">
-                          {v.vcuAdminGrain === 'city'
-                            ? 'Multi-county city (excluded from county rollup)'
-                            : 'Multi-county municipality (excluded from county rollup)'}
+                          Crosses county lines
                         </span>
                       )}
                     </td>

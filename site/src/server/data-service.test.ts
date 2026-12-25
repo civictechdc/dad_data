@@ -49,7 +49,7 @@ test('paperless DRE finding has complete 2016-2024 trend, accurate chart labels,
   }
   const trendCheck = finding.context.find((c) => c.id === 'trend');
   assert.ok(trendCheck);
-  assert.equal(trendCheck.plainSummary.includes('Not reported'), false);
+  assert.equal(trendCheck.plainSummary.includes('No number'), false);
   // Root cause #1 & #2: chart must label the national series accurately & export equipment data
   assert.ok(finding.seriesLabel && !/2 states with reporting gaps/i.test(finding.seriesLabel));
   assert.equal(finding.csvExportUrl, '/api/findings/pattern-paperless-dre-audit-2024/export.csv');
@@ -408,10 +408,9 @@ test('A city or town page compares a place with its own state, and knows its cou
   assert.equal(chicago.canCompare, false);
   assert.ok(chicago.measures.every((m) => m.status !== 'higher' && m.status !== 'lower'));
 
-  // Vermont's 2024 file is held back, so its towns open on the newest year with numbers.
   const burlington = (await getTownDetail('5000710675'))!;
   assert.ok(burlington.registeredVoters !== null);
-  assert.ok(burlington.year < burlington.availableYears[0]!);
+  assert.equal(burlington.year, burlington.availableYears[0]);
   assert.equal(await getTownDetail('nowhere'), null);
 });
 

@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc"}],
   "servers": [
-    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/cleaned/eavs_geo_bridge.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "canonical_geo_id", "county_fips_2022"]}}]}
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/524f7dd627d3247f0b38733f21c7f32a29dc21a436c368b23b8f3020e5bc4873/eavs_geo_bridge.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "canonical_geo_id", "county_fips_2022"]}}]}
   ],
   "schema": [
     {

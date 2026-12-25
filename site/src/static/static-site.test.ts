@@ -76,8 +76,7 @@ test('Every place, topic, finding and table has a page and an answer', () => {
   assert.ok(milwaukee.constituentVcus?.some((v: any) => v.canonicalGeoId === 'WI_53000'));
 
   const vt = read('/api/places/state/vt.json');
-  const vtMail = vt.measures.find((m: any) => m.key === 'mail_rejection_rate');
-  assert.ok(vtMail && vtMail.value !== null, 'VT state JSON must carry intact mail_rejection_rate');
+  assert.ok(vt.measures.find((m: any) => m.key === 'purge_rate')?.value, 'VT state JSON must carry its removal rate');
   has('/404.html');
   has('/.nojekyll');
 });

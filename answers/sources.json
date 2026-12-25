@@ -82,6 +82,7 @@
       "prov_tot": "number",
       "prov_rej": "number",
       "pollplace_ed_tot": "number",
+      "pollplace_tot": "number",
       "reg_tot": "number",
       "reg_valid": "number",
       "reg_updt": "number",
@@ -2448,6 +2449,28 @@
     "keys": [
       "State_Abbr"
     ]
+  },
+  "split_cities": {
+    "files": [
+      "split_cities.parquet"
+    ],
+    "keys": [
+      "place_id",
+      "county_fips_2022"
+    ],
+    "columns": {
+      "place_id": "text",
+      "county_fips_2022": {
+        "rule": "county",
+        "from": [
+          "county_fips_2022"
+        ]
+      },
+      "city_name": "text",
+      "share_of_people": "number",
+      "is_main": "flag",
+      "total_is_off": "flag"
+    }
   },
   "county_district_people": {
     "files": [

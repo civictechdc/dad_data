@@ -4,7 +4,6 @@ WITH known AS (
          bool_or(array_has(marks, 'error')) AS any_error,
          bool_or(array_has(marks, 'turnout')) AS turnout_error,
          bool_or(array_has(marks, 'blanks_in_other')) AS blanks_in_other,
-         bool_or(array_has(marks, 'town_codes_shifted')) AS town_codes_shifted,
          bool_or(array_has(marks, 'mail')) AS mail_swap,
          bool_or(array_has(marks, 'pollworkers')) AS pollworker_swap,
          bool_or(array_has(marks, 'pollworker_minimum')) AS pollworker_floor
@@ -13,9 +12,7 @@ WITH known AS (
   GROUP BY "Year", "State_Abbr"
 ), detected AS (
   SELECT "Year", "State_Abbr",
-         -- Four poll workers in every precinct is the legal minimum, not a count.
-         count(pworker_tot) FILTER (WHERE precinct_tot > 0) >= 10
-           AND avg(CAST(pworker_tot = 4 * precinct_tot AS INT)) FILTER (WHERE precinct_tot > 0) >= 0.95 AS pollworker_floor,
+         bool_or(workers_are_minimum) AS pollworker_floor,
          -- The number of polling places was entered as the number of voters.
          count(*) FILTER (WHERE pollplace_ed_tot > 0 AND turnout_ed = pollplace_ed_tot
                             AND turnout_tot > 10 * turnout_ed) >= 10 AS pollplaces_as_turnout,
@@ -31,7 +28,6 @@ SELECT coalesce(k."Year", d."Year") AS "Year", coalesce(k."State_Abbr", d."State
        k.any_error IS TRUE AS any_error,
        k.turnout_error IS TRUE AS turnout_error,
        k.blanks_in_other IS TRUE AS blanks_in_other,
-       k.town_codes_shifted IS TRUE AS town_codes_shifted,
        k.mail_swap IS TRUE AS mail_swap,
        k.pollworker_floor IS TRUE OR d.pollworker_floor IS TRUE AS pollworker_floor,
        k.pollworker_swap IS TRUE OR d.pollplaces_as_turnout IS TRUE AS pollworker_swap,

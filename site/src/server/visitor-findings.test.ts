@@ -171,11 +171,13 @@ test('a county is compared with the same kind of county in every year', async ()
   assert.match(then.heldBack!.note, /left out its count of ballots cast/);
 });
 
-test('Milwaukee County says that it leaves out Milwaukee', async () => {
+test('Milwaukee County has the whole city of Milwaukee in its numbers, and says so', async () => {
   const county = (await getCountyDetail('55079', 2024))!;
-  assert.match(county.leftOut!.name, /Milwaukee/);
-  assert.ok(county.leftOut!.registeredVoters > county.registeredVoters!);
-  assert.equal((await getCountyDetail('06081', 2024))!.leftOut, null);
+  assert.match(county.crossingCity!.name, /Milwaukee/);
+  // The county's certified result had 464,107 votes for president.
+  assert.equal(county.turnoutTotal, 466_027);
+  assert.ok(county.crossingCity!.registeredVoters < county.registeredVoters!);
+  assert.equal((await getCountyDetail('06081', 2024))!.crossingCity, null);
 });
 
 test('counts shown beside a percentage give that percentage', async () => {

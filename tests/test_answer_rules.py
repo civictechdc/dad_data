@@ -78,8 +78,7 @@ def broken_rules(
           false AS is_partial_county_reporting FROM places;
         CREATE TABLE {VOTERS} AS SELECT *, 8000 AS eavs_regist_actv, 6000 AS eavs_turnout_tot, 4000 AS eavs_turnout_ed, 1200 AS eavs_turnout_ev,
           800 AS eavs_turnout_mail, 100 AS eavs_pworker_tot FROM places;
-        CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot,
-          false AS vt_shift_quarantine_flag
+        CREATE TABLE {TOWNS} AS SELECT "Year", dim_vcu_jurisdiction.*, 100 AS eavs_pworker_tot
           FROM range(2010, 2026, 2) y("Year"), dim_vcu_jurisdiction;
         CREATE TABLE {FUNNEL} AS SELECT *, "Year" || '_general' AS election_id FROM places;
         CREATE TABLE {SHOCKS} AS SELECT places.*, eavs_regist_actv AS eavs_active_voters_2020,
@@ -87,7 +86,8 @@ def broken_rules(
           eavs_turnout_ed AS eavs_turnout_ed_2024, eavs_turnout_ev AS eavs_turnout_ev_2024,
           eavs_pworker_tot AS eavs_pworker_tot_2024
           FROM places JOIN {VOTERS} USING ("Year", county_fips_2022) WHERE "Year" = 2024;
-        CREATE TABLE {BUDGETS} AS SELECT * FROM places;
+        CREATE TABLE {BUDGETS} AS SELECT *, 'a_source' AS source_system, 5 AS election_spend_operating_usd,
+          1 AS eavs_active_voters FROM places;
         CREATE TABLE checked_answers (rule VARCHAR, "table" VARCHAR, years VARCHAR,
           state_abbr VARCHAR, item VARCHAR);
     """)
@@ -171,6 +171,15 @@ ANSWERED = [
     (
         f"""UPDATE {VOTERS} SET eavs_pworker_tot = 7 {NEWEST} AND county_fips_2022 = '12001';
         UPDATE {SHOCKS} SET eavs_pworker_tot_2024 = 7 WHERE county_fips_2022 = '12001'""",
+        "values_by_place.place_fits_its_past",
+        VOTERS,
+        2024,
+        "12001",
+    ),
+    (
+        f"""UPDATE {VOTERS} SET eavs_pworker_tot = 9000;
+        UPDATE {VOTERS} SET eavs_pworker_tot = NULL {NEWEST} AND county_fips_2022 = '12001';
+        UPDATE {SHOCKS} SET eavs_pworker_tot_2024 = nullif(9000, CASE county_fips_2022 WHEN '12001' THEN 9000 END)""",
         "values_by_place.place_fits_its_past",
         VOTERS,
         2024,
@@ -267,10 +276,6 @@ def test_each_mistake_is_found_until_it_is_answered(
             {"dim_cd_119.fits_dim_state": 2},
         ),
         (
-            f"UPDATE {TOWNS} SET vt_shift_quarantine_flag = true, eavs_pworker_tot = NULL {STATE}",
-            {"numbers_by_state.shifted_years_are_empty": 16},
-        ),
-        (
             f"UPDATE {SHOCKS} SET eavs_turnout_tot_2024 = 600 WHERE county_fips_2022 = '12001'",
             {f"{SHOCKS}.fits_mart_4": 1},
         ),
@@ -318,3 +323,81 @@ def test_each_answer_names_a_table_and_rule_and_gives_a_reason():
             assert answer["rule"] in rules and answer["reason"].endswith("."), answer
             assert set(answer["table"].split()) <= answers.CONTRACTS.keys() | {"all"}, answer
             assert all(answer[column].split() for column in answers.REASON_LISTS), answer
+
+
+STATE_TABLE, COUNTY_TABLE = "mart_1_turnout_residual_votes", "mart_4_polling_access_voter_exp"
+ROWS = f"""CREATE TABLE numbers_by_state AS SELECT * FROM (VALUES
+  ('{STATE_TABLE}', 2020, 'OH', 'eavs_turnout_tot', 1, 5900.0), ('{STATE_TABLE}', 2024, 'OH', 'eavs_turnout_tot', 1, 6000.0),
+  ('{COUNTY_TABLE}', 2020, 'OH', 'eavs_turnout_tot', 88, 5900.0::DOUBLE), ('{COUNTY_TABLE}', 2024, 'OH', 'eavs_turnout_tot', 88, 5800.0))
+  AS t ("table", "Year", "State_Abbr", item, filled, total)"""
+COUNTY_2024 = f"""WHERE "table" = '{COUNTY_TABLE}' AND "Year" = 2024"""
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ("UPDATE numbers_by_state SET total = total", []),
+        (f"UPDATE numbers_by_state SET total = 5900 {COUNTY_2024}", ["not_an_earlier_year"]),
+        (f"UPDATE numbers_by_state SET total = 12000 {COUNTY_2024}", ["counties_fit_state"]),
+        (f"UPDATE numbers_by_state SET total = 1800 {COUNTY_2024}", ["counties_fit_state"]),
+        # As when Milwaukee was in no county.
+        (f"UPDATE numbers_by_state SET total = 5300 {COUNTY_2024}", ["counties_fit_state"]),
+        # The state table with the number of poll workers is checked as well.
+        (
+            f"""UPDATE numbers_by_state SET item = 'eavs_pworker_tot';
+            UPDATE numbers_by_state SET "table" = 'mart_5_tech_audits_certification' WHERE filled = 1;
+            UPDATE numbers_by_state SET total = 5300 {COUNTY_2024}""",
+            ["counties_fit_state"],
+        ),
+        # A state's own total counts one number, so only a large one is no coincidence.
+        (
+            "UPDATE numbers_by_state SET total = 600000 WHERE filled = 1",
+            ["not_an_earlier_year", "counties_fit_state"],
+        ),
+    ],
+)
+def test_totals_fit_other_years_and_tables(change, found):
+    con = duckdb.connect()
+    con.execute(ROWS)
+    con.execute(
+        "CREATE TABLE checked_answers AS SELECT '' AS rule, '' AS \"table\", '' AS years, '' AS state_abbr, '' AS item"
+    )
+    con.execute(change)
+    rules = json.loads((answers.HERE / "contracts" / "numbers_by_state.json").read_text())
+    rules = {rule["id"]: row_rule(rule)["rows"] for rule in rules["schema"][0]["quality"]}
+    names = ("not_an_earlier_year", "counties_fit_state")
+    rows = {n: con.sql(rules[n].replace("${object}", "numbers_by_state")).fetchall() for n in names}
+    assert [name for name in names if rows[name]] == found
+
+
+@pytest.mark.parametrize(("times", "found"), [(1, 0), (0.001, 1), (100, 1)])
+def test_a_state_that_files_in_thousands_is_found(times, found):
+    con = duckdb.connect()
+    con.execute(f"""CREATE TABLE budgets AS SELECT 'x' AS source_system, state AS "State_Abbr",
+        10.0 * CASE state WHEN 'NY' THEN {times} ELSE 1 END * 5000 AS election_spend_operating_usd,
+        5000 AS eavs_active_voters FROM (VALUES ('CA'), ('FL'), ('NY')) s(state), range(3)""")
+    contract = json.loads(answers.CONTRACTS["county_election_budgets_harmonized"].read_text())
+    [rule] = [
+        r for r in contract["schema"][0]["quality"] if r["id"] == "spending_fits_other_states"
+    ]
+    assert con.execute(rule["query"].replace("${object}", "budgets")).fetchone() == (found,)
+
+
+def test_a_reason_covers_only_what_was_checked():
+    # `all` is for a list that has no such places or years. It would hide any later wrong number.
+    lists = {"every_state_and_year": {"years", "item"}, "every_county": {"item"}}
+    lists["numbers_still_there"] = {"state_abbr"}
+    for reason in csv.DictReader(answers.REASONS.open()):
+        wide = {column for column in answers.REASON_LISTS if "all" in reason[column].split()}
+        assert wide <= lists.get(reason["rule"], set()), reason
+    whole_rows = {"ROWS", "GROUP-LOST", "KEY-LOST", "KEY-NEW"}
+    for table, changes in json.loads((answers.ROOT / "expected_changes.json").read_text()).items():
+        for change in changes["accept"]:
+            kind = change["rule"].removeprefix("IMPACT-DATA-")
+            assert change.get("column") or kind in whole_rows, (table, change)
+
+
+def test_no_two_answers_excuse_the_same_number():
+    reasons = answers.given_reasons()
+    twice = reasons[reasons.duplicated(["rule", *answers.REASON_LISTS], keep=False)]
+    assert twice.empty, twice["line"].tolist()

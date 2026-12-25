@@ -4,7 +4,7 @@ import { api } from '../api';
 import { SortableTable } from './SortableTable';
 import type { ElectionResultsResponse } from '../../server/types';
 
-const share = (votes: number, total: number) => (total > 0 ? `${((votes / total) * 100).toFixed(1)}%` : 'Not reported');
+const share = (votes: number, total: number) => (total > 0 ? `${((votes / total) * 100).toFixed(1)}%` : 'No number');
 
 /** Presidential results as background. Closed until the reader opens it, and in alphabetical order until the reader sorts it. */
 export function ElectionResultsBox() {

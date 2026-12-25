@@ -29,9 +29,12 @@ WITH michigan AS (
               WHEN election_spending IS NULL THEN 'boe_unreported_or_bundled' END
   FROM va_spending
   UNION ALL
-  -- Washington's counties book equipment somewhere else.
+  -- Washington's counties book equipment somewhere else. Kitsap County pays for elections from a fund of
+  -- its own that this account leaves out, and Klickitat County does since 2023.
   SELECT "Year", 'WA', county_fips_2022, 'wa_sao_fit', 'election_only', 'county_gov_full_authority', 'county_general',
-         election_spending, election_spending AS operating, NULL, true, CASE WHEN election_spending = 0 THEN 'zero_reported_election_spend' END
+         election_spending, election_spending AS operating, NULL, true,
+         CASE WHEN election_spending = 0 THEN 'zero_reported_election_spend'
+              WHEN county_fips_2022 = '53035' OR county_fips_2022 = '53039' AND "Year" >= 2023 THEN 'wa_election_fund_left_out' END
   FROM wa_spending
 )
 SELECT "Year", "Year" AS fiscal_year, "State_Abbr", county_fips_2022, county_fips_2022 AS county_fips_2020, * EXCEPT ("Year", "State_Abbr", county_fips_2022)

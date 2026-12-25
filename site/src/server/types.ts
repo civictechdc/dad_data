@@ -576,7 +576,6 @@ export interface VcuJurisdictionRow {
   reportingPct?: number | null;
   reportingTier?: string | null;
   hasUpstreamErrataFlag?: boolean;
-  vtShiftQuarantineFlag: boolean;
   /** Set when the federal file's numbers for this office are wrong and left out. */
   heldBack: HeldBack | null;
   smallNSuppressedFlag: boolean;
@@ -716,13 +715,12 @@ export interface CountyDetailResponse {
   registryIsPartialCountyFeed?: boolean;
   registryCoveredJurisdictionName?: string | null;
   pworkerStatutoryFloorFlag?: boolean;
-  vtShiftQuarantineFlag?: boolean;
   heldBack: HeldBack | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   unknowns?: string[];
   /** The largest place whose voters the county's numbers miss, because it crosses county lines. */
-  leftOut: { id: string; name: string; registeredVoters: number; others: number } | null;
+  crossingCity: { id: string; name: string; registeredVoters: number; others: number } | null;
   constituentVcus?: Array<VcuJurisdictionRow & { shown: Record<string, string> }>;
   /** Set when the reader asked for a year this county has no data for. */
   missingYear: number | null;

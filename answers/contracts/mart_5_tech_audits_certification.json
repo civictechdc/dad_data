@@ -26,24 +26,24 @@
         {"name": "eavs_pworker_tot", "logicalType": "number", "physicalType": "Float64", "description": "Total poll workers serving in EAVS Section D.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_pworker_new", "logicalType": "number", "physicalType": "Float64", "description": "Newly recruited first-time poll workers (EAVS 2022+).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_in_person_voters_per_pollworker", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated statewide in-person ballots divided by poll workers (2020+).", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "eavs_pworker_statutory_floor_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when reported EAVS pollworker counts equal a 4x statutory Election Day precinct floor (e.g. MA 2022/2024), masking eavs_voters_per_pollworker (mart_4/mart_9) and eavs_in_person_voters_per_pollworker (mart_5) to NULL while retaining raw pworker_tot.", "required": true},
+        {"name": "eavs_pworker_statutory_floor_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether nearly every office in the state filed the same number of poll workers for each precinct or polling place, such as 4. That is the legal minimum, not a count, so the poll workers and the rates that use them are empty.", "required": true},
         {"name": "eavs_new_pollworker_share", "logicalType": "number", "physicalType": "Float64", "description": "County pairwise share of poll workers who are newly recruited (2022+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "eavs_paperless_dre_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "State-year count of EAVS jurisdictions reporting drenovvpat_use > 0 (NULL before 2008).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_paperless_dre_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated voter-weighted share in paperless DRE jurisdictions (2020+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "eavs_epb_jurisdictions", "logicalType": "integer", "physicalType": "Int64", "description": "State-year count of EAVS jurisdictions reporting epb_use > 0 (NULL before 2024).", "logicalTypeOptions": {"minimum": 0}},
         {"name": "eavs_epb_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Coverage-gated voter-weighted share in electronic poll-book jurisdictions (2024+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
-        {"name": "eavs_pworker_recruit_difficult_jurisdiction_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of responding jurisdictions reporting poll-worker recruitment difficulty (2020+).", "logicalTypeOptions": {"maximum": 1}},
-        {"name": "eavs_pworker_recruit_difficult_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Voter-weighted share reporting poll-worker recruitment difficulty (2020+).", "logicalTypeOptions": {"maximum": 1}},
-        {"name": "eavs_pworker_recruit_response_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of jurisdictions responding to EAVS poll-worker recruitment Likert item (2020+).", "logicalTypeOptions": {"maximum": 1}},
+        {"name": "eavs_pworker_recruit_difficult_jurisdiction_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of responding jurisdictions reporting poll-worker recruitment difficulty (2020+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "eavs_pworker_recruit_difficult_voter_share", "logicalType": "number", "physicalType": "Float64", "description": "Voter-weighted share reporting poll-worker recruitment difficulty (2020+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "eavs_pworker_recruit_response_share", "logicalType": "number", "physicalType": "Float64", "description": "Share of jurisdictions responding to EAVS poll-worker recruitment Likert item (2020+).", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
         {"name": "vv_jurisdiction_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions matched in state-year.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions with any paperless DRE deployment.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_standalone_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions using standalone paperless DREs.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_hybrid_paperless_dre_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting jurisdictions using hybrid/accessible paperless DREs.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "vv_all_mail_count", "logicalType": "integer", "physicalType": "Int64", "description": "Count of Verified Voting all-mail jurisdictions in state-year.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "vv_has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state statute mandates post-election audits."},
-        {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when state statute authorizes or mandates risk-limiting audits."},
+        {"name": "vv_has_audit_law", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether state law has any check of the count after an election, including an optional one."},
+        {"name": "vv_has_rla", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether Verified Voting sorts the state's main check after an election as a risk-limiting audit, set by law or, in Pennsylvania, by a state directive. No where counties may only choose one, as in Oregon."},
         {"name": "vv_audit_is_binding", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit outcomes can affect official certification."},
-        {"name": "vv_all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when audit scope covers all ballots cast."},
+        {"name": "vv_all_ballots_audited", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether every kind of ballot, such as mail and early ones, can be checked. It does not mean that every ballot is."},
         {"name": "vv_audit_main_text", "logicalType": "string", "physicalType": "Utf8", "description": "Verified Voting summary description of the state's post-election audit statute."},
         {"name": "eac_certified_systems_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of active EAC-certified voting systems in this cycle (non-additive).", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "eac_vvsg_2_0_systems_total", "logicalType": "integer", "physicalType": "Int64", "description": "National count of active EAC VVSG 2.0-certified systems (0 across 2004-2024 is historically accurate; first VVSG 2.0 certifications occurred July 2025).", "logicalTypeOptions": {"minimum": 0}, "required": true},
@@ -101,11 +101,18 @@
           "description": "eavs_epb_jurisdictions must be NULL before 2024 and eavs_paperless_dre_jurisdictions must be NULL before 2008."
         },
         {
+          "id": "voters_per_poll_worker_needs_voters",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_in_person_voters_per_pollworker\" IS NOT NULL AND \"eavs_in_person_turnout\" IS NULL",
+          "mustBe": 0,
+          "description": "No voters for each poll worker where the number of voters is left out."
+        },
+        {
           "id": "mart5-pworker-floor-masks-vpp",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_pworker_statutory_floor_flag\" IS NULL OR (\"eavs_pworker_statutory_floor_flag\" AND \"eavs_in_person_voters_per_pollworker\" IS NOT NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE \"eavs_pworker_statutory_floor_flag\" IS NULL OR (\"eavs_pworker_statutory_floor_flag\" AND coalesce(\"eavs_pworker_tot\", \"eavs_in_person_voters_per_pollworker\") IS NOT NULL)",
           "mustBe": 0,
-          "description": "eavs_pworker_statutory_floor_flag must be non-null; when True, eavs_in_person_voters_per_pollworker must be masked to NULL."
+          "description": "eavs_pworker_statutory_floor_flag must be non-null; when True, the poll workers and eavs_in_person_voters_per_pollworker must be masked to NULL."
         }
       ]
     }

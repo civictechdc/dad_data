@@ -1,5 +1,7 @@
 -- One row per county and year: survey totals, and how the county was put together. `partly` names
--- the questions that only some of the county's offices answered.
+-- the questions that only some of the county's offices answered, or every question where a city that
+-- crosses the county line puts the total out. A total is empty when offices with more than a tenth of
+-- the county's voters gave no answer, such as Cook County's removals from Chicago alone.
 WITH dropped AS (
   SELECT "Year", "State_Abbr",
          CASE WHEN sum(weight(regist_tot)) > 0
@@ -8,7 +10,7 @@ WITH dropped AS (
   FROM jurisdictions
   GROUP BY "Year", "State_Abbr"
 ), counties AS (
-  SELECT "Year", "State_Abbr", county_fips_2022,
+  SELECT "Year", "State_Abbr", r.county_fips_2022,
          CASE WHEN count(DISTINCT county_fips_2020) = 1 THEN min(county_fips_2020) END AS only_2020,
          count(*) AS offices,
          CASE WHEN bool_or(geo_resolution = 'municipal_board') THEN 'county_and_board'
@@ -23,10 +25,11 @@ WITH dropped AS (
          CASE WHEN sum(weight(regist_tot_filed)) > 0
               THEN coalesce(sum(weight(regist_tot_filed)) FILTER (WHERE registration_error), 0.0) / sum(weight(regist_tot_filed))
               ELSE CAST(count(*) FILTER (WHERE registration_error) AS DOUBLE) / count(*) END AS excluded_share,
-         make_array({each number in timeseries: CASE WHEN partly_reported(count($c), count(*)) THEN '$c' END}) AS partly,
-         {each number in timeseries: sum($c) AS eavs_$c}
-  FROM county_rows
-  GROUP BY "Year", "State_Abbr", county_fips_2022
+         make_array({each number in timeseries: CASE WHEN partly_reported(count($c), count(*)) OR bool_or(o.county_fips_2022 IS NOT NULL) THEN '$c' END}) AS partly,
+         {each number in timeseries: unless(few_answered(sum(voters) FILTER (WHERE $c IS NOT NULL), sum(voters)), sum($c)) AS eavs_$c}
+  FROM county_rows r
+  LEFT JOIN (SELECT DISTINCT county_fips_2022 FROM split_cities WHERE total_is_off) o ON o.county_fips_2022 = r.county_fips_2022
+  GROUP BY "Year", "State_Abbr", r.county_fips_2022
 )
 SELECT c.* EXCEPT (only_2020, offices, grain, any_error),
        CASE WHEN c.only_2020 IS NULL AND c.county_fips_2022 NOT BETWEEN '09110' AND '09190'

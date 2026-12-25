@@ -122,6 +122,7 @@ export interface Office extends OfficeCounts {
   stateAbbr: string;
   /** The survey's code for the office. */
   code: string;
+  name: string;
   /** Null where the office covers more than one county, or its county isn't known. */
   countyFips: string | null;
   /** True for a row that covers the whole state, such as Alaska's one report, or Maine's for voters abroad. */
@@ -148,10 +149,15 @@ export function readCounts(row: Record<string, unknown>): OfficeCounts {
   return counts;
 }
 
+/** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
+const kindOf = (count: Count) =>
+  (count.startsWith('provisional') ? 'provisional' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
+
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
   const { part, whole, isShare, tooFew, uses, clashes } = RATES[key];
-  if (held && uses.some((u) => held.has(u))) return 'left_out';
+  // Leaving out one count as wrong isn't why there is no rate where the other was never given.
+  if (held && uses.some((u) => held.has(u))) return [part, whole].some((x) => c[x] == null && !held.has(kindOf(x))) ? 'not_reported' : 'left_out';
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
   if (n == null || of == null) return 'not_reported';

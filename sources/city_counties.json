@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:city_counties",
+  "version": "1.0.0",
+  "name": "People of each city in each of its counties, 2020",
+  "status": "active",
+  "description": {
+    "purpose": "How many people of a city or village live in each county, for cities that cross a county line.",
+    "limitations": "Each county also has a row for everyone outside its cities, with 99990 as the city. Areas that a city annexed after 2020 are counted as in 2020."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/data/datasets/time-series/demo/popest/2020s-total-cities-and-towns.html"}],
+  "servers": [
+    {"server": "estimates", "type": "api", "location": "https://www2.census.gov/programs-surveys/popest/datasets/2020-2023/cities/totals/sub-est2023.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "encoding": "latin1", "columns": ["SUMLEV", "STATE", "COUNTY", "PLACE", "NAME", "ESTIMATESBASE2020"]}}]}
+  ],
+  "schema": [
+    {
+      "id": "city_counties",
+      "name": "city_counties",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"where": "raw.sumlev = '157'"}}],
+      "properties": [
+        {"name": "city_fips", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{7}$"}, "physicalType": "Utf8", "description": "The city's seven-digit Census code. The first two digits are the state's.", "required": true, "primaryKey": true, "primaryKeyPosition": 1, "transformLogic": "raw.state || raw.place"},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2, "transformLogic": "raw.state || raw.county"},
+        {"name": "city_name", "logicalType": "string", "physicalType": "Utf8", "description": "The Census Bureau's name for this part of the city.", "required": true, "transformLogic": "raw.name"},
+        {"name": "people", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "People living in this part on April 1, 2020.", "required": true, "transformLogic": "whole(raw.estimatesbase2020)"}
+      ]
+    }
+  ]
+}
