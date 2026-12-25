@@ -75,7 +75,6 @@ state_total_fits,mart_4_polling_access_voter_exp,2022 2024,DE,eavs_turnout_ev,Ea
 state_total_fits,mart_3_list_maintenance_policy,2024,AL,eavs_confnotc_tot,"As all 67 counties filed it, with little detail."
 state_total_fits,mart_4_polling_access_voter_exp,2024,AZ,eavs_turnout_ev,More counties now count people who vote early in person apart from mail ballots.
 state_total_fits,mart_4_polling_access_voter_exp,2024,HI,eavs_turnout_ed,The state votes by mail since 2020. The survey has its in-person voters under early voting.
-state_total_fits,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_tot,"As filed: 827,991 notices, 799,000 of them never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 not_far_above_before,county_election_budgets_harmonized,2016,FL,election_spend_debt_usd,Lee County first reports payments on debt that year. They are 2% of its election spending.
 not_far_above_before,mart_3_list_maintenance_policy,2024,MT,eavs_confnotc_unret,"As filed: 799,050 of 827,991 notices never answered. That is more than the state's voters, so it looks like a mailing to all of them."
 not_far_above_before,mart_8_cd_rollups_cvr_forensics,2024,AK,cvr_residual_votes cvr_undervotes,"The first ballot records from Alaska. They cover every contest on the ballot for the whole state, and voters leave many of those blank."

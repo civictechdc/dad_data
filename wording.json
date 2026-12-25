@@ -1063,7 +1063,8 @@
     "limitations": [
       "We judged from the numbers alone and didn't ask the offices, so a few of these could be real counts.",
       "This starts from the survey table (timeseries). A few of its numbers were first moved from another office's row. The table of changed numbers (survey_changed_values) shows those as the government's file has them.",
-      "Poll workers and reasons for removals are here with numbers above 0. The reason says why we don't use them."
+      "Poll workers and reasons for removals are here with numbers above 0. The reason says why we don't use them.",
+      "A number can also be in the table of inconsistent numbers (survey_inconsistent_numbers), which shows what it conflicts with."
     ],
     "publishers": [
       "eavs"
