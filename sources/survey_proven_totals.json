@@ -6,8 +6,8 @@
   "name": "Survey totals that are right although a part is larger",
   "status": "active",
   "description": {
-    "purpose": "Each total smaller than one of its parts that the office's other answers prove right: ballots that came back less those counted, or the other parts together, give exactly the total. The part is the wrong number then, unless all parts together fit the office's other years far better than the total does.",
-    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out."
+    "purpose": "Each total that the office's other answers prove right, or whose parts they prove right, and whether a correction marks the right one as wrong. The proofs: ballots that came back less those counted, or the other parts together, give exactly the total although one part is larger; all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts, so the parts are right; registered voters equal to the active ones fit the surveys before and after, and the active ones don't.",
+    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out. A sum can fit by chance, most of all where the numbers are small. Looks only at corrections that say a total doesn't fit its parts."
   },
   "authoritativeDefinitions": [
     {
@@ -30,6 +30,8 @@
             "from": [
               "survey_numbers",
               "survey_unmarked_numbers",
+              "survey_corrections",
+              "survey_place_codes",
               "survey_answers"
             ]
           }
@@ -38,10 +40,10 @@
       "quality": [
         {
           "id": "proven_total_stays",
-          "description": "No correction marks a total that the office's other answers prove right and its other years don't speak against.",
+          "description": "No correction that says a total doesn't fit its parts marks the number that the office's other answers prove right, unless its other years speak against it.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, question, number, largest_part, other_parts, sum_of_answers, usual_number FROM ${object} WHERE is_marked AND NOT other_years_disagree AND NOT answered) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, question, proof, number, largest_part, other_parts, sum_of_answers, usual_number FROM ${object} WHERE is_marked AND NOT other_years_disagree AND NOT answered) AS wrong_rows",
           "customProperties": [
             {
               "vendor": "ddk",
@@ -71,6 +73,15 @@
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2
+        },
+        {
+          "name": "proof",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Why the number is right: `other_answers`, `parts_without_one`, `twice_its_parts` (the parts are right, not the total) or `surveys_before_and_after`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
         },
         {
           "name": "Year",
@@ -130,7 +141,7 @@
           "name": "usual_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The middle value of the office's other years, where there are at least three."
+          "description": "The middle value of the office's other years, where there are at least three. For registered voters, the middle of the surveys before and after."
         },
         {
           "name": "other_years_disagree",
@@ -143,7 +154,7 @@
           "name": "is_marked",
           "logicalType": "boolean",
           "physicalType": "Boolean",
-          "description": "Whether a correction marks this total as wrong.",
+          "description": "Whether a correction that says the total doesn't fit its parts marks the number that is proven right.",
           "required": true
         },
         {

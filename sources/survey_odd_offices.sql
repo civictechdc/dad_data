@@ -46,6 +46,18 @@ voters AS (
     max(CASE WHEN question = 'mail_count' THEN number END) AS mail_counted, max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_returned
   FROM survey_numbers WHERE question IN ('regist_tot', 'turnout_tot', 'mail_count', 'mail_ret') GROUP BY eavs_row_id
 ),
+-- Who counts as a registered voter: active voters alone, or inactive ones too.
+registered AS (
+  SELECT total.eavs_row_id, total."State_Abbr", total."Year", total.number, active.number AS active, active.number + inactive.number AS all_voters
+  FROM numbers total JOIN numbers active ON active.eavs_row_id = total.eavs_row_id AND active.question = 'regist_actv'
+    JOIN numbers inactive ON inactive.eavs_row_id = total.eavs_row_id AND inactive.question = 'regist_inctv'
+  WHERE total.question = 'regist_tot' AND inactive.number >= 20 AND 50 * inactive.number >= total.number
+),
+who_counts AS (
+  SELECT "State_Abbr", "Year", count(*) AS offices, count(CASE WHEN number = active THEN 1 END) AS only_active,
+    count(CASE WHEN number = all_voters THEN 1 END) AS with_inactive
+  FROM registered GROUP BY "State_Abbr", "Year" HAVING count(*) >= 5
+),
 readings AS (
   SELECT numbers.eavs_row_id, 'far_below_usual' AS reading, numbers.question, numbers.number, steady.number AS other_number
   FROM steady JOIN numbers ON numbers."State_Abbr" = steady."State_Abbr" AND numbers.office_code = steady.office_code AND numbers.question = steady.question
@@ -91,6 +103,13 @@ readings AS (
       AND (numbers.number >= voters.registered
         OR (2 * numbers.number >= voters.registered AND numbers.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr'))))
   )
+  UNION ALL
+  -- Inactive voters in the total where two in three offices of the state leave them out, or the other way around.
+  SELECT registered.eavs_row_id, 'counts_other_voters', 'regist_tot', registered.number,
+    CASE WHEN registered.number = registered.active THEN registered.all_voters ELSE registered.active END
+  FROM who_counts JOIN registered ON registered."State_Abbr" = who_counts."State_Abbr" AND registered."Year" = who_counts."Year"
+  WHERE (3 * who_counts.only_active >= 2 * who_counts.offices AND registered.number = registered.all_voters)
+    OR (3 * who_counts.with_inactive >= 2 * who_counts.offices AND registered.number = registered.active)
   UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL

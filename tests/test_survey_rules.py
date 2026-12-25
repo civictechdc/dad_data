@@ -610,6 +610,11 @@ SLIPPED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
 TRADED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.place IN (4, 7) AND other.place = 11 - survey_numbers.place"""
+# Many other questions stay on their own rows, so that the offices as a whole look right.
+MORE_QUESTIONS = """INSERT INTO survey_numbers SELECT eavs_row_id, prefix || part, survey_year, place, by_code, round(number / part)
+    FROM as_filed, (SELECT unnest(['confnotc_', 'remov_', 'mail_', 'mail_rej_']) AS prefix), (SELECT unnest([2, 3, 4, 5, 6]) AS part) WHERE question = 'regist_tot';
+  CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers"""
+TRADED_NOTICES = f"{MORE_QUESTIONS}; {TRADED} AND survey_numbers.question LIKE 'confnotc_%'"
 MIXED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.question = 'scanner_num' AND other.place = survey_numbers.by_code - 1"""
@@ -626,7 +631,10 @@ def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
 
     [trade] = wrong_rows(numbers_of_a_state(TRADED), "survey_traded_rows")
     assert sorted(row.split("|")[3] for row in trade[:2]) == ["OFFICE 04", "OFFICE 07"]
-    assert trade[2] == len(QUESTIONS)
+    assert trade[2:4] == ("all", len(QUESTIONS))
+
+    con = numbers_of_a_state(TRADED_NOTICES)
+    assert {row[2] for row in wrong_rows(con, "survey_traded_rows")} == {"confnotc"}
 
     mixes = wrong_rows(numbers_of_a_state(MIXED), "survey_mixed_lists")
     assert {mix[:3] for mix in mixes} == {(2012, "AL", "scanner_num")}

@@ -57,7 +57,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others` or `poll_workers_worked_out`.",
+          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others`, `total_without_inactive` (registered voters without the inactive ones, in a third of the offices or more) or `poll_workers_worked_out`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 1

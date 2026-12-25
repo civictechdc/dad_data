@@ -1,4 +1,5 @@
--- Two offices, at most six lines apart in a list, that each have numbers like the other's in other years.
+-- Two offices, at most six lines apart in a list, that each have numbers like the other's in other years,
+-- over all their questions or in one section of the survey.
 WITH offices AS (
   SELECT eavs_row_id, split_part(eavs_row_id, '|', 1) AS filed_year, split_part(eavs_row_id, '|', 2) AS state_code,
     split_part(eavs_row_id, '|', 3) AS office_code, split_part(eavs_row_id, '|', 4) AS office_name,
@@ -7,12 +8,12 @@ WITH offices AS (
 ),
 -- How far an office usually is from its other years: a question that jumps around proves less.
 spreads AS (
-  SELECT question, split_part(eavs_row_id, '|', 2) AS state_code, greatest(median(abs(size - usual_size)), 0.25) AS spread,
+  SELECT question, split_part(question, '_', 1) AS section, split_part(eavs_row_id, '|', 2) AS state_code, greatest(median(abs(size - usual_size)), 0.25) AS spread,
     row_number() OVER (ORDER BY question, split_part(eavs_row_id, '|', 2)) AS question_number
   FROM survey_usual_numbers WHERE usual_size IS NOT NULL GROUP BY question, split_part(eavs_row_id, '|', 2)
 ),
 scaled AS (
-  SELECT offices.office_number, spreads.question_number, numbers.size / spreads.spread AS size, numbers.usual_size / spreads.spread AS usual_size
+  SELECT offices.office_number, spreads.question_number, spreads.section, numbers.size / spreads.spread AS size, numbers.usual_size / spreads.spread AS usual_size
   FROM offices JOIN survey_usual_numbers numbers ON numbers.eavs_row_id = offices.eavs_row_id
     JOIN spreads ON spreads.question = numbers.question AND spreads.state_code = offices.state_code
   WHERE numbers.usual_size IS NOT NULL AND numbers.above_zero
@@ -34,18 +35,26 @@ pairs AS (
 ),
 -- One office gains at most 4 on a question, and nothing where both have the same number.
 gains AS (
-  SELECT pairs.office_number, pairs.other_number,
+  SELECT pairs.office_number, pairs.other_number, one.section,
     least(abs(one.size - one.usual_size), 4) - least(abs(other.size - one.usual_size), 4) AS gain,
     least(abs(other.size - other.usual_size), 4) - least(abs(one.size - other.usual_size), 4) AS other_gain
   FROM pairs JOIN scaled one ON one.office_number = pairs.office_number
     JOIN scaled other ON other.office_number = pairs.other_number AND other.question_number = one.question_number
   WHERE one.size <> other.size
 ),
+by_section AS (
+  SELECT office_number, other_number, section, count(*) AS questions, sum(gain) AS gain, sum(other_gain) AS other_gain
+  FROM gains GROUP BY office_number, other_number, section
+),
 found AS (
-  SELECT office_number, other_number, count(*) AS questions, sum(gain) / sqrt(count(*)) AS fit, sum(other_gain) / sqrt(count(*)) AS other_fit
-  FROM gains GROUP BY office_number, other_number
+  SELECT office_number, other_number, 'all' AS section, sum(questions) AS questions,
+    sum(gain) / sqrt(sum(questions)) AS fit, sum(other_gain) / sqrt(sum(questions)) AS other_fit
+  FROM by_section GROUP BY office_number, other_number
+  UNION ALL
+  SELECT office_number, other_number, section, questions, gain / sqrt(questions), other_gain / sqrt(questions)
+  FROM by_section WHERE questions >= 5
 )
-SELECT one.eavs_row_id, other.eavs_row_id AS other_row_id, found.questions, found.fit, found.other_fit,
+SELECT one.eavs_row_id, other.eavs_row_id AS other_row_id, found.section, CAST(found.questions AS BIGINT) AS questions, found.fit, found.other_fit,
   EXISTS (
     SELECT 1 FROM survey_answers answer
     WHERE answer.rule = 'offices_have_not_traded' AND answer."State_Abbr" = one.state_code

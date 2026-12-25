@@ -73,6 +73,12 @@ mail_ballots AS (
   FROM numbers WHERE question IN ('mail_rej_tot', 'mail_ret', 'mail_count', 'mail_trans_tot', 'mail_undel', 'mail_spoil')
   GROUP BY "State_Abbr", "Year", eavs_row_id
 ),
+registered AS (
+  SELECT total."State_Abbr", total."Year", total.number, active.number AS active
+  FROM numbers total JOIN numbers active ON active.eavs_row_id = total.eavs_row_id AND active.question = 'regist_actv'
+    JOIN numbers inactive ON inactive.eavs_row_id = total.eavs_row_id AND inactive.question = 'regist_inctv'
+  WHERE total.question = 'regist_tot' AND inactive.number >= 20 AND 50 * inactive.number >= total.number
+),
 readings AS (
   SELECT 'zeros_left_out' AS reading, 'all' AS list, one."State_Abbr", one."Year", one.zeros AS found,
     CAST(median(CAST(other.zeros AS DOUBLE) / other.numbers) * one.numbers AS BIGINT) AS compared_with
@@ -103,6 +109,10 @@ readings AS (
   GROUP BY question, "State_Abbr", "Year"
   HAVING count(*) >= 8 AND ((sum(parts) >= 3000 AND 5 * count(CASE WHEN 10 * parts > 13 * number + 100 THEN 1 END) > 3 * count(*))
     OR (question <> 'reg_tot' AND avg(answers) >= 4 AND sum(number) >= 3000 AND 5 * sum(parts) < sum(number)))
+  UNION ALL
+  -- Every state that leaves inactive voters out of its total must be known: `shared/eavs_regist_tot.json` names them.
+  SELECT 'total_without_inactive', 'regist_tot', "State_Abbr", "Year", count(CASE WHEN number = active THEN 1 END), count(*)
+  FROM registered GROUP BY "State_Abbr", "Year" HAVING count(*) >= 5 AND 3 * count(CASE WHEN number = active THEN 1 END) >= count(*)
   UNION ALL
   -- Ballots that never came back, could not be delivered or were spoiled are no rejected votes.
   SELECT 'rejected_include_others', 'mail_rej_tot', "State_Abbr", "Year",

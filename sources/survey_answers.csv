@@ -213,3 +213,34 @@ fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2020,VT,al
 fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2022,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
 fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2024,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
 number_can_be_right.reg_tot,2016,MO,29103,Knox County,"The 3,407 forms are exactly the new, changed and duplicate ones together, and 3,141 of them are changes of address. One voter can send several."
+fits_its_year.total_without_inactive.regist_tot,2008,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2016,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2018,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,MS,all,MISSISSIPPI,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,MS,all,MISSISSIPPI,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,NV,all,NEVADA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,AZ,all,ARIZONA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,CT,all,CONNECTICUT,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,MD,all,MARYLAND,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,OR,all,OREGON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,SD,all,SOUTH DAKOTA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,IL,all,ILLINOIS,Some counties count inactive voters and others don't. The state's total is marked as inconsistent in the list of corrections.
+fits_its_year.total_without_inactive.regist_tot,2008,MS,all,MISSISSIPPI,Some counties count inactive voters and others don't. The state's total is marked as inconsistent in the list of corrections.
+wrong_counts_leave_total,2010,VT,50003,Bennington County,"Only the 116 inactive voters of Shaftsbury are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2010,VT,50007,Chittenden County,"Only the 291 inactive voters of Shelburne are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2010,VT,50027,Windsor County,"Only the 47 inactive voters of Rochester are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2014,MS,all,MISSISSIPPI,"The six counties add 15,224 inactive voters to a total of 1,484,859 that otherwise holds active voters alone, which is about 1%."

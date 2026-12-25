@@ -57,7 +57,8 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
             (SELECT unnest([2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022]) AS survey_year),
             (SELECT unnest({list(SHARES)}) AS question, unnest({list(SHARES.values())}) AS share);
         CREATE TABLE survey_numbers AS SELECT * FROM filed;
-        CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_corrections (
+          level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS');
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
         {change};
@@ -142,9 +143,7 @@ def test_each_planted_mistake_is_found(mistake, check, wrong):
 
 def test_a_number_marked_as_wrong_is_not_found_again():
     mistake = f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'"
-    mark = (
-        "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(remov_tot)$')"
-    )
+    mark = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^(remov_tot)$')"
     assert found(state(mistake, mark), "survey_odd_offices") == set()
 
 
@@ -165,9 +164,7 @@ def test_the_part_is_marked_and_not_a_total_that_other_answers_prove(marked, wro
           SELECT sum(CASE question WHEN 'mail_ret' THEN number ELSE -number END) FROM filed
           WHERE {OFFICE} IN ('mail_ret', 'mail_count')
         ) WHERE {OFFICE} = 'mail_rej_tot'"""
-    mark = (
-        f"INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
-    )
+    mark = f"INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
     assert found(state(mistake, mark), "survey_proven_totals") == wrong
 
 
@@ -175,11 +172,34 @@ def test_a_fitting_sum_proves_nothing_against_all_other_years():
     # The total of 1 fits what was counted, but the late ballots alone are as many as in any other year.
     mistake = f"""UPDATE survey_numbers SET number = 1 WHERE {OFFICE} = 'mail_rej_tot';
         UPDATE survey_numbers SET number = (SELECT number - 1 FROM filed WHERE {OFFICE} = 'mail_ret') WHERE {OFFICE} = 'mail_count'"""
-    mark = "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(mail_rej_tot)$')"
+    mark = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^(mail_rej_tot)$')"
     con = state(mistake, mark)
     assert found(con, "survey_proven_totals") == set()
     seen = con.sql("SELECT is_marked, other_years_disagree FROM survey_proven_totals").fetchall()
     assert (True, True) in seen
+
+
+ADD_REMOVALS = """INSERT INTO survey_numbers SELECT place, "Year", 'remov_oth1', eavs_row_id, sum(CASE question WHEN 'remov_tot' THEN number ELSE -number END)
+  FROM filed WHERE question IN ('remov_tot', 'remov_death', 'remov_moved', 'remov_novote') GROUP BY place, "Year", eavs_row_id"""
+ADD_ACTIVE = """INSERT INTO survey_numbers SELECT place, "Year", 'regist_actv', eavs_row_id, round(number * 0.8) FROM filed WHERE question = 'regist_tot';
+  INSERT INTO survey_numbers SELECT place, "Year", 'regist_inctv', eavs_row_id, number - round(number * 0.8) FROM filed WHERE question = 'regist_tot'"""
+
+
+@pytest.mark.parametrize(
+    ("mistake", "right", "mistaken", "question"),
+    [
+        # One reason too many: the others give exactly the total.
+        (f"""{ADD_REMOVALS}; INSERT INTO survey_numbers SELECT place, "Year", 'remov_oth2', eavs_row_id, number FROM filed WHERE {OFFICE} = 'remov_death'""", "remov_tot", "remov_oth2", "remov_tot"),
+        # Every voter counted twice in the total.
+        (f"{ADD_REMOVALS}; UPDATE survey_numbers SET number = 2 * number WHERE {OFFICE} = 'remov_tot'", "remov_death", "remov_tot", "remov_tot"),
+        # The active voters hold the inactive ones too.
+        (f"{ADD_ACTIVE}; UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'regist_tot') WHERE {OFFICE} = 'regist_actv'", "regist_tot", "regist_actv", "regist_tot"),
+    ],
+)  # fmt: skip
+def test_a_mark_may_not_name_the_number_that_is_proven_right(mistake, right, mistaken, question):
+    marks = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$')"
+    assert found(state(mistake, marks.format(right)), "survey_proven_totals") == {(question,)}
+    assert found(state(mistake, marks.format(mistaken)), "survey_proven_totals") == set()
 
 
 @pytest.mark.parametrize(("year", "states_like_it"), [("2016", 0), ("all", 3)])
@@ -219,7 +239,7 @@ def test_poll_workers_worked_out_from_the_precincts():
         # A part that is marked as wrong is settled.
         (
             f"UPDATE survey_numbers SET number = floor(number / 10) WHERE {OFFICE} = 'turnout_ed'",
-            "INSERT INTO survey_corrections VALUES ('row', '2016|AL|00030|OFFICE 30', '^(turnout_ed)$')",
+            "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^(turnout_ed)$')",
             set(),
         ),
         # Voters by mail are missing, and the office said nothing about them.
@@ -295,10 +315,39 @@ def test_two_answers_of_an_office_may_not_trade(offices, pair, wrong):
 
 
 def test_a_marked_answer_has_not_traded():
-    mark = "INSERT INTO survey_corrections SELECT DISTINCT 'row', '2016|AL|00030|OFFICE 30', '^(mail_ret|mail_rej_late)$'"
+    mark = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) SELECT DISTINCT 'row', '2016|AL|00030|OFFICE 30', '^(mail_ret|mail_rej_late)$'"
     assert (
         found(
             state(traded("place = 30", "mail_ret", "mail_rej_late"), mark), "survey_traded_answers"
         )
         == set()
     )
+
+
+WITH_INACTIVE = """INSERT INTO survey_numbers (eavs_row_id, question, number) SELECT eavs_row_id, question, round(number * share)
+  FROM (SELECT eavs_row_id, number FROM filed WHERE question = 'regist_tot'), (VALUES ('regist_actv', 0.9), ('regist_inctv', 0.1)) AS list (question, share);
+  UPDATE survey_numbers SET number = parts.number FROM (SELECT eavs_row_id, sum(number) AS number FROM survey_numbers WHERE question IN ('regist_actv', 'regist_inctv') GROUP BY eavs_row_id) AS parts
+  WHERE survey_numbers.question = 'regist_tot' AND parts.eavs_row_id = survey_numbers.eavs_row_id"""
+
+
+@pytest.mark.parametrize(
+    ("offices", "in_offices", "in_states"),
+    [
+        ("FALSE", set(), set()),
+        ("filed.place < 3", {("counts_other_voters", "regist_tot")}, set()),
+        # Neither way is the state's usual one.
+        ("filed.place % 2 = 0", set(), {("total_without_inactive", "regist_tot")}),
+        ("TRUE", set(), {("total_without_inactive", "regist_tot")}),
+    ],
+)
+def test_a_state_counts_its_voters_one_way(offices, in_offices, in_states):
+    active = f"""UPDATE survey_numbers SET number = active.number FROM survey_numbers active, filed
+      WHERE survey_numbers.question = 'regist_tot' AND active.question = 'regist_actv' AND active.eavs_row_id = survey_numbers.eavs_row_id
+        AND filed.question = 'regist_tot' AND filed.eavs_row_id = active.eavs_row_id AND filed."Year" = 2016 AND {offices}"""
+    con = state(f"{WITH_INACTIVE}; {active}")
+    assert {
+        line for line in found(con, "survey_odd_offices") if line[0] == "counts_other_voters"
+    } == in_offices
+    assert {
+        line for line in found(con, "survey_odd_states") if line[0] == "total_without_inactive"
+    } == in_states
