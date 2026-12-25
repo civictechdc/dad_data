@@ -230,9 +230,12 @@ def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, d
             for publisher in publishers
         ]
         makers = "; ".join(publisher["name"].rstrip(".") for publisher in publishers)
-        record["citation"] = {
-            "text": f"Civic Tech DC, Data and Democracy. {table['title']}. Made from: {makers}."
-        }
+        citation = f"Civic Tech DC, Data and Democracy. {table['title']}. Made from: {makers}."
+        if name in CONTRACTS or len(publishers) > 1:  # a table that we compiled
+            record["license"] = own = sources["licenses"][sources["own"]]
+            citation += f" License for our own work: {own['name']} ({own['url']})."
+            citation += " Each source's own terms still apply to its data."
+        record["citation"] = {"text": citation}
 
 
 def drop_placeholders(tables: list[dict]) -> None:

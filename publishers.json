@@ -1,4 +1,5 @@
 {
+  "own": "by",
   "licenses": {
     "us": {"name": "Public domain, as a U.S. government work", "url": "https://www.usa.gov/government-copyright"},
     "public": {"name": "Public domain, according to the publisher"},

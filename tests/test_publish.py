@@ -199,7 +199,8 @@ def test_a_table_gets_its_warnings_and_sources_and_keeps_its_technical_notes(nam
         "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
     }
     sources = {
-        "licenses": {"free": {"name": "Free to reuse"}},
+        "own": "by",
+        "licenses": {"free": {"name": "Free to reuse"}, "by": {"name": "Credit us", "url": "v"}},
         "publishers": {"census": {"name": "Census Bureau", "url": "u", "license": "free"}},
     }
     words = {"limitations": ["First.", "Second."], "publishers": ["census"]}
@@ -208,14 +209,18 @@ def test_a_table_gets_its_warnings_and_sources_and_keeps_its_technical_notes(nam
         description["limitations"] = "Analyst text."  # its contract is read again for each release
     publish.add_sources(descriptor, {name: words}, sources)
     assert description["limitations"] == "First.\nSecond."
-    assert record == {
+    citation = "Civic Tech DC, Data and Democracy. Plain name. Made from: Census Bureau."
+    own = {}
+    if name in publish.CONTRACTS:  # only a table that we compiled has a license of our own
+        own = {"license": {"name": "Credit us", "url": "v"}}
+        citation += " License for our own work: Credit us (v)."
+        citation += " Each source's own terms still apply to its data."
+    assert record == own | {
         "target": {"datasetId": "urn:x"},
         "technicalNotes": "Analyst text.",
         "cautions": [{"summary": "First."}, {"summary": "Second."}],
         "publishers": [{"name": "Census Bureau", "url": "u", "license": {"name": "Free to reuse"}}],
-        "citation": {
-            "text": "Civic Tech DC, Data and Democracy. Plain name. Made from: Census Bureau."
-        },
+        "citation": {"text": citation},
     }
 
 
@@ -254,6 +259,7 @@ def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     assert named == sources["publishers"].keys()
     licenses = {publisher["license"] for publisher in sources["publishers"].values()}
     assert licenses == sources["licenses"].keys()
+    assert "url" in sources["licenses"][sources["own"]]
 
 
 def test_a_published_table_can_be_published_again():
