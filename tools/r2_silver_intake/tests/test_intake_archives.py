@@ -881,3 +881,188 @@ def test_unpack_tabular_zip_headerless_census_acs_preserves_all_rows_and_uniform
     df_h = res_headed["tabular_df"]
     assert len(df_h) == 2
     assert list(df_h.columns)[:6] == ["county", "state", "2018", "2020", "2022", "2024"]
+
+
+def test_legiscan_unpack_json_zip_filters_people_and_splits_bills_rollcalls(tmp_path: Path) -> None:
+    """LegiScan JSON ZIP: no 5000 cap, /people/ filtered before limit, bills/rollcalls split."""
+    from r2_silver_intake.intake.adapters.archive_unpacker import unpack_json_zip
+
+    leg_zip = tmp_path / "VA_2024_legiscan.zip"
+    with zipfile.ZipFile(leg_zip, "w") as zf:
+        for i in range(10):
+            zf.writestr(
+                f"VA/people/person_{i}.json",
+                json.dumps({"person": {"people_id": i, "name": f"Rep {i}"}}),
+            )
+        for i in range(4):
+            zf.writestr(
+                f"VA/bill/HB{i}.json",
+                json.dumps({"bill": {"bill_id": 100 + i, "bill_number": f"HB{i}", "state": "VA"}}),
+            )
+        for i in range(2):
+            zf.writestr(
+                f"VA/vote/RC{i}.json",
+                json.dumps({"roll_call": {"roll_call_id": 500 + i, "yea": 60, "nay": 40}}),
+            )
+
+    # Default max_members=None ingests ALL bills + rollcalls, filters all 10 /people/!
+    res = unpack_json_zip(leg_zip, source_r2_key="raw/legiscan/VA_2024.zip", source_sha256="a" * 64)
+    assert res["people_filtered_count"] == 10
+    assert len(res["bills_df"]) == 4
+    assert len(res["rollcalls_df"]) == 2
+    assert "bill_number" in res["bills_df"].columns
+    assert "bill_number" not in res["rollcalls_df"].columns
+    assert "yea" in res["rollcalls_df"].columns
+    assert "yea" not in res["bills_df"].columns
+    assert res["conservation"]["archive_members_total"] == 16
+    assert res["conservation"]["archive_members_ingested"] == 6
+    assert res["conservation"]["people_filtered_count"] == 10
+
+    # With explicit max_members=3, /people/ members are filtered BEFORE counting the limit!
+    res_lim = unpack_json_zip(
+        leg_zip,
+        source_r2_key="raw/legiscan/VA_2024.zip",
+        source_sha256="a" * 64,
+        max_members=3,
+    )
+    assert res_lim["people_filtered_count"] == 10
+    assert res_lim["conservation"]["archive_members_ingested"] == 3
+
+
+def test_stream_census_cd_pl_zip_duckdb_45_of_45_typed_streaming(tmp_path: Path) -> None:
+    """Census CD119 pipe-delimited headerless zip streams 1-by-1 via DuckDB with 45/45 receipt."""
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import stream_census_cd_pl_zip_duckdb
+
+    cd_zip = tmp_path / "dc2020.cd19.zip"
+    with zipfile.ZipFile(cd_zip, "w") as zf:
+        # 97-col headerless geo2020 member with leading-zero FIPS strings
+        geo_rows = [
+            "|".join(
+                ["CD119", "DC", "040", "00", "00", "000", "00", f"{r:07d}", "0400000US11", "11"]
+                + ["01" if c == 10 else str(c * r) for c in range(10, 97)]
+            )
+            for r in range(1, 6)
+        ]
+        zf.writestr("dcgeo2020.cd19", "\n".join(geo_rows) + "\n")
+        # 44 headerless data segments (mix of 66-col -> pad 2 and 239-col -> pad 3)
+        for seg in range(1, 45):
+            ncols = 66 if seg % 2 == 0 else 239
+            seg_rows = [
+                "|".join(
+                    ["CD119", "DC", "000", f"{seg:02d}", f"{r:07d}"]
+                    + [str(r * 100 + c) for c in range(5, ncols)]
+                )
+                for r in range(1, 6)
+            ]
+            zf.writestr(f"dc000{seg:02d}2020.cd19", "\n".join(seg_rows) + "\n")
+
+    info = inspect_and_classify_zip(cd_zip, r2_key="raw/census/cd119/dc2020.cd19.zip")
+    assert info["kind"] == "census_cd_pl_zip"
+    assert len(info["census_segment_members"]) == 44
+    assert len(info["census_all_members"]) == 45
+    assert info["selected_members"] == ["dcgeo2020.cd19"]
+
+    out_dir = tmp_path / "census_out"
+    receipt = stream_census_cd_pl_zip_duckdb(
+        cd_zip,
+        out_dir=out_dir,
+        source_r2_key="raw/census/cd119/dc2020.cd19.zip",
+        source_sha256="f" * 64,
+    )
+    assert receipt["archive_members_total"] == 45
+    assert receipt["archive_members_ingested"] == 45
+    assert receipt["archive_members_skipped"] == 0
+    assert receipt["member_conservation_ok"] is True
+
+    # Verify geo2020 preserves leading-zero FIPS as VARCHAR and numeric cols remain typed!
+    geo_entry = next(e for e in receipt["outputs"] if e["is_geo"])
+    seg1_entry = next(e for e in receipt["outputs"] if e["segment_id"] == "seg00001")
+    con = duckdb.connect(":memory:")
+    geo_desc = dict(
+        (r[0], r[1])
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{geo_entry['parquet_path']}')"
+        ).fetchall()
+    )
+    assert geo_desc["column02"] == "VARCHAR"  # SUMLEV '040'
+    assert geo_desc["column07"] == "VARCHAR"  # LOGRECNO '0000001'
+    assert geo_desc["column10"] == "VARCHAR"  # detected leading-zero '01'
+    seg1_desc = dict(
+        (r[0], r[1])
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{seg1_entry['parquet_path']}')"
+        ).fetchall()
+    )
+    assert seg1_desc["column000"] == "VARCHAR"  # FILEID
+    assert seg1_desc["column004"] == "VARCHAR"  # LOGRECNO
+    assert seg1_desc["column005"] == "BIGINT"  # typed numeric count
+    con.close()
+
+
+def test_posix_truncated_magic_parquet_fixed_width_and_fail_closed_bad_rows(
+    tmp_path: Path,
+) -> None:
+    """Magic sniffing on truncated POSIX names, .parquet/.txt fixed-width, and strict bad_rows."""
+    import pandas as pd
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _read_delimited_text_to_df,
+        detect_fixed_width_colspecs,
+        sniff_member_format_by_magic,
+    )
+
+    # 1. Magic sniffing on truncated POSIX extensions
+    pq_src = tmp_path / "sample.parquet"
+    pd.DataFrame({"county": ["Tarrant", "Dallas"], "votes": ["100", "200"]}).to_parquet(
+        pq_src, index=False
+    )
+    pq_bytes = pq_src.read_bytes()
+    assert sniff_member_format_by_magic(pq_bytes, "very/long/posix/truncated_name.p") == "parquet"
+    assert sniff_member_format_by_magic(b"%PDF-1.4\n", "truncated.pd") == "pdf"
+    assert sniff_member_format_by_magic(b'{"type":"Topology","objects":{}}', "t.j") == "geojson"
+
+    # 2. Fixed-width .txt detection
+    fw_text = (
+        "STATE  COUNTY   VOTES\n"
+        "TX     Tarrant  12345\n"
+        "TX     Dallas   67890\n"
+        "CA     Alameda  54321\n"
+    )
+    assert len(detect_fixed_width_colspecs(fw_text.splitlines())) == 3
+
+    # 3. unpack_tabular_zip reads .parquet, magic-byte truncated parquet, and fixed-width .txt
+    mixed_zip = tmp_path / "mixed_formats.zip"
+    with zipfile.ZipFile(mixed_zip, "w") as zf:
+        zf.writestr("tarrant.parquet", pq_bytes)
+        zf.writestr("truncated_name.p", pq_bytes)
+        zf.writestr("fixed_results.txt", fw_text)
+    res = unpack_tabular_zip(
+        mixed_zip, source_r2_key="raw/tx/mixed_formats.zip", source_sha256="1" * 64
+    )
+    assert res["conservation"]["archive_members_ingested"] == 3
+    assert res["conservation"]["archive_members_skipped"] == 0
+    assert res["bad_rows"] == 0
+    assert len(res["tabular_df"]) == 7  # 2 + 2 + 3
+
+    # 4. Ragged CSV fails closed instead of silently skipping via on_bad_lines="skip"!
+    ragged_csv = "county,precinct,votes\nAda,P1,100\nBoise,P2,200,EXTRA_BAD_COL\nCanyon,P3,300\n"
+    with pytest.raises(ValueError, match="csv_bad_rows_exceeded"):
+        _read_delimited_text_to_df(ragged_csv, bad_rows_allowed=0)
+
+    # With explicit bad_rows_allowed=1, counts exact bad_rows=1 cleanly.
+    df_allow = _read_delimited_text_to_df(ragged_csv, bad_rows_allowed=1)
+    assert df_allow.attrs["bad_rows"] == 1
+    assert len(df_allow) == 2
+
+    # Inside unpack_tabular_zip, ragged CSV is recorded in skipped_members (NOT silently dropped!).
+    bad_zip = tmp_path / "ragged.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("bad.csv", ragged_csv)
+    res_bad = unpack_tabular_zip(
+        bad_zip, source_r2_key="raw/bad/ragged.zip", source_sha256="2" * 64
+    )
+    assert res_bad["tabular_df"].empty
+    assert res_bad["conservation"]["archive_members_skipped"] == 1
+    assert "csv_bad_rows_exceeded" in res_bad["skipped_members"][0]["reason"]

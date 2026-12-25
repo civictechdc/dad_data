@@ -916,3 +916,300 @@ def test_cli_help_smoke() -> None:
     assert "--schema-catalog" in proc.stdout
     assert "--resume" in proc.stdout
     assert "--max-file-mib" in proc.stdout
+
+
+def test_non_mercator_state_plane_crs_reprojection_and_geojson_crs() -> None:
+    """Reproject non-Mercator state-plane CRS (EPSG:6428, 2264, 2868, 3424) via DuckDB Spatial."""
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.geojson import parse_geojson_features
+
+    con = duckdb.connect(":memory:")
+    con.execute("LOAD spatial; SET geometry_always_xy = true;")
+    cases = [
+        ("EPSG:6428", -104.9903, 39.7392),  # CO Denver
+        ("EPSG:2264", -78.6382, 35.7796),  # NC Raleigh
+        ("EPSG:2868", -112.0740, 33.4484),  # AZ Phoenix
+        ("EPSG:3424", -74.7429, 40.2171),  # NJ Trenton
+    ]
+    for epsg, expected_lon, expected_lat in cases:
+        wkid = int(epsg.split(":")[1])
+        x, y = con.execute(
+            f"SELECT ST_X(p), ST_Y(p) FROM ("
+            f"SELECT ST_Transform(ST_Point({expected_lon}, {expected_lat}), "
+            f"'EPSG:4326', '{epsg}', true) AS p)"
+        ).fetchone()
+        esri_payload = {
+            "spatialReference": {"wkid": wkid},
+            "features": [
+                {
+                    "attributes": {"OBJECTID": 1, "NAME": epsg},
+                    "geometry": {"x": x, "y": y},
+                }
+            ],
+        }
+        df = parse_esri_json_to_geojson_df(
+            json.dumps(esri_payload).encode("utf-8"),
+            source_r2_key=f"raw/gis/test_{wkid}.esri.json",
+        )
+        assert len(df) == 1
+        assert bool(df.loc[0, "coords_valid"]) is True
+        assert math.isclose(float(df.loc[0, "centroid_lon"]), expected_lon, abs_tol=1e-4)
+        assert math.isclose(float(df.loc[0, "centroid_lat"]), expected_lat, abs_tol=1e-4)
+
+    # GeoJSON FeatureCollection with URN CRS EPSG::6428
+    x_co, y_co = con.execute(
+        "SELECT ST_X(p), ST_Y(p) FROM ("
+        "SELECT ST_Transform(ST_Point(-104.9903, 39.7392), 'EPSG:4326', 'EPSG:6428', true) AS p)"
+    ).fetchone()
+    con.close()
+    gj_co = {
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::6428"}},
+        "features": [
+            {
+                "type": "Feature",
+                "id": "co-1",
+                "properties": {"county": "Denver"},
+                "geometry": {"type": "Point", "coordinates": [x_co, y_co]},
+            }
+        ],
+    }
+    df_gj = parse_geojson_features(gj_co, source_r2_key="raw/co/denver_6428.geojson")
+    assert len(df_gj) == 1
+    assert bool(df_gj.loc[0, "coords_valid"]) is True
+    assert math.isclose(float(df_gj.loc[0, "lon_min"]), -104.9903, abs_tol=1e-4)
+    assert math.isclose(float(df_gj.loc[0, "lat_min"]), 39.7392, abs_tol=1e-4)
+
+
+def test_arcgis_exceeded_transfer_limit_flagged_as_source_gap() -> None:
+    from r2_silver_intake.intake.adapters.json_structured import detect_arcgis_truncation
+
+    payload = {
+        "exceededTransferLimit": True,
+        "features": [
+            {
+                "attributes": {"OBJECTID": 1},
+                "geometry": {"x": -77.03, "y": 38.90},
+            },
+            {
+                "attributes": {"OBJECTID": 2},
+                "geometry": {"x": -77.04, "y": 38.91},
+            },
+        ],
+    }
+    df = parse_esri_json_to_geojson_df(
+        json.dumps(payload).encode("utf-8"),
+        source_r2_key="raw/dc/truncated_layer.esri.json",
+    )
+    assert df.attrs.get("exceeded_transfer_limit") is True
+    gaps = df.attrs.get("source_gaps") or []
+    assert len(gaps) == 1
+    assert gaps[0]["gap_reason"] == "incomplete_acquisition"
+    assert gaps[0]["observed_count"] == 2
+    assert gaps[0]["exceeded_transfer_limit"] is True
+
+    assert (
+        detect_arcgis_truncation({"features": []}, source_r2_key="raw/ok.json", feature_count=0)
+        is None
+    )
+
+
+def test_state_bbox_guard_dedup_and_odcs_p0_coords_rule() -> None:
+    import duckdb
+
+    from r2_silver_intake.intake.adapters.geojson import (
+        deduplicate_gis_features,
+        validate_state_bbox,
+    )
+
+    def _row(rk: str, fid: str, lon: float, lat: float, props: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "source_r2_key": rk,
+            "source_sha256": "0" * 64,
+            "feature_index": 0,
+            "feature_id": fid,
+            "geometry_type": "Point",
+            "lon_min": lon,
+            "lat_min": lat,
+            "lon_max": lon,
+            "lat_max": lat,
+            "centroid_lon": lon,
+            "centroid_lat": lat,
+            "coords_valid": True,
+            "properties_json": json.dumps(props),
+            "geometry_json": json.dumps({"type": "Point", "coordinates": [lon, lat]}),
+        }
+
+    # NM typo (lon=+106.5, lat=5.08) MUST fail!
+    df_nm_bad = pd.DataFrame([_row("nm.geojson", "1", 106.5, 5.08, {"name": "typo"})])
+    res_nm = validate_state_bbox(df_nm_bad, state_abbr="NM")
+    assert res_nm["valid"] is False
+    assert res_nm["reason"] == "out_of_state_bbox:NM"
+
+    # Single-state swap: MN ISD 314 coords tagged as WY MUST fail!
+    df_wy_swap = pd.DataFrame([_row("wy.geojson", "1", -94.68, 46.52, {"district": "ISD 314"})])
+    res_wy = validate_state_bbox(df_wy_swap, state_abbr="WY")
+    assert res_wy["valid"] is False
+    assert res_wy["reason"] == "out_of_state_bbox:WY"
+
+    # Alaska antimeridian crossing (Aleutian islands on both sides of +/-180) MUST pass!
+    df_ak = pd.DataFrame(
+        [
+            _row("ak.geojson", "1", -176.6, 51.9, {"island": "Adak"}),
+            _row("ak.geojson", "2", 172.9, 52.8, {"island": "Attu"}),
+            _row("ak.geojson", "3", -149.9, 61.2, {"city": "Anchorage"}),
+        ]
+    )
+    assert validate_state_bbox(df_ak, state_abbr="AK")["valid"] is True
+
+    # Hawaii, DC, territories, and explicitly multi-state datasets MUST pass!
+    for st, lon, lat in [
+        ("HI", -157.85, 21.30),
+        ("DC", -77.03, 38.90),
+        ("PR", -66.10, 18.46),
+        ("GU", 144.79, 13.44),
+        ("VI", -64.93, 18.34),
+        ("AS", -170.70, -14.27),
+        ("MP", 145.75, 15.18),
+    ]:
+        df_st = pd.DataFrame([_row(f"{st}.geojson", "1", lon, lat, {})])
+        assert validate_state_bbox(df_st, state_abbr=st)["valid"] is True, st
+
+    df_multi = pd.DataFrame(
+        [
+            _row("us.geojson", "1", -74.0, 40.7, {"st": "NY"}),
+            _row("us.geojson", "2", -118.2, 34.0, {"st": "CA"}),
+            _row("us.geojson", "3", 172.9, 52.8, {"st": "AK"}),
+            _row("us.geojson", "4", -66.1, 18.46, {"st": "PR"}),
+        ]
+    )
+    assert validate_state_bbox(df_multi, is_multi_state=True)["valid"] is True
+
+    # Deterministic sibling GIS dedup removes duplicate features across sibling files.
+    df_dup = pd.DataFrame(
+        [
+            _row("al_part1.geojson", "f1", -86.8, 33.5, {"b": 2, "a": 1}),
+            _row("al_part2.geojson", "f1", -86.8, 33.5, {"a": 1, "b": 2}),
+            _row("al_part2.geojson", "f2", -86.9, 33.6, {"a": 3, "b": 4}),
+        ]
+    )
+    deduped, removed = deduplicate_gis_features(df_dup)
+    assert removed == 1
+    assert len(deduped) == 2
+    assert list(deduped["feature_index"]) == [0, 1]
+
+    # Verify silver_geojson.odcs.json P0 rule catches coords_valid=FALSE on non-empty geometry.
+    contract_path = (
+        Path(__file__).resolve().parents[1]
+        / "r2_silver_intake"
+        / "intake"
+        / "contracts"
+        / "silver_geojson.odcs.json"
+    )
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    rules = {q["id"]: q["query"] for q in contract["schema"][0]["quality"]}
+    assert "geojson-coords-valid-for-nonempty-geometry" in rules
+    sql = rules["geojson-coords-valid-for-nonempty-geometry"].replace("${table}", "t")
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE t (geometry_type VARCHAR, coords_valid BOOLEAN)")
+    con.execute("INSERT INTO t VALUES ('', FALSE), ('Point', TRUE), ('Polygon', FALSE)")
+    assert con.execute(sql).fetchone()[0] == 1
+    con.close()
+
+
+def test_json_control_harvest_summary_paths_topojson_multistate_and_bloat_guard() -> None:
+    # 1. harvest_summary*.json recognized as control metadata
+    for key in (
+        "raw/w1/harvest_summary.json",
+        "raw/w1/harvest_summary_tier5.json",
+        "raw/w1/_harvest_summary.json",
+        "raw/w1/tier2_harvest_summary.json",
+    ):
+        assert is_control_metadata_json(key) is True, key
+
+    # 2. BEAAPI.Results.ParamValue
+    bea_param = {
+        "BEAAPI": {
+            "Results": {
+                "ParamValue": [
+                    {"Key": "00000", "Desc": "United States"},
+                    {"Key": "01000", "Desc": "Alabama"},
+                ]
+            }
+        }
+    }
+    df_bp = parse_structured_json_table(bea_param, source_r2_key="raw/bea/params.json")
+    assert len(df_bp) == 2
+    assert list(df_bp["key"]) == ["00000", "01000"]
+
+    # 3. FVAP reportsData.data
+    fvap = {
+        "reportsData": {
+            "meta": {"year": 2024},
+            "data": [
+                {"state": "VA", "ballots_returned": 1000},
+                {"state": "MD", "ballots_returned": 900},
+            ],
+        }
+    }
+    df_fvap = parse_structured_json_table(fvap, source_r2_key="raw/fvap/reports.json")
+    assert len(df_fvap) == 2
+    assert set(df_fvap["state"]) == {"VA", "MD"}
+
+    # 4. DE traffic history wrapper
+    de_hist = {"station": "S1", "history": [{"ts": "2024-01-01", "wait_min": 5}]}
+    df_de = parse_structured_json_table(de_hist, source_r2_key="raw/de/traffic.json")
+    assert len(df_de) == 1
+    assert df_de["wait_min"].iloc[0] == "5"
+
+    # 5. TopoJSON Topology classified as esri_gis and parsed to GeoJSON + tabular rows
+    topo = {
+        "type": "Topology",
+        "transform": {"scale": [0.001, 0.001], "translate": [-77.0, 38.0]},
+        "objects": {
+            "districts": {
+                "type": "GeometryCollection",
+                "geometries": [
+                    {
+                        "type": "Polygon",
+                        "id": "D1",
+                        "properties": {"name": "District 1"},
+                        "arcs": [[0]],
+                    }
+                ],
+            }
+        },
+        "arcs": [[[0, 0], [100, 0], [0, 100], [-100, -100]]],
+    }
+    raw_topo = json.dumps(topo).encode("utf-8")
+    assert classify_json_payload(raw_topo, r2_key="raw/gis/districts.topo.json") == "esri_gis"
+    df_topo_gis = parse_esri_json_to_geojson_df(
+        raw_topo, source_r2_key="raw/gis/districts.topo.json"
+    )
+    assert len(df_topo_gis) == 1
+    assert df_topo_gis.loc[0, "geometry_type"] == "Polygon"
+    assert bool(df_topo_gis.loc[0, "coords_valid"]) is True
+    assert math.isclose(float(df_topo_gis.loc[0, "lon_min"]), -77.0, abs_tol=1e-4)
+    assert math.isclose(float(df_topo_gis.loc[0, "lat_max"]), 38.1, abs_tol=1e-4)
+    df_topo_tab = parse_structured_json_table(topo, source_r2_key="raw/gis/districts.topo.json")
+    assert len(df_topo_tab) == 1
+    assert df_topo_tab["name"].iloc[0] == "District 1"
+
+    # 6. Homogeneous multi-state dict concatenates ALL states instead of picking only 1!
+    multi_state = {
+        "AL": [{"county": "Autauga", "votes": 100}, {"county": "Baldwin", "votes": 200}],
+        "CA": [{"county": "Alameda", "votes": 300}],
+        "TX": [{"county": "Travis", "votes": 400}],
+    }
+    df_ms = parse_structured_json_table(multi_state, source_r2_key="raw/tier5/states.json")
+    assert len(df_ms) == 4
+    assert set(df_ms["partition_key"]) == {"AL", "CA", "TX"}
+
+    # 7. Step 8 fallback rejects >10 KB nested JSON cell in 1-row output!
+    oversized_single = {
+        "meta": "openstates_dump",
+        "blob": {"items": "x" * 12_000},
+    }
+    with pytest.raises(ValueError, match="oversized_single_row_json_blob"):
+        parse_structured_json_table(oversized_single, source_r2_key="raw/os/blob.json")

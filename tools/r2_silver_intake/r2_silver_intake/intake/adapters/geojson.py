@@ -1,8 +1,20 @@
-"""Pure Python/PyArrow Wave 2C GeoJSON adapter (zero DuckDB spatial extension needed)."""
+"""Canonical GeoJSON/GIS adapter with DuckDB Spatial CRS reprojection & bbox guards.
+
+Provides shared spatial utilities used by ``json_structured`` and ``archive_unpacker``:
+- Unified CRS extraction & DuckDB Spatial reprojection (``SET geometry_always_xy = true``
+  + ``ST_Transform(..., 'EPSG:4326', true)``) for arbitrary EPSG/ESRI/WKT/PROJ4 CRS.
+- US / state bounding-box sanity check (allowing Alaska Aleutian antimeridian crossings,
+  Hawaii, DC, territories, and multi-state datasets while flagging typo/swapped coords).
+- Deterministic sibling GIS feature deduplication helper.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import hashlib
 import json
+import math
+import re
 from typing import Any
 
 import pandas as pd
@@ -44,16 +56,437 @@ GEOJSON_FEATURES_ARROW_SCHEMA: pa.Schema = pa.schema(
     ]
 )
 
+_WGS84_CODES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("EPSG", "4326"),
+        ("OGC", "CRS84"),
+        ("CRS", "84"),
+    }
+)
+_LEGACY_WEB_MERCATOR_WKIDS: frozenset[int] = frozenset({3857, 102100, 102113, 900913})
+_URN_CRS_RE = re.compile(
+    r"(?:urn:ogc:def:crs:)?([A-Za-z]+)::?(\d+|CRS84)",
+    re.IGNORECASE,
+)
+
+# Generous (~0.5-1.0 deg buffered) WGS84 bounding boxes (lon_min, lat_min, lon_max, lat_max).
+# Alaska (AK) is handled separately to permit Aleutian antimeridian crossings (+171..+180).
+US_STATE_BBOXES: dict[str, tuple[float, float, float, float]] = {
+    "AL": (-89.0, 29.8, -84.4, 35.5),
+    "AZ": (-115.3, 30.8, -108.5, 37.5),
+    "AR": (-95.1, 32.5, -89.1, 37.0),
+    "CA": (-125.0, 32.0, -113.6, 42.5),
+    "CO": (-109.6, 36.5, -101.5, 41.5),
+    "CT": (-74.2, 40.5, -71.3, 42.6),
+    "DE": (-76.3, 38.0, -74.5, 40.3),
+    "DC": (-77.35, 38.65, -76.75, 39.15),
+    "FL": (-88.1, 24.0, -79.5, 31.5),
+    "GA": (-86.1, 29.9, -80.3, 35.5),
+    "HI": (-179.0, 18.4, -154.0, 29.0),
+    "ID": (-117.8, 41.5, -110.5, 49.5),
+    "IL": (-92.0, 36.5, -86.9, 43.0),
+    "IN": (-88.6, 37.3, -84.3, 42.3),
+    "IA": (-97.2, 39.9, -89.6, 44.0),
+    "KS": (-102.6, 36.5, -94.1, 40.5),
+    "KY": (-90.1, 36.0, -81.5, 39.7),
+    "LA": (-94.6, 28.4, -88.3, 33.5),
+    "ME": (-71.6, 42.5, -66.4, 48.0),
+    "MD": (-80.0, 37.4, -74.5, 40.2),
+    "MA": (-74.0, 40.7, -69.4, 43.4),
+    "MI": (-90.9, 41.2, -81.9, 48.8),
+    "MN": (-97.7, 43.0, -89.0, 49.9),
+    "MS": (-92.2, 29.7, -87.6, 35.5),
+    "MO": (-96.3, 35.5, -88.6, 41.1),
+    "MT": (-116.6, 43.9, -103.5, 49.5),
+    "NE": (-104.6, 39.5, -94.8, 43.5),
+    "NV": (-120.5, 34.5, -113.5, 42.5),
+    "NH": (-73.1, 42.2, -70.1, 45.8),
+    "NJ": (-76.1, 38.4, -73.4, 41.9),
+    "NM": (-109.6, 30.8, -102.5, 37.5),
+    "NY": (-80.3, 40.0, -71.3, 45.5),
+    "NC": (-84.8, 33.3, -75.0, 37.1),
+    "ND": (-104.6, 45.4, -96.0, 49.5),
+    "OH": (-85.3, 37.9, -80.0, 42.8),
+    "OK": (-103.5, 33.1, -93.9, 37.5),
+    "OR": (-125.1, 41.5, -116.0, 46.8),
+    "PA": (-81.0, 39.2, -74.2, 42.8),
+    "RI": (-72.4, 40.7, -70.6, 42.5),
+    "SC": (-83.9, 31.5, -78.0, 35.7),
+    "SD": (-104.6, 42.0, -95.9, 46.5),
+    "TN": (-90.8, 34.5, -81.1, 37.2),
+    "TX": (-107.2, 25.3, -93.0, 37.0),
+    "UT": (-114.6, 36.5, -108.5, 42.5),
+    "VT": (-74.0, 42.2, -71.0, 45.5),
+    "VA": (-84.2, 36.0, -74.7, 39.9),
+    "WA": (-125.3, 45.0, -116.4, 49.5),
+    "WV": (-83.2, 36.7, -77.2, 41.1),
+    "WI": (-93.4, 42.0, -86.2, 47.6),
+    "WY": (-111.6, 40.5, -103.5, 45.5),
+    # US Territories
+    "PR": (-68.5, 17.4, -64.7, 19.0),
+    "GU": (144.2, 12.9, 145.4, 14.1),
+    "VI": (-65.6, 17.3, -64.1, 18.9),
+    "AS": (-171.6, -15.0, -167.5, -10.5),
+    "MP": (144.4, 13.7, 146.5, 21.1),
+}
+
+_AK_LAT_MIN = 50.5
+_AK_LAT_MAX = 72.5
+_AK_WEST_LON_MAX = -129.0
+_AK_EAST_LON_MIN = 171.0
+
+_US_MULTI_STATE_BBOXES: tuple[tuple[float, float, float, float], ...] = (
+    # Continental US (CONUS)
+    (-125.5, 24.0, -66.4, 49.9),
+    # Hawaii
+    US_STATE_BBOXES["HI"],
+    # PR + VI
+    (-68.5, 17.3, -64.1, 19.0),
+    # GU + MP
+    (144.2, 12.9, 146.5, 21.1),
+    # AS
+    US_STATE_BBOXES["AS"],
+)
+
+
+def _sql_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def normalize_crs_string(raw: Any) -> str:
+    """Normalize an authority/URN/WKID CRS identifier; return ``''`` for WGS84."""
+    if raw is None:
+        return ""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        wkid = int(raw)
+        if wkid == 4326:
+            return ""
+        if wkid in _LEGACY_WEB_MERCATOR_WKIDS:
+            return "EPSG:3857"
+        return f"EPSG:{wkid}"
+    text = str(raw).strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        return normalize_crs_string(int(text))
+    m = _URN_CRS_RE.search(text)
+    if m and (
+        "urn:ogc:def:crs:" in text.lower()
+        or text.strip().upper().startswith(("EPSG:", "ESRI:", "OGC:", "CRS:", "NAD"))
+    ):
+        auth = m.group(1).upper()
+        code = m.group(2).upper()
+        if (auth, code) in _WGS84_CODES:
+            return ""
+        if auth in ("EPSG", "ESRI") and code.isdigit():
+            wkid = int(code)
+            if wkid in _LEGACY_WEB_MERCATOR_WKIDS:
+                return "EPSG:3857"
+            return f"{auth}:{wkid}"
+        return f"{auth}:{code}"
+    if "Web_Mercator" in text or "Pseudo_Mercator" in text:
+        return "EPSG:3857"
+    if 'AUTHORITY["EPSG","4326"]' in text and "PROJCS[" not in text and "PROJCRS[" not in text:
+        return ""
+    low = text.lower()
+    if "+proj=longlat" in low and "+datum=wgs84" in low:
+        return ""
+    return text
+
+
+def extract_source_crs_from_meta(layer_meta: dict[str, Any]) -> str:
+    """Resolve source CRS string from DuckDB ``ST_Read_Meta`` layer; ``''`` when WGS84."""
+    gfields = layer_meta.get("geometry_fields") or []
+    if not gfields or not isinstance(gfields[0], dict):
+        return ""
+    crs = gfields[0].get("crs")
+    if not isinstance(crs, dict):
+        return ""
+    auth_name = str(crs.get("auth_name") or "").strip()
+    auth_code = str(crs.get("auth_code") or "").strip()
+    if auth_name and auth_code:
+        if (auth_name.upper(), auth_code.upper()) in _WGS84_CODES:
+            return ""
+        return normalize_crs_string(f"{auth_name}:{auth_code}")
+    proj4 = str(crs.get("proj4") or "").strip()
+    if proj4:
+        return normalize_crs_string(proj4)
+    wkt = str(crs.get("wkt") or "").strip()
+    if wkt:
+        return normalize_crs_string(wkt)
+    return ""
+
+
+def extract_geojson_crs(obj: dict[str, Any]) -> str:
+    """Extract non-WGS84 CRS from Esri ``spatialReference`` or GeoJSON ``crs`` member."""
+    if not isinstance(obj, dict):
+        return ""
+    sr = obj.get("spatialReference")
+    if isinstance(sr, dict):
+        for key in ("latestWkid", "wkid"):
+            val = sr.get(key)
+            if val is not None:
+                try:
+                    return normalize_crs_string(int(val))
+                except (TypeError, ValueError):
+                    pass
+        for key in ("wkt", "name"):
+            val = sr.get(key)
+            if val:
+                return normalize_crs_string(str(val))
+    crs = obj.get("crs")
+    if isinstance(crs, dict):
+        props = crs.get("properties")
+        name = props.get("name") if isinstance(props, dict) else crs.get("name")
+        if name:
+            return normalize_crs_string(str(name))
+    return ""
+
+
+def reproject_geojson_geometries_duckdb(
+    geometries: Sequence[dict[str, Any]],
+    source_crs: str,
+    *,
+    memory_limit: str = "1GB",
+    threads: int = 2,
+) -> list[dict[str, Any]]:
+    """Reproject GeoJSON geometry dicts from ``source_crs`` to WGS84 via DuckDB Spatial.
+
+    Uses ``SET geometry_always_xy = true`` and ``ST_Transform(..., 'EPSG:4326', true)`` in a
+    single vectorized in-memory DuckDB query preserving input order.
+    """
+    norm_crs = normalize_crs_string(source_crs)
+    if not norm_crs or not geometries:
+        return [dict(g) if isinstance(g, dict) else {} for g in geometries]
+
+    import duckdb
+
+    non_empty_idx: list[int] = []
+    non_empty_json: list[str] = []
+    for idx, geom in enumerate(geometries):
+        if isinstance(geom, dict) and geom.get("type") and "coordinates" in geom:
+            non_empty_idx.append(idx)
+            non_empty_json.append(json.dumps(geom))
+
+    out: list[dict[str, Any]] = [{} for _ in geometries]
+    if not non_empty_idx:
+        return out
+
+    table = pa.table(
+        {
+            "idx": pa.array(non_empty_idx, type=pa.int64()),
+            "geom_json": pa.array(non_empty_json, type=pa.string()),
+        }
+    )
+    con = duckdb.connect(":memory:")
+    try:
+        con.execute(
+            f"SET memory_limit = {_sql_quote(memory_limit)};\n"
+            f"SET threads = {int(threads)};\n"
+            "LOAD spatial;\n"
+            "SET geometry_always_xy = true;\n"
+        )
+        con.register("_reproj_in", table)
+        sql = (
+            "SELECT idx, "
+            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
+            "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom "
+            "FROM ("
+            "  SELECT idx, "
+            "  ST_Transform(ST_Force2D(ST_GeomFromGeoJSON(geom_json)), "
+            f"    {_sql_quote(norm_crs)}, 'EPSG:4326', true) AS g "
+            "  FROM _reproj_in"
+            ") ORDER BY idx"
+        )
+        rows = con.execute(sql).fetchall()
+    except Exception as exc:
+        raise RuntimeError(
+            f"DuckDB spatial reprojection failed for CRS {norm_crs!r}: {exc}"
+        ) from exc
+    finally:
+        con.close()
+
+    for idx, out_geom_str in rows:
+        if out_geom_str:
+            parsed = json.loads(out_geom_str)
+            out[int(idx)] = parsed if isinstance(parsed, dict) else {}
+    return out
+
 
 def _iter_coords(node: Any) -> list[tuple[float, float]]:
     if not isinstance(node, (list, tuple)):
         return []
     if len(node) >= 2 and isinstance(node[0], (int, float)) and isinstance(node[1], (int, float)):
-        return [(float(node[0]), float(node[1]))]
+        x, y = float(node[0]), float(node[1])
+        if math.isfinite(x) and math.isfinite(y):
+            return [(x, y)]
+        return []
     pts: list[tuple[float, float]] = []
     for child in node:
         pts.extend(_iter_coords(child))
     return pts
+
+
+def _lon_lat_in_alaska(lon: float, lat: float) -> bool:
+    return (
+        _AK_LAT_MIN <= lat <= _AK_LAT_MAX and (lon <= _AK_WEST_LON_MAX or lon >= _AK_EAST_LON_MIN)
+    ) and (-180.0 <= lon <= 180.0)
+
+
+def _point_in_bbox(lon: float, lat: float, bbox: tuple[float, float, float, float]) -> bool:
+    return bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]
+
+
+def _bbox_in_state(
+    lon_min: float,
+    lat_min: float,
+    lon_max: float,
+    lat_max: float,
+    state_abbr: str,
+) -> bool:
+    if not all(math.isfinite(v) for v in (lon_min, lat_min, lon_max, lat_max)):
+        return False
+    if not (-180.0 <= lon_min <= 180.0 and -180.0 <= lon_max <= 180.0):
+        return False
+    if not (-90.0 <= lat_min <= 90.0 and -90.0 <= lat_max <= 90.0):
+        return False
+    if lon_min > lon_max or lat_min > lat_max:
+        return False
+
+    st = state_abbr.upper()
+    if st == "AK":
+        # Check both bbox corners independently so Aleutian antimeridian crossings pass.
+        return _lon_lat_in_alaska(lon_min, lat_min) and _lon_lat_in_alaska(lon_max, lat_max)
+    if st in US_STATE_BBOXES:
+        bb = US_STATE_BBOXES[st]
+        return _point_in_bbox(lon_min, lat_min, bb) and _point_in_bbox(lon_max, lat_max, bb)
+    # Multi-state / broad US + territories check.
+    if _lon_lat_in_alaska(lon_min, lat_min) and _lon_lat_in_alaska(lon_max, lat_max):
+        return True
+    return any(
+        _point_in_bbox(lon_min, lat_min, bb) and _point_in_bbox(lon_max, lat_max, bb)
+        for bb in _US_MULTI_STATE_BBOXES
+    )
+
+
+def validate_state_bbox(
+    df: pd.DataFrame,
+    *,
+    state_abbr: str = "",
+    is_multi_state: bool = False,
+    min_in_bbox_ratio: float = 0.8,
+) -> dict[str, Any]:
+    """Check whether Silver GIS feature bounding boxes fall inside the expected US/state region.
+
+    Allows Alaska ``±180°`` Aleutian antimeridian crossings, Hawaii, DC, US territories
+    (``PR``, ``GU``, ``VI``, ``AS``, ``MP``), and explicitly multi-state datasets while catching
+    typos like NM ``(lon=+106.5, lat=5.08)`` and single-state swaps (e.g., WY -> MN).
+    """
+    norm_state = "" if is_multi_state else (state_abbr or "").strip().upper()
+    if norm_state in ("US", "USA", "MULTI", "ALL", "NATIONAL"):
+        norm_state = ""
+
+    if df.empty:
+        return {
+            "valid": True,
+            "state_abbr": norm_state or "US",
+            "checked_rows": 0,
+            "in_bbox_rows": 0,
+            "out_of_bbox_rows": 0,
+            "in_bbox_ratio": 1.0,
+            "reason": "",
+            "sample_out_of_bbox": [],
+        }
+
+    checked = 0
+    in_bbox = 0
+    samples: list[dict[str, float]] = []
+    for rec in df[["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]].to_dict("records"):
+        gtype = str(rec.get("geometry_type") or "").strip()
+        vals = (rec.get("lon_min"), rec.get("lat_min"), rec.get("lon_max"), rec.get("lat_max"))
+        if not gtype and all(v is None or pd.isna(v) for v in vals):
+            continue
+        checked += 1
+        if any(v is None or pd.isna(v) for v in vals):
+            continue
+        lo0, la0, lo1, la1 = float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3])
+        if _bbox_in_state(lo0, la0, lo1, la1, norm_state):
+            in_bbox += 1
+        elif len(samples) < 5:
+            samples.append({"lon_min": lo0, "lat_min": la0, "lon_max": lo1, "lat_max": la1})
+
+    if checked == 0:
+        return {
+            "valid": True,
+            "state_abbr": norm_state or "US",
+            "checked_rows": 0,
+            "in_bbox_rows": 0,
+            "out_of_bbox_rows": 0,
+            "in_bbox_ratio": 1.0,
+            "reason": "",
+            "sample_out_of_bbox": [],
+        }
+
+    ratio = in_bbox / checked
+    valid = ratio >= min_in_bbox_ratio
+    scope = norm_state or "US"
+    return {
+        "valid": valid,
+        "state_abbr": scope,
+        "checked_rows": checked,
+        "in_bbox_rows": in_bbox,
+        "out_of_bbox_rows": checked - in_bbox,
+        "in_bbox_ratio": round(ratio, 6),
+        "reason": "" if valid else f"out_of_state_bbox:{scope}",
+        "sample_out_of_bbox": samples,
+    }
+
+
+def _canonical_json_digest(raw_json: Any) -> str:
+    if raw_json is None or (isinstance(raw_json, float) and math.isnan(raw_json)):
+        canon = ""
+    elif isinstance(raw_json, str):
+        s = raw_json.strip()
+        if not s:
+            canon = ""
+        else:
+            try:
+                canon = json.dumps(json.loads(s), sort_keys=True, separators=(",", ":"))
+            except json.JSONDecodeError:
+                canon = s
+    else:
+        canon = json.dumps(raw_json, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def deduplicate_gis_features(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Deterministically deduplicate identical sibling GIS features across concatenated sources.
+
+    Matches features on ``(feature_id, geometry_type, canonical geometry_json,
+    canonical properties_json)`` while ignoring provenance fields (``source_r2_key``,
+    ``source_sha256``, ``feature_index``), preserving first occurrence order and renumbering
+    ``feature_index``. Returns ``(deduped_df, removed_count)``.
+    """
+    if df.empty or len(df) <= 1:
+        return df, 0
+
+    keys: list[str] = []
+    for rec in df[["feature_id", "geometry_type", "geometry_json", "properties_json"]].to_dict(
+        "records"
+    ):
+        fid = str(rec.get("feature_id") or "").strip()
+        gtype = str(rec.get("geometry_type") or "").strip()
+        g_hash = _canonical_json_digest(rec.get("geometry_json"))
+        p_hash = _canonical_json_digest(rec.get("properties_json"))
+        keys.append(f"{fid}|{gtype}|{g_hash}|{p_hash}")
+
+    keep_mask = ~pd.Series(keys, index=df.index).duplicated(keep="first")
+    removed = int((~keep_mask).sum())
+    if removed == 0:
+        return df, 0
+    out = df.loc[keep_mask].copy().reset_index(drop=True)
+    out["feature_index"] = range(len(out))
+    return out.loc[:, list(GEOJSON_FEATURES_COLUMNS)], removed
 
 
 def parse_geojson_features(
@@ -62,16 +495,25 @@ def parse_geojson_features(
     source_r2_key: str,
     source_sha256: str = "",
 ) -> pd.DataFrame:
-    """Flatten a GeoJSON FeatureCollection into a typed bounding-box + centroid Parquet frame."""
+    """Flatten a GeoJSON FeatureCollection into a WGS84 bounding-box + centroid Parquet frame."""
     obj = json.loads(payload) if isinstance(payload, (bytes, bytearray, str)) else payload
     if not isinstance(obj, dict) or obj.get("type") != "FeatureCollection":
         return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
 
+    raw_features = [f for f in (obj.get("features") or []) if isinstance(f, dict)]
+    if not raw_features:
+        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+
+    src_crs = extract_geojson_crs(obj)
+    geoms: list[dict[str, Any]] = [
+        feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
+        for feat in raw_features
+    ]
+    if src_crs:
+        geoms = reproject_geojson_geometries_duckdb(geoms, src_crs)
+
     rows: list[dict[str, Any]] = []
-    for idx, feat in enumerate(obj.get("features") or []):
-        if not isinstance(feat, dict):
-            continue
-        geom = feat.get("geometry") or {}
+    for idx, (feat, geom) in enumerate(zip(raw_features, geoms, strict=True)):
         gtype = str(geom.get("type") or "") if isinstance(geom, dict) else ""
         coords = _iter_coords(geom.get("coordinates")) if isinstance(geom, dict) else []
         if coords:
@@ -82,10 +524,9 @@ def parse_geojson_features(
             c_lon = sum(lons) / len(lons)
             c_lat = sum(lats) / len(lats)
             valid = (
-                (-180.0 <= lon_min <= 180.0)
-                and (-180.0 <= lon_max <= 180.0)
-                and (-90.0 <= lat_min <= 90.0)
-                and (-90.0 <= lat_max <= 90.0)
+                all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
+                and (-180.0 <= lon_min <= lon_max <= 180.0)
+                and (-90.0 <= lat_min <= lat_max <= 90.0)
             )
         else:
             lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
@@ -111,3 +552,17 @@ def parse_geojson_features(
     if not rows:
         return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
     return pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+
+
+__all__ = [
+    "GEOJSON_FEATURES_ARROW_SCHEMA",
+    "GEOJSON_FEATURES_COLUMNS",
+    "US_STATE_BBOXES",
+    "deduplicate_gis_features",
+    "extract_geojson_crs",
+    "extract_source_crs_from_meta",
+    "normalize_crs_string",
+    "parse_geojson_features",
+    "reproject_geojson_geometries_duckdb",
+    "validate_state_bbox",
+]

@@ -34,6 +34,9 @@ from r2_silver_intake.intake.adapters.enr import (
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
+    extract_geojson_crs,
+    normalize_crs_string,
+    reproject_geojson_geometries_duckdb,
 )
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
 from r2_silver_intake.intake.registry import normalize_col_name
@@ -41,10 +44,7 @@ from r2_silver_intake.intake.registry import normalize_col_name
 GEOJSON_CANONICAL_COLUMNS = GEOJSON_FEATURES_COLUMNS
 GEOJSON_CANONICAL_ARROW_SCHEMA = GEOJSON_FEATURES_ARROW_SCHEMA
 
-_EARTH_RADIUS_M: float = 6_378_137.0
-_HALF_WORLD_M: float = math.pi * _EARTH_RADIUS_M
-_WEB_MERCATOR_WKIDS: frozenset[int] = frozenset({3857, 102100, 102113, 900913})
-_WEB_MERCATOR_CRS_TOKENS: tuple[str, ...] = ("3857", "102100", "102113", "900913")
+MAX_SINGLE_ROW_JSON_CELL_BYTES: int = 10_240
 
 _CONTROL_SUFFIXES: tuple[str, ...] = (
     ".odcs.json",
@@ -59,6 +59,7 @@ _CONTROL_SUFFIXES: tuple[str, ...] = (
     "last-updated.json",
     "last_updated.json",
     "parts.json",
+    "_harvest_summary.json",
 )
 _CONTROL_EXACT_NAMES: frozenset[str] = frozenset(
     {
@@ -69,6 +70,8 @@ _CONTROL_EXACT_NAMES: frozenset[str] = frozenset(
         "last_updated.json",
         "_fetch_state.json",
         "_dataset_list.json",
+        "harvest_summary.json",
+        "_harvest_summary.json",
     }
 )
 
@@ -88,6 +91,7 @@ _TABULAR_WRAPPER_KEYS: tuple[str, ...] = (
     "objects",
     "values",
     "output",
+    "history",
     "d",
     "feeds",
     "grants",
@@ -161,6 +165,8 @@ def is_control_metadata_json(r2_key: str) -> bool:
         name = name[:-3]
     if name in _CONTROL_EXACT_NAMES:
         return True
+    if name.startswith("harvest_summary") and name.endswith(".json"):
+        return True
     return any(name.endswith(suf) for suf in _CONTROL_SUFFIXES)
 
 
@@ -188,12 +194,51 @@ def _extract_dict_ci(d: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _infer_jurisdiction_level(
+    jurisdiction_name: str,
+    precinct_name: str,
+    *,
+    default_level: str = "unknown",
+) -> str:
+    if (precinct_name or "").strip():
+        return "precinct"
+    j_low = (jurisdiction_name or "").strip().lower()
+    if not j_low:
+        return default_level
+    if j_low in ("statewide", "state") or j_low.startswith("state of "):
+        return "statewide"
+    if "county" in j_low or "parish" in j_low:
+        return "county"
+    if any(tok in j_low for tok in ("city of ", "town of ", "municipality", "village", "borough")):
+        return "local"
+    return default_level
+
+
 def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return _empty_results_df()
-    df = pd.DataFrame(rows, columns=list(ELECTION_RESULTS_COLUMNS))
+    # Mark statewide rollup rows as is_summary=True when subordinate rows also exist.
+    levels = {str(r.get("jurisdiction_level") or "unknown") for r in rows}
+    if "statewide" in levels and (levels & {"county", "local", "precinct"}):
+        for r in rows:
+            if r.get("jurisdiction_level") == "statewide":
+                r["is_summary"] = True
+
+    df = pd.DataFrame(rows)
     if df.empty:
         return _empty_results_df()
+    for col in ("election_name", "jurisdiction_name"):
+        if col in df.columns:
+            df[col] = df[col].fillna("").astype(str).str.strip()
+    if "choice_id" in df.columns:
+        empty_mask = df["choice_id"].fillna("").astype(str).str.strip() == ""
+        if empty_mask.any():
+            df.loc[empty_mask, "choice_id"] = [f"choice_{i}" for i in df.index[empty_mask]]
+    # Align dynamically to ELECTION_RESULTS_COLUMNS (22 cols pre-1B, 24 cols post-1B).
+    for col in ELECTION_RESULTS_COLUMNS:
+        if col not in df.columns:
+            df[col] = False if col == "is_summary" else ""
+    df = df.loc[:, list(ELECTION_RESULTS_COLUMNS)]
     # Reject empty/negative vote totals and ensure clean integer votes.
     if (df["votes"] < 0).any():
         raise ValueError("Negative vote count encountered while parsing ENR JSON.")
@@ -277,12 +322,19 @@ def _append_choice_rows(
     raw_party: str,
     total_votes: int | None,
     vote_types: Sequence[tuple[str, int]] = (),
+    jurisdiction_level: str = "",
+    is_summary: bool = False,
 ) -> None:
     if raw_party:
         ch_clean = raw_choice_name.strip()
         party = raw_party.strip()
     else:
         ch_clean, party = _split_trailing_party(raw_choice_name)
+
+    eff_level = jurisdiction_level or _infer_jurisdiction_level(jurisdiction_name, precinct_name)
+    eff_choice_id = (choice_id or "").strip() or (
+        normalize_col_name(ch_clean) or f"choice_{len(rows)}"
+    )
 
     vt_list = list(vote_types)
     vt_sum = sum(v for _, v in vt_list)
@@ -298,16 +350,16 @@ def _append_choice_rows(
                     "source_r2_key": source_r2_key,
                     "source_sha256": source_sha256,
                     "source_trust": source_trust,
-                    "election_name": election_name,
-                    "election_date": election_date,
+                    "election_name": election_name.strip(),
+                    "election_date": election_date.strip(),
                     "state_abbr": state_abbr,
-                    "jurisdiction_name": jurisdiction_name,
+                    "jurisdiction_name": jurisdiction_name.strip(),
                     "precinct_name": precinct_name,
                     "contest_id": contest_id,
                     "contest_name": contest_name,
                     "contest_type": contest_type,
                     "vote_for": vote_for,
-                    "choice_id": choice_id,
+                    "choice_id": eff_choice_id,
                     "choice_name": ch_clean,
                     "party": party,
                     "vote_type": vt_name,
@@ -316,6 +368,8 @@ def _append_choice_rows(
                     "precincts_reported": precincts_reported,
                     "vendor_total_votes": eff_total,
                     "is_virtual_precinct": False,
+                    "jurisdiction_level": eff_level,
+                    "is_summary": bool(is_summary),
                 }
             )
     elif total_votes is not None:
@@ -325,16 +379,16 @@ def _append_choice_rows(
                 "source_r2_key": source_r2_key,
                 "source_sha256": source_sha256,
                 "source_trust": source_trust,
-                "election_name": election_name,
-                "election_date": election_date,
+                "election_name": election_name.strip(),
+                "election_date": election_date.strip(),
                 "state_abbr": state_abbr,
-                "jurisdiction_name": jurisdiction_name,
+                "jurisdiction_name": jurisdiction_name.strip(),
                 "precinct_name": precinct_name,
                 "contest_id": contest_id,
                 "contest_name": contest_name,
                 "contest_type": contest_type,
                 "vote_for": vote_for,
-                "choice_id": choice_id,
+                "choice_id": eff_choice_id,
                 "choice_name": ch_clean,
                 "party": party,
                 "vote_type": "TOTAL",
@@ -343,6 +397,8 @@ def _append_choice_rows(
                 "precincts_reported": precincts_reported,
                 "vendor_total_votes": total_votes,
                 "is_virtual_precinct": False,
+                "jurisdiction_level": eff_level,
+                "is_summary": bool(is_summary),
             }
         )
 
@@ -619,46 +675,54 @@ def parse_tally_enr_json(
         )
 
         # Support direct Choices/Candidates OR nested County/Jurisdiction sub-buckets.
-        sub_juris_buckets: list[tuple[str, str, list[Any]]] = []
+        sub_juris_buckets: list[tuple[str, str, list[Any], str]] = []
         choices_raw = _extract_dict_ci(
             contest, "Choices", "ChoiceData", "Candidates", "Options", "BallotOptions", "Results"
         )
         if isinstance(choices_raw, dict):
-            sub_juris_buckets.append((c_juris, c_precinct, list(choices_raw.values())))
+            sub_juris_buckets.append((c_juris, c_precinct, list(choices_raw.values()), ""))
         elif isinstance(choices_raw, list) and choices_raw:
-            sub_juris_buckets.append((c_juris, c_precinct, choices_raw))
+            sub_juris_buckets.append((c_juris, c_precinct, choices_raw, ""))
         else:
-            nested_raw = _extract_dict_ci(
-                contest, "Counties", "Jurisdictions", "Precincts", "Towns"
-            )
-            nested_list = (
-                list(nested_raw.values())
-                if isinstance(nested_raw, dict)
-                else (nested_raw if isinstance(nested_raw, list) else [])
-            )
-            for sub in nested_list:
-                if not isinstance(sub, dict):
+            for nested_key, bucket_level in (
+                ("Counties", "county"),
+                ("Jurisdictions", "local"),
+                ("Towns", "local"),
+                ("Precincts", "precinct"),
+            ):
+                nested_raw = _extract_dict_ci(contest, nested_key)
+                if not nested_raw:
                     continue
-                sj = (
-                    str(
-                        _extract_dict_ci(sub, "CountyName", "JurisdictionName", "Town", "Name")
+                nested_list = (
+                    list(nested_raw.values())
+                    if isinstance(nested_raw, dict)
+                    else (nested_raw if isinstance(nested_raw, list) else [])
+                )
+                for sub in nested_list:
+                    if not isinstance(sub, dict):
+                        continue
+                    sj = (
+                        str(
+                            _extract_dict_ci(sub, "CountyName", "JurisdictionName", "Town", "Name")
+                            or c_juris
+                        ).strip()
                         or c_juris
+                    )
+                    sp = str(
+                        _extract_dict_ci(sub, "PrecinctName", "Precinct") or c_precinct
                     ).strip()
-                    or c_juris
-                )
-                sp = str(_extract_dict_ci(sub, "PrecinctName", "Precinct") or c_precinct).strip()
-                sc = _extract_dict_ci(
-                    sub, "Choices", "ChoiceData", "Candidates", "Options", "Results"
-                )
-                sc_list = (
-                    list(sc.values())
-                    if isinstance(sc, dict)
-                    else (sc if isinstance(sc, list) else [])
-                )
-                if sc_list:
-                    sub_juris_buckets.append((sj, sp, sc_list))
+                    sc = _extract_dict_ci(
+                        sub, "Choices", "ChoiceData", "Candidates", "Options", "Results"
+                    )
+                    sc_list = (
+                        list(sc.values())
+                        if isinstance(sc, dict)
+                        else (sc if isinstance(sc, list) else [])
+                    )
+                    if sc_list:
+                        sub_juris_buckets.append((sj, sp, sc_list, bucket_level))
 
-        for bucket_juris, bucket_prec, choices_iter in sub_juris_buckets:
+        for bucket_juris, bucket_prec, choices_iter, bucket_level in sub_juris_buckets:
             for ch_idx, choice in enumerate(choices_iter):
                 if not isinstance(choice, dict):
                     continue
@@ -681,6 +745,13 @@ def parse_tally_enr_json(
                 vt_pairs = _extract_choice_vote_types(choice)
                 if total_v is None and not vt_pairs:
                     continue
+                eff_j = str(
+                    _extract_dict_ci(choice, "CountyName", "JurisdictionName", "Town")
+                    or bucket_juris
+                ).strip()
+                eff_p = str(
+                    _extract_dict_ci(choice, "PrecinctName", "Precinct") or bucket_prec
+                ).strip()
                 _append_choice_rows(
                     rows,
                     vendor=vendor,
@@ -690,13 +761,8 @@ def parse_tally_enr_json(
                     election_name=e_name,
                     election_date=e_date,
                     state_abbr=state_abbr,
-                    jurisdiction_name=str(
-                        _extract_dict_ci(choice, "CountyName", "JurisdictionName", "Town")
-                        or bucket_juris
-                    ).strip(),
-                    precinct_name=str(
-                        _extract_dict_ci(choice, "PrecinctName", "Precinct") or bucket_prec
-                    ).strip(),
+                    jurisdiction_name=eff_j,
+                    precinct_name=eff_p,
                     contest_id=c_id,
                     contest_name=c_name,
                     contest_type=c_type,
@@ -708,54 +774,30 @@ def parse_tally_enr_json(
                     raw_party=raw_party,
                     total_votes=total_v,
                     vote_types=vt_pairs,
+                    jurisdiction_level=_infer_jurisdiction_level(
+                        eff_j, eff_p, default_level=bucket_level or "unknown"
+                    ),
                 )
 
     return _finalize_enr_df(rows)
 
 
-def _is_web_mercator_sr(sr: Any) -> bool:
+def _extract_esri_sr_crs(sr: Any) -> str:
+    """Resolve an Esri ``spatialReference`` dict to a normalized CRS string ('' for WGS84)."""
     if not isinstance(sr, dict):
-        return False
+        return ""
     for key in ("latestWkid", "wkid"):
         val = sr.get(key)
         if val is not None:
             try:
-                if int(val) in _WEB_MERCATOR_WKIDS:
-                    return True
+                return normalize_crs_string(int(val))
             except (TypeError, ValueError):
                 pass
-    wkt = str(sr.get("wkt") or sr.get("name") or "")
-    return any(tok in wkt for tok in ("3857", "102100", "Web_Mercator", "Pseudo_Mercator"))
-
-
-def _is_web_mercator_geojson_crs(obj: dict[str, Any]) -> bool:
-    if _is_web_mercator_sr(obj.get("spatialReference")):
-        return True
-    crs = obj.get("crs")
-    if isinstance(crs, dict):
-        props = crs.get("properties")
-        name = str(props.get("name") if isinstance(props, dict) else crs.get("name") or "")
-        return any(tok in name for tok in _WEB_MERCATOR_CRS_TOKENS)
-    return False
-
-
-def _web_mercator_to_wgs84(x: float, y: float) -> tuple[float, float]:
-    """Convert Web Mercator (EPSG:3857 / Esri 102100) meters to WGS84 (lon, lat) degrees."""
-    lon = (x / _HALF_WORLD_M) * 180.0
-    lat = math.degrees(2.0 * math.atan(math.exp(y / _EARTH_RADIUS_M)) - (math.pi / 2.0))
-    return (lon, lat)
-
-
-def _transform_coords_recursive(node: Any, *, invert_mercator: bool) -> Any:
-    if not isinstance(node, (list, tuple)):
-        return node
-    if len(node) >= 2 and isinstance(node[0], (int, float)) and isinstance(node[1], (int, float)):
-        x, y = float(node[0]), float(node[1])
-        if invert_mercator:
-            lon, lat = _web_mercator_to_wgs84(x, y)
-            return [lon, lat, *list(node[2:])]
-        return [x, y, *list(node[2:])]
-    return [_transform_coords_recursive(child, invert_mercator=invert_mercator) for child in node]
+    for key in ("wkt", "name"):
+        val = sr.get(key)
+        if val:
+            return normalize_crs_string(str(val))
+    return ""
 
 
 def _ring_signed_area(ring: Sequence[Sequence[float]]) -> float:
@@ -769,19 +811,15 @@ def _ring_signed_area(ring: Sequence[Sequence[float]]) -> float:
     return 0.5 * area
 
 
-def _esri_geom_to_geojson(geom: Any, *, top_mercator: bool) -> dict[str, Any]:
+def _esri_geom_to_geojson_raw(geom: Any) -> tuple[dict[str, Any], str]:
+    """Convert an Esri/GeoJSON geometry dict to raw GeoJSON + optional per-geometry CRS."""
     if not isinstance(geom, dict) or not geom:
-        return {}
-    inv_merc = top_mercator or _is_web_mercator_sr(geom.get("spatialReference"))
+        return {}, ""
+    geom_crs = _extract_esri_sr_crs(geom.get("spatialReference"))
 
     # Already a GeoJSON geometry object
     if "type" in geom and "coordinates" in geom:
-        coords = (
-            _transform_coords_recursive(geom["coordinates"], invert_mercator=True)
-            if inv_merc
-            else geom["coordinates"]
-        )
-        return {"type": str(geom["type"]), "coordinates": coords}
+        return {"type": str(geom["type"]), "coordinates": geom["coordinates"]}, geom_crs
 
     # Esri Point
     if "x" in geom and "y" in geom:
@@ -789,31 +827,29 @@ def _esri_geom_to_geojson(geom: Any, *, top_mercator: bool) -> dict[str, Any]:
         if isinstance(x_raw, (int, float)) and isinstance(y_raw, (int, float)):
             x, y = float(x_raw), float(y_raw)
             if math.isfinite(x) and math.isfinite(y):
-                lon, lat = _web_mercator_to_wgs84(x, y) if inv_merc else (x, y)
-                return {"type": "Point", "coordinates": [lon, lat]}
-        return {}
+                return {"type": "Point", "coordinates": [x, y]}, geom_crs
+        return {}, geom_crs
 
     # Esri MultiPoint
     if isinstance(geom.get("points"), list):
-        pts = _transform_coords_recursive(geom["points"], invert_mercator=inv_merc)
-        return {"type": "MultiPoint", "coordinates": pts}
+        return {"type": "MultiPoint", "coordinates": geom["points"]}, geom_crs
 
     # Esri Polyline
     if isinstance(geom.get("paths"), list):
-        paths = _transform_coords_recursive(geom["paths"], invert_mercator=inv_merc)
+        paths = geom["paths"]
         if not paths:
-            return {}
+            return {}, geom_crs
         if len(paths) == 1:
-            return {"type": "LineString", "coordinates": paths[0]}
-        return {"type": "MultiLineString", "coordinates": paths}
+            return {"type": "LineString", "coordinates": paths[0]}, geom_crs
+        return {"type": "MultiLineString", "coordinates": paths}, geom_crs
 
     # Esri Polygon (rings)
     if isinstance(geom.get("rings"), list):
-        rings = _transform_coords_recursive(geom["rings"], invert_mercator=inv_merc)
+        rings = geom["rings"]
         if not rings:
-            return {}
+            return {}, geom_crs
         if len(rings) == 1:
-            return {"type": "Polygon", "coordinates": rings}
+            return {"type": "Polygon", "coordinates": rings}, geom_crs
         # In Esri JSON, exterior shells are clockwise (negative signed area) and holes CCW (> 0).
         polygons: list[list[Any]] = []
         for ring in rings:
@@ -822,10 +858,195 @@ def _esri_geom_to_geojson(geom: Any, *, top_mercator: bool) -> dict[str, Any]:
             else:
                 polygons[-1].append(ring)
         if len(polygons) == 1:
-            return {"type": "Polygon", "coordinates": polygons[0]}
-        return {"type": "MultiPolygon", "coordinates": polygons}
+            return {"type": "Polygon", "coordinates": polygons[0]}, geom_crs
+        return {"type": "MultiPolygon", "coordinates": polygons}, geom_crs
 
+    return {}, geom_crs
+
+
+def _decode_topojson_arc(
+    arc: Sequence[Any],
+    transform: dict[str, Any] | None,
+) -> list[list[float]]:
+    scale = transform.get("scale") if isinstance(transform, dict) else None
+    translate = transform.get("translate") if isinstance(transform, dict) else None
+    use_xf = (
+        isinstance(scale, (list, tuple))
+        and len(scale) >= 2
+        and isinstance(translate, (list, tuple))
+        and len(translate) >= 2
+    )
+    sx, sy = (float(scale[0]), float(scale[1])) if use_xf else (1.0, 1.0)
+    tx, ty = (float(translate[0]), float(translate[1])) if use_xf else (0.0, 0.0)
+    pts: list[list[float]] = []
+    acc_x = 0.0
+    acc_y = 0.0
+    for pt in arc:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+            continue
+        if use_xf:
+            acc_x += float(pt[0])
+            acc_y += float(pt[1])
+            pts.append([acc_x * sx + tx, acc_y * sy + ty])
+        else:
+            pts.append([float(pt[0]), float(pt[1])])
+    return pts
+
+
+def _resolve_topojson_ring(
+    arc_indices: Sequence[Any],
+    decoded_arcs: Sequence[list[list[float]]],
+) -> list[list[float]]:
+    ring: list[list[float]] = []
+    for raw_idx in arc_indices:
+        if not isinstance(raw_idx, int):
+            continue
+        if raw_idx >= 0:
+            pts = decoded_arcs[raw_idx] if raw_idx < len(decoded_arcs) else []
+        else:
+            pos_idx = ~raw_idx
+            pts = list(reversed(decoded_arcs[pos_idx])) if pos_idx < len(decoded_arcs) else []
+        if not pts:
+            continue
+        ring.extend(pts[1:] if ring else pts)
+    return ring
+
+
+def _topojson_geom_to_geojson(
+    geom: dict[str, Any],
+    decoded_arcs: Sequence[list[list[float]]],
+    transform: dict[str, Any] | None,
+) -> dict[str, Any]:
+    gtype = str(geom.get("type") or "")
+    if gtype == "Point":
+        coords = geom.get("coordinates")
+        if isinstance(coords, (list, tuple)) and len(coords) >= 2:
+            if isinstance(transform, dict):
+                scale = transform.get("scale")
+                translate = transform.get("translate")
+                if (
+                    isinstance(scale, (list, tuple))
+                    and len(scale) >= 2
+                    and isinstance(translate, (list, tuple))
+                    and len(translate) >= 2
+                ):
+                    return {
+                        "type": "Point",
+                        "coordinates": [
+                            float(coords[0]) * float(scale[0]) + float(translate[0]),
+                            float(coords[1]) * float(scale[1]) + float(translate[1]),
+                        ],
+                    }
+            return {"type": "Point", "coordinates": [float(coords[0]), float(coords[1])]}
+        return {}
+    if gtype == "MultiPoint":
+        raw_pts = geom.get("coordinates") or []
+        out_pts = []
+        for p in raw_pts:
+            sub = _topojson_geom_to_geojson(
+                {"type": "Point", "coordinates": p}, decoded_arcs, transform
+            )
+            if sub:
+                out_pts.append(sub["coordinates"])
+        return {"type": "MultiPoint", "coordinates": out_pts} if out_pts else {}
+    if gtype == "LineString":
+        line = _resolve_topojson_ring(geom.get("arcs") or [], decoded_arcs)
+        return {"type": "LineString", "coordinates": line} if line else {}
+    if gtype == "MultiLineString":
+        lines = [
+            _resolve_topojson_ring(a, decoded_arcs)
+            for a in (geom.get("arcs") or [])
+            if isinstance(a, list)
+        ]
+        lines = [ln for ln in lines if ln]
+        return {"type": "MultiLineString", "coordinates": lines} if lines else {}
+    if gtype == "Polygon":
+        rings = [
+            _resolve_topojson_ring(r, decoded_arcs)
+            for r in (geom.get("arcs") or [])
+            if isinstance(r, list)
+        ]
+        rings = [r for r in rings if r]
+        return {"type": "Polygon", "coordinates": rings} if rings else {}
+    if gtype == "MultiPolygon":
+        polys = []
+        for poly_arcs in geom.get("arcs") or []:
+            if not isinstance(poly_arcs, list):
+                continue
+            rings = [
+                _resolve_topojson_ring(r, decoded_arcs) for r in poly_arcs if isinstance(r, list)
+            ]
+            rings = [r for r in rings if r]
+            if rings:
+                polys.append(rings)
+        return {"type": "MultiPolygon", "coordinates": polys} if polys else {}
+    if gtype == "GeometryCollection":
+        geoms = [
+            _topojson_geom_to_geojson(g, decoded_arcs, transform)
+            for g in (geom.get("geometries") or [])
+            if isinstance(g, dict)
+        ]
+        geoms = [g for g in geoms if g]
+        return {"type": "GeometryCollection", "geometries": geoms} if geoms else {}
     return {}
+
+
+def topojson_to_geojson(obj: dict[str, Any]) -> dict[str, Any]:
+    """Convert a TopoJSON ``Topology`` dict into a GeoJSON ``FeatureCollection``."""
+    raw_arcs = obj.get("arcs") if isinstance(obj.get("arcs"), list) else []
+    transform = obj.get("transform") if isinstance(obj.get("transform"), dict) else None
+    decoded_arcs = [_decode_topojson_arc(a, transform) for a in raw_arcs if isinstance(a, list)]
+    objects = obj.get("objects") if isinstance(obj.get("objects"), dict) else {}
+    features: list[dict[str, Any]] = []
+    for obj_name, obj_node in objects.items():
+        if not isinstance(obj_node, dict):
+            continue
+        geoms_iter = (
+            obj_node.get("geometries")
+            if obj_node.get("type") == "GeometryCollection"
+            and isinstance(obj_node.get("geometries"), list)
+            else [obj_node]
+        )
+        for gnode in geoms_iter:
+            if not isinstance(gnode, dict):
+                continue
+            props = dict(gnode.get("properties") or {})
+            if len(objects) > 1 and "_topo_object" not in props:
+                props["_topo_object"] = str(obj_name)
+            feat: dict[str, Any] = {
+                "type": "Feature",
+                "properties": props,
+                "geometry": _topojson_geom_to_geojson(gnode, decoded_arcs, transform),
+            }
+            if gnode.get("id") is not None:
+                feat["id"] = gnode["id"]
+            features.append(feat)
+    fc: dict[str, Any] = {"type": "FeatureCollection", "features": features}
+    if "crs" in obj:
+        fc["crs"] = obj["crs"]
+    return fc
+
+
+def detect_arcgis_truncation(
+    obj: Any,
+    *,
+    source_r2_key: str,
+    feature_count: int,
+) -> dict[str, Any] | None:
+    """Return a ``ddk.source_gaps``-compatible record when ArcGIS sets ``exceededTransferLimit``."""
+    if not isinstance(obj, dict) or obj.get("exceededTransferLimit") is not True:
+        return None
+    return {
+        "source_r2_key": source_r2_key,
+        "gap_reason": "incomplete_acquisition",
+        "observed_status": "incomplete_acquisition",
+        "expected_count": None,
+        "observed_count": int(feature_count),
+        "exceeded_transfer_limit": True,
+        "detail": (
+            f"ArcGIS response reported exceededTransferLimit=true after {feature_count} features."
+        ),
+    }
 
 
 def _iter_xy(node: Any) -> list[tuple[float, float]]:
@@ -892,10 +1113,18 @@ def parse_esri_json_to_geojson_df(
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
 
     features: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-    top_mercator = False
+    top_crs = ""
+    truncation_gap: dict[str, Any] | None = None
+
+    if (
+        isinstance(obj, dict)
+        and obj.get("type") == "Topology"
+        and isinstance(obj.get("objects"), dict)
+    ):
+        obj = topojson_to_geojson(obj)
 
     if isinstance(obj, dict):
-        top_mercator = _is_web_mercator_geojson_crs(obj)
+        top_crs = extract_geojson_crs(obj)
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
             for feat in obj["features"]:
                 if not isinstance(feat, dict):
@@ -916,6 +1145,9 @@ def parse_esri_json_to_geojson_df(
                 )
                 geom = feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
                 features.append((feat, props, geom))
+        truncation_gap = detect_arcgis_truncation(
+            obj, source_r2_key=source_r2_key, feature_count=len(features)
+        )
     elif isinstance(obj, list) and obj:
         first = next((it for it in obj if isinstance(it, dict)), None)
         if first is not None and ("attributes" in first or "geometry" in first):
@@ -951,12 +1183,34 @@ def parse_esri_json_to_geojson_df(
                     features.append((row, props, geom))
 
     if not features:
-        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+        empty_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+        if truncation_gap is not None:
+            empty_df.attrs["source_gaps"] = [truncation_gap]
+            empty_df.attrs["exceeded_transfer_limit"] = True
+        return empty_df
+
+    # Convert Esri/GeoJSON geometries to raw GeoJSON dicts and group non-WGS84 ones by CRS
+    # for vectorized DuckDB Spatial reprojection (supports EPSG:3857, 6428, 2264, 2868, 3424, etc.).
+    raw_geoms: list[dict[str, Any]] = []
+    crs_buckets: dict[str, list[int]] = {}
+    for idx, (_, _, raw_geom) in enumerate(features):
+        gj, geom_crs = _esri_geom_to_geojson_raw(raw_geom)
+        raw_geoms.append(gj)
+        eff_crs = geom_crs or top_crs
+        if eff_crs and gj:
+            crs_buckets.setdefault(eff_crs, []).append(idx)
+
+    for src_crs, indices in crs_buckets.items():
+        subset = [raw_geoms[i] for i in indices]
+        reprojected = reproject_geojson_geometries_duckdb(subset, src_crs)
+        for i, new_g in zip(indices, reprojected, strict=True):
+            raw_geoms[i] = new_g
 
     rows: list[dict[str, Any]] = []
-    for idx, (raw_feat, raw_props, raw_geom) in enumerate(features):
+    for idx, ((raw_feat, raw_props, _), geojson_geom) in enumerate(
+        zip(features, raw_geoms, strict=True)
+    ):
         clean_props = _scrub_nested_drop_keys(raw_props, drop_norm)
-        geojson_geom = _esri_geom_to_geojson(raw_geom, top_mercator=top_mercator)
         gtype = str(geojson_geom.get("type") or "")
         coords = _iter_xy(geojson_geom.get("coordinates")) if geojson_geom else []
         if coords:
@@ -967,10 +1221,9 @@ def parse_esri_json_to_geojson_df(
             c_lon = sum(lons) / len(lons)
             c_lat = sum(lats) / len(lats)
             valid = (
-                (-180.0 <= lon_min <= 180.0)
-                and (-180.0 <= lon_max <= 180.0)
-                and (-90.0 <= lat_min <= 90.0)
-                and (-90.0 <= lat_max <= 90.0)
+                all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
+                and (-180.0 <= lon_min <= lon_max <= 180.0)
+                and (-90.0 <= lat_min <= lat_max <= 90.0)
             )
         else:
             lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
@@ -995,7 +1248,11 @@ def parse_esri_json_to_geojson_df(
             }
         )
 
-    return pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    if truncation_gap is not None:
+        out_df.attrs["source_gaps"] = [truncation_gap]
+        out_df.attrs["exceeded_transfer_limit"] = True
+    return out_df
 
 
 def _dedup_table_columns(raw_cols: Sequence[Any]) -> list[str]:
@@ -1048,8 +1305,8 @@ def _flatten_row_dicts(
 
 def _extract_tabular_records(
     obj: Any, *, drop_norm: frozenset[str]
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """Extract ``(columns, rows)`` from Census, BEA, HUD, Socrata, JSON:API, or generic JSON."""
+) -> tuple[list[str], list[dict[str, Any]], bool]:
+    """Extract ``(columns, rows, used_fallback)`` from Census, BEA, HUD, FVAP, TopoJSON, or JSON."""
     # 1. Census API array-of-arrays: [["NAME", "B01001_001E"], ["Alabama", "5024279"], ...]
     if (
         isinstance(obj, list)
@@ -1070,7 +1327,7 @@ def _extract_tabular_records(
             }
             rows.append(row_dict)
         kept_headers = [h for h in headers if normalize_policy_col_name(h) not in drop_norm]
-        return kept_headers, rows
+        return kept_headers, rows, False
 
     # 2. Direct list of dicts
     if isinstance(obj, list):
@@ -1078,38 +1335,61 @@ def _extract_tabular_records(
         if dict_rows:
             cleaned = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
             cols = list(dict.fromkeys(k for r in cleaned for k in r))
-            return cols, cleaned
-        return [], []
+            return cols, cleaned, False
+        return [], [], False
 
     if not isinstance(obj, dict):
-        return [], []
+        return [], [], False
 
     cleaned_obj = _scrub_nested_drop_keys(obj, drop_norm)
 
-    # 3. BEA API JSON: {"BEAAPI": {"Results": {"Data": [...]}}}
+    # 2b. TopoJSON Topology -> unpack objects/geometries as tabular rows (never 1-row wrapper).
+    if cleaned_obj.get("type") == "Topology" and isinstance(cleaned_obj.get("objects"), dict):
+        fc = topojson_to_geojson(cleaned_obj)
+        topo_rows: list[dict[str, Any]] = []
+        for feat in fc.get("features") or []:
+            if not isinstance(feat, dict):
+                continue
+            props = dict(feat.get("properties") or {})
+            if feat.get("id") is not None and "id" not in props:
+                props["id"] = feat["id"]
+            geom = feat.get("geometry")
+            if isinstance(geom, dict) and geom:
+                props["_geometry_type"] = str(geom.get("type") or "")
+            topo_rows.append(props)
+        if topo_rows:
+            cols = list(dict.fromkeys(k for r in topo_rows for k in r))
+            return cols, topo_rows, False
+
+    # 3. BEA API JSON: {"BEAAPI": {"Results": {"Data": [...] | "ParamValue": [...]}}}
     bea = cleaned_obj.get("BEAAPI")
     if isinstance(bea, dict):
         res = bea.get("Results")
-        if isinstance(res, dict) and isinstance(res.get("Data"), list):
-            dict_rows = [r for r in res["Data"] if isinstance(r, dict)]
-            if dict_rows:
-                cols = list(dict.fromkeys(k for r in dict_rows for k in r))
-                return cols, dict_rows
+        if isinstance(res, dict):
+            for bea_key in ("Data", "ParamValue"):
+                if isinstance(res.get(bea_key), list):
+                    dict_rows = [r for r in res[bea_key] if isinstance(r, dict)]
+                    if dict_rows:
+                        cols = list(dict.fromkeys(k for r in dict_rows for k in r))
+                        return cols, dict_rows, False
         elif isinstance(res, list):
             bea_rows: list[dict[str, Any]] = []
             for block in res:
-                if isinstance(block, dict) and isinstance(block.get("Data"), list):
-                    bea_rows.extend(r for r in block["Data"] if isinstance(r, dict))
+                if isinstance(block, dict):
+                    for bea_key in ("Data", "ParamValue"):
+                        if isinstance(block.get(bea_key), list):
+                            bea_rows.extend(r for r in block[bea_key] if isinstance(r, dict))
             if bea_rows:
                 cols = list(dict.fromkeys(k for r in bea_rows for k in r))
-                return cols, bea_rows
+                return cols, bea_rows, False
 
-    # 4. HUD USPS crosswalk / nested envelopes: data.results or result.records.
+    # 4. Nested envelopes: HUD USPS crosswalk, FVAP reportsData.data, CKAN, Solr, etc.
     for outer_k, inner_k in (
         ("data", "results"),
         ("data", "records"),
         ("data", "items"),
         ("data", "rows"),
+        ("reportsData", "data"),
         ("result", "records"),
         ("result", "resources"),
         ("result", "results"),
@@ -1122,16 +1402,47 @@ def _extract_tabular_records(
             if dict_rows:
                 flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
                 cols = list(dict.fromkeys(k for r in flat_rows for k in r))
-                return cols, flat_rows
+                return cols, flat_rows, False
 
-    # 5. Dominant named list[dict] wrapper
+    # 5. Dominant named list[dict] wrapper (incl. "history" for DE traffic)
     for key in _TABULAR_WRAPPER_KEYS:
         val = cleaned_obj.get(key)
         if isinstance(val, list) and val and isinstance(val[0], dict):
             dict_rows = [r for r in val if isinstance(r, dict)]
             flat_rows = _flatten_row_dicts(dict_rows, drop_norm=drop_norm)
             cols = list(dict.fromkeys(k for r in flat_rows for k in r))
-            return cols, flat_rows
+            return cols, flat_rows, False
+
+    # 5b. Concatenate homogeneous multi-state / partitioned dicts of list[dict]
+    # (prevents dropping sibling states as happened in json_tab_tier5).
+    list_entries: list[tuple[str, list[dict[str, Any]]]] = []
+    for k, val in cleaned_obj.items():
+        if isinstance(val, list) and val:
+            cand = [r for r in val if isinstance(r, dict)]
+            if cand and len(cand) >= len(val) // 2:
+                list_entries.append((str(k), cand))
+    if len(list_entries) >= 2:
+        ref_keys = set(list_entries[0][1][0].keys())
+        matching_entries = [
+            (k, rows_l)
+            for k, rows_l in list_entries
+            if ref_keys
+            and (
+                len(ref_keys & set(rows_l[0].keys()))
+                / max(len(ref_keys | set(rows_l[0].keys())), 1)
+            )
+            >= 0.5
+        ]
+        if len(matching_entries) >= 2:
+            merged_rows: list[dict[str, Any]] = []
+            for part_k, rows_l in matching_entries:
+                for rec in _flatten_row_dicts(rows_l, drop_norm=drop_norm):
+                    if "_partition_key" not in rec:
+                        merged_rows.append({"_partition_key": part_k, **rec})
+                    else:
+                        merged_rows.append(rec)
+            cols = list(dict.fromkeys(k for r in merged_rows for k in r))
+            return cols, merged_rows, False
 
     # 6. Largest arbitrary top-level list[dict]
     best_list: list[dict[str, Any]] = []
@@ -1143,7 +1454,7 @@ def _extract_tabular_records(
     if best_list:
         flat_rows = _flatten_row_dicts(best_list, drop_norm=drop_norm)
         cols = list(dict.fromkeys(k for r in flat_rows for k in r))
-        return cols, flat_rows
+        return cols, flat_rows, False
 
     # 7. Map-of-records dict (e.g. {"006": {"area": "4G", ...}, "007": {...}})
     dict_vals = [(k, v) for k, v in cleaned_obj.items() if isinstance(v, dict) and v]
@@ -1153,12 +1464,12 @@ def _extract_tabular_records(
         if overlap >= max(1, min(len(dict_vals) - 1, 9) // 2):
             map_rows = [{"_record_key": str(k), **v} for k, v in dict_vals]
             cols = list(dict.fromkeys(k for r in map_rows for k in r))
-            return cols, map_rows
+            return cols, map_rows, False
 
     # 8. Single-record flat/nested JSON object fallback
     if cleaned_obj:
-        return list(cleaned_obj.keys()), [cleaned_obj]
-    return [], []
+        return list(cleaned_obj.keys()), [cleaned_obj], True
+    return [], [], False
 
 
 def parse_structured_json_table(
@@ -1169,8 +1480,9 @@ def parse_structured_json_table(
     source_group: str = "",
     source_trust: str = "official_or_primary",
     drop_cols: Sequence[str] = (),
+    reject_oversized_single_row_bytes: int | None = MAX_SINGLE_ROW_JSON_CELL_BYTES,
 ) -> pd.DataFrame:
-    """Parse JSONL, Census, BEA, HUD, Socrata, OpenStates, IRS-990, or generic JSON to a table."""
+    """Parse JSONL, Census, BEA, HUD, FVAP, TopoJSON, Socrata, OpenStates, or generic JSON."""
     drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
     low_key = source_r2_key.lower()
     is_jsonl_ext = low_key.endswith((".jsonl", ".jsonl.gz", ".ndjson", ".ndjson.gz"))
@@ -1210,13 +1522,29 @@ def parse_structured_json_table(
                         parsed_lines.append(item)
                 obj = parsed_lines
 
-    raw_cols, records = _extract_tabular_records(obj, drop_norm=drop_norm)
+    raw_cols, records, used_fallback = _extract_tabular_records(obj, drop_norm=drop_norm)
     if not records or not raw_cols:
         return pd.DataFrame()
 
     serialized_rows = [
         {col: _serialize_cell(rec.get(col), drop_norm) for col in raw_cols} for rec in records
     ]
+    if (
+        used_fallback
+        and len(serialized_rows) == 1
+        and reject_oversized_single_row_bytes is not None
+        and reject_oversized_single_row_bytes > 0
+    ):
+        for col, cell_val in serialized_rows[0].items():
+            rec_val = records[0].get(col)
+            if isinstance(rec_val, (dict, list)):
+                byte_len = len(cell_val.encode("utf-8"))
+                if byte_len > reject_oversized_single_row_bytes:
+                    raise ValueError(
+                        f"oversized_single_row_json_blob:col={col}:bytes={byte_len}"
+                        f">{reject_oversized_single_row_bytes}:{source_r2_key}"
+                    )
+
     df = pd.DataFrame(serialized_rows, columns=raw_cols)
     df.columns = _dedup_table_columns(list(df.columns))
 
@@ -1259,6 +1587,8 @@ def classify_json_payload(raw: bytes, *, r2_key: str = "") -> str:
 
     if isinstance(obj, dict):
         if obj.get("type") == "FeatureCollection" and isinstance(obj.get("features"), list):
+            return "esri_gis"
+        if obj.get("type") == "Topology" and isinstance(obj.get("objects"), dict):
             return "esri_gis"
         feats = obj.get("features")
         if isinstance(feats, list) and feats:
@@ -1336,10 +1666,13 @@ def extract_json_property_keys(raw: bytes | dict[str, Any] | list[Any]) -> list[
 __all__ = [
     "GEOJSON_CANONICAL_ARROW_SCHEMA",
     "GEOJSON_CANONICAL_COLUMNS",
+    "MAX_SINGLE_ROW_JSON_CELL_BYTES",
     "classify_json_payload",
+    "detect_arcgis_truncation",
     "extract_json_property_keys",
     "is_control_metadata_json",
     "parse_esri_json_to_geojson_df",
     "parse_structured_json_table",
     "parse_tally_enr_json",
+    "topojson_to_geojson",
 ]
