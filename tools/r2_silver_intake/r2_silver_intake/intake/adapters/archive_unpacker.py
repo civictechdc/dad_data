@@ -313,6 +313,13 @@ _CENSUS_2020_GEO_NUMERIC_TYPES: dict[int, str] = {
     _CENSUS_2020_GEO_COLS.index("INTPTLAT"): "DOUBLE",
     _CENSUS_2020_GEO_COLS.index("INTPTLON"): "DOUBLE",
 }
+_CENSUS_2020_SEG_KEY_COLS: tuple[str, ...] = (
+    "FILEID",
+    "STUSAB",
+    "CHARITER",
+    "CIFSN",
+    "LOGRECNO",
+)
 _KNOWN_NON_TABULAR_EXTS: frozenset[str] = frozenset(
     {
         ".png",
@@ -3192,24 +3199,47 @@ def _detect_census_member_encoding(path: Path, *, chunk_size: int = 1 << 20) -> 
     return "iso-8859-1" if saw_undef_cp1252 else "cp1252"
 
 
+def census_segment_column_names(
+    n_cols: int,
+    *,
+    is_geo: bool,
+    segment_id: str = "",
+) -> list[str]:
+    """Return official Census column names for 97-col geo2020 or seg00001..00044 files."""
+    if n_cols <= 0:
+        return []
+    if is_geo:
+        return list(_CENSUS_2020_GEO_COLS) if n_cols == len(_CENSUS_2020_GEO_COLS) else []
+    digits = re.sub(r"\D+", "", segment_id or "")
+    seg_tag = f"seg{int(digits):02d}" if digits else "seg"
+    return [
+        (
+            _CENSUS_2020_SEG_KEY_COLS[i]
+            if i < len(_CENSUS_2020_SEG_KEY_COLS)
+            else f"{seg_tag}_c{i:03d}"
+        )
+        for i in range(n_cols)
+    ]
+
+
 def _build_census_varchar_types(
     member_path: Path,
     *,
     is_geo: bool,
+    segment_id: str = "",
     delim: str = "|",
     sample_lines: int = 1000,
-) -> tuple[int, dict[str, str], bool]:
-    """Build explicit DuckDB type map for headerless Census CD/PL pipe-delimited members.
+) -> tuple[int, dict[str, str], bool, list[str]]:
+    """Build explicit DuckDB names and type map for headerless Census CD/PL pipe-delimited members.
 
-    DuckDB auto-names headerless columns ``column{i:0{pad}d}`` where ``pad = len(str(n_cols - 1))``.
-    - For ``is_geo=True`` and ``n_cols == 97`` (exact 2020 PL/CD ``geo2020`` layout): explicitly
-      types ALL 97 columns — ``VARCHAR`` on every FIPS/code/text column (preventing ``"ZZ"``/
-      ``"ZZZZZZ"`` crashes and leading-zero stripping across all 52 states) and numeric types on
-      the exact 6 numeric columns (``AREALAND``, ``AREAWATR``, ``POP100``, ``HU100`` -> ``BIGINT``;
+    - For ``is_geo=True`` and ``n_cols == 97``: assigns official ``_CENSUS_2020_GEO_COLS`` names
+      and types ALL 97 columns — ``VARCHAR`` on every FIPS/code/text column (preventing
+      ``"ZZ"``/``"ZZZZZZ"`` crashes and leading-zero stripping) and numeric types on the 6
+      numeric columns (``AREALAND``, ``AREAWATR``, ``POP100``, ``HU100`` -> ``BIGINT``;
       ``INTPTLAT``, ``INTPTLON`` -> ``DOUBLE``).
     - For ``is_geo=True`` and ``n_cols != 97``: signals ``use_all_varchar=True`` fallback.
-    - For ``is_geo=False`` (segments ``00001..00044``): forces ``VARCHAR`` on join keys (cols 0..4:
-      ``FILEID``, ``STUSAB``, ``CHARITER``, ``CIFSN``, ``LOGRECNO``) with dynamic zero-padding.
+    - For ``is_geo=False`` (segments ``00001..00044``): assigns ``FILEID, STUSAB, CHARITER,
+      CIFSN, LOGRECNO`` (forced ``VARCHAR``) plus ``seg{NN}_c{i:03d}`` for measure columns.
     """
     n_cols = 0
     with member_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
@@ -3223,21 +3253,19 @@ def _build_census_varchar_types(
             break
 
     if n_cols == 0:
-        return 0, {}, False
+        return 0, {}, False, []
 
-    pad = len(str(max(n_cols - 1, 0)))
+    names = census_segment_column_names(n_cols, is_geo=is_geo, segment_id=segment_id)
     if is_geo:
-        if n_cols != len(_CENSUS_2020_GEO_COLS):
-            return n_cols, {}, True
+        if not names:
+            return n_cols, {}, True, []
         types_map = {
-            f"column{i:0{pad}d}": _CENSUS_2020_GEO_NUMERIC_TYPES.get(i, "VARCHAR")
-            for i in range(n_cols)
+            names[i]: _CENSUS_2020_GEO_NUMERIC_TYPES.get(i, "VARCHAR") for i in range(n_cols)
         }
-        return n_cols, types_map, False
+        return n_cols, types_map, False, names
 
-    forced_seg = range(min(5, n_cols))
-    types_map = {f"column{i:0{pad}d}": "VARCHAR" for i in forced_seg}
-    return n_cols, types_map, False
+    types_map = {names[i]: "VARCHAR" for i in range(min(5, n_cols))}
+    return n_cols, types_map, False, names
 
 
 def stream_census_cd_pl_zip_duckdb(
@@ -3312,8 +3340,8 @@ def stream_census_cd_pl_zip_duckdb(
                 with zf.open(member_name, "r") as zfh:
                     tmp_member = _write_stream_to_safe_path(zfh, member_td, member_name)
 
-                n_cols, types_map, use_all_varchar = _build_census_varchar_types(
-                    tmp_member, is_geo=is_geo, delim=delim
+                n_cols, types_map, use_all_varchar, col_names = _build_census_varchar_types(
+                    tmp_member, is_geo=is_geo, segment_id=seg_id, delim=delim
                 )
                 if n_cols == 0:
                     skipped.append({"member": member_name, "reason": "empty_member"})
@@ -3342,6 +3370,7 @@ def stream_census_cd_pl_zip_duckdb(
                         "    nullstr=['', '.', '-']\n"
                     )
                 else:
+                    names_sql = "[" + ", ".join(_sql_quote(c) for c in col_names) + "]"
                     types_sql = (
                         "{"
                         + ", ".join(
@@ -3359,6 +3388,7 @@ def stream_census_cd_pl_zip_duckdb(
                         f"    sample_size={int(sample_size)},\n"
                         f"    encoding={_sql_quote(enc)},\n"
                         "    nullstr=['', '.', '-'],\n"
+                        f"    names={names_sql},\n"
                         f"    types={types_sql}\n"
                     )
                 con.execute(

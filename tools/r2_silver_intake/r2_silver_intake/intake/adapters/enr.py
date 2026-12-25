@@ -218,6 +218,15 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
     df["is_summary"] = df["is_summary"].fillna(False).astype(bool)
     df["is_virtual_precinct"] = df["is_virtual_precinct"].fillna(False).astype(bool)
 
+    empty_choice = df["choice_name"].fillna("").astype(str).str.strip() == ""
+    if empty_choice.any():
+        drop_blank_zero = empty_choice & (df["votes"].fillna(0) == 0)
+        if drop_blank_zero.any():
+            df = df.loc[~drop_blank_zero].reset_index(drop=True)
+            empty_choice = df["choice_name"].fillna("").astype(str).str.strip() == ""
+        if empty_choice.any():
+            df.loc[empty_choice, "choice_name"] = "(unspecified choice)"
+
     empty_choice_id = df["choice_id"] == ""
     if empty_choice_id.any():
         df.loc[empty_choice_id, "choice_id"] = [
@@ -230,24 +239,6 @@ def finalize_enr_frame(rows_or_df: pd.DataFrame | Sequence[dict[str, Any]]) -> p
         ]
 
     df = df.reindex(columns=list(ELECTION_RESULTS_COLUMNS))
-    dup_key = [
-        "source_r2_key",
-        "jurisdiction_name",
-        "jurisdiction_level",
-        "is_summary",
-        "contest_id",
-        "choice_id",
-        "choice_name",
-    ]
-    is_blank_zero = (df["choice_name"] == "") & (df["votes"] == 0)
-    if is_blank_zero.any():
-        df = pd.concat(
-            [
-                df.loc[~is_blank_zero],
-                df.loc[is_blank_zero].drop_duplicates(subset=dup_key, keep="first"),
-            ],
-            ignore_index=True,
-        )
 
     # Deterministically disambiguate duplicate (choice_id, choice_name, party) within the same
     # reporting grain + vote_type using #dup2, #dup3, ... suffixes.

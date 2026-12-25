@@ -54,6 +54,7 @@ MIN_FREE_DISK_GIB: float = 20.0
 _GLOBAL_PII_BLOCK_RE = re.compile(
     r"^contact\d*$|"
     r"(^|_)(ssn|social_sec|dob|date_?of_?birth|birth_?date|birth_?year|voter_?id|"
+    r"vuid|registrant_?id|state_?voter_?id|voter_?reg(?:_?(?:id|num|number|no))?|"
     r"sos_?voter|ncid|county_?voter_?id|driver_?lic|ip_?addr|user_?ip|remote_?addr|"
     r"contact\d*_?(?:name|email|e_?mail|phone|tel(?:ephone)?|mobile|cell|fax|person|user|"
     r"addr(?:ess)?|info|num(?:ber)?)|"
@@ -68,7 +69,13 @@ _GLOBAL_PII_BLOCK_RE = re.compile(
 
 _VOTER_AGG_PII_BLOCK_RE = re.compile(
     r"(^|_)(first_?name|last_?name|middle_?name|full_?name|voter_?name|street_?addr|"
-    r"res_?addr|mail_?addr|home_?addr|email|e_?mail|phone|telephone|mobile|cell)($|_)",
+    r"res_?addr|mail_?addr|home_?addr|email\d*|e_?mail\d*|phone\d*|telephone\d*|mobile|cell)($|_)",
+    re.IGNORECASE,
+)
+
+_VOTER_ROSTER_ID_COOCCUR_RE = re.compile(
+    r"(^|_)(vuid|voter_?id|registrant_?id|state_?voter_?id|county_?voter_?id|"
+    r"ncid|sos_?voter(?:_?id)?|voter_?reg(?:_?(?:id|num|number|no))?|res_?addr(?:ess)?)($|_)",
     re.IGNORECASE,
 )
 
@@ -236,16 +243,19 @@ def _assert_columns_pii_clean(
     if entity_grain not in _GRAIN_ALLOWED_PREF_COLS:
         raise ValueError(f"Invalid entity_grain: {entity_grain!r}")
     allowed = _GRAIN_ALLOWED_PREF_COLS[entity_grain]
+    normed = [_normalize_pii_column_name(c) for c in columns]
+    has_roster_id = any(_VOTER_ROSTER_ID_COOCCUR_RE.search(n) for n in normed if n)
     violations: list[str] = []
-    for raw_col in columns:
+    for raw_col, col_norm in zip(columns, normed, strict=True):
         col = str(raw_col).strip()
-        col_norm = _normalize_pii_column_name(raw_col)
         if _GLOBAL_PII_BLOCK_RE.search(col_norm):
             violations.append(f"{col} (global PII block)")
             continue
         if entity_grain == "voter_aggregate":
             if _VOTER_AGG_PII_BLOCK_RE.search(col_norm):
                 violations.append(f"{col} (voter_aggregate PII block)")
+            elif has_roster_id and col_norm in ("name", "full_name"):
+                violations.append(f"{col} (bare name with voter roster ID)")
         else:
             if _VOTER_AGG_PII_BLOCK_RE.search(col_norm) and col_norm not in allowed:
                 violations.append(f"{col} (unprefixed PII column for {entity_grain})")

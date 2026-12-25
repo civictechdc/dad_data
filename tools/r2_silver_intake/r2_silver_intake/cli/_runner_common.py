@@ -33,6 +33,7 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     _extract_source_crs_from_meta,
+    census_segment_column_names,
     read_zip_member_head_bytes,
     stream_census_cd_pl_zip_duckdb,
 )
@@ -1672,3 +1673,240 @@ def merge_pdf_receipt_shas(
         retained_set = set(retained_keys)
         return {k: v for k, v in merged.items() if k in retained_set}
     return merged
+
+
+def compact_census_cd_segments(
+    stage_dirs: Sequence[Path],
+    out_dir: Path,
+    *,
+    bucket: str = "eavs-clc-raw",
+    memory_limit: str = "2GB",
+    threads: int = 2,
+    compression_level: int = 3,
+) -> dict[str, Any]:
+    """Compact state-by-segment Census CD/PL Parquets into national named segment Parquets.
+
+    Groups all staged Census CD118/CD119 shards by ``(congress_vintage, segment_label)``,
+    renames any legacy ``column00..columnN`` columns to official ``geo2020`` /
+    ``FILEID..LOGRECNO + segNN_cXXX`` names, sorts by ``(STUSAB, LOGRECNO)``, verifies
+    exact row conservation per group, and writes ``census_2020_{congress}__{seg}.parquet`` +
+    merged ``silver_receipt.v2`` receipts into ``out_dir``.
+    """
+    import duckdb
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    grouped: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+    for sd in stage_dirs:
+        sd_path = Path(sd)
+        search_root = (
+            sd_path / "silver" / "v1" / "tabular"
+            if (sd_path / "silver" / "v1" / "tabular").is_dir()
+            else sd_path
+        )
+        if not search_root.is_dir():
+            continue
+        for pq_path in sorted(search_root.glob("*.parquet")):
+            if pq_path.name.startswith("_"):
+                continue
+            rec_path = receipt_path_for(pq_path)
+            if not rec_path.is_file():
+                continue
+            try:
+                rec = json.loads(rec_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            extra = rec.get("extra_meta") or {}
+            if (
+                str(rec.get("adapter_id") or "") != "census_cd_pl_zip"
+                and str(extra.get("archive_kind") or "") != "census_cd_pl_zip"
+            ):
+                continue
+            cong = str(extra.get("congress_vintage") or "").strip().lower()
+            if not cong:
+                mem = str(extra.get("source_member") or "").lower()
+                if "cd18" in mem or "cd118" in pq_path.name.lower():
+                    cong = "cd118"
+                elif "cd19" in mem or "cd119" in pq_path.name.lower():
+                    cong = "cd119"
+                else:
+                    cong = "pl94_171"
+            is_geo = bool(extra.get("is_geo"))
+            seg_id = str(extra.get("segment_id") or ("geo2020" if is_geo else "")).strip()
+            seg_label = "geo" if is_geo else (seg_id or pq_path.stem.split("__")[-1])
+            grouped.setdefault((cong, seg_label), []).append((pq_path, rec))
+
+    if not grouped:
+        raise FileNotFoundError("No staged Census CD/PL Parquets found across stage_dirs.")
+
+    def _q_ident(col: str) -> str:
+        return '"' + col.replace('"', '""') + '"'
+
+    def _q_str(val: str) -> str:
+        return "'" + val.replace("'", "''") + "'"
+
+    outputs: list[dict[str, Any]] = []
+    total_input_files = 0
+    total_input_rows = 0
+    total_output_rows = 0
+
+    for (cong, seg_label), items in sorted(grouped.items()):
+        pq_paths = [p for p, _ in items]
+        first_schema = pq.read_schema(pq_paths[0])
+        first_cols = list(first_schema.names)
+        is_geo = seg_label == "geo"
+        seg_id = "geo2020" if is_geo else seg_label
+        target_names = census_segment_column_names(
+            len(first_cols), is_geo=is_geo, segment_id=seg_id
+        )
+        if not target_names:
+            target_names = first_cols
+        for p in pq_paths[1:]:
+            cols_p = list(pq.read_schema(p).names)
+            if cols_p != first_cols:
+                raise ValueError(
+                    f"Schema mismatch in Census compaction ({cong}, {seg_label}): "
+                    f"{p.name} cols={len(cols_p)} != {pq_paths[0].name} cols={len(first_cols)}"
+                )
+
+        input_rows = 0
+        raw_shas: dict[str, str] = {}
+        urls_set: set[str] = set()
+        src_groups: set[str] = set()
+        members_total = 0
+        members_ingested = 0
+        members_skipped = 0
+        for p, rec in items:
+            meta = pq.read_metadata(p)
+            input_rows += int(meta.num_rows)
+            r_raw = rec.get("raw_sha256")
+            if isinstance(r_raw, Mapping):
+                raw_shas.update({str(k): str(v) for k, v in r_raw.items() if k and v})
+            for u in rec.get("source_urls") or ():
+                if u:
+                    urls_set.add(str(u))
+            em = rec.get("extra_meta") or {}
+            if em.get("source_group"):
+                src_groups.add(str(em["source_group"]))
+            cons = rec.get("conservation") or {}
+            members_total += int(
+                cons.get("archive_members_total") or em.get("archive_members_total") or 0
+            )
+            members_ingested += int(
+                cons.get("archive_members_ingested") or em.get("archive_members_ingested") or 0
+            )
+            members_skipped += int(
+                cons.get("archive_members_skipped") or em.get("archive_members_skipped") or 0
+            )
+
+        out_fname = f"census_2020_{cong}__{seg_label}.parquet"
+        dest_pq = out_dir / out_fname
+        silver_key = f"silver/v1/tabular/{out_fname}"
+        select_exprs = [
+            f"{_q_ident(src_c)} AS {_q_ident(dst_c)}"
+            for src_c, dst_c in zip(first_cols, target_names, strict=True)
+        ]
+        order_cols = [c for c in ("STUSAB", "LOGRECNO") if c in target_names]
+        order_sql = f" ORDER BY {', '.join(_q_ident(c) for c in order_cols)}" if order_cols else ""
+        src_list_sql = "[" + ", ".join(_q_str(str(p.resolve())) for p in pq_paths) + "]"
+
+        with tempfile.TemporaryDirectory(dir=out_dir, prefix="census_compact_") as td:
+            spill = Path(td) / "spill"
+            spill.mkdir(parents=True, exist_ok=True)
+            tmp_pq = Path(td) / out_fname
+            con = duckdb.connect(":memory:")
+            try:
+                con.execute(
+                    f"SET memory_limit = {_q_str(memory_limit)};\n"
+                    f"SET threads = {int(threads)};\n"
+                    f"SET max_temp_directory_size = '16GB';\n"
+                    f"SET temp_directory = {_q_str(str(spill.resolve()))};\n"
+                    "SET preserve_insertion_order = false;\n"
+                )
+                con.execute(
+                    f"COPY (\n"
+                    f"  SELECT {', '.join(select_exprs)}\n"
+                    f"  FROM read_parquet({src_list_sql}, union_by_name = true)\n"
+                    f"  {order_sql}\n"
+                    f") TO {_q_str(str(tmp_pq.resolve()))} (\n"
+                    f"  FORMAT PARQUET,\n"
+                    f"  COMPRESSION ZSTD,\n"
+                    f"  COMPRESSION_LEVEL {int(compression_level)}\n"
+                    f");\n"
+                )
+            finally:
+                con.close()
+            apply_default_file_mode(tmp_pq)
+            out_meta = pq.read_metadata(tmp_pq)
+            out_rows = int(out_meta.num_rows)
+            if out_rows != input_rows:
+                raise RuntimeError(
+                    f"Census compaction row conservation mismatch for ({cong}, {seg_label}): "
+                    f"out={out_rows} != in={input_rows}"
+                )
+            os.replace(tmp_pq, dest_pq)
+        source_urls = sorted(urls_set) or [f"r2://{bucket}/{k}" for k in sorted(raw_shas)[:200]]
+        stamp_silver_receipt_v2(
+            dest_pq,
+            source_urls=source_urls,
+            entity_grain="voter_aggregate",
+            raw_sha256=raw_shas,
+            extra_meta={
+                "family": "tabular",
+                "archive_kind": "census_cd_pl_zip",
+                "census_vintage": "2020",
+                "congress_vintage": cong,
+                "segment_id": seg_id,
+                "is_geo": is_geo,
+                "has_das_noise": True,
+                "source_group": sorted(src_groups)[0]
+                if len(src_groups) == 1
+                else f"decennial_2020_cd/{cong}",
+                "source_file_count": len(pq_paths),
+                "compacted_from_shards": len(pq_paths),
+                "archive_members_total": members_total or len(pq_paths),
+                "archive_members_ingested": members_ingested or len(pq_paths),
+                "archive_members_skipped": members_skipped,
+                "member_conservation_ok": members_skipped == 0,
+                "extractor": "compact_census_cd_segments",
+            },
+            visibility="public",
+            parser_version=adapter_parser_version("census_cd_pl_zip"),
+            adapter_id="census_cd_pl_zip",
+            conservation={
+                "raw_rows": out_rows,
+                "silver_rows": out_rows,
+                "banner_rows": 0,
+                "header_rows": 0,
+                "footer_rows": 0,
+                "blank_rows": 0,
+                "bad_rows": 0,
+                "archive_members_total": members_total or len(pq_paths),
+                "archive_members_ingested": members_ingested or len(pq_paths),
+                "archive_members_skipped": members_skipped,
+            },
+            silver_r2_key=silver_key,
+        )
+        total_input_files += len(pq_paths)
+        total_input_rows += input_rows
+        total_output_rows += out_rows
+        outputs.append(
+            {
+                "congress_vintage": cong,
+                "segment_label": seg_label,
+                "parquet_path": str(dest_pq),
+                "silver_r2_key": silver_key,
+                "input_shards": len(pq_paths),
+                "row_count": out_rows,
+                "col_count": len(target_names),
+                "size_bytes": int(dest_pq.stat().st_size),
+            }
+        )
+
+    return {
+        "compacted_groups": len(outputs),
+        "total_input_shards": total_input_files,
+        "total_input_rows": total_input_rows,
+        "total_output_rows": total_output_rows,
+        "outputs": outputs,
+    }

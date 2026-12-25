@@ -15,6 +15,9 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     assert_cvr_source_allowed,
     finalize_dominion_json_counts,
     finalize_nist_or_hart_xml_counts,
+    is_clearballot_sidecar_member,
+    is_dominion_manifest_or_config_key,
+    load_dominion_manifest_bundle_from_mapping,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -67,6 +70,9 @@ __all__ = [
     "finalize_dominion_json_counts",
     "finalize_nist_or_hart_xml_counts",
     "infer_pdf_doc_category",
+    "is_clearballot_sidecar_member",
+    "is_dominion_manifest_or_config_key",
+    "load_dominion_manifest_bundle_from_mapping",
     "parse_az_cdn_json",
     "parse_clarity_detail_xml",
     "parse_enhancedvoting_json",

@@ -362,6 +362,73 @@ def _merge_live_catalog_entries(
     return sorted(carried)
 
 
+def _extract_receipt_lineage(pq_path: Path) -> dict[str, Any]:
+    """Read normalized lineage fields from a sibling ``.sha256.json`` receipt."""
+    rec_path = Path(str(pq_path) + ".sha256.json")
+    rec: dict[str, Any] = {}
+    if rec_path.is_file():
+        try:
+            loaded = json.loads(rec_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                rec = loaded
+        except Exception:
+            rec = {}
+    extra = rec.get("extra_meta")
+    extra_map = extra if isinstance(extra, dict) else {}
+    raw_shas = rec.get("raw_sha256")
+    if not isinstance(raw_shas, dict) or not raw_shas:
+        raw_shas = rec.get("raw_input_sha256")
+    src_keys_set: set[str] = set()
+    if isinstance(raw_shas, dict):
+        src_keys_set.update(str(k) for k in raw_shas.keys() if k)
+    single_rk = extra_map.get("source_r2_key")
+    if isinstance(single_rk, str) and single_rk.strip():
+        src_keys_set.add(single_rk.strip())
+    many_rks = extra_map.get("source_r2_keys")
+    if isinstance(many_rks, (list, tuple)):
+        src_keys_set.update(str(k) for k in many_rks if k)
+    raw_r2_keys = sorted(src_keys_set)
+    return {
+        "adapter_id": str(rec.get("adapter_id") or ""),
+        "parser_version": str(rec.get("parser_version") or ""),
+        "raw_r2_key_count": len(raw_r2_keys),
+        "raw_r2_keys": raw_r2_keys[:200],
+        "raw_r2_keys_truncated": len(raw_r2_keys) > 200,
+    }
+
+
+def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
+    """Assert merged cluster index fits TABULAR_INDEX_ARROW_SCHEMA with unique keys and no leaks."""
+    schema = pq.read_schema(idx_pq)
+    if list(schema.names) != list(TABULAR_INDEX_ARROW_SCHEMA.names):
+        raise ValueError(
+            f"Merged cluster index schema mismatch for {family}: "
+            f"{list(schema.names)} != {list(TABULAR_INDEX_ARROW_SCHEMA.names)}"
+        )
+    df = pd.read_parquet(idx_pq)
+    if "silver_r2_key" in df.columns:
+        if df["silver_r2_key"].isna().any():
+            raise ValueError(f"Merged cluster index for {family} contains null silver_r2_key.")
+        keys = df["silver_r2_key"].astype(str).tolist()
+        if any(not k.strip() for k in keys) or len(keys) != len(set(keys)):
+            raise ValueError(f"Merged cluster index for {family} contains blank or duplicate keys.")
+    assert_no_private_leaks(df.to_dict(orient="records"), label=f"_{family}_cluster_index.parquet")
+
+
+def _pick_family_readback_artifact(
+    artifacts: Sequence[dict[str, Any]],
+    *,
+    newly_uploaded_keys: set[str],
+) -> dict[str, Any] | None:
+    """Prefer a newly uploaded Parquet artifact when selecting per-family live readback sample."""
+    if not artifacts:
+        return None
+    for art in artifacts:
+        if str(art.get("silver_r2_key") or "") in newly_uploaded_keys:
+            return art
+    return artifacts[0]
+
+
 def _merge_live_cluster_indexes(
     silver_v1_root: Path,
     *,
@@ -404,6 +471,7 @@ def _merge_live_cluster_indexes(
         else:
             kept_live = live_df.iloc[0:0].copy()
         if kept_live.empty:
+            _verify_cluster_index_parquet(idx_pq, family=family)
             continue
         combined = pd.concat([kept_live, local_df], ignore_index=True)
         if "silver_r2_key" in combined.columns:
@@ -422,6 +490,7 @@ def _merge_live_cluster_indexes(
             entity_grain="voter_aggregate",
             extra_meta={"family": family, "cluster_count": int(len(combined))},
         )
+        _verify_cluster_index_parquet(idx_pq, family=family)
         merged_families.append(family)
     return merged_families
 
@@ -939,6 +1008,7 @@ def rebuild_cluster_indexes(
                 entity_grain="voter_aggregate",
                 extra_meta={"family": family, "cluster_count": len(rows)},
             )
+            _verify_cluster_index_parquet(idx_pq, family=family)
             rebuilt[family] = len(rows)
         else:
             idx_pq.unlink(missing_ok=True)
@@ -1028,17 +1098,23 @@ def build_final_silver_catalog(
         f_entry["parquet_count"] += 1
         f_entry["row_count"] += int(meta.num_rows)
         f_entry["parquet_bytes"] += int(sz)
-        f_entry["artifacts"].append(
-            {
-                "silver_r2_key": silver_key,
-                "receipt_r2_key": f"{silver_key}.sha256.json",
-                "parquet_bytes": int(sz),
-                "parquet_sha256": sha_hex,
-                "parquet_md5": md5_hex,
-                "row_count": int(meta.num_rows),
-                "col_count": int(meta.num_columns),
-            }
-        )
+        lineage = _extract_receipt_lineage(pq_path)
+        art_entry = {
+            "silver_r2_key": silver_key,
+            "receipt_r2_key": f"{silver_key}.sha256.json",
+            "adapter_id": lineage["adapter_id"],
+            "parser_version": lineage["parser_version"],
+            "raw_r2_key_count": lineage["raw_r2_key_count"],
+            "raw_r2_keys": lineage["raw_r2_keys"],
+            "raw_r2_keys_truncated": lineage["raw_r2_keys_truncated"],
+            "parquet_bytes": int(sz),
+            "parquet_sha256": sha_hex,
+            "parquet_md5": md5_hex,
+            "row_count": int(meta.num_rows),
+            "col_count": int(meta.num_columns),
+        }
+        assert_no_private_leaks(art_entry, label=f"catalog:{silver_key}")
+        f_entry["artifacts"].append(art_entry)
         total_parquets += 1
         total_rows += int(meta.num_rows)
         total_bytes += int(sz)
@@ -1435,13 +1511,14 @@ def publish_silver_release(
         label="silver_catalog.v1.json",
     )
 
-    # Stream-verify 1 live Silver Parquet per family from R2!
+    # Stream-verify 1 newly-uploaded (or fallback first) live Silver Parquet per family from R2!
+    uploaded_pq_keys = {key for kind, key, _ in upload_tasks if kind == "file"}
     sampled_readback: list[dict[str, Any]] = []
     for fam, f_entry in sorted(catalog["families"].items()):
         arts = f_entry.get("artifacts") or []
-        if not arts:
+        first_art = _pick_family_readback_artifact(arts, newly_uploaded_keys=uploaded_pq_keys)
+        if first_art is None:
             continue
-        first_art = arts[0]
         res = client.stream_verify_object(
             first_art["silver_r2_key"],
             expected_size=first_art["parquet_bytes"],
@@ -1618,17 +1695,23 @@ def publish_silver_private_enclave(
         f_entry["parquet_count"] += 1
         f_entry["row_count"] += int(meta.num_rows)
         f_entry["parquet_bytes"] += int(sz)
-        f_entry["artifacts"].append(
-            {
-                "silver_r2_key": silver_key,
-                "receipt_r2_key": f"{silver_key}.sha256.json",
-                "parquet_bytes": int(sz),
-                "parquet_sha256": sha_hex,
-                "parquet_md5": md5_hex,
-                "row_count": int(meta.num_rows),
-                "col_count": int(meta.num_columns),
-            }
-        )
+        lineage = _extract_receipt_lineage(pq_path)
+        art_entry = {
+            "silver_r2_key": silver_key,
+            "receipt_r2_key": f"{silver_key}.sha256.json",
+            "adapter_id": lineage["adapter_id"],
+            "parser_version": lineage["parser_version"],
+            "raw_r2_key_count": lineage["raw_r2_key_count"],
+            "raw_r2_keys": lineage["raw_r2_keys"],
+            "raw_r2_keys_truncated": lineage["raw_r2_keys_truncated"],
+            "parquet_bytes": int(sz),
+            "parquet_sha256": sha_hex,
+            "parquet_md5": md5_hex,
+            "row_count": int(meta.num_rows),
+            "col_count": int(meta.num_columns),
+        }
+        assert_no_private_leaks(art_entry, label=f"private_catalog:{silver_key}")
+        f_entry["artifacts"].append(art_entry)
         upload_plan.append((pq_path, silver_key, rec_path, rec_bytes, md5_hex, sz, sha_hex))
         total_parquets += 1
         total_rows += int(meta.num_rows)
@@ -1788,12 +1871,13 @@ def publish_silver_private_enclave(
         label="silver_private_catalog.v1.json",
     )
 
+    uploaded_priv_pq_keys = {key for kind, key, _ in upload_tasks if kind == "file"}
     sampled_readback: list[dict[str, Any]] = []
     for fam, f_entry in sorted(catalog["families"].items()):
         arts = f_entry.get("artifacts") or []
-        if not arts:
+        first_art = _pick_family_readback_artifact(arts, newly_uploaded_keys=uploaded_priv_pq_keys)
+        if first_art is None:
             continue
-        first_art = arts[0]
         res = client.stream_verify_object(
             first_art["silver_r2_key"],
             expected_size=first_art["parquet_bytes"],

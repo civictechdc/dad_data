@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import bz2
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 import csv
 from dataclasses import dataclass
 import gzip
@@ -162,8 +162,12 @@ _META_COLS = frozenset(
         "contest id",
         "contestname",
         "contest name",
+        "partyid",
+        "party id",
+        "party_id",
         "partyname",
         "party name",
+        "style",
         "ballot style id",
         "ballotstyleid",
         "ballot status",
@@ -175,6 +179,9 @@ _META_COLS = frozenset(
         "precinctstylename",
         "precinct style name",
         "precinct",
+        "precinct name",
+        "precinctname",
+        "precinct_name",
         "precinct id",
         "precinctid",
         "precinct portion",
@@ -187,6 +194,23 @@ _META_COLS = frozenset(
         "count",
         "election id",
         "electionid",
+        "device serial",
+        "deviceserial",
+        "device_serial",
+        "scanner id",
+        "scannerid",
+        "scanner_id",
+        "# precinct styles",
+        "precinct styles",
+        "original ballot exception",
+        "remaining ballot exception",
+        "results report",
+        "choice per audit board",
+        "choice_per_audit_board",
+        "valid interpretation",
+        "valid_interpretation",
+        "number of ballot cards audited",
+        "no data",
         "image mask",
         "imagemask",
         "image path",
@@ -223,11 +247,23 @@ CVR_META_CONTEST_RE = re.compile(
     r"cid|"
     r"count|"
     r"status|"
+    r"style|"
+    r"no[\s_]?data|"
     r"ballots?|"
     r"ballot[\s_]?type(?:[\s_]?id)?|"
     r"choice[\s_]?name|"
+    r"precinct[\s_]?name|"
+    r"party[\s_]?id|"
+    r"device[\s_]?serial|"
+    r"scanner[\s_]?id|"
+    r"#?\s*precinct[\s_]?styles|"
     r"audit[\s_]?board[\s_]?selection|"
+    r"choice[\s_]?per[\s_]?audit[\s_]?board|"
     r"choice[\s_]?per[\s_]?voting[\s_]?computer|"
+    r"valid[\s_]?interpretation|"
+    r"number[\s_]?of[\s_]?ballot[\s_]?cards[\s_]?audited|"
+    r"(?:original|remaining)[\s_]?ballot[\s_]?exception|"
+    r"results[\s_]?report|"
     r"votes[\s_]?for[\s_]?winner|"
     r"time[\s_]?of[\s_]?submission|"
     r"random[\s_]?number|"
@@ -451,6 +487,21 @@ def _rows_from_counter(
     cleaned = _drop_high_cardinality_id_contests(counts)
     if not cleaned:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    eff_jur = _normalize_cell_ws(jurisdiction_name)
+    eff_label = _normalize_cell_ws(election_label)
+    norm_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for k, v in cleaned.items():
+        nk = (
+            _normalize_cell_ws(k[0]),
+            _normalize_cell_ws(k[1]),
+            _normalize_cell_ws(k[2]),
+            _normalize_cell_ws(k[3]),
+            _normalize_cell_ws(k[4]),
+            k[5],
+            k[6],
+            k[7],
+        )
+        norm_counts[nk] += int(v)
     rows = [
         {
             "vendor_format": vendor_format,
@@ -458,8 +509,8 @@ def _rows_from_counter(
             "source_sha256": source_sha256,
             "source_trust": source_trust,
             "reconciled_vs_official": bool(reconciled_vs_official),
-            "jurisdiction_name": jurisdiction_name,
-            "election_label": election_label,
+            "jurisdiction_name": eff_jur,
+            "election_label": eff_label,
             "precinct_name": k[0],
             "ballot_type": k[1],
             "contest_name": k[2],
@@ -470,7 +521,7 @@ def _rows_from_counter(
             "is_writein": k[7],
             "votes": int(v),
         }
-        for k, v in cleaned.items()
+        for k, v in norm_counts.items()
     ]
     return pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
 
@@ -1068,6 +1119,34 @@ def aggregate_dominion_4row_csv(
     return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
 
+_CLEARBALLOT_SIDECAR_RE = re.compile(
+    r"(?:^|\.)(?:parties|precincts|choices|contests)(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
+    re.IGNORECASE,
+)
+_DOMINION_MANIFEST_OR_CONFIG_RE = re.compile(
+    r"^(?:(?:contest|candidate|precinct(?:portion)?|countinggroup|ballottype(?:contest)?|"
+    r"electionevent|district(?:type|precinctportion)?|outstackcondition|party|tabulator)manifest|"
+    r"configuration)\.json$",
+    re.IGNORECASE,
+)
+
+
+def is_clearballot_sidecar_member(name: str) -> bool:
+    """Return True for ClearBallot lookup sidecar CSVs (parties, precincts, choices, contests)."""
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return bool(base and _CLEARBALLOT_SIDECAR_RE.search(base))
+
+
+def is_dominion_manifest_or_config_key(name: str) -> bool:
+    """Return True for standalone Dominion ``*Manifest.json(.gz)`` or ``Configuration.json``."""
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    if base.endswith((".gz", ".bz2")):
+        base = base.rsplit(".", 1)[0]
+    if "__" in base:
+        base = base.rsplit("__", 1)[-1]
+    return bool(base and _DOMINION_MANIFEST_OR_CONFIG_RE.match(base))
+
+
 _CONTINUATION_HEADER_RE = re.compile(
     r"^(?:unnamed(?::\s*|\s+|_)?\d*|column\s*\d+)$",
     re.IGNORECASE,
@@ -1624,14 +1703,25 @@ def aggregate_clearballot_2row_csv(
 
 
 def is_dominion_long_header(header: Sequence[str]) -> bool:
-    """Detect long-format Dominion/ballot-row CSVs (AlpenaCVRX, Chippewah, CumberlandMD)."""
+    """Detect long-format Dominion/tidy ballot-row CSVs (AlpenaCVRX, Chippewah, Denton TX)."""
     norm_keys = {_norm_header_key(c) for c in header if _normalize_cell_ws(c)}
     if not norm_keys:
         return False
-    # Exclude adjudication activity logs!
-    if norm_keys & {"adjudicationtype", "adjudicationcount", "rowtype"}:
+    # Exclude adjudication activity logs and pre-aggregated ENR/summary count tables!
+    if norm_keys & {
+        "adjudicationtype",
+        "adjudicationcount",
+        "rowtype",
+        "votes",
+        "votecount",
+        "totalvotes",
+        "total",
+        "ballotscast",
+        "percentage",
+        "percent",
+    }:
         return False
-    has_contest = bool(norm_keys & {"contest", "contestname"})
+    has_contest = bool(norm_keys & {"contest", "contestname", "race", "racename"})
     has_choice = bool(
         norm_keys & {"candidate", "candidatename", "choice", "choicename", "selection"}
     )
@@ -1647,6 +1737,10 @@ def is_dominion_long_header(header: Sequence[str]) -> bool:
             "cvrnumber",
             "recordid",
             "markdensity",
+            "cid",
+            "deviceserial",
+            "devicetype",
+            "votingtype",
         }
     )
     return has_contest and has_choice and has_indicator
@@ -1698,7 +1792,7 @@ def aggregate_dominion_long_csv(
     def _find(*names: str) -> int | None:
         return next((norm_map[n] for n in names if n in norm_map), None)
 
-    c_idx = _find("contest", "contestname")
+    c_idx = _find("contest", "contestname", "race", "racename")
     cand_idx = _find("candidate", "candidatename", "choice", "choicename", "selection")
     party_idx = _find("party", "partyname")
     prec_idx = _find(
@@ -1708,7 +1802,7 @@ def aggregate_dominion_long_csv(
         "precinctportionid",
         "tabulatorname",
     )
-    btype_idx = _find("countinggroup", "ballottype", "ballottypeid", "sessiontype")
+    btype_idx = _find("countinggroup", "ballottype", "ballottypeid", "sessiontype", "votingtype")
     is_cur_idx = _find("iscurrent")
     over_idx = _find("overvotes", "overvote")
     under_idx = _find("undervotes", "undervote")
@@ -1926,6 +2020,21 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
         # 9. Unisyn OpenElect multi-record-type precinct summary export (Coles IL 2018-2021)
         if {"recordtype", "source", "electionid"} <= norm_set and (
             "precinctbysplit" in norm_set or "includespecialprecincts" in norm_set
+        ):
+            return True
+        # 10. Scanner hardware status reports (e.g., Clinton OH 2019-2022)
+        scanner_hw_hits = norm_set & {
+            "scannerserial",
+            "scanstation",
+            "scannermodel",
+            "precinctstyles",
+            "unreadable",
+        }
+        if len(scanner_hw_hits) >= 2 and not has_contest_cand:
+            return True
+        # 11. Batch/container manifest reports (e.g., Orange CA manifest report)
+        if {"batchname", "numberofballots"} <= norm_set or (
+            {"container", "numberofballots"} <= norm_set and not has_contest_cand
         ):
             return True
 
@@ -2616,9 +2725,20 @@ def accumulate_nist_or_hart_xml_into(
                     n_under = _parse_nonneg_int(sub.text)
                     if n_under > 0:
                         sels.append(("UNDERVOTE", False, True, False, n_under))
-            c_name = c_display or c_id
+            c_name = _normalize_cell_ws(c_display or c_id)
             for s_name, is_over, is_under, is_wi, n_votes in sels:
-                counts[(prec, eff_btype, c_name, s_name, "", is_over, is_under, is_wi)] += n_votes
+                counts[
+                    (
+                        prec,
+                        eff_btype,
+                        c_name,
+                        _normalize_cell_ws(s_name),
+                        "",
+                        is_over,
+                        is_under,
+                        is_wi,
+                    )
+                ] += n_votes
 
 
 def finalize_nist_or_hart_xml_counts(
@@ -3328,6 +3448,11 @@ def is_votekit_non_cvr_member(member_path: str) -> bool:
 
 
 def _merge_dominion_manifest_bytes(raw_bytes: bytes, target: dict[str, str]) -> None:
+    if raw_bytes[:2] == b"\x1f\x8b":
+        try:
+            raw_bytes = gzip.decompress(raw_bytes)
+        except OSError:
+            return
     try:
         doc = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -3336,6 +3461,57 @@ def _merge_dominion_manifest_bytes(raw_bytes: bytes, target: dict[str, str]) -> 
     for it in items or ():
         if isinstance(it, dict) and it.get("Id") is not None:
             target[str(it["Id"])] = str(it.get("Description") or it.get("Name") or it["Id"])
+
+
+def load_dominion_manifest_bundle_from_mapping(
+    named_bytes: Mapping[str, bytes],
+) -> tuple[tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]], tuple[str, str]]:
+    """Load Dominion ``*Manifest.json(.gz)`` lookups + event metadata from named payloads."""
+    contests: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    precincts: dict[str, str] = {}
+    fallback_precincts: dict[str, str] = {}
+    groups: dict[str, str] = {}
+    ev_label = ""
+    ev_jur = ""
+
+    for name, raw in named_bytes.items():
+        base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+        if not base:
+            continue
+        payload = raw
+        if payload[:2] == b"\x1f\x8b":
+            try:
+                payload = gzip.decompress(payload)
+            except OSError:
+                continue
+        elif payload[:3] == b"BZh":
+            try:
+                payload = bz2.decompress(payload)
+            except OSError:
+                continue
+        if base.endswith(".gz"):
+            base = base[:-3]
+        elif base.endswith(".bz2"):
+            base = base[:-4]
+        suffix_name = base.rsplit("__", 1)[-1] if "__" in base else base
+        if suffix_name == "contestmanifest.json":
+            _merge_dominion_manifest_bytes(payload, contests)
+        elif suffix_name == "candidatemanifest.json":
+            _merge_dominion_manifest_bytes(payload, candidates)
+        elif suffix_name == "precinctportionmanifest.json":
+            _merge_dominion_manifest_bytes(payload, precincts)
+        elif suffix_name == "precinctmanifest.json":
+            _merge_dominion_manifest_bytes(payload, fallback_precincts)
+        elif suffix_name in ("countinggroupmanifest.json", "ballottypemanifest.json"):
+            _merge_dominion_manifest_bytes(payload, groups)
+        elif suffix_name == "electioneventmanifest.json" and not ev_label:
+            ev_label, ev_jur = parse_dominion_election_event_manifest(payload)
+
+    for k, v in fallback_precincts.items():
+        precincts.setdefault(k, v)
+
+    return (contests, candidates, precincts, groups), (ev_label, ev_jur)
 
 
 def load_dominion_manifest_bundle_from_zip(
@@ -3632,9 +3808,9 @@ def aggregate_cvr_zip_bytes(
                     ".txt.bz2",
                 )
             ):
-                # Skip VoteKit non-CVR pref-profile text files and pytest test fixtures inside
-                # code-repo ZIPs (e.g., mggg_VoteKit_main.zip).
-                if is_votekit_non_cvr_member(name):
+                # Skip VoteKit non-CVR pref-profile text files, pytest fixtures, and ClearBallot
+                # lookup sidecars inside CVR/code-repo ZIPs.
+                if is_votekit_non_cvr_member(name) or is_clearballot_sidecar_member(name):
                     continue
                 try:
                     raw_member = zf.read(name)

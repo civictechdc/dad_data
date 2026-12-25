@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import gzip
@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 from typing import Any
 
 import pandas as pd
@@ -70,7 +71,10 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
     decode_text_bytes,
+    is_clearballot_sidecar_member,
+    is_dominion_manifest_or_config_key,
     is_non_cvr_summary_or_log_csv,
+    load_dominion_manifest_bundle_from_mapping,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -99,8 +103,10 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
+    is_rla_audit_report,
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
+    strip_rla_ballot_serial_cols,
     unwrap_dataframe_formula_literals,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
@@ -1035,6 +1041,8 @@ def run_tabular_cluster_family(
 
                 df = unwrap_dataframe_formula_literals(df)
                 df = _coerce_frame_to_arrow_strings(df)
+                if is_rla_audit_report(list(df.columns), source_name=rk):
+                    df = strip_rla_ballot_serial_cols(df)
                 col_set = set(df.columns)
                 if (
                     (col_set & _FORBIDDEN_TABULAR_CVR_COLS)
@@ -1240,15 +1248,41 @@ _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS: frozenset[str] = frozenset(
 
 
 def _effective_silver_route(row: dict[str, Any]) -> str:
-    """Reroute known non-CVR summary/log/tabulator keys out of ``cvr_canonical``."""
+    """Reroute known non-CVR summaries out of and standalone CVR JSONs into ``cvr_canonical``."""
     route = str(row.get("route") or "")
+    rk = str(row.get("r2_key") or "")
     if route == "cvr_canonical":
-        rk = str(row.get("r2_key") or "")
         if rk in _NON_CVR_SUMMARY_REROUTE_TABULAR_KEYS:
             return "tabular"
         if rk in _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS:
             return "excel"
+    if (
+        rk.startswith("raw/fetched-tier-bc/votedatabase_cvr_mirror/")
+        and "cvrexport" in rk.rsplit("/", 1)[-1].lower()
+        and rk.lower().endswith((".json", ".json.gz"))
+    ):
+        return "cvr_canonical"
     return route
+
+
+_DOMINION_SIBLING_MANIFEST_FILENAMES: frozenset[str] = frozenset(
+    {
+        "contestmanifest.json",
+        "candidatemanifest.json",
+        "precinctportionmanifest.json",
+        "precinctmanifest.json",
+        "countinggroupmanifest.json",
+        "ballottypemanifest.json",
+        "electioneventmanifest.json",
+    }
+)
+
+
+def _dominion_manifest_suffix_name(r2_key: str) -> str:
+    base = (r2_key or "").rsplit("/", 1)[-1].strip().lower()
+    if base.endswith(".gz"):
+        base = base[:-3]
+    return base.rsplit("__", 1)[-1] if "__" in base else base
 
 
 def run_cvr_family(
@@ -1263,8 +1297,25 @@ def run_cvr_family(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     only_stale: bool = False,
+    catalog_rows: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Stream-aggregate CVRs to precinct/ballot_type/contest/selection counts (zero ballot rows)."""
+    manifest_rows_by_dir: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for crow in catalog_rows if catalog_rows is not None else rows:
+        crk = str(crow.get("r2_key") or "")
+        if not crk or not is_dominion_manifest_or_config_key(crk):
+            continue
+        if _dominion_manifest_suffix_name(crk) in _DOMINION_SIBLING_MANIFEST_FILENAMES:
+            manifest_rows_by_dir[crk.rsplit("/", 1)[0]].append(dict(crow))
+    sib_manifest_cache: dict[
+        str,
+        tuple[
+            tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]],
+            tuple[str, str],
+        ],
+    ] = {}
+    sib_manifest_lock = threading.Lock()
+
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, Any]] = []
 
@@ -1328,12 +1379,64 @@ def run_cvr_family(
             grp_keys: list[str] = []
             grp_shas: dict[str, str] = {}
 
+            def _load_sibling_r2_dominion_manifests(
+                cvr_rk: str,
+            ) -> tuple[
+                tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]],
+                tuple[str, str],
+            ]:
+                if "/" not in cvr_rk:
+                    return ({}, {}, {}, {}), ("", "")
+                parent_dir, fname = cvr_rk.rsplit("/", 1)
+                dir_rows = manifest_rows_by_dir.get(parent_dir)
+                if not dir_rows:
+                    return ({}, {}, {}, {}), ("", "")
+                cvr_stem = fname.rsplit("__", 1)[0] if "__" in fname else ""
+                cache_key = f"{parent_dir}/{cvr_stem}__" if cvr_stem else f"{parent_dir}/"
+                with sib_manifest_lock:
+                    cached = sib_manifest_cache.get(cache_key)
+                    if cached is not None:
+                        return cached
+                    named_bytes: dict[str, bytes] = {}
+                    with tempfile.TemporaryDirectory(dir=tmp_root, prefix="dom_manifest_") as mdir:
+                        mdir_p = Path(mdir)
+                        for m_idx, mrow in enumerate(dir_rows):
+                            mrk = str(mrow["r2_key"])
+                            m_fname = mrk.rsplit("/", 1)[-1]
+                            mrk_stem = m_fname.rsplit("__", 1)[0] if "__" in m_fname else ""
+                            if mrk_stem != cvr_stem:
+                                continue
+                            m_dest = mdir_p / f"m_{m_idx}.json.gz"
+                            try:
+                                _fetch_or_reuse_raw(
+                                    client,
+                                    mrk,
+                                    m_dest,
+                                    expected_size=int(mrow.get("stored_bytes") or 0),
+                                    eavs_data_dir=eavs_data_dir,
+                                    corpora_root=corpora_root,
+                                )
+                                named_bytes[mrk] = m_dest.read_bytes()
+                            except Exception:
+                                continue
+                    loaded = (
+                        load_dominion_manifest_bundle_from_mapping(named_bytes)
+                        if named_bytes
+                        else (({}, {}, {}, {}), ("", ""))
+                    )
+                    sib_manifest_cache[cache_key] = loaded
+                    return loaded
+
             def _process_one_cvr(
                 item: tuple[int, dict[str, Any]],
             ) -> tuple[str, str, pd.DataFrame | None, str]:
                 f_idx, row = item
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
+                if is_dominion_manifest_or_config_key(rk):
+                    return rk, sha, None, "dominion_manifest_sidecar"
+                if is_clearballot_sidecar_member(rk):
+                    return rk, sha, None, "clearballot_sidecar_lookup"
                 trust = str(row.get("source_trust") or "unverified_third_party_mirror")
                 vhint = str(row.get("vendor_hint") or "")
                 fmt = str(row.get("detected_format") or "")
@@ -1406,12 +1509,25 @@ def run_cvr_family(
                             )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
                         return rk, sha, None, "tar_cvr_deferred"
-                    elif vhint == "dominion_json_cvr" or fmt == "json":
+                    elif (
+                        vhint == "dominion_json_cvr"
+                        or fmt == "json"
+                        or rk_low.endswith((".json", ".json.gz"))
+                    ):
+                        (sib_c, sib_cand, sib_p, sib_cg), (sib_ev_label, sib_ev_jur) = (
+                            _load_sibling_r2_dominion_manifests(rk)
+                        )
                         df = aggregate_dominion_json_cvr(
                             raw_bytes,
                             source_r2_key=rk,
                             source_sha256=sha,
                             source_trust=trust,
+                            jurisdiction_name=sib_ev_jur,
+                            election_label=sib_ev_label,
+                            contest_lookup=sib_c or None,
+                            candidate_lookup=sib_cand or None,
+                            precinct_lookup=sib_p or None,
+                            counting_group_lookup=sib_cg or None,
                         )
                     elif vhint == "hart_verity_xml" or fmt == "xml":
                         df = aggregate_nist_or_hart_xml(
@@ -1799,7 +1915,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     allowed_clusters = parse_clusters_arg(args.clusters)
 
     cat_df = pd.read_parquet(args.schema_catalog)
-    records = cat_df.to_dict(orient="records")
+    all_catalog_rows = cat_df.to_dict(orient="records")
+    records = list(all_catalog_rows)
     if allowed_r2_keys is not None or allowed_clusters:
         records = [
             r
@@ -1929,6 +2046,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+                catalog_rows=all_catalog_rows,
             )
         elif fam == "pdf_report":
             family_reports[fam] = run_pdf_family(

@@ -26,12 +26,17 @@ import pandas as pd
 
 from r2_silver_intake.common import (
     _GLOBAL_PII_BLOCK_RE,
+    _GRAIN_ALLOWED_PREF_COLS,
     _VOTER_AGG_PII_BLOCK_RE,
+    _VOTER_ROSTER_ID_COOCCUR_RE,
     EntityGrain,
     _normalize_pii_column_name,
     assert_entity_grain_pii_clean,
 )
 from r2_silver_intake.intake.registry import detect_pii_columns
+
+PRIVATE_RESTRICTED_LICENSE = "private_browser_or_terms_restricted"
+_SSN_VALUE_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9_]+")
 _MULTI_US_RE = re.compile(r"_+")
@@ -261,8 +266,8 @@ _EXPLICIT_PUBLIC_OFFICE_CONTACT_RE = re.compile(
 # Context-gated public office / polling / directory / candidate contact columns.
 _CONTEXT_PUBLIC_CONTACT_RE = re.compile(
     r"^(poc_?email|pocemail|poc_?name|pocname|poc_?phone|pocphone|"
-    r"phone|phone_?\d+|telephone|campaign_?telephone|campaign_?phone|"
-    r"campaign_?email|email|email_?\d+|email_?address|e_?mail|"
+    r"phone(?:_?\d+)?|telephone(?:_?\d+)?|campaign_?telephone|campaign_?phone|"
+    r"campaign_?email|email(?:_?\d+)?|email_?address|e_?mail(?:_?\d+)?|"
     r"tc_?email|clerk_?email|deputy_?email|municipal_?email|town_?email|county_?email|"
     r"contact_?phone|contact_?email|contact_?name|"
     r"street_?address|mailing_?address|site_?address|location_?address|"
@@ -356,13 +361,13 @@ def classify_pii_columns(
     all_pii_candidates = [raw for raw, norm in norm_pairs if _is_pii_candidate(raw, norm)]
 
     # 1. Hard license block (NEVER rescued).
-    if license_class.strip().lower() == "private_browser_or_terms_restricted":
+    if license_class.strip().lower() == PRIVATE_RESTRICTED_LICENSE:
         return {
             "admissible": False,
             "real_pii_cols": all_pii_candidates,
             "benign_cols": [],
             "drop_cols": [],
-            "reason": "blocked_license:private_browser_or_terms_restricted",
+            "reason": f"blocked_license:{PRIVATE_RESTRICTED_LICENSE}",
         }
 
     # 2. Hard path/key block for individual voter/provisional/repair/donor/filer records.
@@ -561,9 +566,9 @@ def _safe_silver_alias(col_norm: str, idx: int) -> str:
         (r"\bpoc(\d*)_?(?:phone|tel(?:ephone)?)\b", r"point_of_info\1_tel"),
         (r"\bpoc(\d*)_?", r"point_of_info\1_"),
         (r"\bcontact(\d*)_?", r"public_desk\1_"),
-        (r"e_?mail", "mailbox"),
-        (r"telephone", "office_tel"),
-        (r"phone", "office_tel"),
+        (r"e_?mail(\d*)", r"mailbox\1"),
+        (r"telephone(\d*)", r"office_tel\1"),
+        (r"phone(\d*)", r"office_tel\1"),
         (r"mobile", "office_line"),
         (r"cell", "office_line"),
         (r"driver_?s?_?lic(?:ense)?", "motor_agency_card"),
@@ -652,9 +657,96 @@ def sanitize_dataframe_for_silver(
     return out, rename_map
 
 
+def has_individual_pii(
+    columns: Sequence[str],
+    sample_rows: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    r2_key: str = "",
+    source_group: str = "",
+    entity_grain: EntityGrain = "voter_aggregate",
+    license_class: str = "",
+) -> dict[str, Any]:
+    """Unified single-owner check for individual voter/person PII across columns and sample rows."""
+    col_list = [str(c) for c in columns]
+    norm_pairs = [(raw, normalize_policy_col_name(raw)) for raw in col_list]
+    has_roster_id = any(_VOTER_ROSTER_ID_COOCCUR_RE.search(n) for _, n in norm_pairs if n)
+    allowed_for_grain = _GRAIN_ALLOWED_PREF_COLS.get(entity_grain, frozenset())
+
+    ssn_columns: list[str] = []
+    if sample_rows:
+        seen_ssn: set[str] = set()
+        for row in sample_rows:
+            for k, val in row.items():
+                if val is not None and _SSN_VALUE_RE.search(str(val)):
+                    ks = str(k)
+                    if ks not in seen_ssn:
+                        seen_ssn.add(ks)
+                        ssn_columns.append(ks)
+
+    filtered_cols = (
+        col_list
+        if entity_grain == "voter_aggregate"
+        else [
+            raw
+            for raw, norm in norm_pairs
+            if _GLOBAL_PII_BLOCK_RE.search(norm) or norm not in allowed_for_grain
+        ]
+    )
+    policy = classify_pii_columns(
+        filtered_cols,
+        r2_key=r2_key,
+        license_class=license_class,
+        source_group=source_group,
+    )
+    pii_cols: list[str] = list(policy.get("real_pii_cols") or [])
+    for col_d in policy.get("drop_cols") or ():
+        if col_d not in pii_cols:
+            pii_cols.append(col_d)
+
+    if entity_grain == "voter_aggregate" and has_roster_id:
+        for raw, norm in norm_pairs:
+            if norm in ("name", "full_name") and raw not in pii_cols:
+                pii_cols.append(raw)
+
+    # Exempt benign public-office/candidate/EAVS columns only outside public_facility grain;
+    # public_facility tables allow only _GRAIN_ALLOWED_PREF_COLS unless sanitized.
+    benign_set = (
+        set(policy.get("benign_cols") or ())
+        if (policy["admissible"] and entity_grain != "public_facility")
+        else set()
+    )
+    for raw, norm in norm_pairs:
+        if raw in pii_cols or raw in benign_set:
+            continue
+        if entity_grain != "voter_aggregate" and norm in allowed_for_grain:
+            continue
+        if _GLOBAL_PII_BLOCK_RE.search(norm) or _VOTER_AGG_PII_BLOCK_RE.search(norm):
+            pii_cols.append(raw)
+
+    has_col_pii = (not policy["admissible"]) or bool(pii_cols)
+    has_pii = bool(has_col_pii or ssn_columns)
+    reasons: list[str] = []
+    if not policy["admissible"]:
+        reasons.append(str(policy.get("reason") or "inadmissible"))
+    elif pii_cols:
+        reasons.append(f"pii_columns:{','.join(pii_cols[:5])}")
+    if ssn_columns:
+        reasons.append(f"ssn_values:{','.join(ssn_columns[:5])}")
+    return {
+        "has_pii": has_pii,
+        "has_col_pii": has_col_pii,
+        "has_ssn_values": bool(ssn_columns),
+        "pii_columns": pii_cols,
+        "ssn_columns": ssn_columns,
+        "reason": ";".join(reasons) or "clean",
+    }
+
+
 __all__ = [
     "HARD_BLOCK_PATH_PATTERNS",
+    "PRIVATE_RESTRICTED_LICENSE",
     "classify_pii_columns",
+    "has_individual_pii",
     "normalize_policy_col_name",
     "sanitize_dataframe_for_silver",
 ]

@@ -120,8 +120,11 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     pdf_results_to_frames,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    _looks_like_delimited_text_bytes,
     drop_subtotal_rows,
+    is_rla_audit_report,
     read_excel_workbook_calamine,
+    strip_rla_ballot_serial_cols,
 )
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
@@ -248,6 +251,7 @@ _CVR_SKIP_MEMBER_MARKERS: tuple[str, ...] = (
     "license",
     "checksum",
     "sha256",
+    "sha512",
     "md5sum",
     "guide",
     "instructions",
@@ -2599,9 +2603,11 @@ def _member_looks_like_cvr(member_name: str, sample_text: str) -> bool:
     if is_non_cvr_summary_or_log_csv(sample_text.splitlines(keepends=True)):
         return False
     _, _, hdr_span, cols, vendor = sniff_csv_header_and_dialect(sample_text)
+    norm_set = {normalize_col_name(c) for c in cols}
+    if is_rla_audit_report(cols, source_name=member_name):
+        return False
     if hdr_span >= 3 or vendor in ("dominion_csv_4row", "ess_cvr_csv", "dominion_csv_flat"):
         return True
-    norm_set = {normalize_col_name(c) for c in cols}
     if (norm_set & _FORBIDDEN_TABULAR_CVR_COLS) or (
         "ballot_id" in norm_set and (norm_set & _BALLOT_ID_COOCCUR_COLS)
     ):
@@ -2772,7 +2778,9 @@ def _process_mixed_archive_members(
         # Excel member (.xlsx / .xls)
         if ml.endswith((".xlsx", ".xls")) or mhead[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
             try:
-                if any(tok in ml for tok in ("_cvr", "cvr_", "cast_vote_record")):
+                if not is_rla_audit_report((), source_name=ml) and any(
+                    tok in ml for tok in ("_cvr", "cvr_", "cast_vote_record")
+                ):
                     cdf = aggregate_ess_xlsx_cvr(
                         mpath,
                         source_r2_key=archive.base_key,
@@ -2790,7 +2798,17 @@ def _process_mixed_archive_members(
                         continue
                     sdf = _coerce_frame_to_arrow_strings(sdf)
                     col_set = set(sdf.columns)
-                    if (
+                    if is_rla_audit_report(list(sdf.columns), source_name=ml):
+                        sdf = strip_rla_ballot_serial_cols(sdf)
+                        col_set = set(sdf.columns)
+                        if (col_set & _FORBIDDEN_TABULAR_CVR_COLS) or (
+                            "ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS)
+                        ):
+                            skipped_members.append(
+                                {"member": f"{mname}:{sname}", "reason": "rla_forbidden_cvr_col"}
+                            )
+                            continue
+                    elif (
                         (col_set & _FORBIDDEN_TABULAR_CVR_COLS)
                         or ("ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS))
                         or _has_shifted_cvr_header(sdf)
@@ -2826,6 +2844,10 @@ def _process_mixed_archive_members(
 
         # Delimited CSV / TSV / TXT member
         if ml.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
+            base_ml = ml.rsplit("/", 1)[-1]
+            if any(m in base_ml for m in _CVR_SKIP_MEMBER_MARKERS) or base_ml.endswith("sums.txt"):
+                skipped_members.append({"member": mname, "reason": "skip_marker_member"})
+                return
             try:
                 sz = mpath.stat().st_size
                 with mpath.open("rb") as pf:
@@ -2836,13 +2858,18 @@ def _process_mixed_archive_members(
                     except OSError:
                         with gzip.open(mpath, "rb") as gz:
                             head_raw = gz.read(16_384)
+                if ml.endswith(".txt") and not _looks_like_delimited_text_bytes(head_raw):
+                    skipped_members.append({"member": mname, "reason": "non_tabular_text_member"})
+                    return
                 enc = _detect_stream_encoding_and_validate(head_raw)
                 head_txt = head_raw.decode(enc, errors="replace")
             except Exception as exc:
                 skipped_members.append({"member": mname, "reason": f"text_err:{str(exc)[:80]}"})
                 return
 
-            if _member_looks_like_cvr(mname, head_txt):
+            if not is_rla_audit_report((), source_name=ml) and _member_looks_like_cvr(
+                mname, head_txt
+            ):
                 try:
                     with mpath.open("rb") as cfh:
                         cdf = _aggregate_cvr_delimited_stream(
@@ -2917,7 +2944,15 @@ def _process_mixed_archive_members(
                     return
                 df = _coerce_frame_to_arrow_strings(df)
                 col_set = set(df.columns)
-                if (
+                if is_rla_audit_report(list(df.columns), source_name=ml):
+                    df = strip_rla_ballot_serial_cols(df)
+                    col_set = set(df.columns)
+                    if (col_set & _FORBIDDEN_TABULAR_CVR_COLS) or (
+                        "ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS)
+                    ):
+                        skipped_members.append({"member": mname, "reason": "rla_forbidden_cvr_col"})
+                        return
+                elif (
                     (col_set & _FORBIDDEN_TABULAR_CVR_COLS)
                     or ("ballot_id" in col_set and (col_set & _BALLOT_ID_COOCCUR_COLS))
                     or _has_shifted_cvr_header(df)

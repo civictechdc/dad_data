@@ -987,18 +987,18 @@ def test_stream_census_cd_pl_zip_duckdb_45_of_45_typed_streaming(tmp_path: Path)
             f"DESCRIBE SELECT * FROM read_parquet('{geo_entry['parquet_path']}')"
         ).fetchall()
     )
-    assert geo_desc["column02"] == "VARCHAR"  # SUMLEV '040'
-    assert geo_desc["column07"] == "VARCHAR"  # LOGRECNO '0000001'
-    assert geo_desc["column10"] == "VARCHAR"  # detected leading-zero '01'
+    assert geo_desc["SUMLEV"] == "VARCHAR"  # SUMLEV '040'
+    assert geo_desc["LOGRECNO"] == "VARCHAR"  # LOGRECNO '0000001'
+    assert geo_desc["REGION"] == "VARCHAR"  # detected leading-zero '01'
     seg1_desc = dict(
         (r[0], r[1])
         for r in con.execute(
             f"DESCRIBE SELECT * FROM read_parquet('{seg1_entry['parquet_path']}')"
         ).fetchall()
     )
-    assert seg1_desc["column000"] == "VARCHAR"  # FILEID
-    assert seg1_desc["column004"] == "VARCHAR"  # LOGRECNO
-    assert seg1_desc["column005"] == "BIGINT"  # typed numeric count
+    assert seg1_desc["FILEID"] == "VARCHAR"  # FILEID
+    assert seg1_desc["LOGRECNO"] == "VARCHAR"  # LOGRECNO
+    assert seg1_desc["seg01_c005"] == "BIGINT"  # typed numeric count
     con.close()
 
 
@@ -1139,26 +1139,26 @@ def test_census_txgeo_zzzzzz_row_12k_segment_dot_and_decimal_past_10k(tmp_path: 
         ).fetchall()
     )
     # Exactly the 6 numeric cols are BIGINT/DOUBLE; all 91 others are VARCHAR.
-    assert geo_desc["column84"] == "BIGINT"  # AREALAND
-    assert geo_desc["column85"] == "BIGINT"  # AREAWATR
-    assert geo_desc["column90"] == "BIGINT"  # POP100
-    assert geo_desc["column91"] == "BIGINT"  # HU100
-    assert geo_desc["column92"] == "DOUBLE"  # INTPTLAT
-    assert geo_desc["column93"] == "DOUBLE"  # INTPTLON
-    assert geo_desc["column12"] == "VARCHAR"  # STATE
-    assert geo_desc["column14"] == "VARCHAR"  # COUNTY '001'
-    assert geo_desc["column64"] == "VARCHAR"  # CD119 'ZZ'
-    assert geo_desc["column77"] == "VARCHAR"  # VTD 'ZZZZZZ'
+    assert geo_desc["AREALAND"] == "BIGINT"
+    assert geo_desc["AREAWATR"] == "BIGINT"
+    assert geo_desc["POP100"] == "BIGINT"
+    assert geo_desc["HU100"] == "BIGINT"
+    assert geo_desc["INTPTLAT"] == "DOUBLE"
+    assert geo_desc["INTPTLON"] == "DOUBLE"
+    assert geo_desc["STATE"] == "VARCHAR"
+    assert geo_desc["COUNTY"] == "VARCHAR"  # '001'
+    assert geo_desc["CD119"] == "VARCHAR"  # 'ZZ'
+    assert geo_desc["VTD"] == "VARCHAR"  # 'ZZZZZZ'
     assert sum(1 for t in geo_desc.values() if t == "VARCHAR") == 91
 
     zz_row = con.execute(
-        f"SELECT column14, column64, column77 FROM read_parquet('{geo_out['parquet_path']}') "
-        "WHERE column07 = '0012050'"
+        f"SELECT COUNTY, CD119, VTD FROM read_parquet('{geo_out['parquet_path']}') "
+        "WHERE LOGRECNO = '0012050'"
     ).fetchone()
     assert zz_row == ("001", "ZZ", "ZZZZZZ")
 
     dot_pop = con.execute(
-        f"SELECT column90 FROM read_parquet('{geo_out['parquet_path']}') WHERE column07 = '0012010'"
+        f"SELECT POP100 FROM read_parquet('{geo_out['parquet_path']}') WHERE LOGRECNO = '0012010'"
     ).fetchone()
     assert dot_pop == (None,)
 
@@ -1168,12 +1168,13 @@ def test_census_txgeo_zzzzzz_row_12k_segment_dot_and_decimal_past_10k(tmp_path: 
             f"DESCRIBE SELECT * FROM read_parquet('{seg_out['parquet_path']}')"
         ).fetchall()
     )
-    assert seg_desc["column5"] == "DOUBLE"
+    assert seg_desc["seg01_c005"] == "DOUBLE"
+    pq_s = str(seg_out["parquet_path"])
     dec_val = con.execute(
-        f"SELECT column5 FROM read_parquet('{seg_out['parquet_path']}') WHERE column4 = '0010500'"
+        f"SELECT seg01_c005 FROM read_parquet('{pq_s}') WHERE LOGRECNO = '0010500'"
     ).fetchone()
     dot_val = con.execute(
-        f"SELECT column5 FROM read_parquet('{seg_out['parquet_path']}') WHERE column4 = '0010600'"
+        f"SELECT seg01_c005 FROM read_parquet('{pq_s}') WHERE LOGRECNO = '0010600'"
     ).fetchone()
     assert dec_val == (38.4,)
     assert dot_val == (None,)
@@ -1243,7 +1244,7 @@ def test_stream_census_cd_pl_zip_duckdb_latin1_geo_member(tmp_path: Path) -> Non
     assert seg_entry["detected_encoding"] == "utf-8"
     con = duckdb.connect(":memory:")
     decoded = con.execute(
-        f"SELECT column86, column87, column88 FROM read_parquet('{geo_entry['parquet_path']}')"
+        f"SELECT BASENAME, NAME, FUNCSTAT FROM read_parquet('{geo_entry['parquet_path']}')"
     ).fetchone()
     con.close()
     assert decoded == ("Añasco", "Doña Ana", "Cañon City")
@@ -1350,8 +1351,8 @@ def test_stream_census_cd_pl_zip_duckdb_cp1252_quotes_blank_line_and_iso(
     assert out_cp["row_count"] == 2
     con = duckdb.connect(":memory:")
     rows = con.execute(
-        f"SELECT column07, column86, column87 FROM read_parquet('{out_cp['parquet_path']}') "
-        "ORDER BY column07"
+        f"SELECT LOGRECNO, BASENAME, NAME FROM read_parquet('{out_cp['parquet_path']}') "
+        "ORDER BY LOGRECNO"
     ).fetchall()
     con.close()
     assert rows == [

@@ -348,6 +348,89 @@ KNOWN_MISLABELED_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
             "(Type, Print Version (Official), Print Version (Facsimile) columns)."
         ),
     ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__cheboygan__SheboyganNovemberGeneral2020202009150914bdf.cvr_1.zip"
+    ): (
+        "MISLABELED_STATE",
+        "quarantine_dedup_cross_state",
+        "Filed under MI Cheboygan, content is Sheboygan County, WI November 2020 General CVR.",
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__cheboygan__SheboyganNovemberGeneral2020202009150914bdf.cvr_1_2.zip"
+    ): (
+        "MISLABELED_STATE",
+        "quarantine_dedup_cross_state",
+        "Filed under MI Cheboygan, content is Sheboygan County, WI November 2020 General CVR.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nm/Otero__CvrExport.json.gz": (
+        "DUPLICATE_UNRESOLVED_DOMINION_JSON",
+        "quarantine_dedup_resolved_zip",
+        (
+            "Unresolved Dominion JSON duplicate of already-resolved "
+            "nm/Otero__CVR_Export_20220120105928.zip."
+        ),
+    ),
+    **{
+        f"raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/pre2024__alcona__CvrExport_{i}.json.gz": (
+            "DUPLICATE_UNRESOLVED_DOMINION_JSON",
+            "quarantine_dedup_resolved_zip",
+            (
+                "Unresolved Dominion JSON duplicate of already-resolved "
+                "mi/pre2024__alcona__AlconaCVR.zip."
+            ),
+        )
+        for i in range(12)
+    },
+    **{
+        f"raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/pre2024__gogebic__CvrExport_{i}.json.gz": (
+            "DUPLICATE_UNRESOLVED_DOMINION_JSON",
+            "quarantine_dedup_resolved_zip",
+            (
+                "Unresolved Dominion JSON duplicate of already-resolved "
+                "mi/pre2024__gogebic__cvr__november_2020__CVR_Export_20220525113228.zip."
+            ),
+        )
+        for i in (3, 7, 10, 11)
+    },
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sheboygan__cvr.csv.gz": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        (
+            "Exact 0-row-diff duplicate of "
+            "wi/Sheboygan__SheboyganNovemberGeneral2020202009150914bdf.cvr.csv.gz."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__orange__Orange_Manifest_and_Batch_Reports_REQUIRES_PASSWORD.zip"
+    ): (
+        "NON_CVR_MANIFEST",
+        "quarantine_exclude_non_cvr",
+        "Batch/container manifest report with zero contest rows.",
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/"
+        "pre2024__trumbull__Trumbull_County_OH_info.zip"
+    ): (
+        "NON_CVR_SUMMARY",
+        "quarantine_exclude_non_cvr",
+        "Summary/metadata CSV bundle; genuine CVR is oh/pre2024__trumbull__cvr.csv.gz.",
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/"
+        "pre2024__clinton__Clinton_CVR_s_2019_to_2022.zip"
+    ): (
+        "NON_CVR_SCANNER_REPORT",
+        "quarantine_exclude_non_cvr",
+        "100% scanner hardware status report with zero contest votes.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz": (
+        "UNMAPPED_VSAP_CODEBOOK",
+        "quarantine_defer_vsap_parser",
+        "Emits only BoxNumber metadata without VSAP CandidateCodes codebook parser (Wave 5).",
+    ),
 }
 
 KNOWN_MANUAL_REVIEW_GATES: dict[str, tuple[str, str, str]] = {
@@ -642,3 +725,26 @@ def _records_from_audit_json(payload: dict[str, Any]) -> list[MirrorFileInput]:
             )
         )
     return records
+
+
+def check_geo_state_consistency(
+    source_r2_key: str,
+    jurisdiction_name: str,
+    *,
+    valid_states: frozenset[str],
+) -> dict[str, str] | None:
+    """Detect archive/path state prefixes conflicting with reported US state jurisdiction."""
+    j_up = str(jurisdiction_name or "").strip().upper()
+    rk_s = str(source_r2_key or "")
+    if j_up not in valid_states:
+        return None
+    dir_states = [
+        seg.upper() for seg in rk_s.split("/")[:-1] if len(seg) == 2 and seg.upper() in valid_states
+    ]
+    if dir_states and dir_states[-1] != j_up:
+        return {
+            "jurisdiction_name": j_up,
+            "expected_dir_state": dir_states[-1],
+            "source_r2_key": rk_s,
+        }
+    return None

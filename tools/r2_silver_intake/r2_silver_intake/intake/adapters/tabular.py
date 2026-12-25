@@ -39,6 +39,48 @@ _SUBTOTAL_EXACT: tuple[str, ...] = (
 )
 _SUBTOTAL_LABEL_RE = _SUBTOTAL_EXACT
 _ASTERISK_SPACER_RE = re.compile(r"^\*+$")
+_PLACEHOLDER_CELL_RE = re.compile(
+    r"^(?:no[\s_]?data(?:[_\s.]*\d+)?|n/?a|null|none|unnamed[:\s_]*\d*)$",
+    re.IGNORECASE,
+)
+_BANNER_PLACEHOLDER_RE = re.compile(
+    r"^(?:no[\s_]?data(?:[_\s.]*\d+)?|unnamed[:\s_]*\d*)$",
+    re.IGNORECASE,
+)
+_NO_DATA_HEADER_RE = re.compile(r"^no[\s_]?data(?:[_\s.]*\d+)?$", re.IGNORECASE)
+_SYNTH_HEADER_RE = re.compile(r"^(?:col_\d+|unnamed:\s*\d+)$", re.IGNORECASE)
+_HEX64_HEADER_RE = re.compile(r"^[0-9a-f]{64}(?:[_\s.-]|$)", re.IGNORECASE)
+_SHA_COMMENT_HEADER_RE = re.compile(r"^#[\s_]*sha[\s_]*256(?:sums?)?\b", re.IGNORECASE)
+_EMAIL_HEADER_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$", re.IGNORECASE)
+_GENERATED_TS_HEADER_RE = re.compile(r"^generated[\s_]+\d{1,2}[/_-]", re.IGNORECASE)
+
+_RLA_AUDIT_REPORT_COLS: frozenset[str] = frozenset(
+    {
+        "audit_board",
+        "discrepancy",
+        "consensus",
+        "re_audit_ballot_comment",
+        "time_of_submission",
+        "choice_per_audit_board",
+        "valid_interpretation",
+        "risk_limit_met",
+        "risk_measurement",
+        "audit_risk_limit",
+        "diluted_margin",
+        "audited_sample_count",
+        "number_of_ballot_cards_audited",
+    }
+)
+_RLA_FILENAME_RE = re.compile(
+    r"(?:auditactivityreport|auditresultsreport|statecoordinatedauditreport|"
+    r"r[12]_(?:activityreport|resultsreport|stategeneral)|"
+    r"nealmcb.*(?:activityreport|resultsreport|auditreport)|"
+    r"summarize_irv)",
+    re.IGNORECASE,
+)
+_RLA_BALLOT_SERIAL_COLS: frozenset[str] = frozenset(
+    {"imprinted_id", "imprintedid", "record_id", "recordid", "db_id", "scanner_id"}
+)
 _DIM_COL_NAME_RE = re.compile(
     r"(?:county|precinct|jurisdiction|candidate|office|party|unnamed|col_\d+)",
     re.I,
@@ -89,7 +131,8 @@ _DOC_SHEET_NAME_RE = re.compile(
     r"documentation|docs?|overview|codebook|notes?|read\s*me|"
     r"data\s*dictionary|dictionary|metadata|glossary|legend|"
     r"definitions?|instructions?|about|cover|contents|table\s*of\s*contents|"
-    r"toc|changelog|revision\s*history|sources?|methodology|footnotes?"
+    r"toc|changelog|revision\s*history|sources?|methodology|footnotes?|"
+    r"information\s+supplied\s+by|example"
     r")(?:$|[\s_\-/])",
     re.I,
 )
@@ -453,6 +496,100 @@ def _cell_str(value: Any) -> str:
     return str(value).strip()
 
 
+def _is_placeholder_cell(value: Any) -> bool:
+    """Return True for empty cells or placeholder tokens like ``No Data`` / ``N/A`` / ``Null``."""
+    s = _cell_str(value)
+    return (not s) or (_PLACEHOLDER_CELL_RE.match(s) is not None)
+
+
+def _is_banner_placeholder_cell(value: Any) -> bool:
+    """Return True for empty/banner-padding cells (``No Data``, ``Unnamed:``), not ``None``."""
+    s = _cell_str(value)
+    return (not s) or (_BANNER_PLACEHOLDER_RE.match(s) is not None)
+
+
+def is_placeholder_header(col: str) -> bool:
+    """Return True when a normalized/raw column name is empty, ``no_data*``, or ``unnamed:*``."""
+    s = str(col or "").strip()
+    return (not s) or (_BANNER_PLACEHOLDER_RE.match(s) is not None)
+
+
+def is_suspect_header_token(col: str) -> bool:
+    """Return True for checksum hex headers, ``# SHA256`` comments, bare emails, or timestamps."""
+    s = str(col or "").strip()
+    if not s:
+        return False
+    return bool(
+        _HEX64_HEADER_RE.match(s)
+        or _SHA_COMMENT_HEADER_RE.match(s)
+        or _EMAIL_HEADER_RE.match(s)
+        or _GENERATED_TS_HEADER_RE.match(s)
+    )
+
+
+def detect_row0_header_inversion(
+    data_cols: Sequence[str],
+    row0: Sequence[Any] | None = None,
+) -> bool:
+    """Return True when banner/placeholder headers displaced real column names into Row 0."""
+    if not data_cols:
+        return False
+    stripped = [str(c).strip() for c in data_cols]
+    if all(_SYNTH_HEADER_RE.match(c) for c in stripped):
+        return False
+    no_data_cnt = sum(1 for c in stripped if _NO_DATA_HEADER_RE.match(c))
+    if no_data_cnt >= 2:
+        return True
+    ph_flags = [is_placeholder_header(c) for c in stripped]
+    ph_ratio = sum(1 for flag in ph_flags if flag) / len(stripped)
+    if row0 is None or (ph_ratio < 0.40 and no_data_cnt == 0):
+        return False
+    r0 = [_cell_str(v) for v in row0]
+    m = min(len(stripped), len(r0))
+    filled_ph_text = sum(
+        1
+        for j in range(m)
+        if ph_flags[j]
+        and not _is_placeholder_cell(r0[j])
+        and not _is_pure_number_cell(r0[j])
+        and len(r0[j]) <= 60
+    )
+    r0_uniq_real = len(
+        {
+            r0[j].lower()
+            for j in range(m)
+            if not _is_placeholder_cell(r0[j]) and not _is_pure_number_cell(r0[j])
+        }
+    )
+    hdr_uniq_real = len(
+        {
+            stripped[j].lower()
+            for j in range(len(stripped))
+            if not ph_flags[j] and not _is_pure_number_cell(stripped[j])
+        }
+    )
+    return filled_ph_text >= 2 and r0_uniq_real >= max(3, hdr_uniq_real * 2)
+
+
+def is_rla_audit_report(columns: Sequence[str], *, source_name: str = "") -> bool:
+    """Return True when columns or filename identify a Risk-Limiting Audit report (never CVR)."""
+    norm_cols = {normalize_policy_col_name(c) for c in columns if normalize_policy_col_name(c)}
+    if len(norm_cols & _RLA_AUDIT_REPORT_COLS) >= 2:
+        return True
+    if source_name and _RLA_FILENAME_RE.search(source_name):
+        if not (norm_cols & {"cast_vote_record", "cvr_number", "cvrnumber"}):
+            return True
+    return False
+
+
+def strip_rla_ballot_serial_cols(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop ballot-serial identifier columns (e.g. ``imprinted_id``) from RLA audit reports."""
+    drop = [c for c in df.columns if normalize_policy_col_name(c) in _RLA_BALLOT_SERIAL_COLS]
+    if not drop:
+        return df
+    return df.drop(columns=drop)
+
+
 def _is_multi_word_sheet_name(sheet_name: str) -> bool:
     return len(re.findall(r"[A-Za-z0-9]+", sheet_name)) >= 2
 
@@ -482,6 +619,8 @@ def classify_excel_sheet_role(
                     populated_cols.add(j)
 
     all_vals = [c for r in non_empty_rows for c in r if c]
+    if all_vals and not any(not _is_placeholder_cell(v) for v in all_vals):
+        return "doc_sheet"
     avg_len = (sum(len(v) for v in all_vals) / float(len(all_vals))) if all_vals else 0.0
     num_count = sum(1 for v in all_vals if _is_pure_number_cell(v))
 
@@ -790,29 +929,41 @@ def _is_parent_merged_header_row(prev: Sequence[str], curr: Sequence[str]) -> bo
     )
 
 
-def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 20) -> int:
+def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 25) -> int:
     """Detect the true table header row in a raw (``header=None``) Excel sheet.
 
-    Scans up to the first ``max_scan_rows`` rows, skipping leading blank rows and
-    single-cell or sparse merged title banner rows when a subsequent row in rows ``0..17``
-    has ``>= 2x`` as many non-empty non-numeric header strings, preferring the densest
-    unique-text header row above data. Walks upward 1..2 rows to retain merged parent
-    header rows with ``>= 2`` aligned/spanning labels.
+    Scans up to ``max_scan_rows`` rows, skipping leading blank rows and title/placeholder
+    banner rows (including ``"No Data"``-padded banners) when a subsequent row has higher
+    real header density/uniqueness. Walks upward 1..2 rows to retain genuine multi-level
+    merged parent headers while rejecting placeholder banners.
     """
     if raw_df.empty:
         return 0
     n_scan = min(int(max_scan_rows), len(raw_df))
-    stats: list[tuple[int, int, int, int]] = []
-    # Tuple per row: (n_non_empty, n_text, n_unique_text, n_numeric)
+    # Tuple per row:
+    # (any_non_empty, n_real_non_empty, n_real_text, n_unique_real_text, n_numeric, ph_ratio)
+    stats: list[tuple[int, int, int, int, int, float]] = []
     for i in range(n_scan):
-        cells = [str(v).strip() if pd.notna(v) else "" for v in raw_df.iloc[i].tolist()]
-        non_empty = [c for c in cells if c]
-        text_cells = [c for c in non_empty if not _is_pure_number_cell(c)]
-        n_non_empty = len(non_empty)
-        n_text = len(text_cells)
-        n_unique_text = len({c.lower() for c in text_cells})
-        n_numeric = n_non_empty - n_text
-        stats.append((n_non_empty, n_text, n_unique_text, n_numeric))
+        cells = [_cell_str(v) for v in raw_df.iloc[i].tolist()]
+        non_empty_all = [c for c in cells if c]
+        real_non_empty = [c for c in non_empty_all if not _is_banner_placeholder_cell(c)]
+        real_text = [c for c in real_non_empty if not _is_pure_number_cell(c)]
+        n_real_non_empty = len(real_non_empty)
+        n_real_text = len(real_text)
+        n_unique_real_text = len({c.lower() for c in real_text})
+        n_numeric = n_real_non_empty - n_real_text
+        ph_in_pop = len(non_empty_all) - n_real_non_empty
+        ph_ratio = (ph_in_pop / float(len(non_empty_all))) if non_empty_all else 1.0
+        stats.append(
+            (
+                len(non_empty_all),
+                n_real_non_empty,
+                n_real_text,
+                n_unique_real_text,
+                n_numeric,
+                ph_ratio,
+            )
+        )
 
     first_non_blank = next((i for i, st in enumerate(stats) if st[0] > 0), None)
     if first_non_blank is None:
@@ -820,46 +971,60 @@ def detect_excel_header_row(raw_df: pd.DataFrame, *, max_scan_rows: int = 20) ->
     if raw_df.shape[1] <= 1 or first_non_blank >= len(raw_df) - 1:
         return first_non_blank
 
-    candidate_end = min(n_scan, 18)
+    candidate_end = min(n_scan, max(18, int(max_scan_rows)))
     if first_non_blank >= candidate_end:
         return first_non_blank
-    max_text_in_window = max(stats[i][1] for i in range(first_non_blank, candidate_end))
-    first_non_empty, first_text, _, _ = stats[first_non_blank]
+    max_real_text = max(stats[i][2] for i in range(first_non_blank, candidate_end))
+    max_unique_real_text = max(stats[i][3] for i in range(first_non_blank, candidate_end))
+    _, first_real_non_empty, first_real_text, first_uniq_real, _, first_ph_ratio = stats[
+        first_non_blank
+    ]
 
-    is_sparse_banner = (first_non_empty <= 1 and max_text_in_window >= 2) or (
-        first_text > 0 and max_text_in_window >= (2 * first_text) and max_text_in_window >= 2
+    is_sparse_banner = (
+        (first_real_non_empty <= 1 and max_real_text >= 2)
+        or (first_real_text > 0 and max_real_text >= (2 * first_real_text) and max_real_text >= 2)
+        or (
+            first_uniq_real <= 2
+            and max_unique_real_text >= (3 * max(first_uniq_real, 1))
+            and max_unique_real_text >= 3
+        )
+        or (first_ph_ratio >= 0.40 and max_unique_real_text >= 2)
     )
     if not is_sparse_banner:
         return first_non_blank
 
-    # Prefer candidate header rows that still have at least one row below them.
+    def _is_banner_cand(i: int) -> bool:
+        _, _, r_txt, r_uniq, _, _ = stats[i]
+        return r_txt >= 2 and (
+            r_txt >= 2 * max(first_real_text, 1)
+            or first_real_non_empty <= 1
+            or r_uniq >= 3 * max(first_uniq_real, 1)
+            or (first_ph_ratio >= 0.40 and r_uniq >= 2)
+        )
+
     last_row_idx = len(raw_df) - 1
     candidates = [
-        i
-        for i in range(first_non_blank, candidate_end)
-        if stats[i][1] >= 2
-        and (stats[i][1] >= 2 * max(first_text, 1) or first_non_empty <= 1)
-        and i < last_row_idx
+        i for i in range(first_non_blank, candidate_end) if _is_banner_cand(i) and i < last_row_idx
     ]
     if not candidates:
-        candidates = [
-            i
-            for i in range(first_non_blank, candidate_end)
-            if stats[i][1] >= 2 and (stats[i][1] >= 2 * max(first_text, 1) or first_non_empty <= 1)
-        ]
+        candidates = [i for i in range(first_non_blank, candidate_end) if _is_banner_cand(i)]
     if not candidates:
         return first_non_blank
 
     hdr_idx = max(
         candidates,
-        key=lambda i: (stats[i][2], stats[i][1], -stats[i][3], -i),
+        key=lambda i: (stats[i][3], stats[i][2], -stats[i][4], -i),
     )
 
     # Walk upward 1..2 rows so merged parent headers (>= 2 aligned/spanning labels)
-    # are never discarded as sparse title banners.
+    # are retained without walking back onto "No Data" placeholder banners.
     for _ in range(2):
         if hdr_idx <= 0:
             break
+        if hdr_idx - 1 < len(stats):
+            _, _, prev_real_txt, _, _, prev_ph_ratio = stats[hdr_idx - 1]
+            if prev_real_txt <= 1 or prev_ph_ratio >= 0.40:
+                break
         prev_cells = [_cell_str(v) for v in raw_df.iloc[hdr_idx - 1].tolist()]
         curr_cells = [_cell_str(v) for v in raw_df.iloc[hdr_idx].tolist()]
         if _is_parent_merged_header_row(prev_cells, curr_cells):
@@ -898,6 +1063,29 @@ def _is_excel_headerless_form_row(
         if next_first and _NUMBERED_FORM_ITEM_RE.match(next_first):
             return True
         if any(_is_pure_number_cell(c) and not _is_year_header_token(c) for c in hdr_cells if c):
+            return True
+    if (
+        next_cells is not None
+        and len(hdr_cells) >= 4
+        and sum(1 for c in hdr_cells if c) == 3
+        and not any(c.strip().lower() in _SEMANTIC_HEADER_TOKENS for c in hdr_cells if c)
+    ):
+        m_3 = min(len(hdr_cells), len(next_cells))
+        has_repeated_literal = any(
+            hdr_cells[i]
+            and not _is_pure_number_cell(hdr_cells[i])
+            and not _is_placeholder_cell(hdr_cells[i])
+            and hdr_cells[i] == next_cells[i]
+            for i in range(m_3)
+        )
+        has_matched_non_year_num = any(
+            _is_pure_number_cell(hdr_cells[k])
+            and not _is_year_header_token(hdr_cells[k])
+            and _is_pure_number_cell(next_cells[k])
+            and not _is_year_header_token(next_cells[k])
+            for k in range(m_3)
+        )
+        if has_repeated_literal and has_matched_non_year_num:
             return True
     return is_headerless_first_row(hdr_cells, row1=next_cells)
 
@@ -988,12 +1176,15 @@ def _normalize_excel_sheet_with_stats(
             ),
         )
 
-    # Drop trailing/phantom Unnamed columns that are blank or asterisk-spacer-only (e.g. ``****``).
+    # Drop trailing/phantom Unnamed or "No Data" columns holding only blanks/placeholders/spacers.
     keep_cols: list[str] = []
     for col in data.columns:
-        if str(col).startswith("Unnamed:"):
-            non_empty = [c for c in (_cell_str(v) for v in data[col].tolist()) if c]
-            if not non_empty or all(_ASTERISK_SPACER_RE.match(c) for c in non_empty):
+        col_s = str(col).strip()
+        if col_s.startswith("Unnamed:") or _NO_DATA_HEADER_RE.match(col_s):
+            vals = [_cell_str(v) for v in data[col].tolist()]
+            if not any(
+                v and not _is_placeholder_cell(v) and not _ASTERISK_SPACER_RE.match(v) for v in vals
+            ):
                 continue
         keep_cols.append(col)
     if keep_cols and len(keep_cols) < len(data.columns):
