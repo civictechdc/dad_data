@@ -48,7 +48,9 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    ARCHIVE_COMPLETION_MANIFEST_VERSION,
     CsvStreamResult,
+    _resolve_manifest_artifact_path,
     adapter_parser_version,
     add_selective_replay_args,
     archive_completion_manifest_path,
@@ -1679,6 +1681,8 @@ def extract_cvr_archive(
                 "category": "cvr",
                 "status": "skipped",
                 "reason": "oversized_pdf_cvr_skipped",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
         try:
@@ -3994,15 +3998,25 @@ def _verify_manifest_artifacts_fresh(
     if not raw_arts:
         return [] if int(manifest.get("processed_members") or 0) > 0 else None
 
+    manifest_excl_raw = manifest.get("excluded_input_sha256")
+    manifest_excl: dict[str, str] | None = None
+    if isinstance(manifest_excl_raw, Mapping):
+        manifest_excl = {
+            str(k).strip(): str(v).strip().lower() for k, v in manifest_excl_raw.items()
+        }
+
     verified_arts: list[dict[str, Any]] = []
     for art in raw_arts:
         if not isinstance(art, Mapping):
             return None
-        skey = str(art.get("silver_r2_key") or "").strip()
-        rel = skey.removeprefix("silver/v1/")
-        if not rel:
+        resolved = _resolve_manifest_artifact_path(
+            silver_root,
+            art,
+            visibility="public",
+        )
+        if resolved is None:
             return None
-        pq_f = silver_root / rel
+        skey, _norm_rel, pq_f = resolved
         rec_f = receipt_path_for(pq_f)
         if not pq_f.is_file() or not rec_f.is_file():
             return None
@@ -4016,6 +4030,18 @@ def _verify_manifest_artifacts_fresh(
         if not isinstance(actual_shas, Mapping):
             return None
         norm_actual = {str(ak): str(av).strip().lower() for ak, av in actual_shas.items()}
+        rec_excl_raw = rec_data.get("excluded_input_sha256")
+        rec_excl: dict[str, str] | None = None
+        if rec_excl_raw is not None:
+            if not isinstance(rec_excl_raw, Mapping):
+                return None
+            rec_excl = {str(ek).strip(): str(ev).strip().lower() for ek, ev in rec_excl_raw.items()}
+            if any(not ek or not ev for ek, ev in rec_excl.items()):
+                return None
+            if manifest_excl is not None and not all(
+                manifest_excl.get(ek) == ev for ek, ev in rec_excl.items()
+            ):
+                return None
         if skey in _SHARED_CANVASS_PDF_KEYS:
             prefix = f"{archive.base_key}::"
             if not any(k.startswith(prefix) for k in norm_actual):
@@ -4027,12 +4053,147 @@ def _verify_manifest_artifacts_fresh(
         if not is_output_fresh(
             pq_f,
             expected_raw_shas=norm_actual,
+            expected_excluded_sha256=rec_excl,
             parser_version=exp_pver,
             visibility="public",
         ):
             return None
         verified_arts.append(_artifact_record_from_disk(pq_f, silver_root))
     return verified_arts
+
+
+def _refresh_untouched_shared_canvass_manifests(
+    stage_dir: Path,
+    *,
+    silver_root: Path,
+    flushed_pdf_keys: set[str],
+    already_handled_paths: set[Path],
+) -> None:
+    """Refresh untouched canvass manifests after selective replay updates shared PDF Parquets."""
+    manifests_dir = stage_dir / "_completion_manifests"
+    if not manifests_dir.is_dir() or not flushed_pdf_keys:
+        return
+
+    # Read raw_sha256 keys from each flushed shared PDF receipt once.
+    flushed_receipt_keys: dict[str, set[str]] = {}
+    for skey in flushed_pdf_keys:
+        resolved = _resolve_manifest_artifact_path(
+            silver_root,
+            {"silver_r2_key": skey},
+            visibility="public",
+        )
+        if resolved is None:
+            continue
+        _ckey, _rel, pq_f = resolved
+        if not pq_f.is_file() or not receipt_path_for(pq_f).is_file():
+            continue
+        try:
+            rec = verify_parquet_receipt(pq_f)
+        except Exception:
+            continue
+        raw_map = rec.get("raw_input_sha256")
+        if raw_map is None:
+            raw_map = rec.get("raw_sha256")
+        if isinstance(raw_map, Mapping):
+            flushed_receipt_keys[skey] = {str(k) for k in raw_map}
+
+    if not flushed_receipt_keys:
+        return
+
+    for mpath in sorted(manifests_dir.glob("*.complete.json")):
+        if mpath.resolve() in already_handled_paths:
+            continue
+        try:
+            doc = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (
+            not isinstance(doc, dict)
+            or doc.get("manifest_version") != ARCHIVE_COMPLETION_MANIFEST_VERSION
+            or doc.get("category") != "canvass"
+            or doc.get("visibility") != "public"
+        ):
+            continue
+        raw_arts = doc.get("artifacts")
+        if not isinstance(raw_arts, list) or not raw_arts:
+            continue
+        referenced_shared = [
+            str(a.get("silver_r2_key") or "")
+            for a in raw_arts
+            if isinstance(a, Mapping) and str(a.get("silver_r2_key") or "") in flushed_receipt_keys
+        ]
+        if not referenced_shared:
+            continue
+        m_base_key = str(doc.get("base_key") or "").strip()
+        if not m_base_key:
+            continue
+        prefix = f"{m_base_key}::"
+        # Require untouched archive's rows to still exist in every referenced flushed PDF receipt.
+        if not all(
+            any(k.startswith(prefix) for k in flushed_receipt_keys[skey])
+            for skey in referenced_shared
+        ):
+            continue
+        # Fail closed: verify every non-shared artifact on disk matches its recorded hash & size.
+        non_shared_ok = True
+        for art in raw_arts:
+            if not isinstance(art, Mapping):
+                non_shared_ok = False
+                break
+            skey = str(art.get("silver_r2_key") or "")
+            if skey in flushed_receipt_keys:
+                continue
+            resolved = _resolve_manifest_artifact_path(
+                silver_root,
+                art,
+                visibility="public",
+            )
+            if resolved is None:
+                non_shared_ok = False
+                break
+            _ckey, _rel, pq_f = resolved
+            if not pq_f.is_file() or not receipt_path_for(pq_f).is_file():
+                non_shared_ok = False
+                break
+            exp_bytes = art.get("parquet_bytes")
+            exp_sha = str(art.get("parquet_sha256") or "").strip().lower()
+            if (
+                isinstance(exp_bytes, bool)
+                or not isinstance(exp_bytes, int)
+                or not HEX_SHA256_RE.match(exp_sha)
+            ):
+                non_shared_ok = False
+                break
+            try:
+                actual_sha, _actual_md5, actual_bytes = sha256_and_md5_file(pq_f)
+                if int(actual_bytes) != exp_bytes or actual_sha.lower() != exp_sha:
+                    non_shared_ok = False
+                    break
+                verify_parquet_receipt(pq_f)
+            except Exception:
+                non_shared_ok = False
+                break
+        if not non_shared_ok:
+            continue
+        try:
+            write_archive_completion_manifest(
+                mpath,
+                base_key=m_base_key,
+                category="canvass",
+                raw_sha256=doc["raw_sha256"],
+                parser_version=str(doc.get("parser_version") or ""),
+                visibility="public",
+                silver_v1_root=silver_root,
+                artifacts=raw_arts,
+                skipped_members_by_reason=doc.get("skipped_members_by_reason"),
+                processed_members=int(doc.get("processed_members") or 0),
+                skipped_members=int(doc.get("skipped_members") or 0),
+                excluded_input_sha256=doc.get("excluded_input_sha256"),
+                excluded_input_reasons=doc.get("excluded_input_reasons"),
+                extra_meta=doc.get("extra_meta"),
+            )
+        except Exception:
+            continue
 
 
 def _write_chunked_completion_manifest(
@@ -4309,8 +4470,7 @@ def run_chunked_normalization(
                 archive_reports.append(rep)
             except Exception as exc:
                 failed_count += 1
-                # Strip any accidental local paths from error string before recording in catalog.
-                err_msg = re.sub(r"/(?:Users|home|private/tmp|tmp)/\S+", "<REDACTED>", str(exc))
+                err_msg = redact_error(exc, max_len=180)
                 archive_reports.append(
                     {
                         "base_key": archive.base_key,
@@ -4318,7 +4478,9 @@ def run_chunked_normalization(
                         "part_count": len(archive.parts),
                         "total_bytes": archive.total_bytes,
                         "status": "error",
-                        "error": f"{type(exc).__name__}:{err_msg[:180]}",
+                        "error": f"{type(exc).__name__}:{err_msg}",
+                        "skipped_members": 0,
+                        "skipped_members_by_reason": {},
                         "artifacts": [],
                     }
                 )
@@ -4346,13 +4508,14 @@ def run_chunked_normalization(
         pdf_arts_by_key = {str(a["silver_r2_key"]): a for a in pdf_arts}
         sum_art = pdf_arts_by_key.get("silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet")
         tbl_art = pdf_arts_by_key.get("silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet")
+        handled_manifest_paths: set[Path] = set()
         for archive, rep, raw_sha256, has_pdf_tables in pending_canvass_manifests:
             manifest_arts = list(rep.get("artifacts") or [])
             if sum_art is not None:
                 manifest_arts.append(sum_art)
             if has_pdf_tables and tbl_art is not None:
                 manifest_arts.append(tbl_art)
-            _write_chunked_completion_manifest(
+            written_mp = _write_chunked_completion_manifest(
                 archive,
                 stage_dir=stage_dir,
                 part_shas=_archive_part_sha_map(archive),
@@ -4362,10 +4525,12 @@ def run_chunked_normalization(
                 skipped_members_by_reason=dict(rep.get("skipped_members_by_reason") or {}),
                 reassembled_sha256=raw_sha256,
             )
+            if written_mp is not None:
+                handled_manifest_paths.add(written_mp.resolve())
         # Refresh resumed canvass manifests whose shared PDF accumulator parquet legitimately grew.
         for archive, old_manifest in resumed_canvass_shared:
             refreshed_arts = list(old_manifest.get("artifacts") or [])
-            _write_chunked_completion_manifest(
+            written_mp = _write_chunked_completion_manifest(
                 archive,
                 stage_dir=stage_dir,
                 part_shas=_archive_part_sha_map(archive),
@@ -4376,6 +4541,17 @@ def run_chunked_normalization(
                 reassembled_sha256=str(
                     (old_manifest.get("extra_meta") or {}).get("reassembled_sha256") or ""
                 ),
+            )
+            if written_mp is not None:
+                handled_manifest_paths.add(written_mp.resolve())
+        # Also refresh untouched sibling canvass manifests during selective replay so they aren't
+        # falsely invalidated when the shared PDF Parquet grows with another cluster/archive.
+        if resume or only_stale:
+            _refresh_untouched_shared_canvass_manifests(
+                stage_dir,
+                silver_root=silver_root,
+                flushed_pdf_keys=set(pdf_arts_by_key.keys()) & _SHARED_CANVASS_PDF_KEYS,
+                already_handled_paths=handled_manifest_paths,
             )
 
     # Deduplicate artifact listing by silver_r2_key (preserving latest).

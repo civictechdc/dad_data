@@ -17,6 +17,7 @@ import pytest
 from r2_silver_intake.cli import assert_no_private_leaks
 from r2_silver_intake.cli._runner_common import (
     ARCHIVE_COMPLETION_MANIFEST_VERSION,
+    _resolve_manifest_artifact_path,
     adapter_parser_version,
     archive_completion_manifest_path,
     is_output_fresh,
@@ -25,11 +26,15 @@ from r2_silver_intake.cli._runner_common import (
     write_archive_completion_manifest,
 )
 from r2_silver_intake.cli.normalize_r2_chunked import (
+    ChunkedArchive,
+    ChunkPart,
     _summarize_skipped_members,
+    _verify_manifest_artifacts_fresh,
+    extract_cvr_archive,
     group_and_filter_chunked_archives,
     run_chunked_normalization,
 )
-from r2_silver_intake.common import receipt_path_for
+from r2_silver_intake.common import ENCLAVE_CLASSIFICATION, receipt_path_for
 from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 from r2_silver_intake.intake.writers import (
@@ -775,3 +780,571 @@ def test_s4_no_bare_private_restricted_license_literal_in_normalize_r2_chunked()
     assert admitted == []
     assert len(excluded) == 1
     assert excluded[0]["reason"] == PRIVATE_RESTRICTED_LICENSE
+
+
+# ---------------------------------------------------------------------------
+# Review Regression Tests (Findings 1-5)
+# ---------------------------------------------------------------------------
+
+
+def test_finding1_manifest_artifact_path_rejects_traversal_mismatch_and_prefix_fabrication(
+    tmp_path: Path,
+) -> None:
+    stage_dir = tmp_path / "stage"
+    pub_root = stage_dir / "silver" / "v1"
+    priv_root = stage_dir / "silver_private" / "v1"
+    pub_pq = pub_root / "tabular" / "chunk_other_ok.parquet"
+    priv_pq = priv_root / "tabular" / "chunk_priv_ok.parquet"
+    sha_p = "a" * 64
+    pver = adapter_parser_version("chunked_other")
+
+    write_silver_parquet(
+        pd.DataFrame({"county": ["Adams"], "votes": ["10"]}),
+        pub_pq,
+        expected_columns=["county", "votes"],
+        source_urls=["r2://bucket/raw/other/ok.zip"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/other/ok.zip.part000": sha_p},
+        visibility="public",
+        parser_version=adapter_parser_version("chunked_tabular"),
+        adapter_id="chunked_tabular",
+        silver_r2_key="silver/v1/tabular/chunk_other_ok.parquet",
+    )
+    write_silver_parquet(
+        pd.DataFrame({"county": ["Adams"], "votes": ["10"]}),
+        priv_pq,
+        expected_columns=["county", "votes"],
+        source_urls=["r2://bucket/raw/private/ok.zip"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/private/ok.zip.part000": sha_p},
+        visibility="private",
+        parser_version=adapter_parser_version("chunked_tabular"),
+        adapter_id="chunked_tabular",
+        silver_r2_key="silver_private/v1/tabular/chunk_priv_ok.parquet",
+    )
+
+    # Traversal silver_r2_key alongside clean relative_path MUST fail closed!
+    bad_entries = [
+        {
+            "relative_path": "tabular/chunk_other_ok.parquet",
+            "silver_r2_key": "silver/v1/../../evil.parquet",
+        },
+        {
+            "relative_path": "tabular/chunk_other_ok.parquet",
+            "silver_r2_key": "silver/v1/tabular/different.parquet",
+        },
+        {
+            "relative_path": "tabular/chunk_other_ok.parquet",
+            "silver_r2_key": "silver_private/v1/tabular/chunk_other_ok.parquet",
+        },
+    ]
+    for bad in bad_entries:
+        assert _resolve_manifest_artifact_path(pub_root, bad, visibility="public") is None
+        with pytest.raises(ValueError, match="Cannot resolve artifact"):
+            write_archive_completion_manifest(
+                archive_completion_manifest_path(stage_dir, "bad"),
+                base_key="raw/other/ok.zip",
+                category="other",
+                raw_sha256={"raw/other/ok.zip.part000": sha_p},
+                parser_version=pver,
+                visibility="public",
+                silver_v1_root=pub_root,
+                artifacts=[bad],
+            )
+
+    # Private manifest with only relative_path MUST emit silver_private/v1/ (never silver/v1/).
+    priv_mpath = archive_completion_manifest_path(stage_dir, "priv_ok")
+    write_archive_completion_manifest(
+        priv_mpath,
+        base_key="raw/private/ok.zip",
+        category="other",
+        raw_sha256={"raw/private/ok.zip.part000": sha_p},
+        parser_version=pver,
+        visibility="private",
+        silver_v1_root=priv_root,
+        artifacts=[{"relative_path": "tabular/chunk_priv_ok.parquet"}],
+    )
+    priv_doc = json.loads(priv_mpath.read_text(encoding="utf-8"))
+    assert priv_doc["artifacts"][0]["silver_r2_key"] == (
+        "silver_private/v1/tabular/chunk_priv_ok.parquet"
+    )
+    assert (
+        load_verified_archive_completion_manifest(
+            priv_mpath,
+            base_key="raw/private/ok.zip",
+            raw_sha256={"raw/private/ok.zip.part000": sha_p},
+            parser_version=pver,
+            visibility="private",
+            silver_v1_root=priv_root,
+        )
+        is not None
+    )
+
+    # Tampered silver_r2_key in manifest on disk MUST fail closed on load & fresh check.
+    pub_mpath = archive_completion_manifest_path(stage_dir, "pub_ok")
+    write_archive_completion_manifest(
+        pub_mpath,
+        base_key="raw/other/ok.zip",
+        category="other",
+        raw_sha256={"raw/other/ok.zip.part000": sha_p},
+        parser_version=pver,
+        visibility="public",
+        silver_v1_root=pub_root,
+        artifacts=[{"silver_r2_key": "silver/v1/tabular/chunk_other_ok.parquet"}],
+    )
+    tampered = json.loads(pub_mpath.read_text(encoding="utf-8"))
+    tampered["artifacts"][0]["silver_r2_key"] = "silver/v1/../../escape.parquet"
+    pub_mpath.write_text(json.dumps(tampered), encoding="utf-8")
+    assert (
+        load_verified_archive_completion_manifest(
+            pub_mpath,
+            base_key="raw/other/ok.zip",
+            raw_sha256={"raw/other/ok.zip.part000": sha_p},
+            parser_version=pver,
+            visibility="public",
+            silver_v1_root=pub_root,
+        )
+        is None
+    )
+    arch = ChunkedArchive(
+        base_key="raw/other/ok.zip",
+        slug="pub_ok",
+        category="other",
+        source_group="grp",
+        source_trust="official_or_primary",
+        parts=(
+            ChunkPart(
+                r2_key="raw/other/ok.zip.part000",
+                part_index=0,
+                stored_bytes=10,
+                sha256=sha_p,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="tabular",
+                source_group="grp",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=10,
+    )
+    assert (
+        _verify_manifest_artifacts_fresh(
+            tampered, arch, pub_root, {"raw/other/ok.zip.part000": sha_p}
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "forbidden_token",
+    [
+        PRIVATE_RESTRICTED_LICENSE,
+        "silver_private/v1/voters.parquet",
+        ENCLAVE_CLASSIFICATION,
+        "private_enclave_restricted",
+    ],
+)
+def test_finding2_public_receipts_and_manifests_reject_private_enclave_tokens(
+    tmp_path: Path,
+    forbidden_token: str,
+) -> None:
+    df = pd.DataFrame({"county": ["Adams"], "votes": ["10"]})
+    sha_a = "1" * 64
+    sha_b = "2" * 64
+    pver = adapter_parser_version("tabular")
+
+    # 1. Public write_silver_parquet rejects forbidden tokens in excluded_input_reasons & keys.
+    out_pq = tmp_path / "silver" / "v1" / "tabular" / "blocked.parquet"
+    with pytest.raises(ValueError, match="Forbidden private/enclave token"):
+        write_silver_parquet(
+            df,
+            out_pq,
+            expected_columns=["county", "votes"],
+            source_urls=["r2://bucket/raw/a.csv"],
+            entity_grain="voter_aggregate",
+            raw_sha256={"raw/a.csv": sha_a},
+            excluded_input_sha256={"raw/b.csv": sha_b},
+            excluded_input_reasons={"raw/b.csv": f"blocked:{forbidden_token}"},
+            visibility="public",
+            parser_version=pver,
+            adapter_id="tabular",
+        )
+    assert not out_pq.exists()
+
+    with pytest.raises(ValueError, match="Forbidden private/enclave token"):
+        write_silver_parquet(
+            df,
+            out_pq,
+            expected_columns=["county", "votes"],
+            source_urls=["r2://bucket/raw/a.csv"],
+            entity_grain="voter_aggregate",
+            raw_sha256={"raw/a.csv": sha_a},
+            excluded_input_sha256={f"key/{forbidden_token}": sha_b},
+            visibility="public",
+            parser_version=pver,
+            adapter_id="tabular",
+        )
+    assert not out_pq.exists()
+
+    # 2. Public write_archive_completion_manifest rejects the same forbidden tokens before write.
+    clean_pq = tmp_path / "silver" / "v1" / "tabular" / "clean.parquet"
+    write_silver_parquet(
+        df,
+        clean_pq,
+        expected_columns=["county", "votes"],
+        source_urls=["r2://bucket/raw/a.csv"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/a.csv": sha_a},
+        visibility="public",
+        parser_version=pver,
+        adapter_id="tabular",
+        silver_r2_key="silver/v1/tabular/clean.parquet",
+    )
+    mpath = archive_completion_manifest_path(tmp_path, "pub_blocked")
+    with pytest.raises(ValueError, match="Forbidden private/enclave token"):
+        write_archive_completion_manifest(
+            mpath,
+            base_key="raw/other/a.zip",
+            category="other",
+            raw_sha256={"raw/other/a.zip.part000": sha_a},
+            parser_version=pver,
+            visibility="public",
+            silver_v1_root=tmp_path / "silver" / "v1",
+            artifacts=[{"silver_r2_key": "silver/v1/tabular/clean.parquet"}],
+            excluded_input_sha256={"raw/b.csv": sha_b},
+            excluded_input_reasons={"raw/b.csv": forbidden_token},
+        )
+    assert not mpath.exists()
+
+    # 3. Private visibility still allows enclave/restricted markers in excluded_input_reasons.
+    priv_pq = tmp_path / "silver_private" / "v1" / "tabular" / "priv_ok.parquet"
+    write_silver_parquet(
+        df,
+        priv_pq,
+        expected_columns=["county", "votes"],
+        source_urls=["r2://bucket/raw/a.csv"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/a.csv": sha_a},
+        excluded_input_sha256={"raw/b.csv": sha_b},
+        excluded_input_reasons={"raw/b.csv": forbidden_token},
+        visibility="private",
+        parser_version=pver,
+        adapter_id="tabular",
+        silver_r2_key="silver_private/v1/tabular/priv_ok.parquet",
+    )
+    assert priv_pq.is_file()
+
+
+def test_finding3_overlapping_keys_empty_raw_and_verify_manifest_with_excluded_inputs(
+    tmp_path: Path,
+) -> None:
+    stage_dir = tmp_path / "stage"
+    silver_root = stage_dir / "silver" / "v1"
+    pq_p = silver_root / "tabular" / "chunk_other_mix.parquet"
+    sha_a = "1" * 64
+    sha_b = "2" * 64
+    sha_tamper = "9" * 64
+    pver_tab = adapter_parser_version("chunked_tabular")
+    pver_arch = adapter_parser_version("chunked_other")
+
+    write_silver_parquet(
+        pd.DataFrame({"county": ["Adams"], "votes": ["10"]}),
+        pq_p,
+        expected_columns=["county", "votes"],
+        source_urls=["r2://bucket/raw/other/mix.zip"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/other/mix.zip.part000": sha_a},
+        excluded_input_sha256={"raw/other/mix.zip::pii.csv": sha_b},
+        excluded_input_reasons={"raw/other/mix.zip::pii.csv": "pii_col_gate"},
+        visibility="public",
+        parser_version=pver_tab,
+        adapter_id="chunked_tabular",
+        silver_r2_key="silver/v1/tabular/chunk_other_mix.parquet",
+    )
+
+    # 1. Valid Parquet with excluded_input_sha256 MUST NOT falsely invalidate in
+    #    _verify_manifest_artifacts_fresh!
+    mpath = archive_completion_manifest_path(stage_dir, "mix")
+    write_archive_completion_manifest(
+        mpath,
+        base_key="raw/other/mix.zip",
+        category="other",
+        raw_sha256={"raw/other/mix.zip.part000": sha_a},
+        parser_version=pver_arch,
+        visibility="public",
+        silver_v1_root=silver_root,
+        artifacts=[{"silver_r2_key": "silver/v1/tabular/chunk_other_mix.parquet"}],
+        excluded_input_sha256={"raw/other/mix.zip::pii.csv": sha_b},
+    )
+    loaded = load_verified_archive_completion_manifest(
+        mpath,
+        base_key="raw/other/mix.zip",
+        raw_sha256={"raw/other/mix.zip.part000": sha_a},
+        parser_version=pver_arch,
+        visibility="public",
+        silver_v1_root=silver_root,
+        expected_excluded_sha256={"raw/other/mix.zip::pii.csv": sha_b},
+    )
+    assert loaded is not None
+    arch = ChunkedArchive(
+        base_key="raw/other/mix.zip",
+        slug="mix",
+        category="other",
+        source_group="grp",
+        source_trust="official_or_primary",
+        parts=(
+            ChunkPart(
+                r2_key="raw/other/mix.zip.part000",
+                part_index=0,
+                stored_bytes=10,
+                sha256=sha_a,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="tabular",
+                source_group="grp",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=10,
+    )
+    verified_arts = _verify_manifest_artifacts_fresh(
+        loaded, arch, silver_root, {"raw/other/mix.zip.part000": sha_a}
+    )
+    assert verified_arts is not None
+    assert len(verified_arts) == 1
+
+    # 2. Overlapping key between raw_sha256 and excluded_input_sha256 -> MUST fail closed!
+    rec_p = receipt_path_for(pq_p)
+    orig_rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    overlap_rec = dict(orig_rec)
+    overlap_rec["raw_input_sha256"] = {"raw/other/mix.zip.part000": sha_tamper}
+    overlap_rec["raw_sha256"] = {"raw/other/mix.zip.part000": sha_tamper}
+    overlap_rec["excluded_input_sha256"] = {"raw/other/mix.zip.part000": sha_a}
+    rec_p.write_text(json.dumps(overlap_rec), encoding="utf-8")
+    assert not is_output_fresh(
+        pq_p,
+        expected_raw_shas={"raw/other/mix.zip.part000": sha_a},
+        parser_version=pver_tab,
+        visibility="public",
+    )
+
+    # 3. Empty value in raw_sha256 -> MUST fail closed!
+    empty_val_rec = dict(orig_rec)
+    empty_val_rec["raw_input_sha256"] = {"raw/other/mix.zip.part000": ""}
+    empty_val_rec["raw_sha256"] = {"raw/other/mix.zip.part000": ""}
+    empty_val_rec.pop("excluded_input_sha256", None)
+    rec_p.write_text(json.dumps(empty_val_rec), encoding="utf-8")
+    assert not is_output_fresh(
+        pq_p,
+        expected_raw_shas={"raw/other/mix.zip.part000": sha_a},
+        parser_version=pver_tab,
+        visibility="public",
+    )
+
+    # 4. Empty raw_sha256 satisfied solely by excluded_input_sha256 when expected_excluded is None
+    #    -> MUST fail closed!
+    empty_raw_rec = dict(orig_rec)
+    empty_raw_rec["raw_input_sha256"] = {}
+    empty_raw_rec["raw_sha256"] = {}
+    empty_raw_rec["excluded_input_sha256"] = {"raw/other/mix.zip::pii.csv": sha_b}
+    rec_p.write_text(json.dumps(empty_raw_rec), encoding="utf-8")
+    assert not is_output_fresh(
+        pq_p,
+        expected_raw_shas={"raw/other/mix.zip::pii.csv": sha_b},
+        parser_version=pver_tab,
+        visibility="public",
+    )
+
+    # Same overlapping-key & empty-raw checks on load_verified_archive_completion_manifest!
+    rec_p.write_text(json.dumps(orig_rec), encoding="utf-8")
+    m_doc = json.loads(mpath.read_text(encoding="utf-8"))
+    m_overlap = dict(m_doc)
+    m_overlap["raw_sha256"] = {"raw/other/mix.zip.part000": sha_tamper}
+    m_overlap["excluded_input_sha256"] = {"raw/other/mix.zip.part000": sha_a}
+    mpath.write_text(json.dumps(m_overlap), encoding="utf-8")
+    assert (
+        load_verified_archive_completion_manifest(
+            mpath,
+            base_key="raw/other/mix.zip",
+            raw_sha256={"raw/other/mix.zip.part000": sha_a},
+            parser_version=pver_arch,
+            visibility="public",
+            silver_v1_root=silver_root,
+        )
+        is None
+    )
+
+
+def test_finding4_selective_replay_refreshes_untouched_sibling_canvass_pdf_manifests(
+    tmp_path: Path,
+) -> None:
+    """Run 1 (A+B) -> Run 2 (--clusters grp_b --only-stale) -> Run 3 (full --only-stale): 0 dl."""
+
+    def _make_pdf_tar(member_name: str, pdf_bytes: bytes) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo(member_name)
+            ti.size = len(pdf_bytes)
+            tf.addfile(ti, io.BytesIO(pdf_bytes))
+        return buf.getvalue()
+
+    def _fake_extract_pdf(
+        _path: Path,
+        *,
+        source_r2_key: str,
+        source_sha256: str,
+        source_group: str,
+        source_trust: str,
+        **_kw: object,
+    ) -> PdfExtractionResult:
+        return PdfExtractionResult(
+            summary={
+                "source_r2_key": source_r2_key,
+                "source_sha256": source_sha256,
+                "source_group": source_group,
+                "source_trust": source_trust,
+                "doc_category": "canvass_or_reconciliation",
+                "page_count": 1,
+                "extracted_pages": 1,
+                "mean_chars_per_page": 200.0,
+                "needs_ocr": False,
+                "pii_flagged": False,
+                "detected_years_json": "[2024]",
+                "table_rows_extracted": 0,
+                "title_preview": f"Canvass {source_group}",
+                "extractor_version": "pdf_tables@1.0.0",
+                "extractor_tool": "pdftotext",
+            },
+            table_rows=[],
+            needs_ocr=False,
+            pii_flagged=False,
+        )
+
+    r_a, b_a = _split_into_part_records(
+        "raw/canvass/az_2024_a_tier20.tar.gz",
+        _make_pdf_tar("reports/a.pdf", b"%PDF-1.4\n%A-v1\n%%EOF\n"),
+        n_parts=2,
+        source_group="grp_a",
+    )
+    r_b_v1, b_b_v1 = _split_into_part_records(
+        "raw/canvass/az_2024_b_tier20.tar.gz",
+        _make_pdf_tar("reports/b.pdf", b"%PDF-1.4\n%B-v1\n%%EOF\n"),
+        n_parts=2,
+        source_group="grp_b",
+    )
+    r_b_v2, b_b_v2 = _split_into_part_records(
+        "raw/canvass/az_2024_b_tier20.tar.gz",
+        _make_pdf_tar("reports/b.pdf", b"%PDF-1.4\n%B-v2-updated\n%%EOF\n"),
+        n_parts=2,
+        source_group="grp_b",
+    )
+
+    stage = tmp_path / "stage"
+    with patch(
+        "r2_silver_intake.cli.normalize_r2_chunked.extract_pdf_document",
+        side_effect=_fake_extract_pdf,
+    ):
+        # Run 1: full run over A + B.
+        client1 = _FakeR2Client({**b_a, **b_b_v1})
+        cat1 = run_chunked_normalization(
+            r_a + r_b_v1,
+            client=client1,  # type: ignore[arg-type]
+            stage_dir=stage,
+            categories=["canvass"],
+            min_free_gib=0.01,
+            keep_local=True,
+        )
+        assert cat1["summary"]["processed_archives"] == 2
+
+        # Run 2: selective replay of ONLY grp_b (with updated raw bytes -> rewrites shared PDF).
+        client2 = _FakeR2Client({**b_a, **b_b_v2})
+        cat2 = run_chunked_normalization(
+            r_a + r_b_v2,
+            client=client2,  # type: ignore[arg-type]
+            stage_dir=stage,
+            categories=["canvass"],
+            min_free_gib=0.01,
+            keep_local=True,
+            only_stale=True,
+            allowed_clusters=("grp_b",),
+        )
+        assert cat2["summary"]["processed_archives"] == 1
+        assert len(client2.download_calls) == 2
+
+        # Run 3: full unfiltered --only-stale over A + B -> BOTH cleanly resumed (0 downloads!).
+        client3 = _FakeR2Client({**b_a, **b_b_v2})
+        cat3 = run_chunked_normalization(
+            r_a + r_b_v2,
+            client=client3,  # type: ignore[arg-type]
+            stage_dir=stage,
+            categories=["canvass"],
+            min_free_gib=0.01,
+            keep_local=True,
+            only_stale=True,
+        )
+        assert cat3["summary"]["resumed_archives"] == 2
+        assert cat3["summary"]["processed_archives"] == 0
+        assert client3.download_calls == []
+
+
+def test_finding5_oversized_pdf_cvr_and_error_report_include_skip_observability(
+    tmp_path: Path,
+) -> None:
+    # 1. oversized_pdf_cvr_skipped return site includes skipped_members & skipped_members_by_reason.
+    pdf_path = tmp_path / "huge_cvr.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    arch = ChunkedArchive(
+        base_key="raw/cvr/huge_cvr.pdf",
+        slug="huge_cvr",
+        category="cvr",
+        source_group="cvr_grp",
+        source_trust="official_or_primary",
+        parts=(),
+        total_bytes=1024,
+    )
+    with patch("r2_silver_intake.cli.normalize_r2_chunked.MAX_PDF_CVR_BYTES", 4):
+        rep = extract_cvr_archive(
+            arch,
+            pdf_path,
+            "a" * 64,
+            tmp_root=tmp_path,
+            stage_dir=tmp_path / "stage",
+            client=None,
+            bucket="bucket",
+            upload=False,
+            keep_local=True,
+            extra_quarantine={},
+        )
+    assert rep["reason"] == "oversized_pdf_cvr_skipped"
+    assert rep["skipped_members"] == 0
+    assert rep["skipped_members_by_reason"] == {}
+
+    # 2. run_chunked_normalization error report includes skipped_members* and redacts host paths.
+    rows, blobs = _split_into_part_records(
+        "raw/other/fail_test.csv",
+        b"county,votes\nAdams,1\n",
+        n_parts=1,
+    )
+    leaked_err = RuntimeError("boom at " + "/" + "var/folders" + "/xx/secret_file.csv")
+    client = _FakeR2Client(blobs)
+    with patch(
+        "r2_silver_intake.cli.normalize_r2_chunked.extract_other_archive",
+        side_effect=leaked_err,
+    ):
+        cat = run_chunked_normalization(
+            rows,
+            client=client,  # type: ignore[arg-type]
+            stage_dir=tmp_path / "stage_err",
+            categories=["other"],
+            min_free_gib=0.01,
+            keep_local=True,
+        )
+    assert cat["summary"]["failed_archives"] == 1
+    err_rep = cat["archives"][0]
+    assert err_rep["status"] == "error"
+    assert err_rep["skipped_members"] == 0
+    assert err_rep["skipped_members_by_reason"] == {}
+    assert "<REDACTED>" in err_rep["error"]
+    assert_no_private_leaks(cat, label="error_report_catalog")

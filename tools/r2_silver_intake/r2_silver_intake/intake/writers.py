@@ -12,6 +12,7 @@ import pandas as pd
 import pyarrow as pa
 
 from r2_silver_intake.common import (
+    ENCLAVE_CLASSIFICATION,
     ConnectorTier,
     EntityGrain,
     ReceiptVisibility,
@@ -24,12 +25,20 @@ from r2_silver_intake.common import (
 from r2_silver_intake.common import (
     write_parquet_with_receipt as _common_write_parquet_with_receipt,
 )
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 from r2_silver_intake.intake.registry import SCHEMA_CATALOG_ARROW_SCHEMA, SCHEMA_CATALOG_COLUMNS
 from r2_silver_intake.io_utils import apply_arrow_schema, write_parquet_atomic, write_text_atomic
 
 _MAX_EXCLUDED_REASON_CHARS: int = 240
+_PUBLIC_FORBIDDEN_EXCLUDED_TOKENS: tuple[str, ...] = (
+    PRIVATE_RESTRICTED_LICENSE.lower(),
+    "silver_private/",
+    ENCLAVE_CLASSIFICATION.lower(),
+    "private_enclave_restricted",
+)
 
 __all__ = [
+    "assert_public_excluded_inputs_clean",
     "sanitize_excluded_input_reasons",
     "sanitize_excluded_input_sha256",
     "stamp_parquet_receipt",
@@ -74,15 +83,41 @@ def sanitize_excluded_input_reasons(
     return {k: cleaned[k] for k in sorted(cleaned)}
 
 
+def assert_public_excluded_inputs_clean(
+    fields: Mapping[str, Mapping[str, str]],
+    *,
+    visibility: ReceiptVisibility,
+    label: str,
+) -> None:
+    """Fail closed on private path/secret leaks and, for public outputs, private/enclave tokens."""
+    from r2_silver_intake.cli import assert_no_private_leaks
+
+    non_empty = {k: dict(v) for k, v in fields.items() if v}
+    if not non_empty:
+        return
+    assert_no_private_leaks(non_empty, label=label)
+    if visibility != "public":
+        return
+    for field_name, mapping in non_empty.items():
+        for raw_k, raw_v in mapping.items():
+            for part_name, text in (("key", str(raw_k)), ("value", str(raw_v))):
+                low = text.lower()
+                for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS:
+                    if tok in low:
+                        raise ValueError(
+                            f"Forbidden private/enclave token {tok!r} detected in public "
+                            f"{label} ({field_name} {part_name})."
+                        )
+
+
 def _prepare_excluded_receipt_fields(
     excluded_input_sha256: Mapping[str, str] | None,
     excluded_input_reasons: Mapping[str, str] | None,
     *,
+    visibility: ReceiptVisibility,
     label: str,
 ) -> dict[str, dict[str, str]]:
     """Sanitize and leak-check excluded-input receipt fields before any disk write."""
-    from r2_silver_intake.cli import assert_no_private_leaks
-
     norm_shas = sanitize_excluded_input_sha256(excluded_input_sha256)
     norm_reasons = sanitize_excluded_input_reasons(excluded_input_reasons)
     fields: dict[str, dict[str, str]] = {}
@@ -91,7 +126,7 @@ def _prepare_excluded_receipt_fields(
     if norm_reasons:
         fields["excluded_input_reasons"] = norm_reasons
     if fields:
-        assert_no_private_leaks(fields, label=label)
+        assert_public_excluded_inputs_clean(fields, visibility=visibility, label=label)
     return fields
 
 
@@ -163,6 +198,7 @@ def stamp_parquet_receipt(
     excluded_fields = _prepare_excluded_receipt_fields(
         excluded_input_sha256,
         excluded_input_reasons,
+        visibility=visibility,
         label=rec_label,
     )
     target, rec_path = _common_stamp_parquet_receipt(
@@ -207,6 +243,7 @@ def write_parquet_with_receipt(
     excluded_fields = _prepare_excluded_receipt_fields(
         excluded_input_sha256,
         excluded_input_reasons,
+        visibility=visibility,
         label=rec_label,
     )
     target, rec_path = _common_write_parquet_with_receipt(

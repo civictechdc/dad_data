@@ -62,6 +62,7 @@ from r2_silver_intake.intake.pii_policy import (
 )
 from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
 from r2_silver_intake.intake.writers import (
+    assert_public_excluded_inputs_clean,
     sanitize_excluded_input_reasons,
     sanitize_excluded_input_sha256,
     stamp_parquet_receipt,
@@ -73,6 +74,7 @@ from r2_silver_intake.io_utils import (
 )
 
 PARSER_VERSION: str = "2.0.0"
+PUBLIC_SILVER_PREFIX: str = "silver/v1"
 PRIVATE_SILVER_PREFIX: str = "silver_private/v1"
 ARCHIVE_COMPLETION_MANIFEST_VERSION: str = "archive_completion_manifest.v1"
 DUCKDB_MAX_LINE_SIZE: int = 10_485_760
@@ -314,6 +316,58 @@ def are_archive_receipts_complete(receipts: Sequence[Mapping[str, Any]]) -> bool
     return True
 
 
+def _raw_and_excluded_shas_match(
+    actual_raw: Any,
+    actual_excluded_raw: Any,
+    *,
+    expected_raw_shas: Mapping[str, str] | str,
+    expected_excluded_sha256: Mapping[str, str] | None,
+) -> bool:
+    """Fail-closed SHA parity check across ingested ``raw_sha256`` and ``excluded_input_sha256``."""
+    if actual_excluded_raw is None:
+        act_excl: dict[str, str] = {}
+    else:
+        norm_act_excl = _normalize_sha_mapping(actual_excluded_raw)
+        if norm_act_excl is None or any(not k or not v for k, v in norm_act_excl.items()):
+            return False
+        act_excl = norm_act_excl
+
+    if expected_excluded_sha256 is not None:
+        exp_excl = _normalize_sha_mapping(expected_excluded_sha256)
+        if exp_excl is None or any(not k or not v for k, v in exp_excl.items()):
+            return False
+        if act_excl != exp_excl:
+            return False
+
+    if isinstance(expected_raw_shas, Mapping):
+        exp_map = _normalize_sha_mapping(expected_raw_shas)
+        act_map = _normalize_sha_mapping(actual_raw)
+        if not exp_map or act_map is None:
+            return False
+        if any(not k or not v for k, v in exp_map.items()):
+            return False
+        if any(not k or not v for k, v in act_map.items()):
+            return False
+        # Fail closed when ingested and excluded SHA maps overlap on any key (blocks masking).
+        if set(act_map) & set(act_excl):
+            return False
+        if expected_excluded_sha256 is None and not act_map:
+            return False
+        combined_act = act_map | act_excl
+        if expected_excluded_sha256 is not None:
+            return act_map == exp_map or combined_act == exp_map
+        return combined_act == exp_map
+
+    exp_str = str(expected_raw_shas or "").strip().lower()
+    if not exp_str:
+        return False
+    if expected_excluded_sha256 is None and act_excl:
+        return False
+    if isinstance(actual_raw, str):
+        return actual_raw.strip().lower() == exp_str
+    return False
+
+
 def is_output_fresh(
     parquet_path: Path,
     *,
@@ -356,43 +410,12 @@ def is_output_fresh(
     actual_raw = receipt.get("raw_input_sha256")
     if actual_raw is None:
         actual_raw = receipt.get("raw_sha256")
-
-    actual_excluded_raw = receipt.get("excluded_input_sha256")
-    if actual_excluded_raw is None:
-        act_excl: dict[str, str] = {}
-    else:
-        norm_act_excl = _normalize_sha_mapping(actual_excluded_raw)
-        if norm_act_excl is None or any(not v for v in norm_act_excl.values()):
-            return False
-        act_excl = norm_act_excl
-
-    if expected_excluded_sha256 is not None:
-        exp_excl = _normalize_sha_mapping(expected_excluded_sha256)
-        if exp_excl is None or any(not v for v in exp_excl.values()):
-            return False
-        if act_excl != exp_excl:
-            return False
-
-    if isinstance(expected_raw_shas, Mapping):
-        exp_map = _normalize_sha_mapping(expected_raw_shas)
-        act_map = _normalize_sha_mapping(actual_raw)
-        if not exp_map or act_map is None:
-            return False
-        if any(not v for v in exp_map.values()):
-            return False
-        combined_act = act_map | act_excl
-        if expected_excluded_sha256 is not None:
-            return act_map == exp_map or combined_act == exp_map
-        return combined_act == exp_map
-
-    exp_str = str(expected_raw_shas or "").strip().lower()
-    if not exp_str:
-        return False
-    if expected_excluded_sha256 is None and act_excl:
-        return False
-    if isinstance(actual_raw, str):
-        return actual_raw.strip().lower() == exp_str
-    return False
+    return _raw_and_excluded_shas_match(
+        actual_raw,
+        receipt.get("excluded_input_sha256"),
+        expected_raw_shas=expected_raw_shas,
+        expected_excluded_sha256=expected_excluded_sha256,
+    )
 
 
 def archive_completion_manifest_path(out_dir: Path, slug: str) -> Path:
@@ -401,26 +424,27 @@ def archive_completion_manifest_path(out_dir: Path, slug: str) -> Path:
     return Path(out_dir) / "_completion_manifests" / f"{clean_slug}.complete.json"
 
 
-def _strip_silver_v1_prefix(silver_r2_key: str) -> str:
-    key = str(silver_r2_key).strip().lstrip("/")
-    for prefix in ("silver/v1/", "silver_private/v1/"):
-        if key.startswith(prefix):
-            return key[len(prefix) :]
-    return key
-
-
 def _resolve_manifest_artifact_path(
     silver_v1_root: Path,
     art: Mapping[str, Any],
+    *,
+    visibility: ReceiptVisibility = "public",
 ) -> tuple[str, str, Path] | None:
-    """Resolve an artifact entry safely within ``silver_v1_root`` (rejecting path traversal)."""
+    """Resolve an artifact entry safely within ``silver_v1_root`` matching ``visibility``."""
+    expected_prefix = (
+        f"{PRIVATE_SILVER_PREFIX}/" if visibility == "private" else f"{PUBLIC_SILVER_PREFIX}/"
+    )
     silver_key = str(art.get("silver_r2_key") or "").strip()
     rel_path = str(art.get("relative_path") or "").strip()
-    if not rel_path and silver_key:
-        rel_path = _strip_silver_v1_prefix(silver_key)
-    if not rel_path:
-        return None
-    if Path(rel_path).is_absolute():
+    if silver_key:
+        if not silver_key.startswith(expected_prefix) or "\\" in silver_key:
+            return None
+        key_rel = silver_key[len(expected_prefix) :]
+        if not key_rel or key_rel.startswith("/") or ".." in key_rel.split("/"):
+            return None
+        if not rel_path:
+            rel_path = key_rel
+    if not rel_path or "\\" in rel_path or Path(rel_path).is_absolute():
         return None
     root_resolved = Path(silver_v1_root).resolve()
     pq_path = (root_resolved / rel_path).resolve()
@@ -428,9 +452,10 @@ def _resolve_manifest_artifact_path(
         norm_rel = pq_path.relative_to(root_resolved).as_posix()
     except ValueError:
         return None
-    if not silver_key:
-        silver_key = f"silver/v1/{norm_rel}"
-    return silver_key, norm_rel, pq_path
+    canonical_key = f"{expected_prefix}{norm_rel}"
+    if silver_key and silver_key != canonical_key:
+        return None
+    return canonical_key, norm_rel, pq_path
 
 
 def write_archive_completion_manifest(
@@ -474,6 +499,15 @@ def write_archive_completion_manifest(
 
     norm_excl_shas = sanitize_excluded_input_sha256(excluded_input_sha256)
     norm_excl_reasons = sanitize_excluded_input_reasons(excluded_input_reasons)
+    target = Path(manifest_path)
+    assert_public_excluded_inputs_clean(
+        {
+            "excluded_input_sha256": norm_excl_shas,
+            "excluded_input_reasons": norm_excl_reasons,
+        },
+        visibility=visibility,
+        label=target.name,
+    )
     norm_skipped_by_reason = {
         str(k): int(v)
         for k, v in sorted((skipped_members_by_reason or {}).items())
@@ -484,7 +518,11 @@ def write_archive_completion_manifest(
     for art in artifacts:
         if not isinstance(art, Mapping):
             raise ValueError("Every artifact entry must be a mapping.")
-        resolved = _resolve_manifest_artifact_path(silver_v1_root, art)
+        resolved = _resolve_manifest_artifact_path(
+            silver_v1_root,
+            art,
+            visibility=visibility,
+        )
         if resolved is None:
             raise ValueError(f"Cannot resolve artifact under silver_v1_root: {art!r}")
         silver_key, norm_rel, pq_path = resolved
@@ -530,7 +568,6 @@ def write_archive_completion_manifest(
     if extra_meta:
         payload["extra_meta"] = dict(extra_meta)
 
-    target = Path(manifest_path)
     assert_no_private_leaks(payload, label=target.name)
     write_text_atomic(json.dumps(payload, indent=2, sort_keys=True) + "\n", target)
     return target
@@ -567,42 +604,13 @@ def load_verified_archive_completion_manifest(
     if str(payload.get("parser_version") or "") != str(parser_version):
         return None
 
-    act_excl_raw = payload.get("excluded_input_sha256")
-    if act_excl_raw is None:
-        act_excl: dict[str, str] = {}
-    else:
-        norm_act_excl = _normalize_sha_mapping(act_excl_raw)
-        if norm_act_excl is None or any(not v for v in norm_act_excl.values()):
-            return None
-        act_excl = norm_act_excl
-
-    if expected_excluded_sha256 is not None:
-        exp_excl = _normalize_sha_mapping(expected_excluded_sha256)
-        if exp_excl is None or any(not v for v in exp_excl.values()):
-            return None
-        if act_excl != exp_excl:
-            return None
-
-    act_raw = payload.get("raw_sha256")
-    if isinstance(raw_sha256, Mapping):
-        exp_raw = _normalize_sha_mapping(raw_sha256)
-        act_raw_map = _normalize_sha_mapping(act_raw)
-        if not exp_raw or act_raw_map is None or any(not v for v in exp_raw.values()):
-            return None
-        combined_act = act_raw_map | act_excl
-        if expected_excluded_sha256 is not None:
-            if act_raw_map != exp_raw and combined_act != exp_raw:
-                return None
-        elif combined_act != exp_raw:
-            return None
-    else:
-        exp_str = str(raw_sha256 or "").strip().lower()
-        if not exp_str:
-            return None
-        if expected_excluded_sha256 is None and act_excl:
-            return None
-        if not isinstance(act_raw, str) or act_raw.strip().lower() != exp_str:
-            return None
+    if not _raw_and_excluded_shas_match(
+        payload.get("raw_sha256"),
+        payload.get("excluded_input_sha256"),
+        expected_raw_shas=raw_sha256,
+        expected_excluded_sha256=expected_excluded_sha256,
+    ):
+        return None
 
     raw_arts = payload.get("artifacts")
     if not isinstance(raw_arts, list):
@@ -612,7 +620,11 @@ def load_verified_archive_completion_manifest(
     for art in raw_arts:
         if not isinstance(art, Mapping):
             return None
-        resolved = _resolve_manifest_artifact_path(silver_v1_root, art)
+        resolved = _resolve_manifest_artifact_path(
+            silver_v1_root,
+            art,
+            visibility=visibility,
+        )
         if resolved is None:
             return None
         _silver_key, _norm_rel, pq_path = resolved
