@@ -1,0 +1,144 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_slipped_rows",
+  "version": "1.0.0",
+  "name": "Survey numbers that fit another office's row better",
+  "status": "active",
+  "description": {
+    "purpose": "Each question where a run of offices in one state and year has numbers that fit the offices a few rows up or down much better than their own. That is what a list looks like whose column slid, or that was sorted another way before it was joined.",
+    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. It misses short runs: a run of about ten places is the shortest it finds."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_slipped_rows",
+      "name": "survey_slipped_rows",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_slipped_rows.sql",
+            "from": [
+              "survey_usual_numbers",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "numbers_on_their_own_row",
+          "description": "No run of offices has numbers that fit the offices a few rows away so much better than their own, or than any other distance, that it can't be chance.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, sorted_by, rows_away, fit, next_best FROM ${object} WHERE NOT answered AND fit - next_best >= 28) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "questions_slipped_together",
+          "description": "No state has seven or more questions that each fit the offices the same number of rows away better than their own. One alone could be chance.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", sorted_by, rows_away, COUNT(*) AS questions, SUM(fit - next_best) AS lead FROM ${object} WHERE NOT answered AND fit - next_best >= 5 GROUP BY \"Year\", \"State_Abbr\", sorted_by, rows_away HAVING COUNT(*) >= 7) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "sorted_by",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Whether the offices are listed by `name` or by `code`.",
+          "required": true
+        },
+        {
+          "name": "rows_away",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How far away in that list the numbers fit best: 1 is the next row, -1 the one before.",
+          "required": true
+        },
+        {
+          "name": "fit",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How much better the run fits there than on its own rows, added up over its offices. One office adds at most 6.",
+          "required": true
+        },
+        {
+          "name": "next_best",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same for the best other distance. Where chance is at work, several distances fit about as well.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

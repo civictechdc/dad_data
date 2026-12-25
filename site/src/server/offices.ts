@@ -53,11 +53,9 @@ interface RateSpec {
   checked?: (year: number) => boolean;
   /** Those elections, in words. */
   checkedYears?: string;
-  /** Other counts from the same office that this rate can't be right next to. */
-  clashes?: (c: OfficeCounts) => boolean;
+  /** The part can't be larger than this count of the same office either, unless that one is known to be wrong. */
+  within?: Count;
 }
-
-const over = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && a > b;
 
 /**
  * Elections for which the answer tables count each county's Election Day polling places. They drop counts that are
@@ -74,7 +72,7 @@ export const RATES: Record<RateKey, RateSpec> = {
   mail_rejection_rate: { part: 'mailRejected', whole: 'mailReturned', scale: 1, isShare: true, uses: ['mail_returned', 'mail_rejected'] },
   mail_return_rate: { part: 'mailReturned', whole: 'mailSent', scale: 1, isShare: true, uses: ['mail_sent', 'mail_returned'] },
   purge_rate: { part: 'removed', whole: 'registered', scale: 1, isShare: true, uses: ['removed', 'registered'] },
-  nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], clashes: (c) => over(c.removedNotVoting, c.removed) },
+  nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], within: 'removed' },
   provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalCast', scale: 1, isShare: true, uses: ['provisional'] },
   turnout_of_registered: { part: 'ballots', whole: 'registered', scale: 1, isShare: true, uses: ['ballots', 'registered'] },
@@ -177,31 +175,29 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['provisional', 'provisionalRejected'],
 ];
 
-/** In this election the federal file has 0 where an office gave no answer. */
-const ZERO_IS_BLANK = 2006;
-
 /** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
 export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
     const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
-    const total = answers.reduce((sum, n) => sum + n, 0);
-    if (answers.length && !(total === 0 && offices[0]!.year === ZERO_IS_BLANK)) filed[kind] = total;
+    if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;
 }
 
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
-  const { part, whole, isShare, tooFew, uses, clashes } = RATES[key];
+  const { part, whole, isShare, tooFew, uses, within } = RATES[key];
   // Leaving out one count as wrong isn't why there is no rate where the other was never given.
   if (held && uses.some((u) => held.has(u))) return [part, whole].some((x) => c[x] == null && !held.has(kindOf(x))) ? 'not_reported' : 'inconsistent';
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
   if (n == null || of == null) return 'not_reported';
   if (tooFew?.(c)) return 'none_to_count';
-  if ((isShare && n > of) || clashes?.(c) || rejected?.has(key)) return 'mismatch';
+  if (isShare && n > of) return 'mismatch';
+  if (within && !held?.has(kindOf(within)) && n > (c[within] ?? Infinity)) return 'mismatch';
+  if (rejected?.has(key)) return 'mismatch';
   return null;
 }
 

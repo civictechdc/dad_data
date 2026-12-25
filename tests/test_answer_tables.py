@@ -17,14 +17,18 @@ def answer_sql(name: str) -> str:
     return re.sub(r"(\w+_value\(\w+)\) IGNORE NULLS", r"\1 IGNORE NULLS)", sql)  # DuckDB's spelling
 
 
+def add_functions(con: duckdb.DuckDBPyConnection, *names: str) -> None:
+    for name in names:
+        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
+        given = ", ".join(argument["name"] for argument in function["arguments"])
+        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+
+
 def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
     """The first answer tables, from Alabama's offices with the given counts in 2022, 2024 and so on."""
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    for name in ("unless", "share", "few_answered", "total_of"):
-        function = json.loads((answers.ROOT / "functions" / name / "function.json").read_text())
-        given = ", ".join(argument["name"] for argument in function["arguments"])
-        con.execute(f"CREATE MACRO {name}({given}) AS {function['expression']}")
+    add_functions(con, "unless", "share", "few_answered", "total_of")
     kinds = {"number": "DOUBLE", "year": "INTEGER"}
     columns = answers.SOURCES["timeseries"]["columns"].items()
     con.execute(f"""
@@ -170,6 +174,7 @@ def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
             {"place": "01005", "regist_tot": 20_001, "remov_tot": 0},
             {"place": "01007", "turnout_ed": 200, "turnout_ev": 100, "pworker_tot": 0},
             {"place": "01009", "turnout_ed": 200, "turnout_mail": 800, "pworker_tot": 0},
+            {"place": "01011", "regist_tot": 30, "turnout_tot": 0, "pworker_tot": 0},
         ]
     )
     found = con.sql("SELECT mail_count, remov_tot, pworker_tot FROM jurisdictions ORDER BY 1, 2, 3")
@@ -177,6 +182,7 @@ def test_a_zero_that_the_offices_other_counts_rule_out_is_no_answer():
         (0, None, None),
         (None, 0, None),
         (None, None, 0),
+        (None, None, None),
         (None, None, None),
         (None, None, None),
     ]
@@ -237,7 +243,7 @@ def test_poll_workers_that_follow_a_formula_are_no_count():
     con = duckdb.connect()
     # Alabama files 6 for each precinct, but for one county. Alaska files 3 for each polling place.
     # Arizona counts, and Delaware has too few places to tell.
-    con.execute("""CREATE TABLE filed AS
+    con.execute("""CREATE TABLE timeseries AS
         SELECT 2024 AS "Year", state AS "State_Abbr", number AS precinct_tot, 2 * number AS pollplace_ed_tot, NULL AS pollplace_tot,
                CASE state WHEN 'AL' THEN 6 * number + CASE WHEN number = 50 THEN 1 ELSE 0 END
                  WHEN 'AZ' THEN 6 * number + number % 4 ELSE 6 * number END AS pworker_tot
@@ -289,7 +295,8 @@ def test_a_polling_place_is_in_the_county_its_list_names():
     assert found == [("23005", 2, None, None), ("23009", 9, 0, 0), ("23019", 3, 0, 0.33)]
 
 
-def test_a_zero_in_2006_is_no_answer():
+def test_a_zero_in_2006_is_an_answer():
+    # eavs_clc has emptied the zeros that stood for no answer, and lists them in `survey_changed_values`.
     office = {
         "place": "01001",
         "Year": 2006,
@@ -299,7 +306,7 @@ def test_a_zero_in_2006_is_no_answer():
     }
     office |= {"remov_moved": 40, "remov_novote": 0}
     con = answer_tables([office])
-    assert con.sql("SELECT remov_moved, remov_novote FROM jurisdictions").fetchall() == [(40, None)]
+    assert con.sql("SELECT remov_moved, remov_novote FROM jurisdictions").fetchall() == [(40, 0)]
 
 
 def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch):
@@ -363,3 +370,43 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
         ("office", "01003", "turnout_tot", 50, 500, "official_count", "Another count.", "B"),
         ("state", None, "turnout_tot", 950, None, "conflicts", "Too few.", "A"),
     ]
+
+
+def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
+    con = duckdb.connect()
+    add_functions(con, "proportion", "completeness_tier")
+
+    def sql(name: str) -> str:
+        return answer_sql(name).replace("make_array(", "list_value(")
+
+    con.execute(f"CREATE TABLE scorecard_questions AS {sql('scorecard_questions')}")
+    questions = [name for (name,) in con.execute("FROM scorecard_questions").fetchall()]
+    numbers = ", ".join(f"{name} DOUBLE" for name in questions)
+    names = [
+        "eavs_row_id",
+        "State_Full",
+        "State_Abbr",
+        "FIPSCode",
+        "county_fips",
+        "Jurisdiction_Name",
+    ]
+    con.execute(f"""
+        CREATE TABLE timeseries ({", ".join(f'"{name}" VARCHAR' for name in names)}, "Year" INTEGER, {numbers});
+        CREATE TABLE timeseries_sentinels (eavs_row_id VARCHAR, {numbers});
+        INSERT INTO timeseries (eavs_row_id, "State_Abbr", "Year") VALUES ('office', 'IN', 2024);
+        CREATE TABLE timeseries_missingness AS
+          SELECT 'IN' AS "State_Abbr", 2024 AS "Year", variable, 1 AS total_jurisdictions, 0 AS reported,
+                 0 AS not_available, 0 AS not_applicable, 0 AS valid_skip, 0 AS not_asked,
+                 0 AS negative_anomaly, 1 AS blank
+          FROM scorecard_questions;
+        CREATE TABLE lost_answer_errors AS
+          SELECT 2024 AS "Year", 'IN' AS "State_Abbr", 'office' AS eavs_row_id, unnest(['turnout_tot', 'precinct_tot']) AS variable""")
+    assert "precinct_tot" not in questions
+    for table, columns in {
+        "jurisdiction": "n_not_asked, n_blank",
+        "state": "not_asked, blank",
+    }.items():
+        counts = con.execute(
+            f"SELECT {columns} FROM ({sql(f'transparency_scorecard_{table}')})"
+        ).fetchone()
+        assert counts == (1, len(questions) - 1), table

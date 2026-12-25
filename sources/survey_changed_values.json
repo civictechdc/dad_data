@@ -1,0 +1,48 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_changed_values",
+  "version": "1.0.0",
+  "name": "Survey numbers that we changed",
+  "status": "active",
+  "description": {
+    "purpose": "Every number in our federal election survey table that isn't what the government's 2004 to 2024 file has on that row: what the file has, what we show, why, and how we know. Most were on another office's row, or were a 0 in 2006 that stands for no answer.",
+    "limitations": "Made by comparing the two files, so no change is left out. A number that is only doubtful isn't changed: it is in survey_inconsistent_numbers."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/mikewolfd/eavs_clc"}],
+  "servers": [
+    {
+      "server": "published",
+      "type": "api",
+      "location": "https://dad.spicygov.ai/data/objects/46c5112367bc2b85e4bd18ae153c9ad7c8bd472ec27073dce5001785306d3b1b/survey_changed_values.parquet",
+      "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["eavs_row_id", "Year", "State_Abbr", "question", "filed_number", "number", "reason", "filed_on", "evidence"]}}]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_changed_values",
+      "name": "survey_changed_values",
+      "logicalType": "object",
+      "physicalType": "table",
+      "dataGranularityDescription": "One number of one local election office in one election year.",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {"id": "number_is_shown", "description": "Each number is the one that the survey table shows for that office and question.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT changed.eavs_row_id, changed.question, changed.number, shown.number AS shown_number FROM ${object} changed LEFT JOIN survey_numbers shown ON shown.eavs_row_id = changed.eavs_row_id AND shown.question = changed.question WHERE changed.number IS DISTINCT FROM shown.number) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_numbers"]}}]},
+        {"id": "really_changed", "description": "The filed number and ours are different.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE filed_number IS NOT DISTINCT FROM number"},
+        {"id": "known_reasons", "description": "The reason is a known word, and only a number from another row names that row.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM ${object} WHERE reason NOT IN ('other_row', 'added_up_again', 'zero_2006') OR (reason <> 'other_row' AND filed_on IS NOT NULL)"},
+        {"id": "row_count", "description": "At least 100,000 rows.", "type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 100000}
+      ],
+      "properties": [
+        {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office's row in the survey table: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "transformLogic": "raw.year", "required": true},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "raw.state_abbr", "required": true},
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey table's name for the question, such as turnout_tot for ballots cast.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "filed_number", "logicalType": "number", "physicalType": "Float64", "description": "The number on this office's row in the government's 2004 to 2024 file. Empty where that row has none."},
+        {"name": "number", "logicalType": "number", "physicalType": "Float64", "description": "The number in our survey table. Empty where the government's file has no number for this office."},
+        {"name": "reason", "logicalType": "string", "physicalType": "Utf8", "description": "`other_row` when the government's file has the number on another office's row, `added_up_again` when a total was the sum of two offices' numbers, and `zero_2006` when the 2006 file mixes up a 0 with no answer.", "required": true},
+        {"name": "filed_on", "logicalType": "string", "physicalType": "Utf8", "description": "The row in the government's file that has this office's number. Empty where the number was never on another row, or is lost."},
+        {"name": "evidence", "logicalType": "string", "physicalType": "Utf8", "description": "Why we changed it, with the office's numbers in the nearest other surveys where it has any.", "required": true, "logicalTypeOptions": {"minLength": 30}}
+      ]
+    }
+  ]
+}

@@ -1036,6 +1036,16 @@
       "street"
     ]
   },
+  "survey_changed_values": {
+    "limitations": [
+      "This lists only the numbers we changed. A number that is doubtful but unchanged is in the table of inconsistent numbers (survey_inconsistent_numbers).",
+      "Most of these are zeros from 2006. Look at the reason before you count the changes.",
+      "Where a number was on another office's row, we moved it only when the offices' other surveys show whose it is."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
   "survey_inconsistent_numbers": {
     "limitations": [
       "This lists the conflicts we found. A number that isn't here can still be wrong.",
@@ -1084,8 +1094,9 @@
     "row_meaning": "One election office in one election year.",
     "limitations": [
       "Local offices reported these numbers themselves, and some conflict with other records. They are here as reported. The table of inconsistent numbers (survey_inconsistent_numbers) lists the ones we found, with the evidence.",
+      "The government's file has some numbers on the wrong office's row, and it mixes up zeros and missing answers in 2006. We put these right. The table of changed numbers (survey_changed_values) lists each one, with the number as the government has it.",
       "An empty cell means the office gave no number. It doesn't mean zero.",
-      "In early years, such as 2006, some zeros also mean that the number is missing.",
+      "In some early years, a zero can also mean that the number is missing.",
       "Questions and definitions change over time, so check a jump before you call it a trend.",
       "Offices range from small towns to whole states."
     ],

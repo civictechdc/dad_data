@@ -6,16 +6,13 @@ WITH counted AS (
          sum(not_applicable) AS not_applicable, sum(valid_skip) AS valid_skip, sum(not_asked) AS not_asked,
          sum(negative_anomaly) AS negative_anomaly, sum(blank) AS blank
   FROM timeseries_missingness
-  WHERE "Year" IN (2020, 2022, 2024) AND variable IN (
-           'turnout_tot', 'regist_tot', 'regist_actv', 'reg_tot', 'reg_valid', 'reg_updt', 'reg_rej', 'remov_tot',
-           'mail_trans_tot', 'mail_ret', 'mail_rej_tot', 'prov_tot', 'prov_countfull', 'prov_countpart', 'prov_rej', 'prov_oth',
-           'trans_tot', 'retrn_tot', 'count_tot', 'rej_tot', 'rej_late_tot', 'rej_sign_tot', 'fpca_rej_tot', 'mail_cure_tot',
-           'mail_cure_count', 'mail_cure_rej', 'dropbox_tot', 'dropbox_ed_tot', 'dropbox_ev_tot', 'mail_ret_dropbox_tot',
-           'confnotc_tot', 'confnotc_udeliv', 'confnotc_unret', 'confnotc_nochange', 'confnotc_update', 'sdr_tot', 'sdr_ed',
-           'sdr_noed', 'pworker_tot', 'pworker_new', 'drenovvpat_use', 'epb_use')
+  WHERE "Year" IN (2020, 2022, 2024) AND variable IN (SELECT variable FROM scorecard_questions)
   GROUP BY "State_Abbr", "Year"
 ), lost AS (
-  SELECT "State_Abbr", "Year", count(*) AS n_lost FROM lost_answer_errors GROUP BY "State_Abbr", "Year"
+  SELECT "State_Abbr", "Year", count(*) AS n_lost
+  FROM lost_answer_errors
+  WHERE variable IN (SELECT variable FROM scorecard_questions)
+  GROUP BY "State_Abbr", "Year"
 ), sorted AS (
   SELECT c.* REPLACE (c.not_asked + coalesce(l.n_lost, 0) AS not_asked, c.blank - coalesce(l.n_lost, 0) AS blank)
   FROM counted c

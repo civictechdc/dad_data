@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_mixed_lists",
+  "version": "1.0.0",
+  "name": "Survey questions pasted from a list in another order",
+  "status": "active",
+  "description": {
+    "purpose": "Each question whose numbers in one state and year fit the offices better when the numbers are read as a list sorted by name next to offices sorted by code, or the other way around. The 2012 voting machines were filed like that in about half the states.",
+    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. It finds nothing where both orders are the same, and little where only two or three offices change places."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
+  "schema": [
+    {
+      "id": "survey_mixed_lists",
+      "name": "survey_mixed_lists",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_mixed_lists.sql", "from": ["survey_usual_numbers", "survey_place_codes", "survey_answers"]}}],
+      "quality": [
+        {
+          "id": "list_in_one_order",
+          "description": "No question's numbers fit the offices so much better in another order that it can't be chance.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, numbers_sorted_by, offices, fit FROM ${object} WHERE NOT answered AND fit >= 5.5) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
+        }
+      ],
+      "properties": [
+        {"name": "question", "logicalType": "string", "physicalType": "Utf8", "description": "The survey's own name for the question.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "numbers_sorted_by", "logicalType": "string", "physicalType": "Utf8", "description": "The order that the numbers seem to be in: by `name` or by `code`.", "required": true, "primaryKey": true, "primaryKeyPosition": 4},
+        {"name": "offices", "logicalType": "integer", "physicalType": "Int64", "description": "How many offices would have another number.", "required": true},
+        {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other order fits, over those offices. Chance stays near 0.", "required": true},
+        {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why.", "required": true}
+      ]
+    }
+  ]
+}
