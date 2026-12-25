@@ -67,6 +67,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     _looks_like_delimited_text_bytes,
+    _looks_like_non_tabular_text_header,
     drop_subtotal_rows,
     is_headerless_first_row,
     read_excel_workbook_calamine,
@@ -350,13 +351,39 @@ _KNOWN_NON_TABULAR_EXTS: frozenset[str] = frozenset(
         ".md",
         ".markdown",
         ".rst",
+        ".tex",
+        ".bib",
+        ".ipynb",
         ".html",
         ".htm",
+        ".mhtml",
+        ".mht",
+        ".eml",
+        ".yml",
+        ".yaml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".lock",
+        ".pub",
+        ".pem",
+        ".crt",
+        ".key",
+        ".gpg",
+        ".sig",
         ".css",
+        ".scss",
+        ".less",
         ".js",
+        ".ts",
+        ".tsx",
+        ".jsx",
         ".py",
         ".r",
         ".sh",
+        ".bat",
+        ".ps1",
         ".sql",
         ".shp",
         ".shx",
@@ -2079,8 +2106,28 @@ _NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
         "authors",
         "hash",
         "manifest",
+        "makefile",
+        "gemfile",
+        "dockerfile",
+        "procfile",
+        "cname",
+        "sha256sums",
+        "sha512sums",
+        "md5sums",
+        "owners",
+        "codeowners",
     }
 )
+
+
+def _is_non_tabular_member_name(base: str, base_no_comp: str, ext: str) -> bool:
+    """Return True for dotfiles, config/code/MIME extensions, or non-data repo basenames."""
+    return (
+        base.startswith(".")
+        or ext in _KNOWN_NON_TABULAR_EXTS
+        or base in _NON_TABULAR_BASENAMES
+        or base_no_comp in _NON_TABULAR_BASENAMES
+    )
 
 
 class _DecompressLineReader:
@@ -2651,10 +2698,8 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                     tabular_members.append(name)
             elif base.endswith(".zip"):
                 nested_zip_members.append(name)
-            elif ext not in _KNOWN_NON_TABULAR_EXTS:
+            elif not _is_non_tabular_member_name(base, base_no_comp, ext):
                 # Truncated POSIX 100-char names / unknown exts: sniff magic bytes (incl. gz/bz2).
-                if base in _NON_TABULAR_BASENAMES or base_no_comp in _NON_TABULAR_BASENAMES:
-                    continue
                 try:
                     with zf.open(name, "r") as fh:
                         head_b = fh.read(32_768)
@@ -3001,7 +3046,7 @@ def _read_delimited_text_to_df(
 ) -> pd.DataFrame:
     """Parse decoded delimited/fixed-width text (or headerless pipe-delimited Census geo2020)."""
     stripped = text.lstrip()
-    if not stripped or stripped.startswith(("\\section", "\\subsection", "<!DOCTYPE", "<html")):
+    if not stripped or _looks_like_non_tabular_text_header(stripped):
         raise ValueError("non_tabular_prose_or_html")
 
     if is_census_geo:
@@ -3520,8 +3565,9 @@ def unpack_tabular_zip(
                 )
                 if not known_ext:
                     # POSIX 100-char truncated names (incl. early dots or extensionless):
-                    # skip only known non-tabular extensions; otherwise sniff magic bytes.
-                    if ext in _KNOWN_NON_TABULAR_EXTS:
+                    # skip dotfiles, non-tabular exts, and repo metadata; else sniff magic bytes.
+                    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+                    if _is_non_tabular_member_name(base, base_no_comp, ext):
                         continue
                     try:
                         with zf.open(name, "r") as fh:

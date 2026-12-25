@@ -699,6 +699,24 @@ def group_excel_sheets_by_schema(
     return groups
 
 
+_NON_TABULAR_TEXT_HEADER_PREFIXES: tuple[str, ...] = (
+    "\\section",
+    "\\subsection",
+    "<!doctype",
+    "<html",
+    "from:",
+    "mime-version:",
+    "content-type:",
+    "snapshot-content-location:",
+    "-----begin ",
+)
+
+
+def _looks_like_non_tabular_text_header(stripped: str) -> bool:
+    """Return True when leading non-whitespace text indicates MIME, HTML, LaTeX, or PEM."""
+    return stripped.lower().startswith(_NON_TABULAR_TEXT_HEADER_PREFIXES)
+
+
 def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
     """Sniff the first 4 KiB for valid UTF-8/UTF-16/latin-1 multi-line delimited content."""
     head = raw[:4096]
@@ -714,7 +732,7 @@ def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
         return False
 
     stripped = text.lstrip()
-    if stripped.startswith(("{", "[", "<", "\\section", "\\subsection")):
+    if stripped.startswith(("{", "[", "<")) or _looks_like_non_tabular_text_header(stripped):
         return False
 
     lines = [ln for ln in text.splitlines() if ln.strip()]

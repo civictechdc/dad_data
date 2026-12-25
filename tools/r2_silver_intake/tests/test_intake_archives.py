@@ -3094,3 +3094,68 @@ def test_inspect_nested_zip_negative_controls_and_gz_json(tmp_path: Path) -> Non
     cls_corrupt = inspect_and_classify_zip(corrupt_outer, r2_key="raw/wi/corrupt_nested.zip")
     assert cls_corrupt["kind"] == "tabular_zip"
     assert cls_corrupt["selected_members"] == ["results.csv"]
+
+
+def test_blocks_mhtml_yaml_dotfiles_and_repo_metadata_but_keeps_truncated_csv(
+    tmp_path: Path,
+) -> None:
+    from r2_silver_intake.intake.adapters.archive_unpacker import _read_delimited_text_to_df
+    from r2_silver_intake.intake.adapters.tabular import _looks_like_delimited_text_bytes
+
+    mhtml_payload = (
+        "From: <Saved by Blink>\n"
+        "Subject: GA Audit\n"
+        "Date: Fri, 20 Nov 2026 23:28:40 GMT\n"
+        "MIME-Version: 1.0\n"
+        "Content-Type: multipart/related; boundary=abc\n\n"
+        "Line,One\nLine,Two\n"
+    )
+    assert not _looks_like_delimited_text_bytes(mhtml_payload.encode("utf-8"))
+    assert not _looks_like_delimited_text_bytes(
+        b"-----BEGIN PUBLIC KEY-----\nA,B\nC,D\n-----END PUBLIC KEY-----\n"
+    )
+    with pytest.raises(ValueError, match="non_tabular_prose_or_html"):
+        _read_delimited_text_to_df(mhtml_payload)
+
+    zip_path = tmp_path / "repo_with_noise.zip"
+    with zipfile.ZipFile(zip_path, "w") as ozf:
+        ozf.writestr("data/results.csv", "precinct,votes\nP1,10\n")
+        ozf.writestr(
+            "data/very_long_truncated_census_export_file_name_without_ext",
+            "precinct,votes\nP2,20\n",
+        )
+        ozf.writestr("evidence/saved.mhtml", mhtml_payload)
+        ozf.writestr(".github/workflows/lint.yml", "jobs:\n\ttest: true,yes\n\tbuild: 1,2\n")
+        ozf.writestr(".pre-commit-config.yaml", "repos:\n- repo: a,b\n- rev: 1,2\n")
+        ozf.writestr(".gitignore", "*.pyc,*.pyo\nbuild/,dist/\n")
+        ozf.writestr("Makefile", "all:\n\techo a,b\n\techo c,d\n")
+        ozf.writestr("Makefile.gz", gzip.compress(b"all:\n\techo a,b\n\techo c,d\n"))
+        ozf.writestr("Gemfile", 'source "https://example.org"\ngem "a", "1"\n')
+        ozf.writestr("SHA256SUMS", "abc123  file1.csv,ok\ndef456  file2.csv,ok\n")
+        ozf.writestr(
+            "cosign.pub",
+            "-----BEGIN PUBLIC KEY-----\na,b\nc,d\n-----END PUBLIC KEY-----\n",
+        )
+
+    cls = inspect_and_classify_zip(zip_path, r2_key="raw/test/repo_with_noise.zip")
+    assert cls["kind"] == "tabular_zip"
+    assert cls["selected_members"] == [
+        "data/results.csv",
+        "data/very_long_truncated_census_export_file_name_without_ext",
+    ]
+
+    unpacked = unpack_tabular_zip(
+        zip_path,
+        source_r2_key="raw/test/repo_with_noise.zip",
+        source_sha256="a" * 64,
+        members=None,
+    )
+    df = unpacked["tabular_df"]
+    assert len(df) == 2
+    assert set(df["_source_member"]) == {
+        "data/results.csv",
+        "data/very_long_truncated_census_export_file_name_without_ext",
+    }
+    assert unpacked["conservation"]["archive_members_total"] == 2
+    assert unpacked["conservation"]["archive_members_ingested"] == 2
+    assert unpacked["conservation"]["archive_members_skipped"] == 0
