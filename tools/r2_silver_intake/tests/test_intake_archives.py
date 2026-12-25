@@ -3114,35 +3114,62 @@ def test_blocks_mhtml_yaml_dotfiles_and_repo_metadata_but_keeps_truncated_csv(
     assert not _looks_like_delimited_text_bytes(
         b"-----BEGIN PUBLIC KEY-----\nA,B\nC,D\n-----END PUBLIC KEY-----\n"
     )
+    # Positive CSV header/banner controls must NOT be falsely rejected by From: / from_date guards.
+    assert _looks_like_delimited_text_bytes(b"from_date,votes\n2024-11-05,10\n2024-11-06,20\n")
+    assert _looks_like_delimited_text_bytes(b"From,To,Votes\nP1,P2,10\nP3,P4,20\n")
+    df_banner = _read_delimited_text_to_df("From: 2024 Election Results\nCounty,Votes\nAdams,10\n")
+    assert len(df_banner) == 1
     with pytest.raises(ValueError, match="non_tabular_prose_or_html"):
         _read_delimited_text_to_df(mhtml_payload)
 
+    pem_payload = b"-----BEGIN PUBLIC KEY-----\na,b\nc,d\n-----END PUBLIC KEY-----\n"
+    yaml_payload = b"jobs:\n\ttest: true,yes\n\tbuild: 1,2\n"
     zip_path = tmp_path / "repo_with_noise.zip"
     with zipfile.ZipFile(zip_path, "w") as ozf:
-        ozf.writestr("data/results.csv", "precinct,votes\nP1,10\n")
+        ozf.writestr("./data/results.csv", "precinct,votes\nP1,10\n")
+        ozf.writestr("data/tallies.dat", "precinct,votes\nP2,15\n")
+        ozf.writestr("data/counts.tab", "precinct\tvotes\nP3\t25\n")
+        ozf.writestr("data/sub.csv.gz", gzip.compress(b"precinct,votes\nP4,30\n"))
+        ozf.writestr("data/sub_tab.txt.gz", gzip.compress(b"precinct,votes\nP5,35\n"))
+        ozf.writestr("data/precincts.asc", "precinct,votes\nP6,40\n")
+        ozf.writestr("data/pl94.pl", "precinct|votes\nP7|45\n")
         ozf.writestr(
             "data/very_long_truncated_census_export_file_name_without_ext",
-            "precinct,votes\nP2,20\n",
+            "precinct,votes\nP8,50\n",
         )
+        # Non-tabular noise (plain, compressed, dotdir, and extensionless prose/MIME/PEM)
         ozf.writestr("evidence/saved.mhtml", mhtml_payload)
-        ozf.writestr(".github/workflows/lint.yml", "jobs:\n\ttest: true,yes\n\tbuild: 1,2\n")
+        ozf.writestr("evidence/saved.mhtml.gz", gzip.compress(mhtml_payload.encode("utf-8")))
+        ozf.writestr("evidence/saved_mime_no_ext", mhtml_payload)
+        ozf.writestr(".github/workflows/lint.yml", yaml_payload)
+        ozf.writestr("config/lint.yml.gz", gzip.compress(yaml_payload))
+        ozf.writestr("config/settings.yaml.bz2", bz2.compress(yaml_payload))
         ozf.writestr(".pre-commit-config.yaml", "repos:\n- repo: a,b\n- rev: 1,2\n")
         ozf.writestr(".gitignore", "*.pyc,*.pyo\nbuild/,dist/\n")
+        ozf.writestr(".git/HEAD", "ref: refs/heads/main\n")
+        ozf.writestr(".git/config", "[core]\n\trepositoryformatversion = 0\n")
         ozf.writestr("Makefile", "all:\n\techo a,b\n\techo c,d\n")
         ozf.writestr("Makefile.gz", gzip.compress(b"all:\n\techo a,b\n\techo c,d\n"))
+        ozf.writestr("VERSION", "1.2.3\n")
         ozf.writestr("Gemfile", 'source "https://example.org"\ngem "a", "1"\n')
         ozf.writestr("SHA256SUMS", "abc123  file1.csv,ok\ndef456  file2.csv,ok\n")
-        ozf.writestr(
-            "cosign.pub",
-            "-----BEGIN PUBLIC KEY-----\na,b\nc,d\n-----END PUBLIC KEY-----\n",
-        )
+        ozf.writestr("cosign.pub", pem_payload)
+        ozf.writestr("keys/cosign.pub.bz2", bz2.compress(pem_payload))
+        ozf.writestr("keys/signing_pem_no_ext", pem_payload)
 
+    expected_valid = {
+        "./data/results.csv",
+        "data/tallies.dat",
+        "data/counts.tab",
+        "data/sub.csv.gz",
+        "data/sub_tab.txt.gz",
+        "data/precincts.asc",
+        "data/pl94.pl",
+        "data/very_long_truncated_census_export_file_name_without_ext",
+    }
     cls = inspect_and_classify_zip(zip_path, r2_key="raw/test/repo_with_noise.zip")
     assert cls["kind"] == "tabular_zip"
-    assert cls["selected_members"] == [
-        "data/results.csv",
-        "data/very_long_truncated_census_export_file_name_without_ext",
-    ]
+    assert set(cls["selected_members"]) == expected_valid
 
     unpacked = unpack_tabular_zip(
         zip_path,
@@ -3151,11 +3178,8 @@ def test_blocks_mhtml_yaml_dotfiles_and_repo_metadata_but_keeps_truncated_csv(
         members=None,
     )
     df = unpacked["tabular_df"]
-    assert len(df) == 2
-    assert set(df["_source_member"]) == {
-        "data/results.csv",
-        "data/very_long_truncated_census_export_file_name_without_ext",
-    }
-    assert unpacked["conservation"]["archive_members_total"] == 2
-    assert unpacked["conservation"]["archive_members_ingested"] == 2
+    assert len(df) == len(expected_valid)
+    assert set(df["_source_member"]) == expected_valid
+    assert unpacked["conservation"]["archive_members_total"] == len(expected_valid)
+    assert unpacked["conservation"]["archive_members_ingested"] == len(expected_valid)
     assert unpacked["conservation"]["archive_members_skipped"] == 0

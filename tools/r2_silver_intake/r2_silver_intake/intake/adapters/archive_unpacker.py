@@ -376,7 +376,6 @@ _KNOWN_NON_TABULAR_EXTS: frozenset[str] = frozenset(
         ".scss",
         ".less",
         ".js",
-        ".ts",
         ".tsx",
         ".jsx",
         ".py",
@@ -2120,14 +2119,42 @@ _NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
 )
 
 
-def _is_non_tabular_member_name(base: str, base_no_comp: str, ext: str) -> bool:
-    """Return True for dotfiles, config/code/MIME extensions, or non-data repo basenames."""
+def _is_non_tabular_member_name(name: str, base: str, base_no_comp: str, ext: str) -> bool:
+    """Return True for dotfiles/dotdirs, config/code/MIME exts (incl. gz/bz2), or repo metadata."""
+    parts = [p for p in name.replace("\\", "/").lower().split("/") if p]
+    if any(p.startswith(".") and p not in (".", "..") for p in parts):
+        return True
+    ext_no_comp = ("." + base_no_comp.rsplit(".", 1)[1]) if "." in base_no_comp else ""
     return (
-        base.startswith(".")
-        or ext in _KNOWN_NON_TABULAR_EXTS
+        ext in _KNOWN_NON_TABULAR_EXTS
+        or ext_no_comp in _KNOWN_NON_TABULAR_EXTS
         or base in _NON_TABULAR_BASENAMES
         or base_no_comp in _NON_TABULAR_BASENAMES
     )
+
+
+def _sniff_unknown_member_magic_format(zf: zipfile.ZipFile, name: str) -> str:
+    """Return magic format for an unknown-extension member, or ``''`` if non-tabular prose/MIME."""
+    try:
+        with zf.open(name, "r") as fh:
+            head_b = fh.read(32_768)
+        mfmt = sniff_member_format_by_magic(head_b, member_name=name)
+        sniff_b = head_b
+        if mfmt in ("gzip", "bz2"):
+            orig_fmt = mfmt
+            mfmt = _peek_compressed_member_format(head_b, mfmt, member_name=name)
+            if mfmt == "text":
+                if orig_fmt == "gzip":
+                    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    sniff_b = dec.decompress(head_b, 32_768)
+                else:
+                    dec_b = bz2.BZ2Decompressor()
+                    sniff_b = dec_b.decompress(head_b, max_length=32_768)
+        if mfmt == "text" and not _looks_like_delimited_text_bytes(sniff_b):
+            return ""
+        return mfmt
+    except Exception:
+        return ""
 
 
 class _DecompressLineReader:
@@ -2698,35 +2725,17 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                     tabular_members.append(name)
             elif base.endswith(".zip"):
                 nested_zip_members.append(name)
-            elif not _is_non_tabular_member_name(base, base_no_comp, ext):
+            elif not _is_non_tabular_member_name(name, base, base_no_comp, ext):
                 # Truncated POSIX 100-char names / unknown exts: sniff magic bytes (incl. gz/bz2).
-                try:
-                    with zf.open(name, "r") as fh:
-                        head_b = fh.read(32_768)
-                    mfmt = sniff_member_format_by_magic(head_b, member_name=name)
-                    sniff_b = head_b
-                    if mfmt in ("gzip", "bz2"):
-                        orig_fmt = mfmt
-                        mfmt = _peek_compressed_member_format(head_b, mfmt, member_name=name)
-                        if mfmt == "text":
-                            if orig_fmt == "gzip":
-                                dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                                sniff_b = dec.decompress(head_b, 32_768)
-                            else:
-                                dec_b = bz2.BZ2Decompressor()
-                                sniff_b = dec_b.decompress(head_b, max_length=32_768)
-                    if mfmt in ("parquet", "xlsx", "xls"):
-                        tabular_members.append(name)
-                    elif mfmt == "text" and _looks_like_delimited_text_bytes(sniff_b):
-                        tabular_members.append(name)
-                    elif mfmt == "geojson":
-                        geojson_members.append(name)
-                    elif mfmt == "json":
-                        json_members.append(name)
-                    elif mfmt == "pdf":
-                        pdf_members.append(name)
-                except Exception:
-                    pass
+                mfmt = _sniff_unknown_member_magic_format(zf, name)
+                if mfmt in ("parquet", "xlsx", "xls", "text"):
+                    tabular_members.append(name)
+                elif mfmt == "geojson":
+                    geojson_members.append(name)
+                elif mfmt == "json":
+                    json_members.append(name)
+                elif mfmt == "pdf":
+                    pdf_members.append(name)
 
         # Peek up to 5 delimited tabular members (including filename-matched cvr_members!)
         # so non-CVR summaries/ENR/GEMS/adjudication logs/RLA sheets are dropped from cvr_members.
@@ -3565,20 +3574,11 @@ def unpack_tabular_zip(
                 )
                 if not known_ext:
                     # POSIX 100-char truncated names (incl. early dots or extensionless):
-                    # skip dotfiles, non-tabular exts, and repo metadata; else sniff magic bytes.
+                    # skip dotfiles/dirs, non-tabular exts (incl. gz/bz2), & non-delimited text.
                     base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-                    if _is_non_tabular_member_name(base, base_no_comp, ext):
+                    if _is_non_tabular_member_name(name, base, base_no_comp, ext):
                         continue
-                    try:
-                        with zf.open(name, "r") as fh:
-                            head_b = fh.read(32_768)
-                        magic_fmt = sniff_member_format_by_magic(head_b, member_name=name)
-                        if magic_fmt in ("gzip", "bz2"):
-                            magic_fmt = _peek_compressed_member_format(
-                                head_b, magic_fmt, member_name=name
-                            )
-                    except Exception:
-                        magic_fmt = ""
+                    magic_fmt = _sniff_unknown_member_magic_format(zf, name)
                     if magic_fmt not in ("parquet", "xlsx", "xls", "text"):
                         continue
             members_total += 1

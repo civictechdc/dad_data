@@ -704,7 +704,6 @@ _NON_TABULAR_TEXT_HEADER_PREFIXES: tuple[str, ...] = (
     "\\subsection",
     "<!doctype",
     "<html",
-    "from:",
     "mime-version:",
     "content-type:",
     "snapshot-content-location:",
@@ -714,7 +713,15 @@ _NON_TABULAR_TEXT_HEADER_PREFIXES: tuple[str, ...] = (
 
 def _looks_like_non_tabular_text_header(stripped: str) -> bool:
     """Return True when leading non-whitespace text indicates MIME, HTML, LaTeX, or PEM."""
-    return stripped.lower().startswith(_NON_TABULAR_TEXT_HEADER_PREFIXES)
+    low = stripped.lower()
+    if low.startswith(_NON_TABULAR_TEXT_HEADER_PREFIXES):
+        return True
+    if low.startswith("from:"):
+        head = low[:2048]
+        return low.startswith("from: <") or any(
+            tok in head for tok in ("\nmime-version:", "\ncontent-type:", "\nsubject:", "\ndate:")
+        )
+    return False
 
 
 def _looks_like_delimited_text_bytes(raw: bytes) -> bool:
