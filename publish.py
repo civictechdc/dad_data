@@ -48,6 +48,7 @@ from ddk.publication import (
 )
 from ddk.table_compare import compare_tables, comparison_diagnostics
 import httpx
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
@@ -334,6 +335,35 @@ def described_by(contract: dict) -> dict:
     }
 
 
+def key_fields(name: str) -> list[dict]:
+    """The columns that identify a row in a table, from its contract."""
+    key = sorted(
+        (c for c in contract_columns(name) if c.get("primaryKey")),
+        key=lambda c: c["primaryKeyPosition"],
+    )
+    return [
+        {"path": [{"field": c["name"]}], "physicalType": c["physicalType"], "virtual": False}
+        for c in key
+    ]
+
+
+def field_names(fields: Iterable[dict]) -> list[str]:
+    return [field["path"][0]["field"] for field in fields]
+
+
+def follow_keys(descriptor: dict) -> None:
+    """Say what identifies a row now, for each table whose contract has a new key."""
+    for table in descriptor["tables"]:
+        if table["contract_object"] not in CONTRACTS:
+            continue
+        fields = key_fields(table["contract_object"])
+        keys = [i for i in descriptor["identities"] if i["dataset"] == table["table_name"]]
+        if keys and not any(
+            set(field_names(k["fields"])) == set(field_names(fields)) for k in keys
+        ):
+            keys[0]["fields"] = fields
+
+
 def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     """Put the tables in `folder` in the descriptor. Returns the new files by address."""
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
@@ -378,15 +408,8 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
             | {"topics": [topics[topic] for topic in place["topics"]]}
         )
         columns = contract_columns(name)
-        key = sorted(
-            (c for c in columns if c.get("primaryKey")), key=lambda c: c["primaryKeyPosition"]
-        )
         [identity, *_] = [i for i in descriptor["identities"] if i["dataset"] == like["table_name"]]
-        fields = [
-            {"path": [{"field": c["name"]}], "physicalType": c["physicalType"], "virtual": False}
-            for c in key
-        ]
-        descriptor["identities"].append(identity | {"dataset": alias, "fields": fields})
+        descriptor["identities"].append(identity | {"dataset": alias, "fields": key_fields(name)})
         for column, target in place["links"].items():
             descriptor["relationships"].append(
                 {
@@ -468,7 +491,7 @@ def live_keys(descriptor: dict) -> dict[str, list[str]]:
     keys: dict[str, list[str]] = {}
     for key in descriptor["identities"]:
         # Some tables have a second key, such as a district's name. The first is the contract's.
-        keys.setdefault(names[key["dataset"]], [part["path"][0]["field"] for part in key["fields"]])
+        keys.setdefault(names[key["dataset"]], field_names(key["fields"]))
     return keys
 
 
@@ -492,6 +515,14 @@ def unexpected_changes(
                 if file.stem in CONTRACTS
                 else live_keys.get(file.stem, [])
             )
+            new = file
+            if not set(keys) <= set(names):
+                # The live file has another key. A new row without it can't have been in that file.
+                keys, rows = live_keys.get(file.stem, []), pq.read_table(file)
+                for name in keys:
+                    rows = rows.filter(pc.is_valid(rows[name]))
+                new = Path(folder) / f"new-{file.name}"
+                pq.write_table(rows, new)
             reasons = expected.get(file.stem)
             if reasons:
                 # A reason was written next to one new file. After any later change it is read again.
@@ -500,7 +531,7 @@ def unexpected_changes(
                     lines.append(f"{file.stem}: its reasons are not for this new file, {digest}")
             found = compare_tables(
                 old,
-                file,
+                new,
                 groups=[name for name in names if name.lower() in GROUPS],
                 keys=keys,
                 acceptances=reasons,
@@ -657,15 +688,17 @@ def publish_copies(
     manifest, catalog = release(storage, live["release_id"])
     descriptor = live_descriptor(manifest, catalog)
     before = {t["contract_object"]: t["members"] for t in descriptor["tables"]}
+    keys = live_keys(descriptor)
     add_tables(descriptor, catalog["concepts"], SETTINGS["added"])
     new = replace_tables(descriptor, folder) | replace_carried(descriptor, carried)
+    follow_keys(descriptor)
     if found := old_sources((table["members"] for table in descriptor["tables"]), read):
         sys.exit(
             "\n".join(["Nothing was published. These read another version of a table:", *found])
         )
     if found := wrong_rows(folder):
         sys.exit("\n".join(["Nothing was published. These rows look wrong:", *found]))
-    if found := unexpected_changes(storage, before, new.values(), live_keys(descriptor)):
+    if found := unexpected_changes(storage, before, new.values(), keys):
         advice = f"Correct each one, or give its reason in {EXPECTED.name}."
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
