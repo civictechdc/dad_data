@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 
 export const SITE_NAME = 'Data and Democracy';
 export const REPO_URL = 'https://github.com/civictechdc/dad_data';
+export const MADE_BY = { name: 'Civic Tech DC', url: 'https://www.civictechdc.org/projects/data-and-democracy.html' };
+export const SPONSOR = { name: 'TealWolf Consulting', url: 'https://tealwolf.consulting/' };
 /** The public list of known reporting errors. GitHub opens it as an edit the reader can propose. */
 export const ERRATA_EDIT_URL = `https://github.com/civictechdc/dad_data/edit/main/answers/assets/upstream_errata.csv`;
 

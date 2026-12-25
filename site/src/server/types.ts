@@ -48,7 +48,7 @@ export interface WilsonCI {
 
 export type CheckVerdict = 'agrees' | 'differs' | 'no_data';
 
-/** One comparison with a separate record. Only these are counted in "N of M checks agree". */
+/** One comparison with another place, another year or a separate record. Only these are counted in "N of M checks agree". */
 export interface CheckItem {
   id: string;
   source: string;
@@ -333,6 +333,8 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   tables: TableSummary[];
   reportingBars: StateReportingBar[];
   showElectionResults: boolean;
+  /** Looked into, but half or more of the checks disagree. Linked, never counted as findings. */
+  notListed: FindingCardSummary[];
 }
 
 export interface DistrictSummary {

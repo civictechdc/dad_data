@@ -76,7 +76,8 @@ import {
   townCounts,
   TOWN_RATES,
 } from './core-store.js';
-import { buildFindings, FINDING_RULES, PLACE_LIMITS } from './findings.js';
+import { plainErratum } from './errata-text.js';
+import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
 import { buildDataLibrary, buildTableDetail } from './data-library.js';
@@ -1306,8 +1307,9 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     availableYears,
   };
 
-  store.findings = buildFindings(store);
-  for (const f of store.findings) {
+  const findings = buildFindings(store);
+  store.findings = findings.filter(isListed);
+  for (const f of findings) {
     store.findingsById.set(f.id, f);
   }
 
@@ -1939,7 +1941,7 @@ export async function getStateDetail(
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data',
+      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
     })),
   };
@@ -2062,7 +2064,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     .map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data',
+      issue: plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'),
       source: e.source_reference || 'Our list of known reporting errors',
     }));
 
@@ -2975,7 +2977,7 @@ export async function getMethodPayload() {
       sizeKb: Math.round(d.sizeBytes / 1024),
       columnCount: d.columns.length,
     })),
-    errata: store.errataRows,
+    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: plainErratum(e.evidence_summary || e.pipeline_handling || '') })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),

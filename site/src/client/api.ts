@@ -143,6 +143,7 @@ export interface MethodPayload {
     historyElections: number;
     minYearCoverage: number;
     minPatternChecks: number;
+    minWaitAnswersForCheck: number;
     placeMinimums: { mailBallots: number; registeredVoters: number; votesCast: number; pollingPlaces: number };
     lowReportingPct: number;
     minWaitResponses: number;

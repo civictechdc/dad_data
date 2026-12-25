@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import civicTechDcLogo from '../assets/civic-tech-dc.png';
 import tealWolfLogo from '../assets/tealwolf.png';
 import { useDismiss } from '../use-dismiss';
-import { AI_PROMPT, CATALOG_JSON_URL, CATALOG_PAGE_URL } from '../site';
+import { AI_PROMPT, CATALOG_JSON_URL, CATALOG_PAGE_URL, MADE_BY, SPONSOR } from '../site';
 
 const CREDITS = [
-  { role: 'Made by', name: 'Civic Tech DC', url: 'https://www.civictechdc.org/projects/data-and-democracy.html', logo: civicTechDcLogo },
-  { role: 'Sponsored by', name: 'TealWolf Consulting', url: 'https://tealwolf.consulting/', logo: tealWolfLogo },
+  { role: 'Made by', ...MADE_BY, logo: civicTechDcLogo },
+  { role: 'Sponsored by', ...SPONSOR, logo: tealWolfLogo },
 ];
 
 /** Who made and sponsored the site, set as the byline of its name. */

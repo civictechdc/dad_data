@@ -8,6 +8,7 @@ import { StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
 
 const FIRST_CHANGES = 6;
+const FIRST_ERRORS = 5;
 
 export const ELECTION_OFFICE_URL = 'https://www.usa.gov/state-election-office';
 
@@ -244,6 +245,7 @@ export function ChangesCard({
 }
 
 export function KnownErrors({ place, errata }: { place: string; errata: StateDetailResponse['errata'] }) {
+  const [showAll, setShowAll] = useState(false);
   if (errata.length === 0) return null;
   return (
     <section
@@ -254,7 +256,7 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
         Known reporting errors for {place}
       </h2>
       <ul className="m-0 pl-5 space-y-2 text-[14px] text-[var(--ink-soft)]">
-        {errata.map((e, i) => (
+        {(showAll ? errata : errata.slice(0, FIRST_ERRORS)).map((e, i) => (
           <li key={i}>
             {e.issue}{' '}
             <span className="font-mono-data text-[12px] break-words">
@@ -263,6 +265,16 @@ export function KnownErrors({ place, errata }: { place: string; errata: StateDet
           </li>
         ))}
       </ul>
+      {errata.length > FIRST_ERRORS && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          aria-expanded={showAll}
+          className="dd-btn dd-btn-secondary mt-4"
+        >
+          {showAll ? 'Show fewer' : `Show all ${errata.length}`}
+        </button>
+      )}
     </section>
   );
 }
