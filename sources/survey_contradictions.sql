@@ -31,6 +31,10 @@ readings AS (
   FROM counts
   WHERE registered_voters > 1000 AND 10 * (regist_actv + coalesce(regist_inctv, registered_voters / 2)) < 7 * registered_voters
   UNION ALL
+  SELECT eavs_row_id, 'removals', coalesce(remov_moved, 0) + coalesce(remov_death, 0) + coalesce(remov_convic, 0) + coalesce(remov_novote, 0), remov_tot
+  FROM counts
+  WHERE remov_tot = 0 AND coalesce(remov_moved, 0) + coalesce(remov_death, 0) + coalesce(remov_convic, 0) + coalesce(remov_novote, 0) > 0
+  UNION ALL
   -- A total of 0 with a part above 0 counts as no answer in the tables already.
   SELECT eavs_row_id, 'mail_back', mail_count, mail_ret
   FROM counts
@@ -73,6 +77,7 @@ SELECT
       WHEN 'mail_back' THEN regexp_like('mail_count', wrong.wrong_columns) OR regexp_like('mail_ret', wrong.wrong_columns)
       WHEN 'mail_sent' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('mail_trans_tot', wrong.wrong_columns)
       WHEN 'mail_ballots' THEN regexp_like('mail_ret', wrong.wrong_columns) OR regexp_like('turnout_tot', wrong.wrong_columns)
+      WHEN 'removals' THEN regexp_like('remov_tot', wrong.wrong_columns)
       WHEN 'inactive_voters' THEN regexp_like('regist_inctv', wrong.wrong_columns) OR regexp_like('regist_tot', wrong.wrong_columns)
       ELSE regexp_like('confnotc_unret', wrong.wrong_columns) OR regexp_like('confnotc_nochange', wrong.wrong_columns)
         OR regexp_like('regist_tot', wrong.wrong_columns)

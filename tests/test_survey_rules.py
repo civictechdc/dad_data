@@ -492,6 +492,7 @@ STEADY = {
         ({"mail_count": 6_800}, "mail_count", "mail_back"),
         ({"mail_trans_tot": 3_000}, "mail_trans_tot", "mail_sent"),
         ({"mail_trans_tot": None, "mail_ret": 53_000}, "mail_ret", "mail_ballots"),
+        ({"remov_tot": 0, "remov_death": 5}, "remov_tot", "removals"),
         ({"regist_actv": 8_000}, "regist_actv", "active_voters"),
         ({"regist_actv": 30_000, "regist_inctv": 60_000}, "regist_inctv", "inactive_voters"),
     ],
