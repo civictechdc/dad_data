@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import fnmatch
 import json
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 SheetRole = Literal["data", "doc"]
@@ -42,10 +43,14 @@ class IntakeOverride:
     has_header: bool | None = None
     header_rows: tuple[int, ...] | None = None
     skip_sheets: tuple[str, ...] | None = None
-    sheet_roles: dict[str, SheetRole] | None = None
+    sheet_roles: Mapping[str, SheetRole] | None = None
     fixed_widths: tuple[tuple[str, int, int], ...] | None = None
     json_record_path: tuple[str, ...] | None = None
     bad_rows_allowed: int = 0
+
+    def __post_init__(self) -> None:
+        if self.sheet_roles is not None and not isinstance(self.sheet_roles, MappingProxyType):
+            object.__setattr__(self, "sheet_roles", MappingProxyType(dict(self.sheet_roles)))
 
 
 def _opt_str(raw: Mapping[str, Any], key: str, idx: int) -> str | None:
@@ -72,6 +77,11 @@ def _parse_entry(raw: Any, idx: int) -> IntakeOverride:
     match_glob = _opt_str(raw, "match_glob", idx)
     if match_r2_key is None and match_glob is None:
         raise ValueError(f"override[{idx}] must set match_r2_key and/or match_glob.")
+
+    raw_delim = raw.get("delimiter")
+    if raw_delim is not None and (not isinstance(raw_delim, str) or len(raw_delim) == 0):
+        raise ValueError(f"override[{idx}].delimiter must be a non-empty string.")
+    delimiter = raw_delim
 
     has_header = raw.get("has_header")
     if has_header is not None and not isinstance(has_header, bool):
@@ -101,18 +111,19 @@ def _parse_entry(raw: Any, idx: int) -> IntakeOverride:
             raise ValueError(f"override[{idx}].skip_sheets must be a list of non-empty strings.")
         skip_sheets = tuple(ss)
 
-    sheet_roles: dict[str, SheetRole] | None = None
+    sheet_roles: Mapping[str, SheetRole] | None = None
     if raw.get("sheet_roles") is not None:
         sr = raw["sheet_roles"]
         if not isinstance(sr, Mapping):
             raise ValueError(f"override[{idx}].sheet_roles must be a mapping.")
-        sheet_roles = {}
+        parsed_roles: dict[str, SheetRole] = {}
         for sname, role in sr.items():
             if not isinstance(sname, str) or not sname.strip() or role not in _VALID_SHEET_ROLES:
                 raise ValueError(
                     f"override[{idx}].sheet_roles entry {sname!r}: {role!r} is invalid."
                 )
-            sheet_roles[sname] = role
+            parsed_roles[sname] = role
+        sheet_roles = MappingProxyType(parsed_roles)
 
     fixed_widths: tuple[tuple[str, int, int], ...] | None = None
     if raw.get("fixed_widths") is not None:
@@ -151,7 +162,7 @@ def _parse_entry(raw: Any, idx: int) -> IntakeOverride:
         match_r2_key=match_r2_key,
         match_glob=match_glob,
         format=_opt_str(raw, "format", idx),
-        delimiter=_opt_str(raw, "delimiter", idx),
+        delimiter=delimiter,
         has_header=has_header,
         header_rows=header_rows,
         skip_sheets=skip_sheets,

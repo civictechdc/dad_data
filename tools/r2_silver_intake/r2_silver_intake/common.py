@@ -394,7 +394,18 @@ def _write_pyarrow_table_atomic(
     *,
     single_row_group: bool = True,
 ) -> Path:
-    """Write a PyArrow Table atomically as ZSTD-3 Parquet (`0o644`)."""
+    """Write a PyArrow Table atomically as ZSTD-3 Parquet (`0o644`), normalizing large_string."""
+    if any(pa.types.is_large_string(f.type) for f in table.schema):
+        target_schema = pa.schema(
+            [
+                pa.field(f.name, pa.string(), nullable=f.nullable, metadata=f.metadata)
+                if pa.types.is_large_string(f.type)
+                else f
+                for f in table.schema
+            ],
+            metadata=table.schema.metadata,
+        )
+        table = table.cast(target_schema)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
@@ -424,9 +435,48 @@ def _write_pyarrow_table_atomic(
     return target
 
 
-def _emit_receipt_v2(
+def _resolve_enclave_classification(
+    visibility: ReceiptVisibility,
+    enclave_classification: str | None,
+) -> str | None:
+    """Validate enclave classification against receipt visibility (fail closed)."""
+    if visibility == "public":
+        if enclave_classification is not None and str(enclave_classification).strip():
+            raise ValueError(
+                "Public receipt cannot set enclave_classification "
+                f"({enclave_classification!r}); use visibility='private'."
+            )
+        return None
+    if enclave_classification and enclave_classification != ENCLAVE_CLASSIFICATION:
+        raise ValueError(
+            f"Private receipt enclave_classification must be {ENCLAVE_CLASSIFICATION!r}, "
+            f"got {enclave_classification!r}."
+        )
+    return ENCLAVE_CLASSIFICATION
+
+
+def _validate_and_normalize_conservation(
+    conservation: Mapping[str, Any] | None,
+    *,
+    actual_row_count: int,
+) -> dict[str, Any] | None:
+    norm = _normalize_conservation(conservation, silver_rows=actual_row_count)
+    if norm is not None and norm["silver_rows"] != actual_row_count:
+        raise ValueError(
+            f"conservation.silver_rows ({norm['silver_rows']}) does not match "
+            f"actual Parquet row count ({actual_row_count})."
+        )
+    return norm
+
+
+def _build_receipt_v2_payload(
     target: Path,
     *,
+    row_count: int,
+    col_count: int,
+    sha256_hex: str,
+    md5_hex: str,
+    size_bytes: int,
     source_urls: Sequence[str],
     entity_grain: EntityGrain,
     tier: ConnectorTier,
@@ -438,31 +488,18 @@ def _emit_receipt_v2(
     conservation: Mapping[str, Any] | None,
     silver_r2_key: str | None,
     enclave_classification: str | None,
-) -> Path:
-    """Build, leak-check, and atomically write a unified ``silver_receipt.v2`` sidecar."""
-    from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
-
-    meta = pq.read_metadata(target)
-    row_count = int(meta.num_rows)
-    col_count = int(meta.num_columns)
-    sha256_hex, md5_hex, size_bytes = sha256_and_md5_file(target)
+) -> dict[str, Any]:
     raw_input = dict(raw_sha256) if isinstance(raw_sha256, Mapping) else raw_sha256
-
-    effective_enclave = enclave_classification
-    if visibility == "private":
-        if effective_enclave and effective_enclave != ENCLAVE_CLASSIFICATION:
-            raise ValueError(
-                f"Private receipt enclave_classification must be {ENCLAVE_CLASSIFICATION!r}, "
-                f"got {effective_enclave!r}."
-            )
-        effective_enclave = ENCLAVE_CLASSIFICATION
-
+    effective_enclave = _resolve_enclave_classification(visibility, enclave_classification)
+    norm_conservation = _validate_and_normalize_conservation(
+        conservation, actual_row_count=row_count
+    )
     receipt: dict[str, Any] = {
         "adapter_id": str(adapter_id),
         "artifact": target.name,
         "bytes": size_bytes,
         "col_count": col_count,
-        "conservation": _normalize_conservation(conservation, silver_rows=row_count),
+        "conservation": norm_conservation,
         "entity_grain": entity_grain,
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "md5": md5_hex,
@@ -485,7 +522,48 @@ def _emit_receipt_v2(
         receipt["enclave_classification"] = str(effective_enclave)
     if extra_meta:
         receipt["extra_meta"] = dict(extra_meta)
+    return receipt
 
+
+def _emit_receipt_v2(
+    target: Path,
+    *,
+    source_urls: Sequence[str],
+    entity_grain: EntityGrain,
+    tier: ConnectorTier,
+    raw_sha256: str | Mapping[str, str] | None,
+    extra_meta: Mapping[str, Any] | None,
+    visibility: ReceiptVisibility,
+    parser_version: str,
+    adapter_id: str,
+    conservation: Mapping[str, Any] | None,
+    silver_r2_key: str | None,
+    enclave_classification: str | None,
+) -> Path:
+    """Build, leak-check, and atomically write a unified ``silver_receipt.v2`` sidecar."""
+    from r2_silver_intake.cli import assert_no_private_leaks, sha256_and_md5_file
+
+    meta = pq.read_metadata(target)
+    sha256_hex, md5_hex, size_bytes = sha256_and_md5_file(target)
+    receipt = _build_receipt_v2_payload(
+        target,
+        row_count=int(meta.num_rows),
+        col_count=int(meta.num_columns),
+        sha256_hex=sha256_hex,
+        md5_hex=md5_hex,
+        size_bytes=size_bytes,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility=visibility,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
     rec_path = receipt_path_for(target)
     assert_no_private_leaks(receipt, label=rec_path.name)
     write_text_atomic(json.dumps(receipt, indent=2, sort_keys=True) + "\n", rec_path)
@@ -552,14 +630,40 @@ def write_parquet_with_receipt(
     silver_r2_key: str | None = None,
     enclave_classification: str | None = None,
 ) -> tuple[Path, Path]:
-    """Run PII guard (public only), write atomic ZSTD-3 Parquet (`0o644`), and emit receipt v2."""
+    """Validate PII & receipt metadata, write atomic ZSTD-3 Parquet, and emit receipt v2."""
+    from r2_silver_intake.cli import assert_no_private_leaks
+
     vis = _validate_visibility(visibility)
     if vis == "public":
         assert_entity_grain_pii_clean(df, entity_grain=entity_grain, context=str(out_path))
+    target_path = Path(out_path)
+    row_count = int(df.num_rows) if isinstance(df, pa.Table) else int(len(df))
+    col_count = int(df.num_columns) if isinstance(df, pa.Table) else int(len(df.columns))
+    # Pre-validate metadata, enclave classification, conservation, and leaks before disk write.
+    draft_receipt = _build_receipt_v2_payload(
+        target_path,
+        row_count=row_count,
+        col_count=col_count,
+        sha256_hex="0" * 64,
+        md5_hex="0" * 32,
+        size_bytes=0,
+        source_urls=source_urls,
+        entity_grain=entity_grain,
+        tier=tier,
+        raw_sha256=raw_sha256,
+        extra_meta=extra_meta,
+        visibility=vis,
+        parser_version=parser_version,
+        adapter_id=adapter_id,
+        conservation=conservation,
+        silver_r2_key=silver_r2_key,
+        enclave_classification=enclave_classification,
+    )
+    assert_no_private_leaks(draft_receipt, label=receipt_path_for(target_path).name)
     if isinstance(df, pa.Table):
-        target = _write_pyarrow_table_atomic(df, Path(out_path), single_row_group=single_row_group)
+        target = _write_pyarrow_table_atomic(df, target_path, single_row_group=single_row_group)
     else:
-        target = write_parquet_atomic(df, Path(out_path), single_row_group=single_row_group)
+        target = write_parquet_atomic(df, target_path, single_row_group=single_row_group)
     rec_path = _emit_receipt_v2(
         target,
         source_urls=source_urls,

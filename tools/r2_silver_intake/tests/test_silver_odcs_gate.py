@@ -49,6 +49,7 @@ from r2_silver_intake.intake.silver_odcs_gate import (
     load_silver_contracts,
     run_silver_odcs_quality_gate,
 )
+from r2_silver_intake.intake.silver_odcs_gate import main as gate_main
 from r2_silver_intake.intake.writers import write_silver_parquet
 
 
@@ -560,3 +561,244 @@ def test_ddk_quality_deleted_and_unreferenced() -> None:
         check=False,
     )
     assert proc.returncode == 1, proc.stdout
+
+
+def test_overrides_tab_space_delimiters_and_immutable_sheet_roles(tmp_path: Path) -> None:
+    ov_path = tmp_path / "delim_overrides.json"
+    ov_path.write_text(
+        json.dumps(
+            [
+                {
+                    "match_r2_key": "raw/tab.tsv",
+                    "delimiter": "\t",
+                    "sheet_roles": {"Data": "data"},
+                    "reason": "Tab-delimited export",
+                },
+                {
+                    "match_r2_key": "raw/space.txt",
+                    "delimiter": " ",
+                    "reason": "Space-delimited export",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_intake_overrides(ov_path)
+    tab_ov = match_intake_override("raw/tab.tsv", loaded)
+    space_ov = match_intake_override("raw/space.txt", loaded)
+    assert tab_ov is not None and tab_ov.delimiter == "\t"
+    assert space_ov is not None and space_ov.delimiter == " "
+    assert tab_ov.sheet_roles is not None
+    with pytest.raises(TypeError):
+        tab_ov.sheet_roles["Injected"] = "doc"  # type: ignore[index]
+
+    bad_empty = tmp_path / "empty_delim.json"
+    bad_empty.write_text(
+        json.dumps([{"match_r2_key": "raw/bad.txt", "delimiter": "", "reason": "Empty delim"}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="delimiter"):
+        load_intake_overrides(bad_empty)
+
+
+def test_conformance_fails_closed_when_ddk_core_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    silver_root = tmp_path / "silver" / "v1"
+    _write_clean_silver_tree(silver_root)
+    real_import = importlib.import_module
+
+    def fake_import(name: str, package: str | None = None) -> object:
+        if name == "ddk.core":
+            raise ImportError("simulated missing ddk.core")
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+    with pytest.raises(ImportError, match="simulated missing ddk.core"):
+        run_silver_odcs_quality_gate(silver_root, engine="duckdb-python", families=["enr"])
+
+
+def test_multifile_merged_column_types_and_case_collision_guard(tmp_path: Path) -> None:
+    # 1. Compatible widening across files (int32 + int64) passes.
+    compat_root = tmp_path / "compat" / "silver" / "v1"
+    compat_enr = compat_root / "enr"
+    compat_enr.mkdir(parents=True)
+    t1 = pa.Table.from_pylist(
+        [_sample_enr_row(choice_id="CH1", votes=10, vendor_total_votes=10)]
+    ).cast(
+        pa.schema(
+            [
+                pa.field(f.name, pa.int32()) if f.name == "votes" else f
+                for f in ELECTION_RESULTS_ARROW_SCHEMA
+            ]
+        )
+    )
+    t2 = pa.Table.from_pylist(
+        [_sample_enr_row(choice_id="CH2", votes=20, vendor_total_votes=20)],
+        schema=ELECTION_RESULTS_ARROW_SCHEMA,
+    )
+    pq.write_table(t1, compat_enr / "part1.parquet")
+    pq.write_table(t2, compat_enr / "part2.parquet")
+    compat_receipt = run_silver_odcs_quality_gate(
+        compat_root, engine="duckdb-python", families=["enr"]
+    )
+    assert compat_receipt["verdict"] == "PASS", compat_receipt["failures"]
+
+    # 2. Incompatible type in second file (int64 vs string) fails closed.
+    bad_type_root = tmp_path / "bad_type" / "silver" / "v1"
+    bad_type_enr = bad_type_root / "enr"
+    bad_type_enr.mkdir(parents=True)
+    pq.write_table(t2, bad_type_enr / "part1.parquet")
+    t_str_votes = pa.Table.from_pylist([_sample_enr_row(choice_id="CH3", votes="30")])
+    pq.write_table(t_str_votes, bad_type_enr / "part2.parquet")
+    with pytest.raises(ValueError, match="Incompatible Parquet schemas"):
+        run_silver_odcs_quality_gate(bad_type_root, engine="duckdb-python", families=["enr"])
+
+    # 3. Case-colliding columns across files (votes vs Votes) fail closed on DuckDB.
+    case_root = tmp_path / "case_collision" / "silver" / "v1"
+    case_enr = case_root / "enr"
+    case_enr.mkdir(parents=True)
+    pq.write_table(t2, case_enr / "part1.parquet")
+    t_upper = t2.rename_columns(["Votes" if c == "votes" else c for c in t2.column_names])
+    pq.write_table(t_upper, case_enr / "part2.parquet")
+    with pytest.raises(ValueError, match="case-colliding column names"):
+        run_silver_odcs_quality_gate(case_root, engine="duckdb-python", families=["enr"])
+
+
+def test_write_silver_parquet_pyarrow_schema_and_large_string_parity(tmp_path: Path) -> None:
+    raw_tbl = pa.table(
+        {
+            "state": pa.array(["DC", "VA"], type=pa.large_string()),
+            "votes": pa.array([10, 20], type=pa.int32()),
+        }
+    )
+    target_schema = pa.schema([("state", pa.string()), ("votes", pa.int64())])
+    pq_path, _ = write_silver_parquet(
+        raw_tbl,
+        tmp_path / "cast_pa.parquet",
+        expected_columns=["state", "votes"],
+        arrow_schema=target_schema,
+        source_urls=["https://example.gov/dc.csv"],
+    )
+    disk_schema = pq.read_schema(pq_path)
+    assert disk_schema.field("state").type == pa.string()
+    assert disk_schema.field("votes").type == pa.int64()
+
+    # _write_pyarrow_table_atomic alone also normalizes large_string -> string.
+    pq_direct, _ = write_parquet_with_receipt(
+        pa.table({"state": pa.array(["MD"], type=pa.large_string())}),
+        tmp_path / "direct_pa.parquet",
+        source_urls=["https://example.gov/md.csv"],
+        entity_grain="voter_aggregate",
+        tier="C",
+    )
+    assert pq.read_schema(pq_direct).field("state").type == pa.string()
+
+
+def test_stamp_pii_visibility_and_prewrite_no_orphan_parquet(tmp_path: Path) -> None:
+    pii_pq = tmp_path / "existing_pii.parquet"
+    pq.write_table(pa.table({"voter_id": ["V1"], "first_name": ["Alice"]}), pii_pq)
+    with pytest.raises(ValueError, match="PII guard"):
+        stamp_parquet_receipt(
+            pii_pq,
+            source_urls=["https://example.gov/vf.zip"],
+            visibility="public",
+        )
+    _, priv_rec = stamp_parquet_receipt(
+        pii_pq,
+        source_urls=["https://example.gov/vf.zip"],
+        visibility="private",
+    )
+    assert json.loads(priv_rec.read_text(encoding="utf-8"))["enclave_classification"] == (
+        ENCLAVE_CLASSIFICATION
+    )
+
+    clean_df = pd.DataFrame({"state": ["DC"], "votes": [1]})
+    contradict_pq = tmp_path / "contradict.parquet"
+    with pytest.raises(ValueError, match="enclave_classification"):
+        write_parquet_with_receipt(
+            clean_df,
+            contradict_pq,
+            source_urls=["https://example.gov/dc.csv"],
+            entity_grain="voter_aggregate",
+            tier="C",
+            visibility="public",
+            enclave_classification=ENCLAVE_CLASSIFICATION,
+        )
+    assert not contradict_pq.exists()
+
+    bad_cons_pq = tmp_path / "bad_cons.parquet"
+    with pytest.raises(ValueError, match="conservation.silver_rows"):
+        write_parquet_with_receipt(
+            clean_df,
+            bad_cons_pq,
+            source_urls=["https://example.gov/dc.csv"],
+            entity_grain="voter_aggregate",
+            tier="C",
+            conservation={"silver_rows": 999},
+        )
+    assert not bad_cons_pq.exists()
+
+    leak_pq = tmp_path / "leak.parquet"
+    bad_url = "file://" + "/" + "Users/secret/file.csv"
+    with pytest.raises(ValueError, match="Private path or secret leak"):
+        write_parquet_with_receipt(
+            clean_df,
+            leak_pq,
+            source_urls=[bad_url],
+            entity_grain="voter_aggregate",
+            tier="C",
+        )
+    assert not leak_pq.exists()
+
+
+def test_require_all_families_fails_when_pdf_tables_target_missing(tmp_path: Path) -> None:
+    silver_root = tmp_path / "silver" / "v1"
+    write_silver_parquet(
+        pd.DataFrame([_sample_pdf_summary_row()]),
+        silver_root / "pdf_reports" / "pdf_summary_only.parquet",
+        expected_columns=PDF_DOCUMENT_SUMMARY_COLUMNS,
+        arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
+        source_urls=["https://example.gov/audit.pdf"],
+    )
+    receipt = run_silver_odcs_quality_gate(
+        silver_root,
+        engine="duckdb-python",
+        families=["pdf_reports"],
+        require_all_families=True,
+    )
+    assert receipt["verdict"] == "FAIL"
+    assert receipt["families"]["pdf_reports"]["verdict"] == "FAIL"
+    assert (
+        receipt["families"]["pdf_reports"]["tables"]["silver_pdf_table_rows"]["verdict"] == "FAIL"
+    )
+    assert any(
+        f["check_id"] == "silver_pdf_table_rows:missing-parquet-files" for f in receipt["failures"]
+    )
+
+
+def test_gate_cli_out_receipt_leak_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import r2_silver_intake.intake.silver_odcs_gate as gate_mod
+
+    leaked = "/" + "Users/alice/secret.parquet"
+    monkeypatch.setattr(
+        gate_mod,
+        "run_silver_odcs_quality_gate",
+        lambda *args, **kwargs: {
+            "verdict": "PASS",
+            "engine": "duckdb-python",
+            "targets_checked": 1,
+            "passed_rule_count": 1,
+            "total_rule_count": 1,
+            "failed_rule_count": 0,
+            "unmapped_rule_count": 0,
+            "failures": [],
+            "leaked_path": leaked,
+        },
+    )
+    out_path = tmp_path / "gate_receipt.json"
+    with pytest.raises(ValueError, match="Private path or secret leak"):
+        gate_main(["--silver-root", str(tmp_path), "--out", str(out_path)])
+    assert not out_path.exists()

@@ -83,8 +83,11 @@ def write_silver_parquet(
         ordered = df.loc[:, list(expected_columns)].copy()
     if visibility == "public":
         assert_entity_grain_pii_clean(ordered, entity_grain=entity_grain, context=str(out_path))
-    if arrow_schema is not None and isinstance(ordered, pd.DataFrame):
-        ordered = apply_arrow_schema(ordered, arrow_schema)
+    if arrow_schema is not None:
+        if isinstance(ordered, pa.Table):
+            ordered = ordered.cast(arrow_schema)
+        else:
+            ordered = apply_arrow_schema(ordered, arrow_schema)
     return write_parquet_with_receipt(
         ordered,
         out_path,
