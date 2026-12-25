@@ -2,321 +2,1341 @@
   "alfin_county_units": {
     "title": "Local government spending by county",
     "description": "What counties, cities and other general local governments reported spending, from the Census Bureau. Election costs aren't listed separately, so use this for context on local budgets.",
-    "row_meaning": "One county or local government in one year."
+    "row_meaning": "One county or local government in one year.",
+    "limitations": [
+      "Election costs can't be separated out. The Census Bureau counts them together with other general government costs.",
+      "The Census Bureau asks every local government only in 2012, 2017 and 2022. In the years between it asks a sample, so totals for those years aren't comparable.",
+      "In sample years, the population covers only the governments that were asked, not the whole county.",
+      "New York City's five boroughs are one row, listed under Manhattan (New York County).",
+      "Connecticut appears by planning region, not by its old counties."
+    ],
+    "publishers": [
+      "census_finances"
+    ]
   },
   "alfin_state_benchmarks": {
     "title": "State and local government spending by state",
     "description": "Census Bureau totals for state and local government spending, for each state and the country, from 2017 to 2024. Use it for context on election budgets.",
-    "row_meaning": "One spending item for one state, or the whole country, in one year."
+    "row_meaning": "One spending item for one state, or the whole country, in one year.",
+    "limitations": [
+      "Election costs can't be separated out. They are counted with other general spending.",
+      "State and local governments are added together, so these numbers don't show who spent the money.",
+      "The country's total is a row of its own. Leave it out before you add up the states."
+    ],
+    "publishers": [
+      "census_finances"
+    ]
+  },
+  "bridge_county_2020_2022": {
+    "limitations": [
+      "A Connecticut county can match several planning regions, and a region several counties. Never treat a match there as the same place.",
+      "Where a Connecticut town's number of voters is missing, the split between regions is an estimate."
+    ],
+    "publishers": [
+      "census_ct",
+      "census_relationships",
+      "eavs"
+    ]
   },
   "census_rdo_2027_bef_cd120_sld26": {
     "title": "Census blocks in new congressional and legislative districts",
     "description": "Shows which 120th Congress district and 2026 state legislative districts each 2020 census block falls in. From the Census Bureau.",
-    "row_meaning": "One census block."
+    "row_meaning": "One census block.",
+    "limitations": [
+      "The lower house column is empty for Nebraska and D.C., which have no such chamber."
+    ],
+    "publishers": [
+      "census_districts"
+    ]
   },
   "chen_2016_county_wait_times": {
     "title": "Voting wait times by county, 2016",
     "description": "Estimates of how long people waited to vote on Election Day 2016, based on smartphone locations. Covers 2,313 counties. From a study by Chen and others (2022).",
-    "row_meaning": "One county."
+    "row_meaning": "One county.",
+    "limitations": [
+      "These are estimates, not counts. They come from smartphones that spent time in or near a polling place, which isn't the same as time in line.",
+      "People without a smartphone that shares its location aren't in the data.",
+      "Don't compare these with wait times from voter surveys, which measure something else.",
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+    ],
+    "publishers": [
+      "chen"
+    ]
   },
   "chen_2016_polling_buildings": {
     "title": "Polling places in 2016",
     "description": "Locations of 93,658 polling places used in 2016, with the building's size and type. From a study by Chen and others (2022).",
-    "row_meaning": "One polling place."
+    "row_meaning": "One polling place.",
+    "limitations": [
+      "Building sizes come from matched map outlines, so some may belong to the wrong building.",
+      "The list covers 46 states and similar areas, not the whole country.",
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+    ],
+    "publishers": [
+      "chen"
+    ]
   },
   "chen_2016_site_bg_wait_summary": {
     "title": "Voting wait times by polling place, 2016",
     "description": "Estimates of how long people from each neighborhood spent at each polling place on Election Day 2016, based on smartphone locations. From a study by Chen and others (2022). It holds no personal details.",
-    "row_meaning": "One polling place and one census neighborhood (block group)."
+    "row_meaning": "One polling place and one census neighborhood (block group).",
+    "limitations": [
+      "These are estimates, not counts. They show how long smartphones stayed in or near a polling place, which isn't the same as time in line.",
+      "Some rows rest on only a few phones. Check the number of phones before you use a row.",
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+    ],
+    "publishers": [
+      "chen"
+    ]
   },
   "county_cvap_5yr": {
     "title": "Citizens old enough to vote, by county",
     "description": "Census Bureau estimates of citizens aged 18 or older in each county, from surveys taken 2020 to 2024. Small counties have large margins of error. Don't compare these with single-year estimates.",
-    "row_meaning": "One county."
+    "row_meaning": "One county.",
+    "limitations": [
+      "These are survey estimates. In small counties the margin of error can be large, so check it first.",
+      "Each number is an average over 2020 to 2024, not a count for one year. Don't compare it with one-year estimates.",
+      "Connecticut appears under the planning regions that replaced its counties in 2022."
+    ],
+    "publishers": [
+      "census_acs"
+    ]
+  },
+  "county_election_budgets_harmonized": {
+    "limitations": [
+      "Counties don't report the same costs. For a fair comparison, use only the rows marked as comparable (is_headline_comparable).",
+      "A county can have several rows for one year, from different sources. Don't add them up.",
+      "Spending jumps in years when a county buys equipment, so look at four years together.",
+      "In Michigan, cities and townships pay for much of the work. One row covers the county alone and another covers everyone.",
+      "Dollar amounts aren't adjusted for inflation."
+    ],
+    "publishers": [
+      "mohr",
+      "mohr_mit",
+      "ny_finances",
+      "wi_finances",
+      "ct_finances",
+      "mi_finances",
+      "wa_finances",
+      "va_finances",
+      "ca_finances",
+      "census_finances",
+      "eavs"
+    ]
+  },
+  "county_polling_shock_features": {
+    "limitations": [
+      "The change in distance to vote is estimated from the size of a county and its number of polling places. It isn't measured from voters' homes.",
+      "An empty cell means nothing was recorded. It doesn't mean nothing changed.",
+      "More voters per polling place doesn't prove longer lines.",
+      "Connecticut's survey figures were moved from its old counties to the new planning regions, so they are estimates."
+    ],
+    "publishers": [
+      "eavs",
+      "publici",
+      "census_acs",
+      "noaa_weather",
+      "cdc_svi",
+      "spae",
+      "ces",
+      "nc_places",
+      "voting_places"
+    ]
   },
   "courtlistener_purcell_citations": {
     "title": "Court opinions citing major voting rights cases",
     "description": "Federal and state court opinions that cite Purcell v. Gonzalez, on changing rules close to an election, and other major voting rights rulings. From CourtListener. Some citations may be missing.",
-    "row_meaning": "One opinion citing one case."
+    "row_meaning": "One opinion citing one case.",
+    "limitations": [
+      "A citation shows that a court mentioned a ruling. It doesn't show that the court agreed with it.",
+      "The state is empty for the Supreme Court and for appeals courts that cover several states."
+    ],
+    "publishers": [
+      "courtlistener"
+    ]
   },
   "covi_raw_statutory_1996_2024": {
     "title": "State voting rules behind the Cost of Voting Index",
     "description": "State rules on registration, voter ID, early voting and more that researchers use to score how hard it is to vote. Covers 1996 to 2024, with a separate entry for emergency rules in 2020.",
-    "row_meaning": "One state in one edition of the index."
+    "row_meaning": "One state in one edition of the index.",
+    "limitations": [
+      "D.C. isn't included.",
+      "2020 appears twice: once under the usual laws and once under the emergency rules for the pandemic. Choose one before you count.",
+      "Researchers turned each law into a code, and others might code some laws differently.",
+      "This isn't legal advice. Check the law itself before you rely on it."
+    ],
+    "publishers": [
+      "covi"
+    ]
   },
   "dataverse_hill_ca_election_finance": {
     "title": "California county election spending, 1992 to 2003",
     "description": "What 57 California counties spent on elections and equipment, and the voting systems they used, from 1992 to 2003. San Francisco isn't included. From a study by Hill (2012).",
-    "row_meaning": "One county in one year."
+    "row_meaning": "One county in one year.",
+    "limitations": [
+      "The data ends in 2003, and voting equipment has changed since.",
+      "San Francisco isn't included.",
+      "Buying new equipment can make one year's spending much higher than the next."
+    ],
+    "publishers": [
+      "hill"
+    ]
   },
   "dataverse_pope_mohr_nc_spending": {
     "title": "North Carolina county election spending, 1994 to 2014",
     "description": "What North Carolina counties spent on elections, and which party controlled local government, from 1994 to 2014. From a study by Pope, Kropf, Shepherd and Mohr (2019).",
-    "row_meaning": "One county in one year."
+    "row_meaning": "One county in one year.",
+    "limitations": [
+      "The data covers only North Carolina and ends in 2014.",
+      "Buying new equipment can make one year's spending much higher than the next.",
+      "The publisher sets its own terms of use. Read them on the download page before you republish the data."
+    ],
+    "publishers": [
+      "pope"
+    ]
   },
   "dataverse_ritter_tolbert_cea_index": {
     "title": "How well counties ran elections, 2016 to 2020",
     "description": "Scores for how well counties ran elections, built from 19 measures by researchers Ritter and Tolbert (2024). The scores reflect the researchers' choices about what to count.",
-    "row_meaning": "One county in one election year."
+    "row_meaning": "One county in one election year.",
+    "limitations": [
+      "The scores reflect the researchers' choices about what good election administration is.",
+      "The measures rest on what election offices reported, so a gap in reporting can move a score.",
+      "Alaska has one score for the whole state.",
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+    ],
+    "publishers": [
+      "ritter"
+    ]
+  },
+  "dim_cd_118": {
+    "limitations": [
+      "District lines change, so a district with the same number in another Congress can cover a different area.",
+      "The list includes D.C. and the territories, whose members can't vote on final passage of bills."
+    ],
+    "publishers": [
+      "census_districts"
+    ]
+  },
+  "dim_cd_119": {
+    "limitations": [
+      "District lines change, so a district with the same number in another Congress can cover a different area.",
+      "The list includes D.C. and the territories, whose members can't vote on final passage of bills."
+    ],
+    "publishers": [
+      "census_districts"
+    ]
+  },
+  "dim_cd_120": {
+    "limitations": [
+      "District lines change, so a district with the same number in another Congress can cover a different area.",
+      "The list includes D.C. and the territories, whose members can't vote on final passage of bills.",
+      "A state can still redraw its districts after this list was made."
+    ],
+    "publishers": [
+      "census_districts"
+    ]
+  },
+  "dim_county_2020": {
+    "limitations": [
+      "Don't match these codes to newer data in Connecticut. Its planning regions don't follow the old county lines."
+    ],
+    "publishers": [
+      "census_places"
+    ]
+  },
+  "dim_county_2022": {
+    "limitations": [
+      "Don't match these codes to older data in Connecticut. Its planning regions don't follow the old county lines."
+    ],
+    "publishers": [
+      "census_places"
+    ]
+  },
+  "dim_state": {
+    "limitations": [
+      "The list includes D.C. and five territories, so it has 56 rows, not 50."
+    ],
+    "publishers": [
+      "census_places",
+      "eavs"
+    ]
+  },
+  "dim_vcu_jurisdiction": {
+    "limitations": [
+      "An office can cover a county, a city, a town or a whole state, so offices aren't always comparable in size.",
+      "A few Wisconsin cities and towns lie in more than one county. They have no county code here.",
+      "Vermont's town codes were shifted in the federal survey in 2014, 2016, 2020 and 2024. Those towns are marked."
+    ],
+    "publishers": [
+      "eavs",
+      "census_places",
+      "census_ct"
+    ]
   },
   "eavs_geo_bridge": {
     "title": "Election offices matched to counties, 2004 to 2024",
     "description": "Matches each office in the federal election survey to its county, using both the 2020 and 2022 county codes. An office can cover a town or a whole state.",
-    "row_meaning": "One election office in one election year."
+    "row_meaning": "One election office in one election year.",
+    "limitations": [
+      "Some offices cover a whole state or parts of several counties, so they have no single county.",
+      "An office can change its code or its area between elections.",
+      "A Connecticut town has both an old county and a new planning region."
+    ],
+    "publishers": [
+      "eavs",
+      "census_places",
+      "census_ct"
+    ]
   },
   "election_vendor_checkbooks": {
     "title": "What governments pay election companies",
     "description": "Payments and contracts for voting equipment and election services, from 15 state and local spending websites. A contract's limit isn't money spent, so keep the two apart. Most places aren't covered.",
-    "row_meaning": "One payment, contract or price listed by one government."
+    "row_meaning": "One payment, contract or price listed by one government.",
+    "limitations": [
+      "Some rows are money paid and others are the most a contract allows. Never add the two together.",
+      "Only 15 states and local governments are covered, so these aren't national totals.",
+      "Statewide rows from Connecticut, Delaware and New Jersey can't be tied to a county. New York City's rows cover all five boroughs.",
+      "Dominion Voting Systems became Liberty Vote in October 2025, and some websites changed the name on older payments too.",
+      "Dollar amounts aren't adjusted for inflation."
+    ],
+    "publishers": [
+      "spending_sites",
+      "eavs"
+    ]
   },
   "eric_exit_multistate_panel_2009_2026": {
     "title": "Voter roll changes after leaving ERIC",
     "description": "Voter list changes in Florida and Virginia, which left the voter list sharing group ERIC, compared with Maryland and Colorado, which stayed. Covers 2009 to 2026.",
-    "row_meaning": "One place in one time period."
+    "row_meaning": "One place in one time period.",
+    "limitations": [
+      "The states count different things. Virginia's numbers are for the whole state and a year, while Florida's are by county and month.",
+      "A change after a state left ERIC doesn't prove that leaving caused it.",
+      "The name says 2009, but the data starts in 2017.",
+      "Virginia left partway through its 2023 reporting year, so that year is part before and part after."
+    ],
+    "publishers": [
+      "fl_voters",
+      "va_voters",
+      "md_voters",
+      "co_voters",
+      "eric"
+    ]
   },
   "fl_2012_2016_evid_5min_checkins": {
     "title": "Early voting check-ins in Florida, 2012 and 2016",
     "description": "How many people checked in to vote early every five minutes in 12 Florida counties, and how long lines took to clear after polls closed at 7 p.m. It holds no personal details.",
-    "row_meaning": "One five-minute period at one early voting site."
+    "row_meaning": "One five-minute period at one early voting site.",
+    "limitations": [
+      "Only 12 of Florida's 67 counties are included.",
+      "Don't add up the figures by race. Small groups are hidden, and that hides voters of color more often than others.",
+      "The time is when a voter checked in, not when they joined the line."
+    ],
+    "publishers": [
+      "evid"
+    ]
   },
   "irs_990_election_grants_2021_2025": {
     "title": "Private grants for election offices",
     "description": "Grants for election work that four nonprofits reported to the IRS: CTCL, CEIR, Democracy Fund and the Verified Voting Foundation. Grants from other groups aren't included.",
-    "row_meaning": "One grant on one tax return."
+    "row_meaning": "One grant on one tax return.",
+    "limitations": [
+      "The list covers four grant makers, so it isn't all private money for elections.",
+      "Democracy Fund also pays for journalism and civic work. Read the purpose of each grant before you count it as election money.",
+      "Grants to people were removed. Only grants to organizations and governments remain."
+    ],
+    "publishers": [
+      "irs_990"
+    ]
   },
   "irs_990_funder_filings_summary": {
     "title": "Tax returns of election grant makers",
     "description": "Income, spending and assets from the tax returns of four nonprofits that fund election work: CTCL, CEIR, Democracy Fund and the Verified Voting Foundation.",
-    "row_meaning": "One tax return."
+    "row_meaning": "One tax return.",
+    "limitations": [
+      "The figures cover each nonprofit as a whole, not only its election work.",
+      "Some returns couldn't be downloaded from the IRS. Those rows are marked."
+    ],
+    "publishers": [
+      "propublica",
+      "irs_990"
+    ]
   },
   "jansa_dori_2004_2024": {
     "title": "How easy it is to register to vote, by state",
     "description": "A score for each state's voter registration rules, and whether it belonged to the voter list sharing group ERIC, from 2004 to 2024. The scoring is by researcher Jansa (2026).",
-    "row_meaning": "One state in one year."
+    "row_meaning": "One state in one year.",
+    "limitations": [
+      "The score reflects one researcher's choices about which rules matter.",
+      "It covers the rules for registering, not how offices apply them.",
+      "D.C. isn't included."
+    ],
+    "publishers": [
+      "jansa"
+    ]
   },
   "law_in_force_context": {
     "title": "Other state election rules and their dates",
     "description": "State rules on handling mail ballots, checking signatures, helping voters in line and keeping voter lists, with the dates they applied. This isn't legal advice.",
-    "row_meaning": "One rule in one state for one period."
+    "row_meaning": "One rule in one state for one period.",
+    "limitations": [
+      "This isn't legal advice. Check the law itself before you rely on it.",
+      "Rules can change after the dates shown, and some changes may be missing."
+    ],
+    "publishers": [
+      "tpm"
+    ]
   },
   "law_in_force_elections": {
     "title": "State voting laws on each Election Day",
     "description": "Which of 16 main voting rules applied in each state and D.C. on each federal Election Day from 2016 to 2026, such as voter ID and early voting. This isn't legal advice.",
-    "row_meaning": "One state on one Election Day."
+    "row_meaning": "One state on one Election Day.",
+    "limitations": [
+      "This isn't legal advice. Check the law itself before you rely on it.",
+      "Each rule is reduced to a short code, so exceptions in the law may not show.",
+      "The rules are those for federal general elections. Primaries and local elections can differ."
+    ],
+    "publishers": [
+      "tpm"
+    ]
   },
   "law_in_force_events": {
     "title": "Changes to state voting laws",
     "description": "Dates when voting laws were passed, took effect, or were changed by officials or courts, with the legal citation. This isn't legal advice, and some changes may be missing.",
-    "row_meaning": "One change to one state's rules."
+    "row_meaning": "One change to one state's rules.",
+    "limitations": [
+      "This isn't legal advice. Check the law itself before you rely on it.",
+      "A change applies from its start date up to, but not including, its end date. An empty end date means no end was recorded.",
+      "One court ruling can replace several earlier changes."
+    ],
+    "publishers": [
+      "tpm"
+    ]
+  },
+  "law_in_force_master_panel": {
+    "limitations": [
+      "This isn't legal advice. Check the law itself before you rely on it.",
+      "The two main sources sometimes disagree about a state's rule. Those cases are counted, and neither source is corrected.",
+      "The same lawsuit can appear in several trackers. Don't add up the trackers' counts.",
+      "Audit and recount laws are shown only from 2024, because the source describes today's law."
+    ],
+    "publishers": [
+      "tpm",
+      "covi",
+      "verified_laws",
+      "democracy_docket",
+      "healthy",
+      "scdb",
+      "fjc",
+      "courtlistener",
+      "shadow"
+    ]
   },
   "macoupin_alliance_grant_items": {
     "title": "How one Illinois county spent an election grant",
     "description": "What Macoupin County, Illinois, reported buying with its grant from the U.S. Alliance for Election Excellence. Covers this county only. One row is the total, so leave it out before you add.",
-    "row_meaning": "One item the county paid for, or the total."
+    "row_meaning": "One item the county paid for, or the total.",
+    "limitations": [
+      "One row is the total of all the others. Leave it out before you add.",
+      "It covers one county and one grant, so it says little about other places."
+    ],
+    "publishers": [
+      "macoupin"
+    ]
   },
   "mail_lifecycle_birdie_disparities_k11": {
     "title": "Mail ballots rejected, late or fixed, by race",
     "description": "How often mail ballots were rejected, arrived late or were corrected, by the race voters reported for themselves. Groups under 11 people are hidden, so counties may not add up to the state.",
-    "row_meaning": "One racial or ethnic group and one measure, in one state or county and year."
+    "row_meaning": "One racial or ethnic group and one measure, in one state or county and year.",
+    "limitations": [
+      "Only North Carolina, Florida and South Carolina are covered, because voters there report their race when they register.",
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "North Carolina's figures leave out drop boxes, and the other two states' don't.",
+      "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",
+      "South Carolina's 2026 figures are early counts.",
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+    ],
+    "publishers": [
+      "nc_ballots",
+      "fl_ballots",
+      "sc_ballots"
+    ]
+  },
+  "mail_lifecycle_funnel_7state": {
+    "limitations": [
+      "The states count steps differently, so compare elections within a state before you compare states.",
+      "California, Pennsylvania and Florida count drop box ballots with mailed ones. The others leave drop boxes out where they can.",
+      "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+    ],
+    "publishers": [
+      "nc_ballots",
+      "me_ballots",
+      "ga_mail",
+      "pa_ballots",
+      "fl_ballots",
+      "ca_ballots",
+      "washoe",
+      "eavs"
+    ]
   },
   "mail_lifecycle_late_risk": {
     "title": "Estimated risk of late mail ballots by county",
-    "description": "Estimates of how likely mail ballots are to arrive late in 2024 and 2026, using mail delivery scores, postal changes and storms. The risk scores come from a statistical model. They aren't counts of late ballots.",
-    "row_meaning": "One county and way of returning ballots, in one election year."
+    "description": "Mail delivery scores, postal changes and storms that could make mail ballots late in 2024 and 2026, by county. It also has the late and rejected ballots that some states reported.",
+    "row_meaning": "One county and way of returning ballots, in one election year.",
+    "limitations": [
+      "The model that predicts late ballots failed its accuracy test, so its predictions are empty for every county.",
+      "The risk levels that remain are based on mail scores, postal changes and storms. They don't count late ballots.",
+      "Don't compare the 2024 and 2026 mail scores directly. The 2024 scores cover larger postal areas."
+    ],
+    "publishers": [
+      "usps_scores",
+      "usps_routes",
+      "prc",
+      "hud",
+      "noaa_storms",
+      "eavs"
+    ]
+  },
+  "mart_1_turnout_residual_votes": {
+    "limitations": [
+      "Sources count voters differently. Some rates use all adult citizens, and others leave out people who can't vote because of a felony.",
+      "Ballots with no valid vote for president include voters who skipped that race on purpose.",
+      "In years without a race for president, the comparison uses votes for Congress, which can be lower than the ballots cast.",
+      "In some early years, a zero from a state means the number is missing. Those rows are marked.",
+      "Rates are left out where we know the reported numbers were wrong."
+    ],
+    "publishers": [
+      "eavs",
+      "census_acs",
+      "fec",
+      "mit_county",
+      "mit_state",
+      "mit_epi",
+      "uf_turnout",
+      "fvap",
+      "sentencing"
+    ]
+  },
+  "mart_2_mail_rejection_lost_votes": {
+    "limitations": [
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected.",
+      "Some counties reported more ballots accepted than returned. Rates are left out there.",
+      "The late mail risk and the county mail scores are estimates.",
+      "State laws and state averages are repeated on every county's row. Don't add them up."
+    ],
+    "publishers": [
+      "eavs",
+      "usps_scores",
+      "usps_routes",
+      "hud",
+      "noaa_storms",
+      "tpm",
+      "covi",
+      "nc_ballots",
+      "ga_mail",
+      "me_ballots",
+      "pa_ballots",
+      "ca_ballots",
+      "fl_ballots",
+      "nj_ballots",
+      "nv_ballots",
+      "oh_ballots",
+      "or_ballots",
+      "ut_ballots",
+      "wa_ballots",
+      "wi_ballots",
+      "washoe"
+    ]
+  },
+  "mart_3_list_maintenance_policy": {
+    "limitations": [
+      "Many removals don't mean something went wrong. Offices must take people off the list when they move or die.",
+      "Some people who don't answer a mailed notice still live at their address, so removal numbers don't show how accurate a list is.",
+      "The scores for unusual changes are estimates. They are a reason to look closer, not evidence of wrongdoing.",
+      "State figures are repeated on every county's row. Don't add them up.",
+      "Rates are left out where we know the reported numbers were wrong."
+    ],
+    "publishers": [
+      "eavs",
+      "tpm",
+      "covi",
+      "jansa",
+      "map",
+      "sdi",
+      "bills",
+      "irs_moves",
+      "census_deaths",
+      "nc_voters",
+      "washoe",
+      "fl_voters",
+      "md_voters",
+      "co_voters",
+      "ky_voters",
+      "tn_voters",
+      "ut_ballots",
+      "wi_voters"
+    ]
+  },
+  "mart_4_polling_access_voter_exp": {
+    "limitations": [
+      "Wait times come from surveys, smartphones, live county pages and check-in counts. Don't mix them, because each measures something else.",
+      "County survey results rest on few voters. They are left out below 10 answers and are uncertain below 30.",
+      "People tend to say they voted when they didn't, so use the turnout checked against voter records.",
+      "More voters per polling place doesn't prove longer lines.",
+      "In some cities the list of polling places covers only the city, not the whole county."
+    ],
+    "publishers": [
+      "eavs",
+      "publici",
+      "chen",
+      "spae",
+      "ces",
+      "census_acs",
+      "noaa_weather",
+      "nc_places",
+      "voting_places",
+      "tenex",
+      "live_waits",
+      "verified_equipment",
+      "usda_rural",
+      "usda_influence"
+    ]
+  },
+  "mart_5_tech_audits_certification": {
+    "limitations": [
+      "Counts of certified systems and test labs are for the whole country and are repeated on every state's row. Don't add them up.",
+      "States ask for different kinds of audits, so having one says little about how thorough it is.",
+      "Some questions were added to the federal survey later. Their columns are empty before that.",
+      "State rates are left out when the offices that answered cover too few voters."
+    ],
+    "publishers": [
+      "eavs",
+      "verified_equipment",
+      "verified_laws",
+      "eac_equipment",
+      "federal_register",
+      "co_audits",
+      "ga_ballots",
+      "nc_audits",
+      "nm_audits",
+      "ri_audits"
+    ]
+  },
+  "mart_6_governance_finance_shocks": {
+    "limitations": [
+      "Counties don't report the same costs. For a fair comparison, use only the rows marked as comparable (is_headline_comparable).",
+      "Money paid to companies and the most a contract allows are in separate columns. Never add them together.",
+      "Survey answers by election officials are national averages for offices of that size, not answers from that county.",
+      "State figures are repeated on every county's row. Don't add them up.",
+      "Two columns can hold the same 2020 private grant. Use one of them.",
+      "Changes of election clerks are known only up to 2020."
+    ],
+    "publishers": [
+      "eavs",
+      "census_finances",
+      "mohr",
+      "mohr_mit",
+      "ny_finances",
+      "wi_finances",
+      "ct_finances",
+      "mi_finances",
+      "wa_finances",
+      "va_finances",
+      "ca_finances",
+      "spending_sites",
+      "irs_990",
+      "ctcl_grants",
+      "usaspending",
+      "fema",
+      "noaa_storms",
+      "evic",
+      "bpc",
+      "ferrer",
+      "hall",
+      "lde",
+      "alarm",
+      "voteview",
+      "co_donations",
+      "ny_donations",
+      "usda_rural"
+    ]
+  },
+  "mart_7_equity_disability_tribal_litigation": {
+    "limitations": [
+      "Figures for a county can't show how one group in it voted or was treated.",
+      "State figures, such as lawsuits and people who can't vote because of a felony, are repeated on every county's row. Don't add them up.",
+      "Only a few states record voters' race, so those columns are empty for most of the country.",
+      "Turnout from the Census Bureau's survey runs high, because people tend to say they voted when they didn't.",
+      "Some background figures come from one recent year and are repeated for every election."
+    ],
+    "publishers": [
+      "eavs",
+      "census_acs",
+      "census_cps",
+      "census_planning",
+      "census_languages",
+      "cdc_svi",
+      "bls",
+      "al_voters",
+      "fl_voters",
+      "la_voters",
+      "nc_voters",
+      "sc_ballots",
+      "tx_voters",
+      "courtlistener",
+      "umich",
+      "sentencing",
+      "urban"
+    ]
+  },
+  "mart_8_cd_rollups_cvr_forensics": {
+    "limitations": [
+      "Counties don't follow district lines, so most figures are shared out by population. Use the low and high estimates, not only the middle one.",
+      "Ballot records come from a few places that publish them. They don't represent the country.",
+      "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
+      "Districts in the territories aren't included."
+    ],
+    "publishers": [
+      "eavs",
+      "census_districts",
+      "census_blocks",
+      "census_relationships",
+      "landcover",
+      "rdh",
+      "ak_ballots",
+      "clark",
+      "nv_ballots",
+      "nyc_ballots",
+      "ga_ballots",
+      "kuriwaki",
+      "nyt",
+      "ca_precincts",
+      "nc_precincts"
+    ]
+  },
+  "mart_9_vcu_jurisdictions": {
+    "limitations": [
+      "Only states where cities or towns run elections, or report them, appear in full. Elsewhere, use the county tables.",
+      "Vermont's survey numbers are left out for 2014, 2016, 2020 and 2024, because the federal file mixed up its towns.",
+      "Rates are left out for offices with fewer than 30 voters or ballots.",
+      "Votes for president by precinct come from two sources. A column says which one each row uses."
+    ],
+    "publishers": [
+      "eavs",
+      "census_languages",
+      "mit_precincts",
+      "nyt",
+      "verified_equipment",
+      "irs_990",
+      "ny_finances",
+      "wi_finances",
+      "ct_finances",
+      "mi_finances"
+    ]
   },
   "mcdonald_eric_ebu_rct_summary": {
     "title": "Did mailings to unregistered voters work?",
     "description": "Results of a study in Pennsylvania and Nevada that mailed people who could vote but weren't registered. Compares registration and turnout for people who got a mailing and those who didn't.",
-    "row_meaning": "One group of people in the study, either sent a mailing or not."
+    "row_meaning": "One group of people in the study, either sent a mailing or not.",
+    "limitations": [
+      "The study covers only Pennsylvania and Nevada, so other states could see different results.",
+      "In Nevada, more people can be counted as voting than as registering, because some were registered already or signed up on the day.",
+      "Results are for groups. Groups under 11 people are hidden."
+    ],
+    "publishers": [
+      "mcdonald"
+    ]
   },
   "medsl_countypres_clean": {
     "title": "Presidential election results by county",
     "description": "Votes for president by county in 2020 and 2024, from the MIT Election Data and Science Lab. Tidied for use with the other datasets here.",
-    "row_meaning": "One county in one election."
+    "row_meaning": "One county in one election.",
+    "limitations": [
+      "Only 2020 and 2024 are included.",
+      "In 2020, blank ballots in Maine and Massachusetts are counted with votes for other candidates."
+    ],
+    "publishers": [
+      "mit_county"
+    ]
   },
   "mi_wa_va_election_coa_actuals": {
     "title": "Election spending in Michigan, Washington and Virginia",
     "description": "What local governments in three states spent only on elections, from their audited financial reports. Each state uses its own categories, so take care when you compare.",
-    "row_meaning": "One spending line for one local government in one year."
+    "row_meaning": "One spending line for one local government in one year.",
+    "limitations": [
+      "The states sort costs differently, so compare places within a state.",
+      "In Michigan, cities and townships pay for much of the work, so a county's own row doesn't show the full cost.",
+      "In Washington, cities pay the county back for elections. Adding city and county rows counts that money twice.",
+      "Some Virginia governments filed no report. They are marked, and an empty amount doesn't mean zero."
+    ],
+    "publishers": [
+      "mi_finances",
+      "wa_finances",
+      "va_finances"
+    ]
   },
   "nc_2020_2026_early_vote_site_daily": {
     "title": "Early voting by site and day in North Carolina",
     "description": "How many people checked in or registered at each early voting site in North Carolina each day, from 2020 to 2026. It holds no personal details.",
-    "row_meaning": "One way of voting at one early voting site on one day."
+    "row_meaning": "One way of voting at one early voting site on one day.",
+    "limitations": [
+      "The numbers are people who voted early in person. Mail ballots aren't included.",
+      "Sites change between elections, so a missing site may have moved or closed."
+    ],
+    "publishers": [
+      "nc_ballots"
+    ]
   },
   "nc_2020_2026_polling_places": {
     "title": "Polling places in North Carolina",
     "description": "Where people voted in North Carolina elections from 2020 to 2026, and which sites opened or closed between elections.",
-    "row_meaning": "One polling place in one election."
+    "row_meaning": "One polling place in one election.",
+    "limitations": [
+      "The 2020 and 2022 files shorten names and leave out parts of addresses. A site may look new in 2024 when only its spelling changed.",
+      "Only federal general elections are included."
+    ],
+    "publishers": [
+      "nc_places"
+    ]
   },
   "nc_mail_arrival_county_race_k11": {
     "title": "Mail ballots in North Carolina by county and race",
     "description": "Mail ballots that arrived or were rejected in each North Carolina county, by the race and ethnicity voters reported. Groups under 11 people are hidden.",
-    "row_meaning": "One group of voters and way of returning ballots, in one county and year."
+    "row_meaning": "One group of voters and way of returning ballots, in one county and year.",
+    "limitations": [
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "The time from sending to return includes the days the ballot lay at the voter's home. It doesn't measure the mail.",
+      "Rejected ballots don't show every lost vote. Ballots that voters never received or never sent back aren't counted as rejected."
+    ],
+    "publishers": [
+      "nc_ballots"
+    ]
   },
   "openfema_disasters": {
     "title": "Major disasters declared before the 2024 election",
     "description": "Counties and tribal areas under a federal major disaster declaration before the November 2024 election, from FEMA. Other election years aren't included.",
-    "row_meaning": "One area in one disaster declaration."
+    "row_meaning": "One area in one disaster declaration.",
+    "limitations": [
+      "A declaration makes a place eligible for federal aid. It doesn't show how much damage there was or whether voting was affected.",
+      "Tribal areas have rows of their own. Leave them out before you count counties.",
+      "Connecticut appears under its eight old counties, which planning regions replaced in 2022."
+    ],
+    "publishers": [
+      "fema"
+    ]
   },
   "policy_survey": {
     "title": "State election rules reported to the federal government",
     "description": "How each state told the Election Assistance Commission it runs elections: registration, mail voting, recounts and more. Answers are stored as codes, so check the column notes.",
-    "row_meaning": "One state in one survey year."
+    "row_meaning": "One state in one survey year.",
+    "limitations": [
+      "States answered for themselves, and an answer can differ from what the law says.",
+      "Most answers are codes, such as 1 for yes and 2 for no. Never add or average them.",
+      "Questions change between years, so a column can be empty for years when it wasn't asked."
+    ],
+    "publishers": [
+      "eavs"
+    ]
   },
   "polling_wait_times_mrp_county": {
     "title": "Estimated voting wait times by county, 2024",
-    "description": "Estimates of voting wait times in 2024, worked out by a statistical model from a national voter survey. Estimates that weren't reliable enough are hidden. These aren't measured times.",
-    "row_meaning": "One county in 2024."
+    "description": "Estimates of voting wait times in 2024, worked out by a statistical model from a national voter survey. The county estimates weren't reliable enough to show, so only state estimates are filled in.",
+    "row_meaning": "One county in 2024.",
+    "limitations": [
+      "The county estimates failed the accuracy test, so all of them are empty. Only the estimates for whole states remain.",
+      "The state estimates come from a model of a voter survey. They aren't measured waits."
+    ],
+    "publishers": [
+      "spae",
+      "hud",
+      "census_lodes"
+    ]
   },
   "precinct_2026_rdh": {
     "title": "Voting precincts for the 2026 election, early version",
     "description": "Early 2026 general election results and boundaries for some voting precincts, with voting-age population from the 2020 census. Many precincts are missing.",
-    "row_meaning": "One precinct in one election."
+    "row_meaning": "One precinct in one election.",
+    "limitations": [
+      "Only eight states are covered: Florida, Idaho, Maryland, Mississippi, Nebraska, Oklahoma, South Carolina and Vermont.",
+      "The results are early and can differ from the final count.",
+      "Most states show the race for governor. Mississippi and Nebraska show the race for U.S. Senate.",
+      "Population comes from the 2020 census and is shared out to newer precincts."
+    ],
+    "publishers": [
+      "rdh",
+      "mit_2026",
+      "state_records",
+      "census_blocks"
+    ]
   },
   "precinct_block_weights_2024": {
     "title": "2024 voting precincts matched to census blocks",
     "description": "How much of each 2020 census block belongs to each 2024 voting precinct. Where a precinct line cuts through a block, the split is an estimate.",
-    "row_meaning": "One precinct and one census block."
+    "row_meaning": "One precinct and one census block.",
+    "limitations": [
+      "Where a precinct line cuts through a block, the split is an estimate based on where homes are.",
+      "The Census Bureau changes small numbers slightly to protect privacy, so figures for tiny areas are uncertain.",
+      "Precinct maps come from many offices, and some don't match the precincts used in 2024."
+    ],
+    "publishers": [
+      "rdh",
+      "nyt",
+      "ca_precincts",
+      "nc_precincts",
+      "census_blocks",
+      "landcover"
+    ]
   },
   "precinct_crosswalk_2024": {
     "title": "Voting precincts in the 2024 election",
     "description": "Voting precincts used in the 2024 general election in all 50 states and D.C., with population by race from the 2020 census. Some have no usable map and are marked.",
-    "row_meaning": "One precinct."
+    "row_meaning": "One precinct.",
+    "limitations": [
+      "Maps in Indiana, Michigan, New York, South Dakota and Utah don't fully match the results. Alaska reports by House district, not precinct. A column marks these states.",
+      "Votes for president are filled in for 31 states only.",
+      "Mail and early votes are sometimes reported for a whole county, so a precinct's votes can look too low.",
+      "A precinct's code belongs to one election. The same code can mean another place in another year.",
+      "Population by race comes from the 2020 census and is an estimate for each precinct."
+    ],
+    "publishers": [
+      "rdh",
+      "nyt",
+      "ca_precincts",
+      "nc_precincts",
+      "census_blocks",
+      "landcover"
+    ]
   },
   "precinct_monotone_ei_diagnostics": {
     "title": "Limits on estimating how groups voted, 2024",
     "description": "How high or low each group's support could be, given only precinct totals. Use it to judge claims about how a racial or other group voted. These are estimates, not a record of individual votes.",
-    "row_meaning": "One group and contest in one county or state."
+    "row_meaning": "One group and contest in one county or state.",
+    "limitations": [
+      "The result is a range, not a number. A wide range means the data can't tell how the group voted.",
+      "The figures compare votes with all adults, not with people who voted.",
+      "Some states show only a few counties. Those rows are marked."
+    ],
+    "publishers": [
+      "nyt",
+      "rdh",
+      "ca_precincts",
+      "nc_precincts",
+      "census_blocks"
+    ]
   },
   "purcell_litigation_cases": {
     "title": "Lawsuits over voting and elections",
     "description": "Election and voting rights cases from four public trackers, with the court, any emergency request, and signs that the closeness of the election mattered. Links to court orders where available. Cases may be missing.",
-    "row_meaning": "One lawsuit."
+    "row_meaning": "One lawsuit.",
+    "limitations": [
+      "One case can appear in several trackers, so counting rows overstates the number of lawsuits.",
+      "The trackers choose cases in their own way. Democracy Docket was founded by a lawyer whose firm brings many of these cases.",
+      "The state is empty when a case covers several states or the whole country.",
+      "Democracy Docket doesn't allow its work to be republished without permission."
+    ],
+    "publishers": [
+      "democracy_docket",
+      "healthy",
+      "scdb",
+      "fjc"
+    ]
   },
   "ri_2018_ds200_scanner_calibration": {
     "title": "Ballot scanner speed and jams in Rhode Island, 2018",
     "description": "How long ballot scanners took and how often they jammed in Rhode Island's 2018 election, by precinct.",
-    "row_meaning": "One ballot scanner in one precinct."
+    "row_meaning": "One ballot scanner in one precinct.",
+    "limitations": [
+      "The times show how long a scanner took with a ballot, not how long voters waited.",
+      "It covers one state, one election and one scanner model."
+    ],
+    "publishers": [
+      "ri_scanners"
+    ]
   },
   "scotus_shadow_docket_elections": {
     "title": "Emergency election cases at the Supreme Court",
     "description": "Emergency requests to the Supreme Court about voting, elections and district maps, and what the Court ordered. Cases may be missing.",
-    "row_meaning": "One emergency request or order."
+    "row_meaning": "One emergency request or order.",
+    "limitations": [
+      "Emergency orders often give no reasons, so an order doesn't settle who was right.",
+      "Only cases about elections are here, so don't use this to describe all emergency orders."
+    ],
+    "publishers": [
+      "shadow"
+    ]
   },
   "sentinel_churn_anomaly_scores": {
     "title": "Counties with unusual voter roll changes",
     "description": "Estimates of which counties changed their voter rolls more than expected. A statistical model produced the scores. A high score is a reason to look closer. It doesn't show anything was done wrong.",
-    "row_meaning": "One county in one year, from one type of source."
+    "row_meaning": "One county in one year, from one type of source.",
+    "limitations": [
+      "A high score doesn't show that anything was done wrong. Reporting mistakes and one-time cleanups can cause it too.",
+      "Expected changes are estimated from moves and deaths.",
+      "North Dakota has no voter registration and Alaska reports for the whole state, so their counties have no rates."
+    ],
+    "publishers": [
+      "eavs",
+      "nc_voters",
+      "washoe",
+      "irs_moves",
+      "cdc_deaths"
+    ]
   },
   "sentinel_voter_churn_k11": {
     "title": "Voter roll changes in selected counties",
     "description": "How many voters were added, removed or changed on the rolls of selected counties over time. Groups under 11 people are hidden, and it holds no personal details.",
-    "row_meaning": "One type of change for one group in one county and period."
+    "row_meaning": "One type of change for one group in one county and period.",
+    "limitations": [
+      "Only counties in North Carolina and Nevada are included.",
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Race is shown only where voters reported it themselves.",
+      "The license differs by row. A column shows it."
+    ],
+    "publishers": [
+      "nc_voters",
+      "washoe"
+    ]
   },
   "socrata_county_polls_dropboxes_w7d": {
     "title": "Polling places and ballot drop boxes in selected counties",
     "description": "Locations published on selected counties' open data websites, plus daily early voting numbers for Fulton County, Georgia. Most counties aren't included.",
-    "row_meaning": "One location, or one early voting site on one day."
+    "row_meaning": "One location, or one early voting site on one day.",
+    "limitations": [
+      "Rows mix polling places, drop boxes and daily voter counts. Choose one kind before you count places.",
+      "The places are from 2020 to 2022 and may have moved since."
+    ],
+    "publishers": [
+      "fulton",
+      "montgomery",
+      "baton_rouge",
+      "pierce"
+    ]
   },
   "state_comptroller_elections": {
     "title": "Local election spending in New York, Wisconsin and Connecticut",
     "description": "What local governments reported spending on elections and general government in three states. Each state uses its own categories, so take care when you compare.",
-    "row_meaning": "One spending line for one local government in one year."
+    "row_meaning": "One spending line for one local government in one year.",
+    "limitations": [
+      "Only New York reports election spending by itself. Wisconsin and Connecticut include it in general government spending.",
+      "New York City isn't included.",
+      "Wisconsin lists both counties and the towns inside them. Adding both counts people and money twice.",
+      "In New York, a county's total spending is repeated on several rows. Count it once.",
+      "Dollar amounts aren't adjusted for inflation."
+    ],
+    "publishers": [
+      "ny_finances",
+      "wi_finances",
+      "ct_finances"
+    ]
   },
   "state_cvap_1yr": {
     "title": "Citizens old enough to vote, by state",
     "description": "Census Bureau estimates of citizens aged 18 or older in each state, by year. Each estimate has a margin of error.",
-    "row_meaning": "One state in one year."
+    "row_meaning": "One state in one year.",
+    "limitations": [
+      "These are survey estimates, so small changes from year to year may not be real. Check the margin of error.",
+      "Don't compare them with the five-year estimates for counties."
+    ],
+    "publishers": [
+      "census_acs"
+    ]
   },
   "street_50state_sigrej_2010_2022": {
     "title": "Mail ballots rejected over signatures, 2010 to 2022",
     "description": "How many mail ballots each state rejected because of a signature problem, and whether voters could fix it, from 2010 to 2022. From a research dataset by Street.",
-    "row_meaning": "One state in one election year."
+    "row_meaning": "One state in one election year.",
+    "limitations": [
+      "Only states that check signatures are included, and not every state has every year.",
+      "States count fixed ballots differently, so compare a state with itself over time."
+    ],
+    "publishers": [
+      "street"
+    ]
   },
   "tenex_hourly_checkins_2024_2026": {
     "title": "Voter check-ins by hour in 18 places",
     "description": "How many people checked in to vote each hour, from public dashboards for 18 places that use Tenex software. Covers early voting and Election Day, 2024 to 2026. The counts are unofficial.",
-    "row_meaning": "One hour in one county."
+    "row_meaning": "One hour in one county.",
+    "limitations": [
+      "The counts are unofficial and can differ from the final results.",
+      "Only 18 places are covered.",
+      "A few rows fall after Election Day. Leave them out before you add up voters.",
+      "Times are local."
+    ],
+    "publishers": [
+      "tenex"
+    ]
   },
   "tenex_wayback_wait_snapshots": {
     "title": "Past wait times at polling places in selected counties",
     "description": "Wait times shown on some counties' public dashboards at certain moments, recovered from the Internet Archive. Many moments and places are missing.",
-    "row_meaning": "One polling place at one moment."
+    "row_meaning": "One polling place at one moment.",
+    "limitations": [
+      "Waits are ranges, such as under 20 minutes, and each county uses its own ranges.",
+      "The times of the snapshots are in UTC, not local time.",
+      "A blue marker means no wait was reported, not that there was no line.",
+      "Each snapshot is one moment, so it doesn't show the typical wait."
+    ],
+    "publishers": [
+      "tenex",
+      "internet_archive"
+    ]
   },
   "timeseries": {
     "title": "Federal election survey by local office",
     "description": "What local election offices reported to the Election Assistance Commission about registration, voting by mail, turnout and rejected ballots, election by election. In some early years, a zero may mean the answer was missing.",
-    "row_meaning": "One election office in one election year."
+    "row_meaning": "One election office in one election year.",
+    "limitations": [
+      "Local offices reported these numbers themselves, and some reported them wrong. We found errors that remain in this table.",
+      "An empty cell means the office gave no number. It doesn't mean zero.",
+      "In early years, such as 2006, some zeros also mean that the number is missing.",
+      "Questions and definitions change over time, so check a jump before you call it a trend.",
+      "Offices range from small towns to whole states."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
+  "transparency_scorecard_jurisdiction": {
+    "limitations": [
+      "A missing answer can be a state's doing. In some states the state fills in the survey, not the local office.",
+      "An answer counts even if it is wrong."
+    ],
+    "publishers": [
+      "eavs"
+    ]
+  },
+  "transparency_scorecard_state": {
+    "limitations": [
+      "Some questions don't apply in every state, so a perfect score isn't always possible.",
+      "An answer counts even if it is wrong."
+    ],
+    "publishers": [
+      "eavs"
+    ]
   },
   "tx_sb1_mail_rejections_county": {
     "title": "Mail ballots rejected under Texas's 2021 voting law",
     "description": "Mail ballots and ballot applications rejected in Texas counties under Senate Bill 1, with the reason. Groups under 11 people are hidden.",
-    "row_meaning": "One rejection reason in one county and election."
+    "row_meaning": "One rejection reason in one county and election.",
+    "limitations": [
+      "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
+      "Requested, accepted and rejected ballots are on separate rows. Don't add them all together.",
+      "The data covers only the two party primaries of March 2022, the first statewide elections under the law."
+    ],
+    "publishers": [
+      "texas_sb1"
+    ]
   },
   "ucs_7county_precinct_rejections": {
     "title": "Rejected ballots by precinct in selected counties",
     "description": "Turnout and rejected ballots by precinct in seven counties in closely fought states, for 2016, 2020 and 2024. From the Union of Concerned Scientists.",
-    "row_meaning": "One precinct in one election."
+    "row_meaning": "One precinct in one election.",
+    "limitations": [
+      "Seven counties can't stand for the whole country.",
+      "The Wisconsin county has no 2024 rows.",
+      "Precinct lines change between elections, so the same name can cover another area.",
+      "The license doesn't allow commercial use."
+    ],
+    "publishers": [
+      "ucs"
+    ]
   },
   "usda_ers_ersct_2025": {
     "title": "What drives each county's economy",
     "description": "The Agriculture Department's 2025 labels for each county, such as farming, mining or lasting poverty. Connecticut appears under both its old and new areas, so choose one before you count.",
-    "row_meaning": "One county."
+    "row_meaning": "One county.",
+    "limitations": [
+      "Connecticut is listed twice, by its old counties and its new planning regions. Choose one before you count.",
+      "A county can have more than one label."
+    ],
+    "publishers": [
+      "usda_typology"
+    ]
   },
   "usda_ers_rucc_2023": {
     "title": "How rural or urban each county is, by population",
     "description": "The Agriculture Department's 2023 rural-urban codes. They sort counties by the size of their cities and whether they are next to a metro area.",
-    "row_meaning": "One county."
+    "row_meaning": "One county.",
+    "limitations": [
+      "The codes describe whole counties. A large county can hold both a city and remote areas.",
+      "Connecticut appears under the planning regions that replaced its counties in 2022."
+    ],
+    "publishers": [
+      "usda_rural"
+    ]
   },
   "usda_ers_uic_2024": {
     "title": "How close each county is to a city",
     "description": "The Agriculture Department's 2024 urban influence codes. They sort counties by their links to larger cities and towns.",
-    "row_meaning": "One county."
+    "row_meaning": "One county.",
+    "limitations": [
+      "The codes describe whole counties. A large county can hold both a city and remote areas.",
+      "Connecticut appears under the planning regions that replaced its counties in 2022."
+    ],
+    "publishers": [
+      "usda_influence"
+    ]
   },
   "usps_3d_base_service_standards_202611": {
     "title": "Expected mail delivery times between areas",
     "description": "How many days the Postal Service allows for First-Class and Priority Mail between areas, starting November 1, 2026. These are targets, not actual delivery times.",
-    "row_meaning": "One sending area and one receiving area, by first three ZIP Code digits."
+    "row_meaning": "One sending area and one receiving area, by first three ZIP Code digits.",
+    "limitations": [
+      "These are the Postal Service's targets, not the time that mail really took.",
+      "Areas are the first three digits of a ZIP Code, so a single town can differ."
+    ],
+    "publishers": [
+      "usps_standards"
+    ]
   },
   "usps_district_tail_variance_fy21_fy26": {
     "title": "How late the mail runs, by postal district",
     "description": "The share of First-Class letters that arrived on time or within one, two or three days after, by postal district, for fiscal years 2021 to 2026. From Postal Service reports.",
-    "row_meaning": "One postal district, larger area or the whole country, in one quarter."
+    "row_meaning": "One postal district, larger area or the whole country, in one quarter.",
+    "limitations": [
+      "The figures cover only mail that the Postal Service could track. Its inspector general found that many stamped letters without a barcode aren't tracked.",
+      "The first quarter of fiscal 2021 uses other postal districts, so it isn't comparable.",
+      "These figures are for letters in general, not for ballots."
+    ],
+    "publishers": [
+      "usps_reports"
+    ]
   },
   "usps_fast_facility_routing_2026": {
     "title": "Which mail plant handles each ZIP Code",
     "description": "The postal plant that processes letters for each ZIP Code in 2026, with the straight-line distance. Marks rural areas more than 50 miles away.",
-    "row_meaning": "One ZIP Code."
+    "row_meaning": "One ZIP Code.",
+    "limitations": [
+      "Distances are straight lines, so the road is always at least as long.",
+      "The distance starts from the middle of the ZIP Code. For post office boxes it is less exact.",
+      "The Postal Service changes these routes over time."
+    ],
+    "publishers": [
+      "usps_routes",
+      "census_places"
+    ]
+  },
+  "usps_rto_county_exposure_2026": {
+    "limitations": [
+      "The figures show who may be affected. They don't measure delays.",
+      "ZIP Codes cross county lines, so county figures are estimates."
+    ],
+    "publishers": [
+      "usps_routes",
+      "usps_standards",
+      "usps_reports",
+      "hud"
+    ]
+  },
+  "usps_spm_county_rollup": {
+    "limitations": [
+      "County figures are estimates, worked out from scores for larger postal areas.",
+      "Don't compare 2024 with 2026 directly. The 2024 scores cover whole postal districts."
+    ],
+    "publishers": [
+      "usps_scores",
+      "hud"
+    ]
   },
   "usps_spm_zcta3": {
     "title": "Mail delivery on time by ZIP Code area",
     "description": "How often election mail and First-Class letters arrived on time each week, for areas that share the first three ZIP Code digits. From the Postal Service.",
-    "row_meaning": "One ZIP Code area and type of mail in one week."
+    "row_meaning": "One ZIP Code area and type of mail in one week.",
+    "limitations": [
+      "All 2024 scores and some 2026 scores are for the whole postal district, not the smaller area. Those rows are marked.",
+      "The scores cover only the weeks around Election Day."
+    ],
+    "publishers": [
+      "usps_scores",
+      "hud"
+    ]
   },
   "verified_voting_2024": {
     "title": "Voting equipment used in 2024",
     "description": "The voting machines and ballot scanners each local office used in 2024, from the nonprofit Verified Voting.",
-    "row_meaning": "One local election office."
+    "row_meaning": "One local election office.",
+    "limitations": [
+      "The list shows equipment an office had, not how many voters used it.",
+      "It describes 2024. Offices may have bought other equipment since."
+    ],
+    "publishers": [
+      "verified_equipment"
+    ]
   },
   "verified_voting_audit_recount_laws": {
     "title": "State laws on election audits and recounts",
     "description": "What each state's law says about checking ballots after an election and about recounts, from the nonprofit Verified Voting. This isn't legal advice.",
-    "row_meaning": "One state."
+    "row_meaning": "One state.",
+    "limitations": [
+      "This isn't legal advice. Check the law itself before you rely on it.",
+      "The summaries are Verified Voting's, and laws may have changed since they were written.",
+      "Recount laws for the U.S. Virgin Islands are missing."
+    ],
+    "publishers": [
+      "verified_laws"
+    ]
+  },
+  "verified_voting_dre_audit_2024_jurisdiction": {
+    "limitations": [
+      "A disagreement doesn't show which source is right.",
+      "Some offices didn't answer the federal survey's question, so they can't be compared."
+    ],
+    "publishers": [
+      "eavs",
+      "verified_equipment"
+    ]
+  },
+  "verified_voting_dre_audit_2024_state": {
+    "limitations": [
+      "A disagreement doesn't show which source is right.",
+      "The share that agrees covers only offices that answered the federal survey's question."
+    ],
+    "publishers": [
+      "eavs",
+      "verified_equipment"
+    ]
   },
   "vra_sec203": {
     "title": "Where ballots must be offered in other languages",
     "description": "States, counties and towns that must offer voting help in a language besides English under Section 203 of the Voting Rights Act, as the Census Bureau decided in 2021.",
-    "row_meaning": "One place and one language."
+    "row_meaning": "One place and one language.",
+    "limitations": [
+      "Rows mix whole states, counties and towns. Choose one level before you count.",
+      "The decisions are from 2021 and apply until the Census Bureau makes new ones.",
+      "The share of people with limited English runs from 0 to 100, not 0 to 1."
+    ],
+    "publishers": [
+      "census_languages"
+    ]
   },
   "wa_signature_late_rejections": {
     "title": "Late and mismatched mail ballots in Washington, by race",
     "description": "Mail ballots rejected in Washington state for arriving late or for signature problems. Voters' race was estimated from their names, so treat the group figures with care.",
-    "row_meaning": "One group in one county and election."
+    "row_meaning": "One group in one county and election.",
+    "limitations": [
+      "Race was guessed from names, so the group figures can be wrong for many voters.",
+      "It covers Washington only, where nearly everyone votes by mail."
+    ],
+    "publishers": [
+      "herndon"
+    ]
   },
   "wi_md_or_az_mail_returns_2024_2026": {
     "title": "Mail ballots returned in four states",
     "description": "Mail ballots sent and returned in Wisconsin, Maryland, Oregon and Maricopa County, Arizona, for 2024 and 2026. States report at different times and in different ways.",
-    "row_meaning": "One place, and party where reported, on one report date."
+    "row_meaning": "One place, and party where reported, on one report date.",
+    "limitations": [
+      "The feeds measure different things: some by county, some by day, some for the whole state. Compare a place only with itself.",
+      "Some daily counts include the days before them, so adding them up counts ballots many times.",
+      "Some counts were taken while ballots were still arriving, so they can be lower than the final ones."
+    ],
+    "publishers": [
+      "wi_ballots",
+      "md_ballots",
+      "or_ballots",
+      "maricopa"
+    ]
   }
 }
