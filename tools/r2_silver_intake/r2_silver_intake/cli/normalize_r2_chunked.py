@@ -726,7 +726,13 @@ def group_and_filter_chunked_archives(
                 source_group=_clean_str(row.get("source_group")),
                 source_trust=_clean_str(row.get("source_trust")),
                 vendor_hint=_clean_str(row.get("vendor_hint")),
-                has_pii_columns=bool(row.get("has_pii_columns")),
+                has_pii_columns=(
+                    False
+                    if (raw_pii := row.get("has_pii_columns")) is None
+                    or (isinstance(raw_pii, float) and pd.isna(raw_pii))
+                    or raw_pii is pd.NA
+                    else bool(raw_pii)
+                ),
                 columns_json=_clean_str(row.get("columns_json")),
                 pii_columns_json=_clean_str(row.get("pii_columns_json")),
             )
@@ -802,7 +808,9 @@ def group_and_filter_chunked_archives(
                     block_reason = f"quarantine_reason:{part.quarantine_reason}"
                     break
                 if part.route.startswith("quarantine_") and (
-                    enforce_license_gate or part.route != "quarantine_pii_restricted"
+                    enforce_license_gate
+                    or part.route != "quarantine_pii_restricted"
+                    or not is_license_restricted(part.license_class)
                 ):
                     block_reason = part.route
                     break
@@ -1698,8 +1706,13 @@ def extract_cvr_archive(
     enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Category 1 (`cvr`): stream-aggregate chunked CVR archives to `CVR_CANONICAL_COLUMNS`."""
-    part_license = next(
-        (p.license_class for p in archive.parts if p.license_class), "open_academic_civic"
+    part_license = (
+        PRIVATE_RESTRICTED_LICENSE
+        if any(is_license_restricted(p.license_class) for p in archive.parts)
+        else next(
+            (p.license_class for p in archive.parts if p.license_class),
+            "open_academic_civic",
+        )
     )
     assert_cvr_source_allowed(
         archive.base_key,

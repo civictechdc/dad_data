@@ -1392,3 +1392,17 @@ def test_delete_orphan_keys_concurrent_sorted_and_edge_cases() -> None:
     )
     assert res_serial == ["s1", "s2"]
     assert deleted == ["s1", "s2"]
+
+
+def test_delete_orphan_keys_propagates_worker_exception() -> None:
+    import pytest
+
+    from r2_silver_intake.cli.publish_silver_release import _delete_orphan_keys
+
+    class _BoomClient:
+        def delete_object(self, key: str) -> None:
+            if key == "bad":
+                raise RuntimeError("delete failed")
+
+    with pytest.raises(RuntimeError, match="delete failed"):
+        _delete_orphan_keys(_BoomClient(), ["ok1", "bad", "ok2"], workers=3, label="test")  # type: ignore[arg-type]

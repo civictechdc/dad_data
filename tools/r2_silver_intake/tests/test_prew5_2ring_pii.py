@@ -754,3 +754,115 @@ def test_chunked_2ring_pii_gate_and_cli_flag() -> None:
     exc_map = {e["base_key"]: e["reason"] for e in exc_pure}
     assert "blocked_path:voter_roll" in exc_map["raw/tx/voter_roll_2024.tar.gz"]
     assert "vuid" in exc_map["raw/ny/roster_bundle.tar.gz"]
+
+
+def test_chunked_2ring_pii_edge_cases_and_mixed_license_cvr(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        ChunkedArchive,
+        ChunkPart,
+        extract_cvr_archive,
+        group_and_filter_chunked_archives,
+    )
+
+    rows = [
+        {
+            "r2_key": "raw/ga/flag_pii.tar.gz.part000",
+            "sha256": "1" * 64,
+            "stored_bytes": 512,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "route": "quarantine_pii_restricted",
+            "source_group": "ga_flag",
+            "has_pii_columns": True,
+            "columns_json": json.dumps(["county", "votes"]),
+        },
+        {
+            "r2_key": "raw/ga/open_quarantined.tar.gz.part000",
+            "sha256": "2" * 64,
+            "stored_bytes": 512,
+            "license_class": "open_academic_civic",
+            "route": "quarantine_pii_restricted",
+            "source_group": "ga_open",
+            "has_pii_columns": False,
+            "columns_json": "[]",
+        },
+        {
+            "r2_key": "raw/ga/mislabel.tar.gz.part000",
+            "sha256": "3" * 64,
+            "stored_bytes": 512,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "route": "quarantine_mislabel",
+            "source_group": "ga_mis",
+            "has_pii_columns": False,
+            "columns_json": json.dumps(["county", "votes"]),
+        },
+        {
+            "r2_key": "raw/ga/pd_na_ok.tar.gz.part000",
+            "sha256": "4" * 64,
+            "stored_bytes": 512,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "route": "quarantine_pii_restricted",
+            "source_group": "ga_ok",
+            "has_pii_columns": pd.NA,
+            "columns_json": json.dumps(["county", "votes"]),
+        },
+    ]
+    adm, exc = group_and_filter_chunked_archives(rows, enforce_license_gate=False)
+    assert [a.base_key for a in adm] == ["raw/ga/pd_na_ok.tar.gz"]
+    exc_map = {e["base_key"]: e["reason"] for e in exc}
+    assert "raw/ga/flag_pii.tar.gz" in exc_map
+    assert exc_map["raw/ga/open_quarantined.tar.gz"] == "quarantine_pii_restricted"
+    assert exc_map["raw/ga/mislabel.tar.gz"] == "quarantine_mislabel"
+
+    # Mixed-license ChunkedArchive: part001 restricted fails closed when license gate is on.
+    mixed_arch = ChunkedArchive(
+        base_key="raw/ga/mixed_cvr.zip",
+        slug="mixed_cvr",
+        category="cvr",
+        source_group="ga_cvr",
+        source_trust="official_or_primary",
+        parts=(
+            ChunkPart(
+                r2_key="raw/ga/mixed_cvr.zip.part000",
+                part_index=0,
+                sha256="a" * 64,
+                stored_bytes=100,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="cvr_canonical",
+                source_group="ga_cvr",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+            ChunkPart(
+                r2_key="raw/ga/mixed_cvr.zip.part001",
+                part_index=1,
+                sha256="b" * 64,
+                stored_bytes=100,
+                license_class=PRIVATE_RESTRICTED_LICENSE,
+                quarantine_reason="",
+                route="quarantine_pii_restricted",
+                source_group="ga_cvr",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=200,
+    )
+    dummy = tmp_path / "dummy.zip"
+    dummy.write_bytes(b"")
+    with pytest.raises(ValueError, match="PII-restricted"):
+        extract_cvr_archive(
+            mixed_arch,
+            dummy,
+            "a" * 64,
+            tmp_root=tmp_path,
+            stage_dir=tmp_path,
+            client=None,
+            bucket="test",
+            upload=False,
+            keep_local=True,
+            extra_quarantine={},
+            enforce_license_gate=True,
+        )

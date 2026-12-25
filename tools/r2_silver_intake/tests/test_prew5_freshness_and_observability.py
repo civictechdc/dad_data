@@ -1459,3 +1459,101 @@ def test_normalize_r2_silver_enr_excluded_input_freshness_parity(tmp_path: Path)
     )
     assert rep3.get("fresh_skipped", 0) == 0
     assert sorted(downloads) == [bad_key, good_key]
+
+
+def test_normalize_r2_silver_tabular_mixed_cluster_only_stale_index_parity(tmp_path: Path) -> None:
+    import json
+
+    import pandas as pd
+
+    from r2_silver_intake.cli.normalize_r2_silver import (
+        _record_excluded_input,
+        run_tabular_cluster_family,
+    )
+
+    good_csv = b"county,precinct,votes\nWake,01,42\n"
+    bad_pii_csv = b"county,vuid,name\nWake,123,Jane Doe\n"
+    good_key = "raw/nc/good.csv"
+    bad_key = "raw/nc/bad_pii.csv"
+    good_sha = "4" * 64
+    bad_sha = "5" * 64
+    payloads = {good_key: good_csv, bad_key: bad_pii_csv}
+    downloads: list[str] = []
+
+    class _FakeClient:
+        def download_to_file(self, key: str, dest_path: Path, **_kwargs: Any) -> None:
+            downloads.append(key)
+            dest_path.write_bytes(payloads[key])
+
+    rows = [
+        {
+            "r2_key": good_key,
+            "sha256": good_sha,
+            "stored_bytes": len(good_csv),
+            "route": "tabular",
+            "source_group": "nc_mix",
+            "header_sig": "abc123",
+            "delimiter": ",",
+            "header_row_index": 0,
+            "encoding": "utf-8",
+            "license_class": "open_academic_civic",
+        },
+        {
+            "r2_key": bad_key,
+            "sha256": bad_sha,
+            "stored_bytes": len(bad_pii_csv),
+            "route": "tabular",
+            "source_group": "nc_mix",
+            "header_sig": "abc123",
+            "delimiter": ",",
+            "header_row_index": 0,
+            "encoding": "utf-8",
+            "license_class": "open_academic_civic",
+        },
+    ]
+    stage_dir = tmp_path / "stage_tab"
+    stage_dir.mkdir(parents=True)
+    rep1 = run_tabular_cluster_family(
+        rows,
+        family="tabular",
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=False,
+    )
+    assert rep1["processed_files"] == 1
+    assert rep1["skipped_files"] == 1
+    idx_pq = stage_dir / "silver" / "v1" / "tabular" / "_tabular_cluster_index.parquet"
+    idx1 = pd.read_parquet(idx_pq)
+    assert int(idx1["source_file_count"].iloc[0]) == 1
+    assert json.loads(idx1["source_r2_keys_json"].iloc[0]) == [good_key]
+
+    # Run 2: --only-stale skips downloads AND keeps runtime-excluded PII key out of cluster index!
+    downloads.clear()
+    rep2 = run_tabular_cluster_family(
+        rows,
+        family="tabular",
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+    )
+    assert rep2["processed_files"] == 1
+    assert downloads == []
+    idx2 = pd.read_parquet(idx_pq)
+    assert int(idx2["source_file_count"].iloc[0]) == 1
+    assert json.loads(idx2["source_r2_keys_json"].iloc[0]) == [good_key]
+
+    # Forbidden-token edge cases (~/ and trailing /tmp without slash) collapse cleanly.
+    es: dict[str, str] = {}
+    er: dict[str, str] = {}
+    _record_excluded_input(es, er, {"r2_key": "k1", "sha256": "a" * 64}, "parse_err:~/secret")
+    _record_excluded_input(es, er, {"r2_key": "k2", "sha256": "b" * 64}, "parse_err:/tmp")
+    assert er["k1"] == "parse_err"
+    assert er["k2"] == "parse_err"

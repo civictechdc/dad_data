@@ -34,6 +34,7 @@ from r2_silver_intake.cli import (
     DEFAULT_RAW_BUCKET,
     R2Client,
     assert_no_private_leaks,
+    find_forbidden_tokens,
     load_r2_token,
     sha256_and_md5_file,
 )
@@ -404,6 +405,10 @@ def _record_excluded_input(
     low = clean_reason.lower()
     if any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS):
         clean_reason = "blocked_private_policy"
+    elif find_forbidden_tokens(clean_reason):
+        clean_reason = clean_reason.split(":", 1)[0].strip() or "redacted_runtime_error"
+        if find_forbidden_tokens(clean_reason):
+            clean_reason = "redacted_runtime_error"
     excluded_shas[rk] = sha
     excluded_reasons[rk] = clean_reason
 
@@ -1055,17 +1060,26 @@ def run_tabular_cluster_family(
                     keep_local=True,
                 )
                 artifacts.append(art)
-                c_keys_fresh = [str(r["r2_key"]) for r in c_rows]
+                rec_raw = rec_meta.get("raw_input_sha256")
+                if rec_raw is None:
+                    rec_raw = rec_meta.get("raw_sha256")
+                c_keys_fresh = (
+                    sorted(str(k) for k in rec_raw.keys())
+                    if isinstance(rec_raw, Mapping) and rec_raw
+                    else [str(r["r2_key"]) for r in c_rows]
+                )
                 c_subtotals_fresh = int(extra_m.get("subtotals_dropped") or 0)
                 subtotals_dropped_total += c_subtotals_fresh
-                processed_total += len(c_rows)
+                processed_total += len(c_keys_fresh)
                 index_rows.append(
                     {
                         "silver_r2_key": silver_key,
                         "family": family,
                         "source_group": grp,
                         "header_sig": str(extra_m.get("header_sig") or sig),
-                        "source_file_count": int(extra_m.get("source_file_count") or len(c_rows)),
+                        "source_file_count": int(
+                            extra_m.get("source_file_count") or len(c_keys_fresh)
+                        ),
                         "row_count": art["row_count"],
                         "col_count": art["col_count"],
                         "subtotals_dropped": c_subtotals_fresh,
