@@ -181,7 +181,7 @@ export function MethodPage() {
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
               {test
-                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. The checks caught ${test.caught}. So some numbers on this site are wrong without a mark.`
+                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })}), the checks caught ${test.caught}. So some numbers on this site are wrong without a mark.`
                 : 'Some numbers on this site are wrong without a mark.'}
             </li>
             <li>
