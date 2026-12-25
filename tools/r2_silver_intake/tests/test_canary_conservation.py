@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ddk.table_compare import table_sha256
+from ddk.table_compare import CodedError, DocumentError, Tolerance, table_sha256
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -881,3 +881,362 @@ def test_overrides_json_seed_validates_and_matches_all_categories() -> None:
         assert ov is not None, f"Expected override match for {r2_key}"
         assert ov.has_header is exp_header, f"Unexpected has_header for {r2_key}: {ov}"
         assert ov.delimiter == exp_delim, f"Unexpected delimiter for {r2_key}: {ov}"
+
+    # P1-5 boundary-anchored Arlo globs: reject substring false positives, match anchored names.
+    for non_arlo_key in (
+        "raw/nc/charlotte_2024_precincts.csv",
+        "raw/va/charlottesville_2024.csv",
+        "raw/oh/barlow_2024.csv",
+    ):
+        assert match_intake_override(non_arlo_key, overrides) is None, (
+            f"Unexpected Arlo false match for {non_arlo_key}"
+        )
+
+    for arlo_key in (
+        "raw/mi/arlo_checkins.csv.gz",
+        "raw/co/rla_arlo_2024.csv",
+        "raw/co/rla-arlo-2024.csv",
+        "raw/co/Arlo_2024.csv",
+    ):
+        ov = match_intake_override(arlo_key, overrides)
+        assert ov is not None, f"Expected Arlo override match for {arlo_key}"
+        assert ov.has_header is True
+        assert ov.delimiter == ","
+
+
+# ---------------------------------------------------------------------------
+# 5. Wave 2C blind-review regression tests (P0-1 .. P2-6)
+# ---------------------------------------------------------------------------
+
+
+def test_p0_1_nested_and_flat_paths_and_public_enclave_leaks(tmp_path: Path) -> None:
+    # Nested enclave/cvr_canonical/ resolves to cvr_canonical and catches ballot-ID leak.
+    root_nested = tmp_path / "nested_enclave"
+    _write_pq(
+        root_nested / "enclave" / "cvr_canonical" / "leak.parquet",
+        pd.DataFrame([{**_cvr_row(), "cvr_number": "123"}]),
+    )
+    res_nested = audit_silver_directory(root_nested, visibility="public")
+    assert res_nested["verdict"] == "FAIL"
+    assert "cvr_ballot_level_column_leak" in _gates(res_nested)
+    assert "cvr_canonical" in res_nested["family_stats"]
+
+    # Nested silver_private/v1/cvr_canonical/ fails both enclave leak and CVR ballot-ID leak.
+    root_sp = tmp_path / "nested_sp"
+    sp_pq = _write_pq(
+        root_sp / "silver_private" / "v1" / "cvr_canonical" / "leak.parquet",
+        pd.DataFrame([{**_cvr_row(), "cvr_number": "456"}]),
+    )
+    _write_receipt(
+        sp_pq,
+        {
+            "receipt_version": "silver_receipt.v2",
+            "visibility": "public",
+            "artifact": sp_pq.name,
+            "silver_r2_key": "silver/v1/cvr_canonical/leak.parquet",
+            "raw_input_sha256": "a" * 64,
+            "raw_sha256": "a" * 64,
+        },
+    )
+    res_sp = audit_silver_directory(root_sp, visibility="public")
+    assert res_sp["verdict"] == "FAIL"
+    assert {"private_enclave_leak_in_public", "cvr_ballot_level_column_leak"}.issubset(
+        _gates(res_sp)
+    )
+
+    # Flat leak.parquet at silver root runs tabular safety checks & catches ballot-ID leak.
+    root_flat = tmp_path / "flat"
+    _write_pq(
+        root_flat / "leak.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/x/flat.csv", "cvr_number": "789", "county": "Wake"}]),
+    )
+    res_flat = audit_silver_directory(root_flat, visibility="public")
+    assert res_flat["verdict"] == "FAIL"
+    assert "tabular_ballot_level_cvr_leak" in _gates(res_flat)
+
+    # Unknown nested directory still runs ballot-ID leak checks.
+    root_unknown = tmp_path / "unknown_dir"
+    _write_pq(
+        root_unknown / "enclave" / "misc_leak.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/x/m.csv", "cvr_number": "321", "county": "Wake"}]),
+    )
+    res_unknown = audit_silver_directory(root_unknown, visibility="public")
+    assert res_unknown["verdict"] == "FAIL"
+    assert "tabular_ballot_level_cvr_leak" in _gates(res_unknown)
+
+    # Public mode also flags silver_prefix containing silver_private & extra_meta enclave stamp.
+    root_meta = tmp_path / "meta_leak"
+    p_prefix = _write_pq(
+        root_meta / "tabular" / "prefix_leak.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/x/a.csv", "county": "Wake", "votes": "10"}]),
+    )
+    _write_receipt(
+        p_prefix,
+        {
+            **_public_receipt(p_prefix),
+            "silver_prefix": "silver_private/v1/tabular",
+        },
+    )
+    res_prefix = audit_silver_directory(root_meta, visibility="public")
+    assert "private_enclave_leak_in_public" in _gates(res_prefix)
+
+    _write_receipt(
+        p_prefix,
+        {
+            **_public_receipt(p_prefix),
+            "extra_meta": {"enclave_classification": ENCLAVE_CLASSIFICATION},
+        },
+    )
+    res_extra = audit_silver_directory(root_meta, visibility="public")
+    assert "private_enclave_leak_in_public" in _gates(res_extra)
+
+
+def test_p0_2_non_us_noaa_and_edlevel_row1_headerless_detection(tmp_path: Path) -> None:
+    # Non-US NOAA GHCN-Daily stations (appear first alphabetically in global files).
+    for station_id, elem, val in (("AE000041196", "TMAX", "250"), ("ACW00011604", "PRCP", "0")):
+        root_noaa = tmp_path / f"noaa_{station_id}"
+        _write_pq(
+            root_noaa / "tabular" / "ghcn_global.parquet",
+            pd.DataFrame(
+                [
+                    {
+                        "source_r2_key": "raw/noaa/global.csv",
+                        station_id: station_id,
+                        "20240101": "20240102",
+                        elem: "TMIN",
+                        val: "100",
+                    }
+                ]
+            ),
+        )
+        res = audit_silver_directory(root_noaa)
+        assert res["verdict"] == "FAIL"
+        assert "tabular_headerless_data_as_header" in _gates(res)
+
+    # NYC EDLevel key-value repeated rows (<40% numeric, caught via row1 signature).
+    root_ed = tmp_path / "nyc_edlevel"
+    ed_cols = [
+        "AD",
+        "23",
+        "ED",
+        "001",
+        "County",
+        "Queens",
+        "Unit Name",
+        "Total",
+        "Tally",
+        "42",
+    ]
+    ed_row1 = [
+        "AD",
+        "23",
+        "ED",
+        "001",
+        "County",
+        "Queens",
+        "Unit Name",
+        "Public Counter",
+        "Tally",
+        "40",
+    ]
+    _write_pq(
+        root_ed / "tabular" / "edlevel.parquet",
+        pd.DataFrame(
+            [dict(zip(["source_r2_key", *ed_cols], ["raw/ny/ed.csv", *ed_row1], strict=True))]
+        ),
+    )
+    res_ed = audit_silver_directory(root_ed)
+    assert res_ed["verdict"] == "FAIL"
+    assert "tabular_headerless_data_as_header" in _gates(res_ed)
+
+    # Clean header control must PASS.
+    root_clean = tmp_path / "clean_hdr"
+    _write_pq(
+        root_clean / "tabular" / "clean.parquet",
+        pd.DataFrame(
+            [
+                {
+                    "source_r2_key": "raw/nc/results.csv",
+                    "County": "Wake",
+                    "State": "NC",
+                    "Votes": "100",
+                    "Pct": "0.55",
+                }
+            ]
+        ),
+    )
+    res_clean = audit_silver_directory(root_clean)
+    assert res_clean["verdict"] == "PASS", res_clean["p0_failures"]
+
+
+def test_p1_3_corrupt_receipt_conservation_and_private_visibility_contradiction(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "silver"
+    pq_file = _write_pq(
+        root / "tabular" / "data.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/fl/test.csv", "county": "Dade", "val": "1"}]),
+    )
+
+    bad_conservations: list[Any] = [
+        "not-a-mapping",
+        {"bad_rows": "corrupt"},
+        {"bad_rows": True},
+        {"bad_rows": -1},
+        {"bad_rows": 1.5},
+        {"bad_rows_allowed": -2},
+        {"archive_members_total": -1, "archive_members_ingested": 0, "archive_members_skipped": 0},
+        {
+            "archive_members_total": 2,
+            "archive_members_ingested": True,
+            "archive_members_skipped": 1,
+        },
+        {
+            "archive_members_total": 2,
+            "archive_members_ingested": 1.5,
+            "archive_members_skipped": 0,
+        },
+        {
+            "archive_members_total": 2,
+            "archive_members_ingested": 1,
+            "archive_members_skipped": "bad",
+        },
+    ]
+    for bad_cons in bad_conservations:
+        _write_receipt(pq_file, _public_receipt(pq_file, conservation=bad_cons))
+        res = audit_silver_directory(root, visibility="public")
+        assert res["verdict"] == "FAIL", f"Expected FAIL for conservation={bad_cons!r}"
+        assert "invalid_parquet_receipt" in _gates(res), (
+            f"Expected invalid_parquet_receipt for {bad_cons!r}, got {res['p0_failures']}"
+        )
+
+    # Contradictory visibility="public" inside private enclave receipt -> P0 FAIL.
+    priv_root = tmp_path / "silver_private" / "v1"
+    priv_pq = _write_pq(
+        priv_root / "tabular" / "vr.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/nc/vr.csv", "voter_id": "V1", "last_name": "Doe"}]),
+    )
+    contradictory = _private_receipt(priv_pq)
+    contradictory["visibility"] = "public"
+    _write_receipt(priv_pq, contradictory)
+    res_priv = audit_silver_directory(priv_root, visibility="private")
+    assert res_priv["verdict"] == "FAIL"
+    assert "public_prefix_leak_in_private" in _gates(res_priv)
+
+
+def test_p1_4_replay_diff_duckdb_bool_null_zero_shift_cnt_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(replay_diff, "DDK_MAX_ROWS", 1)
+
+    # Boolean NULLs count as blanks, not zeros -> IMPACT-DATA-BLANK.
+    b_bool = _write_pq(
+        tmp_path / "b_bool.parquet",
+        pd.DataFrame({"flag": pd.array([True, False, True, False], dtype="boolean")}),
+    )
+    c_bool = _write_pq(
+        tmp_path / "c_bool.parquet",
+        pd.DataFrame({"flag": pd.array([True, None, None, None], dtype="boolean")}),
+    )
+    bool_res = compare_silver_tables(b_bool, c_bool, table_name="bool_nulls")
+    assert bool_res.mode == "duckdb_aggregate"
+    assert bool_res.verdict == "FAIL"
+    bool_rules = {f["rule"] for f in bool_res.findings}
+    assert "IMPACT-DATA-BLANK" in bool_rules
+    assert "IMPACT-DATA-ZERO" not in bool_rules
+
+    # Zero-base shift [0,0,0,0] -> [100,200,300,400] -> IMPACT-DATA-SHIFT.
+    b_zero = _write_pq(tmp_path / "b_zero.parquet", pd.DataFrame({"v": [0, 0, 0, 0]}))
+    c_zero = _write_pq(tmp_path / "c_zero.parquet", pd.DataFrame({"v": [100, 200, 300, 400]}))
+    shift_res = compare_silver_tables(b_zero, c_zero, table_name="zero_shift")
+    assert shift_res.mode == "duckdb_aggregate"
+    assert shift_res.verdict == "FAIL"
+    assert any(f["rule"] == "IMPACT-DATA-SHIFT" for f in shift_res.findings)
+
+    # Group column literally named "cnt" must not collide with row count alias.
+    b_cnt = _write_pq(
+        tmp_path / "b_cnt.parquet",
+        pd.DataFrame({"cnt": ["a", "a", "b", "b"], "votes": [10, 20, 30, 40]}),
+    )
+    c_cnt_same = _write_pq(
+        tmp_path / "c_cnt_same.parquet",
+        pd.DataFrame({"cnt": ["a", "a", "b", "b"], "votes": [10, 20, 30, 40]}),
+    )
+    c_cnt_drop = _write_pq(
+        tmp_path / "c_cnt_drop.parquet",
+        pd.DataFrame({"cnt": ["a", "a"], "votes": [10, 20]}),
+    )
+    cnt_ok = compare_silver_tables(b_cnt, c_cnt_same, table_name="cnt_group", groups=("cnt",))
+    assert cnt_ok.mode == "duckdb_aggregate"
+    assert cnt_ok.verdict == "PASS"
+
+    cnt_bad = compare_silver_tables(b_cnt, c_cnt_drop, table_name="cnt_group", groups=("cnt",))
+    assert cnt_bad.mode == "duckdb_aggregate"
+    assert cnt_bad.verdict == "FAIL"
+    assert any(
+        f["rule"] == "IMPACT-DATA-GROUP-LOST" and f["group"] == {"cnt": "b"}
+        for f in cnt_bad.findings
+    )
+
+    # Malformed acceptances must be rejected via read_acceptances.
+    with pytest.raises(DocumentError):
+        compare_silver_tables(
+            b_cnt, c_cnt_same, table_name="bad_acc", acceptances={"unexpected": True}
+        )
+
+    # Invalid tolerances must be rejected consistently across Tier 3.
+    with pytest.raises(CodedError):
+        compare_silver_tables(b_cnt, c_cnt_same, table_name="bad_tol", limits=Tolerance(rows=1.0))
+    with pytest.raises(CodedError):
+        compare_silver_tables(
+            b_cnt, c_cnt_same, table_name="bad_tol_neg", limits=Tolerance(values=-0.1)
+        )
+
+
+def test_p2_6_geojson_invalid_only_emits_invalid_coords_and_nan_r2_key(tmp_path: Path) -> None:
+    # Non-empty invalid GeoJSON must emit ONLY geojson_invalid_coords.
+    root_inv = tmp_path / "inv_only"
+    _write_pq(
+        root_inv / "geojson" / "bad_only.parquet",
+        pd.DataFrame([_geo_row(coords_valid=False, geometry_type="Polygon")]),
+        schema=GEOJSON_FEATURES_ARROW_SCHEMA,
+    )
+    inv = audit_silver_directory(root_inv)
+    assert inv["verdict"] == "FAIL"
+    inv_gates = _gates(inv)
+    assert "geojson_invalid_coords" in inv_gates
+    assert "geojson_excessive_null_geometries" not in inv_gates
+
+    # GeoJSON with _source_r2_key containing NaN must not stringify as "nan" and still runs bbox.
+    root_nan = tmp_path / "nan_rk"
+    df_nan = pd.DataFrame(
+        [
+            {
+                "_source_r2_key": None,
+                "geometry_type": "Polygon",
+                "lon_min": -77.5,
+                "lat_min": 37.5,
+                "lon_max": -77.4,
+                "lat_max": 37.6,
+                "coords_valid": True,
+            },
+            {
+                "_source_r2_key": "raw/wy/swapped.geojson",
+                "geometry_type": "Polygon",
+                "lon_min": -93.3,
+                "lat_min": 44.9,
+                "lon_max": -93.2,
+                "lat_max": 45.0,
+                "coords_valid": True,
+            },
+        ]
+    )
+    _write_pq(root_nan / "geojson" / "underscore_rk.parquet", df_nan)
+    res_nan = audit_silver_directory(root_nan)
+    assert res_nan["verdict"] == "FAIL"
+    assert "geojson_wrong_state_swap" in _gates(res_nan)
+    assert all(
+        item.get("source_r2_key") != "nan"
+        for item in res_nan["p0_failures"]
+        if item.get("gate") == "geojson_wrong_state_swap"
+    )

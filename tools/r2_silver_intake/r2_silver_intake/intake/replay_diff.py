@@ -23,6 +23,7 @@ from typing import Any, Literal
 from ddk.table_compare import (
     MAX_ROWS,
     Accepted,
+    CodedError,
     Finding,
     ResourceLimit,
     Tolerance,
@@ -175,14 +176,21 @@ def _combined_base_digest(base_paths: Sequence[Path]) -> str:
     return hasher.hexdigest()
 
 
+def _validate_limits(limits: Tolerance) -> None:
+    for name in ("rows", "filled", "values"):
+        if not 0 <= getattr(limits, name) < 1:
+            raise CodedError(
+                "IMPACT-DATA-TOLERANCE",
+                f"The {name} tolerance must be at least 0 and below 1.",
+            )
+
+
 def _filter_with_acceptances(
     findings: Sequence[Finding],
     base_paths: Sequence[Path],
     acc_doc: Mapping[str, Any] | None,
 ) -> tuple[list[Finding], bool]:
     if acc_doc is None:
-        return list(findings), False
-    if "base" not in acc_doc or "accept" not in acc_doc:
         return list(findings), False
     expected_base, rules = read_acceptances(acc_doc)
     actual_base = _combined_base_digest(base_paths)
@@ -214,6 +222,7 @@ def _run_duckdb_aggregate(
     memory_limit: str,
     threads: int,
 ) -> ReplayDiffResult:
+    _validate_limits(limits)
     base_cols = _parquet_schema_map(base_paths)
     cand_cols = _parquet_schema_map(cand_paths)
     added_cols = tuple(sorted(set(cand_cols) - set(base_cols)))
@@ -257,21 +266,26 @@ def _run_duckdb_aggregate(
                 )
             if groups:
                 g_idents = [_sql_ident(g) for g in groups]
-                g_select = ", ".join(g_idents)
-                b_proj = ", ".join(f"CAST({gi} AS VARCHAR) AS {gi}" for gi in g_idents)
-                join_cond = " AND ".join(f"b.{gi} IS NOT DISTINCT FROM c.{gi}" for gi in g_idents)
-                key_exprs = ", ".join(f"COALESCE(b.{gi}, c.{gi})" for gi in g_idents)
+                g_aliases = [f"__g_{i}" for i in range(len(groups))]
+                g_group_by = ", ".join(g_aliases)
+                b_proj = ", ".join(
+                    f"CAST({gi} AS VARCHAR) AS {ga}"
+                    for gi, ga in zip(g_idents, g_aliases, strict=True)
+                )
+                join_cond = " AND ".join(f"b.{ga} IS NOT DISTINCT FROM c.{ga}" for ga in g_aliases)
+                key_exprs = ", ".join(f"COALESCE(b.{ga}, c.{ga})" for ga in g_aliases)
                 grp_sql = (
-                    f"WITH b AS (SELECT {b_proj}, COUNT(*)::BIGINT AS cnt FROM {base_src} "
-                    f"GROUP BY {g_select}), "
-                    f"c AS (SELECT {b_proj}, COUNT(*)::BIGINT AS cnt FROM {cand_src} "
-                    f"GROUP BY {g_select}) "
-                    f"SELECT {key_exprs}, COALESCE(b.cnt, 0)::BIGINT, c.cnt "
+                    f"WITH b AS (SELECT {b_proj}, COUNT(*)::BIGINT AS __ddk_cnt FROM {base_src} "
+                    f"GROUP BY {g_group_by}), "
+                    f"c AS (SELECT {b_proj}, COUNT(*)::BIGINT AS __ddk_cnt FROM {cand_src} "
+                    f"GROUP BY {g_group_by}) "
+                    f"SELECT {key_exprs}, COALESCE(b.__ddk_cnt, 0)::BIGINT, c.__ddk_cnt "
                     f"FROM b FULL OUTER JOIN c ON {join_cond} "
-                    "WHERE b.cnt IS NOT NULL AND ("
-                    "  c.cnt IS NULL OR ABS(c.cnt - b.cnt) > ? * b.cnt"
+                    "WHERE b.__ddk_cnt IS NOT NULL AND ("
+                    "  c.__ddk_cnt IS NULL OR ABS(c.__ddk_cnt - b.__ddk_cnt) > ? * b.__ddk_cnt"
                     ") "
-                    "ORDER BY CASE WHEN c.cnt IS NULL THEN b.cnt ELSE ABS(c.cnt - b.cnt) END DESC "
+                    "ORDER BY CASE WHEN c.__ddk_cnt IS NULL THEN b.__ddk_cnt "
+                    "ELSE ABS(c.__ddk_cnt - b.__ddk_cnt) END DESC "
                     f"LIMIT {_DUCKDB_MAX_GROUP_DRIFTS}"
                 )
                 for row in con.execute(grp_sql, [float(limits.rows)]).fetchall():
@@ -330,7 +344,8 @@ def _run_duckdb_aggregate(
                             meta.append((col, "text"))
                         elif fam == "number" or is_bool:
                             num_expr = (
-                                f"CASE WHEN {ident} THEN 1.0 ELSE 0.0 END"
+                                f"CASE WHEN {ident} IS NULL THEN NULL "
+                                f"WHEN {ident} THEN 1.0 ELSE 0.0 END"
                                 if is_bool
                                 else f"TRY_CAST({ident} AS DOUBLE)"
                             )
@@ -413,7 +428,7 @@ def _run_duckdb_aggregate(
                                 column=col,
                             )
                         )
-                    if b_fill > 0 and b_size > 0 and abs(c_mean - b_mean) > limits.values * b_size:
+                    if b_fill > 0 and abs(c_mean - b_mean) > limits.values * b_size:
                         findings.append(
                             Finding(
                                 "IMPACT-DATA-SHIFT",
@@ -455,6 +470,7 @@ def compare_silver_tables(
 ) -> ReplayDiffResult:
     """Compare two Silver Parquet table snapshots safely across >50M-row & multi-shard layouts."""
     eff_limits = limits if limits is not None else Tolerance()
+    _validate_limits(eff_limits)
     acc_doc = _load_acceptances_doc(acceptances)
 
     base_paths = _resolve_parquet_paths(base)

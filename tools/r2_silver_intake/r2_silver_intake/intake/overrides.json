@@ -24,7 +24,31 @@
     "reason": "NYC BOE EDLevel CSVs use headerless repeated key-value rows (AD, ED, County, ..., Unit Name, Tally) with no header line."
   },
   {
-    "match_glob": "*arlo*.csv*",
+    "match_glob": "*/arlo*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": true,
+    "bad_rows_allowed": 0,
+    "reason": "Arlo RLA exports contain ######## multi-section boundaries requiring section-aware tabular splitting."
+  },
+  {
+    "match_glob": "*_arlo*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": true,
+    "bad_rows_allowed": 0,
+    "reason": "Arlo RLA exports contain ######## multi-section boundaries requiring section-aware tabular splitting."
+  },
+  {
+    "match_glob": "*-arlo*.csv*",
+    "format": "csv",
+    "delimiter": ",",
+    "has_header": true,
+    "bad_rows_allowed": 0,
+    "reason": "Arlo RLA exports contain ######## multi-section boundaries requiring section-aware tabular splitting."
+  },
+  {
+    "match_glob": "*/Arlo*.csv*",
     "format": "csv",
     "delimiter": ",",
     "has_header": true,

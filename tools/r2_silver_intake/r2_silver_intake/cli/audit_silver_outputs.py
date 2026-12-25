@@ -121,7 +121,10 @@ _US_STATE_TERR_ABBRS = frozenset(
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _CTRL_OR_REPL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]")
 _EXCEL_FORMULA_LITERAL_RE = re.compile(r'^=".*"$', re.DOTALL)
-_NOAA_STATION_COL_RE = re.compile(r"^us(?=.*\d)[a-z0-9]{9}$", re.IGNORECASE)
+_NOAA_STATION_COL_RE = re.compile(r"^[a-z]{2}(?=.*\d)[a-z0-9]{9}$", re.IGNORECASE)
+_KNOWN_FAMILIES: frozenset[str] = frozenset(
+    {"enr", "geojson", "cvr_canonical", "tabular", "excel", "tar_bundle", "pdf_reports"}
+)
 _YYYYMMDD_COL_RE = re.compile(r"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 _FULL_DATE_COL_RE = re.compile(r"^(?:\d{4}[-_/]\d{2}[-_/]\d{2}|\d{1,2}[-_/]\d{1,2}[-_/]\d{4})$")
 _PURE_NUM_COL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
@@ -212,7 +215,26 @@ def _is_year_token(token: str) -> bool:
     return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
 
 
-def _is_headerless_data_as_header(data_cols: Sequence[str]) -> bool:
+def _resolve_family(rel: str) -> str:
+    """Resolve canonical Silver family from deepest known directory segment."""
+    parts = rel.split("/")
+    for seg in reversed(parts[:-1]):
+        if seg in _KNOWN_FAMILIES:
+            return seg
+    return parts[0] if "/" in rel else "root"
+
+
+def _parse_nonneg_int(val: Any) -> int | None:
+    """Strictly parse a non-negative integer, rejecting bools, floats, strings, and negatives."""
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        return None
+    return val
+
+
+def _is_headerless_data_as_header(
+    data_cols: Sequence[str],
+    row1: Sequence[Any] | None = None,
+) -> bool:
     if len(data_cols) < 4:
         return False
     if all(_SYNTH_COL_RE.match(c.strip()) for c in data_cols):
@@ -221,7 +243,7 @@ def _is_headerless_data_as_header(data_cols: Sequence[str]) -> bool:
     has_yyyymmdd = any(_YYYYMMDD_COL_RE.match(c.strip()) for c in data_cols)
     if has_noaa_station and has_yyyymmdd:
         return True
-    if is_headerless_first_row(data_cols):
+    if is_headerless_first_row(data_cols, row1=row1):
         return True
     date_cols = sum(1 for c in data_cols if _FULL_DATE_COL_RE.match(c.strip()))
     non_year_num_cols = sum(
@@ -272,6 +294,18 @@ def _audit_parquet_receipt(
     overrides: Sequence[IntakeOverride],
     p0_failures: list[dict[str, Any]],
 ) -> None:
+    rel_has_silver_private = "silver_private" in rel.split("/")
+    emitted_private_leak = False
+    if visibility == "public" and rel_has_silver_private:
+        p0_failures.append(
+            {
+                "gate": "private_enclave_leak_in_public",
+                "file": rel,
+                "detail": "Path contains silver_private segment in public audit mode.",
+            }
+        )
+        emitted_private_leak = True
+
     rp = receipt_path_for(pq_path)
     if not rp.is_file():
         if visibility == "private":
@@ -315,12 +349,21 @@ def _audit_parquet_receipt(
 
     enclave_cls = str(receipt.get("enclave_classification") or "").strip()
     silver_key = str(receipt.get("silver_r2_key") or "").strip()
+    silver_prefix = str(receipt.get("silver_prefix") or "").strip()
     receipt_vis = str(receipt.get("visibility") or "").strip()
+    extra_meta = receipt.get("extra_meta")
+    extra_enclave_cls = (
+        str(extra_meta.get("enclave_classification") or "").strip()
+        if isinstance(extra_meta, Mapping)
+        else ""
+    )
 
     if visibility == "public":
-        if (
+        if not emitted_private_leak and (
             enclave_cls == ENCLAVE_CLASSIFICATION
+            or extra_enclave_cls == ENCLAVE_CLASSIFICATION
             or receipt_vis == "private"
+            or "silver_private" in silver_prefix
             or silver_key.startswith("silver_private/")
             or "silver_private/" in silver_key
         ):
@@ -328,11 +371,20 @@ def _audit_parquet_receipt(
                 {
                     "gate": "private_enclave_leak_in_public",
                     "file": rel,
-                    "enclave_classification": enclave_cls,
+                    "enclave_classification": enclave_cls or extra_enclave_cls,
                     "silver_r2_key": silver_key,
                 }
             )
     else:
+        if receipt_vis == "public":
+            p0_failures.append(
+                {
+                    "gate": "public_prefix_leak_in_private",
+                    "file": rel,
+                    "visibility": receipt_vis,
+                    "detail": "Contradictory visibility='public' stamp in private enclave receipt.",
+                }
+            )
         if enclave_cls != ENCLAVE_CLASSIFICATION:
             p0_failures.append(
                 {
@@ -360,38 +412,90 @@ def _audit_parquet_receipt(
             )
 
     conservation = receipt.get("conservation")
+    if conservation is not None and not isinstance(conservation, Mapping):
+        p0_failures.append(
+            {
+                "gate": "invalid_parquet_receipt",
+                "file": rel,
+                "detail": "Receipt conservation field must be a JSON object or null.",
+            }
+        )
+        return
     if isinstance(conservation, Mapping):
-        bad_rows = int(conservation.get("bad_rows") or 0)
-        cand_keys = _collect_receipt_source_keys(receipt, parquet_source_keys)
-        matched_ovs = _matching_overrides(cand_keys, overrides)
-        allowed = max((ov.bad_rows_allowed for ov in matched_ovs), default=0)
-        if bad_rows > allowed:
+        bad_rows_raw = conservation.get("bad_rows")
+        bad_rows_allowed_raw = conservation.get("bad_rows_allowed")
+        bad_rows: int | None = 0 if bad_rows_raw is None else _parse_nonneg_int(bad_rows_raw)
+        if bad_rows is None:
             p0_failures.append(
                 {
-                    "gate": "receipt_bad_rows_exceeded",
+                    "gate": "invalid_parquet_receipt",
                     "file": rel,
-                    "bad_rows": bad_rows,
-                    "allowed": allowed,
+                    "detail": f"Invalid conservation.bad_rows value: {bad_rows_raw!r}",
                 }
             )
+        if bad_rows_allowed_raw is not None and _parse_nonneg_int(bad_rows_allowed_raw) is None:
+            p0_failures.append(
+                {
+                    "gate": "invalid_parquet_receipt",
+                    "file": rel,
+                    "detail": (
+                        f"Invalid conservation.bad_rows_allowed value: {bad_rows_allowed_raw!r}"
+                    ),
+                }
+            )
+        if bad_rows is not None:
+            cand_keys = _collect_receipt_source_keys(receipt, parquet_source_keys)
+            matched_ovs = _matching_overrides(cand_keys, overrides)
+            allowed = max((ov.bad_rows_allowed for ov in matched_ovs), default=0)
+            if bad_rows > allowed:
+                p0_failures.append(
+                    {
+                        "gate": "receipt_bad_rows_exceeded",
+                        "file": rel,
+                        "bad_rows": bad_rows,
+                        "allowed": allowed,
+                    }
+                )
 
-        m_total = conservation.get("archive_members_total")
-        m_ing = conservation.get("archive_members_ingested")
-        m_skip = conservation.get("archive_members_skipped")
-        if any(v is not None for v in (m_total, m_ing, m_skip)):
-            if (
-                m_total is None
-                or m_ing is None
-                or m_skip is None
-                or (int(m_ing) + int(m_skip) != int(m_total))
+        raw_members = {
+            "archive_members_total": conservation.get("archive_members_total"),
+            "archive_members_ingested": conservation.get("archive_members_ingested"),
+            "archive_members_skipped": conservation.get("archive_members_skipped"),
+        }
+        if any(v is not None for v in raw_members.values()):
+            parsed_members: dict[str, int] = {}
+            invalid_member_fields: dict[str, Any] = {}
+            for k, v in raw_members.items():
+                if v is None:
+                    continue
+                pv = _parse_nonneg_int(v)
+                if pv is None:
+                    invalid_member_fields[k] = v
+                else:
+                    parsed_members[k] = pv
+            if invalid_member_fields:
+                p0_failures.append(
+                    {
+                        "gate": "invalid_parquet_receipt",
+                        "file": rel,
+                        "detail": (
+                            f"Invalid conservation member count(s): {invalid_member_fields!r}"
+                        ),
+                    }
+                )
+            elif (
+                len(parsed_members) != 3
+                or (
+                    parsed_members["archive_members_ingested"]
+                    + parsed_members["archive_members_skipped"]
+                )
+                != parsed_members["archive_members_total"]
             ):
                 p0_failures.append(
                     {
                         "gate": "receipt_member_conservation_mismatch",
                         "file": rel,
-                        "archive_members_total": m_total,
-                        "archive_members_ingested": m_ing,
-                        "archive_members_skipped": m_skip,
+                        **raw_members,
                     }
                 )
 
@@ -527,7 +631,7 @@ def audit_silver_directory(
 
     for pq_path in pq_files:
         rel = pq_path.relative_to(silver_root).as_posix()
-        family = rel.split("/", 1)[0] if "/" in rel else "root"
+        family = _resolve_family(rel)
         fstat = family_stats.setdefault(family, {"parquets": 0, "rows": 0, "bytes": 0})
         fstat["parquets"] += 1
         fstat["bytes"] += pq_path.stat().st_size
@@ -824,7 +928,6 @@ def audit_silver_directory(
             has_geom_cols = any(c in col_names for c in ("lon_min", "lat_min", "geometry_type"))
             invalid_nonempty_n = 0
             null_geom_n = 0
-            total_invalid_n = 0
             for batch in pf.iter_batches(columns=proj_cols, batch_size=262_144):
                 bdf = batch.to_pandas()
                 is_valid = bdf["coords_valid"].fillna(False).astype(bool)
@@ -842,7 +945,6 @@ def audit_silver_directory(
                     has_geom = pd.Series(True, index=bdf.index)
                 invalid_nonempty_n += int((has_geom & ~is_valid).sum())
                 null_geom_n += int((~has_geom & ~is_valid).sum())
-                total_invalid_n += int((~is_valid).sum())
             if invalid_nonempty_n > 0:
                 p0_failures.append(
                     {
@@ -855,8 +957,10 @@ def audit_silver_directory(
                 adversarial_slices["invalid_geojson_coords"].append(
                     {"file": rel, "invalid_rows": invalid_nonempty_n, "total_rows": num_rows}
                 )
-            if not allow_null_geom and (
-                total_invalid_n == num_rows or (null_geom_n / num_rows) > _GEOJSON_MAX_NULL_RATIO
+            if (
+                not allow_null_geom
+                and null_geom_n > 0
+                and (null_geom_n / num_rows) > _GEOJSON_MAX_NULL_RATIO
             ):
                 p0_failures.append(
                     {
@@ -883,13 +987,16 @@ def audit_silver_directory(
             "lat_max",
             "geometry_type",
         }.issubset(col_names):
+            bbox_src_col = next(
+                (c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None
+            )
             bbox_cols = ["lon_min", "lat_min", "lon_max", "lat_max", "geometry_type"]
-            if "source_r2_key" in col_names:
-                bbox_cols.append("source_r2_key")
+            if bbox_src_col is not None:
+                bbox_cols.append(bbox_src_col)
             bbox_df = pd.read_parquet(pq_path, columns=bbox_cols)
-            if "source_r2_key" in bbox_df.columns:
-                for rk_val, sub_df in bbox_df.groupby("source_r2_key", dropna=False):
-                    rk_s = str(rk_val or "")
+            if bbox_src_col is not None:
+                for rk_val, sub_df in bbox_df.groupby(bbox_src_col, dropna=False):
+                    rk_s = "" if pd.isna(rk_val) else str(rk_val)
                     inferred_state = _infer_state_abbr(rk_s)
                     bb_res = validate_state_bbox(sub_df, state_abbr=inferred_state)
                     if not bb_res["valid"]:
@@ -930,8 +1037,13 @@ def audit_silver_directory(
                         }
                     )
 
-        # Gate 3b: Tabular ballot-ID, UTF-16 header, formula literals, JSON blobs & headerless
-        if family in ("tabular", "excel", "tar_bundle") and not pq_path.name.startswith("_"):
+        # Gate 3b: Ballot-ID leak across non-ENR/GeoJSON/PDF/CVR-canonical tables
+        if family not in (
+            "enr",
+            "geojson",
+            "pdf_reports",
+            "cvr_canonical",
+        ) and not pq_path.name.startswith("_"):
             col_set = set(col_names)
             forbidden_tab = (
                 _FORBIDDEN_CVR_BALLOT_COLS
@@ -949,6 +1061,11 @@ def audit_silver_directory(
                         "cols": bad_ballot_cols,
                     }
                 )
+
+        # Gate 3c: Tabular UTF-16 header, formula literals, JSON blobs, shifted CVR & headerless
+        if family in ("tabular", "excel", "tar_bundle", "root") and not pq_path.name.startswith(
+            "_"
+        ):
             bad_utf_cols = [c for c in col_names if "\ufffd" in c or "\x00" in c]
             if bad_utf_cols:
                 p0_failures.append(
@@ -962,7 +1079,12 @@ def audit_silver_directory(
             data_cols = [
                 c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS
             ]
-            if _is_headerless_data_as_header(data_cols):
+            # Inspect rows 0..4 first so row1 feeds headerless detection and shifted CVR scan.
+            head_tbl = pf.read_row_group(0).slice(0, min(5, num_rows))
+            head_rows = head_tbl.to_pylist()
+            row0 = head_rows[0] if head_rows else {}
+            row1 = [row0.get(c) for c in data_cols] if head_rows else None
+            if _is_headerless_data_as_header(data_cols, row1=row1):
                 p0_failures.append(
                     {
                         "gate": "tabular_headerless_data_as_header",
@@ -971,9 +1093,7 @@ def audit_silver_directory(
                     }
                 )
 
-            # Inspect rows 0..4 for shifted Dominion/ES&S CVR headers
-            head_tbl = pf.read_row_group(0).slice(0, min(5, num_rows))
-            for hrow in head_tbl.to_pylist():
+            for hrow in head_rows:
                 cells = " ".join(str(v or "").strip().lower() for v in list(hrow.values())[:14])
                 if sum(1 for tok in _SHIFTED_CVR_TOKENS if tok in cells) >= 2:
                     p0_failures.append({"gate": "tabular_shifted_cvr_header_leak", "file": rel})
@@ -984,7 +1104,6 @@ def audit_silver_directory(
             )
 
             if num_rows == 1 and not allow_json_blob:
-                row0 = head_tbl.slice(0, 1).to_pylist()[0]
                 for col_k in data_cols:
                     val = row0.get(col_k)
                     if isinstance(val, str):
