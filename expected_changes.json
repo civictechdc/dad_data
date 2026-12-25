@@ -4521,7 +4521,7 @@
   },
   "transparency_scorecard_jurisdiction": {
     "base": "c240b14e0c120832bc2d1cdb3bece59219a87ea9bdd9fb083bdc36edb9f937ef",
-    "file": "92d864838335ac68c5323c616cf5ab28ff9f01386518da9a69ecd2b7ac419e52",
+    "file": "972219fccc42960b979b9b554c6d0e9327f6d968e28200e6ff4bb284b232af1a",
     "accept": [
       {"rule": "IMPACT-DATA-ZERO", "column": "n_blank", "group": {"State_Abbr": "KS"}, "reason": "2020: The counts of overseas and military ballots sat on other counties' rows, and are back on their own. Those of 22 counties, such as Allen and Butler, are not in the federal file. They count as not asked, because the county may have answered."},
       {"rule": "IMPACT-DATA-SHIFT", "column": "n_blank", "group": {"State_Abbr": "KS"}, "reason": "2020: The counts of overseas and military ballots sat on other counties' rows, and are back on their own. Those of 22 counties, such as Allen and Butler, are not in the federal file. They count as not asked, because the county may have answered."},
@@ -5724,7 +5724,7 @@
   },
   "transparency_scorecard_state": {
     "base": "77d07fbe1825bbc4feb72a34bcacb0da9c4e9ca03131bbca0cb476ea9f1ca1db",
-    "file": "855d361cd5462fa381a4732dfad9cd76b4c1a3c4843647cb0199fd445222e413",
+    "file": "09789275d5aeec273d467efb24994174bc7ab4d898c34b1713e8b284abf4ef04",
     "accept": [
       {"rule": "IMPACT-DATA-SHIFT", "column": "blank", "group": {"State_Abbr": "KS"}, "reason": "2020: The counts of overseas and military ballots sat on other counties' rows, and are back on their own. Those of 22 counties, such as Allen and Butler, are not in the federal file. They count as not asked, because the county may have answered."},
       {"rule": "IMPACT-DATA-SHIFT", "column": "blank_and_anomaly_share", "group": {"State_Abbr": "KS"}, "reason": "2020: The counts of overseas and military ballots sat on other counties' rows, and are back on their own. Those of 22 counties, such as Allen and Butler, are not in the federal file. They count as not asked, because the county may have answered."},
