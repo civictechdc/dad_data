@@ -111,7 +111,9 @@ from r2_silver_intake.intake.adapters.tabular import (
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.pii_policy import (
+    check_catalog_record_pii_gate,
     classify_pii_columns,
+    normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
 from r2_silver_intake.intake.registry import (
@@ -353,11 +355,12 @@ def _fetch_or_reuse_raw(
 def _is_row_admissible(
     row: dict[str, Any],
     extra_quarantine: dict[str, str],
+    *,
+    enforce_license_gate: bool = True,
 ) -> tuple[bool, str]:
     """Fail-closed admission gate enforced before ANY raw object enters Silver."""
     rk = str(row.get("r2_key") or "")
     route = str(row.get("route") or "")
-    lic = str(row.get("license_class") or "")
     q_reason = str(row.get("quarantine_reason") or "")
     if rk in KNOWN_MISLABELED_MIRROR_KEYS:
         return False, KNOWN_MISLABELED_MIRROR_KEYS[rk][0]
@@ -365,8 +368,11 @@ def _is_row_admissible(
         return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
     if rk in extra_quarantine:
         return False, extra_quarantine[rk]
-    if lic == "private_browser_or_terms_restricted":
-        return False, "private_browser_or_terms_restricted"
+    pii_ok, pii_reason = check_catalog_record_pii_gate(
+        row, enforce_license_gate=enforce_license_gate
+    )
+    if not pii_ok:
+        return False, pii_reason
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
         return False, route
     if q_reason:
@@ -468,6 +474,7 @@ def run_enr_family(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Normalize all eligible Clarity XML/summary, EnhancedVoting, and AZ cdn1 ENR files."""
     enr_out_pq = stage_dir / "silver" / "v1" / "enr" / "election_results_canonical.parquet"
@@ -475,7 +482,9 @@ def run_enr_family(
     if only_stale:
         exp_enr_shas: dict[str, str] = {}
         for row in rows:
-            ok, _ = _is_row_admissible(row, extra_quarantine)
+            ok, _ = _is_row_admissible(
+                row, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
             if not ok or int(row.get("stored_bytes") or 0) > max_bytes:
                 continue
             vhint = str(row.get("vendor_hint") or "")
@@ -522,7 +531,9 @@ def run_enr_family(
                     f"[silver:enr] {idx}/{len(rows)} ok={len(processed)} skip={len(skipped)}",
                     flush=True,
                 )
-            ok, reason = _is_row_admissible(row, extra_quarantine)
+            ok, reason = _is_row_admissible(
+                row, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
             rk = str(row["r2_key"])
             if not ok:
                 skipped.append({"r2_key": rk, "reason": reason})
@@ -674,12 +685,15 @@ def run_geojson_family(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Normalize GeoJSON FeatureCollections partitioned cleanly by ``source_group``."""
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, Any]] = []
     for row in rows:
-        ok, reason = _is_row_admissible(row, extra_quarantine)
+        ok, reason = _is_row_admissible(
+            row, extra_quarantine, enforce_license_gate=enforce_license_gate
+        )
         rk = str(row["r2_key"])
         if not ok:
             skipped.append({"r2_key": rk, "reason": reason})
@@ -757,6 +771,47 @@ def run_geojson_family(
                 if df.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     continue
+                prop_keys_set: set[str] = set()
+                for pj in df["properties_json"].dropna():
+                    try:
+                        pobj = json.loads(pj)
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if isinstance(pobj, dict):
+                        prop_keys_set.update(str(k) for k in pobj.keys())
+                geo_policy = classify_pii_columns(
+                    sorted(prop_keys_set),
+                    r2_key=rk,
+                    license_class=str(row.get("license_class") or ""),
+                    source_group=str(row.get("source_group") or ""),
+                    enforce_license_gate=enforce_license_gate,
+                )
+                if not geo_policy["admissible"]:
+                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{geo_policy['reason']}"})
+                    continue
+                drop_raw = {str(c) for c in (geo_policy.get("drop_cols") or ())}
+                if drop_raw:
+                    drop_norm = {normalize_policy_col_name(c) for c in drop_raw}
+
+                    def _strip_geo_drop_cols(pj_val: Any) -> Any:
+                        if not isinstance(pj_val, str) or not pj_val:
+                            return pj_val
+                        try:
+                            pobj = json.loads(pj_val)
+                        except json.JSONDecodeError:
+                            return pj_val
+                        if not isinstance(pobj, dict):
+                            return pj_val
+                        cleaned = {
+                            k: v
+                            for k, v in pobj.items()
+                            if str(k) not in drop_raw
+                            and normalize_policy_col_name(k) not in drop_norm
+                        }
+                        return json.dumps(cleaned, sort_keys=True)
+
+                    df = df.copy()
+                    df["properties_json"] = df["properties_json"].map(_strip_geo_drop_cols)
                 gmeta = extract_df_gap_meta(df)
                 if gmeta.get("exceeded_transfer_limit"):
                     grp_exceeded = True
@@ -864,6 +919,7 @@ def run_tabular_cluster_family(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Normalize ``tabular``, ``excel``, or ``tar_bundle`` objects grouped by schema cluster."""
     assert family in ("tabular", "excel", "tar_bundle")
@@ -871,7 +927,9 @@ def run_tabular_cluster_family(
     skipped: list[dict[str, Any]] = []
 
     for row in rows:
-        ok, reason = _is_row_admissible(row, extra_quarantine)
+        ok, reason = _is_row_admissible(
+            row, extra_quarantine, enforce_license_gate=enforce_license_gate
+        )
         rk = str(row["r2_key"])
         if not ok:
             skipped.append({"r2_key": rk, "reason": reason})
@@ -1056,6 +1114,7 @@ def run_tabular_cluster_family(
                     r2_key=rk,
                     license_class=str(row.get("license_class") or ""),
                     source_group=str(row.get("source_group") or ""),
+                    enforce_license_gate=enforce_license_gate,
                 )
                 if not pii_cls["admissible"]:
                     pii_quarantined_runtime.append(rk)
@@ -1298,6 +1357,7 @@ def run_cvr_family(
     corpora_root: Path | None = None,
     only_stale: bool = False,
     catalog_rows: Sequence[Mapping[str, Any]] | None = None,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Stream-aggregate CVRs to precinct/ballot_type/contest/selection counts (zero ballot rows)."""
     manifest_rows_by_dir: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1321,7 +1381,9 @@ def run_cvr_family(
 
     for row in rows:
         rk = str(row["r2_key"])
-        ok, reason = _is_row_admissible(row, extra_quarantine)
+        ok, reason = _is_row_admissible(
+            row, extra_quarantine, enforce_license_gate=enforce_license_gate
+        )
         if not ok:
             skipped.append({"r2_key": rk, "reason": reason})
             continue
@@ -1331,6 +1393,8 @@ def run_cvr_family(
                 license_class=str(row.get("license_class") or "open_academic_civic"),
                 quarantine_reason=str(row.get("quarantine_reason") or ""),
                 extra_quarantine_keys=extra_quarantine,
+                enforce_license_gate=enforce_license_gate,
+                source_group=str(row.get("source_group") or ""),
             )
         except ValueError as exc:
             skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
@@ -1487,6 +1551,7 @@ def run_cvr_family(
                             license_class=str(row.get("license_class") or "open_academic_civic"),
                             quarantine_reason=str(row.get("quarantine_reason") or ""),
                             extra_quarantine_keys=extra_quarantine,
+                            enforce_license_gate=enforce_license_gate,
                         )
                     elif fmt == "parquet" or head4 == b"PAR1" or rk_low.endswith(".parquet"):
                         pq_df = pd.read_parquet(raw_path)
@@ -1660,6 +1725,7 @@ def run_pdf_family(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     only_stale: bool = False,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Extract layout-aligned numeric tables & OCR queue from official text-selectable PDFs."""
     out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
@@ -1669,7 +1735,7 @@ def run_pdf_family(
         admissible_rows = [
             r
             for r in rows
-            if _is_row_admissible(r, extra_quarantine)[0]
+            if _is_row_admissible(r, extra_quarantine, enforce_license_gate=enforce_license_gate)[0]
             and int(r.get("stored_bytes") or 0) <= max_bytes
         ]
         exp_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in admissible_rows}
@@ -1745,7 +1811,9 @@ def run_pdf_family(
                     flush=True,
                 )
             rk = str(row["r2_key"])
-            ok, reason = _is_row_admissible(row, extra_quarantine)
+            ok, reason = _is_row_admissible(
+                row, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
             if not ok:
                 skipped.append({"r2_key": rk, "reason": reason})
                 continue
@@ -1894,6 +1962,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
     p.add_argument("--out-catalog", type=Path, default=None)
+    p.add_argument(
+        "--allow-license-restricted-zero-pii",
+        action="store_true",
+        help=(
+            "Allow zero-PII restricted-license inputs into public Ring-0 "
+            "(hard path/PII checks still fail closed)."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -1992,6 +2068,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
         return _apply_limit(matched)
 
+    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
     family_reports: dict[str, Any] = {}
     for fam in selected:
         if fam == "enr":
@@ -2006,6 +2083,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+                enforce_license_gate=enforce_license_gate,
             )
         elif fam == "geojson":
             family_reports[fam] = run_geojson_family(
@@ -2019,6 +2097,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+                enforce_license_gate=enforce_license_gate,
             )
         elif fam in ("tabular", "excel", "tar_bundle"):
             family_reports[fam] = run_tabular_cluster_family(
@@ -2033,6 +2112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+                enforce_license_gate=enforce_license_gate,
             )
         elif fam == "cvr_canonical":
             family_reports[fam] = run_cvr_family(
@@ -2047,6 +2127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
                 catalog_rows=all_catalog_rows,
+                enforce_license_gate=enforce_license_gate,
             )
         elif fam == "pdf_report":
             family_reports[fam] = run_pdf_family(
@@ -2060,6 +2141,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 eavs_data_dir=args.eavs_data_dir,
                 corpora_root=args.corpora_root,
                 only_stale=bool(args.only_stale),
+                enforce_license_gate=enforce_license_gate,
             )
 
     if allowed_r2_keys is not None:

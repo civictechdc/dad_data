@@ -5,8 +5,11 @@ quarantined) from documented public-record, statutory-flag, election-office, and
 false positives caught by generic column-name regexes.
 
 Design invariants:
-1. Hard license block: ``private_browser_or_terms_restricted`` is ALWAYS blocked regardless of
-   column names.
+1. License gate: ``PRIVATE_RESTRICTED_LICENSE`` is always surfaced via
+   ``license_restricted=is_license_restricted(license_class)`` and blocked when
+   ``enforce_license_gate=True``; when ``enforce_license_gate=False`` (pure-PII 2-ring
+   evaluation), license alone does not block zero-PII tables while hard path and PII column
+   checks remain strictly fail-closed.
 2. Hard path block: individual voter, provisional, cure, registration-repair, absentee-voter,
    donor, and filer file paths are ALWAYS blocked regardless of column names.
 3. Hard column block: real personal identifiers (SSN, DOB, birth year, driver's license, NCID,
@@ -19,6 +22,7 @@ Design invariants:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 import re
 from typing import Any
 
@@ -37,6 +41,12 @@ from r2_silver_intake.intake.registry import detect_pii_columns
 
 PRIVATE_RESTRICTED_LICENSE = "private_browser_or_terms_restricted"
 _SSN_VALUE_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+
+
+def is_license_restricted(license_class: str | None) -> bool:
+    """Return True iff ``license_class`` matches ``PRIVATE_RESTRICTED_LICENSE``."""
+    return str(license_class or "").strip().lower() == PRIVATE_RESTRICTED_LICENSE
+
 
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9_]+")
 _MULTI_US_RE = re.compile(r"_+")
@@ -328,9 +338,134 @@ def _is_pii_candidate(raw_col: str, col_norm: str) -> bool:
     return False
 
 
-def _match_hard_block_paths(r2_key: str, source_group: str) -> list[str]:
-    hay = f"{r2_key} {source_group}".lower()
+def _match_hard_block_paths(
+    r2_key: str,
+    source_group: str = "",
+    allowlist_key: str | None = None,
+) -> list[str]:
+    parts = [r2_key, source_group]
+    if allowlist_key:
+        parts.append(allowlist_key)
+    hay = " ".join(parts).lower()
     return [pat for pat in HARD_BLOCK_PATH_PATTERNS if pat in hay]
+
+
+def _is_agg_provisional_exempt(
+    matched_hard_blocks: Sequence[str],
+    *,
+    r2_key: str,
+    allowlist_key: str | None,
+    has_pii_candidates: bool,
+) -> bool:
+    if list(matched_hard_blocks) != ["provisional_"] or has_pii_candidates:
+        return False
+    r2_low = r2_key.lower()
+    base_low = r2_low.rsplit("/", 1)[-1]
+    if allowlist_key is not None:
+        al_low = allowlist_key.lower()
+        al_base = al_low.rsplit("/", 1)[-1]
+        if "provisional_" in al_low and not (
+            "ri/provisional/" in al_low
+            or "provisional_ballot_report" in al_low
+            or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in al_base)
+        ):
+            return False
+    return (
+        "ri/provisional/" in r2_low
+        or "provisional_ballot_report" in r2_low
+        or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
+    )
+
+
+def is_path_hard_blocked(
+    r2_key: str,
+    source_group: str = "",
+    *,
+    allowlist_key: str | None = None,
+    columns: Sequence[str] = (),
+) -> str | None:
+    """Return ``blocked_path:<patterns>`` if any hard-blocked PII path pattern matches, else None.
+
+    Evaluates ``r2_key``, ``source_group``, and ``allowlist_key`` (when provided) against
+    ``HARD_BLOCK_PATH_PATTERNS``, honoring the aggregate-provisional exemption only for
+    explicit zero-PII aggregate provisional reports and CVR mirror exports.
+    """
+    matched = _match_hard_block_paths(r2_key, source_group, allowlist_key=allowlist_key)
+    if not matched:
+        return None
+    has_pii_candidates = any(
+        _is_pii_candidate(str(c), normalize_policy_col_name(c)) for c in columns
+    )
+    if _is_agg_provisional_exempt(
+        matched,
+        r2_key=r2_key,
+        allowlist_key=allowlist_key,
+        has_pii_candidates=has_pii_candidates,
+    ):
+        return None
+    return f"blocked_path:{','.join(matched)}"
+
+
+def _parse_json_str_list(raw: Any) -> list[str]:
+    if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(x) for x in raw if x is not None and str(x).strip()]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [str(x) for x in parsed if x is not None and str(x).strip()]
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def check_catalog_record_pii_gate(
+    record: Mapping[str, Any],
+    *,
+    enforce_license_gate: bool = True,
+) -> tuple[bool, str]:
+    """Single-owner PII/license/hard-path gate for probed or cataloged raw object records."""
+    rk = str(record.get("r2_key") or "")
+    s_group = str(record.get("source_group") or "")
+    lic = str(record.get("license_class") or "")
+    q_reason = str(record.get("quarantine_reason") or "")
+
+    if enforce_license_gate and is_license_restricted(lic):
+        return False, PRIVATE_RESTRICTED_LICENSE
+
+    if "pii_" in q_reason.lower():
+        return False, q_reason
+
+    cols = _parse_json_str_list(record.get("columns_json")) or _parse_json_str_list(
+        record.get("columns")
+    )
+    pii_cols_meta = _parse_json_str_list(record.get("pii_columns_json"))
+    eval_cols = list(dict.fromkeys([*cols, *pii_cols_meta]))
+
+    path_block = is_path_hard_blocked(rk, s_group, columns=eval_cols)
+    if path_block is not None:
+        return False, path_block
+
+    if eval_cols:
+        policy = classify_pii_columns(
+            eval_cols,
+            r2_key=rk,
+            license_class=lic,
+            source_group=s_group,
+            enforce_license_gate=enforce_license_gate,
+        )
+        if not policy["admissible"]:
+            return False, str(policy.get("reason") or "blocked_pii_columns")
+
+    if bool(record.get("has_pii_columns")):
+        return False, "has_pii_columns"
+
+    return True, ""
 
 
 def _has_any_marker(hay: str, markers: Sequence[str]) -> bool:
@@ -344,26 +479,31 @@ def classify_pii_columns(
     license_class: str = "",
     source_group: str = "",
     allowlist_key: str | None = None,
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Classify dataset columns under a fail-closed audited PII policy.
 
-    ``r2_key`` (and ``source_group``) are ALWAYS checked against hard license and path blocks.
-    When ``allowlist_key`` is provided (e.g., a tar member path), context-scoped allowlists
-    (candidate/directory/EAVS/GIS/law/name-prior markers) evaluate strictly against
-    ``allowlist_key`` so a parent tarball name cannot leak exemptions onto unrelated members.
+    ``r2_key`` (and ``source_group``) are ALWAYS checked against hard path blocks and, when
+    ``enforce_license_gate=True``, the restricted-license block. When ``allowlist_key`` is
+    provided (e.g., a tar member path), context-scoped allowlists (candidate/directory/EAVS/
+    GIS/law/name-prior markers) evaluate strictly against ``allowlist_key`` so a parent tarball
+    name cannot leak exemptions onto unrelated members.
 
-    Returns a dict with exact keys:
-    ``{"admissible": bool, "real_pii_cols": list[str], "benign_cols": list[str],
-    "drop_cols": list[str], "reason": str}``.
+    Returns a dict with keys:
+    ``{"admissible": bool, "license_restricted": bool, "real_pii_cols": list[str],
+    "benign_cols": list[str], "drop_cols": list[str], "reason": str}``.
     """
     col_list = [str(c) for c in columns]
     norm_pairs = [(raw, normalize_policy_col_name(raw)) for raw in col_list]
     all_pii_candidates = [raw for raw, norm in norm_pairs if _is_pii_candidate(raw, norm)]
+    license_restricted = is_license_restricted(license_class)
 
-    # 1. Hard license block (NEVER rescued).
-    if license_class.strip().lower() == PRIVATE_RESTRICTED_LICENSE:
+    # 1. License gate (enforced by default; bypassed only when enforce_license_gate=False
+    #    so pure-PII 2-ring evaluation still runs all hard path & column checks fail-closed).
+    if enforce_license_gate and license_restricted:
         return {
             "admissible": False,
+            "license_restricted": True,
             "real_pii_cols": all_pii_candidates,
             "benign_cols": [],
             "drop_cols": [],
@@ -371,29 +511,23 @@ def classify_pii_columns(
         }
 
     # 2. Hard path/key block for individual voter/provisional/repair/donor/filer records.
-    # Evaluate ALL matching patterns (never short-circuit) so combined paths like
-    # voter_file_provisional_ballot_report stay strictly blocked.
-    matched_hard_blocks = _match_hard_block_paths(r2_key, source_group)
-    if matched_hard_blocks:
-        r2_low = r2_key.lower()
-        base_low = r2_low.rsplit("/", 1)[-1]
-        is_agg_provisional_exempt = (
-            matched_hard_blocks == ["provisional_"]
-            and not all_pii_candidates
-            and (
-                "ri/provisional/" in r2_low
-                or "provisional_ballot_report" in r2_low
-                or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
-            )
-        )
-        if not is_agg_provisional_exempt:
-            return {
-                "admissible": False,
-                "real_pii_cols": all_pii_candidates,
-                "benign_cols": [],
-                "drop_cols": [],
-                "reason": f"blocked_path:{','.join(matched_hard_blocks)}",
-            }
+    # Evaluate ALL matching patterns across r2_key, source_group, AND allowlist_key (never
+    # short-circuit) so combined paths or archive members like voter_roll_2024.csv stay blocked.
+    path_block = is_path_hard_blocked(
+        r2_key,
+        source_group,
+        allowlist_key=allowlist_key,
+        columns=col_list,
+    )
+    if path_block is not None:
+        return {
+            "admissible": False,
+            "license_restricted": license_restricted,
+            "real_pii_cols": all_pii_candidates,
+            "benign_cols": [],
+            "drop_cols": [],
+            "reason": path_block,
+        }
 
     eff_key = allowlist_key if allowlist_key is not None else r2_key
     hay = eff_key.lower() if allowlist_key is not None else f"{eff_key} {source_group}".lower()
@@ -528,6 +662,7 @@ def classify_pii_columns(
     if real_pii_cols:
         return {
             "admissible": False,
+            "license_restricted": license_restricted,
             "real_pii_cols": real_pii_cols,
             "benign_cols": benign_cols,
             "drop_cols": drop_cols,
@@ -542,6 +677,7 @@ def classify_pii_columns(
             parts.append(f"benign={len(benign_cols)}")
         return {
             "admissible": True,
+            "license_restricted": license_restricted,
             "real_pii_cols": [],
             "benign_cols": benign_cols,
             "drop_cols": drop_cols,
@@ -550,6 +686,7 @@ def classify_pii_columns(
 
     return {
         "admissible": True,
+        "license_restricted": license_restricted,
         "real_pii_cols": [],
         "benign_cols": [],
         "drop_cols": [],
@@ -670,12 +807,14 @@ def has_individual_pii(
     source_group: str = "",
     entity_grain: EntityGrain = "voter_aggregate",
     license_class: str = "",
+    enforce_license_gate: bool = False,
+    allowlist_key: str | None = None,
 ) -> dict[str, Any]:
     """Unified single-owner check for individual voter/person PII across columns and sample rows."""
     col_list = [str(c) for c in columns]
     norm_pairs = [(raw, normalize_policy_col_name(raw)) for raw in col_list]
-    has_roster_id = any(_VOTER_ROSTER_ID_COOCCUR_RE.search(n) for _, n in norm_pairs if n)
     allowed_for_grain = _GRAIN_ALLOWED_PREF_COLS.get(entity_grain, frozenset())
+    license_restricted = is_license_restricted(license_class)
 
     ssn_columns: list[str] = []
     if sample_rows:
@@ -702,16 +841,13 @@ def has_individual_pii(
         r2_key=r2_key,
         license_class=license_class,
         source_group=source_group,
+        allowlist_key=allowlist_key,
+        enforce_license_gate=enforce_license_gate,
     )
     pii_cols: list[str] = list(policy.get("real_pii_cols") or [])
     for col_d in policy.get("drop_cols") or ():
         if col_d not in pii_cols:
             pii_cols.append(col_d)
-
-    if entity_grain == "voter_aggregate" and has_roster_id:
-        for raw, norm in norm_pairs:
-            if norm in ("name", "full_name") and raw not in pii_cols:
-                pii_cols.append(raw)
 
     # Exempt benign public-office/candidate/EAVS columns only outside public_facility grain;
     # public_facility tables allow only _GRAIN_ALLOWED_PREF_COLS unless sanitized.
@@ -720,6 +856,19 @@ def has_individual_pii(
         if (policy["admissible"] and entity_grain != "public_facility")
         else set()
     )
+
+    # Co-occurring voter roster ID + bare name/full_name fails closed across ALL entity grains
+    # (excluding explicitly allowlisted statutory voter_id policy flags).
+    has_roster_id = any(
+        _VOTER_ROSTER_ID_COOCCUR_RE.search(n)
+        for raw, n in norm_pairs
+        if n and raw not in benign_set
+    )
+    if has_roster_id:
+        for raw, norm in norm_pairs:
+            if norm in ("name", "full_name") and raw not in pii_cols:
+                pii_cols.append(raw)
+
     for raw, norm in norm_pairs:
         if raw in pii_cols or raw in benign_set:
             continue
@@ -741,17 +890,56 @@ def has_individual_pii(
         "has_pii": has_pii,
         "has_col_pii": has_col_pii,
         "has_ssn_values": bool(ssn_columns),
+        "license_restricted": license_restricted,
         "pii_columns": pii_cols,
         "ssn_columns": ssn_columns,
         "reason": ";".join(reasons) or "clean",
     }
 
 
+def evaluate_ring_routing(
+    columns: Sequence[str],
+    sample_rows: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    r2_key: str = "",
+    source_group: str = "",
+    license_class: str = "",
+    entity_grain: EntityGrain = "voter_aggregate",
+    enforce_license_gate: bool = False,
+    allowlist_key: str | None = None,
+) -> dict[str, Any]:
+    """Canonical 2-ring router: ``ring0_public`` iff zero PII, else ``ring_p_private``."""
+    pii_res = has_individual_pii(
+        columns,
+        sample_rows=sample_rows,
+        r2_key=r2_key,
+        source_group=source_group,
+        entity_grain=entity_grain,
+        license_class=license_class,
+        enforce_license_gate=enforce_license_gate,
+        allowlist_key=allowlist_key,
+    )
+    has_pii = bool(pii_res["has_pii"])
+    return {
+        "ring": "ring0_public" if not has_pii else "ring_p_private",
+        "admissible_public": not has_pii,
+        "license_restricted": bool(pii_res["license_restricted"]),
+        "has_pii": has_pii,
+        "reason": str(pii_res["reason"]),
+        "pii_columns": list(pii_res["pii_columns"]),
+        "ssn_columns": list(pii_res["ssn_columns"]),
+    }
+
+
 __all__ = [
     "HARD_BLOCK_PATH_PATTERNS",
     "PRIVATE_RESTRICTED_LICENSE",
+    "check_catalog_record_pii_gate",
     "classify_pii_columns",
+    "evaluate_ring_routing",
     "has_individual_pii",
+    "is_license_restricted",
+    "is_path_hard_blocked",
     "normalize_policy_col_name",
     "sanitize_dataframe_for_silver",
 ]

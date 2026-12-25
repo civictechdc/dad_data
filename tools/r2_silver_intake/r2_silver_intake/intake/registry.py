@@ -154,8 +154,10 @@ def _str_field(rec: dict[str, object], key: str) -> str:
     return str(val).lower() if val is not None else ""
 
 
-def default_adapter_specs() -> tuple[AdapterSpec, ...]:
+def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[AdapterSpec, ...]:
     """Return ordered DRY routing rules (highest-specificity quarantines/skips first)."""
+    from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
+
     specs = (
         AdapterSpec(
             route="skip_control_plane",
@@ -192,9 +194,7 @@ def default_adapter_specs() -> tuple[AdapterSpec, ...]:
                 "Voter/individual-level PII restricted inputs (metadata-only in public Silver)."
             ),
             match_fn=lambda r: (
-                _str_field(r, "license_class") == "private_browser_or_terms_restricted"
-                or "pii_" in _str_field(r, "quarantine_reason")
-                or bool(r.get("has_pii_columns"))
+                not check_catalog_record_pii_gate(r, enforce_license_gate=enforce_license_gate)[0]
             ),
         ),
         AdapterSpec(
@@ -338,9 +338,15 @@ def default_adapter_specs() -> tuple[AdapterSpec, ...]:
 def route_probe_record(
     record: dict[str, object],
     specs: Sequence[AdapterSpec] | None = None,
+    *,
+    enforce_license_gate: bool = True,
 ) -> AdapterRoute:
     """Assign a single canonical adapter route to a probed raw object."""
-    active_specs = specs if specs is not None else default_adapter_specs()
+    active_specs = (
+        specs
+        if specs is not None
+        else default_adapter_specs(enforce_license_gate=enforce_license_gate)
+    )
     for spec in active_specs:
         if spec.match_fn(record):
             return spec.route

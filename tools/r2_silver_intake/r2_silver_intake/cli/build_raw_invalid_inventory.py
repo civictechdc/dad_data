@@ -34,6 +34,7 @@ from r2_silver_intake.cli import (
 )
 from r2_silver_intake.cli.audit_silver_outputs import check_schema_catalog_no_leaks
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
 SCHEMA_VERSION = "raw_invalid_data_audit.v1"
 
@@ -151,7 +152,7 @@ _DEFERRED_MARKERS = (
     "rind_",
     "excluded_rind",
     "excluded_synthetic_ppmf",
-    "private_browser_or_terms_restricted",
+    PRIVATE_RESTRICTED_LICENSE,
     "pii_col_gate",
     "pii_columns_in_gis_layer",
     "pii_entity_grain_gate",
@@ -414,9 +415,7 @@ def _best_observation(observations: Sequence[WaveKeyObservation]) -> WaveKeyObse
         return None
     # Ignore Wave 4B private-license exclusion if any more specific observation exists.
     filtered = [
-        obs
-        for obs in observations
-        if "private_browser_or_terms_restricted" not in obs.raw_reason.lower()
+        obs for obs in observations if PRIVATE_RESTRICTED_LICENSE not in obs.raw_reason.lower()
     ]
     pool = filtered if filtered else list(observations)
     return max(pool, key=lambda o: (_STATUS_PRIORITY.get(o.status, 0), len(o.reason)))
