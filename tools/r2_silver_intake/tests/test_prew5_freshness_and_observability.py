@@ -1348,3 +1348,114 @@ def test_finding5_oversized_pdf_cvr_and_error_report_include_skip_observability(
     assert err_rep["skipped_members_by_reason"] == {}
     assert "<REDACTED>" in err_rep["error"]
     assert_no_private_leaks(cat, label="error_report_catalog")
+
+
+def test_normalize_r2_silver_enr_excluded_input_freshness_parity(tmp_path: Path) -> None:
+    import json
+
+    from r2_silver_intake.cli.normalize_r2_silver import run_enr_family
+
+    valid_json = json.dumps(
+        {
+            "electionDate": "2024-11-05",
+            "electionName": "General",
+            "results": {
+                "id": "1",
+                "name": "Countywide",
+                "ballotItems": [
+                    {
+                        "id": "10",
+                        "name": "Governor",
+                        "voteFor": 1,
+                        "ballotOptions": [
+                            {"id": "1", "name": "Alice", "voteCount": 10},
+                        ],
+                    }
+                ],
+            },
+        }
+    ).encode("utf-8")
+    good_key = "raw/ga/good_enr.json"
+    bad_key = "raw/ga/bad_enr.json"
+    good_sha = "1" * 64
+    bad_sha = "2" * 64
+    payloads = {good_key: valid_json, bad_key: b"{not-valid-json"}
+    downloads: list[str] = []
+
+    class _FakeClient:
+        def download_to_file(self, key: str, dest_path: Path, **_kwargs: Any) -> None:
+            downloads.append(key)
+            dest_path.write_bytes(payloads[key])
+
+    rows = [
+        {
+            "r2_key": good_key,
+            "sha256": good_sha,
+            "stored_bytes": len(valid_json),
+            "route": "json_enr",
+            "vendor_hint": "enhancedvoting_json",
+            "license_class": "open_academic_civic",
+            "source_trust": "official_or_primary",
+        },
+        {
+            "r2_key": bad_key,
+            "sha256": bad_sha,
+            "stored_bytes": len(payloads[bad_key]),
+            "route": "json_enr",
+            "vendor_hint": "enhancedvoting_json",
+            "license_class": "open_academic_civic",
+            "source_trust": "official_or_primary",
+        },
+    ]
+    stage_dir = tmp_path / "stage_enr"
+    stage_dir.mkdir(parents=True)
+    rep1 = run_enr_family(
+        rows,
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=False,
+    )
+    assert rep1["processed_files"] == 1
+    assert rep1["skipped_files"] == 1
+    rec_path = (
+        stage_dir / "silver" / "v1" / "enr" / "election_results_canonical.parquet.sha256.json"
+    )
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    assert rec["raw_sha256"] == {good_key: good_sha}
+    assert rec["excluded_input_sha256"] == {bad_key: bad_sha}
+    assert "parse_err" in rec["excluded_input_reasons"][bad_key]
+
+    # Run 2: unchanged mixed group skips cleanly with 0 downloads!
+    downloads.clear()
+    rep2 = run_enr_family(
+        rows,
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+    )
+    assert rep2["fresh_skipped"] == 1
+    assert downloads == []
+
+    # Run 3: changed SHA on excluded input invalidates freshness!
+    rows_changed = [dict(rows[0]), {**rows[1], "sha256": "3" * 64}]
+    downloads.clear()
+    rep3 = run_enr_family(
+        rows_changed,
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=10 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+    )
+    assert rep3.get("fresh_skipped", 0) == 0
+    assert sorted(downloads) == [bad_key, good_key]

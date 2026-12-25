@@ -1353,3 +1353,42 @@ def test_polish_dict_encoded_string_leak_and_future_derived_family_merge(tmp_pat
     assert "derived_ml" not in catalog["families"]
     assert catalog["summary"]["derived_families"] == ["derived_ml"]
     assert catalog["summary"]["derived_silver_parquets"] == 1
+
+
+def test_delete_orphan_keys_concurrent_sorted_and_edge_cases() -> None:
+    import threading
+
+    from r2_silver_intake.cli.publish_silver_release import _delete_orphan_keys
+
+    deleted: list[str] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    class _FakeClient:
+        def delete_object(self, key: str) -> None:
+            if key in {"k1", "k2"}:
+                barrier.wait()
+            with lock:
+                deleted.append(key)
+
+    fake = _FakeClient()
+    assert _delete_orphan_keys(fake, [], workers=4, label="test") == []  # type: ignore[arg-type]
+
+    res = _delete_orphan_keys(
+        fake,  # type: ignore[arg-type]
+        ["k3", "k1", "k2", "k0"],
+        workers=4,
+        label="test",
+    )
+    assert res == ["k0", "k1", "k2", "k3"]
+    assert sorted(deleted) == ["k0", "k1", "k2", "k3"]
+
+    deleted.clear()
+    res_serial = _delete_orphan_keys(
+        fake,  # type: ignore[arg-type]
+        ["s2", "s1"],
+        workers=1,
+        label="test",
+    )
+    assert res_serial == ["s1", "s2"]
+    assert deleted == ["s1", "s2"]

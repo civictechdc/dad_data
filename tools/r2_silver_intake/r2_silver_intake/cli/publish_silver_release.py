@@ -619,6 +619,37 @@ def _merge_live_cluster_indexes(
     return merged_families
 
 
+def _delete_orphan_keys(
+    client: R2Client,
+    orphan_keys: Sequence[str],
+    *,
+    workers: int,
+    label: str,
+) -> list[str]:
+    """Delete post-commit orphan keys concurrently under the client's rate limiter."""
+    keys = sorted(orphan_keys)
+    if not keys:
+        return []
+    total = len(keys)
+    max_w = max(1, min(int(workers), total))
+    done = 0
+    if max_w == 1:
+        for key in keys:
+            client.delete_object(key)
+            done += 1
+            if done == 1 or done % 200 == 0 or done == total:
+                print(f"[{label}] pruned {done}/{total}", flush=True)
+        return keys
+    with ThreadPoolExecutor(max_workers=max_w) as pool:
+        futs = [pool.submit(client.delete_object, key) for key in keys]
+        for fut in as_completed(futs):
+            fut.result()
+            done += 1
+            if done == 1 or done % 200 == 0 or done == total:
+                print(f"[{label}] pruned {done}/{total}", flush=True)
+    return keys
+
+
 def _compute_orphan_keys(
     *,
     existing_objects: dict[str, Any],
@@ -1737,10 +1768,12 @@ def publish_silver_release(
         merge_live=merge_live,
         prune_orphans=prune_orphans,
     )
-    pruned_orphan_keys: list[str] = []
-    for ok in orphan_keys:
-        client.delete_object(ok)
-        pruned_orphan_keys.append(ok)
+    pruned_orphan_keys = _delete_orphan_keys(
+        client,
+        orphan_keys,
+        workers=workers,
+        label="publish_silver",
+    )
 
     return {
         "dry_run": False,
@@ -2099,10 +2132,12 @@ def publish_silver_private_enclave(
         merge_live=merge_live,
         prune_orphans=prune_orphans,
     )
-    pruned_orphan_keys: list[str] = []
-    for ok in orphan_keys:
-        client.delete_object(ok)
-        pruned_orphan_keys.append(ok)
+    pruned_orphan_keys = _delete_orphan_keys(
+        client,
+        orphan_keys,
+        workers=workers,
+        label="publish_silver_private",
+    )
 
     return {
         "dry_run": False,

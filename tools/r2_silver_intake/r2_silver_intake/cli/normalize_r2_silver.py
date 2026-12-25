@@ -46,6 +46,7 @@ from r2_silver_intake.cli._runner_common import (
     matches_selective_filters,
     parse_clusters_arg,
     read_delimited_text_checked,
+    redact_error,
     sniff_cvr_format_from_lines,
     sniff_cvr_zip_vendor_format,
 )
@@ -57,7 +58,6 @@ from r2_silver_intake.common import (
     assert_disk_headroom,
     assert_entity_grain_pii_clean,
     verify_parquet_receipt,
-    write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
@@ -111,6 +111,7 @@ from r2_silver_intake.intake.adapters.tabular import (
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
     check_catalog_record_pii_gate,
     classify_pii_columns,
     normalize_policy_col_name,
@@ -123,7 +124,7 @@ from r2_silver_intake.intake.registry import (
 from r2_silver_intake.intake.schema_probe import (
     MIN_INTAKE_FREE_DISK_GIB,
 )
-from r2_silver_intake.intake.writers import write_silver_parquet
+from r2_silver_intake.intake.writers import write_parquet_with_receipt, write_silver_parquet
 
 ALL_FAMILIES: tuple[str, ...] = (
     "enr",
@@ -380,6 +381,44 @@ def _is_row_admissible(
     return True, ""
 
 
+_PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS: tuple[str, ...] = (
+    PRIVATE_RESTRICTED_LICENSE,
+    "silver_private/",
+    "private_enclave_do_not_publish_public",
+    "private_enclave_restricted",
+)
+
+
+def _record_excluded_input(
+    excluded_shas: dict[str, str],
+    excluded_reasons: dict[str, str],
+    row: Mapping[str, Any],
+    reason: str,
+) -> None:
+    """Record a runtime-skipped pre-admitted input for public excluded-input freshness parity."""
+    rk = str(row.get("r2_key") or "").strip()
+    sha = str(row.get("sha256") or "").strip().lower()
+    if not rk or not sha:
+        return
+    clean_reason = redact_error(reason, max_len=160)
+    low = clean_reason.lower()
+    if any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS):
+        clean_reason = "blocked_private_policy"
+    excluded_shas[rk] = sha
+    excluded_reasons[rk] = clean_reason
+
+
+def _disjoint_excluded(
+    excluded_shas: dict[str, str],
+    excluded_reasons: dict[str, str],
+    emitted_shas: Mapping[str, str],
+) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    """Strip any emitted key from excluded-input maps so receipts never overlap."""
+    rem_shas = {k: v for k, v in excluded_shas.items() if k not in emitted_shas}
+    rem_reasons = {k: v for k, v in excluded_reasons.items() if k in rem_shas}
+    return (rem_shas or None), (rem_reasons or None)
+
+
 def _deduplicate_columns(raw_cols: Sequence[Any]) -> list[str]:
     """Normalize and deduplicate column names cleanly without dropping or colliding."""
     used: set[str] = set()
@@ -522,6 +561,8 @@ def run_enr_family(
     skipped: list[dict[str, Any]] = []
     conservation_mismatches: list[dict[str, Any]] = []
     source_shas: dict[str, str] = {}
+    excluded_shas: dict[str, str] = {}
+    excluded_reasons: dict[str, str] = {}
 
     with tempfile.TemporaryDirectory(dir=stage_dir, prefix="enr_raw_") as tmp_dir:
         tmp_root = Path(tmp_dir)
@@ -559,7 +600,9 @@ def run_enr_family(
                 )
                 raw = raw_path.read_bytes()
             except Exception as exc:
-                skipped.append({"r2_key": rk, "reason": f"download_err:{str(exc)[:80]}"})
+                reason = f"download_err:{str(exc)[:80]}"
+                skipped.append({"r2_key": rk, "reason": reason})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, reason)
                 continue
             finally:
                 raw_path.unlink(missing_ok=True)
@@ -601,14 +644,19 @@ def run_enr_family(
                         source_trust=trust,
                     )
                 else:
-                    skipped.append({"r2_key": rk, "reason": f"unsupported_enr_hint:{vhint}"})
+                    reason = f"unsupported_enr_hint:{vhint}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(excluded_shas, excluded_reasons, row, reason)
                     continue
             except Exception as exc:
-                skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:100]}"})
+                reason = f"parse_err:{str(exc)[:100]}"
+                skipped.append({"r2_key": rk, "reason": reason})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, reason)
                 continue
 
             if df.empty:
                 skipped.append({"r2_key": rk, "reason": "empty_parsed_enr"})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, "empty_parsed_enr")
                 continue
 
             mismatches = reconcile_vote_type_totals(df)
@@ -631,6 +679,9 @@ def run_enr_family(
         out_dir.mkdir(parents=True, exist_ok=True)
         out_pq = out_dir / "election_results_canonical.parquet"
         silver_key = "silver/v1/enr/election_results_canonical.parquet"
+        enr_excl_shas, enr_excl_reasons = _disjoint_excluded(
+            excluded_shas, excluded_reasons, source_shas
+        )
         pq_path, rec_path = write_silver_parquet(
             combined,
             out_pq,
@@ -639,6 +690,8 @@ def run_enr_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in processed[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            excluded_input_sha256=enr_excl_shas,
+            excluded_input_reasons=enr_excl_reasons,
             visibility="public",
             parser_version=adapter_parser_version("enr"),
             adapter_id="enr",
@@ -742,6 +795,8 @@ def run_geojson_family(
             frames: list[pd.DataFrame] = []
             grp_keys: list[str] = []
             grp_shas: dict[str, str] = {}
+            grp_excl_shas: dict[str, str] = {}
+            grp_excl_reasons: dict[str, str] = {}
             grp_gaps: list[dict[str, Any]] = []
             grp_exceeded = False
             for row in grp_rows:
@@ -759,17 +814,22 @@ def run_geojson_family(
                     )
                     raw = _gunzip_if_needed(raw_path.read_bytes())
                 except Exception as exc:
-                    skipped.append({"r2_key": rk, "reason": f"download_err:{str(exc)[:80]}"})
+                    reason = f"download_err:{str(exc)[:80]}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
                     continue
                 finally:
                     raw_path.unlink(missing_ok=True)
                 try:
                     df = parse_geojson_features(raw, source_r2_key=rk, source_sha256=sha)
                 except Exception as exc:
-                    skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:80]}"})
+                    reason = f"parse_err:{str(exc)[:80]}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
                     continue
                 if df.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "empty_geojson")
                     continue
                 prop_keys_set: set[str] = set()
                 for pj in df["properties_json"].dropna():
@@ -787,7 +847,9 @@ def run_geojson_family(
                     enforce_license_gate=enforce_license_gate,
                 )
                 if not geo_policy["admissible"]:
-                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{geo_policy['reason']}"})
+                    reason = f"pii_col_gate:{geo_policy['reason']}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
                     continue
                 drop_raw = {str(c) for c in (geo_policy.get("drop_cols") or ())}
                 if drop_raw:
@@ -845,6 +907,9 @@ def run_geojson_family(
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{group_slug}.parquet"
             silver_key = f"silver/v1/geojson/{group_slug}.parquet"
+            geo_excl_shas, geo_excl_reasons = _disjoint_excluded(
+                grp_excl_shas, grp_excl_reasons, grp_shas
+            )
             pq_path, rec_path = write_silver_parquet(
                 combined,
                 out_pq,
@@ -853,6 +918,8 @@ def run_geojson_family(
                 source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
                 entity_grain="public_facility",
                 raw_sha256=grp_shas,
+                excluded_input_sha256=geo_excl_shas,
+                excluded_input_reasons=geo_excl_reasons,
                 visibility="public",
                 parser_version=adapter_parser_version("geojson"),
                 adapter_id="geojson",
@@ -1013,6 +1080,8 @@ def run_tabular_cluster_family(
             frames: list[pd.DataFrame] = []
             c_keys: list[str] = []
             c_shas: dict[str, str] = {}
+            c_excl_shas: dict[str, str] = {}
+            c_excl_reasons: dict[str, str] = {}
             c_subtotals = 0
             c_bad_rows = 0
 
@@ -1076,7 +1145,9 @@ def run_tabular_cluster_family(
                         )
                         file_subtotals += int(tar_stats.get("subtotals_dropped") or 0)
                 except Exception as exc:
-                    skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})
+                    reason = f"parse_err:{str(exc)[:90]}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, reason)
                     continue
                 finally:
                     raw_path.unlink(missing_ok=True)
@@ -1095,6 +1166,7 @@ def run_tabular_cluster_family(
                     else:
                         reason = "empty_table"
                     skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, reason)
                     continue
 
                 df = unwrap_dataframe_formula_literals(df)
@@ -1108,6 +1180,9 @@ def run_tabular_cluster_family(
                     or _has_shifted_cvr_header(df)
                 ):
                     skipped.append({"r2_key": rk, "reason": "cvr_ballot_level_blocked"})
+                    _record_excluded_input(
+                        c_excl_shas, c_excl_reasons, row, "cvr_ballot_level_blocked"
+                    )
                     continue
                 pii_cls = classify_pii_columns(
                     list(df.columns),
@@ -1124,7 +1199,9 @@ def run_tabular_cluster_family(
                         if pii_hits
                         else str(pii_cls.get("reason") or "blocked")
                     )
-                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{reason_tok}"})
+                    reason = f"pii_col_gate:{reason_tok}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, reason)
                     continue
                 try:
                     df, _ = sanitize_dataframe_for_silver(
@@ -1135,10 +1212,13 @@ def run_tabular_cluster_family(
                     )
                 except ValueError as exc:
                     pii_quarantined_runtime.append(rk)
-                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{str(exc)[:80]}"})
+                    reason = f"pii_col_gate:{str(exc)[:80]}"
+                    skipped.append({"r2_key": rk, "reason": reason})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, reason)
                     continue
                 if df.empty or len(df.columns) == 0:
                     skipped.append({"r2_key": rk, "reason": "empty_table"})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, "empty_table")
                     continue
 
                 if family not in ("tar_bundle", "excel"):
@@ -1146,6 +1226,9 @@ def run_tabular_cluster_family(
                     file_subtotals += dropped_n
                     if df.empty:
                         skipped.append({"r2_key": rk, "reason": "only_subtotal_rows"})
+                        _record_excluded_input(
+                            c_excl_shas, c_excl_reasons, row, "only_subtotal_rows"
+                        )
                         continue
                 c_subtotals += file_subtotals
                 df = df.reset_index(drop=True)
@@ -1193,6 +1276,9 @@ def run_tabular_cluster_family(
                 )
                 or sig
             )
+            tab_excl_shas, tab_excl_reasons = _disjoint_excluded(
+                c_excl_shas, c_excl_reasons, c_shas
+            )
             out_dir.mkdir(parents=True, exist_ok=True)
             pq_path, rec_path = write_parquet_with_receipt(
                 combined,
@@ -1201,6 +1287,8 @@ def run_tabular_cluster_family(
                 entity_grain="voter_aggregate",
                 tier="C",
                 raw_sha256=c_shas,
+                excluded_input_sha256=tab_excl_shas,
+                excluded_input_reasons=tab_excl_reasons,
                 visibility="public",
                 parser_version=adapter_parser_version(family),
                 adapter_id=family,
@@ -1442,6 +1530,8 @@ def run_cvr_family(
             frames: list[pd.DataFrame] = []
             grp_keys: list[str] = []
             grp_shas: dict[str, str] = {}
+            grp_excl_shas: dict[str, str] = {}
+            grp_excl_reasons: dict[str, str] = {}
 
             def _load_sibling_r2_dominion_manifests(
                 cvr_rk: str,
@@ -1651,6 +1741,12 @@ def run_cvr_family(
             for rk, sha, df, skip_reason in sorted(results_iter, key=lambda x: x[0]):
                 if df is None:
                     skipped.append({"r2_key": rk, "reason": skip_reason})
+                    _record_excluded_input(
+                        grp_excl_shas,
+                        grp_excl_reasons,
+                        {"r2_key": rk, "sha256": sha},
+                        skip_reason,
+                    )
                     continue
                 frames.append(df)
                 grp_keys.append(rk)
@@ -1662,6 +1758,9 @@ def run_cvr_family(
             total_votes_summed += int(combined["votes"].sum())
             processed_total += len(grp_keys)
 
+            cvr_excl_shas, cvr_excl_reasons = _disjoint_excluded(
+                grp_excl_shas, grp_excl_reasons, grp_shas
+            )
             out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{grp_slug}.parquet"
@@ -1674,6 +1773,8 @@ def run_cvr_family(
                 source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
                 entity_grain="voter_aggregate",
                 raw_sha256=grp_shas,
+                excluded_input_sha256=cvr_excl_shas,
+                excluded_input_reasons=cvr_excl_reasons,
                 visibility="public",
                 parser_version=adapter_parser_version("cvr_canonical"),
                 adapter_id="cvr_canonical",
@@ -1800,6 +1901,8 @@ def run_pdf_family(
     ocr_queue: list[dict[str, Any]] = []
     pii_blocked: list[str] = []
     source_shas: dict[str, str] = {}
+    excluded_shas: dict[str, str] = {}
+    excluded_reasons: dict[str, str] = {}
 
     with tempfile.TemporaryDirectory(dir=stage_dir, prefix="pdf_raw_") as tmp_dir:
         tmp_root = Path(tmp_dir)
@@ -1840,7 +1943,9 @@ def run_pdf_family(
                     max_pages=max_pages,
                 )
             except Exception as exc:
-                skipped.append({"r2_key": rk, "reason": f"pdf_err:{str(exc)[:90]}"})
+                reason = f"pdf_err:{str(exc)[:90]}"
+                skipped.append({"r2_key": rk, "reason": reason})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, reason)
                 continue
             finally:
                 raw_path.unlink(missing_ok=True)
@@ -1848,6 +1953,9 @@ def run_pdf_family(
             if res.pii_flagged:
                 pii_blocked.append(rk)
                 skipped.append({"r2_key": rk, "reason": "pdf_pii_marker_blocked"})
+                _record_excluded_input(
+                    excluded_shas, excluded_reasons, row, "pdf_pii_marker_blocked"
+                )
                 continue
             if res.needs_ocr:
                 ocr_queue.append(
@@ -1866,6 +1974,9 @@ def run_pdf_family(
     out_dir = stage_dir / "silver" / "v1" / "pdf_reports"
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    pdf_excl_shas, pdf_excl_reasons = _disjoint_excluded(
+        excluded_shas, excluded_reasons, source_shas
+    )
     if not df_sum.empty:
         pq_path, rec_path = write_silver_parquet(
             df_sum,
@@ -1875,6 +1986,8 @@ def run_pdf_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            excluded_input_sha256=pdf_excl_shas,
+            excluded_input_reasons=pdf_excl_reasons,
             visibility="public",
             parser_version=adapter_parser_version("pdf_report"),
             adapter_id="pdf_report",
@@ -1906,6 +2019,8 @@ def run_pdf_family(
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
+            excluded_input_sha256=pdf_excl_shas,
+            excluded_input_reasons=pdf_excl_reasons,
             visibility="public",
             parser_version=adapter_parser_version("pdf_report"),
             adapter_id="pdf_report",

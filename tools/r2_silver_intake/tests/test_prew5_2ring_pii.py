@@ -674,3 +674,83 @@ def test_run_geojson_family_blocks_pii_and_strips_drop_cols_when_license_gate_of
     assert props == {"precinct": "02"}
     assert "created_user" not in props
     assert "user_ip" not in props
+
+
+def test_chunked_2ring_pii_gate_and_cli_flag() -> None:
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        build_parser as build_chunked_parser,
+    )
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        group_and_filter_chunked_archives,
+    )
+
+    assert (
+        build_chunked_parser()
+        .parse_args(["--schema-catalog", "sc.parquet", "--stage-dir", "st"])
+        .allow_license_restricted_zero_pii
+        is False
+    )
+    assert (
+        build_chunked_parser()
+        .parse_args(
+            [
+                "--schema-catalog",
+                "sc.parquet",
+                "--stage-dir",
+                "st",
+                "--allow-license-restricted-zero-pii",
+            ]
+        )
+        .allow_license_restricted_zero_pii
+        is True
+    )
+
+    rows = [
+        {
+            "r2_key": "raw/fetched-tier-bc/st_fl_results/2024_results.tar.gz.part000",
+            "sha256": "a" * 64,
+            "stored_bytes": 1024,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "route": "quarantine_pii_restricted",
+            "source_group": "st_fl_results",
+            "has_pii_columns": False,
+            "columns_json": json.dumps(["county", "precinct", "votes"]),
+        },
+        {
+            "r2_key": "raw/tx/voter_roll_2024.tar.gz.part000",
+            "sha256": "b" * 64,
+            "stored_bytes": 1024,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "route": "quarantine_pii_restricted",
+            "source_group": "tx_voters",
+            "has_pii_columns": False,
+            "columns_json": json.dumps(["county", "status"]),
+        },
+        {
+            "r2_key": "raw/ny/roster_bundle.tar.gz.part000",
+            "sha256": "c" * 64,
+            "stored_bytes": 1024,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "route": "quarantine_pii_restricted",
+            "source_group": "ny_roster",
+            "has_pii_columns": False,
+            "columns_json": json.dumps(["vuid", "name", "county"]),
+        },
+    ]
+
+    # Default enforce_license_gate=True blocks all 3.
+    adm_strict, exc_strict = group_and_filter_chunked_archives(rows)
+    assert adm_strict == []
+    assert len(exc_strict) == 3
+
+    # Pure-PII enforce_license_gate=False admits ONLY the zero-PII archive.
+    adm_pure, exc_pure = group_and_filter_chunked_archives(rows, enforce_license_gate=False)
+    assert [a.base_key for a in adm_pure] == [
+        "raw/fetched-tier-bc/st_fl_results/2024_results.tar.gz"
+    ]
+    exc_map = {e["base_key"]: e["reason"] for e in exc_pure}
+    assert "blocked_path:voter_roll" in exc_map["raw/tx/voter_roll_2024.tar.gz"]
+    assert "vuid" in exc_map["raw/ny/roster_bundle.tar.gz"]

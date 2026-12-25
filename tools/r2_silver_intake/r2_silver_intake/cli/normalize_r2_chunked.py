@@ -142,7 +142,12 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     detect_pii_zip_members,
 )
-from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
+from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
+    check_catalog_record_pii_gate,
+    is_license_restricted,
+    is_path_hard_blocked,
+)
 from r2_silver_intake.intake.registry import (
     canonical_header_sig,
     detect_pii_columns,
@@ -495,6 +500,9 @@ class ChunkPart:
     source_group: str
     source_trust: str
     vendor_hint: str
+    has_pii_columns: bool = False
+    columns_json: str = ""
+    pii_columns_json: str = ""
 
 
 @dataclass(frozen=True)
@@ -680,6 +688,7 @@ def group_and_filter_chunked_archives(
     extra_quarantine: Mapping[str, str] | None = None,
     max_archive_gib: float = DEFAULT_MAX_ARCHIVE_GIB,
     categories: Sequence[str] | None = None,
+    enforce_license_gate: bool = True,
 ) -> tuple[list[ChunkedArchive], list[dict[str, Any]]]:
     """Group `.partNNN` catalog rows into logical archives with strict fail-closed filtering."""
     extra_q = extra_quarantine or {}
@@ -717,6 +726,9 @@ def group_and_filter_chunked_archives(
                 source_group=_clean_str(row.get("source_group")),
                 source_trust=_clean_str(row.get("source_trust")),
                 vendor_hint=_clean_str(row.get("vendor_hint")),
+                has_pii_columns=bool(row.get("has_pii_columns")),
+                columns_json=_clean_str(row.get("columns_json")),
+                pii_columns_json=_clean_str(row.get("pii_columns_json")),
             )
         )
 
@@ -763,15 +775,35 @@ def group_and_filter_chunked_archives(
             block_reason = KNOWN_MANUAL_REVIEW_GATES[base_key][0]
         elif base_key in extra_q:
             block_reason = str(extra_q[base_key])
+        elif enforce_license_gate and any(
+            is_license_restricted(p.license_class) for p in parts_sorted
+        ):
+            block_reason = PRIVATE_RESTRICTED_LICENSE
+        elif (base_hard := is_path_hard_blocked(base_key, s_group)) is not None:
+            block_reason = base_hard
         else:
             for part in parts_sorted:
-                if part.license_class == PRIVATE_RESTRICTED_LICENSE:
-                    block_reason = PRIVATE_RESTRICTED_LICENSE
+                pii_ok, pii_reason = check_catalog_record_pii_gate(
+                    {
+                        "r2_key": part.r2_key,
+                        "source_group": part.source_group or s_group,
+                        "license_class": part.license_class,
+                        "quarantine_reason": part.quarantine_reason,
+                        "has_pii_columns": part.has_pii_columns,
+                        "columns_json": part.columns_json,
+                        "pii_columns_json": part.pii_columns_json,
+                    },
+                    enforce_license_gate=enforce_license_gate,
+                )
+                if not pii_ok:
+                    block_reason = pii_reason
                     break
                 if part.quarantine_reason:
                     block_reason = f"quarantine_reason:{part.quarantine_reason}"
                     break
-                if part.route.startswith("quarantine_"):
+                if part.route.startswith("quarantine_") and (
+                    enforce_license_gate or part.route != "quarantine_pii_restricted"
+                ):
                     block_reason = part.route
                     break
                 if part.r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
@@ -1663,11 +1695,18 @@ def extract_cvr_archive(
     upload: bool,
     keep_local: bool,
     extra_quarantine: Mapping[str, str],
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Category 1 (`cvr`): stream-aggregate chunked CVR archives to `CVR_CANONICAL_COLUMNS`."""
+    part_license = next(
+        (p.license_class for p in archive.parts if p.license_class), "open_academic_civic"
+    )
     assert_cvr_source_allowed(
         archive.base_key,
+        license_class=part_license,
         extra_quarantine_keys=dict(extra_quarantine),
+        enforce_license_gate=enforce_license_gate,
+        source_group=archive.source_group,
     )
     with raw_path.open("rb") as fh:
         magic4 = fh.read(4)
@@ -4252,6 +4291,7 @@ def run_chunked_normalization(
     corpora_root: Path | None = None,
     allowed_r2_keys: frozenset[str] | None = None,
     allowed_clusters: Sequence[str] = (),
+    enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Process all admitted multi-part chunked archives with strict stream-and-delete safety."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -4263,6 +4303,7 @@ def run_chunked_normalization(
         extra_quarantine=extra_q,
         max_archive_gib=max_archive_gib,
         categories=categories,
+        enforce_license_gate=enforce_license_gate,
     )
     if allowed_r2_keys is not None or allowed_clusters:
         admitted = [
@@ -4375,6 +4416,7 @@ def run_chunked_normalization(
                         upload=upload,
                         keep_local=keep_local,
                         extra_quarantine=extra_q,
+                        enforce_license_gate=enforce_license_gate,
                     )
                 elif archive.category == "sqlite":
                     rep = extract_sqlite_archive(
@@ -4622,6 +4664,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true")
     p.add_argument("--upload", action="store_true")
     p.add_argument("--keep-local", action="store_true")
+    p.add_argument(
+        "--allow-license-restricted-zero-pii",
+        action="store_true",
+        help=(
+            "Allow zero-PII restricted-license chunked archives into public Ring-0 "
+            "(hard path/PII checks still fail closed)."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -4668,6 +4718,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         corpora_root=args.corpora_root,
         allowed_r2_keys=allowed_r2_keys,
         allowed_clusters=allowed_clusters,
+        enforce_license_gate=not bool(args.allow_license_restricted_zero_pii),
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "chunked_silver_catalog.v1.json")
