@@ -59,19 +59,6 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
     assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
 
 
-def test_cautions_copied_from_the_old_contract_go_and_others_stay():
-    record = {
-        "cautions": [{"summary": "Old.", "details": "Old limit."}, {"summary": "Written by hand"}],
-        "publishers": [{"name": "Old maker"}, {"name": "Same maker"}],
-    }
-    contract = {"description": {"limitations": "Old limit. Another."}}
-    publish.update_record(record, contract, {"replaced_publishers": {"Old maker": "New maker"}})
-    assert record == {
-        "cautions": [{"summary": "Written by hand"}],
-        "publishers": [{"name": "New maker"}, {"name": "Same maker"}],
-    }
-
-
 def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypatch):
     name = "dim_state"
     monkeypatch.setattr(publish, "CONTRACTS", {name: publish.CONTRACTS[name]})
@@ -197,12 +184,104 @@ def test_plain_wording_replaces_the_technical_name_once():
     assert contract["description"] == {"purpose": "Plain text.", "usage": "Technical."}
 
 
-def test_every_table_made_elsewhere_has_its_own_name():
+@pytest.mark.parametrize("name", ["made_elsewhere", next(iter(publish.CONTRACTS))])
+def test_a_table_gets_its_warnings_and_sources_and_keeps_its_technical_notes(name):
+    description = {"limitations": "Analyst text."}
+    table = {
+        "contract_object": name,
+        "catalog_id": "urn:x",
+        "title": "Plain name",
+        "contract": {"description": description},
+    }
+    record = {"target": {"datasetId": "urn:x"}, "publishers": [{"name": "Us"}]}
+    descriptor = {
+        "tables": [table],
+        "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+    }
+    sources = {
+        "own": "by",
+        "licenses": {"free": {"name": "Free to reuse"}, "by": {"name": "Credit us", "url": "v"}},
+        "publishers": {"census": {"name": "Census Bureau", "url": "u", "license": "free"}},
+    }
+    words = {"limitations": ["First.", "Second."], "publishers": ["census"]}
+    publish.add_sources(descriptor, {name: words}, sources)
+    if name in publish.CONTRACTS:
+        description["limitations"] = "Analyst text."  # its contract is read again for each release
+    publish.add_sources(descriptor, {name: words}, sources)
+    assert description["limitations"] == "First.\nSecond."
+    citation = "Civic Tech DC, Data and Democracy. Plain name. Made from: Census Bureau."
+    own = {}
+    if name in publish.CONTRACTS:  # only a table that we compiled has a license of our own
+        own = {"license": {"name": "Credit us", "url": "v"}}
+        citation += " License for our own work: Credit us (v)."
+        citation += " Each source's own terms still apply to its data."
+    assert record == own | {
+        "target": {"datasetId": "urn:x"},
+        "technicalNotes": "Analyst text.",
+        "cautions": [{"summary": "First."}, {"summary": "Second."}],
+        "publishers": [{"name": "Census Bureau", "url": "u", "license": {"name": "Free to reuse"}}],
+        "citation": {"text": citation},
+    }
+
+
+def test_a_column_description_made_from_its_name_is_no_description():
+    texts = {
+        "x": "t column 'x' (x; unit/scale: count).",
+        "Year": "Year of the election (unit/scale: identifier).",
+        "share": "Share of ballots (0 to 1).",
+        "bare": None,
+    }
+    columns = [
+        {"name": name} | ({"description": text} if text else {}) for name, text in texts.items()
+    ]
+    publish.drop_placeholders([{"contract": {"schema": [{"properties": columns}]}}])
+    assert [column.get("description") for column in columns] == [
+        None,
+        "Year of the election.",
+        "Share of ballots (0 to 1).",
+        None,
+    ]
+
+
+def test_a_column_is_described_only_when_its_contract_does_not():
+    columns = [{"name": "votes", "description": "Votes counted."}, {"name": "sites"}]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    publish.describe_columns(tables, {"t": {"votes": "Other text.", "sites": "Voting places."}})
+    assert [column["description"] for column in columns] == ["Votes counted.", "Voting places."]
+    for unknown in ({"t": {"gone": "Text."}}, {"gone": {"votes": "Text."}}):
+        with pytest.raises(KeyError, match="gone"):
+            publish.describe_columns(tables, unknown)
+
+
+def test_column_descriptions_are_sentences_about_known_tables():
+    columns = json.loads((publish.ROOT / "columns.json").read_text())
     words = json.loads((publish.ROOT / "wording.json").read_text())
+    assert columns.keys() <= words.keys()
+    for name, texts in columns.items():
+        for column, text in texts.items():
+            assert not text[0].islower() and text.endswith((".", '."')), f"{name}.{column}"
+        if name in publish.CONTRACTS:
+            schema = json.loads(publish.CONTRACTS[name].read_text())["schema"][0]
+            assert texts.keys() <= {column["name"] for column in schema["properties"]}, name
+
+
+def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    sources = json.loads((publish.ROOT / "publishers.json").read_text())
+    published = publish.CONTRACTS.keys()
+    assert published <= words.keys()
+    for name, entry in words.items():
+        assert ("title" in entry) != (name in published), name
+        assert entry["limitations"] and all("\n" not in line for line in entry["limitations"]), name
+        assert entry["publishers"], name
     built = {json.loads(path.read_text())["name"] for path in publish.CONTRACTS.values()}
-    titles = [entry["title"] for entry in words.values()]
-    assert not words.keys() & publish.CONTRACTS.keys()
+    titles = [entry["title"] for entry in words.values() if "title" in entry]
     assert len(set(titles) | built) == len(titles) + len(built)
+    named = {key for entry in words.values() for key in entry["publishers"]}
+    assert named == sources["publishers"].keys()
+    licenses = {publisher["license"] for publisher in sources["publishers"].values()}
+    assert licenses == sources["licenses"].keys()
+    assert "url" in sources["licenses"][sources["own"]]
 
 
 def test_a_published_table_can_be_published_again():

@@ -14,7 +14,9 @@ each change that is meant, by table, in the form that `ddk compare --accept` rea
 live file it was written for and its `file` the new one, so a reason never covers a later release or a
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
-`catalog.json` says where the catalog lives, and which data makers changed. `--publish` and `--restore` need the storage keys
+`catalog.json` says where the catalog lives. `wording.json` holds the plain text of each table, and
+`publishers.json` the publishers and licenses that it names. `columns.json` describes the columns whose
+own contract doesn't. `--publish` and `--restore` need the storage keys
 in R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
 
@@ -25,6 +27,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -55,6 +58,8 @@ SITE = DESTINATION["properties"]["public_base_url"]
 POINTER = DESTINATION["pointer_key"]
 RELEASES = DESTINATION["release_prefix"]
 BOILERPLATE = "Verify Parquet Arrow schema parity"  # what eavs_clc wrote under "usage"
+PLACEHOLDER = re.compile(r"\w+ column '[^']*' \(")  # such as "t column 'x' (x; unit/scale: count)."
+UNIT = re.compile(r" \(unit/scale: [^()]*\)")
 ASSEMBLY = "urn:ddk:catalog:assembly"
 EXPECTED = ROOT / "expected_changes.json"
 SURVEY_RUN = ROOT / "out" / "data"
@@ -194,28 +199,66 @@ def live_descriptor(manifest: dict, catalog: dict) -> dict:
 def add_wording(tables: list[dict], wording: dict[str, dict]) -> None:
     """Give the tables made elsewhere the plain names and descriptions in `wording.json`."""
     for table in tables:
-        if words := wording.get(table["contract_object"]):
+        words = wording.get(table["contract_object"], {})
+        if "title" in words:  # a table built here has these in its contract
             description = table["contract"]["description"]
             if description.get("usage", BOILERPLATE).startswith(BOILERPLATE):
                 description["usage"] = description["purpose"]  # keep the technical description
             description["purpose"] = words["description"]
             table["contract"]["schema"][0]["businessName"] = words["title"]
-            table |= words
+            table |= {key: words[key] for key in ("title", "description", "row_meaning")}
 
 
-def update_record(record: dict, old_contract: dict, settings: dict) -> None:
-    """Drop what the old contract said, which the new one says now, and name the new data makers."""
-    limits = old_contract["description"].get("limitations", "")
-    cautions = record.get("cautions", [])
-    record["cautions"] = [
-        item for item in cautions if item.get("details", item["summary"]) not in limits
-    ]
-    if not record["cautions"]:
-        del record["cautions"]
-    for publisher in record.get("publishers", []):
-        publisher["name"] = settings["replaced_publishers"].get(
-            publisher["name"], publisher["name"]
-        )
+def add_sources(descriptor: dict, wording: dict[str, dict], sources: dict[str, dict]) -> None:
+    """Give every table its plain warnings, its original publishers and their licenses.
+
+    The contract's `limitations` hold one plain warning a line. The text for analysts that was there
+    moves to `technicalNotes` in the table's discovery record.
+    """
+    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
+    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
+    for table in descriptor["tables"]:
+        name, record = table["contract_object"], records[table["catalog_id"]]
+        words, description = wording[name], table["contract"]["description"]
+        # A table built here comes with its technical text each time, any other only the first time.
+        if name in CONTRACTS or "technicalNotes" not in record:
+            record["technicalNotes"] = description.get("limitations", "")
+        description["limitations"] = "\n".join(words["limitations"])
+        record["cautions"] = [{"summary": warning} for warning in words["limitations"]]
+        publishers = [sources["publishers"][key] for key in words["publishers"]]
+        record["publishers"] = [
+            publisher | {"license": sources["licenses"][publisher["license"]]}
+            for publisher in publishers
+        ]
+        makers = "; ".join(publisher["name"].rstrip(".") for publisher in publishers)
+        citation = f"Civic Tech DC, Data and Democracy. {table['title']}. Made from: {makers}."
+        if name in CONTRACTS or len(publishers) > 1:  # a table that we compiled
+            record["license"] = own = sources["licenses"][sources["own"]]
+            citation += f" License for our own work: {own['name']} ({own['url']})."
+            citation += " Each source's own terms still apply to its data."
+        record["citation"] = {"text": citation}
+
+
+def drop_placeholders(tables: list[dict]) -> None:
+    """Take out column descriptions that eavs_clc made from the column's name, and their endings."""
+    for table in tables:
+        for column in table["contract"]["schema"][0]["properties"]:
+            text = column.get("description", "")
+            if PLACEHOLDER.match(text):
+                del column["description"]
+            elif text:
+                column["description"] = UNIT.sub("", text)
+
+
+def describe_columns(tables: list[dict], columns: dict[str, dict[str, str]]) -> None:
+    """Describe the columns that `columns.json` names, unless their contract already does."""
+    published = {table["contract_object"]: table for table in tables}
+    for name, texts in columns.items():
+        properties = published[name]["contract"]["schema"][0]["properties"]
+        found = {column["name"]: column for column in properties}
+        for column, text in texts.items():
+            if not found[column].get("description"):
+                found[column]["description"] = text
 
 
 def replace_file(table: dict, file: Path) -> dict[str, Path]:
@@ -251,8 +294,6 @@ def replace_carried(descriptor: dict, files: Iterable[Path]) -> dict[str, Path]:
 def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
     """Put the tables in `folder` in the descriptor. Returns the new files by address."""
     tables = {table["contract_object"]: table for table in descriptor["tables"]}
-    discovery = descriptor["extensions"]["urn:ddk:publisher:discovery"]
-    records = {record["target"]["datasetId"]: record for record in discovery["records"]}
     new = {}
     for name, path in CONTRACTS.items():
         table, file = tables[name], folder / f"{name}.parquet"
@@ -267,7 +308,6 @@ def replace_tables(descriptor: dict, folder: Path) -> dict[str, Path]:
         contract["id"], contract["version"] = table["contract"]["id"], table["contract"]["version"]
         contract["tags"] = table["contract"].get("tags", [])
         schema["businessName"] = contract["name"]
-        update_record(records[table["catalog_id"]], table["contract"], SETTINGS)
         table |= {
             "contract": contract,
             "title": contract["name"],
@@ -481,7 +521,11 @@ def publish_copies(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
     with_concepts(descriptor["tables"], catalog["concepts"])
-    add_wording(descriptor["tables"], json.loads((ROOT / "wording.json").read_text()))
+    wording = json.loads((ROOT / "wording.json").read_text())
+    add_wording(descriptor["tables"], wording)
+    add_sources(descriptor, wording, json.loads((ROOT / "publishers.json").read_text()))
+    drop_placeholders(descriptor["tables"])
+    describe_columns(descriptor["tables"], json.loads((ROOT / "columns.json").read_text()))
     shutil.rmtree(output, ignore_errors=True)
     bundle = build_external_generation_bundle(
         descriptor=descriptor,
