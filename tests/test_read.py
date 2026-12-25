@@ -208,6 +208,26 @@ CvrNumber,CountingGroup,PrecinctPortion,,,NP,NP
         read.raw_table("a", how, zipped(text.replace("CvrNumber", "VoterId")))
 
 
+def test_the_other_voting_system_gives_the_same_counts():
+    text = """Cast Vote Record,Batch,Ballot Style,MAYOR (1),"PARKS (2)",
+1,x,9,A (3),B (4),C (5)
+2,x,9,undervote,B (4),undervote
+3,x,9,overvote,overvote,overvote
+4,x,9,A (3),,
+"""
+    table = read.raw_table("a", {"format": "cast_choices"}, text.encode())
+    assert sorted(tuple(row.values()) for row in table.to_pylist()) == [
+        ("MAYOR (1) (Vote For=1)", "0", "1"),
+        ("MAYOR (1) (Vote For=1)", "1", "2"),
+        ("MAYOR (1) (Vote For=1)", "2", "1"),
+        ("PARKS (2) (Vote For=2)", "1", "1"),
+        ("PARKS (2) (Vote For=2)", "2", "1"),
+        ("PARKS (2) (Vote For=2)", "3", "1"),
+    ]
+    with pytest.raises(ValueError, match="VoterId"):
+        read.raw_table("a", {"format": "cast_choices"}, text.replace("Batch", "VoterId").encode())
+
+
 def workbook(sheet, **how):
     """Read rows as if they came from a workbook."""
 

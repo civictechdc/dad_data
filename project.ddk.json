@@ -16,6 +16,7 @@
       "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"},
       "election_company": {"table": "election_companies", "on": "upper({name}) LIKE election_company.pattern"},
       "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"},
+      "court_case": {"table": "election_court_cases", "on": "court_case.docket_number = {docket}"},
       "zip": {"table": "zip_counties", "on": "zip.zip5 = {code}"}
     }
   },
@@ -26,7 +27,7 @@
     "usps-spm-zcta3": {"kind": "dataset", "path": "sources/usps_spm_zcta3.json", "object": "usps_spm_zcta3", "catalogId": "urn:dad-data:dataset:usps_spm_zcta3", "role": "source_record", "origin": "publisher"},
     "usps-letter-routes": {"kind": "dataset", "path": "sources/usps_letter_routes.json", "object": "usps_letter_routes", "catalogId": "urn:dad-data:dataset:usps_letter_routes", "role": "source_record", "origin": "publisher"},
     "lde-competitiveness-turnover": {"kind": "dataset", "path": "sources/lde_competitiveness_turnover.json", "object": "lde_competitiveness_turnover", "catalogId": "urn:dad-data:dataset:lde_competitiveness_turnover", "role": "source_record", "origin": "publisher"},
-    "clark-nv-cvr-forensics": {"kind": "dataset", "path": "sources/clark_nv_cvr_forensics.json", "object": "clark_nv_cvr_forensics", "catalogId": "urn:dad-data:dataset:clark_nv_cvr_forensics", "role": "source_record", "origin": "publisher"},
+    "nv-ballots-by-county": {"kind": "dataset", "path": "sources/nv_ballots_by_county.json", "object": "nv_ballots_by_county", "catalogId": "urn:dad-data:dataset:nv_ballots_by_county", "role": "source_record", "origin": "publisher"},
     "medsl-2024-official-precinct": {"kind": "dataset", "path": "sources/medsl_2024_official_precinct.json", "object": "medsl_2024_official_precinct", "catalogId": "urn:dad-data:dataset:medsl_2024_official_precinct", "role": "source_record", "origin": "publisher"},
     "covi-raw-statutory-1996-2024": {"kind": "dataset", "path": "sources/covi_raw_statutory_1996_2024.json", "object": "covi_raw_statutory_1996_2024", "catalogId": "urn:dad-data:dataset:covi_raw_statutory_1996_2024", "role": "source_record", "origin": "publisher"},
     "ctcl-grants-with-small-counties": {"kind": "dataset", "path": "sources/ctcl_grants_with_small_counties.json", "object": "ctcl_grants_with_small_counties", "catalogId": "urn:dad-data:dataset:ctcl_grants_with_small_counties", "role": "source_record", "origin": "publisher"},
@@ -41,6 +42,8 @@
     "mohr-general-finance": {"kind": "dataset", "path": "sources/mohr_general_finance.json", "object": "mohr_general_finance", "catalogId": "urn:dad-data:dataset:mohr_general_finance", "role": "source_record", "origin": "publisher"},
     "mohr-mit-opcap-finance": {"kind": "dataset", "path": "sources/mohr_mit_opcap_finance.json", "object": "mohr_mit_opcap_finance", "catalogId": "urn:dad-data:dataset:mohr_mit_opcap_finance", "role": "source_record", "origin": "publisher"},
     "purcell-litigation-cases": {"kind": "dataset", "path": "sources/purcell_litigation_cases.json", "object": "purcell_litigation_cases", "catalogId": "urn:dad-data:dataset:purcell_litigation_cases", "role": "derived", "origin": "rule"},
+    "election-court-cases": {"kind": "dataset", "path": "sources/election_court_cases.json", "object": "election_court_cases", "catalogId": "urn:dad-data:dataset:election_court_cases", "role": "source_record", "origin": "publisher"},
+    "supreme-court-election-orders": {"kind": "dataset", "path": "sources/supreme_court_election_orders.json", "object": "supreme_court_election_orders", "catalogId": "urn:dad-data:dataset:supreme_court_election_orders", "role": "source_record", "origin": "publisher"},
     "supreme-court-voting-cases": {"kind": "dataset", "path": "sources/supreme_court_voting_cases.json", "object": "supreme_court_voting_cases", "catalogId": "urn:dad-data:dataset:supreme_court_voting_cases", "role": "source_record", "origin": "publisher"},
     "verified-voting-2024": {"kind": "dataset", "path": "sources/verified_voting_2024.json", "object": "verified_voting_2024", "catalogId": "urn:dad-data:dataset:verified_voting_2024", "role": "source_record", "origin": "publisher"},
     "verified-voting-audit-recount-laws": {"kind": "dataset", "path": "sources/verified_voting_audit_recount_laws.json", "object": "verified_voting_audit_recount_laws", "catalogId": "urn:dad-data:dataset:verified_voting_audit_recount_laws", "role": "source_record", "origin": "publisher"},
