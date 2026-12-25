@@ -111,9 +111,9 @@ from r2_silver_intake.intake.adapters.tabular import (
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
 from r2_silver_intake.intake.pii_policy import (
-    PRIVATE_RESTRICTED_LICENSE,
+    check_catalog_record_pii_gate,
     classify_pii_columns,
-    is_license_restricted,
+    normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
 from r2_silver_intake.intake.registry import (
@@ -361,7 +361,6 @@ def _is_row_admissible(
     """Fail-closed admission gate enforced before ANY raw object enters Silver."""
     rk = str(row.get("r2_key") or "")
     route = str(row.get("route") or "")
-    lic = str(row.get("license_class") or "")
     q_reason = str(row.get("quarantine_reason") or "")
     if rk in KNOWN_MISLABELED_MIRROR_KEYS:
         return False, KNOWN_MISLABELED_MIRROR_KEYS[rk][0]
@@ -369,8 +368,11 @@ def _is_row_admissible(
         return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
     if rk in extra_quarantine:
         return False, extra_quarantine[rk]
-    if enforce_license_gate and is_license_restricted(lic):
-        return False, PRIVATE_RESTRICTED_LICENSE
+    pii_ok, pii_reason = check_catalog_record_pii_gate(
+        row, enforce_license_gate=enforce_license_gate
+    )
+    if not pii_ok:
+        return False, pii_reason
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
         return False, route
     if q_reason:
@@ -769,6 +771,47 @@ def run_geojson_family(
                 if df.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     continue
+                prop_keys_set: set[str] = set()
+                for pj in df["properties_json"].dropna():
+                    try:
+                        pobj = json.loads(pj)
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if isinstance(pobj, dict):
+                        prop_keys_set.update(str(k) for k in pobj.keys())
+                geo_policy = classify_pii_columns(
+                    sorted(prop_keys_set),
+                    r2_key=rk,
+                    license_class=str(row.get("license_class") or ""),
+                    source_group=str(row.get("source_group") or ""),
+                    enforce_license_gate=enforce_license_gate,
+                )
+                if not geo_policy["admissible"]:
+                    skipped.append({"r2_key": rk, "reason": f"pii_col_gate:{geo_policy['reason']}"})
+                    continue
+                drop_raw = {str(c) for c in (geo_policy.get("drop_cols") or ())}
+                if drop_raw:
+                    drop_norm = {normalize_policy_col_name(c) for c in drop_raw}
+
+                    def _strip_geo_drop_cols(pj_val: Any) -> Any:
+                        if not isinstance(pj_val, str) or not pj_val:
+                            return pj_val
+                        try:
+                            pobj = json.loads(pj_val)
+                        except json.JSONDecodeError:
+                            return pj_val
+                        if not isinstance(pobj, dict):
+                            return pj_val
+                        cleaned = {
+                            k: v
+                            for k, v in pobj.items()
+                            if str(k) not in drop_raw
+                            and normalize_policy_col_name(k) not in drop_norm
+                        }
+                        return json.dumps(cleaned, sort_keys=True)
+
+                    df = df.copy()
+                    df["properties_json"] = df["properties_json"].map(_strip_geo_drop_cols)
                 gmeta = extract_df_gap_meta(df)
                 if gmeta.get("exceeded_transfer_limit"):
                     grp_exceeded = True
@@ -1351,6 +1394,7 @@ def run_cvr_family(
                 quarantine_reason=str(row.get("quarantine_reason") or ""),
                 extra_quarantine_keys=extra_quarantine,
                 enforce_license_gate=enforce_license_gate,
+                source_group=str(row.get("source_group") or ""),
             )
         except ValueError as exc:
             skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})

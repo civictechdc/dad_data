@@ -50,7 +50,7 @@ from r2_silver_intake.intake.oracle import (
     lookup_known_mirror_entry,
     strip_part_suffix,
 )
-from r2_silver_intake.intake.pii_policy import is_license_restricted
+from r2_silver_intake.intake.pii_policy import is_license_restricted, is_path_hard_blocked
 from r2_silver_intake.io_utils import decode_text_bytes
 
 CVR_CANONICAL_COLUMNS: tuple[str, ...] = (
@@ -439,6 +439,7 @@ def assert_cvr_source_allowed(
     allow_quarantined: bool = False,
     extra_quarantine_keys: dict[str, str] | None = None,
     enforce_license_gate: bool = True,
+    source_group: str = "",
 ) -> None:
     """Fail closed on known mislabeled mirrors or PII-restricted CVR inputs."""
     if allow_quarantined:
@@ -458,6 +459,11 @@ def assert_cvr_source_allowed(
             raise ValueError(f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}")
     if enforce_license_gate and is_license_restricted(license_class):
         raise ValueError(f"Refusing PII-restricted CVR input {source_r2_key!r}")
+    path_block = is_path_hard_blocked(source_r2_key, source_group)
+    if path_block is not None:
+        raise ValueError(
+            f"Refusing hard-blocked PII path CVR input {source_r2_key!r}: {path_block}"
+        )
     ql = (quarantine_reason or "").lower()
     if "mislabeled_" in ql or "pii_" in ql or "empty_or_corrupt" in ql:
         raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")

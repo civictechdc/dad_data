@@ -156,7 +156,7 @@ def _str_field(rec: dict[str, object], key: str) -> str:
 
 def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[AdapterSpec, ...]:
     """Return ordered DRY routing rules (highest-specificity quarantines/skips first)."""
-    from r2_silver_intake.intake.pii_policy import is_license_restricted
+    from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
 
     specs = (
         AdapterSpec(
@@ -194,9 +194,7 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                 "Voter/individual-level PII restricted inputs (metadata-only in public Silver)."
             ),
             match_fn=lambda r: (
-                (enforce_license_gate and is_license_restricted(_str_field(r, "license_class")))
-                or "pii_" in _str_field(r, "quarantine_reason")
-                or bool(r.get("has_pii_columns"))
+                not check_catalog_record_pii_gate(r, enforce_license_gate=enforce_license_gate)[0]
             ),
         ),
         AdapterSpec(

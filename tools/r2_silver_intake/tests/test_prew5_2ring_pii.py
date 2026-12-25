@@ -21,15 +21,17 @@ from r2_silver_intake.cli.normalize_r2_private_enclave import (
     select_private_enclave_targets,
 )
 from r2_silver_intake.cli.normalize_r2_private_enclave import build_parser as build_enclave_parser
-from r2_silver_intake.cli.normalize_r2_silver import _is_row_admissible
+from r2_silver_intake.cli.normalize_r2_silver import _is_row_admissible, run_geojson_family
 from r2_silver_intake.cli.normalize_r2_silver import build_parser as build_silver_parser
 from r2_silver_intake.intake.adapters.cvr_canonical import assert_cvr_source_allowed
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
+    check_catalog_record_pii_gate,
     classify_pii_columns,
     evaluate_ring_routing,
     has_individual_pii,
     is_license_restricted,
+    is_path_hard_blocked,
 )
 from r2_silver_intake.intake.registry import route_probe_record
 
@@ -450,3 +452,225 @@ def test_cli_and_registry_enforce_license_gate_plumbing(tmp_path: Path) -> None:
         ]
     )
     assert enclave_args.allow_license_restricted_zero_pii is True
+
+
+def test_allowlist_key_hard_path_blocks_cannot_be_bypassed() -> None:
+    """Finding 1 regression: archive member allowlist_key must honor HARD_BLOCK_PATH_PATTERNS."""
+    # Benign parent tarball with voter_roll member and clean columns must fail closed.
+    member_roll = evaluate_ring_routing(
+        ["county", "precinct", "status"],
+        r2_key="raw/wy/wy_candidates_bundle.tar.gz",
+        allowlist_key="voter_roll_2024.csv",
+        license_class=PRIVATE_RESTRICTED_LICENSE,
+        enforce_license_gate=False,
+    )
+    assert member_roll["ring"] == "ring_p_private"
+    assert member_roll["admissible_public"] is False
+    assert member_roll["has_pii"] is True
+    assert member_roll["reason"] == "blocked_path:voter_roll"
+
+    # Exempt parent provisional path must NOT exempt an individual provisional member file.
+    member_prov = evaluate_ring_routing(
+        ["county", "status"],
+        r2_key="raw/ri/provisional/bundle.tar.gz",
+        allowlist_key="provisional_voter_2024.csv",
+        license_class=PRIVATE_RESTRICTED_LICENSE,
+        enforce_license_gate=False,
+    )
+    assert member_prov["ring"] == "ring_p_private"
+    assert member_prov["admissible_public"] is False
+    assert member_prov["reason"] == "blocked_path:provisional_"
+
+    # Aggregate provisional CVR mirror export remains exempted when zero PII columns exist.
+    mercer_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/mercer/provisional_cvr_export.csv"
+    assert is_path_hard_blocked(mercer_key, columns=["county", "votes"]) is None
+    mercer_res = evaluate_ring_routing(
+        ["county", "votes"],
+        r2_key=mercer_key,
+        license_class=PRIVATE_RESTRICTED_LICENSE,
+        enforce_license_gate=False,
+    )
+    assert mercer_res["ring"] == "ring0_public"
+    assert mercer_res["admissible_public"] is True
+
+
+def test_all_four_gates_fail_closed_on_hard_paths_and_catalog_pii_when_license_gate_off() -> None:
+    """Finding 2 regression: hard-blocked paths & catalog PII fail closed with license gate off."""
+    for blocked_key in (
+        "raw/fetched-tier-bc/tx/voter_roll_2024.csv",
+        "raw/fetched-tier-bc/ny/ny_socrata_contributions_2024.csv",
+        "raw/fetched-tier-bc/nc/provisional_20241105.csv",
+    ):
+        # 1. registry.route_probe_record
+        rec: dict[str, object] = {
+            "r2_key": blocked_key,
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "detected_format": "csv",
+            "quarantine_reason": "",
+            "has_pii_columns": False,
+        }
+        assert route_probe_record(rec, enforce_license_gate=False) == "quarantine_pii_restricted", (
+            blocked_key
+        )
+
+        # 2. normalize_r2_silver._is_row_admissible
+        ok_s, rsn_s = _is_row_admissible(
+            {
+                "r2_key": blocked_key,
+                "route": "tabular",
+                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "quarantine_reason": "",
+            },
+            {},
+            enforce_license_gate=False,
+        )
+        assert ok_s is False, blocked_key
+        assert rsn_s.startswith("blocked_path:"), rsn_s
+
+        # 3. normalize_r2_archives.is_archive_row_admissible
+        ok_a, rsn_a = is_archive_row_admissible(
+            {
+                "r2_key": f"{blocked_key}.zip",
+                "route": "unmapped",
+                "license_class": PRIVATE_RESTRICTED_LICENSE,
+                "quarantine_reason": "",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000,
+            enforce_license_gate=False,
+        )
+        assert ok_a is False, blocked_key
+        assert rsn_a.startswith("blocked_path:"), rsn_a
+
+        # 4. cvr_canonical.assert_cvr_source_allowed
+        with pytest.raises(ValueError, match="hard-blocked PII path"):
+            assert_cvr_source_allowed(
+                blocked_key,
+                license_class=PRIVATE_RESTRICTED_LICENSE,
+                enforce_license_gate=False,
+            )
+
+    # Aggregate-provisional CVR export remains allowed by assert_cvr_source_allowed.
+    assert_cvr_source_allowed(
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/mercer/provisional_cvr_export.csv",
+        license_class=PRIVATE_RESTRICTED_LICENSE,
+        enforce_license_gate=False,
+    )
+
+    # Non-tabular routes with catalog PII columns fail closed across all catalog gates.
+    pii_geo_row: dict[str, Any] = {
+        "r2_key": "raw/fetched-tier-bc/st_fl_precinct/layer.geojson",
+        "route": "geojson",
+        "detected_format": "geojson",
+        "license_class": PRIVATE_RESTRICTED_LICENSE,
+        "quarantine_reason": "",
+        "columns_json": json.dumps(["vuid", "name", "precinct"]),
+        "pii_columns_json": json.dumps(["vuid"]),
+        "has_pii_columns": False,
+        "stored_bytes": 1024,
+    }
+    ok_gate, rsn_gate = check_catalog_record_pii_gate(pii_geo_row, enforce_license_gate=False)
+    assert ok_gate is False
+    assert "blocked_pii_columns" in rsn_gate
+    assert route_probe_record(pii_geo_row, enforce_license_gate=False) == (
+        "quarantine_pii_restricted"
+    )
+    assert _is_row_admissible(pii_geo_row, {}, enforce_license_gate=False)[0] is False
+    assert (
+        is_archive_row_admissible(
+            dict(pii_geo_row, r2_key="raw/fetched-tier-bc/st_fl_precinct/layer.zip"),
+            extra_quarantine={},
+            max_bytes=10_000,
+            enforce_license_gate=False,
+        )[0]
+        is False
+    )
+
+
+def test_run_geojson_family_blocks_pii_and_strips_drop_cols_when_license_gate_off(
+    tmp_path: Path,
+) -> None:
+    """Finding 2 regression: run_geojson_family checks parsed GeoJSON feature properties."""
+    import pandas as pd
+
+    pii_geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [-81.5, 28.5]},
+                "properties": {"precinct": "01", "vuid": "100200300", "voter_name": "Jane Doe"},
+            }
+        ],
+    }
+    clean_audit_geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [-81.5, 28.5]},
+                "properties": {
+                    "precinct": "02",
+                    "created_user": "arcgis_svc",
+                    "user_ip": "10.0.0.5",
+                },
+            }
+        ],
+    }
+
+    pii_key = "raw/fetched-tier-bc/st_fl_precinct/bad_layer.geojson"
+    clean_key = "raw/fetched-tier-bc/st_fl_precinct/good_layer.geojson"
+    payloads = {
+        pii_key: json.dumps(pii_geojson).encode("utf-8"),
+        clean_key: json.dumps(clean_audit_geojson).encode("utf-8"),
+    }
+
+    class _FakeClient:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payloads[key])
+
+    rows: list[dict[str, Any]] = [
+        {
+            "r2_key": pii_key,
+            "sha256": "a" * 64,
+            "source_group": "st_fl_precinct",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "route": "geojson",
+            "quarantine_reason": "",
+            "stored_bytes": len(payloads[pii_key]),
+        },
+        {
+            "r2_key": clean_key,
+            "sha256": "b" * 64,
+            "source_group": "st_fl_precinct",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "route": "geojson",
+            "quarantine_reason": "",
+            "stored_bytes": len(payloads[clean_key]),
+        },
+    ]
+
+    rep = run_geojson_family(
+        rows,
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        enforce_license_gate=False,
+    )
+    assert rep["processed_files"] == 1
+    assert rep["skipped_files"] == 1
+    assert "pii_col_gate" in rep["skipped_reasons"]
+
+    out_pq = tmp_path / "silver" / "v1" / "geojson" / "st_fl_precinct.parquet"
+    assert out_pq.is_file()
+    out_df = pd.read_parquet(out_pq)
+    assert list(out_df["source_r2_key"]) == [clean_key]
+    props = json.loads(out_df["properties_json"].iloc[0])
+    assert props == {"precinct": "02"}
+    assert "created_user" not in props
+    assert "user_ip" not in props

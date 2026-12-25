@@ -102,10 +102,7 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
 )
-from r2_silver_intake.intake.pii_policy import (
-    PRIVATE_RESTRICTED_LICENSE,
-    is_license_restricted,
-)
+from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text
 from r2_silver_intake.intake.writers import write_silver_parquet
@@ -203,7 +200,6 @@ def is_archive_row_admissible(
     """Fail-closed admission check applied BEFORE fetching any archive bytes."""
     rk = _clean_str(row.get("r2_key"))
     route = _clean_str(row.get("route"))
-    lic = _clean_str(row.get("license_class"))
     q_reason = _clean_str(row.get("quarantine_reason"))
 
     if rk in KNOWN_MISLABELED_MIRROR_KEYS:
@@ -212,8 +208,11 @@ def is_archive_row_admissible(
         return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
     if rk in extra_quarantine:
         return False, extra_quarantine[rk]
-    if enforce_license_gate and is_license_restricted(lic):
-        return False, PRIVATE_RESTRICTED_LICENSE
+    pii_ok, pii_reason = check_catalog_record_pii_gate(
+        row, enforce_license_gate=enforce_license_gate
+    )
+    if not pii_ok:
+        return False, pii_reason
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
         return False, route
     if q_reason:
@@ -865,6 +864,7 @@ def _process_one_archive(
                     quarantine_reason=_clean_str(row.get("quarantine_reason")),
                     extra_quarantine_keys=extra_quarantine,
                     enforce_license_gate=enforce_license_gate,
+                    source_group=source_group,
                 )
                 cvr_df = parse_rcv_tar_xz(
                     archive_path,

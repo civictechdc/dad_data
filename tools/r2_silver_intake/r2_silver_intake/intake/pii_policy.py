@@ -22,6 +22,7 @@ Design invariants:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 import re
 from typing import Any
 
@@ -337,9 +338,134 @@ def _is_pii_candidate(raw_col: str, col_norm: str) -> bool:
     return False
 
 
-def _match_hard_block_paths(r2_key: str, source_group: str) -> list[str]:
-    hay = f"{r2_key} {source_group}".lower()
+def _match_hard_block_paths(
+    r2_key: str,
+    source_group: str = "",
+    allowlist_key: str | None = None,
+) -> list[str]:
+    parts = [r2_key, source_group]
+    if allowlist_key:
+        parts.append(allowlist_key)
+    hay = " ".join(parts).lower()
     return [pat for pat in HARD_BLOCK_PATH_PATTERNS if pat in hay]
+
+
+def _is_agg_provisional_exempt(
+    matched_hard_blocks: Sequence[str],
+    *,
+    r2_key: str,
+    allowlist_key: str | None,
+    has_pii_candidates: bool,
+) -> bool:
+    if list(matched_hard_blocks) != ["provisional_"] or has_pii_candidates:
+        return False
+    r2_low = r2_key.lower()
+    base_low = r2_low.rsplit("/", 1)[-1]
+    if allowlist_key is not None:
+        al_low = allowlist_key.lower()
+        al_base = al_low.rsplit("/", 1)[-1]
+        if "provisional_" in al_low and not (
+            "ri/provisional/" in al_low
+            or "provisional_ballot_report" in al_low
+            or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in al_base)
+        ):
+            return False
+    return (
+        "ri/provisional/" in r2_low
+        or "provisional_ballot_report" in r2_low
+        or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
+    )
+
+
+def is_path_hard_blocked(
+    r2_key: str,
+    source_group: str = "",
+    *,
+    allowlist_key: str | None = None,
+    columns: Sequence[str] = (),
+) -> str | None:
+    """Return ``blocked_path:<patterns>`` if any hard-blocked PII path pattern matches, else None.
+
+    Evaluates ``r2_key``, ``source_group``, and ``allowlist_key`` (when provided) against
+    ``HARD_BLOCK_PATH_PATTERNS``, honoring the aggregate-provisional exemption only for
+    explicit zero-PII aggregate provisional reports and CVR mirror exports.
+    """
+    matched = _match_hard_block_paths(r2_key, source_group, allowlist_key=allowlist_key)
+    if not matched:
+        return None
+    has_pii_candidates = any(
+        _is_pii_candidate(str(c), normalize_policy_col_name(c)) for c in columns
+    )
+    if _is_agg_provisional_exempt(
+        matched,
+        r2_key=r2_key,
+        allowlist_key=allowlist_key,
+        has_pii_candidates=has_pii_candidates,
+    ):
+        return None
+    return f"blocked_path:{','.join(matched)}"
+
+
+def _parse_json_str_list(raw: Any) -> list[str]:
+    if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(x) for x in raw if x is not None and str(x).strip()]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [str(x) for x in parsed if x is not None and str(x).strip()]
+        except json.JSONDecodeError:
+            return []
+    return []
+
+
+def check_catalog_record_pii_gate(
+    record: Mapping[str, Any],
+    *,
+    enforce_license_gate: bool = True,
+) -> tuple[bool, str]:
+    """Single-owner PII/license/hard-path gate for probed or cataloged raw object records."""
+    rk = str(record.get("r2_key") or "")
+    s_group = str(record.get("source_group") or "")
+    lic = str(record.get("license_class") or "")
+    q_reason = str(record.get("quarantine_reason") or "")
+
+    if enforce_license_gate and is_license_restricted(lic):
+        return False, PRIVATE_RESTRICTED_LICENSE
+
+    if "pii_" in q_reason.lower():
+        return False, q_reason
+
+    cols = _parse_json_str_list(record.get("columns_json")) or _parse_json_str_list(
+        record.get("columns")
+    )
+    pii_cols_meta = _parse_json_str_list(record.get("pii_columns_json"))
+    eval_cols = list(dict.fromkeys([*cols, *pii_cols_meta]))
+
+    path_block = is_path_hard_blocked(rk, s_group, columns=eval_cols)
+    if path_block is not None:
+        return False, path_block
+
+    if eval_cols:
+        policy = classify_pii_columns(
+            eval_cols,
+            r2_key=rk,
+            license_class=lic,
+            source_group=s_group,
+            enforce_license_gate=enforce_license_gate,
+        )
+        if not policy["admissible"]:
+            return False, str(policy.get("reason") or "blocked_pii_columns")
+
+    if bool(record.get("has_pii_columns")):
+        return False, "has_pii_columns"
+
+    return True, ""
 
 
 def _has_any_marker(hay: str, markers: Sequence[str]) -> bool:
@@ -385,30 +511,23 @@ def classify_pii_columns(
         }
 
     # 2. Hard path/key block for individual voter/provisional/repair/donor/filer records.
-    # Evaluate ALL matching patterns (never short-circuit) so combined paths like
-    # voter_file_provisional_ballot_report stay strictly blocked.
-    matched_hard_blocks = _match_hard_block_paths(r2_key, source_group)
-    if matched_hard_blocks:
-        r2_low = r2_key.lower()
-        base_low = r2_low.rsplit("/", 1)[-1]
-        is_agg_provisional_exempt = (
-            matched_hard_blocks == ["provisional_"]
-            and not all_pii_candidates
-            and (
-                "ri/provisional/" in r2_low
-                or "provisional_ballot_report" in r2_low
-                or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
-            )
-        )
-        if not is_agg_provisional_exempt:
-            return {
-                "admissible": False,
-                "license_restricted": license_restricted,
-                "real_pii_cols": all_pii_candidates,
-                "benign_cols": [],
-                "drop_cols": [],
-                "reason": f"blocked_path:{','.join(matched_hard_blocks)}",
-            }
+    # Evaluate ALL matching patterns across r2_key, source_group, AND allowlist_key (never
+    # short-circuit) so combined paths or archive members like voter_roll_2024.csv stay blocked.
+    path_block = is_path_hard_blocked(
+        r2_key,
+        source_group,
+        allowlist_key=allowlist_key,
+        columns=col_list,
+    )
+    if path_block is not None:
+        return {
+            "admissible": False,
+            "license_restricted": license_restricted,
+            "real_pii_cols": all_pii_candidates,
+            "benign_cols": [],
+            "drop_cols": [],
+            "reason": path_block,
+        }
 
     eff_key = allowlist_key if allowlist_key is not None else r2_key
     hay = eff_key.lower() if allowlist_key is not None else f"{eff_key} {source_group}".lower()
@@ -815,10 +934,12 @@ def evaluate_ring_routing(
 __all__ = [
     "HARD_BLOCK_PATH_PATTERNS",
     "PRIVATE_RESTRICTED_LICENSE",
+    "check_catalog_record_pii_gate",
     "classify_pii_columns",
     "evaluate_ring_routing",
     "has_individual_pii",
     "is_license_restricted",
+    "is_path_hard_blocked",
     "normalize_policy_col_name",
     "sanitize_dataframe_for_silver",
 ]
