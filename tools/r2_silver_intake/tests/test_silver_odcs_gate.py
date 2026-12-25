@@ -77,6 +77,8 @@ def _sample_enr_row(**overrides: object) -> dict[str, object]:
         "precincts_reported": 10,
         "vendor_total_votes": 100,
         "is_virtual_precinct": False,
+        "jurisdiction_level": "county",
+        "is_summary": False,
     }
     base.update(overrides)
     return base

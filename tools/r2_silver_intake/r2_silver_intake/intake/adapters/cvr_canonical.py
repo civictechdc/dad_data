@@ -46,6 +46,7 @@ from r2_silver_intake.intake.oracle import (
     lookup_known_mirror_entry,
     strip_part_suffix,
 )
+from r2_silver_intake.io_utils import decode_text_bytes
 
 CVR_CANONICAL_COLUMNS: tuple[str, ...] = (
     "vendor_format",
@@ -232,65 +233,6 @@ def is_cvr_meta_column(name: str) -> bool:
     if cleaned in _META_COLS:
         return True
     return bool(CVR_META_CONTEST_RE.match(cleaned))
-
-
-def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
-    """Decode raw bytes honoring UTF-16/UTF-8 BOMs and failing closed on binary streams."""
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    if raw[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
-        raise ValueError("binary_container_not_text")
-    if raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise ValueError("ole2_xls_not_text")
-
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or hint_encoding.lower().startswith("utf-16"):
-        text = raw.decode("utf-16", errors="replace").lstrip("\ufeff")
-    elif raw[:3] == b"\xef\xbb\xbf":
-        text = raw.decode("utf-8-sig", errors="replace")
-    else:
-        # Detect BOM-less UTF-16LE/BE via alternating NUL bytes (temporary until rebased onto 1A).
-        utf16_encoding = ""
-        sample = raw[:4096]
-        if len(sample) >= 4 and (sample.count(b"\x00") / len(sample)) >= 0.15:
-            half = max(1, len(sample) // 2)
-            even_nulls = sample[0::2].count(0)
-            odd_nulls = sample[1::2].count(0)
-            if (odd_nulls / half) > 0.7:
-                utf16_encoding = "utf-16-le"
-            elif (even_nulls / half) > 0.7:
-                utf16_encoding = "utf-16-be"
-        if utf16_encoding:
-            text = raw.decode(utf16_encoding, errors="replace").lstrip("\ufeff")
-        else:
-            try:
-                text = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                text = raw.decode("cp1252", errors="replace")
-
-    # Strip trailing DOS EOF (Ctrl-Z, \x1a) markers found in legacy county CSV exports
-    # before evaluating control-byte density so short valid CSVs don't trip the >2% guard.
-    if text.endswith("\x1a"):
-        text = text.rstrip("\x1a")
-
-    # Fail closed if decoded prefix looks like binary garbage (>=1% nulls or >2% control bytes).
-    # Legitimate SQL Server UTF-16 exports (e.g. NC polling places) can have a stray NUL byte
-    # (\x00) inside an address field; strip rare NULs when null density < 1%.
-    probe = text[:8192]
-    if probe:
-        null_count = probe.count("\x00")
-        if null_count > 0:
-            if (null_count / len(probe)) >= 0.01:
-                raise ValueError("binary_null_bytes_in_text")
-            text = text.replace("\x00", "")
-            probe = text[:8192]
-        ctrl = sum(
-            1 for ch in probe if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch == "\ufffd"
-        )
-        if (ctrl / len(probe)) > 0.02:
-            raise ValueError("binary_control_bytes_in_text")
-    if "\x1a" in text:
-        text = text.replace("\x1a", "")
-    return text
 
 
 def _detect_delimiter(sample_lines: Sequence[str]) -> str:
@@ -1117,6 +1059,7 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
             p_ind: str | None = None
             p_is_vote: str | None = None
             p_is_alloc: str | None = None
+            p_is_wi = False
             for attr_k, attr_v in pos.attrib.items():
                 ak = _strip_ns(attr_k).lower()
                 if ak == "numbervotes":
@@ -1127,6 +1070,8 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
                     p_is_vote = attr_v
                 elif ak == "isallocable":
                     p_is_alloc = attr_v
+                elif ak == "iswritein" and (attr_v or "").strip().lower() in _TRUTHY_VOTE_TOKENS:
+                    p_is_wi = True
             for psub in pos.iter():
                 if psub is pos:
                     continue
@@ -1140,6 +1085,10 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
                     p_is_vote = ptxt
                 elif pst == "isallocable":
                     p_is_alloc = ptxt
+                elif pst == "writeindata":
+                    p_is_wi = True
+                elif pst in ("iswritein", "writein") and ptxt.lower() in _TRUTHY_VOTE_TOKENS:
+                    p_is_wi = True
             if (
                 (p_is_alloc is not None and p_is_alloc.strip().lower() in _FALSY_VOTE_TOKENS)
                 or (p_ind is not None and p_ind.strip().lower() in _FALSY_VOTE_TOKENS)
@@ -1153,7 +1102,11 @@ def _extract_xml_selection_votes(sel_elem: ET.Element) -> tuple[str, bool, int]:
                 or num_val > 0
             )
             if has_pos_ind:
+                if p_is_wi:
+                    is_wi = True
                 pos_votes += num_val if p_num is not None else 1
+        if not s_name and is_wi:
+            s_name = "WRITE-IN"
         return s_name, is_wi, pos_votes
 
     if direct_num_votes is not None:

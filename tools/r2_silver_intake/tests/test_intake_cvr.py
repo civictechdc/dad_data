@@ -812,6 +812,11 @@ def test_nist_is_allocable_precedence_contest_selection_id_and_blank_guard() -> 
         <SelectionPosition HasIndication="yes" NumberVotes="1"/>
       </CVRContestSelection>
       <CVRContestSelection>
+        <SelectionPosition HasIndication="yes" NumberVotes="1">
+          <WriteInData>John Nested</WriteInData>
+        </SelectionPosition>
+      </CVRContestSelection>
+      <CVRContestSelection>
         <SelectionPosition HasIndication="yes" NumberVotes="1"/>
       </CVRContestSelection>
     </CVRContest>
@@ -821,8 +826,8 @@ def test_nist_is_allocable_precedence_contest_selection_id_and_blank_guard() -> 
     assert set(df["contest_name"]) == {"race-99"}
     assert set(df["selection_name"]) == {"cand-ok-42", "cand-ind-only", "WRITE-IN"}
     assert "" not in set(df["selection_name"])
-    assert int(df["votes"].sum()) == 3
-    assert int(df.loc[df["is_writein"], "votes"].sum()) == 1
+    assert int(df["votes"].sum()) == 4
+    assert int(df.loc[df["is_writein"], "votes"].sum()) == 2
 
 
 def test_nist_multi_snapshot_current_and_modified_fallback() -> None:
