@@ -2,8 +2,12 @@
 
 import json
 import re
+import runpy
+import sys
+import types
 
 import duckdb
+import pandas as pd
 
 import answers
 
@@ -229,18 +233,18 @@ def test_state_rates_come_from_the_totals_shown():
 
 def test_poll_workers_that_follow_a_formula_are_no_count():
     sql = (answers.ROOT / "answers" / "tables" / "jurisdictions.sql").read_text()
-    minimums = sql[sql.index("WITH worker_ratios AS (") : sql.index("), placed AS (")]
+    minimums = sql[sql.index("worker_ratios AS (") : sql.index("), placed AS (")]
     con = duckdb.connect()
     # Alabama files 6 for each precinct, but for one county. Alaska files 3 for each polling place.
     # Arizona counts, and Delaware has too few places to tell.
-    con.execute("""CREATE TABLE timeseries AS
+    con.execute("""CREATE TABLE filed AS
         SELECT 2024 AS "Year", state AS "State_Abbr", number AS precinct_tot, 2 * number AS pollplace_ed_tot, NULL AS pollplace_tot,
                CASE state WHEN 'AL' THEN 6 * number + CASE WHEN number = 50 THEN 1 ELSE 0 END
                  WHEN 'AZ' THEN 6 * number + number % 4 ELSE 6 * number END AS pworker_tot
         FROM (VALUES ('AK', 60), ('AL', 60), ('AZ', 60), ('DE', 3)) s(state, size), range(1, 61) n(number)
         WHERE number <= size""")
     found = con.sql(
-        f'{minimums}) SELECT "State_Abbr" FROM worker_minimums WHERE workers_are_minimum ORDER BY 1'
+        f'WITH {minimums}) SELECT "State_Abbr" FROM worker_minimums WHERE workers_are_minimum ORDER BY 1'
     )
     assert found.fetchall() == [("AK",), ("AL",)]
 
@@ -283,3 +287,33 @@ def test_a_polling_place_is_in_the_county_its_list_names():
     # 2014 list only says "any vote center", so that election isn't compared with the one before.
     # Hancock has 9 places in 2012 and 2016 but 1 in 2014, so its 2014 list is incomplete.
     assert found == [("23005", 2, None, None), ("23009", 9, 0, 0), ("23019", 3, 0, 0.33)]
+
+
+def test_a_zero_in_2006_is_no_answer():
+    office = {
+        "place": "01001",
+        "Year": 2006,
+        "regist_tot": 900,
+        "turnout_tot": 500,
+        "remov_tot": 40,
+    }
+    office |= {"remov_moved": 40, "remov_novote": 0}
+    con = answer_tables([office])
+    assert con.sql("SELECT remov_moved, remov_novote FROM jurisdictions").fetchall() == [(40, None)]
+
+
+def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch):
+    library = types.SimpleNamespace(table_function=lambda function: function)
+    monkeypatch.setitem(sys.modules, "docspec_function", library)
+    run = runpy.run_path(str(answers.ROOT / "functions" / "state_survey_ratios" / "run.py"))
+    survey = pd.DataFrame(
+        {
+            "Year": [2020, 2020],
+            "State_Abbr": ["AZ", "AZ"],
+            "regist_tot": [100.0, 900.0],
+            "turnout_tot": [80.0, 700.0],
+            "in_person_turnout": [30.0, None],
+        }
+    )
+    state = pd.DataFrame({"Year": [2020], "State_Abbr": ["AZ"], "in_person_turnout": [30.0]})
+    assert run["without_partial_counts"](state, survey)["in_person_turnout"].isna().all()

@@ -2,6 +2,7 @@
 
 from docspec_function import table_function
 from eavs.state_topic_metrics import (
+    _compute_in_person_turnout,
     compute_confirmation_notice_state_ratios,
     compute_dropbox_metrics,
     compute_equipment_and_pollworker_metrics,
@@ -15,7 +16,7 @@ KEYS = ["Year", "State_Abbr"]
 # Counts that are published as filed. The rules above only check how many offices are behind a rate.
 # They need nine tenths of the voters behind them, as every other total does (functions/few_answered).
 MIN_ANSWERED = 0.9
-COUNTS = ("pworker_tot", "pworker_new", "sdr_tot")
+COUNTS = ("pworker_tot", "pworker_new", "sdr_tot", "in_person_turnout")
 RATES = ("uocava_return_rate", "uocava_count_rate", "uocava_rejection_rate")
 
 
@@ -64,7 +65,9 @@ def state_survey_ratios(tables, parameters):
     for part in parts:
         new = [name for name in part.columns if name not in result.columns]
         result = result.merge(part[[*KEYS, *new]], on=KEYS, how="left")
-    result = without_partial_counts(result, survey)
+    # An office counts here when it gave both its Election Day and its early voters, or doesn't have the one.
+    in_person = _compute_in_person_turnout(survey, sentinels=options["sentinels"])[0]
+    result = without_partial_counts(result, survey.assign(in_person_turnout=in_person))
     # More ballots can't come back than went out. One of the two counts is wrong.
     for name in RATES:
         result[name] = result[name].where(result[name] <= 1)
