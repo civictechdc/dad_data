@@ -48,9 +48,12 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    ARCHIVE_COMPLETION_MANIFEST_VERSION,
     CsvStreamResult,
+    _resolve_manifest_artifact_path,
     adapter_parser_version,
     add_selective_replay_args,
+    archive_completion_manifest_path,
     are_archive_receipts_complete,
     build_pdf_source_urls,
     concat_parquet_files_streaming,
@@ -59,10 +62,13 @@ from r2_silver_intake.cli._runner_common import (
     emit_census_cd_pl_zip_parquets,
     is_output_fresh,
     load_r2_keys_file,
+    load_verified_archive_completion_manifest,
     matches_selective_filters,
     merge_pdf_receipt_shas,
     parse_clusters_arg,
+    redact_error,
     stamp_silver_receipt_v2,
+    write_archive_completion_manifest,
 )
 from r2_silver_intake.cli.normalize_r2_silver import (
     _BALLOT_ID_COOCCUR_COLS,
@@ -85,7 +91,6 @@ from r2_silver_intake.common import (
     assert_entity_grain_pii_clean,
     receipt_path_for,
     verify_parquet_receipt,
-    write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
@@ -137,13 +142,14 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MISLABELED_MIRROR_KEYS,
     detect_pii_zip_members,
 )
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 from r2_silver_intake.intake.registry import (
     canonical_header_sig,
     detect_pii_columns,
     normalize_col_name,
 )
 from r2_silver_intake.intake.schema_probe import sniff_csv_header_and_dialect
-from r2_silver_intake.intake.writers import write_silver_parquet
+from r2_silver_intake.intake.writers import write_parquet_with_receipt, write_silver_parquet
 from r2_silver_intake.io_utils import apply_default_file_mode, file_sha256, write_text_atomic
 
 # Public schema aliases aligned with intake adapters
@@ -180,6 +186,52 @@ RIND_EXCLUDED_ARCHIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"(?:das_ppmf_replicate|ppmf20_)", re.IGNORECASE),
     ),
 )
+
+_SKIP_REASON_PREFIXES: tuple[str, ...] = (
+    "csv_err",
+    "xls_err",
+    "cvr_err",
+    "gis_err",
+    "pdf_err",
+    "text_err",
+    "pii_col_gate",
+    "quarantine_reason",
+)
+
+_SHARED_CANVASS_PDF_KEYS: frozenset[str] = frozenset(
+    {
+        "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet",
+        "silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet",
+    }
+)
+
+
+def _normalize_skip_reason(raw_reason: Any) -> str:
+    """Normalize a skipped-member reason to a stable, low-cardinality bucket key."""
+    text = str(raw_reason or "").strip()
+    if not text:
+        return "unknown"
+    if ":" in text:
+        prefix = text.split(":", 1)[0].strip()
+        if prefix in _SKIP_REASON_PREFIXES or re.fullmatch(r"[a-z][a-z0-9_]*", prefix):
+            return prefix
+    if re.fullmatch(r"[a-z][a-z0-9_]*", text):
+        return text
+    head = text.split(":", 1)[0].strip().lower()
+    head_clean = re.sub(r"[^a-z0-9_]+", "_", head).strip("_")
+    return head_clean[:48] if head_clean else "unknown"
+
+
+def _summarize_skipped_members(
+    skipped_members: Sequence[Mapping[str, Any]],
+) -> dict[str, int]:
+    """Count skipped archive members by normalized, deterministically sorted reason."""
+    counts: Counter[str] = Counter()
+    for item in skipped_members:
+        reason = item.get("reason") if isinstance(item, Mapping) else item
+        counts[_normalize_skip_reason(reason)] += 1
+    return {k: counts[k] for k in sorted(counts)}
+
 
 _SKIP_ARCHIVE_MEMBER_EXTS: frozenset[str] = frozenset(
     {
@@ -713,8 +765,8 @@ def group_and_filter_chunked_archives(
             block_reason = str(extra_q[base_key])
         else:
             for part in parts_sorted:
-                if part.license_class == "private_browser_or_terms_restricted":
-                    block_reason = "private_browser_or_terms_restricted"
+                if part.license_class == PRIVATE_RESTRICTED_LICENSE:
+                    block_reason = PRIVATE_RESTRICTED_LICENSE
                     break
                 if part.quarantine_reason:
                     block_reason = f"quarantine_reason:{part.quarantine_reason}"
@@ -1629,6 +1681,8 @@ def extract_cvr_archive(
                 "category": "cvr",
                 "status": "skipped",
                 "reason": "oversized_pdf_cvr_skipped",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
         try:
@@ -1646,7 +1700,9 @@ def extract_cvr_archive(
                 "base_key": archive.base_key,
                 "category": "cvr",
                 "status": "skipped",
-                "reason": f"pdf_cvr_err:{str(exc)[:90]}",
+                "reason": f"pdf_cvr_err:{redact_error(exc, max_len=90)}",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
         if res.pii_flagged:
@@ -1655,6 +1711,8 @@ def extract_cvr_archive(
                 "category": "cvr",
                 "status": "skipped",
                 "reason": "pdf_pii_marker_blocked",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
         df_sum, df_rows = pdf_results_to_frames([res])
@@ -1712,6 +1770,8 @@ def extract_cvr_archive(
             "category": "cvr",
             "status": "processed_pdf_cvr",
             "needs_ocr": bool(res.needs_ocr),
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": artifacts,
         }
 
@@ -1731,6 +1791,8 @@ def extract_cvr_archive(
             "category": "cvr",
             "status": "skipped",
             "reason": "empty_cvr",
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": [],
         }
 
@@ -1766,6 +1828,8 @@ def extract_cvr_archive(
         "category": "cvr",
         "status": "processed",
         "total_votes_aggregated": int(df["votes"].sum()),
+        "skipped_members": 0,
+        "skipped_members_by_reason": {},
         "artifacts": [art],
     }
 
@@ -2119,6 +2183,8 @@ def extract_sqlite_archive(
         "status": "processed" if artifacts else "skipped",
         "tables_inspected": len(schema_rows),
         "pii_columns_excluded": sum(r["pii_col_excluded_count"] for r in schema_rows),
+        "skipped_members": 0,
+        "skipped_members_by_reason": {},
         "artifacts": artifacts,
     }
 
@@ -2327,6 +2393,7 @@ def extract_gis_archive(
                     client, pq_p, rec_p, silver_key, upload=upload, keep_local=keep_local
                 )
             )
+        census_skipped = stream_res.get("skipped_members") or []
         return {
             "base_key": archive.base_key,
             "category": "gis",
@@ -2334,6 +2401,8 @@ def extract_gis_archive(
             "archive_members_total": int(stream_res["archive_members_total"]),
             "archive_members_ingested": int(stream_res["archive_members_ingested"]),
             "archive_members_skipped": int(stream_res["archive_members_skipped"]),
+            "skipped_members": int(stream_res["archive_members_skipped"]),
+            "skipped_members_by_reason": _summarize_skipped_members(census_skipped),
             "member_conservation_ok": bool(stream_res["member_conservation_ok"]),
             "detected_encodings": sorted(
                 {
@@ -2413,7 +2482,9 @@ def extract_gis_archive(
                         if n_rows > 0:
                             geo_part_pqs.append(part_pq)
                     except Exception as exc:
-                        skipped_members.append({"member": mname, "reason": str(exc)[:80]})
+                        skipped_members.append(
+                            {"member": mname, "reason": f"gis_err:{redact_error(exc, max_len=80)}"}
+                        )
                     finally:
                         mem_path.unlink(missing_ok=True)
                         unpacked_gj.unlink(missing_ok=True)
@@ -2439,7 +2510,12 @@ def extract_gis_archive(
                             if n_rows > 0:
                                 geo_part_pqs.append(part_pq)
                         except Exception as exc:
-                            skipped_members.append({"member": mname, "reason": str(exc)[:80]})
+                            skipped_members.append(
+                                {
+                                    "member": mname,
+                                    "reason": f"gis_err:{redact_error(exc, max_len=80)}",
+                                }
+                            )
                         finally:
                             mem_path.unlink(missing_ok=True)
                 elif ml.endswith((".csv", ".tsv")):
@@ -2461,8 +2537,11 @@ def extract_gis_archive(
                             df["_source_member"] = mname
                             tab_frames.append(df)
                     except Exception as exc:
-                        skipped_members.append({"member": mname, "reason": str(exc)[:80]})
+                        skipped_members.append(
+                            {"member": mname, "reason": f"csv_err:{redact_error(exc, max_len=80)}"}
+                        )
 
+        skipped_summary = _summarize_skipped_members(skipped_members)
         if geo_part_pqs:
             gis_fname = f"chunk_gis_{archive.slug}.parquet"
             gis_pq = geo_out_dir / gis_fname
@@ -2483,6 +2562,7 @@ def extract_gis_archive(
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
                     "skipped_members": len(skipped_members),
+                    "skipped_members_by_reason": skipped_summary,
                 },
             )
             artifacts.append(
@@ -2518,7 +2598,12 @@ def extract_gis_archive(
                     "silver_rows": len(combined),
                     "bad_rows": 0,
                 },
-                extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
+                extra_meta={
+                    "chunked_base_key": archive.base_key,
+                    "part_count": len(archive.parts),
+                    "skipped_members": len(skipped_members),
+                    "skipped_members_by_reason": skipped_summary,
+                },
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -2536,6 +2621,7 @@ def extract_gis_archive(
             "category": "gis",
             "status": "processed" if artifacts else "skipped",
             "skipped_members": len(skipped_members),
+            "skipped_members_by_reason": skipped_summary,
             "artifacts": artifacts,
         }
 
@@ -2596,6 +2682,8 @@ def extract_gis_archive(
         "base_key": archive.base_key,
         "category": "gis",
         "status": "processed" if artifacts else "skipped",
+        "skipped_members": 0,
+        "skipped_members_by_reason": {},
         "artifacts": artifacts,
     }
 
@@ -2751,7 +2839,9 @@ def _process_mixed_archive_members(
                     timeout=45.0,
                 )
             except Exception as exc:
-                skipped_members.append({"member": mname, "reason": f"pdf_err:{str(exc)[:80]}"})
+                skipped_members.append(
+                    {"member": mname, "reason": f"pdf_err:{redact_error(exc, max_len=80)}"}
+                )
                 return
             if res.pii_flagged:
                 skipped_members.append({"member": mname, "reason": "pdf_pii_marker_blocked"})
@@ -2778,7 +2868,9 @@ def _process_mixed_archive_members(
                     processed_members += 1
             except Exception as exc:
                 part_pq.unlink(missing_ok=True)
-                skipped_members.append({"member": mname, "reason": f"gis_err:{str(exc)[:80]}"})
+                skipped_members.append(
+                    {"member": mname, "reason": f"gis_err:{redact_error(exc, max_len=80)}"}
+                )
             return
 
         # Excel member (.xlsx / .xls)
@@ -2916,7 +3008,9 @@ def _process_mixed_archive_members(
                     tab_clusters[sig or "misc"].append(sdf)
                     processed_members += 1
             except Exception as exc:
-                skipped_members.append({"member": mname, "reason": f"xls_err:{str(exc)[:80]}"})
+                skipped_members.append(
+                    {"member": mname, "reason": f"xls_err:{redact_error(exc, max_len=80)}"}
+                )
             return
 
         # Delimited CSV / TSV / TXT member
@@ -2941,7 +3035,9 @@ def _process_mixed_archive_members(
                 enc = _detect_stream_encoding_and_validate(head_raw)
                 head_txt = head_raw.decode(enc, errors="replace")
             except Exception as exc:
-                skipped_members.append({"member": mname, "reason": f"text_err:{str(exc)[:80]}"})
+                skipped_members.append(
+                    {"member": mname, "reason": f"text_err:{redact_error(exc, max_len=80)}"}
+                )
                 return
 
             if not is_rla_audit_report((), source_name=ml) and _member_looks_like_cvr(
@@ -2961,7 +3057,9 @@ def _process_mixed_archive_members(
                             cvr_frames[:] = [_collapse_cvr_frames(cvr_frames)]
                         processed_members += 1
                 except Exception as exc:
-                    skipped_members.append({"member": mname, "reason": f"cvr_err:{str(exc)[:80]}"})
+                    skipped_members.append(
+                        {"member": mname, "reason": f"cvr_err:{redact_error(exc, max_len=80)}"}
+                    )
                 return
 
             # Stream large CSV members (> 64 MiB) via DuckDB directly to Parquet to bound RAM!
@@ -3012,7 +3110,9 @@ def _process_mixed_archive_members(
                         processed_members += 1
                 except Exception as exc:
                     out_pq.unlink(missing_ok=True)
-                    skipped_members.append({"member": mname, "reason": f"csv_err:{str(exc)[:80]}"})
+                    skipped_members.append(
+                        {"member": mname, "reason": f"csv_err:{redact_error(exc, max_len=80)}"}
+                    )
                 return
 
             try:
@@ -3064,7 +3164,9 @@ def _process_mixed_archive_members(
                 tab_clusters[sig or "misc"].append(df)
                 processed_members += 1
             except Exception as exc:
-                skipped_members.append({"member": mname, "reason": f"csv_err:{str(exc)[:80]}"})
+                skipped_members.append(
+                    {"member": mname, "reason": f"csv_err:{redact_error(exc, max_len=80)}"}
+                )
 
     for mname, mpath in _iter_archive_members(raw_path, tmp_root=tmp_root, prefix="arch"):
         _handle_one_member(mname, mpath)
@@ -3269,6 +3371,7 @@ def _process_mixed_archive_members(
         "status": "processed" if (artifacts or processed_members > 0) else "skipped",
         "processed_members": processed_members,
         "skipped_members": len(skipped_members),
+        "skipped_members_by_reason": _summarize_skipped_members(skipped_members),
         "artifacts": artifacts,
     }
 
@@ -3446,6 +3549,8 @@ def extract_parquet_archive(
             "category": "parquet",
             "status": "skipped",
             "reason": f"pii_col_gate:{','.join(pii_hits[:3])}",
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": [],
         }
     assert_entity_grain_pii_clean(
@@ -3460,6 +3565,8 @@ def extract_parquet_archive(
             "category": "parquet",
             "status": "skipped",
             "reason": "cvr_ballot_level_blocked",
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": [],
         }
 
@@ -3512,6 +3619,8 @@ def extract_parquet_archive(
         "base_key": archive.base_key,
         "category": "parquet",
         "status": "processed",
+        "skipped_members": 0,
+        "skipped_members_by_reason": {},
         "artifacts": [art],
     }
 
@@ -3554,6 +3663,8 @@ def extract_other_archive(
                 "category": "other",
                 "status": "skipped",
                 "reason": f"pii_col_gate:{','.join(pii_hits[:3])}",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
 
@@ -3594,6 +3705,8 @@ def extract_other_archive(
                 "category": "other",
                 "status": "skipped",
                 "reason": "empty_bz2_csv",
+                "skipped_members": 0,
+                "skipped_members_by_reason": {},
                 "artifacts": [],
             }
 
@@ -3624,6 +3737,8 @@ def extract_other_archive(
             "base_key": archive.base_key,
             "category": "other",
             "status": "processed",
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": [art],
         }
 
@@ -3664,6 +3779,8 @@ def extract_other_archive(
             "category": "other",
             "status": "skipped",
             "reason": "empty_other_csv",
+            "skipped_members": 0,
+            "skipped_members_by_reason": {},
             "artifacts": [],
         }
     tab_key = f"silver/v1/tabular/{fname}"
@@ -3689,6 +3806,8 @@ def extract_other_archive(
         "base_key": archive.base_key,
         "category": "other",
         "status": "processed",
+        "skipped_members": 0,
+        "skipped_members_by_reason": {},
         "artifacts": [art],
     }
 
@@ -3838,6 +3957,277 @@ def _find_existing_resume_artifacts(
     return []
 
 
+def _archive_part_sha_map(archive: ChunkedArchive) -> dict[str, str]:
+    """Return deterministic ``{part.r2_key: sha256}`` for completion manifest parity."""
+    return {
+        p.r2_key: p.sha256.strip().lower()
+        for p in archive.parts
+        if p.r2_key and p.sha256 and p.sha256.strip()
+    }
+
+
+def _archive_completion_parser_version(archive: ChunkedArchive) -> str:
+    """Return the deterministic archive-level parser version for completion manifests."""
+    if archive.category == "cvr":
+        if archive.base_key.lower().endswith(".pdf"):
+            return adapter_parser_version("pdf_report")
+        return adapter_parser_version("cvr_canonical")
+    if archive.category == "sqlite":
+        return adapter_parser_version("chunked_sqlite")
+    if archive.category == "parquet":
+        return adapter_parser_version("chunked_parquet")
+    if archive.category == "gis":
+        if _CENSUS_CD_ZIP_RE.search(archive.base_key.lower()):
+            return adapter_parser_version("census_cd_pl_zip")
+        return adapter_parser_version("chunked_gis")
+    if archive.category == "canvass":
+        return adapter_parser_version("chunked_canvass")
+    return adapter_parser_version("chunked_other")
+
+
+def _verify_manifest_artifacts_fresh(
+    manifest: Mapping[str, Any],
+    archive: ChunkedArchive,
+    silver_root: Path,
+    part_shas: Mapping[str, str],
+) -> list[dict[str, Any]] | None:
+    """Verify every artifact in a loaded completion manifest via ``is_output_fresh``."""
+    raw_arts = manifest.get("artifacts")
+    if not isinstance(raw_arts, list):
+        return None
+    if not raw_arts:
+        return [] if int(manifest.get("processed_members") or 0) > 0 else None
+
+    manifest_excl_raw = manifest.get("excluded_input_sha256")
+    manifest_excl: dict[str, str] | None = None
+    if isinstance(manifest_excl_raw, Mapping):
+        manifest_excl = {
+            str(k).strip(): str(v).strip().lower() for k, v in manifest_excl_raw.items()
+        }
+
+    verified_arts: list[dict[str, Any]] = []
+    for art in raw_arts:
+        if not isinstance(art, Mapping):
+            return None
+        resolved = _resolve_manifest_artifact_path(
+            silver_root,
+            art,
+            visibility="public",
+        )
+        if resolved is None:
+            return None
+        skey, _norm_rel, pq_f = resolved
+        rec_f = receipt_path_for(pq_f)
+        if not pq_f.is_file() or not rec_f.is_file():
+            return None
+        try:
+            rec_data = verify_parquet_receipt(pq_f)
+        except Exception:
+            return None
+        actual_shas = rec_data.get("raw_input_sha256")
+        if actual_shas is None:
+            actual_shas = rec_data.get("raw_sha256")
+        if not isinstance(actual_shas, Mapping):
+            return None
+        norm_actual = {str(ak): str(av).strip().lower() for ak, av in actual_shas.items()}
+        rec_excl_raw = rec_data.get("excluded_input_sha256")
+        rec_excl: dict[str, str] | None = None
+        if rec_excl_raw is not None:
+            if not isinstance(rec_excl_raw, Mapping):
+                return None
+            rec_excl = {str(ek).strip(): str(ev).strip().lower() for ek, ev in rec_excl_raw.items()}
+            if any(not ek or not ev for ek, ev in rec_excl.items()):
+                return None
+            if manifest_excl is not None and not all(
+                manifest_excl.get(ek) == ev for ek, ev in rec_excl.items()
+            ):
+                return None
+        if skey in _SHARED_CANVASS_PDF_KEYS:
+            prefix = f"{archive.base_key}::"
+            if not any(k.startswith(prefix) for k in norm_actual):
+                return None
+        else:
+            if not part_shas or not all(norm_actual.get(pk) == pv for pk, pv in part_shas.items()):
+                return None
+        exp_pver = _expected_parser_version_for_chunked_artifact(skey, archive)
+        if not is_output_fresh(
+            pq_f,
+            expected_raw_shas=norm_actual,
+            expected_excluded_sha256=rec_excl,
+            parser_version=exp_pver,
+            visibility="public",
+        ):
+            return None
+        verified_arts.append(_artifact_record_from_disk(pq_f, silver_root))
+    return verified_arts
+
+
+def _refresh_untouched_shared_canvass_manifests(
+    stage_dir: Path,
+    *,
+    silver_root: Path,
+    flushed_pdf_keys: set[str],
+    already_handled_paths: set[Path],
+) -> None:
+    """Refresh untouched canvass manifests after selective replay updates shared PDF Parquets."""
+    manifests_dir = stage_dir / "_completion_manifests"
+    if not manifests_dir.is_dir() or not flushed_pdf_keys:
+        return
+
+    # Read raw_sha256 keys from each flushed shared PDF receipt once.
+    flushed_receipt_keys: dict[str, set[str]] = {}
+    for skey in flushed_pdf_keys:
+        resolved = _resolve_manifest_artifact_path(
+            silver_root,
+            {"silver_r2_key": skey},
+            visibility="public",
+        )
+        if resolved is None:
+            continue
+        _ckey, _rel, pq_f = resolved
+        if not pq_f.is_file() or not receipt_path_for(pq_f).is_file():
+            continue
+        try:
+            rec = verify_parquet_receipt(pq_f)
+        except Exception:
+            continue
+        raw_map = rec.get("raw_input_sha256")
+        if raw_map is None:
+            raw_map = rec.get("raw_sha256")
+        if isinstance(raw_map, Mapping):
+            flushed_receipt_keys[skey] = {str(k) for k in raw_map}
+
+    if not flushed_receipt_keys:
+        return
+
+    for mpath in sorted(manifests_dir.glob("*.complete.json")):
+        if mpath.resolve() in already_handled_paths:
+            continue
+        try:
+            doc = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (
+            not isinstance(doc, dict)
+            or doc.get("manifest_version") != ARCHIVE_COMPLETION_MANIFEST_VERSION
+            or doc.get("category") != "canvass"
+            or doc.get("visibility") != "public"
+        ):
+            continue
+        raw_arts = doc.get("artifacts")
+        if not isinstance(raw_arts, list) or not raw_arts:
+            continue
+        referenced_shared = [
+            str(a.get("silver_r2_key") or "")
+            for a in raw_arts
+            if isinstance(a, Mapping) and str(a.get("silver_r2_key") or "") in flushed_receipt_keys
+        ]
+        if not referenced_shared:
+            continue
+        m_base_key = str(doc.get("base_key") or "").strip()
+        if not m_base_key:
+            continue
+        prefix = f"{m_base_key}::"
+        # Require untouched archive's rows to still exist in every referenced flushed PDF receipt.
+        if not all(
+            any(k.startswith(prefix) for k in flushed_receipt_keys[skey])
+            for skey in referenced_shared
+        ):
+            continue
+        # Fail closed: verify every non-shared artifact on disk matches its recorded hash & size.
+        non_shared_ok = True
+        for art in raw_arts:
+            if not isinstance(art, Mapping):
+                non_shared_ok = False
+                break
+            skey = str(art.get("silver_r2_key") or "")
+            if skey in flushed_receipt_keys:
+                continue
+            resolved = _resolve_manifest_artifact_path(
+                silver_root,
+                art,
+                visibility="public",
+            )
+            if resolved is None:
+                non_shared_ok = False
+                break
+            _ckey, _rel, pq_f = resolved
+            if not pq_f.is_file() or not receipt_path_for(pq_f).is_file():
+                non_shared_ok = False
+                break
+            exp_bytes = art.get("parquet_bytes")
+            exp_sha = str(art.get("parquet_sha256") or "").strip().lower()
+            if (
+                isinstance(exp_bytes, bool)
+                or not isinstance(exp_bytes, int)
+                or not HEX_SHA256_RE.match(exp_sha)
+            ):
+                non_shared_ok = False
+                break
+            try:
+                actual_sha, _actual_md5, actual_bytes = sha256_and_md5_file(pq_f)
+                if int(actual_bytes) != exp_bytes or actual_sha.lower() != exp_sha:
+                    non_shared_ok = False
+                    break
+                verify_parquet_receipt(pq_f)
+            except Exception:
+                non_shared_ok = False
+                break
+        if not non_shared_ok:
+            continue
+        try:
+            write_archive_completion_manifest(
+                mpath,
+                base_key=m_base_key,
+                category="canvass",
+                raw_sha256=doc["raw_sha256"],
+                parser_version=str(doc.get("parser_version") or ""),
+                visibility="public",
+                silver_v1_root=silver_root,
+                artifacts=raw_arts,
+                skipped_members_by_reason=doc.get("skipped_members_by_reason"),
+                processed_members=int(doc.get("processed_members") or 0),
+                skipped_members=int(doc.get("skipped_members") or 0),
+                excluded_input_sha256=doc.get("excluded_input_sha256"),
+                excluded_input_reasons=doc.get("excluded_input_reasons"),
+                extra_meta=doc.get("extra_meta"),
+            )
+        except Exception:
+            continue
+
+
+def _write_chunked_completion_manifest(
+    archive: ChunkedArchive,
+    *,
+    stage_dir: Path,
+    part_shas: Mapping[str, str],
+    artifacts: Sequence[Mapping[str, Any]],
+    processed_members: int,
+    skipped_members: int,
+    skipped_members_by_reason: Mapping[str, int],
+    reassembled_sha256: str = "",
+) -> Path | None:
+    """Atomically write the verified per-archive completion manifest after all flushes."""
+    if not part_shas:
+        return None
+    manifest_path = archive_completion_manifest_path(stage_dir, archive.slug)
+    extra_meta = {"reassembled_sha256": reassembled_sha256} if reassembled_sha256 else None
+    return write_archive_completion_manifest(
+        manifest_path,
+        base_key=archive.base_key,
+        category=archive.category,
+        raw_sha256=part_shas,
+        parser_version=_archive_completion_parser_version(archive),
+        visibility="public",
+        silver_v1_root=stage_dir / "silver" / "v1",
+        artifacts=artifacts,
+        skipped_members_by_reason=skipped_members_by_reason,
+        processed_members=processed_members,
+        skipped_members=skipped_members,
+        extra_meta=extra_meta,
+    )
+
+
 # ---------------------------------------------------------------------------
 # End-to-end orchestrator & CLI
 # ---------------------------------------------------------------------------
@@ -3892,10 +4282,14 @@ def run_chunked_normalization(
     archive_reports: list[dict[str, Any]] = []
     all_artifacts: list[dict[str, Any]] = []
     canvass_pdf_acc: list[PdfExtractionResult] = []
+    pending_canvass_manifests: list[tuple[ChunkedArchive, dict[str, Any], str, bool]] = []
+    resumed_canvass_shared: list[tuple[ChunkedArchive, dict[str, Any]]] = []
     resumed_count = 0
     processed_count = 0
     failed_count = 0
     skipped_runtime = 0
+    silver_root = stage_dir / "silver" / "v1"
+    can_write_local_manifest = bool(keep_local or not upload)
 
     for idx, archive in enumerate(admitted, start=1):
         print(
@@ -3905,74 +4299,54 @@ def run_chunked_normalization(
             flush=True,
         )
 
-        if only_stale:
-            existing_arts = _find_existing_resume_artifacts(archive, stage_dir)
-            if existing_arts:
-                exp_shas = {p.r2_key: p.sha256.strip().lower() for p in archive.parts if p.sha256}
-                silver_root = stage_dir / "silver" / "v1"
-                all_fresh = bool(exp_shas)
-                for art in existing_arts:
-                    skey = str(art["silver_r2_key"])
-                    rel = skey.removeprefix("silver/v1/")
-                    pq_f = silver_root / rel
-                    rec_f = receipt_path_for(pq_f)
-                    if not rec_f.is_file():
-                        all_fresh = False
-                        break
-                    try:
-                        rec_data = json.loads(rec_f.read_text(encoding="utf-8"))
-                    except (json.JSONDecodeError, OSError):
-                        all_fresh = False
-                        break
-                    actual_shas = rec_data.get("raw_input_sha256")
-                    if not isinstance(actual_shas, Mapping):
-                        all_fresh = False
-                        break
-                    norm_actual = {
-                        str(ak): str(av).strip().lower() for ak, av in actual_shas.items()
-                    }
-                    if not all(norm_actual.get(pk) == pv for pk, pv in exp_shas.items()):
-                        all_fresh = False
-                        break
-                    exp_pver = _expected_parser_version_for_chunked_artifact(skey, archive)
-                    if not is_output_fresh(
-                        pq_f,
-                        expected_raw_shas=norm_actual,
-                        parser_version=exp_pver,
-                        visibility="public",
-                    ):
-                        all_fresh = False
-                        break
-                if all_fresh:
+        part_shas = _archive_part_sha_map(archive)
+        if only_stale or resume:
+            manifest_path = archive_completion_manifest_path(stage_dir, archive.slug)
+            verified_manifest = (
+                load_verified_archive_completion_manifest(
+                    manifest_path,
+                    base_key=archive.base_key,
+                    raw_sha256=part_shas,
+                    parser_version=_archive_completion_parser_version(archive),
+                    visibility="public",
+                    silver_v1_root=silver_root,
+                )
+                if part_shas
+                else None
+            )
+            if verified_manifest is not None:
+                resumed_arts = _verify_manifest_artifacts_fresh(
+                    verified_manifest,
+                    archive,
+                    silver_root,
+                    part_shas,
+                )
+                if resumed_arts is not None:
                     resumed_count += 1
-                    all_artifacts.extend(existing_arts)
+                    all_artifacts.extend(resumed_arts)
                     archive_reports.append(
                         {
                             "base_key": archive.base_key,
                             "category": archive.category,
                             "part_count": len(archive.parts),
                             "total_bytes": archive.total_bytes,
-                            "status": "resumed_fresh",
-                            "artifacts": existing_arts,
+                            "status": "resumed_fresh" if only_stale else "resumed_existing",
+                            "processed_members": int(
+                                verified_manifest.get("processed_members") or 0
+                            ),
+                            "skipped_members": int(verified_manifest.get("skipped_members") or 0),
+                            "skipped_members_by_reason": dict(
+                                verified_manifest.get("skipped_members_by_reason") or {}
+                            ),
+                            "artifacts": resumed_arts,
                         }
                     )
+                    if archive.category == "canvass" and any(
+                        str(a.get("silver_r2_key") or "") in _SHARED_CANVASS_PDF_KEYS
+                        for a in resumed_arts
+                    ):
+                        resumed_canvass_shared.append((archive, verified_manifest))
                     continue
-        elif resume:
-            existing_arts = _find_existing_resume_artifacts(archive, stage_dir)
-            if existing_arts:
-                resumed_count += 1
-                all_artifacts.extend(existing_arts)
-                archive_reports.append(
-                    {
-                        "base_key": archive.base_key,
-                        "category": archive.category,
-                        "part_count": len(archive.parts),
-                        "total_bytes": archive.total_bytes,
-                        "status": "resumed_existing",
-                        "artifacts": existing_arts,
-                    }
-                )
-                continue
 
         # Enforce strict disk floor BEFORE every single archive!
         assert_disk_headroom(stage_dir, min_free_gib=min_free_gib)
@@ -3988,6 +4362,7 @@ def run_chunked_normalization(
                     eavs_data_dir=eavs_data_dir,
                     corpora_root=corpora_root,
                 )
+                pdf_acc_before = len(canvass_pdf_acc)
                 if archive.category == "cvr":
                     rep = extract_cvr_archive(
                         archive,
@@ -4067,15 +4442,35 @@ def run_chunked_normalization(
                 rep["reassembled_sha256"] = raw_sha256
                 arts = rep.get("artifacts") or []
                 all_artifacts.extend(arts)
+                added_pdfs = canvass_pdf_acc[pdf_acc_before:]
                 if str(rep.get("status") or "").startswith("processed"):
                     processed_count += 1
+                    if can_write_local_manifest:
+                        if added_pdfs:
+                            # Defer manifest until shared canvass PDF accumulator flushes.
+                            has_pdf_tables = any(bool(r.table_rows) for r in added_pdfs)
+                            pending_canvass_manifests.append(
+                                (archive, rep, raw_sha256, has_pdf_tables)
+                            )
+                        else:
+                            _write_chunked_completion_manifest(
+                                archive,
+                                stage_dir=stage_dir,
+                                part_shas=part_shas,
+                                artifacts=arts,
+                                processed_members=int(rep.get("processed_members") or 0),
+                                skipped_members=int(rep.get("skipped_members") or 0),
+                                skipped_members_by_reason=dict(
+                                    rep.get("skipped_members_by_reason") or {}
+                                ),
+                                reassembled_sha256=raw_sha256,
+                            )
                 else:
                     skipped_runtime += 1
                 archive_reports.append(rep)
             except Exception as exc:
                 failed_count += 1
-                # Strip any accidental local paths from error string before recording in catalog.
-                err_msg = re.sub(r"/(?:Users|home|private/tmp|tmp)/\S+", "<REDACTED>", str(exc))
+                err_msg = redact_error(exc, max_len=180)
                 archive_reports.append(
                     {
                         "base_key": archive.base_key,
@@ -4083,7 +4478,9 @@ def run_chunked_normalization(
                         "part_count": len(archive.parts),
                         "total_bytes": archive.total_bytes,
                         "status": "error",
-                        "error": f"{type(exc).__name__}:{err_msg[:180]}",
+                        "error": f"{type(exc).__name__}:{err_msg}",
+                        "skipped_members": 0,
+                        "skipped_members_by_reason": {},
                         "artifacts": [],
                     }
                 )
@@ -4093,6 +4490,7 @@ def run_chunked_normalization(
                     raw_path.unlink(missing_ok=True)
 
     # Flush accumulated canvass PDF summary + layout tables once all canvass archives finish.
+    pdf_arts: list[dict[str, Any]] = []
     if canvass_pdf_acc:
         pdf_arts = _flush_canvass_pdf_accumulator(
             canvass_pdf_acc,
@@ -4101,13 +4499,71 @@ def run_chunked_normalization(
             bucket=bucket,
             upload=upload,
             keep_local=keep_local,
-            resume=resume,
+            resume=resume or only_stale,
         )
         all_artifacts.extend(pdf_arts)
+
+    # Write deferred canvass completion manifests strictly AFTER shared PDF accumulator flushes.
+    if can_write_local_manifest and pdf_arts:
+        pdf_arts_by_key = {str(a["silver_r2_key"]): a for a in pdf_arts}
+        sum_art = pdf_arts_by_key.get("silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet")
+        tbl_art = pdf_arts_by_key.get("silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet")
+        handled_manifest_paths: set[Path] = set()
+        for archive, rep, raw_sha256, has_pdf_tables in pending_canvass_manifests:
+            manifest_arts = list(rep.get("artifacts") or [])
+            if sum_art is not None:
+                manifest_arts.append(sum_art)
+            if has_pdf_tables and tbl_art is not None:
+                manifest_arts.append(tbl_art)
+            written_mp = _write_chunked_completion_manifest(
+                archive,
+                stage_dir=stage_dir,
+                part_shas=_archive_part_sha_map(archive),
+                artifacts=manifest_arts,
+                processed_members=int(rep.get("processed_members") or 0),
+                skipped_members=int(rep.get("skipped_members") or 0),
+                skipped_members_by_reason=dict(rep.get("skipped_members_by_reason") or {}),
+                reassembled_sha256=raw_sha256,
+            )
+            if written_mp is not None:
+                handled_manifest_paths.add(written_mp.resolve())
+        # Refresh resumed canvass manifests whose shared PDF accumulator parquet legitimately grew.
+        for archive, old_manifest in resumed_canvass_shared:
+            refreshed_arts = list(old_manifest.get("artifacts") or [])
+            written_mp = _write_chunked_completion_manifest(
+                archive,
+                stage_dir=stage_dir,
+                part_shas=_archive_part_sha_map(archive),
+                artifacts=refreshed_arts,
+                processed_members=int(old_manifest.get("processed_members") or 0),
+                skipped_members=int(old_manifest.get("skipped_members") or 0),
+                skipped_members_by_reason=dict(old_manifest.get("skipped_members_by_reason") or {}),
+                reassembled_sha256=str(
+                    (old_manifest.get("extra_meta") or {}).get("reassembled_sha256") or ""
+                ),
+            )
+            if written_mp is not None:
+                handled_manifest_paths.add(written_mp.resolve())
+        # Also refresh untouched sibling canvass manifests during selective replay so they aren't
+        # falsely invalidated when the shared PDF Parquet grows with another cluster/archive.
+        if resume or only_stale:
+            _refresh_untouched_shared_canvass_manifests(
+                stage_dir,
+                silver_root=silver_root,
+                flushed_pdf_keys=set(pdf_arts_by_key.keys()) & _SHARED_CANVASS_PDF_KEYS,
+                already_handled_paths=handled_manifest_paths,
+            )
 
     # Deduplicate artifact listing by silver_r2_key (preserving latest).
     dedup_arts = {a["silver_r2_key"]: a for a in all_artifacts}
     final_artifacts = [dedup_arts[k] for k in sorted(dedup_arts.keys())]
+
+    skipped_members_totals: Counter[str] = Counter()
+    for rep in archive_reports:
+        by_reason = rep.get("skipped_members_by_reason")
+        if isinstance(by_reason, Mapping):
+            for rk, rv in by_reason.items():
+                skipped_members_totals[str(rk)] += int(rv)
 
     catalog = {
         "schema_version": "eavs_chunked_silver_catalog.v1",
@@ -4131,6 +4587,9 @@ def run_chunked_normalization(
             "excluded_by_reason": dict(
                 Counter(str(e["reason"]).split(":", 1)[0] for e in excluded)
             ),
+            "skipped_members_by_reason": {
+                k: skipped_members_totals[k] for k in sorted(skipped_members_totals)
+            },
         },
         "artifacts": final_artifacts,
         "archives": archive_reports,
