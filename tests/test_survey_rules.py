@@ -281,8 +281,28 @@ ITEMS = re.findall(r"(\w+) AS survey_count, original_(\w+) AS", DIFFERENCES)
             UPDATE survey_originals SET "Year" = 2018""",
             [],
         ),
-        # An empty count and a 0 are the same answer.
-        ("UPDATE survey_originals SET notices = 0", []),
+        # An empty count isn't a 0: the office gave no answer.
+        ("UPDATE survey_originals SET notices = 0", [(2024, "AL", "notices", 2, "AUTAUGA")]),
+        # We put the ballots on their own rows, and the list of changes has what both federal files say.
+        (
+            """INSERT INTO survey_changed_values
+              SELECT eavs_row_id, 'turnout_tot', 15 - ballots FROM survey_counts;
+            UPDATE survey_originals SET ballots = 15 - ballots""",
+            [],
+        ),
+        # The list of changes has another filed number, so it doesn't explain this one.
+        (
+            """INSERT INTO survey_changed_values
+              SELECT eavs_row_id, 'turnout_tot', 15 - ballots FROM survey_counts;
+            UPDATE survey_originals SET ballots = 77""",
+            [(2024, "AL", "ballots", 2, "AUTAUGA")],
+        ),
+        # An answer about one count leaves the others.
+        (
+            """UPDATE survey_counts SET ballots = 15 - ballots;
+            INSERT INTO survey_answers VALUES ('same_as_original.notices', 'AL', 'all', '2024')""",
+            [(2024, "AL", "ballots", 2, "AUTAUGA")],
+        ),
         (
             """UPDATE survey_counts SET ballots = 15 - ballots;
             INSERT INTO survey_answers VALUES ('same_as_original', 'AL', 'all', '2024')""",
@@ -317,6 +337,7 @@ def test_a_count_that_differs_from_the_original_is_found(change, found):
             {", ".join(f"{count} AS {item}" for count, item in ITEMS)}
           FROM survey_counts;
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_changed_values (eavs_row_id VARCHAR, question VARCHAR, filed_number DOUBLE);
         CREATE TABLE survey_place_codes AS
           SELECT eavs_row_id, left(split_part(eavs_row_id, '|', 3), 5) AS place_id FROM survey_counts;
         {change};
@@ -546,3 +567,122 @@ def test_a_missing_answer_is_no_contradiction():
     con = survey([STEADY | {"turnout_ev": None, "regist_inctv": None, "mail_trans_tot": 0}], [])
     con.execute(f"CREATE TABLE survey_contradictions AS {CONTRADICTIONS}")
     assert wrong_rows(con, "survey_contradictions") == []
+
+
+QUESTIONS = ("regist_tot", "turnout_tot", "scanner_num")
+
+
+def numbers_of_a_state(change: str) -> duckdb.DuckDBPyConnection:
+    """Forty offices of one state in eight surveys, with a mistake planted in 2012."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    # Sizes jump from office to office. The codes don't follow the names, as with "ST." and "SAINT".
+    con.execute(f"""
+        CREATE TABLE offices AS
+          SELECT place, round(exp(6 + place * place * 7 % 41 / 8.0)) AS voters, place * 7 % 40 + 1 AS by_code,
+            'OFFICE ' || lpad(CAST(place AS VARCHAR), 2, '0') AS office_name
+          FROM range(40) AS list (place);
+        CREATE TABLE survey_numbers AS
+          SELECT concat_ws('|', survey_year, 'AL', lpad(CAST(by_code AS VARCHAR), 5, '0'), office_name, '1') AS eavs_row_id,
+            question, survey_year, place, by_code,
+            round(voters / (1 + question_number * 0.7) * (1 + (place * 13 + survey_year) % 7 / 100.0)) AS number
+          FROM offices, (SELECT unnest([2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022]) AS survey_year),
+            (SELECT unnest({list(QUESTIONS)}) AS question, unnest(range({len(QUESTIONS)})) AS question_number);
+        CREATE TABLE as_filed AS SELECT * FROM survey_numbers;
+        {change};
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)""")
+    for table in (
+        "survey_usual_numbers",
+        "survey_slipped_rows",
+        "survey_traded_rows",
+        "survey_mixed_lists",
+    ):
+        con.execute(f"CREATE TABLE {table} AS {(HERE / f'{table}.sql').read_text()}")
+    return con
+
+
+SLIPPED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
+  WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
+    AND survey_numbers.question = 'turnout_tot' AND survey_numbers.place BETWEEN 10 AND 30
+    AND other.place = survey_numbers.place + 2"""
+TRADED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
+  WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
+    AND survey_numbers.place IN (4, 7) AND other.place = 11 - survey_numbers.place"""
+MIXED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
+  WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
+    AND survey_numbers.question = 'scanner_num' AND other.place = survey_numbers.by_code - 1"""
+
+
+def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
+    rules = ("survey_slipped_rows", "survey_traded_rows", "survey_mixed_lists")
+    con = numbers_of_a_state("SELECT 1")
+    assert [wrong_rows(con, rule) for rule in rules] == [[], [], []]
+
+    [slip] = wrong_rows(numbers_of_a_state(SLIPPED), "survey_slipped_rows")
+    # The numbers that office 10 usually has are now two rows up.
+    assert slip[:5] == (2012, "AL", "turnout_tot", "name", -2)
+
+    [trade] = wrong_rows(numbers_of_a_state(TRADED), "survey_traded_rows")
+    assert sorted(row.split("|")[3] for row in trade[:2]) == ["OFFICE 04", "OFFICE 07"]
+    assert trade[2] == len(QUESTIONS)
+
+    mixes = wrong_rows(numbers_of_a_state(MIXED), "survey_mixed_lists")
+    assert {mix[:3] for mix in mixes} == {(2012, "AL", "scanner_num")}
+    mix = max(mixes, key=lambda found: found[-1])
+    assert mix[:4] == (2012, "AL", "scanner_num", "name")
+
+
+@pytest.mark.parametrize(
+    ("mistake", "table", "answer"),
+    [
+        (SLIPPED, "survey_slipped_rows", "numbers_on_their_own_row.turnout_tot"),
+        (MIXED, "survey_mixed_lists", "list_in_one_order.scanner_num"),
+    ],
+)
+def test_a_written_reason_counts_only_for_its_own_year(mistake, table, answer):
+    con = numbers_of_a_state(mistake)
+    query = (HERE / f"{table}.sql").read_text()
+    for year, found in (("2010", True), ("2012", False)):
+        con.execute(f"INSERT INTO survey_answers VALUES ('{answer}', 'AL', 'all', '{year}')")
+        con.execute(f"CREATE OR REPLACE TABLE {table} AS {query}")
+        assert bool(wrong_rows(con, table)) == found
+
+
+@pytest.mark.parametrize(
+    ("change", "found"),
+    [
+        ("SELECT 1", []),
+        # Two offices have each other's active voters. The state's sum stays right.
+        (
+            "UPDATE survey_numbers SET number = 1300 - number WHERE question = 'regist_actv'",
+            ["A", "B"],
+        ),
+        # One office that doesn't add up is its own mistake, not a trade.
+        (
+            "UPDATE survey_numbers SET number = 1 WHERE question = 'regist_actv' AND office = 'A'",
+            [],
+        ),
+    ],
+)
+def test_totals_that_miss_their_parts_and_cancel_out_are_found(change, found):
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE survey_numbers AS SELECT '2012|AL|0000' || office || '|' || office || '|1' AS eavs_row_id, * FROM (VALUES
+          ('A', 'regist_tot', 550), ('A', 'regist_actv', 500), ('A', 'regist_inctv', 50),
+          ('B', 'regist_tot', 900), ('B', 'regist_actv', 800), ('B', 'regist_inctv', 100)) AS n (office, question, number);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        {change};
+        CREATE TABLE survey_sums AS {(HERE / "survey_sums.sql").read_text()}""")
+    assert sorted(row[2] for row in wrong_rows(con, "survey_sums")) == found
+
+
+def test_small_leads_count_when_many_questions_have_the_same_one():
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE survey_slipped_rows AS
+      SELECT 'question ' || question AS question, state AS "State_Abbr", 2018 AS "Year", 'name' AS sorted_by,
+        1 AS rows_away, 25 AS fit, 15 AS next_best, false AS answered
+      FROM (VALUES ('CT', 7), ('WI', 6)) AS s (state, questions), range(7) AS q (question) WHERE question < questions""")
+    assert wrong_rows(con, "survey_slipped_rows") == []
+    assert wrong_rows(con, "survey_slipped_rows", 1) == [(2018, "CT", "name", 1, 7, 70)]

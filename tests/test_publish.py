@@ -298,13 +298,15 @@ def test_plain_words_are_sentences_and_replace_each_text_once():
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
     words = json.loads((publish.ROOT / "wording.json").read_text())
     sources = json.loads((publish.ROOT / "publishers.json").read_text())
-    published = publish.CONTRACTS.keys()
+    # A survey file that eavs_clc makes can have its contract, and so its name, in `sources/`.
+    added = json.loads((publish.ROOT / "catalog.json").read_text())["added"]
+    published = publish.CONTRACTS.keys() | added.keys()
     assert published <= words.keys()
     for name, entry in words.items():
         assert ("title" in entry) != (name in published), name
         assert entry["limitations"] and all("\n" not in line for line in entry["limitations"]), name
         assert entry["publishers"], name
-    built = {json.loads(path.read_text())["name"] for path in publish.CONTRACTS.values()}
+    built = {publish.public_contract(name)["name"] for name in published}
     titles = [entry["title"] for entry in words.values() if "title" in entry]
     assert len(set(titles) | built) == len(titles) + len(built)
     named = {key for entry in words.values() for key in entry["publishers"]}
@@ -539,7 +541,11 @@ def test_the_survey_checks_must_read_the_file_that_is_released():
     address = f"{publish.SITE}/data/objects/new/timeseries.parquet"
     new = [[{"url": address, "sha256": "new"}]]
     lines = publish.old_sources(new, read)
-    assert [line.split(":")[0] for line in lines] == ["the answer tables", "survey_counts.json"]
+    assert [line.split(":")[0] for line in lines] == [
+        "the answer tables",
+        "survey_counts.json",
+        "survey_numbers.json",
+    ]
 
 
 def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():

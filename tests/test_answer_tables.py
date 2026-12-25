@@ -237,7 +237,7 @@ def test_poll_workers_that_follow_a_formula_are_no_count():
     con = duckdb.connect()
     # Alabama files 6 for each precinct, but for one county. Alaska files 3 for each polling place.
     # Arizona counts, and Delaware has too few places to tell.
-    con.execute("""CREATE TABLE filed AS
+    con.execute("""CREATE TABLE timeseries AS
         SELECT 2024 AS "Year", state AS "State_Abbr", number AS precinct_tot, 2 * number AS pollplace_ed_tot, NULL AS pollplace_tot,
                CASE state WHEN 'AL' THEN 6 * number + CASE WHEN number = 50 THEN 1 ELSE 0 END
                  WHEN 'AZ' THEN 6 * number + number % 4 ELSE 6 * number END AS pworker_tot
@@ -289,7 +289,8 @@ def test_a_polling_place_is_in_the_county_its_list_names():
     assert found == [("23005", 2, None, None), ("23009", 9, 0, 0), ("23019", 3, 0, 0.33)]
 
 
-def test_a_zero_in_2006_is_no_answer():
+def test_a_zero_in_2006_is_an_answer():
+    # eavs_clc has emptied the zeros that stood for no answer, and lists them in `survey_changed_values`.
     office = {
         "place": "01001",
         "Year": 2006,
@@ -299,7 +300,7 @@ def test_a_zero_in_2006_is_no_answer():
     }
     office |= {"remov_moved": 40, "remov_novote": 0}
     con = answer_tables([office])
-    assert con.sql("SELECT remov_moved, remov_novote FROM jurisdictions").fetchall() == [(40, None)]
+    assert con.sql("SELECT remov_moved, remov_novote FROM jurisdictions").fetchall() == [(40, 0)]
 
 
 def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch):

@@ -33,7 +33,7 @@ places_still_there,mart_8_cd_rollups_cvr_forensics,2024,UT,4901,"The federal sur
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,CA,0633,Left out on purpose. San Bernardino County took far fewer people off its list than usual.
 places_still_there,mart_8_cd_rollups_cvr_forensics,2024,TX,4816,"Left out on purpose. El Paso County's ballots are 14,000 above its votes for president."
 state_total_fits,mart_4_polling_access_voter_exp,2004,UT,eavs_turnout_ed,Only five of 29 counties have a count above 0.
-state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
+state_total_fits,mart_4_polling_access_voter_exp,2004 2006 2008 2012 2014,WA,eavs_turnout_ed eavs_pworker_tot,"Counties moved to voting by mail between 2004 and 2011, so voters and workers at polling places fell."
 state_total_fits,mart_2_mail_rejection_lost_votes,2004 2010,GA,eavs_mail_rej_tot,"Only 34 of 159 counties report any rejected ballots in 2010, and 134 do in 2004."
 state_total_fits,mart_3_list_maintenance_policy,2006,AZ,eavs_confnotc_tot,"As all 15 counties filed it. Counts rose to 394,317 in 2008."
 state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_tot,Wrong in the federal survey file. It has only a small part of the ballots cast.
@@ -144,3 +144,5 @@ counties_fit_state,mart_3_list_maintenance_policy mart_4_polling_access_voter_ex
 counties_fit_state,mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2022,CT,eavs_turnout_tot,"Three regions with a town whose ballots are wrong are left out. The towns are a small part of the state, so its total stays."
 counties_fit_state,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2004,NY,eavs_regist_tot eavs_regist_actv eavs_turnout_tot,"New York City's five counties share one row in the survey, so they have no numbers of their own."
 counties_fit_state,mart_3_list_maintenance_policy mart_4_polling_access_voter_exp mart_6_governance_finance_shocks mart_7_equity_disability_tribal_litigation,2024,CT,eavs_regist_tot eavs_regist_actv eavs_turnout_tot,"Regions with a town whose counts are wrong are left out, such as the Capitol region for Somers and East Hartford. The towns are a small part of the state, so its total stays."
+state_total_fits,mart_4_polling_access_voter_exp,2006,GA KY OH,eavs_turnout_ev,The counties filed 0 early voters. The federal file for 2006 alone has the same zeros.
+state_total_fits,mart_4_polling_access_voter_exp,2010,NE,eavs_turnout_ev,"Only one of 93 counties gave a number, 99."

@@ -16,9 +16,9 @@
       "name": "survey_differences",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_differences.sql", "from": ["survey_counts", "survey_originals", "survey_place_codes", "survey_answers"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_differences.sql", "from": ["survey_counts", "survey_originals", "survey_place_codes", "survey_changed_values", "survey_answers"]}}],
       "quality": [
-        {"id": "same_as_original", "description": "The survey's 2004 to 2024 file and the file published for each election give a place the same count. A difference means that one of them put the count on another place's row, or that a state filed again.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", item, count(*) AS offices, min(office_name) AS first_office FROM ${object} WHERE NOT answered GROUP BY \"Year\", \"State_Abbr\", item) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "same_as_original", "description": "The survey's 2004 to 2024 file and the file published for each election give a place the same count, or none. A difference that isn't in our list of changed values means that one of them put the count on another place's row, or that a state filed again.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", item, count(*) AS offices, min(office_name) AS first_office FROM ${object} WHERE NOT answered AND NOT we_changed_it GROUP BY \"Year\", \"State_Abbr\", item) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
         {"id": "in_original", "description": "The file published for each election has at least 90% of a state's offices. The other rule can't see an office that it doesn't have.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT counts.\"Year\", counts.\"State_Abbr\", count(*) AS offices, count(original.survey_code) AS found FROM survey_counts counts LEFT JOIN survey_originals original ON original.\"Year\" = counts.\"Year\" AND original.survey_code = lpad(split_part(counts.eavs_row_id, '|', 3), 10, '0') WHERE counts.\"Year\" >= 2010 AND NOT EXISTS (SELECT 1 FROM survey_answers answer WHERE answer.rule = 'in_original' AND answer.\"State_Abbr\" = counts.\"State_Abbr\" AND answer.years = CAST(counts.\"Year\" AS VARCHAR)) GROUP BY counts.\"Year\", counts.\"State_Abbr\" HAVING count(original.survey_code) < 0.9 * count(*)) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_counts", "survey_originals", "survey_answers"]}}]}
       ],
       "properties": [
@@ -27,8 +27,9 @@
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
         {"name": "office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name, as the survey spells it."},
-        {"name": "survey_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in the table that eavs_clc publishes, or 0 when it has none.", "required": true},
-        {"name": "original_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in the year's own file, or 0 when it has none.", "required": true},
+        {"name": "survey_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in our survey table. Empty when it has none."},
+        {"name": "original_count", "logicalType": "number", "physicalType": "Float64", "description": "The count in the year's own file. Empty when it has none."},
+        {"name": "we_changed_it", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_changed_values` says why our count isn't the filed one.", "required": true},
         {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why the state's counts differ in that year.", "required": true}
       ]
     }

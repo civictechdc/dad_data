@@ -1,0 +1,78 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_usual_numbers",
+  "version": "1.0.0",
+  "name": "What each election office usually answers",
+  "status": "active",
+  "description": {
+    "purpose": "Each number in the federal election survey next to what the same office gave in its other years. Both are measured against the state's typical office in that year, so a year with more of everything stays comparable.",
+    "limitations": "Only for questions that at least ten offices of the state answered with more than 0 that year."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_usual_numbers",
+      "name": "survey_usual_numbers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_usual_numbers.sql",
+            "from": [
+              "survey_numbers"
+            ]
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "size",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The natural logarithm of the number and a half, minus the same for the state's middle office that year. 0.7 is about twice the middle office.",
+          "required": true
+        },
+        {
+          "name": "usual_size",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The middle of the same office's sizes in its other years. Empty when it has fewer than two."
+        },
+        {
+          "name": "above_zero",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the office gave a number above 0.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
