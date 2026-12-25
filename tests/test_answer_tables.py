@@ -427,12 +427,22 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     columns = ", ".join(
         f"NULL::DOUBLE AS {name}"
         for name in questions
-        if name not in ("turnout_tot", "turnout_mail", "turnout_allmail", "mail_ret", "mail_count")
+        if name
+        not in (
+            "turnout_tot",
+            "turnout_mail",
+            "turnout_allmail",
+            "mail_ret",
+            "mail_count",
+            "pollplace_ed_tot",
+        )
     )
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
     # office 1 gave 50,000 in 2012, office 2 gave 3 in 2014 and is marked as inconsistent,
     # and in 2016 three offices gave ten times as many, so the whole state did something else.
     # In 2018 office 8 got 4 mail ballots back and counted 300, so the 4 is wrong and not unusual.
+    # In 2020 office 9 counted 9 of the 609 it got back, and office 10 has voters and no polling
+    # places.
     # In 2020 offices 6 and 7 gave no mail voters, but office 6 has them under the question for
     # elections by mail.
     con.execute(f"""
@@ -445,9 +455,12 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
                ELSE 1000 + o END AS turnout_tot,
           CASE WHEN o IN (6, 7) AND y = 2020 THEN 0 ELSE 500 + o END AS turnout_mail,
           CASE WHEN o = 6 AND y = 2020 THEN 800 END AS turnout_allmail,
-          CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4 ELSE 600 + o END AS mail_ret,
-          CASE WHEN o = 8 AND y = 2018 THEN 300 END AS mail_count, {columns}
+          CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
+               WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
+          CASE WHEN o = 8 AND y = 2018 THEN 300 WHEN o = 9 AND y = 2020 THEN 9 END AS mail_count,
+          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot, {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
+        CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
         CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id FROM timeseries;
         CREATE TABLE survey_inconsistent_numbers AS
           SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level""")

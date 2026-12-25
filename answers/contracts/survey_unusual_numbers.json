@@ -6,7 +6,7 @@
   "name": "Survey numbers that are unusual but not proven wrong",
   "status": "active",
   "description": {
-    "purpose": "Numbers in the federal election survey that are far from what the same office reported in its other surveys, where we found nothing that shows they are wrong. Rates and totals in the other tables still count them."
+    "purpose": "Numbers in the federal election survey that are far from what the same office reported in its other surveys, where we found nothing that shows they are wrong. We didn't take them out of any other table."
   },
   "schema": [
     {

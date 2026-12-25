@@ -91,8 +91,10 @@ WITH cells AS (
 ), filed AS (
   SELECT eavs_row_id, cell['question'] AS question, cell['number'] AS number
   FROM (
-    SELECT t.eavs_row_id, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', t.$c)})) AS cell
+    SELECT t.eavs_row_id, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', t.$c)},
+      {each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)})) AS cell
     FROM timeseries t
+    JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
     JOIN (SELECT DISTINCT eavs_row_id FROM far) listed ON listed.eavs_row_id = t.eavs_row_id
   ) AS every_cell
   WHERE cell['number'] >= 0
@@ -106,21 +108,33 @@ WITH cells AS (
   HAVING max(part.number) > whole.number
     OR (totals.apart AND sum(part.number) > 1.1 * whole.number + 20)
   UNION ALL
-  -- Voters that no way of voting accounts for, in an office that says how they voted.
-  SELECT whole.eavs_row_id, 'turnout_tot', '^turnout_'
-  FROM filed whole
-  JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, '^turnout_(ed|ev|mail|allmail|uocava|prov|oth)$')
-  WHERE whole.question = 'turnout_tot'
-  GROUP BY whole.eavs_row_id, whole.number
-  HAVING max(CASE WHEN part.question = 'turnout_ed' THEN 1 ELSE 0 END) = 1 AND 1.1 * sum(part.number) + 20 < whole.number
-  UNION ALL
-  -- More mail ballots counted than voters by mail.
-  SELECT whole.eavs_row_id, 'mail_count', '^turnout_mail$'
-  FROM filed whole
-  JOIN filed part ON part.eavs_row_id = whole.eavs_row_id AND part.question IN ('turnout_mail', 'turnout_allmail')
-  WHERE whole.question = 'mail_count'
-  GROUP BY whole.eavs_row_id, whole.number
-  HAVING whole.number > 1.1 * sum(part.number) + 20
+  SELECT t.eavs_row_id, rules.total, rules.parts
+  FROM timeseries t
+  JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
+  JOIN (SELECT DISTINCT eavs_row_id FROM far) listed ON listed.eavs_row_id = t.eavs_row_id
+  CROSS JOIN (VALUES
+    ('voters_left_over', 'turnout_tot', '^turnout_'),
+    ('counted_without_voters', 'mail_count', '^turnout_mail$'),
+    ('mail_left_over', 'mail_ret', '^mail_(count|rej_tot)$'),
+    ('mail_without_voters', 'mail_ret', '^(turnout_mail|mail_rej_tot)$'),
+    ('no_polling_places', 'pollplace_tot', '^pollplace_ed_tot$')
+  ) AS rules (rule, total, parts)
+  WHERE CASE rules.rule
+    -- Voters that no way of voting accounts for, in an office that says how they voted.
+    WHEN 'voters_left_over' THEN t.turnout_ed IS NOT NULL
+      AND 1.1 * (t.turnout_ed + coalesce(t.turnout_ev, 0) + coalesce(t.turnout_mail, 0) + coalesce(t.turnout_allmail, 0)
+        + coalesce(d.turnout_uocava, 0) + coalesce(d.turnout_prov, 0) + coalesce(d.turnout_oth, 0)) + 20 < t.turnout_tot
+    -- More mail ballots counted than voters by mail.
+    WHEN 'counted_without_voters' THEN coalesce(t.turnout_mail, t.turnout_allmail) IS NOT NULL
+      AND t.mail_count > 1.1 * (coalesce(t.turnout_mail, 0) + coalesce(t.turnout_allmail, 0)) + 20
+    -- Fewer than half of the mail ballots that came back were counted or rejected.
+    WHEN 'mail_left_over' THEN 2 * (t.mail_count + coalesce(t.mail_rej_tot, 0)) < t.mail_ret
+    -- The same with voters by mail, unless the office filed some under the question for elections by mail.
+    WHEN 'mail_without_voters' THEN coalesce(t.turnout_allmail, 0) = 0 AND 2 * (t.turnout_mail + coalesce(t.mail_rej_tot, 0)) < t.mail_ret
+    -- No polling places in an office with voters, or fewer than half of its own total.
+    WHEN 'no_polling_places' THEN (least(t.pollplace_ed_tot, t.pollplace_tot) = 0 AND greatest(t.regist_tot, t.turnout_tot) > 0)
+      OR 2 * t.pollplace_ed_tot < t.pollplace_tot
+  END
 )
 SELECT j.eavs_row_id, j.question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.number, j.usual_number, j.lowest_other, j.highest_other,
        j.surveys - 1 AS other_surveys,
