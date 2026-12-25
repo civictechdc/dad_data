@@ -10,6 +10,7 @@ import tarfile
 from typing import Any
 import zipfile
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -31,11 +32,13 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
 )
 from r2_silver_intake.intake.adapters.json_structured import parse_structured_json_table
 from r2_silver_intake.intake.adapters.tabular import (
+    classify_excel_sheet_role,
     read_csv_text_strict,
     stream_tar_csv_bundle,
     strip_leading_hash_header,
 )
 from r2_silver_intake.intake.registry import normalize_col_name
+from r2_silver_intake.intake.schema_probe import probe_csv_dialect_and_header
 
 
 class _FakeR2Client:
@@ -563,3 +566,56 @@ def test_f7_ma_2row_party_subheader_and_nm_multiline_trailing_comma() -> None:
     assert mixed_stats["has_trailing_comma"] is False
     assert mixed_stats["bad_rows"] == 2
     assert len(mixed_df) == 1
+
+
+def test_c1_trailing_comma_semicolons_in_quoted_prose_prefers_comma() -> None:
+    """Short trailing-comma CSV with semicolons in quoted prose still selects comma."""
+    nm_clx_csv = (
+        "RaceID,RaceName,County,Precinct,ChoiceID,ChoiceName,Party,Votes,"
+        "TotalVotes,BallotOrder,IsWriteIn,QuestionText,RaceType\n"
+        '1,"Constitutional Amendment 1; shall property tax exemptions apply; '
+        'and replace prior wording?",Bernalillo,001,10,Yes,NP,100,150,1,N,'
+        '"Full text; clause A; clause B; clause C",CA,\n'
+        '2,"Constitutional Amendment 1; shall property tax exemptions apply; '
+        'and replace prior wording?",Santa Fe,002,11,No,NP,50,150,2,N,'
+        '"Full text; clause A; clause B; clause C",CA,\n'
+    )
+    probe = probe_csv_dialect_and_header(nm_clx_csv, r2_key="raw/nm/CLX.csv")
+    assert probe.delimiter == ","
+    assert probe.header_row_index == 0
+    assert probe.has_header is True
+    assert probe.has_trailing_comma is True
+
+    # Genuine semicolon-delimited CSV must continue selecting ";".
+    semi_csv = "State;County;Votes\nVA;Fairfax;100\nVA;Loudoun;200\n"
+    semi_probe = probe_csv_dialect_and_header(semi_csv, r2_key="raw/va/semi.csv")
+    assert semi_probe.delimiter == ";"
+
+
+def test_c2_sparse_cover_sheet_classified_doc_sheet_preserving_2col_lookup() -> None:
+    """Sparse cover/title sheet becomes doc_sheet; genuine 2-col lookup table stays data."""
+    cover_df = pd.DataFrame(
+        [
+            ["Page: 1 of 96", None, None, None, "2024-11-19 14:22:05"],
+            [None, "Statement of Votes Cast", None, None, None],
+            [None, "General Election", None, None, None],
+            [None, "Salt Lake County", None, None, None],
+            [None, "2024-11-05", None, None, None],
+            [None, "Official Final Results", None, None, None],
+            [None, "Unofficial Summary", None, None, None],
+            [None, "Clerk Division", None, None, None],
+        ]
+    )
+    assert classify_excel_sheet_role("Sheet1", cover_df) == "doc_sheet"
+
+    lookup_df = pd.DataFrame(
+        [
+            ["Code", "Label"],
+            ["DEM", "Democratic"],
+            ["REP", "Republican"],
+            ["LIB", "Libertarian"],
+            ["GRN", "Green"],
+            ["NON", "Nonpartisan"],
+        ]
+    )
+    assert classify_excel_sheet_role("PartyCodes", lookup_df) == "data"

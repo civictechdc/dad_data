@@ -358,13 +358,26 @@ def _clevercsv_scores(rows: Sequence[Sequence[str]]) -> tuple[float, float, floa
     valid = [r for r in rows if r]
     if not valid:
         return (0.0, 0.0, 0.0)
-    lengths = [len(r) for r in valid]
+
+    has_trailing_comma = (
+        len(valid) >= 2 and len(valid[0]) >= 2 and _detect_trailing_comma(valid[0], valid[1:])
+    )
+    if has_trailing_comma:
+        hdr_len = len(valid[0])
+        eval_rows: list[Sequence[str]] = [
+            r[:-1] if (idx > 0 and len(r) == hdr_len + 1 and not r[-1].strip()) else r
+            for idx, r in enumerate(valid)
+        ]
+    else:
+        eval_rows = list(valid)
+
+    lengths = [len(r) for r in eval_rows]
     counts = Counter(lengths)
     modal_len, modal_freq = counts.most_common(1)[0]
     if modal_len < 2:
         return (0.0, 0.0, 0.0)
 
-    n_rows = len(valid)
+    n_rows = len(eval_rows)
     n_distinct = len(counts)
     len_factor = (modal_len - 1) / float(modal_len)
     consistency = modal_freq / float(n_rows)
@@ -372,13 +385,26 @@ def _clevercsv_scores(rows: Sequence[Sequence[str]]) -> tuple[float, float, floa
     # N vs N+1 header/body pair collapse below a spurious 2-col delimiter.
     pattern_score = consistency * len_factor / (1.0 + 0.25 * (n_distinct - 1))
 
+    # Exclude a header-like Row 0 from column-type scoring on short tables so text column
+    # names do not dilute body homogeneity below a bogus delimiter split.
+    type_rows = (
+        eval_rows[1:]
+        if (
+            len(valid) >= 2
+            and len(valid[0]) >= 2
+            and _row_looks_header(valid[0]) > 1.5
+            and not _detect_headerless_row0(valid[0], valid[1:])
+        )
+        else eval_rows
+    )
+
     # Compute column-wise modal cell-type homogeneity across non-empty cells.
     max_cols = max(lengths)
     total_non_empty = 0
     modal_matches = 0
     for col_idx in range(max_cols):
         type_counts: Counter[str] = Counter()
-        for r in valid:
+        for r in type_rows:
             if col_idx >= len(r):
                 continue
             ctype = _classify_cell_type(r[col_idx])

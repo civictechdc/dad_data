@@ -341,6 +341,17 @@ def classify_excel_sheet_role(
     if len(populated_cols) <= 2 and len(non_empty_rows) >= 3:
         if all_vals and avg_len >= 60.0 and num_count == 0:
             return "doc_sheet"
+
+    # Sparse cover/title worksheets (e.g. a single header/timestamp line above centered title rows)
+    # are documentation sheets, while preserving genuine 2-column key-value lookup tables.
+    row_widths = [sum(1 for c in r if c) for r in non_empty_rows]
+    if (
+        1 <= len(non_empty_rows) <= 15
+        and max(row_widths) <= 2
+        and sum(1 for w in row_widths if w >= 2) <= 1
+        and num_count <= 2
+    ):
+        return "doc_sheet"
     return "data"
 
 
