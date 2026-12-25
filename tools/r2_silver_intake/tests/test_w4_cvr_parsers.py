@@ -927,3 +927,52 @@ def test_r2_2_streaming_tail_sorted_binary_csv_over_8_rows() -> None:
     no_tail = [f"{i},968,0,{100 + i},,Early,1,0\n" for i in range(1, 13)]
     with pytest.raises(ValueError, match="headerless_unlabeled_binary_cvr"):
         aggregate_cvr_delimited_lines(iter(no_tail), source_r2_key="unlabeled_big.csv")
+
+
+def test_los_alamos_shifted_dominion_4row_header_and_version_col_bound(tmp_path: Path) -> None:
+    import openpyxl
+
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        _row_is_dominion_version,
+        has_dominion_version_header_cue,
+    )
+
+    lines = [
+        ",,,Los Alamos 2021 Regular Local Election,5.4.17.5,,,,,,,,\n",
+        (
+            ",,,,,,,,,,SCHOOL BOARD MEMBER POSITION 1 (Vote For=1),"
+            "SCHOOL BOARD MEMBER POSITION 1 (Vote For=1)\n"
+        ),
+        ",,,,,,,,,,ELLEN BETH SPECTER,ANTONIO RAY JAURIGUE\n",
+        (
+            "Batch,Hampton,Hanson,CvrNumber,TabulatorNum,BatchId,"
+            "RecordId,ImprintedId,CountingGroup,BallotType,,\n"
+        ),
+        "1,40,50,1,1725,0,351725,,Early,Ballot 3 - Type 3,1,0\n",
+        "2,40,50,2,1725,0,351726,,Early,Ballot 3 - Type 3,0,1\n",
+    ]
+    assert has_dominion_version_header_cue(lines, delimiter=",") is True
+    vfmt, delim = sniff_cvr_format_from_lines(lines, r2_key="los_alamos.csv")
+    assert vfmt == "dominion_csv_4row"
+    df_csv = aggregate_dominion_4row_csv(lines, source_r2_key="raw/nm/la.csv", delimiter=delim)
+    assert int(df_csv["votes"].sum()) == 2
+    assert set(df_csv["selection_name"]) == {"ELLEN BETH SPECTER", "ANTONIO RAY JAURIGUE"}
+    assert set(df_csv["election_label"]) == {"Los Alamos 2021 Regular Local Election"}
+
+    # Full Excel round-trip matching LosAlamos-*.xlsx layout.
+    xlsx_path = tmp_path / "LosAlamos.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for ln in lines:
+        ws.append(ln.rstrip("\n").split(","))
+    wb.save(xlsx_path)
+    df_xlsx = aggregate_ess_xlsx_cvr(xlsx_path, source_r2_key="raw/nm/LosAlamos.xlsx")
+    assert int(df_xlsx["votes"].sum()) == 2
+    assert set(df_xlsx["selection_name"]) == {"ELLEN BETH SPECTER", "ANTONIO RAY JAURIGUE"}
+    assert set(df_xlsx["election_label"]) == {"Los Alamos 2021 Regular Local Election"}
+
+    # Version-like token pushed out to column index >= 10 must return False.
+    far_row = [""] * 10 + ["5.4.17.5"]
+    assert _row_is_dominion_version(far_row) is False
+    late_row = ["Banner", ""] + [""] * 8 + ["5.4.17.5"]
+    assert _row_is_dominion_version(late_row) is False

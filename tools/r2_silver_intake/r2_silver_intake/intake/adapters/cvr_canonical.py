@@ -488,12 +488,14 @@ class _DominionHeaderSpec:
 
 def _row_is_dominion_version(row: Sequence[str]) -> bool:
     """Return True when a row is a Dominion election/version banner row."""
-    non_empty = [c for c in row if _normalize_cell_ws(c)]
-    if not (1 <= len(non_empty) <= 5):
+    non_empty = [
+        (i, _normalize_cell_ws(_unwrap_excel_formula(c)))
+        for i, c in enumerate(row)
+        if _normalize_cell_ws(_unwrap_excel_formula(c))
+    ]
+    if not (1 <= len(non_empty) <= 5) or max(i for i, _ in non_empty) > 8:
         return False
-    if len(row) >= 2 and _DOMINION_VERSION_RE.match(_unwrap_excel_formula(row[1]).strip()):
-        return True
-    return False
+    return any(_DOMINION_VERSION_RE.match(v) for _, v in non_empty)
 
 
 def _row_is_dominion_versionless_banner(row: Sequence[str]) -> bool:
@@ -778,7 +780,10 @@ def _aggregate_dominion_with_spec(
         _normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_rows_map[spec.meta_idx]
     ]
 
-    eff_election = election_label or (v_row[0].strip() if v_row else "")
+    eff_election = election_label or next(
+        (c.strip() for c in v_row if c.strip() and not _DOMINION_VERSION_RE.match(c.strip())),
+        "",
+    )
     meta_norm = [c.strip().lower() for c in meta_row]
     prec_idx = next((i for i, c in enumerate(meta_norm) if "precinct" in c), None)
     btype_idx = next(
@@ -3105,13 +3110,9 @@ def has_dominion_version_header_cue(
         return False
     eff_delim = delimiter or _detect_delimiter([ln[:16_384] for ln in non_empty[:8]])
     r0 = _safe_parse_csv_prefix_line(non_empty[0], eff_delim)
-    if len(r0) < 2:
+    if not _row_is_dominion_version(r0):
         return False
-    if not _DOMINION_VERSION_RE.match(_unwrap_excel_formula(r0[1]).strip()):
-        return False
-    r0_non_empty = sum(1 for c in r0 if c.strip())
-    if r0_non_empty > 5:
-        return False
+    r0_non_empty = sum(1 for c in r0 if _normalize_cell_ws(c))
 
     parsed_after = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty[1:6]]
     if not parsed_after:
