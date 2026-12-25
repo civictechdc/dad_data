@@ -1,0 +1,114 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_unanswered_numbers",
+  "version": "1.0.0",
+  "name": "Survey numbers that we read as no answer",
+  "status": "active",
+  "description": {
+    "purpose": "Every number in the federal election survey that our tables read as no answer, as it was filed, with the reason. Most are a 0 in a place where 0 can't be the real count."
+  },
+  "schema": [
+    {
+      "id": "survey_unanswered_numbers",
+      "name": "survey_unanswered_numbers",
+      "physicalName": "survey_unanswered_numbers.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One number that a local election office reported in one election year.",
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey table's name for the question, such as turnout_tot for ballots cast.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "place_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The place's Census code. Empty where the office has none."
+        },
+        {
+          "name": "place_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "filed_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number as the survey has it. The answer tables have an empty cell instead.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "reason",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`whole_state` when nearly every office in the state has 0, `parts_above_zero` when a total is 0 but one of its parts isn't, `other_numbers` when the office's other numbers rule out the 0, `above_total` when the reasons for removals add up to more than the removals, and `legal_minimum` when nearly all of a state's offices report the same number of poll workers for each precinct or polling place.",
+          "required": true
+        },
+        {
+          "name": "evidence",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Why we read the number as no answer, with the numbers that show it.",
+          "required": true
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 10000,
+          "description": "At least 10,000 rows."
+        },
+        {
+          "id": "known_reasons",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE reason NOT IN ('whole_state', 'parts_above_zero', 'other_numbers', 'above_total', 'legal_minimum') OR (filed_number <> 0 AND reason NOT IN ('above_total', 'legal_minimum'))",
+          "mustBe": 0,
+          "description": "The reason is a known word, and only a 0 is read as no answer because of other numbers."
+        }
+      ]
+    }
+  ]
+}

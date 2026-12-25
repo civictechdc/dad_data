@@ -1,7 +1,7 @@
 import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, listOf, reasonsFor, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { partialNote, showCount, showMetric, whyMissing } from './missing.js';
-import { addUp, filedCounts, isChecked, isRateKey, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
-import { changedInCounty, changedInState, changedInTown } from './changed-numbers.js';
+import { addUp, filedCounts, isChecked, isRateKey, kindOf, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Office, type RateKey } from './offices.js';
+import { changedInCounty, changedInState, changedInTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
 import { oncePerLawsuit } from './lawsuits.js';
@@ -497,12 +497,15 @@ export interface CoreStoreTableInputs {
   /** Rows of the survey table with every rejection reason, for `mailReasonsYear`. */
   mailReasonRows?: Array<Record<string, any>>;
   mailReasonsYear?: number;
+  /** Survey numbers that the answer tables read as no answer. */
+  unanswered?: Array<Record<string, any>>;
   errataRows?: Array<Record<string, string>>;
   ericTimeline?: Array<Record<string, string>>;
 }
 
 /** Reads the survey's rows, and marks each office's numbers that are known to be wrong. */
-function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string, string>): Office[] {
+function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string, string>, unanswered: Array<Record<string, any>>): Office[] {
+  const noAnswer = unansweredCounts(unanswered);
   const sameOffice = new Map<string, Office[]>();
   const offices = rows.flatMap((r): Office[] => {
     const year = cleanNumeric(r.Year);
@@ -512,14 +515,17 @@ function readOffices(rows: Array<Record<string, any>>, townCounties: Map<string,
     const name = str(r.Jurisdiction_Name);
     const code = str(r.FIPSCode) || (inCounty ?? '');
     const { official, ...wrong } = heldBackForOffice(year, stateAbbr, str(r.FIPSCode) || name);
+    const surveyRow = `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`;
     const survey = readCounts(r);
+    // A number that is also listed as inconsistent keeps its own box, which shows it as filed.
+    for (const count of noAnswer.get(surveyRow) ?? []) if (!wrong.held.has(kindOf(count))) survey[count] = null;
     const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const office: Office = {
       ...counts,
       year,
       stateAbbr,
       code,
-      surveyRow: `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`,
+      surveyRow,
       name: formatVcuDisplayName(name, { stateAbbr }).replace(/ - .* County$/, ''),
       countyFips: townCounties.get(`${year}:${stateAbbr}:${code}`) ?? inCounty,
       statewide: !inCounty && /^\d\d0*$/.test(code),
@@ -664,6 +670,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   const waits = inputs.waits ?? [];
   const pollShocks = inputs.pollShocks ?? [];
   const languageHelp = inputs.languageHelp ?? [];
+  const unanswered = inputs.unanswered ?? [];
   const equipmentYear = inputs.equipmentYear ?? 2024;
 
   const statesByAbbr = new Map<string, StateMeta>();
@@ -1166,7 +1173,7 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
 
   // The town table knows a town's own county where the survey lists it under another town's code.
   const townCounties = new Map(vcuRows.flatMap((v, i) => (v.primaryCountyFips ? [[`${v.year}:${v.stateAbbr}:${townTables[i]!.code}`, v.primaryCountyFips] as const] : [])));
-  const offices = readOffices(timeseries, townCounties);
+  const offices = readOffices(timeseries, townCounties, unanswered);
   const officesByStateYear = new Map<string, Office[]>();
   const officesByCounty = new Map<string, Office[]>();
   const officeByCode = new Map<string, Office>();
@@ -1354,6 +1361,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       mart6,
       pollShocks,
       languageHelp,
+      unanswered,
     ] = await Promise.all([
       loadParquetTable('dim-state', [...PARQUET_TABLE_COLUMNS['dim-state']]),
       loadParquetTable('dim-county-2022', [...PARQUET_TABLE_COLUMNS['dim-county-2022']]),
@@ -1377,6 +1385,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       loadOptionalParquetTable('mart-6-governance-finance-shocks', [...PARQUET_TABLE_COLUMNS['mart-6-governance-finance-shocks']]),
       loadParquetTable('county-polling-shock-features', [...PARQUET_TABLE_COLUMNS['county-polling-shock-features']]),
       loadParquetTable('vra-sec203', [...PARQUET_TABLE_COLUMNS['vra-sec203']]),
+      loadOptionalParquetTable('survey-unanswered-numbers', ['eavs_row_id', 'question'], SITE_QUESTIONS),
     ]);
 
     const mailReasonsYear = Math.max(...mart2.map((r) => cleanNumeric(r.Year) ?? 0));
@@ -1407,6 +1416,7 @@ export async function getCoreStore(): Promise<CoreStore> {
       waits,
       pollShocks,
       languageHelp,
+      unanswered,
       mailReasonRows,
       mailReasonsYear,
     });
