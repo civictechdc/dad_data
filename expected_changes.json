@@ -59,7 +59,7 @@
   },
   "mart_2_mail_rejection_lost_votes": {
     "base": "9df8db2a8ad6b203f25fca7aa5fbfa79dac2e7b12919e3d10feaf530c265c23e",
-    "file": "896d660ccfbd67b1d4984e3c32fe875aab602fc01ca08213343e7f6ceab488bb",
+    "file": "2fdd04ce0581405b80af64440f5008ad224605197fab6dde00c33f93a55ccac7",
     "accept": [
       {"rule": "IMPACT-DATA-ZERO", "column": "eavs_mail_rej_late", "group": {"State_Abbr": "OR", "Year": 2006}, "reason": "2006: The federal file with all the years has nothing where an office gave 0 in 2006. The federal file for 2006 alone has the 0, so these zeros are back."},
       {"rule": "IMPACT-DATA-FILLED", "column": "eavs_mail_rej_late", "group": {"State_Abbr": "OR", "Year": 2006}, "reason": "2006: The federal file with all the years has nothing where an office gave 0 in 2006. The federal file for 2006 alone has the 0, so these zeros are back."},
@@ -108,7 +108,7 @@
   },
   "mart_3_list_maintenance_policy": {
     "base": "7c070fd23cd4a30a8f2f674dc2992e9a9f2102d12ca9064710745d5f7bf7f569",
-    "file": "b31818e46f21e55eda160a7ba0d3625562ae7aa8441351b1daac8449f2d75fb9",
+    "file": "fa9503bbfd330cc5b6809b7c8abfeb5a5b4b4cba63cb4bf35781205d34dfe1ac",
     "accept": [
       {"rule": "IMPACT-DATA-ZERO", "column": "is_partial_county_reporting", "group": {"State_Abbr": "CT", "Year": 2018}, "reason": "2018: The label says how much of the county is in its totals. West Hartford's reasons for taking voters off the list fit its total again, so every town of the county is counted."},
       {"rule": "IMPACT-DATA-SHIFT", "column": "is_partial_county_reporting", "group": {"State_Abbr": "CT", "Year": 2018}, "reason": "2018: The label says how much of the county is in its totals. West Hartford's reasons for taking voters off the list fit its total again, so every town of the county is counted."},
@@ -223,7 +223,7 @@
   },
   "mart_4_polling_access_voter_exp": {
     "base": "0b9b0597d61c07e3eaaf70480a31fd1ce5fa209a36becab13d45c8e8d5f47e32",
-    "file": "042445321c811389d59c926ebff87933c8f3eebade7b5148799d85916a81262c",
+    "file": "514b5025671ed03d8d59c80a060b1f60f20d8b7139689868503e9dc384b06f67",
     "accept": [
       {"rule": "IMPACT-DATA-SHIFT", "column": "is_partial_county_reporting", "group": {"State_Abbr": "ME", "Year": 2016}, "reason": "2016: The label says how much of the county is in its totals. Some places gave 0 ballots, which is read as no answer, and 0 poll workers. That 0 is read as no answer now too, so the county is known to be partly answered."},
       {"rule": "IMPACT-DATA-SHIFT", "column": "is_partial_county_reporting", "group": {"State_Abbr": "ME", "Year": 2020}, "reason": "2020: The label says how much of the county is in its totals. Some places gave 0 ballots, which is read as no answer, and 0 poll workers. That 0 is read as no answer now too, so the county is known to be partly answered."},
@@ -291,7 +291,7 @@
   },
   "mart_6_governance_finance_shocks": {
     "base": "6661420126a27d75d17e64b881d61b7eee56602512b98a852a35b4f25f144119",
-    "file": "6bc2d638065029f39c397ad80e7369785d92d86b8a73cfb9b54109f530f3539a",
+    "file": "074b5041424aadf858ea98e9a4534d1b26d3b19ec6f21b05b889e5c772e847e0",
     "accept": [
       {"rule": "IMPACT-DATA-CHANGED", "column": "eavs_turnout_tot", "group": {"State_Abbr": "CT", "Year": 2018}, "reason": "2018: The federal file worked the ballots of 9 towns from East Granby to Easton out from other answers, some of which stood on another place's row. It is added up again from the place's own answers. No town changes by more than 15 ballots."},
       {"rule": "IMPACT-DATA-CHANGED", "column": "eavs_turnout_tot", "group": {"State_Abbr": "NY", "Year": 2018}, "reason": "2018: The federal file worked the ballots of six counties from St. Lawrence to Seneca out from other answers, some of which stood on another place's row. It is added up again from the place's own answers. St. Lawrence County has 31,412 ballots instead of 34,799."},
@@ -311,7 +311,7 @@
   },
   "mart_7_equity_disability_tribal_litigation": {
     "base": "bcfda97a677daab5ea80ef24ffb7d2527af14a9491625e78e4d316861dc11cd4",
-    "file": "b73195353d677e746e6294153d455e3b3860965cbeca199023c72a72bba9b99e",
+    "file": "81084b2b42c88fb6f73df70bfa66f3e0c354d3ff5218e25780e1c668e49f6ec6",
     "accept": [
       {"rule": "IMPACT-DATA-ZERO", "column": "eavs_prov_rej", "group": {"State_Abbr": "OR", "Year": 2006}, "reason": "2006: The federal file with all the years has nothing where an office gave 0 in 2006. The federal file for 2006 alone has the 0, so these zeros are back."},
       {"rule": "IMPACT-DATA-FILLED", "column": "eavs_prov_rej", "group": {"State_Abbr": "OR", "Year": 2006}, "reason": "2006: The federal file with all the years has nothing where an office gave 0 in 2006. The federal file for 2006 alone has the 0, so these zeros are back."},
@@ -345,7 +345,7 @@
   },
   "mart_8_cd_rollups_cvr_forensics": {
     "base": "dd74cc2c95a939fe93284fa9b3ab2a5978be7a5e6d6e27c59a8397f9c80e1747",
-    "file": "423c083837aec8cef5e16de204d7d883ea62b64cd4e7f5e1b04f37fd74d4fa13",
+    "file": "844962f10a2fcf7e4907176bc19c07fc9c013c53a671b1b72313fcfeb393a621",
     "accept": [
       {"rule": "IMPACT-DATA-ZERO", "column": "requires_manski_bounds", "group": {"State_Abbr": "NH", "Year": 2010}, "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, which changed: twenty wards in Manchester and Concord had each other's ballots. Each has its own again, so the live site's ballots left out as inconsistent are back in."},
       {"rule": "IMPACT-DATA-SHIFT", "column": "requires_manski_bounds", "group": {"State_Abbr": "NH", "Year": 2010}, "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, which changed: twenty wards in Manchester and Concord had each other's ballots. Each has its own again, so the live site's ballots left out as inconsistent are back in."},
@@ -416,7 +416,7 @@
   },
   "mart_9_vcu_jurisdictions": {
     "base": "40448852b4efe67b3810d2896bb8943fbecdcd8a1446e464bcc154482c50ac18",
-    "file": "04283bb545016cc071d47ae18d3c0db4ac28946cd747cfd704cfba2077a38ab1",
+    "file": "582984bc99c0c5d3c3eccaa61aa4f414dcc3d2911b31466c50ab51be34a3fb3d",
     "accept": [
       {"rule": "IMPACT-DATA-CHANGED", "column": "small_n_suppressed_flag", "group": {"State_Abbr": "RI", "Year": 2004}, "reason": "2004: West Greenwich and West Warwick had each other's provisional ballots in the federal file. Each has its own again: West Warwick had 114 and West Greenwich 21."},
       {"rule": "IMPACT-DATA-CHANGED", "column": "small_n_suppressed_flag", "group": {"State_Abbr": "WI", "Year": 2004}, "reason": "2004: The towns and villages named Ellsworth, La Valle and Somerset had each other's numbers in the federal file. Each has its own again: the village of Ellsworth has 1,616 ballots and the town 684."},
