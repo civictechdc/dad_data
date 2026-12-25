@@ -3,7 +3,7 @@ import test from 'node:test';
 import { computeStateMetric } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
-import { loadChanges } from './changed-numbers.js';
+import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { loadErrata } from './sources.js';
@@ -316,4 +316,20 @@ test('Every changed number belongs to an office that the site knows', async () =
     }
   }
   assert.ok(changed > 1000, `${changed} rows`);
+});
+
+test('A number that was moved and then read as no answer shows both reasons', () => {
+  const row = { eavs_row_id: '2012|ME|2301758270|PERU|1', question: 'remov_tot' };
+  const moved = [{ ...row, filed_number: 12, number: 0, reason: 'other_row', evidence: 'It sat on another row.' }];
+  const unanswered = [{ ...row, filed_number: 0, reason: 'other_numbers', evidence: 'The 0 stands for no answer.' }];
+  assert.deepEqual(mergeChanges(moved, unanswered).get('2012|ME|2301758270|PERU')?.get('removed'), {
+    filed: 12,
+    number: null,
+    reasons: ['other_row', 'other_numbers'],
+    evidence: 'It sat on another row. The 0 stands for no answer.',
+    tables: ['survey-changed-values', 'survey-unanswered-numbers'],
+  });
+  assert.deepEqual(unansweredCounts(unanswered).get('2012|ME|2301758270|PERU'), ['removed']);
+  // The file has nothing there, and neither do we.
+  assert.equal(mergeChanges([{ ...moved[0]!, filed_number: null }], unanswered).size, 0);
 });

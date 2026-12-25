@@ -511,6 +511,10 @@
   "survey_inconsistent_numbers.official_count_is_shown": [
     {"row": {"reason": "official_count", "number": 1200.0}, "wrong": {"reason": "conflicts", "number": null}}
   ],
+  "survey_unanswered_numbers.known_reasons": [
+    {"row": {"reason": "whole_state", "filed_number": 0.0}, "wrong": {"reason": "typing_mistake"}},
+    {"row": {"reason": "above_total", "filed_number": 12.0}, "wrong": {"reason": "other_numbers"}}
+  ],
   "transparency_scorecard_jurisdiction.blank_and_anomaly_of_applicable_share:fits_counts": [
     {"row": {"n_applicable": 32, "n_blank": 1, "blank_and_anomaly_of_applicable_share": 0.03125}, "wrong": {"n_applicable": -1, "n_blank": -1, "blank_and_anomaly_of_applicable_share": 0.0}}
   ],

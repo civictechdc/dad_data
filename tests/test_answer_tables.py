@@ -372,6 +372,49 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
     ]
 
 
+def test_every_number_read_as_no_answer_has_its_reason() -> None:
+    con = duckdb.connect()
+    add_functions(con, "with_commas")
+    sql = answer_sql("survey_unanswered_numbers").replace("make_array(", "list_value(")
+    sql = re.sub(
+        r"named_struct\('question', ('\w+'), 'filed', ", r"{'question': \1, 'filed': ", sql
+    )
+    numbers = sorted(set(re.findall(r"'used', j\.(\w+)\)", sql)))
+    sql = re.sub(r"'used', (j\.\w+)\)", r"'used': \1}", sql)
+    columns = ", ".join(f"{name} DOUBLE" for name in numbers)
+    con.execute(f"""
+        CREATE TABLE timeseries (eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR,
+          "Jurisdiction_Name" VARCHAR, {columns});
+        INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "Jurisdiction_Name", regist_tot,
+          remov_tot, remov_moved, mail_ret, turnout_tot, pworker_tot) VALUES
+          ('a', 2022, 'AL', 'A', 5000, 0, 12, 0, 1500, 8),
+          ('b', 2022, 'AL', 'B', 0, 10, 30, 40, 900, 0);
+        CREATE TABLE jurisdictions AS SELECT * REPLACE (
+            CASE WHEN eavs_row_id = 'a' THEN NULL ELSE remov_tot END AS remov_tot,
+            CASE WHEN eavs_row_id = 'b' THEN NULL ELSE remov_moved END AS remov_moved,
+            nullif(regist_tot, 0) AS regist_tot,
+            CASE WHEN eavs_row_id = 'a' THEN NULL ELSE pworker_tot END AS pworker_tot,
+            CASE WHEN eavs_row_id = 'b' THEN NULL ELSE mail_ret END AS mail_ret),
+          eavs_row_id = 'a' AS workers_are_minimum, eavs_row_id = 'b' AS reasons_above_total,
+          '01001' AS canonical_geo_id
+        FROM timeseries""")
+    listed = con.sql(f"""
+        SELECT eavs_row_id, question, filed_number, reason, evidence
+        FROM ({sql}) ORDER BY 1, 2""").fetchall()
+    assert [row[:4] for row in listed] == [
+        ("a", "pworker_tot", 8, "legal_minimum"),
+        ("a", "remov_tot", 0, "parts_above_zero"),
+        # Nothing explains a number above 0 that disappears, so the contract stops the build.
+        ("b", "mail_ret", 40, None),
+        ("b", "regist_tot", 0, "other_numbers"),
+        ("b", "remov_moved", 30, "above_total"),
+    ]
+    assert listed[1][4] == "The office gave 0 as the total, but one of its parts is 12."
+    assert (
+        listed[3][4] == "The office also reports 900 ballots cast, so the 0 stands for no answer."
+    )
+
+
 def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
     con = duckdb.connect()
     add_functions(con, "proportion", "completeness_tier")

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { ChangedNumbers, InconsistentNumbers } from '../../server/types';
+import type { ChangedNumbers, ChangeList, InconsistentNumbers } from '../../server/types';
 import { INCONSISTENT, splitMark } from '../../inconsistent';
 import { townPath } from '../../places';
 
@@ -67,6 +67,11 @@ export function InconsistentBox({ data }: { data: InconsistentNumbers }) {
   );
 }
 
+const LIST_LINKS: Record<ChangeList, string> = {
+  'survey-changed-values': 'Every number we changed, with the reason',
+  'survey-unanswered-numbers': 'Every number we read as no answer, with the reason',
+};
+
 /** The numbers that our tables changed: what the file has, what we use, and why. */
 export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; stateAbbr: string; year: number }) {
   return (
@@ -87,11 +92,13 @@ export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; st
           .
         </p>
       )}
-      <p className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
-        <Link className="text-[var(--blue)] underline" to="/data/survey-changed-values">
-          Every number we changed, with the reason
-        </Link>
-      </p>
+      {data.tables.map((table) => (
+        <p key={table} className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
+          <Link className="text-[var(--blue)] underline" to={`/data/${table}`}>
+            {LIST_LINKS[table]}
+          </Link>
+        </p>
+      ))}
     </details>
   );
 }

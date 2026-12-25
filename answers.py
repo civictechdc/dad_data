@@ -64,7 +64,7 @@ SQL_TYPES = {
 }
 # What says which place a row is about. The first that a table has counts.
 PLACES = ("canonical_geo_id", "FIPSCode", "cd_geoid", "county_fips_2022", "State_Abbr")
-LISTS_OF_MISTAKES = {"survey_inconsistent_numbers"}
+LISTS_OF_MISTAKES = {"survey_inconsistent_numbers", "survey_unanswered_numbers"}
 TIME_LIMIT = 30 * 60  # seconds. A build takes 2 to 5 minutes, but DocSpec has hung once.
 UNUSED = "unused_corrections"
 FINISHED = "finished.json"  # written beside the tables when all of them are built and checked
@@ -480,7 +480,7 @@ def write_check_tables(con: duckdb.DuckDBPyConnection, folder: Path) -> None:
     `numbers_by_state` adds up every column of the tables with years, by state. `values_by_place`
     holds the columns that two of them share. `elections_ago` is 0 for the newest year that has at
     least half as many rows as the fullest one, 1 for the year before it, and -1 for a later year.
-    A list of mistakes has no row for a state without any, so `survey_inconsistent_numbers` isn't in them.
+    A list of mistakes has no row for a state without any, so `LISTS_OF_MISTAKES` aren't in them.
     """
     tables = {name: contract_columns(name) for name in CONTRACTS if name not in LISTS_OF_MISTAKES}
     tables = {
