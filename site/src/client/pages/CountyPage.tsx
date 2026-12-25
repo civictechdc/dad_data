@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
 import type { CountyDetailResponse } from '../../server/types';
-import { ChangedBox, Count, InconsistentBox } from '../components/Inconsistent';
+import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -129,13 +129,13 @@ export function CountyPage() {
             <div className="dd-card p-4">
               <div className="eyebrow">Registered voters</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                <Count>{data.shown.registered}</Count>
+                <Count unusual={isUnusual(data.unusual, 'Registered voters')}>{data.shown.registered}</Count>
               </div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                <Count>{data.shown.ballots}</Count>
+                <Count unusual={isUnusual(data.unusual, 'Ballots cast')}>{data.shown.ballots}</Count>
               </div>
             </div>
             <div className="dd-card p-4">
@@ -153,6 +153,7 @@ export function CountyPage() {
           </div>
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
 
           {data.crossingCity && (

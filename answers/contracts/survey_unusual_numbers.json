@@ -1,0 +1,147 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_unusual_numbers",
+  "version": "1.0.0",
+  "name": "Survey numbers that are unusual but not proven wrong",
+  "status": "active",
+  "description": {
+    "purpose": "Numbers in the federal election survey that are far from what the same office reported in its other surveys, where we found nothing that shows they are wrong. Rates and totals in the other tables still count them."
+  },
+  "schema": [
+    {
+      "id": "survey_unusual_numbers",
+      "name": "survey_unusual_numbers",
+      "physicalName": "survey_unusual_numbers.parquet",
+      "logicalType": "object",
+      "physicalType": "parquet",
+      "dataGranularityDescription": "One number that a local election office reported in one election year.",
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey table's name for the question, such as turnout_tot for ballots cast.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "place_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The place's Census code. Empty where the office has none."
+        },
+        {
+          "name": "place_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number in the survey table.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "usual_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The middle one of the office's numbers in its other surveys.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "lowest_other",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The lowest number in the office's other surveys.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "highest_other",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The highest number in the office's other surveys.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 0
+          }
+        },
+        {
+          "name": "other_surveys",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many other surveys have a usable number of this office.",
+          "required": true,
+          "logicalTypeOptions": {
+            "minimum": 5
+          }
+        },
+        {
+          "name": "evidence",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What the office reported in its other surveys.",
+          "required": true
+        }
+      ],
+      "quality": [
+        {
+          "id": "row_count",
+          "type": "library",
+          "metric": "rowCount",
+          "mustBeGreaterOrEqualTo": 1000,
+          "description": "At least 1,000 rows."
+        },
+        {
+          "id": "far_from_the_others",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE NOT (number > 2 * highest_other OR 2 * number < lowest_other) OR usual_number NOT BETWEEN lowest_other AND highest_other",
+          "mustBe": 0,
+          "description": "Each number is less than half of the lowest or more than twice the highest of the office's other surveys."
+        }
+      ]
+    }
+  ]
+}

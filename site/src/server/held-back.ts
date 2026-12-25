@@ -19,6 +19,7 @@ export type HeldCount =
   | 'removed_not_voting'
   | 'ballots'
   | 'election_day'
+  | 'early_voting'
   | 'mail'
   | 'mail_sent'
   | 'mail_returned'
@@ -73,6 +74,7 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   removed_not_voting: ['remov_novote'],
   ballots: ['turnout_tot'],
   election_day: ['turnout_ed'],
+  early_voting: ['turnout_ev'],
   mail: ['mail_trans_tot', 'mail_ret', 'mail_rej_tot'],
   mail_sent: ['mail_trans_tot'],
   mail_returned: ['mail_ret'],
@@ -89,6 +91,7 @@ const PART_OF: Partial<Record<HeldCount, HeldCount[]>> = {
   active: ['registered'],
   removed_not_voting: ['removed'],
   election_day: ['ballots'],
+  early_voting: ['ballots'],
   mail_sent: ['mail'],
   mail_returned: ['mail'],
   mail_rejected: ['mail'],
@@ -185,6 +188,7 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   drop_boxes: 'drop boxes',
   provisional: 'rejected provisional ballots',
   election_day: 'people who voted in person on Election Day',
+  early_voting: 'people who voted early in person',
   mail_returned: 'mail ballots sent back',
   mail_rejected: 'rejected mail ballots',
   polling_places: 'polling places',

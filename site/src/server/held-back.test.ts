@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeStateMetric } from './core-store.js';
+import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
+import { loadUnusual } from './unusual-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { kindOf, type Missing } from './offices.js';
 import { loadErrata } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -221,6 +223,30 @@ test('A district rate that its county totals contradict is not shown', async () 
 test('A missing number of voters per poll worker says why', async () => {
   const label = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.measures.find((m) => m.key === 'voters_per_pollworker')!.statusLabel;
   assert.equal(await label('48001', 2012), 'Inconsistent');
+  // Navajo County, Arizona, filed 0 early voters, and Randolph County, Illinois, counted its mail voters among them.
+  for (const [fips, filed] of [['04017', '0'], ['17157', '3,739']]) {
+    assert.equal(await label(fips!, 2024), 'Inconsistent', fips);
+    const early = (await getCountyDetail(fips!, 2024))!.inconsistent!.numbers.find((n) => n.label === 'People who voted early in person');
+    assert.equal(early?.filed, filed, fips);
+  }
+});
+
+test('A county or town without voters per poll worker gets a reason that fits what it filed', async () => {
+  const store = await getCoreStore();
+  const seen: Partial<Record<Missing, number>> = {};
+  for (const c of store.countyYearMap.values()) {
+    const { missing } = getMetricFromCounty(c, 'voters_per_pollworker');
+    if (!missing) continue;
+    seen[missing] = (seen[missing] ?? 0) + 1;
+    const offices = (store.officesByStateYear.get(`${c.year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips);
+    const where = `${c.year} ${c.fips}`;
+    if (missing === 'not_reported') assert.ok(!offices.some((o) => o.pollWorkers), `${where} did file poll workers`);
+    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers), `${where} left nothing out`);
+  }
+  for (const [town, office] of store.officeOfTown) {
+    if (getMetricFromVcu(town, 'voters_per_pollworker').missing === 'not_reported') assert.ok(!office.pollWorkers, `${town.year} ${town.canonicalGeoId} did file poll workers`);
+  }
+  assert.ok(seen.not_reported! > 1000 && seen.incomplete! > 1000 && seen.inconsistent! > 1000, JSON.stringify(seen));
 });
 
 test('A state with more ballots than registered voters says how that can happen', async () => {
@@ -350,4 +376,22 @@ test('A page tells an error in numbers that it uses, even where it has nothing t
   const [inList, outside] = [await errors('05119', 2020), await errors('05001', 2020)];
   assert.ok(inList.some((text) => /provisional/i.test(text)), inList.join());
   assert.deepEqual(outside.filter((text) => /provisional/i.test(text)), []);
+});
+
+test('An unusual number that nothing contradicts is told and still used', async () => {
+  const store = await getCoreStore();
+  let told = 0;
+  for (const year of store.availableYears) {
+    const all = await loadUnusual(year);
+    const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
+    for (const office of offices) {
+      for (const u of all.get(office.surveyRow) ?? []) {
+        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        assert.ok(u.number > 2 * u.highest || 2 * u.number < u.lowest, office.surveyRow);
+        told += office[u.count] === u.number ? 1 : 0;
+      }
+    }
+  }
+  // The list is empty until the first release that has it.
+  if (store.catalog.datasets.some((d) => d.alias === 'survey-unusual-numbers')) assert.ok(told > 300, `${told} numbers`);
 });
