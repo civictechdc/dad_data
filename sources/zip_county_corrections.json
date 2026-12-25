@@ -3,11 +3,11 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:zip_county_corrections",
   "version": "1.0.0",
-  "name": "ZIP codes whose post office is in another county",
+  "name": "ZIP codes placed in a county by hand",
   "status": "active",
   "description": {
-    "purpose": "The county of a ZIP code that has only PO boxes and gets its mail from a post office in another county.",
-    "limitations": "Holds only the ZIP codes for which two other lists agree on a county and our own rule gave another: GeoNames, and the housing department's ZIP code file for the third quarter of 2026, which puts over 90% of the ZIP code there. About 90 more are in doubt, because GeoNames gives another county and the housing department has no answer."
+    "purpose": "The county of a ZIP code that has only PO boxes and gets its mail from a post office in another county, or that belonged to a closed post office and is on no list of the Postal Service or the Census Bureau any more.",
+    "limitations": "For PO boxes, holds only the ZIP codes for which two other lists agree on a county and our own rule gave another: GeoNames, and the housing department's ZIP code file for the third quarter of 2026, which puts over 90% of the ZIP code there. About 90 more are in doubt, because GeoNames gives another county and the housing department has no answer. The county of a closed post office comes from GeoNames alone."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/zip_county_corrections.csv"}],
   "servers": [
