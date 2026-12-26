@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import namedtuple
 import gzip
 import io
 import json
@@ -17,6 +18,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake import (
     SCHEMA_CATALOG_COLUMNS,
     canonical_header_sig,
@@ -1044,3 +1046,23 @@ def test_wave1a_review_p0_p1_b7_nits_regressions(tmp_path: Path) -> None:
     assert len(skipped_atom) == 1
     assert skipped_atom[0]["member"] == "bad_arlo.csv"
     assert "csv_bad_rows_exceeded" in skipped_atom[0]["reason"]
+
+
+def test_assert_disk_headroom_enforces_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify assert_disk_headroom passes >= floor and fails closed below floor."""
+    disk_usage_nt = namedtuple("usage", ("total", "used", "free"))
+    gib = 1024**3
+
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _p: disk_usage_nt(200 * gib, 160 * gib, 40 * gib)
+    )
+    assert assert_disk_headroom(tmp_path, min_free_gib=22.0) == pytest.approx(40.0)
+
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _p: disk_usage_nt(200 * gib, 190 * gib, 10 * gib)
+    )
+    with pytest.raises(RuntimeError, match="Disk headroom floor breached"):
+        assert_disk_headroom(tmp_path, min_free_gib=22.0)
