@@ -353,3 +353,45 @@ def test_extract_df_gap_meta_dropped_empty_geometry() -> None:
         "source_gaps": ["gap_a"],
         "dropped_empty_null_geometry_features": 7,
     }
+
+
+def test_duckdb_stream_tsv_rfc4180_quoting_overrides_use_quote_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """rfc4180_quoting=True disables use_quote_none even when sample TSV lines lack quotes."""
+    lines = ["county\tnote\tvotes\n"]
+    lines.extend(f"County_{i % 10}\tPlain Polling Site {i}\t{i + 1}\n" for i in range(25))
+    lines.append('Adams\t"North\t""Annex"""\t120\n')
+    tsv_bytes = "".join(lines).encode("utf-8")
+    tsv_path = tmp_path / "late_rfc4180.tsv"
+    tsv_path.write_bytes(tsv_bytes)
+    sha = hashlib.sha256(tsv_bytes).hexdigest()
+
+    captured_sql: list[str] = []
+    real_run = _runner_common.run_duckdb_json
+
+    def _spy_run(sql: str, *args: object, **kwargs: object) -> object:
+        captured_sql.append(sql)
+        return real_run(sql, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(_runner_common, "run_duckdb_json", _spy_run)
+
+    out_pq = tmp_path / "out.parquet"
+    res = duckdb_stream_csv_to_parquet(
+        tsv_path,
+        out_pq,
+        source_r2_key="raw/test/late_rfc4180.tsv",
+        source_sha256=sha,
+        delimiter="\t",
+        has_header=True,
+        rfc4180_quoting=True,
+    )
+
+    assert res.silver_rows == 26
+    assert res.bad_rows == 0
+    assert any("quote='\"'" in sql and "escape='\"'" in sql for sql in captured_sql)
+    assert all("quote=''" not in sql for sql in captured_sql)
+    tbl = pq.read_table(out_pq)
+    assert tbl.num_rows == 26
+    assert tbl.column("note").to_pylist()[-1] == 'North\t"Annex"'

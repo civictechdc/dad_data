@@ -1343,7 +1343,11 @@ def duckdb_stream_csv_to_parquet(
     else:
         eff_skip = 0
 
-    use_quote_none = eff_delim == "\t" and not sample_has_quoted_fields(head_txt, eff_delim)
+    use_quote_none = (
+        (not rfc4180_quoting)
+        and eff_delim == "\t"
+        and not sample_has_quoted_fields(head_txt, eff_delim)
+    )
 
     raw_cols = _extract_raw_columns_from_head(
         head_txt,
