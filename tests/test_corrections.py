@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import csv
+from fnmatch import fnmatch
 import json
 from pathlib import Path
 import re
@@ -162,8 +163,23 @@ def test_no_place_is_corrected_twice_for_one_column():
             continue
         key = (row["Year"], row["State_Abbr"], row["FIPSCode"], row["Jurisdiction_Name"])
         columns = set(row["columns"].split(";"))
-        assert not columns & seen[key], row
+        # A group such as turnout_* holds each of its columns.
+        twice = [
+            (new, old)
+            for new in columns
+            for old in seen[key]
+            if fnmatch(new, old) or fnmatch(old, new)
+        ]
+        assert not twice, (row["erratum_id"], key, twice)
         seen[key] |= columns
+
+
+def test_each_error_names_every_column_that_it_marks():
+    """A group marked for its total once hid thousands of numbers that no explanation spoke of."""
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    for row in read("corrections.csv"):
+        named = set(errors[row["erratum_id"]]["affected_columns"].split(";"))
+        assert set(row["columns"].split(";")) <= named, row
 
 
 def test_each_column_is_one_of_the_survey_or_names_a_group():

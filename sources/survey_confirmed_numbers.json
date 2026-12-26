@@ -1,0 +1,134 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_confirmed_numbers",
+  "version": "1.0.0",
+  "name": "Survey numbers that another section confirms",
+  "status": "active",
+  "description": {
+    "purpose": "Numbers of election offices that a second section of the federal election survey gives to the last ballot, such as the voters by mail and the mail ballots counted. It checks our own marks: a correction may not name one of two answers that agree.",
+    "limitations": "Compares six questions about mail and overseas ballots. Two answers that agree can both be wrong, for example where an office copied one from the other. Then both should be marked, or `survey_answers` says why only one is."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_confirmed_numbers",
+      "name": "survey_confirmed_numbers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_confirmed_numbers.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers",
+              "survey_place_codes"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "confirmed_numbers_stay",
+          "description": "No correction marks a number that another section of the survey confirms. Where the number is wrong all the same, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, office_name, number, confirmed_by FROM ${object} WHERE is_marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question, by the name that the survey file uses.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number that the office filed.",
+          "required": true
+        },
+        {
+          "name": "confirmed_by",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question that has the same number. For ballots that came back, it is the counted ones together with the rejected ones.",
+          "required": true
+        },
+        {
+          "name": "is_marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether a correction marks the number as wrong.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the number is wrong all the same.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
