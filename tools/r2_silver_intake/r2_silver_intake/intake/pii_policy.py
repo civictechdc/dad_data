@@ -139,17 +139,25 @@ _DROP_GIS_AUDIT_COL_RE = re.compile(
 # Statutory / election-law dataset path markers where voter_id / general_voterid are policy flags.
 _LAW_DATASET_MARKERS: tuple[str, ...] = (
     "jloffredo",
+    "jloffredo_laws",
     "law_in_force",
     "vrl_",
+    "vrl_bill_database",
     "voting_rights_lab",
     "state_elect_law",
     "ncsl_bill",
     "audit_law",
     "election_law",
+    "policy/sdi",
+    "sdi_2.0",
 )
 _LAW_VOTERID_FLAG_RE = re.compile(
-    r"^(?:general_|primary_|absentee_|mail_|in_person_|strict_|non_strict_|early_)?"
-    r"voter_?id(?:_law|_req|_flag|_policy)?$",
+    r"^(?:(?:general|primary|absentee|mail|in_person|strict|non_strict|early|"
+    r"photo|non_photo|any|new|has|req)_)*"
+    r"voter_?id(?:_(?:law|req|required|flag|policy|any|photo|non_?photo|strict|"
+    r"non_?strict|new|old|change|type|category|score|index|indicator|status|"
+    r"general|primary|in_person|absentee|mail|early|rule|statute|bill|enacted|"
+    r"repealed|20\d\d))*$",
     re.IGNORECASE,
 )
 
@@ -195,12 +203,25 @@ _PUBLIC_OFFICE_OR_DIR_MARKERS: tuple[str, ...] = (
     "wy_candidates",
     "candidates",
     "vendor_checkbooks",
+    "vendor_checkbook",
+    "d2_finance/election_vendor_checkbooks",
     "election_office",
     "fvap",
     "dropbox",
     "drop_box",
     "wait_time",
     "verified_voting",
+    "verified_voting_2026",
+    "countyboardroster",
+    "tx_ckan_",
+    "api_schemas",
+    "courtlistener",
+    "eac_jsonapi",
+    "eac_voting_system_test_lab",
+    "vt_sos_vcgi",
+    "clerk-office",
+    "clerk_office",
+    "municipal_wards",
     "clerk",
     "auditor",
     "board_of_elections",
@@ -208,11 +229,24 @@ _PUBLIC_OFFICE_OR_DIR_MARKERS: tuple[str, ...] = (
     "directory",
 )
 
+# Explicit municipal/town clerk directory markers where clerk FirstName/LastName/Email are public
+# officeholders (ONLY when zero voter_id / dob / ssn / res_addr columns exist).
+_CLERK_OFFICE_DIR_MARKERS: tuple[str, ...] = (
+    "vt_clerk-office",
+    "vt_clerk_office",
+    "clerk-office",
+    "clerk_office",
+    "countyboardroster",
+)
+
 # Public ballot candidate table markers (for first_name / last_name / campaign contact).
 _PUBLIC_CANDIDATE_MARKERS: tuple[str, ...] = (
     "wy_candidates",
     "ne_2026g_candidates",
     "lde_candidates",
+    "governance/lde",
+    "ledb_candidatelevel",
+    "ma_pd43",
     "candidates",
     "candidate_list",
     "filed_candidates",
@@ -257,6 +291,39 @@ _EAVS_NVRA_DL_AGG_RE = re.compile(
     re.IGNORECASE,
 )
 _MOBILE_HOME_COL_RE = re.compile(r"(^|_)mobile_homes?($|_)", re.IGNORECASE)
+_STEM_CELL_COL_RE = re.compile(r"(^|_)stem_cell($|_)", re.IGNORECASE)
+_BALLOT_CONTEST_HEADER_RE = re.compile(
+    r"(?:\(vote\s+for\s*=\s*\d+\)|ballot\s+measure|initiative\s+statute)",
+    re.IGNORECASE,
+)
+_AGG_METRIC_DISQUALIFY_RE = re.compile(
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name|name|addr(?:ess)?|"
+    r"ssn|dob|voter|owner|person|donor|filer|telephone|tel|email|e_?mail|"
+    r"cell|contact|user|ip|number)($|_)",
+    re.IGNORECASE,
+)
+_AGG_STAT_SUFFIX_PAT = (
+    r"(?:_(?:acs|cen|moe|est|pct|rate|cnt|num|total|home|homes|unit|units|"
+    r"19\d\d|20\d\d|\d{2}_\d{2}))*"
+)
+_AGG_METRIC_BENIGN_COL_RE = re.compile(
+    rf"^(?:"
+    rf"(?:e|m|ep|mp|epl|f|pct|est|tot|cnt|share|prop)_mobile{_AGG_STAT_SUFFIX_PAT}|"
+    rf"(?:(?:pct|est|tot|cnt|num|share|prop|acs|cen|moe)_)?mobile_"
+    rf"(?:acs|cen|moe|est|pct|rate|cnt|total|home|homes|unit|units){_AGG_STAT_SUFFIX_PAT}|"
+    rf"(?:(?:acs|cen|moe|est|pct|tot|cnt)_)?phone_(?:response|return)(?:_rate)?"
+    rf"{_AGG_STAT_SUFFIX_PAT}"
+    rf")$",
+    re.IGNORECASE,
+)
+_AGG_METRIC_STEM_RE = re.compile(
+    r"(^|_)(?:phone_(?:response|return)(?:_rate)?|mobile)($|_)",
+    re.IGNORECASE,
+)
+_NAME_TOKEN_RE = re.compile(
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
+    re.IGNORECASE,
+)
 _NON_GIS_ONLY_CONTACT_RE = re.compile(r"(?:e_?mail|campaign_)", re.IGNORECASE)
 
 # Election-metadata full-name columns that never identify individual voters/filers.
@@ -269,7 +336,8 @@ _EXPLICIT_PUBLIC_OFFICE_CONTACT_RE = re.compile(
     r"^(county_?auditor_?phone|clerk_?phone|cbec_?phone|ec_\d+_phone|"
     r"office_?phone|office_?email|office_?fax|auditor_?phone|registrar_?phone|"
     r"elections_?phone|board_?phone|facility_?phone|site_?phone|polling_?phone|"
-    r"clerk_?email|auditor_?email|elections_?email)$",
+    r"poll_?phone|clerk_?email|auditor_?email|elections_?email|"
+    r"municipal_?elections_?email)$",
     re.IGNORECASE,
 )
 
@@ -277,9 +345,12 @@ _EXPLICIT_PUBLIC_OFFICE_CONTACT_RE = re.compile(
 _CONTEXT_PUBLIC_CONTACT_RE = re.compile(
     r"^(poc_?email|pocemail|poc_?name|pocname|poc_?phone|pocphone|"
     r"phone(?:_?\d+)?|telephone(?:_?\d+)?|campaign_?telephone|campaign_?phone|"
+    r"oem_?phone|poll_?phone|field_?phone|"
     r"campaign_?email|email(?:_?\d+)?|email_?address|e_?mail(?:_?\d+)?|"
     r"tc_?email|clerk_?email|deputy_?email|municipal_?email|town_?email|county_?email|"
-    r"contact_?phone|contact_?email|contact_?name|"
+    r"municipal_?elections_?email|author_?email|maintainer_?email|recap_?email|"
+    r"scrapers_?scotus_?email|"
+    r"contact|contact_?phone|contact_?email|contact_?name|"
     r"street_?address|mailing_?address|site_?address|location_?address|"
     r"facility_?address|office_?mail_?add\w*|office_?loc_?add\w*|office_?phone|office_?email)$",
     re.IGNORECASE,
@@ -294,6 +365,10 @@ _CANDIDATE_NAME_COL_RE = re.compile(
 _EXPLICIT_CANDIDATE_PREFIX_RE = re.compile(
     r"^(candidate|ballot|incumbent|official|legislator|sponsor)_"
     r"(first_?name|last_?name|middle_?name|full_?name|name)$",
+    re.IGNORECASE,
+)
+_BALLOT_CANDIDATE_NAME_RE = re.compile(
+    r"(^|_)(candidate|ballot|office|contest|incumbent|write_?in)(_|$)",
     re.IGNORECASE,
 )
 
@@ -461,6 +536,15 @@ def check_catalog_record_pii_gate(
         )
         if not policy["admissible"]:
             return False, str(policy.get("reason") or "blocked_pii_columns")
+        # When eval_cols is present, classify_pii_columns is authoritative for any column
+        # flagged in pii_columns_json or explicitly classified as benign/drop; only treat a
+        # bare out-of-band has_pii_columns=True flag (with zero PII candidates in eval_cols)
+        # as blocking.
+        if bool(record.get("has_pii_columns")):
+            explained = bool(pii_cols_meta or policy.get("benign_cols") or policy.get("drop_cols"))
+            if not explained:
+                return False, "has_pii_columns"
+        return True, ""
 
     if bool(record.get("has_pii_columns")):
         return False, "has_pii_columns"
@@ -533,9 +617,10 @@ def classify_pii_columns(
     hay = eff_key.lower() if allowlist_key is not None else f"{eff_key} {source_group}".lower()
     is_law_dataset = _has_any_marker(hay, _LAW_DATASET_MARKERS)
     is_gis_or_polling = _has_any_marker(hay, _GIS_OR_POLLING_MARKERS) or eff_key.lower().endswith(
-        (".geojson", ".geojson.gz", ".esri.json", ".esri.json.gz")
+        (".geojson", ".geojson.gz", ".esri.json", ".esri.json.gz", ".gpkg", ".gpkg.gz")
     )
     is_public_office_or_dir = _has_any_marker(hay, _PUBLIC_OFFICE_OR_DIR_MARKERS)
+    is_clerk_office_dir = _has_any_marker(hay, _CLERK_OFFICE_DIR_MARKERS)
     is_public_candidate = _has_any_marker(hay, _PUBLIC_CANDIDATE_MARKERS)
     is_eavs_nvra_stats = _has_any_marker(hay, _PUBLIC_EAVS_NVRA_STATS_MARKERS)
     is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
@@ -548,6 +633,9 @@ def classify_pii_columns(
     has_first_and_last = any(n in ("first_name", "firstname") for n in norm_set) and any(
         n in ("last_name", "lastname") for n in norm_set
     )
+    has_hard_voter_pii = any(
+        _HARD_REAL_PII_COL_RE.search(n) and not _EAVS_NVRA_DL_AGG_RE.match(n) for n in norm_set
+    ) or (not is_law_dataset and any(n == "voter_id" or n == "voterid" for n in norm_set))
     # Fail-closed guard for EAVS/NVRA aggregate stats: disable allowance if ANY real personal
     # identifier column (other than aggregate DL renewal/provisional count metrics) is present.
     has_disqualifying_real_pii = (
@@ -579,11 +667,31 @@ def classify_pii_columns(
             drop_cols.append(raw)
             continue
 
-        # 4a-bis. Benign property-tax "mobile_home(s)" and election metadata full-name columns.
-        # Strip mobile_home(s) and verify no other PII token remains (blocks e.g.
+        # 4a-bis. Benign property-tax "mobile_home(s)", Census/CDC aggregate survey/mobile-home
+        # metrics, ballot-measure "stem cell" contest headers, and election metadata full-name cols.
+        # Strip mobile_home(s) / stem_cell and verify no other PII token remains (blocks e.g.
         # mobile_home_owner_first_name, mobile_home_street_address, mobile_home_mobile).
         if _MOBILE_HOME_COL_RE.search(norm):
             remainder = _MULTI_US_RE.sub("_", _MOBILE_HOME_COL_RE.sub("_", norm)).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
+        if _STEM_CELL_COL_RE.search(norm) or (
+            _BALLOT_CONTEST_HEADER_RE.search(raw) and re.search(r"(^|_)cell($|_)", norm)
+        ):
+            stripped = _STEM_CELL_COL_RE.sub("_", norm)
+            if _BALLOT_CONTEST_HEADER_RE.search(raw):
+                stripped = re.sub(r"(^|_)cell($|_)", "_", stripped)
+            remainder = _MULTI_US_RE.sub("_", stripped).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
+        if (
+            not has_disqualifying_real_pii
+            and not _AGG_METRIC_DISQUALIFY_RE.search(norm)
+            and _AGG_METRIC_BENIGN_COL_RE.match(norm)
+        ):
+            remainder = _MULTI_US_RE.sub("_", _AGG_METRIC_STEM_RE.sub("_", norm)).strip("_")
             if not (remainder and _is_pii_candidate("", remainder)):
                 benign_cols.append(raw)
                 continue
@@ -628,8 +736,10 @@ def classify_pii_columns(
             continue
 
         # 4e. Context-gated public office / polling / directory / candidate contact info.
-        if (is_public_office_or_dir or is_gis_or_polling) and _CONTEXT_PUBLIC_CONTACT_RE.match(
-            norm
+        if (
+            (is_public_office_or_dir or is_gis_or_polling)
+            and not has_hard_voter_pii
+            and _CONTEXT_PUBLIC_CONTACT_RE.match(norm)
         ):
             # Never allow email/campaign contact fields on GIS-only datasets unless it is also
             # an explicit public office/polling/directory dataset.
@@ -639,19 +749,33 @@ def classify_pii_columns(
             benign_cols.append(raw)
             continue
 
-        # 4f. Public ballot candidate / official name columns.
+        # 4f. Public ballot candidate / official / explicit clerk-office directory name columns.
         if _EXPLICIT_CANDIDATE_PREFIX_RE.match(norm):
             benign_cols.append(raw)
             continue
-        if is_public_candidate and _CANDIDATE_NAME_COL_RE.match(norm):
+        if (
+            _BALLOT_CANDIDATE_NAME_RE.search(norm)
+            and "voter" not in norm
+            and not _GLOBAL_PII_BLOCK_RE.search(norm)
+            and _NAME_TOKEN_RE.search(norm)
+        ):
+            remainder = _MULTI_US_RE.sub("_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
+        if (
+            is_public_candidate or (is_clerk_office_dir and not has_hard_voter_pii)
+        ) and _CANDIDATE_NAME_COL_RE.match(norm):
             benign_cols.append(raw)
             continue
 
         # 5. Default fail-closed for any remaining PII hit (including unallowlisted first+last).
         real_pii_cols.append(raw)
 
-    # Extra defense-in-depth: block non-candidate tables with first_name + last_name pair.
-    if has_first_and_last and not is_public_candidate:
+    # Extra defense-in-depth: block non-candidate/non-clerk tables with first_name + last_name pair.
+    if has_first_and_last and not (
+        is_public_candidate or (is_clerk_office_dir and not has_hard_voter_pii)
+    ):
         for raw, norm in norm_pairs:
             if norm in ("first_name", "firstname", "last_name", "lastname"):
                 if raw not in real_pii_cols:
@@ -698,7 +822,7 @@ def _safe_silver_alias(col_norm: str, idx: int) -> str:
     """Rename an audited benign column header so it satisfies Silver's strict Parquet audit gate."""
     out = col_norm
     replacements: tuple[tuple[str, str], ...] = (
-        (r"voter_?id\b", "voter_ident_policy"),
+        (r"voter_?id(?=$|_)", "voter_ident_policy"),
         (r"full_?name\b", "label_name"),
         (r"first_?name\b", "given_name"),
         (r"last_?name\b", "surname"),

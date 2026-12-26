@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import hashlib
 import re
-from typing import Literal
+from typing import Literal, get_args
 
 import pyarrow as pa
 
@@ -26,6 +26,7 @@ AdapterRoute = Literal[
     "tabular",
     "excel",
     "json_enr",
+    "json_tabular",
     "clarity_xml",
     "cvr_canonical",
     "geojson",
@@ -34,6 +35,7 @@ AdapterRoute = Literal[
     "pdf_needs_ocr",
     "unmapped",
 ]
+_VALID_ADAPTER_ROUTES: frozenset[str] = frozenset(get_args(AdapterRoute))
 
 # Centralized column contract (fails fast on typos / schema drift; never silent NULLs).
 SCHEMA_CATALOG_COLUMNS: tuple[str, ...] = (
@@ -113,6 +115,32 @@ _CANDIDATE_PUBLIC_ALLOW_RE = re.compile(
     r"(^|_)(candidate|ballot|office|contest|incumbent|write_?in)(_|$)",
     re.IGNORECASE,
 )
+_STEM_CELL_BENIGN_RE = re.compile(r"(^|_)stem_cell($|_)", re.IGNORECASE)
+_CLEARBALLOT_SIDECAR_RE = re.compile(
+    r"(?:^|\.)(?:parties|precincts|choices|contests)(?:_[^/.]+)?\.csv(?:\.(?:gz|bz2))?$",
+    re.IGNORECASE,
+)
+
+
+_PART_ARCHIVE_RE = re.compile(r"\.part(?:\d+|s\.json)$", re.IGNORECASE)
+
+
+def _is_cvr_excluded_sidecar(r2_key_low: str) -> bool:
+    """Return True for ClearBallot lookup sidecars, manifests, guides, and summary tables."""
+    base = r2_key_low.rsplit("/", 1)[-1]
+    if _CLEARBALLOT_SIDECAR_RE.search(base):
+        return True
+    if "faulkner" in r2_key_low and "manifest" in r2_key_low:
+        return True
+    return any(
+        skip_tok in base for skip_tok in ("manifest", "guide", "readme", "codebook", "summary")
+    )
+
+
+_NAME_TOKEN_RE = re.compile(
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
+    re.IGNORECASE,
+)
 
 
 def detect_pii_columns(
@@ -123,18 +151,35 @@ def detect_pii_columns(
     """Identify potential voter/individual PII columns using shared companions regexes.
 
     Allows clearly public ballot/candidate columns (e.g., ``Candidate Last Name``,
-    ``Full Name On Ballot``) while still failing closed on voter identifiers.
+    ``Full Name On Ballot``) and ballot-measure ``stem cell`` text while still failing
+    closed on voter identifiers.
     """
     hits: list[str] = []
     for raw in columns:
         norm = normalize_col_name(raw)
         if not norm:
             continue
+        if _STEM_CELL_BENIGN_RE.search(norm):
+            stripped = re.sub(r"_+", "_", _STEM_CELL_BENIGN_RE.sub("_", norm)).strip("_")
+            if not (
+                _GLOBAL_PII_BLOCK_RE.search(stripped)
+                or (entity_grain == "voter_aggregate" and _VOTER_AGG_PII_BLOCK_RE.search(stripped))
+            ):
+                continue
         if _GLOBAL_PII_BLOCK_RE.search(norm):
             hits.append(str(raw))
         elif entity_grain == "voter_aggregate" and _VOTER_AGG_PII_BLOCK_RE.search(norm):
-            if _CANDIDATE_PUBLIC_ALLOW_RE.search(norm) and "voter" not in norm:
-                continue
+            if (
+                _CANDIDATE_PUBLIC_ALLOW_RE.search(norm)
+                and "voter" not in norm
+                and _NAME_TOKEN_RE.search(norm)
+            ):
+                rem = re.sub(r"_+", "_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
+                if not (
+                    rem
+                    and (_GLOBAL_PII_BLOCK_RE.search(rem) or _VOTER_AGG_PII_BLOCK_RE.search(rem))
+                ):
+                    continue
             hits.append(str(raw))
     return hits
 
@@ -162,11 +207,11 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
         AdapterSpec(
             route="skip_control_plane",
             priority=10,
-            description="Manifests, README, receipts, and audit control-plane files.",
+            description="Manifests, README, receipts, ODCS contracts, and control-plane files.",
             match_fn=lambda r: (
                 _str_field(r, "r2_key").startswith(("manifests/", "silver/"))
                 or _str_field(r, "r2_key") == "readme.md"
-                or _str_field(r, "r2_key").endswith(".sha256.json")
+                or _str_field(r, "r2_key").endswith((".sha256.json", ".odcs.json", ".odcs.json.gz"))
             ),
         ),
         AdapterSpec(
@@ -181,10 +226,24 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
         AdapterSpec(
             route="quarantine_mislabel",
             priority=30,
-            description="Mirror files flagged MISLABELED_* or EMPTY_OR_CORRUPT by intake oracle.",
-            match_fn=lambda r: any(
-                tok in _str_field(r, "quarantine_reason")
-                for tok in ("mislabeled_", "empty_or_corrupt")
+            description=(
+                "Mirror files flagged MISLABELED_*, DUPLICATE_*, NON_CVR_*, or EMPTY_OR_CORRUPT "
+                "by intake oracle (unless an active override remap admits them)."
+            ),
+            match_fn=lambda r: (
+                not bool(r.get("remap_active"))
+                and "override_remap" not in _str_field(r, "quarantine_reason")
+                and any(
+                    tok in _str_field(r, "quarantine_reason")
+                    for tok in (
+                        "mislabeled_",
+                        "empty_or_corrupt",
+                        "duplicate_unresolved_dominion_json",
+                        "duplicate_mirror_cvr",
+                        "non_cvr_",
+                        "unmapped_vsap_codebook",
+                    )
+                )
             ),
         ),
         AdapterSpec(
@@ -204,7 +263,7 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                 "Multi-part raw archives (.partNNN / .parts.json / .manifest.json) pointer-only."
             ),
             match_fn=lambda r: (
-                ".part" in _str_field(r, "r2_key").split("/")[-1]
+                bool(_PART_ARCHIVE_RE.search(_str_field(r, "r2_key").rsplit("/", 1)[-1]))
                 or _str_field(r, "r2_key").endswith(".manifest.json")
                 or bool(r.get("chunked_manifest"))
             ),
@@ -216,21 +275,26 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                 "Dominion 4-row/JSON, ES&S, Hart Verity XML, ClearBallot, Macomb JSONL CVRs."
             ),
             match_fn=lambda r: (
-                _str_field(r, "vendor_hint").startswith(
-                    (
-                        "dominion_",
-                        "ess_",
-                        "hart_verity_",
-                        "clearballot_",
-                        "normalized_cvr",
-                        "macomb_ballot_verifier",
+                not _is_cvr_excluded_sidecar(_str_field(r, "r2_key"))
+                and (
+                    _str_field(r, "vendor_hint").startswith(
+                        (
+                            "dominion_",
+                            "ess_",
+                            "hart_verity_",
+                            "clearballot_",
+                            "normalized_cvr",
+                            "macomb_ballot_verifier",
+                        )
                     )
-                )
-                or (
-                    _str_field(r, "detected_format")
-                    in ("csv", "tsv", "xlsx", "xls", "tar.gz", "tar")
-                    and (
-                        any(
+                    or (
+                        _str_field(r, "detected_format") == "json"
+                        and "cvrexport" in _str_field(r, "r2_key").rsplit("/", 1)[-1]
+                    )
+                    or (
+                        _str_field(r, "detected_format")
+                        in ("csv", "tsv", "xlsx", "xls", "tar.gz", "tar")
+                        and any(
                             tok in _str_field(r, "r2_key")
                             for tok in (
                                 "votedatabase_cvr_mirror/",
@@ -248,14 +312,10 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                             )
                         )
                     )
-                    and not any(
-                        skip_tok in _str_field(r, "r2_key").rsplit("/", 1)[-1]
-                        for skip_tok in ("manifest", "guide", "readme", "codebook", "summary")
+                    or (
+                        int(r.get("header_row_span") or 1) >= 3
+                        and "votedatabase" in _str_field(r, "r2_key")
                     )
-                )
-                or (
-                    int(r.get("header_row_span") or 1) >= 3
-                    and "votedatabase" in _str_field(r, "r2_key")
                 )
             ),
         ),
@@ -272,22 +332,47 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             route="geojson",
             priority=80,
             description=(
-                "GeoJSON FeatureCollection / polygon & point layers "
+                "GeoJSON FeatureCollection and GeoPackage (.gpkg/.gpkg.gz) layers "
                 "(TIGERweb, drop boxes, precincts)."
             ),
             match_fn=lambda r: (
-                _str_field(r, "detected_format") == "geojson"
-                or _str_field(r, "vendor_hint") == "geojson"
+                _str_field(r, "detected_format") in ("geojson", "gpkg")
+                or _str_field(r, "vendor_hint") in ("geojson", "geopackage")
+                or (
+                    _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
+                    and _str_field(r, "detected_format") in ("", "sqlite", "binary", "gzip", "gpkg")
+                )
             ),
         ),
         AdapterSpec(
             route="json_enr",
             priority=90,
-            description="EnhancedVoting, AZ cdn1.arizona.vote, and flat JSON API exports.",
-            match_fn=lambda r: (
-                _str_field(r, "detected_format") == "json"
-                or _str_field(r, "vendor_hint") in ("enhancedvoting_json", "az_cdn_json")
+            description=(
+                "Vendor ENR JSON payloads (EnhancedVoting, AZ cdn1.arizona.vote, "
+                "Tally ENR, VT ElectionResults)."
             ),
+            match_fn=lambda r: (
+                _str_field(r, "vendor_hint")
+                in (
+                    "enhancedvoting_json",
+                    "az_cdn_json",
+                    "tally_enr_json",
+                    "vt_electionresults_json",
+                )
+                or (
+                    _str_field(r, "detected_format") == "json"
+                    and any(
+                        tok in _str_field(r, "r2_key")
+                        for tok in ("ar_tally_enr/", "mo_tally_enr/", "vt_electionresults/")
+                    )
+                )
+            ),
+        ),
+        AdapterSpec(
+            route="json_tabular",
+            priority=95,
+            description="Structured non-ENR JSON payloads (tabular, API, Esri JSON, metadata).",
+            match_fn=lambda r: _str_field(r, "detected_format") == "json",
         ),
         AdapterSpec(
             route="excel",
@@ -306,8 +391,20 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
         AdapterSpec(
             route="tabular",
             priority=120,
-            description="Delimited CSV/TSV/DAT/TAB/TXT tables (via DuckDB v2.0.0 sniff_csv).",
-            match_fn=lambda r: _str_field(r, "detected_format") in ("csv", "tsv", "txt_tabular"),
+            description=(
+                "Delimited CSV/TSV/DAT/TAB/TXT tables and FVAP EVAG XMLs "
+                "(via DuckDB v2.0.0 sniff_csv)."
+            ),
+            match_fn=lambda r: (
+                _str_field(r, "detected_format") in ("csv", "tsv", "txt_tabular")
+                or (
+                    _str_field(r, "detected_format") == "xml"
+                    and (
+                        "fvap_evag" in _str_field(r, "r2_key")
+                        or _str_field(r, "vendor_hint") == "fvap_evag_xml"
+                    )
+                )
+            ),
         ),
         AdapterSpec(
             route="pdf_needs_ocr",
@@ -335,6 +432,19 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
     return tuple(sorted(specs, key=lambda s: s.priority))
 
 
+def should_suppress_remap_route(record: dict[str, object]) -> bool:
+    """Return True when a probe error or OCR gate must override any declarative remap_route."""
+    det = _str_field(record, "detected_format")
+    q_reason = _str_field(record, "quarantine_reason")
+    vhint = _str_field(record, "vendor_hint")
+    return (
+        det == "probe_error"
+        or "probe_error" in q_reason
+        or "ocr_required" in q_reason
+        or (det == "pdf" and vhint == "pdf_scanned_needs_ocr")
+    )
+
+
 def route_probe_record(
     record: dict[str, object],
     specs: Sequence[AdapterSpec] | None = None,
@@ -348,6 +458,12 @@ def route_probe_record(
         else default_adapter_specs(enforce_license_gate=enforce_license_gate)
     )
     for spec in active_specs:
-        if spec.match_fn(record):
+        if spec.priority <= 50 and spec.match_fn(record):
+            return spec.route
+    remap_route = "" if should_suppress_remap_route(record) else _str_field(record, "remap_route")
+    if remap_route and remap_route in _VALID_ADAPTER_ROUTES:
+        return remap_route  # type: ignore[return-value]
+    for spec in active_specs:
+        if spec.priority > 50 and spec.match_fn(record):
             return spec.route
     return "unmapped"

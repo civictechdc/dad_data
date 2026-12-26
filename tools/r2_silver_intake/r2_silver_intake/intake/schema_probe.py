@@ -27,16 +27,17 @@ import pandas as pd
 
 from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.oracle import (
-    KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
     detect_pii_zip_members,
+    lookup_mirror_quarantine_or_remap,
 )
+from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
 from r2_silver_intake.intake.registry import (
     AdapterRoute,
     canonical_header_sig,
     default_adapter_specs,
     detect_pii_columns,
     route_probe_record,
+    should_suppress_remap_route,
 )
 from r2_silver_intake.intake.writers import write_schema_catalog
 from r2_silver_intake.io_utils import detect_bomless_utf16
@@ -197,6 +198,8 @@ def sanitize_preview_text(text: str) -> str:
 def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     """Detect true container/payload format from magic bytes before trusting extensions."""
     low_key = r2_key.lower()
+    if low_key.endswith((".odcs.json", ".odcs.json.gz")):
+        return "control"
     if low_key.endswith(".parquet") or data[:4] == b"PAR1":
         return "parquet"
     if data[:4] == b"%PDF":
@@ -210,6 +213,8 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if data[:3] == b"BZh":
         return "bzip2"
     if data[:16] == b"SQLite format 3\x00":
+        if low_key.endswith((".gpkg", ".gpkg.gz")) or (len(data) >= 72 and data[68:72] == b"GPKG"):
+            return "gpkg"
         return "sqlite"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return "xls"
@@ -240,7 +245,7 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if len(data) >= 262 and data[257:262] == b"ustar":
         return "tar"
 
-    # Guard against raw binary payloads (e.g., .rds, .dta, .gpkg), while permitting UTF-16 text
+    # Guard against raw binary payloads (e.g., .rds, .dta), while permitting UTF-16 text
     # both with explicit BOM and BOM-less alternating-NUL streams (e.g., HI UTF-16LE exports).
     is_utf16_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
     bomless_utf16 = None if is_utf16_bom else detect_bomless_utf16(data)
@@ -896,10 +901,15 @@ def _known_quarantine_reason(
     r2_key: str,
     extra_quarantine_keys: Mapping[str, str] | None = None,
 ) -> str:
-    if r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
-        return KNOWN_MISLABELED_MIRROR_KEYS[r2_key][0]
-    if r2_key in KNOWN_MANUAL_REVIEW_GATES:
-        return KNOWN_MANUAL_REVIEW_GATES[r2_key][0]
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
+    if remap_dir is not None:
+        if extra_quarantine_keys and r2_key in extra_quarantine_keys:
+            ext_q = str(extra_quarantine_keys[r2_key])
+            if "pii" in ext_q.lower() or "ocr" in ext_q.lower():
+                return ext_q
+        return ""
+    if q_entry is not None:
+        return q_entry[0]
     if extra_quarantine_keys and r2_key in extra_quarantine_keys:
         return str(extra_quarantine_keys[r2_key])
     return ""
@@ -947,12 +957,21 @@ def probe_bytes_sample(
         text = inspect_bytes.decode(encoding, errors="replace")
         delim, hdr_idx, hdr_span, cols, vendor = sniff_csv_header_and_dialect(text)
         preview = " | ".join(text.splitlines()[:2])[:240]
+    elif detected_fmt == "gpkg":
+        vendor = "geopackage"
+        preview = "geopackage"
     elif detected_fmt in ("json", "geojson"):
         encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
         text = inspect_bytes.decode(encoding, errors="replace")
         cols, vendor = _sniff_json(text)
-        if not vendor and "az_cdn" in r2_key.lower():
-            vendor = "az_cdn_json"
+        low_key = r2_key.lower()
+        if not vendor:
+            if "az_cdn" in low_key:
+                vendor = "az_cdn_json"
+            elif any(tok in low_key for tok in ("ar_tally_enr/", "mo_tally_enr/")):
+                vendor = "tally_enr_json"
+            elif "vt_electionresults/" in low_key:
+                vendor = "vt_electionresults_json"
         if vendor == "geojson":
             detected_fmt = "geojson"
         preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
@@ -960,6 +979,8 @@ def probe_bytes_sample(
         encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
         text = inspect_bytes.decode(encoding, errors="replace")
         cols, vendor = _sniff_xml(text)
+        if not vendor and "fvap_evag" in r2_key.lower():
+            vendor = "fvap_evag_xml"
         preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
     elif detected_fmt == "zip":
         low_key = r2_key.lower()
@@ -1018,16 +1039,27 @@ def probe_bytes_sample(
 
     pii_cols = detect_pii_columns(cols, entity_grain="voter_aggregate")
     sig = canonical_header_sig(cols)
+    cols_json = json.dumps([sanitize_preview_text(c) for c in cols])
+    pii_cols_json = json.dumps(pii_cols)
+    _, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
 
     route_input: dict[str, object] = {
         "r2_key": r2_key,
+        "source_group": source_group,
         "detected_format": detected_fmt,
         "license_class": license_class,
         "quarantine_reason": quarantine,
         "vendor_hint": vendor,
         "header_row_span": hdr_span,
-        "has_pii_columns": bool(pii_cols),
+        "columns_json": cols_json,
+        "pii_columns_json": pii_cols_json,
+        "remap_active": remap_dir is not None,
+        "remap_route": (remap_dir.remap_route or "") if remap_dir is not None else "",
     }
+    if should_suppress_remap_route(route_input):
+        route_input["remap_route"] = ""
+    pii_ok, _ = check_catalog_record_pii_gate(route_input)
+    route_input["has_pii_columns"] = not pii_ok
     route = route_probe_record(route_input)
 
     return ProbeResult(
@@ -1047,10 +1079,10 @@ def probe_bytes_sample(
         header_row_span=hdr_span,
         col_count=len(cols),
         header_sig=sig,
-        columns_json=json.dumps([sanitize_preview_text(c) for c in cols]),
+        columns_json=cols_json,
         vendor_hint=vendor,
         quarantine_reason=sanitize_preview_text(quarantine),
-        pii_columns_json=json.dumps(pii_cols),
+        pii_columns_json=pii_cols_json,
         route=route,
         source_trust=trust,
         sample_preview=sanitize_preview_text(preview),
@@ -1130,12 +1162,14 @@ def probe_manifest_entries(
         s_bytes = int(entry.get("bytes") or 0)
         r_bytes = int(entry.get("raw_bytes") or s_bytes)
         is_chunked = bool(entry.get("chunked_manifest"))
+        _, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
         q_reason = _known_quarantine_reason(r2_key, extra_quarantine_keys)
 
         # Cheap metadata-only skip check BEFORE fetching any bytes!
         pre_route = route_probe_record(
             {
                 "r2_key": r2_key,
+                "source_group": s_group,
                 "detected_format": "parquet" if r2_key.lower().endswith(".parquet") else "",
                 "license_class": lic,
                 "quarantine_reason": q_reason,
@@ -1143,6 +1177,7 @@ def probe_manifest_entries(
                 "header_row_span": 1,
                 "has_pii_columns": False,
                 "chunked_manifest": is_chunked,
+                "remap_active": remap_dir is not None,
             },
             specs=specs,
         )
@@ -1298,7 +1333,7 @@ def probe_manifest_entries(
         unmapped_clusters: Counter[tuple[str, str, str]] = Counter()
         for r in rows:
             if r["route"] == "unmapped" or not r["vendor_hint"]:
-                if r["route"] in ("tabular", "json_enr", "excel", "unmapped"):
+                if r["route"] in ("tabular", "json_enr", "json_tabular", "excel", "unmapped"):
                     unmapped_clusters[(r["route"], r["detected_format"], r["header_sig"])] += 1
         payload = {
             "total_probed": len(rows),
