@@ -559,7 +559,7 @@ def test_promote_enclave_exclusions_gap_tagging_reparse_and_clean_promotion(
     )
 
     # Verify every staged Ring-0 receipt has zero private leaks, valid promoted_from_enclave_sha256,
-    # and gap-tagged receipts carry exceeded_transfer_limit + source_gaps.
+    # documented provenance, and gap-tagged receipts carry exceeded_transfer_limit + source_gaps.
     for prom in report["promoted"]:
         staged_pq = out_stage / prom["ring0_r2_key"]
         staged_rec_p = Path(str(staged_pq) + ".sha256.json")
@@ -570,6 +570,10 @@ def test_promote_enclave_exclusions_gap_tagging_reparse_and_clean_promotion(
         assert not _contains_silver_private(rec)
         assert "enclave_classification" not in rec
         assert rec["visibility"] == "public"
+        assert str(rec.get("adapter_id") or "").strip()
+        assert str(rec.get("parser_version") or "").strip()
+        assert rec.get("source_urls")
+        assert rec.get("raw_sha256")
         assert _has_valid_promoted_enclave_sha256(rec)
         if prom["gap_tagged"]:
             assert rec["extra_meta"]["exceeded_transfer_limit"] is True
@@ -989,6 +993,8 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
         "visibility": "public",
         "artifact": pq_path.name,
         "silver_r2_key": f"silver/v1/tabular/{pq_path.name}",
+        "adapter_id": "h1_promoted_tabular",
+        "parser_version": "w5_h1_promoter@1.0.0",
         "promoted_from_enclave_sha256": pq_sha,
         "bytes": len(raw_bytes),
         "size_bytes": len(raw_bytes),
@@ -1799,6 +1805,7 @@ def test_publish_merge_live_receipt_hydration_cluster_index_and_provenance_gate(
                 "bytes": len(p_b),
                 "rows": 1,
                 "raw_sha256": {"raw/id/priv_new.csv": "4" * 64},
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/priv_new.csv"],
             }
         ),
         encoding="utf-8",
@@ -1872,3 +1879,931 @@ def test_publish_merge_live_receipt_hydration_cluster_index_and_provenance_gate(
     assert lin_url["raw_r2_keys"] == ["raw/ga/from_url.csv"]
     assert lin_url["adapter_id"] == "tabular"
     assert lin_url["parser_version"] == "legacy_receipt_v1"
+
+
+def test_p0_1_k11_hard_blocked_pre_agg_string_counts_and_zero_count_cols_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """P0-1: Hard-blocked _PRE_AGG_PUBLIC_SUFFIXES must block string <11 & zero count cols."""
+    client = _MockR2Client()
+
+    def _put_with_receipt(rk: str, df: pd.DataFrame) -> tuple[str, int]:
+        raw_b = _df_to_parquet_bytes(df)
+        sha, _, sz = client.put_raw(rk, raw_b)
+        client.put_raw(
+            f"{rk}.sha256.json",
+            json.dumps(
+                {
+                    "artifact": Path(rk).name,
+                    "parquet_sha256": sha,
+                    "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/nc/source.csv"],
+                    "raw_sha256": {"raw/nc/source.csv": "1" * 64},
+                }
+            ).encode("utf-8"),
+        )
+        return sha, sz
+
+    # 1. Hard-blocked voter_roll + _county.parquet with string-encoded count "5" -> BLOCKED!
+    bad_str_rk = "companions-cache/eavs_big_harvests/w5/voter_roll_bad_county.parquet"
+    bad_str_sha, bad_str_sz = _put_with_receipt(
+        bad_str_rk, pd.DataFrame({"county": ["Wake", "Durham"], "voter_count": ["25", "5"]})
+    )
+
+    # 2. Hard-blocked voter_roll + _county.parquet with zero count columns -> BLOCKED!
+    no_cnt_rk = "companions-cache/eavs_big_harvests/w5/voter_roll_nocount_county.parquet"
+    no_cnt_sha, no_cnt_sz = _put_with_receipt(
+        no_cnt_rk, pd.DataFrame({"county": ["Wake"], "status": ["active"]})
+    )
+
+    # 3. Hard-blocked voter_roll + _county.parquet with zero rows -> BLOCKED!
+    empty_rk = "companions-cache/eavs_big_harvests/w5/voter_roll_empty_county.parquet"
+    empty_sha, empty_sz = _put_with_receipt(
+        empty_rk,
+        pd.DataFrame(
+            {"county": pd.Series([], dtype="str"), "voter_count": pd.Series([], dtype="int64")}
+        ),
+    )
+
+    # 4. Hard-blocked voter_roll + _county.parquet with string counts >= 11 -> ADMITTED!
+    good_str_rk = "companions-cache/eavs_big_harvests/w5/voter_roll_good_county.parquet"
+    good_str_sha, good_str_sz = _put_with_receipt(
+        good_str_rk, pd.DataFrame({"county": ["Wake", "Durham"], "voter_count": ["15", "1,250"]})
+    )
+
+    # 5. Non-hard-blocked _k11.parquet with zero count cols -> admitted WITHOUT k11 stamp!
+    meta_k11_rk = "companions-cache/eavs_big_harvests/w5/county_labels_k11.parquet"
+    meta_k11_sha, meta_k11_sz = _put_with_receipt(
+        meta_k11_rk, pd.DataFrame({"county": ["Wake"], "region": ["Piedmont"]})
+    )
+
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc_k11.parquet",
+        [
+            {
+                "r2_key": bad_str_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": bad_str_sz,
+                "sha256": bad_str_sha,
+            },
+            {
+                "r2_key": no_cnt_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": no_cnt_sz,
+                "sha256": no_cnt_sha,
+            },
+            {
+                "r2_key": empty_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": empty_sz,
+                "sha256": empty_sha,
+            },
+            {
+                "r2_key": good_str_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": good_str_sz,
+                "sha256": good_str_sha,
+            },
+            {
+                "r2_key": meta_k11_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": meta_k11_sz,
+                "sha256": meta_k11_sha,
+            },
+        ],
+    )
+    res = index_pre_normalized_parquets(
+        schema_catalog_path=sc_path,
+        out_path=tmp_path / "out_k11.json",
+        client=client,
+        workers=1,
+    )
+    excl = {e["r2_key"]: e["reason"] for e in res["excluded"]}
+    assert excl[bad_str_rk] == "small_cell_disclosure_below_k11"
+    assert excl[no_cnt_rk] == "k11_no_verifiable_count_columns"
+    assert excl[empty_rk] == "k11_no_verifiable_count_columns"
+
+    adm = {e["r2_key"]: e for e in res["admitted"]}
+    assert adm[good_str_rk]["disclosure_k_min_verified"] == 11
+    assert "disclosure_k_min_verified" not in adm[meta_k11_rk]
+
+
+def test_p1_1_and_p2_4_pre_normalized_r2_sha_mismatch_stale_local_receipt_and_live_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-1 & P2-4: Verify R2 SHA mismatch, no stale local receipt pairing, and live CLI error."""
+    import r2_silver_intake.cli.promote_h1_ring0 as prom_mod
+
+    client = _MockR2Client()
+    corpora_root = tmp_path / "corpora"
+
+    # 1. R2 fallback where size matches stored_bytes but sha256 differs -> sha256_mismatch!
+    bad_sha_rk = "raw/tx/sha_mismatch.parquet"
+    raw_b = _df_to_parquet_bytes(pd.DataFrame({"county": ["Travis"], "votes": [100]}))
+    _, _, sz = client.put_raw(bad_sha_rk, raw_b)
+
+    # 2. Stale local file + stale local receipt with WRONG sha; fresh R2 file + fresh R2 receipt!
+    stale_rk = "companions-cache/eavs_big_harvests/w5/stale_pair.parquet"
+    stale_local = corpora_root / "eavs_big_harvests" / "w5" / "stale_pair.parquet"
+    stale_local.parent.mkdir(parents=True, exist_ok=True)
+    stale_local.write_bytes(b"stale-local-bytes")
+    Path(str(stale_local) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "artifact": "stale_pair.parquet",
+                "parquet_sha256": "0" * 64,
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/old/stale.csv"],
+                "raw_sha256": {"raw/old/stale.csv": "0" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    fresh_b = _df_to_parquet_bytes(pd.DataFrame({"county": ["Wake"], "votes": [500]}))
+    fresh_sha, _, fresh_sz = client.put_raw(stale_rk, fresh_b)
+    client.put_raw(
+        f"{stale_rk}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "stale_pair.parquet",
+                "parquet_sha256": fresh_sha,
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/nc/fresh.csv"],
+                "raw_sha256": {"raw/nc/fresh.csv": "9" * 64},
+            }
+        ).encode("utf-8"),
+    )
+
+    # 3. Receipt with mismatched parquet_sha256 -> receipt_sha256_mismatch!
+    bad_rec_rk = "companions-cache/eavs_big_harvests/w5/bad_rec_sha.parquet"
+    br_sha, _, br_sz = client.put_raw(bad_rec_rk, fresh_b)
+    client.put_raw(
+        f"{bad_rec_rk}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "bad_rec_sha.parquet",
+                "parquet_sha256": "f" * 64,
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/nc/other.csv"],
+                "raw_sha256": {"raw/nc/other.csv": "8" * 64},
+            }
+        ).encode("utf-8"),
+    )
+
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc_sha.parquet",
+        [
+            {
+                "r2_key": bad_sha_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": sz,
+                "sha256": "e" * 64,
+            },
+            {
+                "r2_key": stale_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": fresh_sz,
+                "sha256": fresh_sha,
+            },
+            {
+                "r2_key": bad_rec_rk,
+                "route": "skip_already_parquet",
+                "stored_bytes": br_sz,
+                "sha256": br_sha,
+            },
+        ],
+    )
+    res = index_pre_normalized_parquets(
+        schema_catalog_path=sc_path,
+        out_path=tmp_path / "out_sha.json",
+        corpora_root=corpora_root,
+        client=client,
+        workers=1,
+    )
+    excl = {e["r2_key"]: e["reason"] for e in res["excluded"]}
+    assert excl[bad_sha_rk] == "sha256_mismatch"
+    assert excl[bad_rec_rk] == "receipt_sha256_mismatch"
+    adm = {e["r2_key"]: e for e in res["admitted"]}
+    # Must have used the fresh R2 receipt, NEVER the stale local receipt!
+    assert adm[stale_rk]["raw_r2_keys"] == ["raw/nc/fresh.csv"]
+
+    # CLI --include-companions-cache-live MUST fail closed if _build_client raises!
+    def _boom(**_kw: Any) -> Any:
+        raise RuntimeError("Missing R2_ADMIN_TOKEN")
+
+    monkeypatch.setattr(prom_mod, "_build_client", _boom)
+    with pytest.raises(RuntimeError, match="Missing R2_ADMIN_TOKEN"):
+        promote_main(
+            [
+                "index-pre-normalized",
+                "--schema-catalog",
+                str(sc_path),
+                "--out",
+                str(tmp_path / "fail_live.json"),
+                "--corpora-root",
+                str(corpora_root),
+                "--include-companions-cache-live",
+            ]
+        )
+
+
+def test_p1_3_enclave_missing_receipt_transport_error_and_list_objects_propagation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-3: Missing enclave receipt fails closed; transport & list_objects errors propagate."""
+    import r2_silver_intake.cli.promote_h1_ring0 as prom_mod
+
+    client = _MockR2Client()
+
+    # 1. Missing sibling enclave receipt -> needs_reparse: missing_enclave_receipt!
+    df_ok = pd.DataFrame(
+        {"county": ["King"], "votes": [200], "source_r2_key": ["raw/wa/no_rec.csv"]}
+    )
+    no_rec_key = "silver_private/v1/tabular/priv_tab_missing_rec.parquet"
+    no_rec_sha, no_rec_md5, no_rec_sz = client.put_raw(no_rec_key, _df_to_parquet_bytes(df_ok))
+    missing_rec_art = {
+        "silver_r2_key": no_rec_key,
+        "receipt_r2_key": f"{no_rec_key}.sha256.json",
+        "raw_r2_keys": ["raw/wa/no_rec.csv"],
+        "parquet_bytes": no_rec_sz,
+        "parquet_sha256": no_rec_sha,
+        "parquet_md5": no_rec_md5,
+        "row_count": 1,
+        "col_count": 3,
+    }
+
+    # 2. Parquet download mismatch -> enclave_parquet_download_error (separate from invalid receipt)
+    bad_dl_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_bad_md5.parquet",
+        df=df_ok,
+        raw_r2_keys=["raw/wa/bad_md5.csv"],
+    )
+    bad_dl_art["parquet_md5"] = "0" * 32
+
+    rep = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [missing_rec_art, bad_dl_art]}},
+        },
+        out_stage=tmp_path / "stage_p13",
+        report_out=tmp_path / "rep_p13.json",
+        needs_reparse_out=tmp_path / "nr_p13.json",
+        promoted_private_keys_out=tmp_path / "pk_p13.txt",
+        client=client,
+        workers=1,
+    )
+    nr_map = {n["enclave_r2_key"]: n["reason"] for n in rep["needs_reparse"]}
+    assert nr_map[no_rec_key] == "missing_enclave_receipt"
+    assert nr_map[bad_dl_art["silver_r2_key"]] == "enclave_parquet_download_error"
+
+    # 3. Non-404 transport error when fetching sibling receipt MUST propagate!
+    orig_dl = client.download_to_file
+
+    def _dl_500(key: str, dest: Path, **kw: Any) -> StreamVerificationResult:
+        if key.endswith(".sha256.json"):
+            raise ConnectionError("R2 503 transient failure")
+        return orig_dl(key, dest, **kw)
+
+    client.download_to_file = _dl_500  # type: ignore[method-assign]
+    with pytest.raises(ConnectionError, match="R2 503"):
+        promote_enclave(
+            private_catalog={
+                "schema_version": "eavs_silver_private_catalog.v1",
+                "families": {"tabular": {"artifacts": [missing_rec_art]}},
+            },
+            out_stage=tmp_path / "stage_503",
+            report_out=tmp_path / "rep_503.json",
+            needs_reparse_out=tmp_path / "nr_503.json",
+            promoted_private_keys_out=tmp_path / "pk_503.txt",
+            client=client,
+            workers=1,
+        )
+
+    # 4. main() promote-enclave MUST propagate client.list_objects(prefix="silver/v1/") errors!
+    priv_cat_path = tmp_path / "pc.json"
+    priv_cat_path.write_text(
+        json.dumps({"schema_version": "eavs_silver_private_catalog.v1", "families": {}}),
+        encoding="utf-8",
+    )
+
+    class _FailingListClient(_MockR2Client):
+        def list_objects(self, prefix: str | None = None) -> list[R2ObjectInfo]:
+            raise RuntimeError("list_objects exploded")
+
+    monkeypatch.setattr(prom_mod, "_build_client", lambda **_kw: _FailingListClient())
+    with pytest.raises(RuntimeError, match="list_objects exploded"):
+        promote_main(
+            [
+                "promote-enclave",
+                "--private-catalog",
+                str(priv_cat_path),
+                "--out-stage",
+                str(tmp_path / "s_fail"),
+                "--report-out",
+                str(tmp_path / "r_fail.json"),
+                "--needs-reparse-out",
+                str(tmp_path / "n_fail.json"),
+                "--promoted-private-keys-out",
+                str(tmp_path / "k_fail.txt"),
+            ]
+        )
+
+
+def test_p1_4_subtotal_scan_dictionary_multidim_and_tail_row_group(tmp_path: Path) -> None:
+    """P1-4: Catch subtotals in dictionary cols, secondary dim cols, and >100k tail row group."""
+    client = _MockR2Client()
+
+    # 1. Dictionary-encoded county column with "Grand Total".
+    dict_tbl = pa.table(
+        {
+            "state": pa.array(["WA", "WA"]),
+            "county": pa.array(["King", "Grand Total"]).dictionary_encode(),
+            "votes": pa.array([100, 100]),
+            "source_r2_key": pa.array(["raw/wa/dict_sub.csv"] * 2),
+        }
+    )
+    sink1 = pa.BufferOutputStream()
+    pq.write_table(dict_tbl, sink1, compression="zstd")
+    dict_key = "silver_private/v1/tabular/priv_tab_dict_sub.parquet"
+    d_sha, d_md5, d_sz = client.put_raw(dict_key, sink1.getvalue().to_pybytes())
+    client.put_raw(
+        f"{dict_key}.sha256.json",
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "private",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_r2_key": dict_key,
+                "sha256": d_sha,
+                "parquet_sha256": d_sha,
+                "md5": d_md5,
+                "bytes": d_sz,
+                "rows": 2,
+                "adapter_id": "private_tabular",
+                "parser_version": "enclave@1.0.0",
+                "raw_sha256": {"raw/wa/dict_sub.csv": "1" * 64},
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/wa/dict_sub.csv"],
+            }
+        ).encode("utf-8"),
+    )
+    dict_art = {
+        "silver_r2_key": dict_key,
+        "receipt_r2_key": f"{dict_key}.sha256.json",
+        "raw_r2_keys": ["raw/wa/dict_sub.csv"],
+        "parquet_bytes": d_sz,
+        "parquet_sha256": d_sha,
+        "parquet_md5": d_md5,
+        "row_count": 2,
+        "col_count": 4,
+    }
+
+    # 2. >100,000-row Parquet across 2 row groups with trailing "Grand Total" in last row group!
+    rg1 = pa.table(
+        {
+            "state": pa.array(["WA"] * 100_050),
+            "county": pa.array(["King"] * 100_050),
+            "votes": pa.array([10] * 100_050),
+            "source_r2_key": pa.array(["raw/wa/tail_sub.csv"] * 100_050),
+        }
+    )
+    rg2 = pa.table(
+        {
+            "state": pa.array(["WA", "WA"]),
+            "county": pa.array(["Pierce", "Grand Total"]),
+            "votes": pa.array([20, 1000520]),
+            "source_r2_key": pa.array(["raw/wa/tail_sub.csv"] * 2),
+        }
+    )
+    tail_pq = tmp_path / "tail_sub.parquet"
+    with pq.ParquetWriter(tail_pq, rg1.schema, compression="zstd") as writer:
+        writer.write_table(rg1)
+        writer.write_table(rg2)
+    tail_key = "silver_private/v1/tabular/priv_tab_tail_sub.parquet"
+    t_sha, t_md5, t_sz = client.put_raw(tail_key, tail_pq.read_bytes())
+    client.put_raw(
+        f"{tail_key}.sha256.json",
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "private",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_r2_key": tail_key,
+                "sha256": t_sha,
+                "parquet_sha256": t_sha,
+                "md5": t_md5,
+                "bytes": t_sz,
+                "rows": 100_052,
+                "adapter_id": "private_tabular",
+                "parser_version": "enclave@1.0.0",
+                "raw_sha256": {"raw/wa/tail_sub.csv": "2" * 64},
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/wa/tail_sub.csv"],
+            }
+        ).encode("utf-8"),
+    )
+    tail_art = {
+        "silver_r2_key": tail_key,
+        "receipt_r2_key": f"{tail_key}.sha256.json",
+        "raw_r2_keys": ["raw/wa/tail_sub.csv"],
+        "parquet_bytes": t_sz,
+        "parquet_sha256": t_sha,
+        "parquet_md5": t_md5,
+        "row_count": 100_052,
+        "col_count": 4,
+    }
+
+    rep = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [dict_art, tail_art]}},
+        },
+        out_stage=tmp_path / "stage_sub",
+        report_out=tmp_path / "rep_sub.json",
+        needs_reparse_out=tmp_path / "nr_sub.json",
+        promoted_private_keys_out=tmp_path / "pk_sub.txt",
+        client=client,
+        workers=1,
+    )
+    nr_map = {n["enclave_r2_key"]: n for n in rep["needs_reparse"]}
+    assert nr_map[dict_key]["reason"] == "tabular_subtotal_rows_present"
+    assert nr_map[dict_key]["detail"]["subtotal_col"] == "county"
+    assert nr_map[tail_key]["reason"] == "tabular_subtotal_rows_present"
+    assert nr_map[tail_key]["detail"]["subtotal_col"] == "county"
+
+
+def test_p1_5_and_w2_w5_enclave_isolation_scrub_mixed_synth_lineage_and_compaction(
+    tmp_path: Path,
+) -> None:
+    """P1-5 & W2/W5: Host-path receipt isolates to needs_reparse, mixed synth, ambiguous suffix."""
+    from r2_silver_intake.cli.promote_h1_ring0 import (
+        _load_lineage_index,
+        _match_lineage_entry,
+        _scrub_private_values,
+    )
+
+    client = _MockR2Client()
+
+    # 1. Host path leak inside extra_meta isolates THAT artifact without crashing sibling!
+    leak_path_str = "/" + "Users" + "/alice/local_cache/data.csv"
+    bad_meta_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_host_path_meta.parquet",
+        df=pd.DataFrame({"county": ["King"], "votes": [50], "source_r2_key": ["raw/wa/a.csv"]}),
+        raw_r2_keys=["raw/wa/a.csv"],
+        extra_meta={"debug_src": leak_path_str},
+    )
+    good_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_sibling_clean.parquet",
+        df=pd.DataFrame({"county": ["King"], "votes": [60], "source_r2_key": ["raw/wa/b.csv"]}),
+        raw_r2_keys=["raw/wa/b.csv"],
+        extra_meta={
+            "license_tag": PRIVATE_RESTRICTED_LICENSE,
+            "flag": "private_enclave_restricted",
+            "ok_note": "keep_me",
+        },
+    )
+    # 2. Mixed synthetic headers >=50% -> headerless_synthetic_columns.
+    mixed_synth_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_mixed_synth.parquet",
+        df=pd.DataFrame(
+            {
+                "county": ["King"],
+                "col_0": ["10"],
+                "col_1": ["20"],
+                "source_r2_key": ["raw/wa/mixed.csv"],
+            }
+        ),
+        raw_r2_keys=["raw/wa/mixed.csv"],
+    )
+
+    rep = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [bad_meta_art, good_art, mixed_synth_art]}},
+        },
+        out_stage=tmp_path / "stage_iso",
+        report_out=tmp_path / "rep_iso.json",
+        needs_reparse_out=tmp_path / "nr_iso.json",
+        promoted_private_keys_out=tmp_path / "pk_iso.txt",
+        client=client,
+        workers=1,
+    )
+    assert rep["summary"]["promoted_ring0_count"] == 1
+    nr_map = {n["enclave_r2_key"]: n["reason"] for n in rep["needs_reparse"]}
+    assert nr_map[bad_meta_art["silver_r2_key"]] == "ring0_receipt_sanitization_failed"
+    assert nr_map[mixed_synth_art["silver_r2_key"]] == "headerless_synthetic_columns"
+
+    # Verify _scrub_private_values dropped PRIVATE_RESTRICTED_LICENSE & private_enclave_restricted.
+    scrubbed = _scrub_private_values(
+        {
+            "a": PRIVATE_RESTRICTED_LICENSE,
+            "b": "private_enclave_restricted",
+            "c": ["ok", PRIVATE_RESTRICTED_LICENSE],
+        }
+    )
+    assert "a" not in scrubbed and "b" not in scrubbed
+    assert scrubbed["c"] == ["ok"]
+
+    # 3. _load_lineage_index tracks ambiguous_suffixes and refuses cross-matching them.
+    lin_path = tmp_path / "ambig_lineage.json"
+    lin_path.write_text(
+        json.dumps(
+            {
+                "datasets": {
+                    "bucket_a:shared/dup.parquet": {"trace_status": "a", "raw_sources": []},
+                    "bucket_b:shared/dup.parquet": {"trace_status": "b", "raw_sources": []},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    lin_idx = _load_lineage_index(lin_path)
+    assert "shared/dup.parquet" in lin_idx["ambiguous_suffixes"]
+    assert _match_lineage_entry("companions-cache/other/shared/dup.parquet", lin_idx) is None
+    assert (
+        _match_lineage_entry("companions-cache/bucket_a/shared/dup.parquet", lin_idx)["dataset_key"]
+        == "bucket_a:shared/dup.parquet"
+    )
+
+    # 4. Compaction handles differing nullability (nullable=False vs nullable=True) cleanly.
+    c2 = _MockR2Client()
+    schema_nn = pa.schema(
+        [
+            pa.field("precinct_id", pa.string(), nullable=False),
+            pa.field("votes", pa.int64(), nullable=False),
+            pa.field("source_r2_key", pa.string(), nullable=False),
+        ]
+    )
+    schema_nl = pa.schema(
+        [
+            pa.field("precinct_id", pa.string(), nullable=True),
+            pa.field("votes", pa.int64(), nullable=True),
+            pa.field("source_r2_key", pa.string(), nullable=True),
+        ]
+    )
+    t1 = pa.table(
+        {"precinct_id": ["P1"], "votes": [10], "source_r2_key": ["raw/media_nyt_precinct/a.csv"]},
+        schema=schema_nn,
+    )
+    t2 = pa.table(
+        {"precinct_id": ["P2"], "votes": [None], "source_r2_key": ["raw/media_nyt_precinct/b.csv"]},
+        schema=schema_nl,
+    )
+    arts_comp = []
+    for name, tbl, rk in (
+        ("priv_tab_media_nyt_precinct_a.parquet", t1, "raw/media_nyt_precinct/a.csv"),
+        ("priv_tab_media_nyt_precinct_b.parquet", t2, "raw/media_nyt_precinct/b.csv"),
+    ):
+        s_buf = pa.BufferOutputStream()
+        pq.write_table(tbl, s_buf, compression="zstd")
+        srk = f"silver_private/v1/tabular/{name}"
+        sha, md5, sz = c2.put_raw(srk, s_buf.getvalue().to_pybytes())
+        c2.put_raw(
+            f"{srk}.sha256.json",
+            json.dumps(
+                {
+                    "receipt_version": "silver_receipt.v2",
+                    "visibility": "private",
+                    "enclave_classification": ENCLAVE_CLASSIFICATION,
+                    "silver_r2_key": srk,
+                    "sha256": sha,
+                    "parquet_sha256": sha,
+                    "md5": md5,
+                    "bytes": sz,
+                    "rows": 1,
+                    "adapter_id": "private_tabular",
+                    "parser_version": "enclave@1.0.0",
+                    "raw_sha256": {rk: "1" * 64},
+                    "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/{rk}"],
+                }
+            ).encode("utf-8"),
+        )
+        arts_comp.append(
+            {
+                "silver_r2_key": srk,
+                "receipt_r2_key": f"{srk}.sha256.json",
+                "raw_r2_keys": [rk],
+                "parquet_bytes": sz,
+                "parquet_sha256": sha,
+                "parquet_md5": md5,
+                "row_count": 1,
+                "col_count": 3,
+            }
+        )
+    rep_comp = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": arts_comp}},
+        },
+        out_stage=tmp_path / "stage_comp_nl",
+        report_out=tmp_path / "rep_comp_nl.json",
+        needs_reparse_out=tmp_path / "nr_comp_nl.json",
+        promoted_private_keys_out=tmp_path / "pk_comp_nl.txt",
+        client=c2,
+        compact_series=True,
+        workers=1,
+    )
+    assert rep_comp["summary"]["compacted_series_count"] == 1
+    assert rep_comp["compacted_series"][0]["row_count"] == 2
+
+
+def test_publisher_hydration_nondestructive_guards_early_prenorm_and_w4_p2_5(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify P1-2/P1-3/P1-5/W1/W4/P2-5 fixes in publish_silver_release.py."""
+    import r2_silver_intake.cli.publish_silver_release as pub_mod
+
+    # 1. W4: Reject [""] in _is_table_artifact_documented / assert_catalog_provenance_complete.
+    bad_blank_cat = {
+        "families": {
+            "tabular": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": "silver/v1/tabular/a.parquet",
+                        "receipt_r2_key": "silver/v1/tabular/a.parquet.sha256.json",
+                        "parquet_sha256": "a" * 64,
+                        "adapter_id": "tab",
+                        "parser_version": "1.0",
+                        "raw_r2_keys": [""],
+                        "source_urls": ["   "],
+                    }
+                ]
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="raw_r2_keys_or_source_urls"):
+        assert_catalog_provenance_complete(bad_blank_cat)
+
+    # 2. P2-5 & provenance completeness in _validate_pre_normalized_payload.
+    base_entry = {
+        "r2_key": "raw/tx/clean.parquet",
+        "parquet_sha256": "a" * 64,
+        "adapter_id": "raw_parquet_passthru",
+        "parser_version": "raw_parquet.v1",
+        "source_urls": ["r2://dad-spicygov-raw/raw/tx/clean.parquet"],
+        "raw_r2_keys": ["raw/tx/clean.parquet"],
+        "columns": ["county", "votes"],
+    }
+    with pytest.raises(ValueError, match="must be a list"):
+        pub_mod._validate_pre_normalized_payload(
+            {
+                "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+                "admitted": [{**base_entry, "source_urls": "https://eac.gov/a.csv"}],
+            }
+        )
+    with pytest.raises(ValueError, match="missing mandatory provenance fields"):
+        pub_mod._validate_pre_normalized_payload(
+            {
+                "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+                "admitted": [{**base_entry, "adapter_id": ""}],
+            }
+        )
+
+    # 3. W1: Invalid pre_normalized_index_path fails BEFORE rebuild_cluster_indexes mutates disk!
+    stage_w1 = tmp_path / "stage_w1"
+    tab_w1 = stage_w1 / "tabular"
+    tab_w1.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"county": ["Ada"], "votes": [10]}).to_parquet(tab_w1 / "a.parquet", index=False)
+    sc_w1 = _write_schema_catalog(tmp_path / "sc_w1.parquet", [{"r2_key": "raw/id/a.csv"}])
+    bad_pn = tmp_path / "bad_pn.json"
+    bad_pn.write_text(json.dumps({"schema_version": "wrong.v0", "admitted": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="schema_version"):
+        publish_silver_release(
+            silver_v1_root=stage_w1,
+            schema_catalog_path=sc_w1,
+            out_catalog_path=tmp_path / "out_w1.json",
+            client=_MockR2Client(),
+            pre_normalized_index_path=bad_pn,
+            dry_run=True,
+            auto_rebuild_indexes=True,
+            run_odcs_gate=False,
+        )
+    assert not (tab_w1 / "_tabular_cluster_index.parquet").exists()
+
+    # 4. _merge_live_catalog_entries: non-destructive merge, expected_size/etag, sha mismatch,
+    #    oversized receipt error, and public silver_private leak guard.
+    client = _MockR2Client()
+    rk_live = "silver/v1/tabular/keep_fields.parquet"
+    pq_b = _df_to_parquet_bytes(pd.DataFrame({"county": ["Ada"], "votes": [5]}))
+    pq_sha, pq_md5, pq_sz = client.put_raw(rk_live, pq_b)
+    rec_key = f"{rk_live}.sha256.json"
+    client.put_raw(
+        rec_key,
+        json.dumps(
+            {
+                "artifact": "keep_fields.parquet",
+                "parquet_sha256": pq_sha,
+                "raw_sha256": {"raw/id/keep.csv": "1" * 64},
+            }
+        ).encode("utf-8"),
+    )
+    existing = {o.key: o for o in client.list_objects(prefix="silver/v1/")}
+
+    seen_stream_kwargs: list[dict[str, Any]] = []
+    orig_svo = client.stream_verify_object
+
+    def _spy_svo(key: str, **kw: Any) -> StreamVerificationResult:
+        seen_stream_kwargs.append({"key": key, **kw})
+        return orig_svo(key, **kw)
+
+    client.stream_verify_object = _spy_svo  # type: ignore[method-assign]
+
+    live_cat = {
+        "families": {
+            "tabular": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": rk_live,
+                        "receipt_r2_key": rec_key,
+                        "adapter_id": "custom_kept_adapter",
+                        "parser_version": "custom@9.9.9",
+                        "source_trust": "official_or_primary",
+                        "entity_grain": "precinct_result",
+                        "remapped_from_r2_key": "raw/id/orig_name.csv",
+                        "raw_r2_keys": [],
+                        "source_urls": [],
+                        "parquet_bytes": pq_sz,
+                        "parquet_sha256": pq_sha,
+                        "parquet_md5": pq_md5,
+                        "row_count": 1,
+                        "col_count": 2,
+                    }
+                ]
+            }
+        }
+    }
+    cat_out: dict[str, Any] = {"families": {}, "derived_families": {}}
+    pub_mod._merge_live_catalog_entries(
+        cat_out,
+        live_catalog=live_cat,
+        existing_objects=existing,
+        staged_keys=set(),
+        staged_base_keys=set(),
+        explicit_prune_keys=set(),
+        client=client,
+        hydrate_workers=2,
+        visibility="public",
+    )
+    art_h = cat_out["families"]["tabular"]["artifacts"][0]
+    assert art_h["adapter_id"] == "custom_kept_adapter"
+    assert art_h["parser_version"] == "custom@9.9.9"
+    assert art_h["source_trust"] == "official_or_primary"
+    assert art_h["entity_grain"] == "precinct_result"
+    assert art_h["remapped_from_r2_key"] == "raw/id/orig_name.csv"
+    assert art_h["raw_r2_keys"] == ["raw/id/keep.csv"]
+    assert seen_stream_kwargs[0]["expected_size"] == existing[rec_key].size
+    assert seen_stream_kwargs[0]["expected_etag"] == existing[rec_key].etag
+
+    # 4b. Mismatched receipt parquet_sha256 fails closed!
+    client.put_raw(
+        rec_key,
+        json.dumps(
+            {
+                "artifact": "keep_fields.parquet",
+                "parquet_sha256": "b" * 64,
+                "raw_sha256": {"raw/id/keep.csv": "1" * 64},
+            }
+        ).encode("utf-8"),
+    )
+    existing = {o.key: o for o in client.list_objects(prefix="silver/v1/")}
+    with pytest.raises(ValueError, match="parquet_sha256 mismatch"):
+        pub_mod._merge_live_catalog_entries(
+            {"families": {}, "derived_families": {}},
+            live_catalog=live_cat,
+            existing_objects=existing,
+            staged_keys=set(),
+            staged_base_keys=set(),
+            explicit_prune_keys=set(),
+            client=client,
+            hydrate_workers=1,
+            visibility="public",
+        )
+
+    # 4c. Public-mode hydration rejects silver_private leak in hydrated fields!
+    client.put_raw(
+        rec_key,
+        json.dumps(
+            {
+                "artifact": "keep_fields.parquet",
+                "parquet_sha256": pq_sha,
+                "raw_sha256": {"raw/id/keep.csv": "1" * 64},
+                "extra_meta": {"remapped_from_r2_key": "silver_private/v1/tabular/oops.parquet"},
+            }
+        ).encode("utf-8"),
+    )
+    existing = {o.key: o for o in client.list_objects(prefix="silver/v1/")}
+    live_cat_no_remap = json.loads(json.dumps(live_cat))
+    live_cat_no_remap["families"]["tabular"]["artifacts"][0]["remapped_from_r2_key"] = ""
+    with pytest.raises(ValueError, match="silver_private leak"):
+        pub_mod._merge_live_catalog_entries(
+            {"families": {}, "derived_families": {}},
+            live_catalog=live_cat_no_remap,
+            existing_objects=existing,
+            staged_keys=set(),
+            staged_base_keys=set(),
+            explicit_prune_keys=set(),
+            client=client,
+            hydrate_workers=1,
+            visibility="public",
+        )
+
+    # 4d. Oversized live receipt (res.body is None) fails explicitly!
+    monkeypatch.setattr(pub_mod, "LIVE_RECEIPT_CAPTURE_MAX_BYTES", 10)
+    with pytest.raises(RuntimeError, match="exceeded 10 byte capture bound"):
+        pub_mod._merge_live_catalog_entries(
+            {"families": {}, "derived_families": {}},
+            live_catalog=live_cat,
+            existing_objects=existing,
+            staged_keys=set(),
+            staged_base_keys=set(),
+            explicit_prune_keys=set(),
+            client=client,
+            hydrate_workers=1,
+            visibility="public",
+        )
+
+
+def test_promote_enclave_isolates_parquet_data_row_private_path_leak(tmp_path: Path) -> None:
+    """Data-row host path leak (e.g. ca_swdb_g20_sov_svprec) isolates cleanly to needs_reparse."""
+    client = _MockR2Client()
+
+    leaked_host_path = "/" + "Users" + "/someone/corpora/foo/ca_swdb_g20_sov_svprec.parquet"
+    leaked_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_ca_swdb_g20_sov_svprec.parquet",
+        df=pd.DataFrame(
+            {
+                "svprec": ["0001", "0002"],
+                "votes": [120, 140],
+                "parquet_path": [leaked_host_path, leaked_host_path],
+                "receipt_path": [f"{leaked_host_path}.sha256.json"] * 2,
+                "source_r2_key": ["raw/st_ca_swdb_svra/ca_swdb_g20_sov_svprec.csv"] * 2,
+            }
+        ),
+        raw_r2_keys=["raw/st_ca_swdb_svra/ca_swdb_g20_sov_svprec.csv"],
+        source_group="st_ca_swdb_svra",
+    )
+    clean_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_clean_sibling.parquet",
+        df=pd.DataFrame(
+            {
+                "county": ["Alameda", "Contra Costa"],
+                "votes": [500, 400],
+                "source_r2_key": ["raw/ca/clean_sibling.csv"] * 2,
+            }
+        ),
+        raw_r2_keys=["raw/ca/clean_sibling.csv"],
+        source_group="ca_clean",
+    )
+
+    out_stage = tmp_path / "stage_data_leak"
+    report_out = tmp_path / "report_data_leak.json"
+    needs_reparse_out = tmp_path / "needs_reparse_data_leak.json"
+    promoted_keys_out = tmp_path / "promoted_keys_data_leak.txt"
+
+    report = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [leaked_art, clean_art]}},
+        },
+        out_stage=out_stage,
+        report_out=report_out,
+        needs_reparse_out=needs_reparse_out,
+        promoted_private_keys_out=promoted_keys_out,
+        client=client,
+        workers=2,
+    )
+
+    # Batch completes cleanly: clean sibling promotes, leaked artifact routes to needs_reparse.
+    assert report["summary"]["promoted_ring0_count"] == 1
+    assert report["summary"]["needs_reparse_count"] == 1
+    nr_doc = json.loads(needs_reparse_out.read_text(encoding="utf-8"))
+    assert len(nr_doc["items"]) == 1
+    assert nr_doc["items"][0]["silver_r2_key"] == leaked_art["silver_r2_key"]
+    assert nr_doc["items"][0]["reason"] == "parquet_data_private_path_leak"
+
+    # No leaked file or receipt exists in staging; clean sibling IS staged.
+    staged_parquets = sorted(
+        p.name for p in (out_stage / "silver" / "v1" / "tabular").glob("*.parquet")
+    )
+    assert staged_parquets == ["tab_clean_sibling.parquet"]
+    assert not (
+        out_stage / "silver" / "v1" / "tabular" / "tab_ca_swdb_g20_sov_svprec.parquet"
+    ).exists()
+    assert not (
+        out_stage / "silver" / "v1" / "tabular" / "tab_ca_swdb_g20_sov_svprec.parquet.sha256.json"
+    ).exists()
+
+    # Manifests contain zero private host path tokens.
+    assert_no_private_leaks(nr_doc, label=needs_reparse_out.name)
+    assert_no_private_leaks(report, label=report_out.name)
+    assert "/" + "Users" + "/" not in needs_reparse_out.read_text(encoding="utf-8")
+    assert "/" + "Users" + "/" not in report_out.read_text(encoding="utf-8")

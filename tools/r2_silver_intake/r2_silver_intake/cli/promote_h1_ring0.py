@@ -30,6 +30,7 @@ import re
 import shutil
 import tempfile
 from typing import Any
+import urllib.error
 
 import pandas as pd
 import pyarrow as pa
@@ -50,6 +51,7 @@ from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
     _is_derived_count_column,
     _is_headerless_data_as_header,
+    _is_string_like_arrow_type,
     _small_cell_mask_and_array,
     audit_silver_directory,
 )
@@ -154,6 +156,50 @@ _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS: tuple[str, ...] = (
     ENCLAVE_CLASSIFICATION.lower(),
     "private_enclave_restricted",
 )
+_PURE_NUMERIC_STR_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
+
+
+class _EnclaveParquetDownloadError(RuntimeError):
+    """Raised when downloading or verifying the enclave Parquet itself fails."""
+
+
+class _EnclaveReceiptMissingError(FileNotFoundError):
+    """Raised when the sibling enclave .sha256.json receipt is missing."""
+
+
+class _EnclaveReceiptInvalidError(ValueError):
+    """Raised when the sibling enclave .sha256.json receipt is malformed."""
+
+
+def _is_r2_not_found_error(exc: BaseException) -> bool:
+    if isinstance(exc, FileNotFoundError):
+        return True
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+        return True
+    resp = getattr(exc, "response", None)
+    if resp is not None and getattr(resp, "status_code", None) == 404:
+        return True
+    return False
+
+
+def _has_forbidden_private_token(text: str) -> bool:
+    low = text.lower()
+    return any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS)
+
+
+def _redact_private_detail(
+    text: str,
+    *,
+    max_len: int = 200,
+    fallback: str = "Artifact failed private-path or secret leak sanitization check (redacted).",
+) -> str:
+    """Ensure diagnostic detail strings never echo forbidden host paths into reports."""
+    clipped = str(text)[:max_len]
+    try:
+        assert_no_private_leaks(clipped, label="detail")
+    except ValueError:
+        return fallback
+    return clipped
 
 
 def _utc_now() -> str:
@@ -457,30 +503,26 @@ def _scrub_private_values(obj: Any) -> Any:
         for k, v in obj.items():
             ks = str(k)
             k_low = ks.lower()
-            if ks in _STRIP_RECEIPT_TOP_KEYS or "silver_private" in k_low:
-                continue
-            if "enclave_classification" in k_low:
+            if (
+                ks in _STRIP_RECEIPT_TOP_KEYS
+                or "enclave_classification" in k_low
+                or _has_forbidden_private_token(ks)
+            ):
                 continue
             val_clean = _scrub_private_values(v)
-            if (
-                val_clean is None
-                and isinstance(v, str)
-                and ("silver_private" in v.lower() or ENCLAVE_CLASSIFICATION.lower() in v.lower())
-            ):
+            if val_clean is None and isinstance(v, str) and _has_forbidden_private_token(v):
                 continue
             cleaned[ks] = val_clean
         return cleaned
     if isinstance(obj, list):
         out_list: list[Any] = []
         for item in obj:
-            if isinstance(item, str) and (
-                "silver_private" in item.lower() or ENCLAVE_CLASSIFICATION.lower() in item.lower()
-            ):
+            if isinstance(item, str) and _has_forbidden_private_token(item):
                 continue
             out_list.append(_scrub_private_values(item))
         return out_list
     if isinstance(obj, str):
-        if "silver_private" in obj.lower() or ENCLAVE_CLASSIFICATION.lower() in obj.lower():
+        if _has_forbidden_private_token(obj):
             return None
         return obj
     return obj
@@ -693,48 +735,67 @@ def _write_sanitized_ring0_receipt(
     return rec_path, payload
 
 
+def _arrow_str_array_to_pandas(arr: pa.Array | pa.ChunkedArray) -> pd.Series:
+    if pa.types.is_dictionary(arr.type):
+        arr = arr.dictionary_decode()
+    return arr.to_pandas()
+
+
 def _scan_tabular_subtotals(
     pf: pq.ParquetFile,
     data_cols: Sequence[str],
     *,
     max_rows: int = DEFAULT_SUBTOTAL_SCAN_ROWS,
 ) -> tuple[str | None, int]:
-    """Scan up to ``max_rows`` of the primary text dim column for subtotal rows."""
-    if not data_cols or int(pf.metadata.num_rows) <= 0:
+    """Scan leading + tail rows across dim and leading string columns for subtotal rows."""
+    total_rows = int(pf.metadata.num_rows)
+    if not data_cols or total_rows <= 0:
         return None, 0
 
-    scan_cols: list[str] = [data_cols[0]]
     schema = pf.schema_arrow
-    first_type = schema.field(data_cols[0]).type
-    first_is_str = (
-        pa.types.is_string(first_type)
-        or pa.types.is_large_string(first_type)
-        or pa.types.is_string_view(first_type)
-    )
-    if not first_is_str:
-        for col in data_cols[1:]:
-            ft = schema.field(col).type
-            is_str = (
-                pa.types.is_string(ft)
-                or pa.types.is_large_string(ft)
-                or pa.types.is_string_view(ft)
-            )
-            if is_str and _DIM_COL_NAME_RE.search(col):
+    scan_cols: list[str] = []
+    seen_cols: set[str] = set()
+    leading_str_added = 0
+    for idx, col in enumerate(data_cols):
+        ft = schema.field(col).type
+        if not _is_string_like_arrow_type(ft):
+            continue
+        is_dim = bool(_DIM_COL_NAME_RE.search(col))
+        is_leading = idx < 3 or leading_str_added < 2 or bool(_SYNTH_HEADER_RE.match(col.strip()))
+        if is_dim or is_leading:
+            if col not in seen_cols:
+                seen_cols.add(col)
                 scan_cols.append(col)
-                break
+            if idx < 3 or leading_str_added < 2:
+                leading_str_added += 1
 
-    for col in scan_cols:
-        hits = 0
-        seen_rows = 0
-        for batch in pf.iter_batches(columns=[col], batch_size=min(50_000, max_rows)):
-            remaining = max_rows - seen_rows
-            if remaining <= 0:
-                break
-            arr = batch.column(0)
-            if len(arr) > remaining:
-                arr = arr.slice(0, remaining)
-            hits += int(subtotal_row_mask(arr.to_pandas(), col).sum())
-            seen_rows += len(arr)
+    if not scan_cols:
+        return None, 0
+
+    seen_rows = 0
+    for batch in pf.iter_batches(columns=scan_cols, batch_size=min(50_000, max_rows)):
+        remaining = max_rows - seen_rows
+        if remaining <= 0:
+            break
+        take = min(batch.num_rows, remaining)
+        for col_idx, col in enumerate(scan_cols):
+            arr = batch.column(col_idx)
+            if len(arr) > take:
+                arr = arr.slice(0, take)
+            hits = int(subtotal_row_mask(_arrow_str_array_to_pandas(arr), col).sum())
+            if hits > 0:
+                return col, hits
+        seen_rows += take
+
+    num_rgs = int(pf.metadata.num_row_groups)
+    if total_rows > max_rows and num_rgs > 0:
+        tail_table = pf.read_row_group(num_rgs - 1, columns=scan_cols)
+        if tail_table.num_rows > max_rows:
+            tail_table = tail_table.slice(tail_table.num_rows - max_rows, max_rows)
+        for col_idx, col in enumerate(scan_cols):
+            hits = int(
+                subtotal_row_mask(_arrow_str_array_to_pandas(tail_table.column(col_idx)), col).sum()
+            )
             if hits > 0:
                 return col, hits
     return None, 0
@@ -759,10 +820,17 @@ def _check_tabular_needs_reparse(
     row0 = sample_rows[0] if sample_rows else {}
     row1 = [row0.get(c) for c in data_cols] if sample_rows else None
 
-    if len(data_cols) >= 2 and all(_SYNTH_HEADER_RE.match(c.strip()) for c in data_cols):
+    synth_count = sum(1 for c in data_cols if _SYNTH_HEADER_RE.match(c.strip()))
+    if len(data_cols) >= 2 and (
+        synth_count == len(data_cols) or (synth_count >= 2 and synth_count * 2 >= len(data_cols))
+    ):
         return (
             "headerless_synthetic_columns",
-            {"cols": data_cols[:8], "col_count": len(data_cols)},
+            {
+                "cols": data_cols[:8],
+                "col_count": len(data_cols),
+                "synthetic_col_count": synth_count,
+            },
         )
 
     hay = " ".join([silver_r2_key, *raw_r2_keys])
@@ -825,10 +893,23 @@ def _fetch_enclave_artifact_to_temp(
     tmp_dir: Path,
     client: R2Client | None,
     local_corpora_root: Path | None,
-) -> tuple[Path, dict[str, Any] | None, str, str, int]:
+) -> tuple[Path, dict[str, Any], str, str, int]:
     """Fetch enclave Parquet + sibling receipt into ``tmp_dir`` and return verified hashes."""
     tmp_pq = tmp_dir / Path(silver_r2_key).name
     tmp_rec = tmp_dir / f"{tmp_pq.name}.sha256.json"
+
+    def _parse_receipt_file(rec_path: Path, *, origin: str) -> dict[str, Any]:
+        try:
+            parsed = json.loads(rec_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise _EnclaveReceiptInvalidError(
+                f"Malformed {origin} receipt JSON for {silver_r2_key}: {exc}"
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise _EnclaveReceiptInvalidError(
+                f"Invalid {origin} receipt JSON object for {silver_r2_key}"
+            )
+        return parsed
 
     local_pq, local_rec = _resolve_local_enclave_file(
         silver_r2_key,
@@ -838,22 +919,20 @@ def _fetch_enclave_artifact_to_temp(
     if local_pq is not None:
         _link_or_copy(local_pq, tmp_pq)
         sha_hex, md5_hex, size_bytes = sha256_and_md5_file(tmp_pq)
-        receipt: dict[str, Any] | None = None
         if local_rec is not None:
-            parsed_local = json.loads(local_rec.read_text(encoding="utf-8"))
-            if not isinstance(parsed_local, dict):
-                raise ValueError(f"Invalid local receipt JSON object for {silver_r2_key}")
-            receipt = parsed_local
+            receipt = _parse_receipt_file(local_rec, origin="local")
         elif client is not None:
             try:
                 client.download_to_file(receipt_r2_key, tmp_rec)
-            except Exception:
-                receipt = None
-            else:
-                parsed_remote = json.loads(tmp_rec.read_text(encoding="utf-8"))
-                if not isinstance(parsed_remote, dict):
-                    raise ValueError(f"Invalid remote receipt JSON object for {silver_r2_key}")
-                receipt = parsed_remote
+            except Exception as exc:
+                if _is_r2_not_found_error(exc):
+                    raise _EnclaveReceiptMissingError(
+                        f"Missing remote enclave receipt: {receipt_r2_key}"
+                    ) from exc
+                raise
+            receipt = _parse_receipt_file(tmp_rec, origin="remote")
+        else:
+            raise _EnclaveReceiptMissingError(f"Missing local enclave receipt for {silver_r2_key}")
         return tmp_pq, receipt, sha_hex, md5_hex, size_bytes
 
     if client is None:
@@ -861,22 +940,25 @@ def _fetch_enclave_artifact_to_temp(
             f"Cannot fetch {silver_r2_key}: not found under local_corpora_root and no R2 client."
         )
 
-    res = client.download_to_file(
-        silver_r2_key,
-        tmp_pq,
-        expected_size=expected_size,
-        expected_etag=expected_md5,
-    )
-    receipt = None
+    try:
+        res = client.download_to_file(
+            silver_r2_key,
+            tmp_pq,
+            expected_size=expected_size,
+            expected_etag=expected_md5,
+        )
+    except ValueError as exc:
+        raise _EnclaveParquetDownloadError(str(exc)) from exc
+
     try:
         client.download_to_file(receipt_r2_key, tmp_rec)
-    except Exception:
-        receipt = None
-    else:
-        parsed = json.loads(tmp_rec.read_text(encoding="utf-8"))
-        if not isinstance(parsed, dict):
-            raise ValueError(f"Invalid remote receipt JSON object for {silver_r2_key}")
-        receipt = parsed
+    except Exception as exc:
+        if _is_r2_not_found_error(exc):
+            raise _EnclaveReceiptMissingError(
+                f"Missing remote enclave receipt: {receipt_r2_key}"
+            ) from exc
+        raise
+    receipt = _parse_receipt_file(tmp_rec, origin="remote")
     return tmp_pq, receipt, res.sha256, res.md5, res.size
 
 
@@ -926,10 +1008,21 @@ def _compact_homogeneous_series(
 
         schemas = [pq.ParquetFile(p).schema_arrow for p in paths]
         first_schema = schemas[0]
-        if not all(s.equals(first_schema, check_metadata=False) for s in schemas[1:]):
+        first_sig = [(f.name, f.type) for f in first_schema]
+        if not all([(f.name, f.type) for f in s] == first_sig for s in schemas[1:]):
             continue
+        target_schema = pa.schema(
+            [
+                pa.field(
+                    f.name,
+                    f.type,
+                    nullable=any(s.field(i).nullable for s in schemas),
+                )
+                for i, f in enumerate(first_schema)
+            ]
+        )
 
-        member_enclave_shas = sorted(m["enclave_sha256"] for m in members)
+        member_enclave_shas = sorted({str(m["enclave_sha256"]).strip().lower() for m in members})
         combined_enclave_sha = hashlib.sha256(
             "\n".join(member_enclave_shas).encode("utf-8")
         ).hexdigest()
@@ -951,7 +1044,7 @@ def _compact_homogeneous_series(
 
             writer = pq.ParquetWriter(
                 cand_pq,
-                first_schema,
+                target_schema,
                 compression="zstd",
                 compression_level=3,
             )
@@ -960,7 +1053,10 @@ def _compact_homogeneous_series(
                 for p in paths:
                     pf = pq.ParquetFile(p)
                     for batch in pf.iter_batches(batch_size=65_536):
-                        writer.write_table(pa.Table.from_batches([batch], schema=first_schema))
+                        tbl = pa.Table.from_batches([batch])
+                        if not tbl.schema.equals(target_schema, check_metadata=False):
+                            tbl = tbl.cast(target_schema)
+                        writer.write_table(tbl)
                         total_rows += batch.num_rows
             finally:
                 writer.close()
@@ -972,7 +1068,7 @@ def _compact_homogeneous_series(
             combined_raw_shas: dict[str, str] = {}
             combined_raw_keys: set[str] = set()
             combined_gaps: list[dict[str, Any]] = []
-            seen_gap_keys: set[str] = set()
+            seen_gap_sigs: set[str] = set()
             for p, m in zip(paths, members, strict=True):
                 combined_raw_keys.update(m["raw_r2_keys"])
                 rec_p = receipt_path_for(p)
@@ -985,10 +1081,11 @@ def _compact_homogeneous_series(
                     em = rec_doc.get("extra_meta") or {}
                     for g in em.get("source_gaps") or ():
                         if isinstance(g, Mapping):
-                            gk = str(g.get("source_r2_key") or "")
-                            if gk not in seen_gap_keys:
-                                seen_gap_keys.add(gk)
-                                combined_gaps.append(dict(g))
+                            g_dict = dict(g)
+                            g_sig = json.dumps(g_dict, sort_keys=True, default=str)
+                            if g_sig not in seen_gap_sigs:
+                                seen_gap_sigs.add(g_sig)
+                                combined_gaps.append(g_dict)
 
             synth_receipt: dict[str, Any] = {
                 "adapter_id": f"h1_compacted_{family}",
@@ -1002,26 +1099,28 @@ def _compact_homogeneous_series(
                     **({"exceeded_transfer_limit": True} if combined_gaps else {}),
                 },
             }
-            _write_sanitized_ring0_receipt(
-                cand_pq,
-                ring0_r2_key=ring0_key,
-                enclave_sha256=combined_enclave_sha,
-                enclave_receipt=synth_receipt,
-                raw_r2_keys=sorted(combined_raw_keys),
-                raw_sha256_map=combined_raw_shas,
-                family=family,
-                source_group=series_name,
-                bucket=bucket,
-                promoted_enclave_sha256s=member_enclave_shas,
-            )
-
-            audit_res = audit_silver_directory(
-                td_path,
-                schema_catalog_path=schema_catalog_path,
-                visibility="public",
-                require_receipts=True,
-                workers=1,
-            )
+            try:
+                _write_sanitized_ring0_receipt(
+                    cand_pq,
+                    ring0_r2_key=ring0_key,
+                    enclave_sha256=combined_enclave_sha,
+                    enclave_receipt=synth_receipt,
+                    raw_r2_keys=sorted(combined_raw_keys),
+                    raw_sha256_map=combined_raw_shas,
+                    family=family,
+                    source_group=series_name,
+                    bucket=bucket,
+                    promoted_enclave_sha256s=member_enclave_shas,
+                )
+                audit_res = audit_silver_directory(
+                    td_path,
+                    schema_catalog_path=schema_catalog_path,
+                    visibility="public",
+                    require_receipts=True,
+                    workers=1,
+                )
+            except ValueError:
+                continue
             if audit_res["verdict"] != "PASS" or int(audit_res["p0_failure_count"]) != 0:
                 continue
 
@@ -1192,7 +1291,29 @@ def _evaluate_one_enclave_artifact(
                     local_corpora_root=local_corpora_root,
                 )
             )
-        except (json.JSONDecodeError, ValueError) as exc:
+        except _EnclaveParquetDownloadError as exc:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": catalog_rows,
+                "parquet_sha256": catalog_sha,
+                "raw_r2_keys": catalog_raw_keys,
+                "reason": "enclave_parquet_download_error",
+                "detail": str(exc)[:200],
+            }
+        except _EnclaveReceiptMissingError as exc:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": catalog_rows,
+                "parquet_sha256": catalog_sha,
+                "raw_r2_keys": catalog_raw_keys,
+                "reason": "missing_enclave_receipt",
+                "detail": str(exc)[:200],
+            }
+        except (_EnclaveReceiptInvalidError, json.JSONDecodeError) as exc:
             return {
                 "status": "needs_reparse",
                 "enclave_r2_key": silver_r2_key,
@@ -1426,26 +1547,59 @@ def _evaluate_one_enclave_artifact(
         audit_root = tmp_dir / "audit_stage"
         cand_pq = audit_root / family / cand_name
         _link_or_copy(tmp_pq, cand_pq)
-        cand_rec_path, _cand_rec = _write_sanitized_ring0_receipt(
-            cand_pq,
-            ring0_r2_key=ring0_r2_key,
-            enclave_sha256=actual_sha,
-            enclave_receipt=enclave_receipt,
-            raw_r2_keys=raw_r2_keys,
-            raw_sha256_map=raw_sha_map,
-            family=family,
-            source_group=source_group,
-            bucket=bucket,
-            gap_record=gap_record,
-        )
+        try:
+            cand_rec_path, _cand_rec = _write_sanitized_ring0_receipt(
+                cand_pq,
+                ring0_r2_key=ring0_r2_key,
+                enclave_sha256=actual_sha,
+                enclave_receipt=enclave_receipt,
+                raw_r2_keys=raw_r2_keys,
+                raw_sha256_map=raw_sha_map,
+                family=family,
+                source_group=source_group,
+                bucket=bucket,
+                gap_record=gap_record,
+            )
+        except ValueError as exc:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": raw_r2_keys,
+                "reason": "ring0_receipt_sanitization_failed",
+                "detail": _redact_private_detail(str(exc)),
+            }
 
-        audit_res = audit_silver_directory(
-            audit_root,
-            schema_catalog_path=schema_catalog_path,
-            visibility="public",
-            require_receipts=True,
-            workers=1,
-        )
+        try:
+            audit_res = audit_silver_directory(
+                audit_root,
+                schema_catalog_path=schema_catalog_path,
+                visibility="public",
+                require_receipts=True,
+                workers=1,
+            )
+        except ValueError as exc:
+            dest_pq = out_stage / ring0_r2_key
+            dest_pq.unlink(missing_ok=True)
+            receipt_path_for(dest_pq).unlink(missing_ok=True)
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": raw_r2_keys,
+                "reason": "parquet_data_private_path_leak",
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback=(
+                        "Parquet data or audit payload contained a forbidden private path "
+                        "or secret token (redacted)."
+                    ),
+                ),
+            }
         if audit_res["verdict"] != "PASS" or int(audit_res["p0_failure_count"]) != 0:
             p0_list = list(audit_res.get("p0_failures") or [])
             gates = {str(f.get("gate") or "") for f in p0_list}
@@ -1721,6 +1875,7 @@ def _check_k11_small_cell_disclosure(
     parquet_bytes: int,
     threshold: int = DEFAULT_K11_THRESHOLD,
     max_scan_bytes: int | None = None,
+    require_verifiable_counts: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Fail-closed ``k >= 11`` small-cell scan reusing ``audit_silver_outputs`` helpers."""
     eff_max_bytes = DEFAULT_K11_MAX_SCAN_BYTES if max_scan_bytes is None else max_scan_bytes
@@ -1730,26 +1885,65 @@ def _check_k11_small_cell_disclosure(
             "k11_disclosure_unverifiable_oversized",
             {"parquet_bytes": parquet_bytes, "max_scan_bytes": eff_max_bytes},
         )
+    num_rows = int(pf.metadata.num_rows)
     col_names = list(pf.schema_arrow.names)
     data_cols = [c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
     count_cols = [
         c for c in data_cols if _is_derived_count_column(c, pf.schema_arrow.field(c).type)
     ]
-    if not count_cols or int(pf.metadata.num_rows) <= 0:
-        return True, "", {"count_cols_checked": len(count_cols)}
+    string_count_cols = [
+        c
+        for c in data_cols
+        if _is_string_like_arrow_type(pf.schema_arrow.field(c).type)
+        and _is_derived_count_column(c, pa.float64())
+    ]
+
+    if num_rows <= 0 or (not count_cols and not string_count_cols):
+        if require_verifiable_counts:
+            return (
+                False,
+                "k11_no_verifiable_count_columns",
+                {"count_cols_checked": 0, "num_rows": num_rows},
+            )
+        return True, "", {"count_cols_checked": 0, "num_rows": num_rows}
 
     leak_count = 0
     leak_samples: list[dict[str, Any]] = []
-    for batch in pf.iter_batches(columns=count_cols, batch_size=262_144):
-        for col_idx, col_name in enumerate(count_cols):
-            arr, mask = _small_cell_mask_and_array(batch.column(col_idx), threshold)
-            hit_count = int(pc.sum(mask).as_py() or 0)
-            if hit_count > 0:
-                leak_count += hit_count
-                if len(leak_samples) < 5:
-                    bad_vals = pc.filter(arr, mask).slice(0, 5 - len(leak_samples)).to_pylist()
-                    for v in bad_vals:
-                        leak_samples.append({"col": col_name, "value": v})
+    if count_cols:
+        for batch in pf.iter_batches(columns=count_cols, batch_size=262_144):
+            for col_idx, col_name in enumerate(count_cols):
+                arr, mask = _small_cell_mask_and_array(batch.column(col_idx), threshold)
+                hit_count = int(pc.sum(mask).as_py() or 0)
+                if hit_count > 0:
+                    leak_count += hit_count
+                    if len(leak_samples) < 5:
+                        bad_vals = pc.filter(arr, mask).slice(0, 5 - len(leak_samples)).to_pylist()
+                        for v in bad_vals:
+                            leak_samples.append({"col": col_name, "value": v})
+
+    verified_string_cols: set[str] = set()
+    if string_count_cols:
+        for batch in pf.iter_batches(columns=string_count_cols, batch_size=262_144):
+            for col_idx, col_name in enumerate(string_count_cols):
+                arr = batch.column(col_idx)
+                if pa.types.is_dictionary(arr.type):
+                    arr = arr.dictionary_decode()
+                for raw_val in arr.to_pylist():
+                    if raw_val is None:
+                        continue
+                    cleaned = str(raw_val).strip().replace(",", "")
+                    if not cleaned or not _PURE_NUMERIC_STR_RE.match(cleaned):
+                        continue
+                    try:
+                        num_val = float(cleaned)
+                    except ValueError:
+                        continue
+                    verified_string_cols.add(col_name)
+                    if 0.0 < num_val < float(threshold):
+                        leak_count += 1
+                        if len(leak_samples) < 5:
+                            leak_samples.append({"col": col_name, "value": raw_val})
+
     if leak_count > 0:
         return (
             False,
@@ -1760,7 +1954,18 @@ def _check_k11_small_cell_disclosure(
                 "samples": leak_samples[:5],
             },
         )
-    return True, "", {"count_cols_checked": len(count_cols), "k_min_verified": threshold}
+
+    total_checked = len(count_cols) + len(verified_string_cols)
+    if total_checked == 0:
+        if require_verifiable_counts:
+            return (
+                False,
+                "k11_no_verifiable_count_columns",
+                {"count_cols_checked": 0, "num_rows": num_rows},
+            )
+        return True, "", {"count_cols_checked": 0, "num_rows": num_rows}
+
+    return True, "", {"count_cols_checked": total_checked, "k_min_verified": threshold}
 
 
 def _parse_catalog_columns(raw: Any) -> list[str]:
@@ -1807,11 +2012,21 @@ def _load_lineage_index(lineage_json_path: Path | None) -> dict[str, Any]:
     index: dict[str, Any] = {
         "exact": {},
         "suffix": {},
+        "ambiguous_suffixes": set(),
         "basename": {},
         "ambiguous_basenames": set(),
     }
     if lineage_json_path is None or not lineage_json_path.is_file():
         return index
+
+    def _register_suffix(suf: str, entry: dict[str, Any]) -> None:
+        if not suf:
+            return
+        existing = index["suffix"].get(suf)
+        if existing is not None and existing["dataset_key"] != entry["dataset_key"]:
+            index["ambiguous_suffixes"].add(suf)
+        else:
+            index["suffix"][suf] = entry
 
     doc = json.loads(lineage_json_path.read_text(encoding="utf-8"))
     raw_datasets = doc.get("datasets") if isinstance(doc, Mapping) else None
@@ -1839,15 +2054,15 @@ def _load_lineage_index(lineage_json_path: Path | None) -> dict[str, Any]:
                 prefix, rest = dk.split(":", 1)
                 rest_clean = rest.strip().lstrip("/")
                 if rest_clean:
-                    index["suffix"][rest_clean] = entry
+                    _register_suffix(rest_clean, entry)
                     if prefix.strip():
-                        index["suffix"][f"{prefix.strip()}/{rest_clean}"] = entry
-                        index["suffix"][f"companions-cache/{prefix.strip()}/{rest_clean}"] = entry
+                        _register_suffix(f"{prefix.strip()}/{rest_clean}", entry)
+                        _register_suffix(f"companions-cache/{prefix.strip()}/{rest_clean}", entry)
         for field in ("r2_key", "parquet_r2_key", "artifact"):
             val = _clean_str(rec.get(field))
             if val:
                 index["exact"][val] = entry
-                index["suffix"][val.lstrip("/")] = entry
+                _register_suffix(val.lstrip("/"), entry)
 
         basenames: set[str] = set()
         if dk:
@@ -1875,6 +2090,7 @@ def _match_lineage_entry(
         return None
     exact: Mapping[str, Any] = lineage_index.get("exact") or {}
     suffix_map: Mapping[str, Any] = lineage_index.get("suffix") or {}
+    ambiguous_suffixes: set[str] = lineage_index.get("ambiguous_suffixes") or set()
     basename_map: Mapping[str, Any] = lineage_index.get("basename") or {}
     ambiguous: set[str] = lineage_index.get("ambiguous_basenames") or set()
 
@@ -1888,7 +2104,7 @@ def _match_lineage_entry(
     ):
         if cand in exact:
             return dict(exact[cand])
-        if cand in suffix_map:
+        if cand in suffix_map and cand not in ambiguous_suffixes:
             return dict(suffix_map[cand])
     if r2_key.startswith("companions-cache/") and "/" in stripped:
         head, tail = stripped.split("/", 1)
@@ -1899,6 +2115,8 @@ def _match_lineage_entry(
     best_match: dict[str, Any] | None = None
     best_len = 0
     for suf, entry in suffix_map.items():
+        if suf in ambiguous_suffixes:
+            continue
         if len(suf) > best_len and (r2_key == suf or r2_key.endswith("/" + suf)):
             best_len = len(suf)
             best_match = dict(entry)
@@ -2002,23 +2220,12 @@ def _load_sibling_pre_normalized_receipt(
     *,
     r2_key: str,
     local_path: Path | None,
-    corpora_root: Path | None,
     client: R2Client | None,
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """Load sibling ``<r2_key>.sha256.json`` from local corpora or R2 (bounded to 512 KiB)."""
+    """Load sibling ``<r2_key>.sha256.json`` from verified ``local_path`` or R2."""
     rec_key = f"{r2_key}.sha256.json"
-    local_candidates: list[Path] = []
     if local_path is not None:
-        local_candidates.append(receipt_path_for(local_path))
-    if corpora_root is not None and corpora_root.is_dir():
-        if rec_key.startswith("companions-cache/eavs_big_harvests/"):
-            rel = rec_key.removeprefix("companions-cache/eavs_big_harvests/")
-            local_candidates.append(corpora_root / "eavs_big_harvests" / rel)
-        local_candidates.append(corpora_root / rec_key)
-        if rec_key.startswith("companions-cache/"):
-            local_candidates.append(corpora_root / rec_key.removeprefix("companions-cache/"))
-
-    for cand in local_candidates:
+        cand = receipt_path_for(local_path)
         if cand.is_file():
             try:
                 parsed = json.loads(cand.read_text(encoding="utf-8"))
@@ -2037,8 +2244,10 @@ def _load_sibling_pre_normalized_receipt(
                 parsed = json.loads(res.body.decode("utf-8"))
                 if isinstance(parsed, dict):
                     return rec_key, parsed
-        except Exception:
-            return None, None
+        except Exception as exc:
+            if _is_r2_not_found_error(exc) or isinstance(exc, (KeyError, json.JSONDecodeError)):
+                return None, None
+            raise
     return None, None
 
 
@@ -2186,6 +2395,14 @@ def _evaluate_one_pre_normalized(
             client.download_to_file(rk, inspect_path, expected_size=expected_size)
 
         pq_sha, pq_md5, pq_bytes = sha256_and_md5_file(inspect_path)
+        if expected_sha and pq_sha.lower() != expected_sha.lower():
+            return {
+                "status": "excluded",
+                "r2_key": rk,
+                "source_group": sg,
+                "reason": "sha256_mismatch",
+                "detail": f"Expected sha256 {expected_sha} != actual {pq_sha}",
+            }
         try:
             pf = pq.ParquetFile(inspect_path)
         except Exception as exc:
@@ -2250,12 +2467,14 @@ def _evaluate_one_pre_normalized(
             }
 
         k11_verified: int | None = None
-        needs_k11_check = (post_path_block is not None and is_pre_agg) or _is_k11_disclosure_key(rk)
+        is_hard_blocked_pre_agg = post_path_block is not None and is_pre_agg
+        needs_k11_check = is_hard_blocked_pre_agg or _is_k11_disclosure_key(rk)
         if needs_k11_check:
             ok_k11, k11_reason, k11_detail = _check_k11_small_cell_disclosure(
                 pf,
                 parquet_bytes=pq_bytes,
                 threshold=DEFAULT_K11_THRESHOLD,
+                require_verifiable_counts=is_hard_blocked_pre_agg,
             )
             if not ok_k11:
                 return {
@@ -2265,15 +2484,29 @@ def _evaluate_one_pre_normalized(
                     "reason": k11_reason,
                     "detail": k11_detail,
                 }
-            k11_verified = DEFAULT_K11_THRESHOLD
+            if int(k11_detail.get("count_cols_checked") or 0) > 0:
+                k11_verified = DEFAULT_K11_THRESHOLD
 
         # Universal Table Provenance join: sibling .sha256.json + --lineage-json + raw/ self-prov.
         receipt_r2_key, sibling_rec = _load_sibling_pre_normalized_receipt(
             r2_key=rk,
             local_path=local_path,
-            corpora_root=corpora_root,
             client=client,
         )
+        if isinstance(sibling_rec, Mapping):
+            rec_pq_sha = (
+                str(sibling_rec.get("parquet_sha256") or sibling_rec.get("sha256") or "")
+                .strip()
+                .lower()
+            )
+            if rec_pq_sha and rec_pq_sha != pq_sha.lower():
+                return {
+                    "status": "excluded",
+                    "r2_key": rk,
+                    "source_group": sg,
+                    "reason": "receipt_sha256_mismatch",
+                    "detail": f"Receipt sha256 {rec_pq_sha} != actual {pq_sha}",
+                }
         rec_prov = _extract_pre_normalized_receipt_provenance(sibling_rec, bucket=bucket)
         lineage_match = _match_lineage_entry(rk, lineage_index or {})
         lin_prov = _extract_lineage_provenance(lineage_match, bucket=bucket)
@@ -2558,10 +2791,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         existing_public_keys: list[str] = []
         if client is not None:
-            try:
-                existing_public_keys = [o.key for o in client.list_objects(prefix="silver/v1/")]
-            except Exception:
-                existing_public_keys = []
+            existing_public_keys = [o.key for o in client.list_objects(prefix="silver/v1/")]
 
         report = promote_enclave(
             private_catalog=private_catalog,
@@ -2591,7 +2821,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_rps=args.max_rps,
             )
         except RuntimeError:
-            if args.corpora_root is None:
+            if args.corpora_root is None or args.include_companions_cache_live:
                 raise
         result = index_pre_normalized_parquets(
             schema_catalog_path=args.schema_catalog,
