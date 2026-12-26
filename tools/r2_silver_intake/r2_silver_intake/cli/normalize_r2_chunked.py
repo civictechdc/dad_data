@@ -145,6 +145,7 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     RemapDirective,
     detect_pii_zip_members,
+    lookup_known_mirror_entry,
     lookup_mirror_quarantine_or_remap,
 )
 from r2_silver_intake.intake.pii_policy import (
@@ -775,6 +776,18 @@ _HARD_QUARANTINE_TOKENS: tuple[str, ...] = (
 )
 
 
+_KNOWN_MANUAL_REVIEW_GATES_LOWER: dict[str, tuple[str, str, str]] = {
+    k.lower(): v for k, v in KNOWN_MANUAL_REVIEW_GATES.items()
+}
+
+
+def _lookup_manual_review_gate(r2_key: str) -> tuple[str, str, str] | None:
+    """Look up a manual-review gate with ``.partNNN`` and case-insensitive fallback."""
+    return lookup_known_mirror_entry(
+        r2_key, KNOWN_MANUAL_REVIEW_GATES
+    ) or lookup_known_mirror_entry(r2_key.lower(), _KNOWN_MANUAL_REVIEW_GATES_LOWER)
+
+
 def _is_hard_quarantine_reason(reason: str | None) -> bool:
     """Return True if a quarantine reason encodes a non-bypassable hard-block verdict."""
     low = (reason or "").strip().lower()
@@ -906,15 +919,24 @@ def group_and_filter_chunked_archives(
         block_reason = ""
         is_la_vsap = _la_vsap_codebook_key_for(base_key) is not None
         q_entry, remap_dir = lookup_mirror_quarantine_or_remap(base_key)
+        is_non_cvr_remap = (
+            cat == "cvr"
+            and remap_dir is not None
+            and bool(remap_dir.remap_route)
+            and remap_dir.remap_route != "cvr_canonical"
+        )
+        effective_remap_dir = None if is_non_cvr_remap else remap_dir
         la_vsap_override = (
             is_la_vsap and q_entry is not None and q_entry[0] == "UNMAPPED_VSAP_CODEBOOK"
         )
-        if base_key in KNOWN_MANUAL_REVIEW_GATES:
-            block_reason = KNOWN_MANUAL_REVIEW_GATES[base_key][0]
+        if (manual_gate := _lookup_manual_review_gate(base_key)) is not None:
+            block_reason = manual_gate[0]
         elif q_entry is not None and not la_vsap_override:
             block_reason = q_entry[0]
+        elif is_non_cvr_remap and remap_dir is not None:
+            block_reason = f"remapped_non_cvr_route:{remap_dir.remap_route}"
         elif base_key in extra_q and (
-            (remap_dir is None and not is_la_vsap)
+            (effective_remap_dir is None and not is_la_vsap)
             or _is_hard_quarantine_reason(str(extra_q[base_key]))
         ):
             block_reason = str(extra_q[base_key])
@@ -931,7 +953,7 @@ def group_and_filter_chunked_archives(
                 is_hard_part_q = _is_hard_quarantine_reason(part_q_reason)
                 is_remapped_mislabel_reason = (
                     not is_hard_part_q
-                    and remap_dir is not None
+                    and effective_remap_dir is not None
                     and ("mislabeled" in part_q_low or "quarantine_remap" in part_q_low)
                 )
                 is_vsap_deferred_reason = (
@@ -963,7 +985,7 @@ def group_and_filter_chunked_archives(
                     block_reason = f"quarantine_reason:{effective_q_reason}"
                     break
                 if part.route.startswith("quarantine_"):
-                    is_allowed_remap_route = remap_dir is not None and part.route in (
+                    is_allowed_remap_route = effective_remap_dir is not None and part.route in (
                         "quarantine_mislabel",
                         "quarantine_remap_state",
                         "quarantine_remap_county",
@@ -983,20 +1005,20 @@ def group_and_filter_chunked_archives(
                     ):
                         block_reason = part.route
                         break
-                if part.r2_key in KNOWN_MANUAL_REVIEW_GATES:
-                    block_reason = KNOWN_MANUAL_REVIEW_GATES[part.r2_key][0]
+                if (part_gate := _lookup_manual_review_gate(part.r2_key)) is not None:
+                    block_reason = part_gate[0]
                     break
                 part_q_entry, part_remap = lookup_mirror_quarantine_or_remap(part.r2_key)
                 if (
                     part_q_entry is not None
                     and part_remap is None
-                    and remap_dir is None
+                    and effective_remap_dir is None
                     and not (is_la_vsap and part_q_entry[0] == "UNMAPPED_VSAP_CODEBOOK")
                 ):
                     block_reason = part_q_entry[0]
                     break
                 if part.r2_key in extra_q and (
-                    (remap_dir is None and not is_la_vsap)
+                    (effective_remap_dir is None and not is_la_vsap)
                     or _is_hard_quarantine_reason(str(extra_q[part.r2_key]))
                 ):
                     block_reason = str(extra_q[part.r2_key])
@@ -1411,6 +1433,7 @@ def _stream_cvr_zip_path(
     corrupt_members: list[dict[str, Any]] = []
     eligible_members = 0
     succeeded_members = 0
+    nested_succeeded = False
 
     def _record_corrupt(mname: str, exc: BaseException | str, *, exc_type: str = "") -> bool:
         detail = redact_error(exc, max_len=80)
@@ -1605,11 +1628,13 @@ def _stream_cvr_zip_path(
                 continue
 
             if part_df is not None and not part_df.empty:
+                if is_nested_zip:
+                    nested_succeeded = True
                 frames.append(part_df)
                 if len(frames) >= 64:
                     frames = [_collapse_cvr_frames(frames)]
 
-    if corrupt_members and succeeded_members == 0:
+    if corrupt_members and succeeded_members == 0 and not nested_succeeded:
         raise zipfile.BadZipFile(
             f"all_zip_members_corrupt:{len(corrupt_members)}/{eligible_members}"
         )
@@ -1995,47 +2020,43 @@ def extract_cvr_archive(
     remap_meta = _remap_extra_meta(archive)
     codebook_key = _la_vsap_codebook_key_for(archive.base_key)
 
-    if remap_dir is not None or codebook_key is not None:
-        # Non-bypassable gates still fail closed even under S1 remap or LA VSAP handler.
-        if archive.base_key in KNOWN_MANUAL_REVIEW_GATES:
+    if remap_dir is not None and remap_dir.remap_route and remap_dir.remap_route != "cvr_canonical":
+        raise ValueError(
+            f"Refusing non-CVR remapped CVR input {archive.base_key!r}: "
+            f"remap_route={remap_dir.remap_route!r}"
+        )
+    if (manual_gate := _lookup_manual_review_gate(archive.base_key)) is not None:
+        raise ValueError(f"Refusing manual-review gated key {archive.base_key!r}: {manual_gate[0]}")
+    for part in archive.parts:
+        if (part_gate := _lookup_manual_review_gate(part.r2_key)) is not None:
             raise ValueError(
-                f"Refusing manual-review gated key {archive.base_key!r}: "
-                f"{KNOWN_MANUAL_REVIEW_GATES[archive.base_key][0]}"
+                f"Refusing manual-review gated CVR part {part.r2_key!r}: {part_gate[0]}"
             )
+        if _is_hard_quarantine_reason(part.quarantine_reason):
+            raise ValueError(
+                f"Refusing hard-blocked CVR part {part.r2_key!r}: {part.quarantine_reason}"
+            )
+    for q_key in (archive.base_key, *(p.r2_key for p in archive.parts)):
+        if q_key in extra_quarantine and _is_hard_quarantine_reason(str(extra_quarantine[q_key])):
+            raise ValueError(
+                f"Refusing hard-blocked audit-quarantined CVR input {archive.base_key!r}: "
+                f"{extra_quarantine[q_key]}"
+            )
+    eff_extra_q: dict[str, str] = dict(extra_quarantine)
+    if remap_dir is not None:
         for q_key in (archive.base_key, *(p.r2_key for p in archive.parts)):
-            if q_key in extra_quarantine and _is_hard_quarantine_reason(
-                str(extra_quarantine[q_key])
-            ):
-                raise ValueError(
-                    f"Refusing hard-blocked audit-quarantined CVR input {archive.base_key!r}: "
-                    f"{extra_quarantine[q_key]}"
-                )
-        for part in archive.parts:
-            if _is_hard_quarantine_reason(part.quarantine_reason):
-                raise ValueError(
-                    f"Refusing hard-blocked CVR part {part.r2_key!r}: {part.quarantine_reason}"
-                )
-        if enforce_license_gate and is_license_restricted(part_license):
-            raise ValueError(f"Refusing PII-restricted CVR input {archive.base_key!r}")
-        if (hard_hit := is_path_hard_blocked(archive.base_key, archive.source_group)) is not None:
-            raise ValueError(
-                f"Refusing hard-blocked PII path CVR input {archive.base_key!r}: {hard_hit}"
-            )
-        assert_cvr_source_allowed(
-            archive.base_key,
-            license_class=part_license,
-            allow_quarantined=True,
-            enforce_license_gate=enforce_license_gate,
-            source_group=archive.source_group,
-        )
-    else:
-        assert_cvr_source_allowed(
-            archive.base_key,
-            license_class=part_license,
-            extra_quarantine_keys=dict(extra_quarantine),
-            enforce_license_gate=enforce_license_gate,
-            source_group=archive.source_group,
-        )
+            if q_key in eff_extra_q:
+                q_val = str(eff_extra_q[q_key]).strip().lower()
+                if not _is_hard_quarantine_reason(q_val) and q_val.startswith("mislabeled_"):
+                    eff_extra_q.pop(q_key, None)
+    assert_cvr_source_allowed(
+        archive.base_key,
+        license_class=part_license,
+        extra_quarantine_keys=eff_extra_q,
+        allow_la_vsap_codebook=(codebook_key is not None),
+        enforce_license_gate=enforce_license_gate,
+        source_group=archive.source_group,
+    )
     with raw_path.open("rb") as fh:
         magic4 = fh.read(4)
 

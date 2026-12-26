@@ -1232,3 +1232,209 @@ def test_clearballot_double_underscore_sidecar_and_wy_dem_ballots_hardening() ->
             json.dumps({"ballots": [{"votes": "Joe Biden"}]}).encode("utf-8"),
             source_r2_key="raw/test/wy_bad2.json",
         )
+
+
+def test_healthy_nested_zip_with_corrupt_outer_manifest_and_sibling_succeeds(
+    tmp_path: Path,
+) -> None:
+    """Healthy nested CVR .zip + corrupt outer manifest/sibling CSV succeeds (no false raise)."""
+    import pytest
+
+    from r2_silver_intake.cli.normalize_r2_chunked import _stream_cvr_zip_path
+
+    # Build a valid inner CVR zip with 2 leaf CSVs.
+    inner_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_buf, "w", compression=zipfile.ZIP_DEFLATED) as izf:
+        izf.writestr("a.csv", "Cast Vote Record,Precinct,President\n1,P1,Alice\n")
+        izf.writestr("b.csv", "Cast Vote Record,Precinct,President\n2,P2,Bob\n")
+
+    # Outer zip: corrupt ContestManifest.json, corrupt sibling .csv.gz, healthy inner.zip.
+    outer_buf = io.BytesIO()
+    with zipfile.ZipFile(outer_buf, "w", compression=zipfile.ZIP_DEFLATED) as ozf:
+        ozf.writestr("ContestManifest.json", b'{"List": [{"Id": 10}]}')
+        ozf.writestr("broken.csv.gz", b"\x1f\x8b\x08\x00not-valid-gzip")
+        ozf.writestr("inner.zip", inner_buf.getvalue())
+        broken_offset = ozf.getinfo("broken.csv.gz").header_offset
+
+    # Zero out ContestManifest.json entry payload/header bytes so reading it fails.
+    raw = bytearray(outer_buf.getvalue())
+    raw[:broken_offset] = b"\x00" * broken_offset
+    outer_path = tmp_path / "nested_healthy_with_corrupt_outer.zip"
+    outer_path.write_bytes(bytes(raw))
+
+    skipped_members: list[dict[str, Any]] = []
+    member_stats: dict[str, int] = {}
+    df = _stream_cvr_zip_path(
+        outer_path,
+        source_r2_key="raw/test/nested_healthy_with_corrupt_outer.zip",
+        source_sha256="d" * 64,
+        source_trust="unverified_third_party_mirror",
+        tmp_root=tmp_path,
+        skipped_members=skipped_members,
+        member_stats=member_stats,
+    )
+    assert int(df["votes"].sum()) == 2
+    assert set(df["selection_name"]) == {"Alice", "Bob"}
+    # No double counting: 2 leaf CSVs + 2 corrupt outer members (manifest + broken.csv.gz).
+    assert member_stats["processed_members"] == 2
+    assert member_stats["total_members"] == 4
+    assert member_stats["corrupt_members_count"] == 2
+    assert len(skipped_members) == 2
+
+    # Sanity check: corrupt-only nested zip still fails closed with all_zip_members_corrupt.
+    bad_outer = tmp_path / "nested_corrupt_only.zip"
+    with zipfile.ZipFile(bad_outer, "w", compression=zipfile.ZIP_DEFLATED) as ozf:
+        ozf.writestr("inner_bad.zip", b"PK\x03\x04not-a-valid-zip-at-all")
+    with pytest.raises(zipfile.BadZipFile, match="all_zip_members_corrupt"):
+        _stream_cvr_zip_path(
+            bad_outer,
+            source_r2_key="raw/test/nested_corrupt_only.zip",
+            source_sha256="e" * 64,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_path,
+            skipped_members=[],
+            member_stats={},
+        )
+
+
+def test_extract_cvr_archive_direct_call_gates(tmp_path: Path) -> None:
+    """Direct extract_cvr_archive rejects duplicates, encrypted, non-CVR remap, manual & VSAP."""
+    import pytest
+
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        ChunkedArchive,
+        ChunkPart,
+        extract_cvr_archive,
+    )
+    from r2_silver_intake.intake.adapters.cvr_canonical import assert_cvr_source_allowed
+    from r2_silver_intake.intake.oracle import (
+        KNOWN_DUPLICATE_MIRROR_KEYS,
+        KNOWN_ENCRYPTED_ARCHIVE_KEYS,
+        KNOWN_MANUAL_REVIEW_GATES,
+        RemapDirective,
+    )
+
+    payload = b"dummy"
+    raw_dummy = tmp_path / "dummy.zip"
+    raw_dummy.write_bytes(payload)
+
+    def _make_arch(
+        key: str,
+        *,
+        remap_directive: RemapDirective | None = None,
+    ) -> ChunkedArchive:
+        return ChunkedArchive(
+            base_key=key,
+            slug=archive_slug(key),
+            category="cvr",
+            source_group="votedatabase_cvr_mirror",
+            source_trust="unverified_third_party_mirror",
+            parts=(
+                ChunkPart(
+                    r2_key=f"{key}.part000",
+                    part_index=0,
+                    sha256="0" * 64,
+                    stored_bytes=len(payload),
+                    license_class="open_academic_civic",
+                    quarantine_reason="",
+                    route="",
+                    source_group="votedatabase_cvr_mirror",
+                    source_trust="unverified_third_party_mirror",
+                    vendor_hint="",
+                ),
+            ),
+            total_bytes=len(payload),
+            remap_directive=remap_directive,
+        )
+
+    def _call(arch: ChunkedArchive, extra_q: dict[str, str] | None = None) -> None:
+        extract_cvr_archive(
+            arch,
+            raw_dummy,
+            "0" * 64,
+            tmp_root=tmp_path,
+            stage_dir=tmp_path / "stage",
+            client=None,
+            bucket="dad-spicygov-raw",
+            upload=False,
+            keep_local=True,
+            extra_quarantine=extra_q or {},
+        )
+
+    # 1. KNOWN_DUPLICATE_MIRROR_KEYS rejected (even with a synthetic remap_directive).
+    dup_key = next(iter(KNOWN_DUPLICATE_MIRROR_KEYS))
+    with pytest.raises(ValueError, match="quarantined mirror key"):
+        _call(
+            _make_arch(
+                dup_key, remap_directive=RemapDirective(r2_key=dup_key, remap_route="cvr_canonical")
+            )
+        )
+
+    # 2. KNOWN_ENCRYPTED_ARCHIVE_KEYS rejected (even with a synthetic remap_directive).
+    enc_key = next(iter(KNOWN_ENCRYPTED_ARCHIVE_KEYS))
+    with pytest.raises(ValueError, match="quarantined mirror key"):
+        _call(
+            _make_arch(
+                enc_key, remap_directive=RemapDirective(r2_key=enc_key, remap_route="cvr_canonical")
+            )
+        )
+
+    # 3. Non-CVR remap_route rejected on both extract_cvr_archive and group_and_filter.
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    non_cvr_dir = RemapDirective(r2_key=sauk_key, remap_route="tabular")
+    with pytest.raises(ValueError, match="non-CVR remapped"):
+        _call(_make_arch(sauk_key, remap_directive=non_cvr_dir))
+
+    faulkner_key = "raw/fetched-tier-bc/tier4_serp_ar/cvr_mirror/ar_faulkner_2020_manifest.csv"
+    faulkner_rows, _ = _split_into_part_records(
+        faulkner_key,
+        payload,
+        n_parts=2,
+        quarantine_reason="MISLABELED_STATE",
+        route="quarantine_mislabel",
+    )
+    admitted_f, excluded_f = group_and_filter_chunked_archives(
+        faulkner_rows,
+        categories=["cvr"],
+    )
+    assert admitted_f == []
+    assert any(
+        e["base_key"] == faulkner_key and e["reason"] == "remapped_non_cvr_route:tabular"
+        for e in excluded_f
+    )
+
+    # 4. Manual review gates rejected with case and .partNNN variations.
+    manual_key = next(iter(KNOWN_MANUAL_REVIEW_GATES))
+    for variant in (manual_key.lower(), f"{manual_key}.part000", f"{manual_key.upper()}.part001"):
+        with pytest.raises(ValueError, match="manual-review gated"):
+            _call(_make_arch(variant))
+
+    # 5. Unremapped MISLABELED_STATE on extra_quarantine still rejected even when LA VSAP matches.
+    la_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+    with pytest.raises(ValueError, match="audit-quarantined key"):
+        _call(_make_arch(la_key), extra_q={la_key: "MISLABELED_STATE"})
+
+    # 6. cvr_canonical.assert_cvr_source_allowed allows only remappable mislabels on S1 CVR remaps.
+    assert_cvr_source_allowed(
+        sauk_key,
+        quarantine_reason="MISLABELED_STATE",
+        extra_quarantine_keys={sauk_key: "MISLABELED_STATE"},
+    )
+    assert_cvr_source_allowed(
+        sauk_key,
+        quarantine_reason="MISLABELED_CYCLE",
+        extra_quarantine_keys={sauk_key: "MISLABELED_CYCLE"},
+    )
+    for blocked_reason in (
+        "EMPTY_OR_CORRUPT",
+        "pii_manual_hold",
+        "ocr_required",
+        "probe_error:boom",
+        "manual",
+        "DUPLICATE_MIRROR",
+    ):
+        with pytest.raises(ValueError):
+            assert_cvr_source_allowed(sauk_key, extra_quarantine_keys={sauk_key: blocked_reason})
+    for blocked_q in ("EMPTY_OR_CORRUPT", "pii_found", "ocr_required", "probe_error:x", "manual"):
+        with pytest.raises(ValueError):
+            assert_cvr_source_allowed(sauk_key, quarantine_reason=blocked_q)
