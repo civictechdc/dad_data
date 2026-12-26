@@ -764,6 +764,12 @@ MORE_QUESTIONS = """INSERT INTO survey_numbers SELECT eavs_row_id, prefix || par
     FROM as_filed, (SELECT unnest(['confnotc_', 'remov_', 'mail_', 'mail_rej_']) AS prefix), (SELECT unnest([2, 3, 4, 5, 6]) AS part) WHERE question = 'regist_tot';
   CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers"""
 TRADED_NOTICES = f"{MORE_QUESTIONS}; {TRADED} AND survey_numbers.question LIKE 'confnotc_%'"
+# No kind of polling question has the five that a section needs, but together they do.
+TRADED_POLLING = f"""{MORE_QUESTIONS}; INSERT INTO survey_numbers SELECT eavs_row_id, name, survey_year, place, by_code, round(number / part)
+    FROM as_filed, (SELECT unnest(['pollplace_tot', 'pollplace_ed_tot', 'precinct_tot', 'pworker_tot', 'pworker_ed']) AS name, unnest([2, 3, 4, 5, 6]) AS part)
+    WHERE question = 'regist_tot';
+  CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers;
+  {TRADED} AND regexp_like(survey_numbers.question, '^p')"""
 MIXED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.question = 'scanner_num' AND other.place = survey_numbers.by_code - 1"""
@@ -782,8 +788,9 @@ def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
     assert sorted(row.split("|")[3] for row in trade[:2]) == ["OFFICE 04", "OFFICE 07"]
     assert trade[2:4] == ("all", len(QUESTIONS))
 
-    con = numbers_of_a_state(TRADED_NOTICES)
-    assert {row[2] for row in wrong_rows(con, "survey_traded_rows")} == {"confnotc"}
+    for change, section in ((TRADED_NOTICES, "confnotc"), (TRADED_POLLING, "polling")):
+        con = numbers_of_a_state(change)
+        assert {row[2] for row in wrong_rows(con, "survey_traded_rows")} == {section}
 
     mixes = wrong_rows(numbers_of_a_state(MIXED), "survey_mixed_lists")
     assert {mix[:3] for mix in mixes} == {(2012, "AL", "scanner_num")}
@@ -845,6 +852,17 @@ def test_small_leads_count_when_many_questions_have_the_same_one():
       FROM (VALUES ('CT', 7), ('WI', 6)) AS s (state, questions), range(7) AS q (question) WHERE question < questions""")
     assert wrong_rows(con, "survey_slipped_rows") == []
     assert wrong_rows(con, "survey_slipped_rows", 1) == [(2018, "CT", "name", 1, 7, 70)]
+
+
+def test_fewer_polling_questions_are_enough_to_find_a_slip():
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("""CREATE TABLE survey_slipped_rows AS
+      SELECT section || question AS question, state AS "State_Abbr", 2018 AS "Year", 'code' AS sorted_by,
+        1 AS rows_away, 23 AS fit, 15 AS next_best, false AS answered
+      FROM (VALUES ('CO', 'pworker_', 4), ('WI', 'pworker_', 3), ('IA', 'remov_', 4)) AS s (state, section, questions),
+        range(4) AS q (question) WHERE question < questions""")
+    assert wrong_rows(con, "survey_slipped_rows", 2) == [(2018, "CO", "code", 1, 4, 32)]
 
 
 def test_two_questions_that_traded_numbers_are_found():
