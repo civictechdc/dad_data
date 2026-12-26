@@ -43,15 +43,6 @@ who_counts AS (
     count(CASE WHEN number = all_voters THEN 1 END) AS with_inactive
   FROM registered GROUP BY "State_Abbr", "Year" HAVING count(*) >= 5
 ),
--- Voters who aren't under any way of voting, in offices that answered for each way that half of the state's offices give.
-ways AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", office_code, max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots,
-    max(CASE WHEN question = 'turnout_ed' THEN number END) AS election_day, max(CASE WHEN question = 'turnout_ev' THEN number END) AS early,
-    max(CASE WHEN question = 'turnout_mail' THEN number END) AS by_mail, max(CASE WHEN question = 'turnout_allmail' THEN number END) AS all_mail,
-    sum(CASE WHEN question <> 'turnout_tot' THEN number ELSE 0 END) AS added
-  FROM numbers WHERE question IN ('turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_uocava', 'turnout_prov', 'turnout_oth')
-  GROUP BY eavs_row_id, "Year", "State_Abbr", office_code
-),
 -- With a number that is marked already, nobody can tell how many voters are left over. Overseas voters are too few to matter,
 -- and where they are marked, they are most often the voters by mail.
 marked_ways AS (
@@ -62,12 +53,13 @@ marked_ways AS (
 offered AS (
   SELECT "Year", "State_Abbr", 2 * count(CASE WHEN early > 0 THEN 1 END) >= count(*) AS early, 2 * count(CASE WHEN by_mail > 0 THEN 1 END) >= count(*) AS by_mail,
     2 * count(CASE WHEN all_mail > 0 THEN 1 END) >= count(*) AS all_mail, count(CASE WHEN early > 0 THEN 1 END) = 0 AS nobody_early
-  FROM ways WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
+  FROM survey_ways_of_voting WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
 ),
+-- Voters who aren't under any way of voting, in offices that answered for each way that half of the state's offices give.
 left_over AS (
   SELECT ways.*, ways.ballots - ways.added AS voters, offered.early AS early_offered, offered.by_mail AS mail_offered,
     ways."Year" <> 2020 AND ways.by_mail IS NOT NULL AND (ways.early IS NOT NULL OR offered.nobody_early) AS nothing_blank
-  FROM ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
+  FROM survey_ways_of_voting ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
   LEFT JOIN marked_ways ON marked_ways.eavs_row_id = ways.eavs_row_id
   WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20
     AND (ways.early IS NOT NULL OR NOT offered.early) AND (ways.by_mail IS NOT NULL OR NOT offered.by_mail)
@@ -211,12 +203,12 @@ readings AS (
   UNION ALL
   -- Voters by mail filed a second time under elections by mail alone: with both, the ways of voting are more than all voters, and with one they fit.
   SELECT eavs_row_id, 'voters_twice', 'turnout_allmail', all_mail, by_mail
-  FROM ways WHERE all_mail >= 20 AND by_mail >= 20 AND added - ballots >= 20 AND 20 * added >= 21 * ballots
+  FROM survey_ways_of_voting WHERE all_mail >= 20 AND by_mail >= 20 AND added - ballots >= 20 AND 20 * added >= 21 * ballots
     AND 20 * abs(ballots - (added - least(all_mail, by_mail))) <= ballots + 400
   UNION ALL
   -- All ballots filed a second time as Election Day voters, next to ballots of another kind. Every office of 1,000 ballots has absentee voters.
   SELECT ways.eavs_row_id, 'everyone_on_election_day', 'turnout_ed', ways.election_day, coalesce(others.number, 0)
-  FROM ways LEFT JOIN (
+  FROM survey_ways_of_voting ways LEFT JOIN (
     SELECT eavs_row_id, max(number) AS number FROM numbers WHERE question IN ('mail_count', 'count_tot', 'prov_countfull') GROUP BY eavs_row_id
   ) AS others ON others.eavs_row_id = ways.eavs_row_id
   WHERE ways.election_day = ways.ballots AND (ways.ballots >= 1000 OR (ways.ballots > 0 AND others.number >= 20))
