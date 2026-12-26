@@ -665,8 +665,10 @@ def test_a_zero_next_to_an_answer_that_rules_it_out_is_marked(voters, wrong):
         ("number = NULL", set()),
         # Two zeros can both stand for what the list misses.
         ("number = 0 WHERE FALSE; UPDATE survey_numbers SET number = 0", set()),
+        # The list misses as much right before and after, where the office did give this number.
+        ("number = 1.3 * number WHERE place = 30 AND \"Year\" IN (2014, 2018) AND question = 'trans_tot'; UPDATE survey_numbers SET number = 0", set()),
     ],
-)
+)  # fmt: skip
 def test_a_zero_is_marked_where_its_total_leaves_room_for_the_usual_number(change, wrong):
     both = "('trans_us', 'trans_oc')" if "FALSE" in change else "('trans_us')"
     mistake = f"{OVERSEAS}; UPDATE survey_numbers SET {change} WHERE {OFFICE} IN {both}"

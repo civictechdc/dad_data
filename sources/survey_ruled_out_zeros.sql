@@ -1,7 +1,7 @@
 -- Zeros that other answers of the same office rule out. The office most likely had no answer and wrote 0.
 -- `other_answer`: no voters with a provisional ballot, for example, next to 7,937 such ballots counted. One or two could
 -- be filed under another question, so a small number doesn't rule the 0 out.
--- `total_leaves_room`: the list of the 0 adds up to its total in the office's other surveys. In this one it misses
+-- `total_leaves_room`: the list of the 0 adds up to its total in the office's other surveys, also in one right before or after. In this one it misses
 -- about as many as the office usually gives for the question with the 0, and no other 0 in the list could stand for them.
 WITH lists AS (
   SELECT total, list, question FROM survey_lists WHERE adds_up
@@ -21,6 +21,8 @@ WITH lists AS (
   WHERE one.left_over >= 20 AND 20 * one.left_over >= one.whole
   GROUP BY one.eavs_row_id, one.total, one.list, one.whole, one.left_over
   HAVING count(*) >= 2 AND median(abs(other.left_over) / other.whole) <= 0.02 AND one.whole BETWEEN 0.4 * median(other.whole) AND 2.5 * median(other.whole)
+    -- Where the list doesn't add up in the surveys right before and after either, something else is missing from it, or the question changed.
+    AND coalesce(min(CASE WHEN abs(other."Year" - one."Year") = 2 THEN abs(other.left_over) / other.whole END), 0) <= 0.05
 ), zeros AS (
   SELECT zero.eavs_row_id, zero.question, zero."Year", zero."State_Abbr", short_lists.total, short_lists.list, short_lists.left_over, median(other.number) AS usual, min(other.number) AS lowest, count(*) AS surveys, min(other."Year") AS first_year
   FROM short_lists
