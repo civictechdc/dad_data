@@ -45,6 +45,8 @@ CHECKS = (
     "survey_own_sums",
     "survey_filed_again",
     "survey_traded_answers",
+    "survey_broken_lists",
+    "survey_missing_rejections",
 )
 IN_2016 = """"Year" = 2016 AND question"""
 OFFICE = f"""place = 30 AND {IN_2016}"""
@@ -64,7 +66,8 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
             (SELECT unnest({list(SHARES)}) AS question, unnest({list(SHARES.values())}) AS share);
         CREATE TABLE survey_numbers AS SELECT * FROM filed;
         CREATE TABLE survey_corrections (
-          level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS');
+          level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS',
+          "State_Abbr" VARCHAR DEFAULT 'AL', "Year" BIGINT DEFAULT 2016);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
         CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
@@ -85,6 +88,8 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_odd_states": slice(2, 4),
         "survey_filed_again": slice(0, 1),
         "survey_traded_answers": slice(0, 2),
+        "survey_broken_lists": slice(2, 4),
+        "survey_missing_rejections": slice(1, 4),
     }
     return {row[columns.get(check, slice(2, 3))] for row in wrong_rows(con, check)}
 
@@ -399,3 +404,82 @@ def test_a_state_counts_its_voters_one_way(offices, in_offices, in_states):
     assert {
         line for line in found(con, "survey_odd_states") if line[0] == "total_without_inactive"
     } == in_states
+
+
+# Military and overseas ballots by voter and by way of sending, which add up to the totals.
+OVERSEAS = """INSERT INTO survey_numbers SELECT place, "Year", replace(question, 'tot', part), eavs_row_id,
+    CASE part WHEN 'us' THEN floor(number / 4) WHEN 'email_tot' THEN floor(number / 4) ELSE number - floor(number / 4) END
+  FROM filed, unnest(['us', 'oc', 'mail_tot', 'email_tot']) AS list (part) WHERE question IN ('trans_tot', 'retrn_tot', 'count_tot')"""
+
+
+@pytest.mark.parametrize(
+    ("mistake", "check", "wrong"),
+    [
+        ("SELECT 1", "survey_odd_offices", set()),
+        ("SELECT 1", "survey_broken_lists", set()),
+        # Neither kind of voter and no way of sending can have more ballots than there were before.
+        (f"UPDATE survey_numbers SET number = number * 1.6 WHERE {OFFICE} = 'count_oc'", "survey_odd_offices", {("above_its_limit", "count_oc")}),
+        (f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = 'trans_mail_tot'", "survey_odd_offices", {("above_its_limit", "trans_mail_tot")}),
+        # Each way alone fits, but together they are too many.
+        (f"UPDATE survey_numbers SET number = number * 3 WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", {("ways_above_all", "trans_tot")}),
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('trans_mail_tot', 'trans_email_tot')", "survey_broken_lists", {("zeros_for_parts", "trans_tot")}),
+        # The part left blank can hold them all.
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'trans_mail_tot'; DELETE FROM survey_numbers WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", set()),
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('count_tot', 'count_us', 'count_oc', 'count_mail_tot', 'count_email_tot')", "survey_broken_lists", {("zero_counted", "count_tot")}),
+        (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('mail_ret', 'mail_count', 'turnout_mail')", "survey_broken_lists", {("zero_counted", "mail_count")}),
+    ],
+)  # fmt: skip
+def test_military_and_overseas_ballots_fit_by_voter_and_by_way(mistake, check, wrong):
+    # Large enough offices for the parts to be compared.
+    con = state(f"{OVERSEAS}; {mistake}")
+    kinds = {"above_its_limit", "ways_above_all", "zeros_for_parts", "zero_counted"}
+    assert {line for line in found(con, check) if line[0] in kinds} == wrong
+
+
+@pytest.mark.parametrize(
+    ("marked", "wrong"),
+    [
+        ("trans_tot", {("parts_of_a_wrong_total", "trans_tot")}),
+        ("trans_tot|trans_us|trans_oc|trans_mail_tot|trans_email_tot", set()),
+    ],
+)
+def test_parts_that_make_a_wrong_total_are_wrong_too(marked, wrong):
+    mark = f"INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
+    assert found(state(OVERSEAS, mark), "survey_broken_lists") == wrong
+
+
+def test_a_reason_covers_only_the_list_it_names():
+    mistake = f"{OVERSEAS}; UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('trans_mail_tot', 'trans_email_tot')"
+    for rule, wrong in (("trans_tot", False), ("retrn_tot", True)):
+        mark = f"INSERT INTO survey_answers VALUES ('parts_can_be_right.{rule}', 'AL', '01001', '2016')"
+        assert bool(found(state(mistake, mark), "survey_broken_lists")) == wrong
+
+
+# Few rejected ballots, so that the smaller offices expect only one to nine of them.
+FEW_REJECTED = """UPDATE survey_numbers SET number = round(filed.number / 250) FROM filed
+  WHERE filed.eavs_row_id = survey_numbers.eavs_row_id AND filed.question = survey_numbers.question AND filed.question = 'mail_rej_tot'"""
+NONE_REJECTED = (
+    f"UPDATE survey_numbers SET number = 0 WHERE {IN_2016} = 'mail_rej_tot' AND place IN"
+)
+
+
+@pytest.mark.parametrize(
+    ("offices", "wrong"),
+    [
+        ("(30)", {("office", "OFFICE 30", 1)}),
+        # A small office can really reject none, but not many of them in one year.
+        ("(0)", set()),
+        (
+            "(0, 1, 5, 6, 7, 10, 14, 15, 17, 18, 20, 21, 23, 24, 26, 31, 34, 35, 36)",
+            {("state", "all", 19)},
+        ),
+    ],
+)
+def test_rejected_ballots_may_not_be_missing(offices, wrong):
+    change = f"{FEW_REJECTED}; {NONE_REJECTED} {offices}"
+    assert found(state(change), "survey_missing_rejections") == wrong
+    # A state's total that is marked is settled, but an office's 0 is not.
+    mark = "INSERT INTO survey_corrections (level, wrong_columns) VALUES ('state_total', '^(mail_rej_tot)$')"
+    assert found(state(change, mark), "survey_missing_rejections") == {
+        line for line in wrong if line[0] == "office"
+    }

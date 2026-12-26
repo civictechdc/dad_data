@@ -9,7 +9,16 @@ retrn_tot,trans_tot,,Only a military or overseas ballot that was sent out can co
 count_tot,retrn_tot,,Only a military or overseas ballot that came back can be counted.
 count_tot,trans_tot,,Only a military or overseas ballot that was sent out can be counted.
 turnout_uocava,trans_tot,,"Military and overseas voters use the ballot that was sent to them, or a write-in ballot, which the survey counts apart."
+turnout_uocava,retrn_tot,,"A military or overseas voter sent a ballot back, or used a write-in ballot, which the survey counts apart."
 fwab_count_tot,fwab_rec_tot,,Only a write-in ballot that arrived can be counted.
 turnout_tot,regist_tot,,Only a registered voter can cast a ballot.
 mail_rej_tot,mail_ret,mail_count,A mail ballot that was rejected or counted came back first.
 rej_tot,retrn_tot,count_tot,A military or overseas ballot that was rejected or counted came back first.
+retrn_(us|oc),trans_\1,,Only a ballot that was sent to military voters or to voters abroad can come back from them.
+count_(us|oc),retrn_\1,,Only a ballot that came back from military voters or from voters abroad can be counted for them.
+count_(us|oc),trans_\1,,Only a ballot that was sent to military voters or to voters abroad can be counted for them.
+rej_(us|oc),retrn_\1,count_\1,A ballot from military voters or from voters abroad that was rejected or counted came back first.
+rej_(us|oc),rej_tot,,The rejected ballots of military voters or of voters abroad are some of all rejected ones.
+rej_(late|sign|postmark|oth)_(tot|us|oc),rej_\2,,The ballots rejected for one reason are some of all rejected ones.
+(trans|retrn|count)_(mail|email|fax|oth)_(tot|us|oc),\1_\3,,"The ballots sent, returned or counted by one way of sending are some of all."
+(trans|retrn|count)_(mail|email|fax|oth)_(us|oc),\1_\2_tot,,One kind of voter has only some of the ballots by one way of sending.

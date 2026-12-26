@@ -1,0 +1,132 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_missing_rejections",
+  "version": "1.0.0",
+  "name": "Survey offices whose 0 rejected mail ballots most likely means no answer",
+  "status": "active",
+  "description": {
+    "purpose": "Election offices that report 0 rejected mail ballots where at least 5 would be usual, and states whose total lacks such offices. In 2010, 99 of Virginia's 134 offices reported 0, and the other 35 rejected 1.1 percent of their mail ballots.",
+    "limitations": "This is a judgment from each office's other years and its state's share that year. Offices with fewer than three other years are left out, and so are states where the numbers of fewer than 50 ballots are missing."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_missing_rejections",
+      "name": "survey_missing_rejections",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_missing_rejections.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_corrections",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "rejections_are_reported",
+          "description": "No 0 stands for many missing rejected ballots without a correction. Where the 0 can be right, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, level, office_name, offices, usually_rejected FROM ${object} WHERE clearly_missing AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year, or one state in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "level",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`office` or `state`.",
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey, or `all` for a state.",
+          "required": true
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices report 0.",
+          "required": true
+        },
+        {
+          "name": "usually_rejected",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many rejected ballots would be usual. For a state, the ones missing beyond what small offices really have at 0.",
+          "required": true
+        },
+        {
+          "name": "clearly_missing",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether at least 10 would be usual. Below that, a 0 is listed but can be right.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the 0 can be right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

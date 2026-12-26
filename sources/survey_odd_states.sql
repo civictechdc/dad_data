@@ -81,6 +81,12 @@ registered AS (
     JOIN numbers inactive ON inactive.eavs_row_id = total.eavs_row_id AND inactive.question = 'regist_inctv'
   WHERE total.question = 'regist_tot' AND inactive.number >= 20 AND 50 * inactive.number >= total.number
 ),
+-- One line of the list can stand for several questions, such as the ballots of military voters and of voters abroad.
+limits AS (
+  SELECT asked.question, regexp_replace(asked.question, concat('^', list.question, '$'), list.limit_question) AS limit_question,
+    regexp_replace(asked.question, concat('^', list.question, '$'), list.with_question) AS with_question
+  FROM survey_limits list JOIN (SELECT DISTINCT question FROM survey_unmarked_numbers) AS asked ON regexp_like(asked.question, concat('^', list.question, '$'))
+),
 readings AS (
   SELECT 'zeros_left_out' AS reading, 'all' AS list, one."State_Abbr", one."Year", one.zeros AS found,
     CAST(median(CAST(other.zeros AS DOUBLE) / other.numbers) * one.numbers AS BIGINT) AS compared_with
@@ -115,9 +121,9 @@ readings AS (
   -- All offices together have more than another answer allows, or most offices do and all together at least a fiftieth more.
   SELECT 'above_its_limit', concat(part.question, '_and_', limits.limit_question), part."State_Abbr", part."Year",
     CAST(sum(part.number + coalesce(added.number, 0)) AS BIGINT), CAST(sum(allowed.number + coalesce(write_in.number, 0)) AS BIGINT)
-  FROM survey_limits limits JOIN numbers part ON part.question = limits.question
+  FROM limits JOIN numbers part ON part.question = limits.question
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = limits.limit_question
-  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'rej_tot')
+  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc')
   LEFT JOIN numbers added ON added.eavs_row_id = part.eavs_row_id AND added.question = limits.with_question
   WHERE allowed.number > 0 OR part."Year" >= 2008
   GROUP BY part.question, limits.limit_question, part."State_Abbr", part."Year"

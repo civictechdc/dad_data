@@ -90,6 +90,14 @@
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
+        },
+        {
+          "id": "every_office",
+          "description": "A town or city with voters in the surveys before and after has a row in this one too. For the newest survey, the two before it count.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH offices AS (SELECT \"State_Abbr\", \"Year\", count(*) AS offices FROM ${object} GROUP BY 1, 2) SELECT survey.\"Year\", one.\"State_Abbr\", one.place_id, one.office_name FROM offices survey JOIN ${object} one ON one.\"State_Abbr\" = survey.\"State_Abbr\" AND one.\"Year\" = survey.\"Year\" - 2 AND one.registered_voters > 0 JOIN ${object} other ON other.place_id = one.place_id AND other.\"Year\" = survey.\"Year\" + CASE WHEN survey.\"Year\" = (SELECT max(\"Year\") FROM offices) THEN -4 ELSE 2 END AND other.registered_voters > 0 JOIN offices earlier ON earlier.\"State_Abbr\" = one.\"State_Abbr\" AND earlier.\"Year\" = one.\"Year\" AND 2 * survey.offices > earlier.offices LEFT JOIN ${object} own ON own.place_id = one.place_id AND own.\"Year\" = survey.\"Year\" LEFT JOIN counties county ON county.county_fips_2022 = one.place_id LEFT JOIN survey_answers answer ON answer.rule = 'every_office' AND answer.place_id = one.place_id AND answer.years = CAST(survey.\"Year\" AS VARCHAR) WHERE own.place_id IS NULL AND county.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
         }
       ],
       "properties": [
