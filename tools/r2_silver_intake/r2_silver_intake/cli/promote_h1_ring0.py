@@ -187,13 +187,18 @@ def _has_forbidden_private_token(text: str) -> bool:
     return any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCLUDED_TOKENS)
 
 
-def _redact_private_detail(text: str, *, max_len: int = 200) -> str:
+def _redact_private_detail(
+    text: str,
+    *,
+    max_len: int = 200,
+    fallback: str = "Artifact failed private-path or secret leak sanitization check (redacted).",
+) -> str:
     """Ensure diagnostic detail strings never echo forbidden host paths into reports."""
     clipped = str(text)[:max_len]
     try:
         assert_no_private_leaks(clipped, label="detail")
     except ValueError:
-        return "Receipt failed private-path or secret leak sanitization check (redacted)."
+        return fallback
     return clipped
 
 
@@ -1094,26 +1099,28 @@ def _compact_homogeneous_series(
                     **({"exceeded_transfer_limit": True} if combined_gaps else {}),
                 },
             }
-            _write_sanitized_ring0_receipt(
-                cand_pq,
-                ring0_r2_key=ring0_key,
-                enclave_sha256=combined_enclave_sha,
-                enclave_receipt=synth_receipt,
-                raw_r2_keys=sorted(combined_raw_keys),
-                raw_sha256_map=combined_raw_shas,
-                family=family,
-                source_group=series_name,
-                bucket=bucket,
-                promoted_enclave_sha256s=member_enclave_shas,
-            )
-
-            audit_res = audit_silver_directory(
-                td_path,
-                schema_catalog_path=schema_catalog_path,
-                visibility="public",
-                require_receipts=True,
-                workers=1,
-            )
+            try:
+                _write_sanitized_ring0_receipt(
+                    cand_pq,
+                    ring0_r2_key=ring0_key,
+                    enclave_sha256=combined_enclave_sha,
+                    enclave_receipt=synth_receipt,
+                    raw_r2_keys=sorted(combined_raw_keys),
+                    raw_sha256_map=combined_raw_shas,
+                    family=family,
+                    source_group=series_name,
+                    bucket=bucket,
+                    promoted_enclave_sha256s=member_enclave_shas,
+                )
+                audit_res = audit_silver_directory(
+                    td_path,
+                    schema_catalog_path=schema_catalog_path,
+                    visibility="public",
+                    require_receipts=True,
+                    workers=1,
+                )
+            except ValueError:
+                continue
             if audit_res["verdict"] != "PASS" or int(audit_res["p0_failure_count"]) != 0:
                 continue
 
@@ -1565,13 +1572,34 @@ def _evaluate_one_enclave_artifact(
                 "detail": _redact_private_detail(str(exc)),
             }
 
-        audit_res = audit_silver_directory(
-            audit_root,
-            schema_catalog_path=schema_catalog_path,
-            visibility="public",
-            require_receipts=True,
-            workers=1,
-        )
+        try:
+            audit_res = audit_silver_directory(
+                audit_root,
+                schema_catalog_path=schema_catalog_path,
+                visibility="public",
+                require_receipts=True,
+                workers=1,
+            )
+        except ValueError as exc:
+            dest_pq = out_stage / ring0_r2_key
+            dest_pq.unlink(missing_ok=True)
+            receipt_path_for(dest_pq).unlink(missing_ok=True)
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": raw_r2_keys,
+                "reason": "parquet_data_private_path_leak",
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback=(
+                        "Parquet data or audit payload contained a forbidden private path "
+                        "or secret token (redacted)."
+                    ),
+                ),
+            }
         if audit_res["verdict"] != "PASS" or int(audit_res["p0_failure_count"]) != 0:
             p0_list = list(audit_res.get("p0_failures") or [])
             gates = {str(f.get("gate") or "") for f in p0_list}

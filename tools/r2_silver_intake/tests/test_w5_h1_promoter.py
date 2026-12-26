@@ -2726,3 +2726,84 @@ def test_publisher_hydration_nondestructive_guards_early_prenorm_and_w4_p2_5(
             hydrate_workers=1,
             visibility="public",
         )
+
+
+def test_promote_enclave_isolates_parquet_data_row_private_path_leak(tmp_path: Path) -> None:
+    """Data-row host path leak (e.g. ca_swdb_g20_sov_svprec) isolates cleanly to needs_reparse."""
+    client = _MockR2Client()
+
+    leaked_host_path = "/" + "Users" + "/someone/corpora/foo/ca_swdb_g20_sov_svprec.parquet"
+    leaked_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_ca_swdb_g20_sov_svprec.parquet",
+        df=pd.DataFrame(
+            {
+                "svprec": ["0001", "0002"],
+                "votes": [120, 140],
+                "parquet_path": [leaked_host_path, leaked_host_path],
+                "receipt_path": [f"{leaked_host_path}.sha256.json"] * 2,
+                "source_r2_key": ["raw/st_ca_swdb_svra/ca_swdb_g20_sov_svprec.csv"] * 2,
+            }
+        ),
+        raw_r2_keys=["raw/st_ca_swdb_svra/ca_swdb_g20_sov_svprec.csv"],
+        source_group="st_ca_swdb_svra",
+    )
+    clean_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_clean_sibling.parquet",
+        df=pd.DataFrame(
+            {
+                "county": ["Alameda", "Contra Costa"],
+                "votes": [500, 400],
+                "source_r2_key": ["raw/ca/clean_sibling.csv"] * 2,
+            }
+        ),
+        raw_r2_keys=["raw/ca/clean_sibling.csv"],
+        source_group="ca_clean",
+    )
+
+    out_stage = tmp_path / "stage_data_leak"
+    report_out = tmp_path / "report_data_leak.json"
+    needs_reparse_out = tmp_path / "needs_reparse_data_leak.json"
+    promoted_keys_out = tmp_path / "promoted_keys_data_leak.txt"
+
+    report = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [leaked_art, clean_art]}},
+        },
+        out_stage=out_stage,
+        report_out=report_out,
+        needs_reparse_out=needs_reparse_out,
+        promoted_private_keys_out=promoted_keys_out,
+        client=client,
+        workers=2,
+    )
+
+    # Batch completes cleanly: clean sibling promotes, leaked artifact routes to needs_reparse.
+    assert report["summary"]["promoted_ring0_count"] == 1
+    assert report["summary"]["needs_reparse_count"] == 1
+    nr_doc = json.loads(needs_reparse_out.read_text(encoding="utf-8"))
+    assert len(nr_doc["items"]) == 1
+    assert nr_doc["items"][0]["silver_r2_key"] == leaked_art["silver_r2_key"]
+    assert nr_doc["items"][0]["reason"] == "parquet_data_private_path_leak"
+
+    # No leaked file or receipt exists in staging; clean sibling IS staged.
+    staged_parquets = sorted(
+        p.name for p in (out_stage / "silver" / "v1" / "tabular").glob("*.parquet")
+    )
+    assert staged_parquets == ["tab_clean_sibling.parquet"]
+    assert not (
+        out_stage / "silver" / "v1" / "tabular" / "tab_ca_swdb_g20_sov_svprec.parquet"
+    ).exists()
+    assert not (
+        out_stage / "silver" / "v1" / "tabular" / "tab_ca_swdb_g20_sov_svprec.parquet.sha256.json"
+    ).exists()
+
+    # Manifests contain zero private host path tokens.
+    assert_no_private_leaks(nr_doc, label=needs_reparse_out.name)
+    assert_no_private_leaks(report, label=report_out.name)
+    assert "/" + "Users" + "/" not in needs_reparse_out.read_text(encoding="utf-8")
+    assert "/" + "Users" + "/" not in report_out.read_text(encoding="utf-8")
