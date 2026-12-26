@@ -6,7 +6,7 @@
   "name": "Survey numbers that don't belong to their year",
   "status": "active",
   "description": {
-    "purpose": "Each state and year whose numbers as a whole can't be that year's: zeros that became blanks, another year's military and overseas voters, a section filed again two years later, numbers cut to thousands, one question's numbers under another question, sources that don't fit their total, rejected ballots that include undelivered ones, more ballots counted than came back, or poll workers worked out from the precincts.",
+    "purpose": "Each state and year whose numbers as a whole can't be that year's: zeros that became blanks, another year's military and overseas voters, a section filed again two years later, numbers cut to thousands, one question's numbers under another question, sources that don't fit their total, rejected ballots that include undelivered ones, more ballots counted than came back, poll workers worked out from the precincts, or a question of the whole country far above its other years.",
     "limitations": "Needs at least three to eight offices that show the same mistake."
   },
   "authoritativeDefinitions": [
@@ -58,7 +58,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others`, `above_its_limit` (a tenth more in all than another answer allows, or a fiftieth more and in half of the offices), `sent_without_unreturned` (as many ballots sent as came back, next to ballots that never came back, in half of the offices), `total_without_inactive` (registered voters without the inactive ones, in a third of the offices or more) or `poll_workers_worked_out`.",
+          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others`, `above_its_limit` (a tenth more in all than another answer allows, or a fiftieth more and in half of the offices), `sent_without_unreturned` (as many ballots sent as came back, next to ballots that never came back, in half of the offices), `total_without_inactive` (registered voters without the inactive ones, in a third of the offices or more), `country_far_from_other_years` (a question of the whole country, `US`, at more than 20 times its usual size) or `poll_workers_worked_out`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 1
@@ -107,7 +107,7 @@
           "name": "compared_with",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "The zeros it would have in another year, the offices that fit their own year, the total of the sources, the sum that the number can't exceed, or all offices compared.",
+          "description": "The zeros or the number it would have in another year, the offices that fit their own year, the total of the sources, the sum that the number can't exceed, or all offices compared.",
           "required": true
         },
         {

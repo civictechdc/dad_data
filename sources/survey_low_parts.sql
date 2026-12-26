@@ -1,0 +1,44 @@
+-- Numbers far below what their office ever gave in other years, where the total they belong to is marked as wrong
+-- and is far too low as well. Both miss the same people, so the smaller number can't be shown as right next to it.
+-- Where the parts of the list add up to more than the total, the total alone can be the one that is wrong.
+WITH parts AS (
+  SELECT total, list, question FROM survey_lists WHERE adds_up
+),
+low_parts AS (
+  SELECT part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question, part.number, parts.total, parts.list
+  FROM survey_unmarked_numbers part JOIN parts ON parts.question = part.question
+  -- The usual size is measured against the state's middle office, so a year with few answers everywhere doesn't count.
+  WHERE part.size - part.usual_size < -ln(2)
+),
+low_totals AS (
+  SELECT total.eavs_row_id, total.question, filed.number
+  FROM survey_usual_numbers total JOIN (SELECT DISTINCT total FROM parts) names ON names.total = total.question
+  JOIN survey_numbers filed ON filed.eavs_row_id = total.eavs_row_id AND filed.question = total.question
+  LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = total.eavs_row_id AND unmarked.question = total.question
+  WHERE unmarked.question IS NULL AND total.size - total.usual_size < -ln(1.6)
+),
+low_lists AS (
+  SELECT total.eavs_row_id, total.question, parts.list
+  FROM low_totals total JOIN parts ON parts.total = total.question
+  JOIN survey_numbers filed ON filed.eavs_row_id = total.eavs_row_id AND filed.question = parts.question
+  WHERE filed.number >= 0
+  GROUP BY total.eavs_row_id, total.question, parts.list, total.number HAVING sum(filed.number) <= 1.1 * total.number
+),
+found AS (
+  SELECT part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question, max(part.number) AS number, string_agg(DISTINCT part.total, ' and ') AS totals
+  FROM low_parts part JOIN low_lists total ON total.eavs_row_id = part.eavs_row_id AND total.question = part.total AND total.list = part.list
+  GROUP BY part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question
+)
+SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals,
+  count(*) AS other_surveys, min(other.number) AS lowest_other, median(other.number) AS usual_number,
+  -- Three other surveys that all gave at least 10 and more than twice as much.
+  count(*) >= 3 AND median(other.number) >= 20 AND 3 * found.number < median(other.number) AND min(other.number) >= 10 AND 2 * found.number < min(other.number) AS is_low,
+  EXISTS (
+    SELECT 1 FROM survey_answers answer JOIN survey_place_codes code ON code.eavs_row_id = found.eavs_row_id
+    WHERE answer.rule = concat('low_parts_are_marked.', found.question) AND answer."State_Abbr" = found."State_Abbr"
+      AND answer.years = CAST(found."Year" AS VARCHAR) AND answer.place_id IN ('all', code.place_id)
+  ) AS answered
+FROM found
+JOIN survey_unmarked_numbers other ON other."State_Abbr" = found."State_Abbr" AND other.office_code = found.office_code
+  AND other.question = found.question AND other."Year" <> found."Year"
+GROUP BY found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals

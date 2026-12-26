@@ -1,0 +1,150 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_low_parts",
+  "version": "1.0.0",
+  "name": "Survey numbers that belong to a total far too low",
+  "status": "active",
+  "description": {
+    "purpose": "Numbers far below what their election office gave in all its other surveys, in a list whose total is marked as wrong because it is far too low too. Both miss the same people, so leaving only the total marked would show the number as right.",
+    "limitations": "Needs three other surveys of the office. A number that is low by less than half, or whose total isn't marked or is smaller than its parts, isn't here."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_low_parts",
+      "name": "survey_low_parts",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_low_parts.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_numbers",
+              "survey_usual_numbers",
+              "survey_place_codes",
+              "survey_answers",
+              "survey_lists"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "low_parts_are_marked",
+          "description": "Where a wrong total is far too low, its far too low parts are marked with it: at most a third of the office's usual number, below half of its lowest other one, which is 10 or more, and usually 20 or more.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, number, usual_number, lowest_other, totals FROM ${object} WHERE is_low AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question, by the name that the survey file uses.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number, as filed.",
+          "required": true
+        },
+        {
+          "name": "totals",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The total or totals that it is part of and that are marked as wrong.",
+          "required": true
+        },
+        {
+          "name": "other_surveys",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The office's other surveys with a number that isn't marked.",
+          "required": true
+        },
+        {
+          "name": "lowest_other",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The lowest of them.",
+          "required": true
+        },
+        {
+          "name": "usual_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The middle one of them.",
+          "required": true
+        },
+        {
+          "name": "is_low",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether it is low enough for the rule.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the number can be right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

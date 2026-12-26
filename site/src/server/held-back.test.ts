@@ -24,6 +24,7 @@ test('Every group of held-back numbers has a line in the known-error list, and p
     const isCounty = (id: string) => /^\d{5}$/.test(id);
     for (const fips of [...rule.countyTotals, ...rule.places.filter(isCounty)]) {
       if (fips.endsWith('000')) continue; // a whole territory, which has no county page
+      if (rule.year === 2006 && rule.stateAbbr === 'CT') continue; // the counties that Connecticut has replaced since then
       if (fips === '51515') continue; // Bedford City, Virginia, part of Bedford County since 2013
       assert.ok(store.countyYearMap.get(`${rule.year}:${fips}`)?.heldBack, `${rule.erratumId}: no county ${fips}`);
     }

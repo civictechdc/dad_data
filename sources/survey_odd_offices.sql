@@ -115,6 +115,18 @@ usual_of_these AS (
   WHERE large.far_above_voters OR large.near_voters
   GROUP BY large.eavs_row_id, large.question
 ),
+machines AS (
+  SELECT eavs_row_id, "State_Abbr", "Year", question, number FROM numbers WHERE regexp_like(question, '(_count[0-9]|^vrs_count)$')
+),
+-- Four offices of a state with the same code, where the ten numbers below and above it are rare.
+codes AS (
+  SELECT machines."State_Abbr", machines."Year", code.code, count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) AS offices
+  FROM machines JOIN (VALUES (77), (88), (99)) AS code (code) ON machines.number BETWEEN code.code - 10 AND code.code + 10
+  WHERE machines."Year" >= 2018
+  GROUP BY machines."State_Abbr", machines."Year", code.code
+  HAVING count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) >= 4
+    AND 3 * count(CASE WHEN machines.number = code.code THEN 1 END) >= count(CASE WHEN machines.number <> code.code THEN 1 END)
+),
 readings AS (
   -- A way of voting far below usual, or mail voters far below the mail ballots counted, where about as many voters are left over.
   SELECT eavs_row_id, 'voters_left_over' AS reading, question, number, voters AS other_number
@@ -202,6 +214,22 @@ readings AS (
   FROM ways WHERE all_mail >= 20 AND by_mail >= 20 AND added - ballots >= 20 AND 20 * added >= 21 * ballots
     AND 20 * abs(ballots - (added - least(all_mail, by_mail))) <= ballots + 400
   UNION ALL
+  -- All ballots filed a second time as Election Day voters, next to ballots of another kind. Every office of 1,000 ballots has absentee voters.
+  SELECT ways.eavs_row_id, 'everyone_on_election_day', 'turnout_ed', ways.election_day, coalesce(others.number, 0)
+  FROM ways LEFT JOIN (
+    SELECT eavs_row_id, max(number) AS number FROM numbers WHERE question IN ('mail_count', 'count_tot', 'prov_countfull') GROUP BY eavs_row_id
+  ) AS others ON others.eavs_row_id = ways.eavs_row_id
+  WHERE ways.election_day = ways.ballots AND (ways.ballots >= 1000 OR (ways.ballots > 0 AND others.number >= 20))
+  UNION ALL
+  -- At least 200 machines of one kind for fewer than 25 voters each. Small offices with fewer machines really have so few voters.
+  SELECT machines.eavs_row_id, 'too_many_machines', machines.question, machines.number, voters.ballots
+  FROM machines JOIN voters ON voters.eavs_row_id = machines.eavs_row_id
+  WHERE machines.number >= 200 AND voters.ballots > 0 AND 25 * machines.number > voters.ballots
+  UNION ALL
+  -- The federal files write no answer as -77, -88 or -99. Without the minus it looks like a number of machines.
+  SELECT machines.eavs_row_id, 'code_as_number', machines.question, machines.number, codes.offices
+  FROM codes JOIN machines ON machines."State_Abbr" = codes."State_Abbr" AND machines."Year" = codes."Year" AND machines.number = codes.code
+  UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL
   -- The total filed as one of its parts, next to other parts.
@@ -216,7 +244,7 @@ readings AS (
     GROUP BY total.eavs_row_id, lists.total, lists.list, total.number
   ) AS whole JOIN survey_lists lists ON lists.total = whole.total AND lists.list = whole.list
   JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND part.question = lists.question AND part.number = whole.number AND part.number >= 20
-  WHERE whole.largest = whole.number AND whole.parts - whole.number >= 20 AND 10 * whole.parts >= 11 * whole.number
+  WHERE whole.largest = whole.number AND whole.parts - whole.number >= 20
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,

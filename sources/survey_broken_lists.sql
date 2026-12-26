@@ -1,5 +1,6 @@
 -- Lists of parts that contradict their total, in one office and one year:
--- the parts of a total that is marked as wrong, but they have no mark and add up to exactly that total;
+-- the parts of a total that is marked as wrong, but they have no mark and add up to exactly that total. A single
+-- part can be right where the total left out the others, so it counts only where both are far above or far below the office's usual numbers;
 -- parts that add up to more than their total;
 -- and zeros for every part, or for the ballots counted, where another answer shows that there were some.
 WITH asked AS (
@@ -23,16 +24,19 @@ wanted AS (
   SELECT survey_year, total, parts, question, is_total, is_common, count(CASE WHEN is_common THEN 1 END) OVER (PARTITION BY survey_year, total, parts) AS common FROM questions
 ),
 filed AS (
-  SELECT numbers.eavs_row_id, wanted.total, wanted.parts, wanted.is_total, wanted.is_common, wanted.common, numbers.number, unmarked.eavs_row_id IS NULL AS is_marked
+  SELECT numbers.eavs_row_id, wanted.total, wanted.parts, wanted.is_total, wanted.is_common, wanted.common, numbers.number, unmarked.eavs_row_id IS NULL AS is_marked,
+    usual.size - usual.usual_size AS distance
   FROM survey_numbers numbers JOIN wanted ON wanted.question = numbers.question AND wanted.survey_year = split_part(numbers.eavs_row_id, '|', 1)
   LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = numbers.eavs_row_id AND unmarked.question = numbers.question
+  LEFT JOIN survey_usual_numbers usual ON usual.eavs_row_id = numbers.eavs_row_id AND usual.question = numbers.question
 ),
 added AS (
   SELECT eavs_row_id, total, parts, max(common) AS common, max(CASE WHEN is_total THEN number END) AS number, bool_or(is_total AND is_marked) AS is_marked,
     sum(CASE WHEN NOT is_total THEN number END) AS parts_added, sum(CASE WHEN is_total OR is_marked THEN 0 ELSE number END) AS unmarked_added,
     count(CASE WHEN NOT is_total THEN 1 END) AS given, count(CASE WHEN is_common THEN 1 END) AS common_given,
     count(CASE WHEN NOT is_total AND number > 0 THEN 1 END) AS above_zero, count(CASE WHEN NOT is_total AND number > 0 AND is_marked THEN 1 END) AS marked_above_zero,
-    count(CASE WHEN NOT is_total AND NOT is_marked THEN 1 END) AS unmarked
+    count(CASE WHEN NOT is_total AND NOT is_marked THEN 1 END) AS unmarked, max(CASE WHEN is_total THEN distance END) AS total_distance,
+    max(CASE WHEN NOT is_total AND number > 0 THEN distance END) AS part_distance
   FROM filed GROUP BY eavs_row_id, total, parts
 ),
 ballots AS (
@@ -48,7 +52,7 @@ young AS (
 ),
 readings AS (
   SELECT added.eavs_row_id, total AS question, parts, number, CASE WHEN is_marked OR parts_added = 0 THEN parts_added ELSE unmarked_added END AS parts_added,
-    CASE WHEN is_marked THEN CASE WHEN number >= 20 AND parts_added = number AND above_zero >= 2 AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
+    CASE WHEN is_marked THEN CASE WHEN number >= 20 AND parts_added = number AND (above_zero >= 2 OR least(part_distance, total_distance + ln(1.5)) > ln(3) OR greatest(part_distance, total_distance - ln(1.5)) < -ln(3)) AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
       -- Some states count pre-registrations among the sources of new registrations.
       WHEN 10 * unmarked_added >= 11 * (number + coalesce(pre_registrations, 0)) + 200 THEN 'parts_above_total'
       -- Where a part is blank, it can hold them all.

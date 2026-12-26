@@ -6,7 +6,7 @@
   "name": "Survey numbers that are unusual but not proven wrong",
   "status": "active",
   "description": {
-    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys or from the deaths in its county, where nothing we found proves them wrong. We didn't take them out of any other table."
+    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys, from the deaths in its county, from the state's own count of mail ballots, or from what the whole state reported in its other surveys, where nothing we found proves them wrong. We didn't take them out of any other table."
   },
   "schema": [
     {
@@ -128,7 +128,7 @@
           "name": "reason",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Why it is here: `far_from_other_surveys` if it is far from what the office usually reports, `far_from_deaths` if the voters taken off the list because they died are more than twice the people who died in the county, or less than a tenth of them, or `checked_one_by_one` if we read it next to the office's other answers and couldn't settle it.",
+          "description": "Why it is here: `far_from_other_surveys` if it is far from what the office usually reports, `far_from_deaths` if the voters taken off the list because they died are more than twice the people who died in the county, or less than a tenth of them, `far_from_state_count` if the state's own file has another number of mail ballots for the county, `state_far_from_other_surveys` if a whole state's number, for each registered voter, is less than a fifth or more than five times what all its other surveys have, or `checked_one_by_one` if we read it next to the office's other answers and couldn't settle it.",
           "required": true
         },
         {
@@ -157,7 +157,7 @@
         {
           "id": "known_words",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'far_from_deaths', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'far_from_deaths', 'far_from_state_count', 'state_far_from_other_surveys', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
           "mustBe": 0,
           "description": "The level and the reason are known words, and only an office has a survey row."
         }

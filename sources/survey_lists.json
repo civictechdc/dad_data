@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Which answers of an election office make up which total, such as the reasons under all rejected mail ballots. Every check that compares a total with its parts reads this one list.",
-    "limitations": "Tells what the survey asks for, not what a state files: some states leave a part blank, or count a kind of ballot in none of the parts. In all-mail elections one voter can stand under two ways of voting."
+    "limitations": "Tells what the survey asks for, not what a state files: some states leave a part blank, or count a kind of ballot in none of the parts. In all-mail elections one voter can stand under two ways of voting. The kinds of forms from one source, such as new and rejected ones by mail, need not add up to all forms from it, because the survey asked for changes by source only in 2024. The lists of other sources are left out there, since 'other' can stand for something else in each list."
   },
   "authoritativeDefinitions": [
     {
