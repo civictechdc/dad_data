@@ -49,6 +49,7 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    _PROVENANCE_NULL_EXCLUDE_COLS,
     ARCHIVE_COMPLETION_MANIFEST_VERSION,
     CsvStreamResult,
     _resolve_manifest_artifact_path,
@@ -56,6 +57,7 @@ from r2_silver_intake.cli._runner_common import (
     add_selective_replay_args,
     archive_completion_manifest_path,
     are_archive_receipts_complete,
+    assert_r2_keys_group_closure,
     build_pdf_source_urls,
     concat_parquet_files_streaming,
     duckdb_spatial_to_geojson_parquet,
@@ -138,6 +140,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     is_headerless_first_row,
     is_rla_audit_report,
     is_suspect_header_token,
+    normalize_empty_strings_to_null,
     read_excel_workbook_calamine,
     strip_rla_ballot_serial_cols,
 )
@@ -3099,6 +3102,14 @@ def extract_gis_archive(
             combined = _coerce_frame_to_arrow_strings(
                 pd.concat(tab_frames, ignore_index=True, sort=False)
             )
+            prov_excl = [
+                c
+                for c in combined.columns
+                if str(c).startswith("_source_")
+                or str(c) in _PROVENANCE_COLS
+                or str(c) in _PROVENANCE_NULL_EXCLUDE_COLS
+            ]
+            combined = normalize_empty_strings_to_null(combined, exclude_cols=prov_excl)
             tab_fname = f"chunk_tab_{archive.slug}.parquet"
             tab_key = f"silver/v1/tabular/{tab_fname}"
             pq_t, rec_t = write_parquet_with_receipt(
@@ -3767,6 +3778,14 @@ def _process_mixed_archive_members(
             combined = _coerce_frame_to_arrow_strings(
                 pd.concat(frames, ignore_index=True, sort=False)
             )
+            prov_excl = [
+                c
+                for c in combined.columns
+                if str(c).startswith("_source_")
+                or str(c) in _PROVENANCE_COLS
+                or str(c) in _PROVENANCE_NULL_EXCLUDE_COLS
+            ]
+            combined = normalize_empty_strings_to_null(combined, exclude_cols=prov_excl)
             try:
                 assert_entity_grain_pii_clean(
                     combined,
@@ -4873,6 +4892,11 @@ def run_chunked_normalization(
         enforce_license_gate=enforce_license_gate,
     )
     if allowed_r2_keys is not None or allowed_clusters:
+        if allowed_r2_keys is not None:
+            assert_r2_keys_group_closure(
+                allowed_r2_keys,
+                part_groups={arch.base_key: [p.r2_key for p in arch.parts] for arch in admitted},
+            )
         admitted = [
             arch
             for arch in admitted
@@ -5263,6 +5287,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     cat_df = pd.read_parquet(args.schema_catalog)
     records = cat_df.to_dict(orient="records")
     extra_quarantine = load_extra_quarantine_keys(args.audit_json)
+    if allowed_r2_keys is not None:
+        admitted_preview, _ = group_and_filter_chunked_archives(
+            records,
+            extra_quarantine=extra_quarantine,
+            max_archive_gib=float(args.max_archive_gib),
+            categories=selected_cats,
+            enforce_license_gate=not bool(args.allow_license_restricted_zero_pii),
+        )
+        assert_r2_keys_group_closure(
+            allowed_r2_keys,
+            part_groups={
+                arch.base_key: [p.r2_key for p in arch.parts] for arch in admitted_preview
+            },
+        )
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(
         account_id=args.account_id,

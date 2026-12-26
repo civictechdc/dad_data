@@ -250,6 +250,124 @@ def matches_selective_filters(
     return True
 
 
+# Verified canonical headers for headerless FL DOS precinct TSVs (19 cols, 2012-2026) and
+# NYC BOE EDLevel key-value CSVs (22 cols: 11 repeated header labels + 11 corresponding values).
+FL_DOS_PRECINCT_19_HEADERS: tuple[str, ...] = (
+    "county_code",
+    "county_name",
+    "election_number",
+    "election_date",
+    "election_name",
+    "precinct_id",
+    "precinct_name",
+    "registered_voters_total",
+    "registered_voters_rep",
+    "registered_voters_dem",
+    "registered_voters_other",
+    "contest_name",
+    "district_label",
+    "contest_code",
+    "choice_label",
+    "party_code",
+    "candidate_reg_num",
+    "doe_can_id",
+    "votes",
+)
+NYC_EDLEVEL_22_HEADERS: tuple[str, ...] = (
+    "label_ad",
+    "label_ed",
+    "label_county",
+    "label_edad_status",
+    "label_event",
+    "label_party_independent_body",
+    "label_office_position_title",
+    "label_district_key",
+    "label_vote_for",
+    "label_unit_name",
+    "label_tally",
+    "ad",
+    "ed",
+    "county",
+    "edad_status",
+    "event",
+    "party_independent_body",
+    "office_position_title",
+    "district_key",
+    "vote_for",
+    "unit_name",
+    "tally",
+)
+_PROVENANCE_NULL_EXCLUDE_COLS: frozenset[str] = frozenset(
+    {
+        "source_r2_key",
+        "source_sha256",
+        "source_member",
+        "source_bundle_key",
+        "source_sheet",
+        "source_group",
+        "source_trust",
+        "source_cols_json",
+        "source_url",
+    }
+)
+
+
+def resolve_canonical_header_override(
+    r2_key: str,
+    *,
+    col_count: int = 0,
+) -> tuple[str, ...] | None:
+    """Return verified canonical headers for known headerless FL DOS / NYC EDLevel files."""
+    low = (r2_key or "").lower()
+    if (
+        "st_fl_precinct_results_zips" in low
+        or "fl_precinct_results_" in low
+        or ("pctresults" in low and "/fl" in low)
+    ) and col_count in (0, len(FL_DOS_PRECINCT_19_HEADERS)):
+        return FL_DOS_PRECINCT_19_HEADERS
+    if ("nyc_edlevel" in low or ("edlevel" in low and "nyc" in low)) and col_count in (
+        0,
+        len(NYC_EDLEVEL_22_HEADERS),
+    ):
+        return NYC_EDLEVEL_22_HEADERS
+    return None
+
+
+def assert_r2_keys_group_closure(
+    allowed_r2_keys: frozenset[str] | None,
+    *,
+    part_groups: Mapping[str, Sequence[str]] | None = None,
+    cluster_groups: Mapping[str, Sequence[str]] | None = None,
+) -> None:
+    """Fail closed when ``--r2-keys-file`` selects only part of a ``.partNNN`` or cluster group."""
+    if not allowed_r2_keys:
+        return
+    if part_groups:
+        for base_key, part_keys in sorted(part_groups.items()):
+            uniq_parts = tuple(dict.fromkeys(str(k) for k in part_keys if str(k)))
+            if not uniq_parts or base_key in allowed_r2_keys:
+                continue
+            hits = [k for k in uniq_parts if k in allowed_r2_keys]
+            if 0 < len(hits) < len(uniq_parts):
+                missing = sorted(set(uniq_parts) - set(hits))
+                raise ValueError(
+                    f"r2_keys_file_incomplete_part_group:{base_key}:"
+                    f"selected={len(hits)}/{len(uniq_parts)}:missing={missing[:5]}"
+                )
+    if cluster_groups:
+        for cluster_id, member_keys in sorted(cluster_groups.items()):
+            uniq_members = tuple(dict.fromkeys(str(k) for k in member_keys if str(k)))
+            if len(uniq_members) <= 1:
+                continue
+            hits = [k for k in uniq_members if k in allowed_r2_keys]
+            if 0 < len(hits) < len(uniq_members):
+                missing = sorted(set(uniq_members) - set(hits))
+                raise ValueError(
+                    f"r2_keys_file_incomplete_cluster_group:{cluster_id}:"
+                    f"selected={len(hits)}/{len(uniq_members)}:missing={missing[:5]}"
+                )
+
+
 def resolve_override(
     r2_key: str,
     *,
@@ -1440,10 +1558,20 @@ def duckdb_stream_csv_to_parquet(
         )
 
     col_set = set(norm_cols)
-    select_parts = [
-        f"{sql_ident(orig)} AS {sql_ident(norm)}"
-        for orig, norm in zip(raw_cols, norm_cols, strict=True)
-    ]
+    select_parts: list[str] = []
+    for orig, norm in zip(raw_cols, norm_cols, strict=True):
+        ident_orig = sql_ident(orig)
+        ident_norm = sql_ident(norm)
+        if norm.startswith("_source_") or norm in _PROVENANCE_NULL_EXCLUDE_COLS:
+            select_parts.append(f"{ident_orig} AS {ident_norm}")
+        else:
+            # Stream-normalize empty & ASCII whitespace-only strings (space, tab, LF, VT, FF, CR)
+            # to SQL NULL (matches tabular.normalize_empty_strings_to_null without trimming values).
+            select_parts.append(
+                f"CASE WHEN trim({ident_orig}, "
+                "concat(' ', chr(9), chr(10), chr(11), chr(12), chr(13))) = '' "
+                f"THEN NULL ELSE {ident_orig} END AS {ident_norm}"
+            )
     if "_source_r2_key" not in col_set:
         select_parts.append(f"CAST({sql_literal(source_r2_key)} AS VARCHAR) AS _source_r2_key")
     if "_source_sha256" not in col_set:
@@ -2293,7 +2421,7 @@ def compact_census_cd_segments(
                     f"out={out_rows} != in={input_rows}"
                 )
             os.replace(tmp_pq, dest_pq)
-        source_urls = sorted(urls_set) or [f"r2://{bucket}/{k}" for k in sorted(raw_shas)[:200]]
+        source_urls = sorted(urls_set) or [f"r2://{bucket}/{k}" for k in sorted(raw_shas)]
         stamp_silver_receipt_v2(
             dest_pq,
             source_urls=source_urls,

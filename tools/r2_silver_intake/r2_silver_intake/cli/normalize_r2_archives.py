@@ -45,6 +45,7 @@ from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
     are_archive_receipts_complete,
+    assert_r2_keys_group_closure,
     emit_census_cd_pl_zip_parquets,
     is_output_fresh,
     load_r2_keys_file,
@@ -1987,7 +1988,7 @@ def _write_merged_pdf_outputs(
         return artifacts
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    src_urls = [f"r2://{bucket}/{k}" for k in sorted(pdf_source_shas)[:200]]
+    src_urls = [f"r2://{bucket}/{k}" for k in sorted(pdf_source_shas)]
 
     if not df_sum.empty:
         pq_path, rec_path = write_silver_parquet(
@@ -2282,7 +2283,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     allowed_clusters = parse_clusters_arg(args.clusters)
 
     cat_df = pd.read_parquet(args.schema_catalog)
-    records = cat_df.to_dict(orient="records")
+    all_records = cat_df.to_dict(orient="records")
+    if allowed_r2_keys is not None:
+        slug_groups: dict[str, list[str]] = {}
+        part_groups: dict[str, list[str]] = {}
+        for r in all_records:
+            rk_c = str(r.get("r2_key") or "")
+            if not rk_c:
+                continue
+            slug_c = archive_output_slug(rk_c, str(r.get("source_group") or "archives"))
+            slug_groups.setdefault(slug_c, []).append(rk_c)
+            base_c = strip_part_suffix(rk_c)
+            if base_c != rk_c:
+                part_groups.setdefault(base_c, []).append(rk_c)
+        assert_r2_keys_group_closure(
+            allowed_r2_keys,
+            part_groups=part_groups,
+            cluster_groups=slug_groups,
+        )
+    records = list(all_records)
     if allowed_r2_keys is not None or allowed_clusters:
         records = [
             r

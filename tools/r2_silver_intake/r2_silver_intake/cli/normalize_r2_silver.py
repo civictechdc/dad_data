@@ -14,6 +14,7 @@ import argparse
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -21,9 +22,11 @@ import json
 from pathlib import Path
 import re
 import sys
+import tarfile
 import tempfile
 import threading
 from typing import Any
+import zipfile
 
 import pandas as pd
 import pyarrow as pa
@@ -41,6 +44,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    assert_r2_keys_group_closure,
     extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
@@ -98,6 +102,7 @@ from r2_silver_intake.intake.adapters.geojson import (
     parse_geopackage_features,
     validate_state_bbox,
 )
+from r2_silver_intake.intake.adapters.json_structured import parse_tally_enr_json
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
     PDF_DOCUMENT_SUMMARY_COLUMNS,
@@ -122,13 +127,17 @@ from r2_silver_intake.intake.adapters.tabular import (
 )
 from r2_silver_intake.intake.oracle import (
     RemapDirective,
+    detect_pii_zip_members,
     lookup_mirror_quarantine_or_remap,
     strip_part_suffix,
 )
 from r2_silver_intake.intake.pii_policy import (
+    _HARD_REAL_PII_COL_RE,
     PRIVATE_RESTRICTED_LICENSE,
     check_catalog_record_pii_gate,
     classify_pii_columns,
+    has_individual_pii,
+    is_path_hard_blocked,
     normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
@@ -540,6 +549,349 @@ def _is_hard_block_quarantine_reason(reason: str) -> bool:
     return any(tok in low for tok in _HARD_BLOCK_QUARANTINE_TOKENS)
 
 
+_DEFERRED_PDF_CVR_TAR_BASENAMES: frozenset[str] = frozenset(
+    {
+        "ct_town_tabulator_pdfs.tar.gz",
+        "harrison__cvr_pdfs.tar.gz",
+        "shackleford__cvr_pdfs.tar.gz",
+    }
+)
+_MAX_TAR_CVR_MEMBER_BYTES: int = 512 * 1024 * 1024
+_MAX_TAR_CVR_TOTAL_BYTES: int = 1024 * 1024 * 1024
+_TAR_CVR_SKIP_DOC_TOKENS: tuple[str, ...] = ("readme", "codebook", "guide", "license")
+
+
+def _member_headers_contain_pii(
+    headers: Sequence[str],
+    *,
+    source_r2_key: str,
+    member_name: str,
+) -> bool:
+    """Return True if any inspected CVR member header hits hard or individual PII gates."""
+    clean_hdrs = [str(h or "").strip() for h in headers if str(h or "").strip()]
+    if not clean_hdrs:
+        return False
+    for h in clean_hdrs:
+        norm = normalize_policy_col_name(h)
+        if norm and _HARD_REAL_PII_COL_RE.search(norm):
+            return True
+    pii_res = has_individual_pii(
+        clean_hdrs,
+        r2_key=source_r2_key,
+        allowlist_key=member_name,
+        enforce_license_gate=False,
+    )
+    if pii_res["has_pii"]:
+        return True
+    pol = classify_pii_columns(
+        clean_hdrs,
+        r2_key=source_r2_key,
+        allowlist_key=member_name,
+        enforce_license_gate=False,
+    )
+    return not pol["admissible"]
+
+
+def _collect_json_keys_bounded(obj: Any, *, max_nodes: int = 200) -> list[str]:
+    """Collect dict keys across a JSON payload up to ``max_nodes`` containers."""
+    keys: set[str] = set()
+    stack: list[Any] = [obj]
+    seen = 0
+    while stack and seen < max_nodes:
+        cur = stack.pop()
+        seen += 1
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                keys.add(str(k))
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+        elif isinstance(cur, list):
+            for item in cur[:10]:
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+    return sorted(keys)
+
+
+def _stream_extract_tar_member_capped(
+    src_fh: Any,
+    dest: Path,
+    *,
+    member_cap: int,
+    remaining_total: int,
+) -> int:
+    """Copy a tar member in chunks while strictly enforcing per-member and cumulative byte caps."""
+    written = 0
+    limit = min(member_cap, remaining_total)
+    with dest.open("wb") as out_fh:
+        while True:
+            chunk = src_fh.read(1 << 20)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > limit:
+                raise OverflowError("tar_extracted_size_exceeded")
+            out_fh.write(chunk)
+    return written
+
+
+def _isolate_cross_state_remap_slug(
+    base_slug: str,
+    remap_dir: RemapDirective | None,
+    *,
+    group_size: int,
+    max_len: int = 40,
+) -> str:
+    """Split cross-state remapped rows out of multi-file clusters, keeping siblings intact."""
+    if remap_dir is None or not remap_dir.remap_state or group_size <= 1:
+        return base_slug
+    parts = ["remapped", remap_dir.remap_state]
+    if remap_dir.remap_county:
+        parts.append(remap_dir.remap_county)
+    if remap_dir.remap_cycle:
+        parts.append(remap_dir.remap_cycle)
+    return _slug("_".join(parts), max_len=max_len)
+
+
+def _aggregate_cvr_tar_bundle(
+    tar_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    license_class: str = "open_academic_civic",
+    quarantine_reason: str = "",
+    extra_quarantine_keys: Mapping[str, str] | None = None,
+    enforce_license_gate: bool = True,
+    max_tar_extracted_bytes: int = _MAX_TAR_CVR_TOTAL_BYTES,
+) -> tuple[pd.DataFrame | None, str]:
+    """Safely unpack structured CVR tar bundles while explicitly deferring PDF CVR tars."""
+    tar_base = Path(source_r2_key).name.lower()
+    if tar_base in _DEFERRED_PDF_CVR_TAR_BASENAMES:
+        return None, "tar_pdf_deferred"
+
+    frames: list[pd.DataFrame] = []
+    saw_pdf = False
+    saw_structured = False
+    total_extracted = 0
+    manifest_raw: dict[str, dict[str, Any]] = {}
+    member_entries: list[tuple[str, Path]] = []
+
+    with tempfile.TemporaryDirectory(prefix="cvr_tar_") as td:
+        td_root = Path(td)
+        with tarfile.open(tar_path, mode="r:*") as tf:
+            for m_idx, member in enumerate(tf.getmembers()):
+                if not member.isfile():
+                    continue
+                mname = member.name.replace("\\", "/")
+                if mname.startswith("/") or ".." in mname.split("/"):
+                    continue
+                ml = mname.lower()
+                base = ml.rsplit("/", 1)[-1]
+                if ml.startswith("__macosx/") or "/__macosx/" in ml or base.startswith("._"):
+                    continue
+                # Fail closed BEFORE extraction on any PII path or member filename hit.
+                if is_path_hard_blocked(
+                    source_r2_key, allowlist_key=mname
+                ) is not None or detect_pii_zip_members([mname]):
+                    return None, "pii_member_blocked"
+                if member.size <= 0 or member.size > _MAX_TAR_CVR_MEMBER_BYTES:
+                    continue
+                if total_extracted + member.size > max_tar_extracted_bytes:
+                    return None, "tar_extracted_size_exceeded"
+                if base.endswith(".pdf"):
+                    saw_pdf = True
+                    continue
+                if is_clearballot_sidecar_member(mname):
+                    continue
+                if any(tok in base for tok in _TAR_CVR_SKIP_DOC_TOKENS):
+                    continue
+                src_fh = tf.extractfile(member)
+                if src_fh is None:
+                    continue
+                safe_ext = "".join(Path(base).suffixes)[-16:]
+                dest = td_root / f"m_{m_idx}{safe_ext}"
+                try:
+                    with src_fh:
+                        copied = _stream_extract_tar_member_capped(
+                            src_fh,
+                            dest,
+                            member_cap=_MAX_TAR_CVR_MEMBER_BYTES,
+                            remaining_total=max_tar_extracted_bytes - total_extracted,
+                        )
+                except OverflowError:
+                    dest.unlink(missing_ok=True)
+                    return None, "tar_extracted_size_exceeded"
+                total_extracted += copied
+                if is_dominion_manifest_or_config_key(mname):
+                    dm_name = _dominion_manifest_suffix_name(mname)
+                    if dm_name in _DOMINION_SIBLING_MANIFEST_FILENAMES:
+                        try:
+                            raw_m = dest.read_bytes()
+                            obj = json.loads(decode_text_bytes(_gunzip_if_needed(raw_m)))
+                            if isinstance(obj, dict):
+                                manifest_raw[dm_name] = obj
+                        except Exception:
+                            pass
+                    continue
+                member_entries.append((mname, dest))
+
+        bundle_c: dict[str, str] = {}
+        bundle_cand: dict[str, str] = {}
+        bundle_p: dict[str, str] = {}
+        bundle_cg: dict[str, str] = {}
+        bundle_label = ""
+        bundle_jur = ""
+        if manifest_raw:
+            try:
+                (
+                    (bundle_c, bundle_cand, bundle_p, bundle_cg),
+                    (bundle_label, bundle_jur),
+                ) = load_dominion_manifest_bundle_from_mapping(manifest_raw)
+            except Exception:
+                pass
+
+        for mname, dest in member_entries:
+            ml = mname.lower()
+            mem_key = f"{source_r2_key}::{mname}"
+            if ml.endswith(".zip"):
+                saw_structured = True
+                zbytes = dest.read_bytes()
+                try:
+                    import io as _io
+
+                    with zipfile.ZipFile(_io.BytesIO(zbytes)) as nzf:
+                        z_names = [n for n in nzf.namelist() if not n.endswith("/")]
+                        for zn in z_names:
+                            if is_path_hard_blocked(
+                                source_r2_key, allowlist_key=zn
+                            ) is not None or detect_pii_zip_members([zn]):
+                                return None, "pii_member_blocked"
+                        if sum(zi.file_size for zi in nzf.infolist()) > max_tar_extracted_bytes:
+                            return None, "tar_extracted_size_exceeded"
+                except zipfile.BadZipFile:
+                    continue
+                vfmt = sniff_cvr_zip_vendor_format(zbytes)
+                mdf = aggregate_cvr_zip_bytes(
+                    zbytes,
+                    source_r2_key=mem_key,
+                    vendor_format=vfmt,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                    jurisdiction_name=jurisdiction_name,
+                    election_label=election_label,
+                    license_class=license_class,
+                    quarantine_reason=quarantine_reason,
+                    extra_quarantine_keys=extra_quarantine_keys,
+                    enforce_license_gate=enforce_license_gate,
+                )
+            elif ml.endswith((".xlsx", ".xls")):
+                saw_structured = True
+                try:
+                    peek_sheets = read_excel_workbook_calamine(dest)
+                except Exception:
+                    peek_sheets = {}
+                for sdf in peek_sheets.values():
+                    if _member_headers_contain_pii(
+                        list(sdf.columns), source_r2_key=source_r2_key, member_name=mname
+                    ):
+                        return None, "pii_member_blocked"
+                    for _, srow in sdf.head(4).iterrows():
+                        if _member_headers_contain_pii(
+                            [str(v) for v in srow.tolist()],
+                            source_r2_key=source_r2_key,
+                            member_name=mname,
+                        ):
+                            return None, "pii_member_blocked"
+                mdf = aggregate_ess_xlsx_cvr(
+                    dest,
+                    source_r2_key=mem_key,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                )
+            elif ml.endswith((".json", ".json.gz")):
+                saw_structured = True
+                raw_j = dest.read_bytes()
+                try:
+                    j_obj = json.loads(decode_text_bytes(_gunzip_if_needed(raw_j)))
+                    j_keys = _collect_json_keys_bounded(j_obj)
+                    if _member_headers_contain_pii(
+                        j_keys, source_r2_key=source_r2_key, member_name=mname
+                    ):
+                        return None, "pii_member_blocked"
+                except Exception:
+                    pass
+                mdf = aggregate_dominion_json_cvr(
+                    raw_j,
+                    source_r2_key=mem_key,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                    jurisdiction_name=jurisdiction_name or bundle_jur,
+                    election_label=election_label or bundle_label,
+                    contest_lookup=bundle_c or None,
+                    candidate_lookup=bundle_cand or None,
+                    precinct_lookup=bundle_p or None,
+                    counting_group_lookup=bundle_cg or None,
+                )
+            elif ml.endswith((".xml", ".xml.gz")):
+                saw_structured = True
+                mdf = aggregate_nist_or_hart_xml(
+                    _gunzip_if_needed(dest.read_bytes()),
+                    source_r2_key=mem_key,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                )
+            elif ml.endswith((".csv", ".csv.gz", ".tsv", ".tsv.gz", ".txt", ".txt.gz")):
+                saw_structured = True
+                raw_m = dest.read_bytes()
+                raw_m = _gunzip_if_needed(raw_m) if raw_m[:2] == b"\x1f\x8b" else raw_m
+                lines = decode_text_bytes(raw_m).splitlines(keepends=True)
+                if is_non_cvr_summary_or_log_csv(lines):
+                    continue
+                vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=mem_key)
+                if vfmt == "non_cvr_summary":
+                    continue
+                # Inspect the first 5 non-empty lines (covers Dominion 4-row headers) BEFORE pivot.
+                head_lines = [ln for ln in lines[:12] if ln.strip()][:5]
+                delim_chk = sniff_delim or ","
+                for hln in head_lines:
+                    try:
+                        h_fields = next(csv.reader([hln], delimiter=delim_chk), [])
+                    except csv.Error:
+                        h_fields = hln.split(delim_chk)
+                    if _member_headers_contain_pii(
+                        h_fields, source_r2_key=source_r2_key, member_name=mname
+                    ):
+                        return None, "pii_member_blocked"
+                if vfmt == "dominion_csv_4row":
+                    mdf = aggregate_dominion_4row_csv(
+                        lines,
+                        source_r2_key=mem_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        delimiter=sniff_delim,
+                    )
+                else:
+                    mdf = aggregate_cvr_delimited_lines(
+                        lines,
+                        source_r2_key=mem_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        delimiter=sniff_delim,
+                    )
+            else:
+                continue
+            if mdf is not None and not mdf.empty:
+                frames.append(mdf)
+
+    if not saw_structured and saw_pdf:
+        return None, "tar_pdf_deferred"
+    if not frames:
+        return None, "empty_tar_cvr"
+    return pd.concat(frames, ignore_index=True), ""
+
+
 def _effective_cvr_quarantine_args(
     rk: str,
     row: Mapping[str, Any],
@@ -755,7 +1107,7 @@ def run_enr_family(
             if (
                 not _is_superseded_skip(rk_chk)
                 and route == "json_enr"
-                and vhint not in ("enhancedvoting_json", "az_cdn_json")
+                and vhint not in ("enhancedvoting_json", "az_cdn_json", "tally_enr_json")
             ):
                 continue
             exp_enr_shas[rk_chk] = str(row.get("sha256") or "")
@@ -817,7 +1169,11 @@ def run_enr_family(
                 continue
             vhint = str(row.get("vendor_hint") or "")
             route = str(row.get("route") or "")
-            if route == "json_enr" and vhint not in ("enhancedvoting_json", "az_cdn_json"):
+            if route == "json_enr" and vhint not in (
+                "enhancedvoting_json",
+                "az_cdn_json",
+                "tally_enr_json",
+            ):
                 skipped.append({"r2_key": rk, "reason": "non_enr_json_metadata"})
                 continue
 
@@ -877,6 +1233,14 @@ def run_enr_family(
                         source_sha256=sha,
                         source_trust=trust,
                     )
+                elif vhint == "tally_enr_json":
+                    df = parse_tally_enr_json(
+                        _gunzip_if_needed(raw),
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=st,
+                        source_trust=trust,
+                    )
                 else:
                     reason = f"unsupported_enr_hint:{vhint}"
                     skipped.append({"r2_key": rk, "reason": reason})
@@ -929,7 +1293,7 @@ def run_enr_family(
             out_pq,
             expected_columns=ELECTION_RESULTS_COLUMNS,
             arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
-            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in processed[:200]],
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in processed],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
             excluded_input_sha256=enr_excl_shas,
@@ -981,18 +1345,31 @@ def run_geojson_family(
     """Normalize GeoJSON FeatureCollections partitioned cleanly by ``source_group``."""
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, Any]] = []
+    admitted_geo_rows: list[tuple[dict[str, Any], RemapDirective | None, str]] = []
+    orig_geo_counts: Counter[str] = Counter()
     for row in rows:
+        rk = str(row["r2_key"])
         ok, reason = _is_row_admissible(
             row, extra_quarantine, enforce_license_gate=enforce_license_gate
         )
-        rk = str(row["r2_key"])
         if not ok:
             skipped.append({"r2_key": rk, "reason": reason})
             continue
         if int(row.get("stored_bytes") or 0) > max_bytes:
             skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
             continue
-        by_group[_slug(str(row.get("source_group") or "misc"))].append(row)
+        _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        base_slug = _slug(str(row.get("source_group") or "misc"))
+        orig_geo_counts[base_slug] += 1
+        admitted_geo_rows.append((row, remap_dir, base_slug))
+    for row, remap_dir, base_slug in admitted_geo_rows:
+        target_slug = _isolate_cross_state_remap_slug(
+            base_slug,
+            remap_dir,
+            group_size=orig_geo_counts[base_slug],
+            max_len=48,
+        )
+        by_group[target_slug].append(row)
 
     artifacts: list[dict[str, Any]] = []
     processed_total = 0
@@ -1187,7 +1564,7 @@ def run_geojson_family(
                 out_pq,
                 expected_columns=GEOJSON_FEATURES_COLUMNS,
                 arrow_schema=GEOJSON_FEATURES_ARROW_SCHEMA,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys],
                 entity_grain="public_facility",
                 raw_sha256=grp_shas,
                 excluded_input_sha256=geo_excl_shas,
@@ -1695,7 +2072,7 @@ def run_tabular_cluster_family(
             pq_path, rec_path = write_parquet_with_receipt(
                 combined,
                 out_pq,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in c_keys[:200]],
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in c_keys],
                 entity_grain="voter_aggregate",
                 tier="C",
                 raw_sha256=c_shas,
@@ -2160,6 +2537,8 @@ def run_cvr_family(
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, Any]] = []
 
+    admitted_cvr_rows: list[tuple[dict[str, Any], RemapDirective | None, str]] = []
+    orig_cvr_counts: Counter[str] = Counter()
     for row in rows:
         rk = str(row["r2_key"])
         ok, reason = _is_row_admissible(
@@ -2187,7 +2566,17 @@ def run_cvr_family(
         if int(row.get("stored_bytes") or 0) > max_bytes:
             skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
             continue
-        by_group[_slug(str(row.get("source_group") or "cvr"), max_len=40)].append(row)
+        base_slug = _slug(str(row.get("source_group") or "cvr"), max_len=40)
+        orig_cvr_counts[base_slug] += 1
+        admitted_cvr_rows.append((row, remap_dir, base_slug))
+    for row, remap_dir, base_slug in admitted_cvr_rows:
+        target_slug = _isolate_cross_state_remap_slug(
+            base_slug,
+            remap_dir,
+            group_size=orig_cvr_counts[base_slug],
+            max_len=40,
+        )
+        by_group[target_slug].append(row)
 
     artifacts: list[dict[str, Any]] = []
     processed_total = 0
@@ -2443,7 +2832,20 @@ def run_cvr_family(
                                 delimiter=pq_delim,
                             )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
-                        return rk, sha, None, "tar_cvr_deferred", None, {}
+                        df, tar_skip = _aggregate_cvr_tar_bundle(
+                            raw_path,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_trust=trust,
+                            jurisdiction_name=remap_jur,
+                            election_label=remap_cycle,
+                            license_class=str(row.get("license_class") or "open_academic_civic"),
+                            quarantine_reason=eff_q_reason,
+                            extra_quarantine_keys=eff_extra_q,
+                            enforce_license_gate=enforce_license_gate,
+                        )
+                        if df is None:
+                            return rk, sha, None, tar_skip, None, {}
                     elif (
                         vhint == "dominion_json_cvr"
                         or fmt == "json"
@@ -2595,7 +2997,7 @@ def run_cvr_family(
                 out_pq,
                 expected_columns=CVR_CANONICAL_COLUMNS,
                 arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in all_source_keys[:200]],
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in all_source_keys],
                 entity_grain="voter_aggregate",
                 raw_sha256=grp_shas,
                 excluded_input_sha256=cvr_excl_shas,
@@ -2820,7 +3222,7 @@ def run_pdf_family(
             out_dir / "pdf_document_summary.parquet",
             expected_columns=PDF_DOCUMENT_SUMMARY_COLUMNS,
             arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
-            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
             excluded_input_sha256=pdf_excl_shas,
@@ -2851,7 +3253,7 @@ def run_pdf_family(
             out_dir / "pdf_layout_tables.parquet",
             expected_columns=PDF_TABLE_ROWS_COLUMNS,
             arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
-            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)[:200]],
+            source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_shas)],
             entity_grain="voter_aggregate",
             raw_sha256=source_shas,
             excluded_input_sha256=pdf_excl_shas,
@@ -2942,6 +3344,63 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     cat_df = pd.read_parquet(args.schema_catalog)
     all_catalog_rows = cat_df.to_dict(orient="records")
+    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
+    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
+    if allowed_r2_keys is not None:
+        cluster_groups: dict[str, list[str]] = defaultdict(list)
+        raw_geo_counts: Counter[str] = Counter()
+        geo_entries: list[tuple[str, str, RemapDirective | None]] = []
+        raw_cvr_counts: Counter[str] = Counter()
+        cvr_entries: list[tuple[str, str, RemapDirective | None]] = []
+        for r in all_catalog_rows:
+            rk_c = str(r.get("r2_key") or "")
+            if not rk_c:
+                continue
+            ok_c, _ = _is_row_admissible(
+                r, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
+            if not ok_c:
+                continue
+            eff_route = _effective_silver_route(r)
+            vh_c = str(r.get("vendor_hint") or "")
+            sg_c = str(r.get("source_group") or "")
+            _, rem_c = lookup_mirror_quarantine_or_remap(rk_c)
+            if eff_route == "clarity_xml" or (
+                eff_route == "json_enr"
+                and vh_c in ("enhancedvoting_json", "az_cdn_json", "tally_enr_json")
+            ):
+                if "enr" in selected:
+                    cluster_groups["enr_canonical"].append(rk_c)
+            elif eff_route == "geojson" and "geojson" in selected:
+                bs = _slug(sg_c or "misc")
+                raw_geo_counts[bs] += 1
+                geo_entries.append((rk_c, bs, rem_c))
+            elif eff_route in ("tabular", "excel", "tar_bundle") and eff_route in selected:
+                grp_c = _slug(sg_c or "misc", max_len=36)
+                sig_c = (
+                    str(r.get("header_sig") or "")
+                    or hashlib.sha256(rk_c.encode("utf-8")).hexdigest()[:12]
+                )
+                cluster_groups[f"{eff_route}:{grp_c}__{sig_c}"].append(rk_c)
+            elif eff_route == "cvr_canonical" and "cvr_canonical" in selected:
+                bs = _slug(sg_c or "cvr", max_len=40)
+                raw_cvr_counts[bs] += 1
+                cvr_entries.append((rk_c, bs, rem_c))
+            elif (
+                eff_route == "pdf_report" and sg_c != "w3_pdf_extract" and "pdf_report" in selected
+            ):
+                cluster_groups["pdf_report"].append(rk_c)
+        for rk_c, bs, rem_c in geo_entries:
+            ts = _isolate_cross_state_remap_slug(
+                bs, rem_c, group_size=raw_geo_counts[bs], max_len=48
+            )
+            cluster_groups[f"geojson:{ts}"].append(rk_c)
+        for rk_c, bs, rem_c in cvr_entries:
+            ts = _isolate_cross_state_remap_slug(
+                bs, rem_c, group_size=raw_cvr_counts[bs], max_len=40
+            )
+            cluster_groups[f"cvr_canonical:{ts}"].append(rk_c)
+        assert_r2_keys_group_closure(allowed_r2_keys, cluster_groups=cluster_groups)
     records = list(all_catalog_rows)
     if allowed_r2_keys is not None or allowed_clusters:
         records = [
@@ -2956,7 +3415,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allowed_clusters=allowed_clusters,
             )
         ]
-    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(
         account_id=args.account_id,
@@ -3001,7 +3459,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if str(r.get("route") or "") == "clarity_xml"
             or (
                 str(r.get("route") or "") == "json_enr"
-                and str(r.get("vendor_hint") or "") in ("enhancedvoting_json", "az_cdn_json")
+                and str(r.get("vendor_hint") or "")
+                in ("enhancedvoting_json", "az_cdn_json", "tally_enr_json")
             )
         ]
         return _apply_limit(matched)
@@ -3018,7 +3477,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
         return _apply_limit(matched)
 
-    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
     family_reports: dict[str, Any] = {}
     for fam in selected:
         if fam == "enr":
