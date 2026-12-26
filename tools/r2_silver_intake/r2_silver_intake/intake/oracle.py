@@ -439,6 +439,24 @@ KNOWN_MISLABELED_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
         "quarantine_defer_vsap_parser",
         "Emits only BoxNumber metadata without VSAP CandidateCodes codebook parser (Wave 5).",
     ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Bexar__CVR.csv.gz": (
+        "MISLABELED_COUNTY",
+        "quarantine_dedup_cross_county",
+        (
+            "Filed under TX Bexar, exact 5,868-line copy of Andrews County, TX 2020 General CVR "
+            "(TX-11, HD-81, 8th Court of Appeals; 207 rows / 82,138 votes matching "
+            "Andrews__cvr.csv.gz)."
+        ),
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Bexar__CVR.xlsx": (
+        "MISLABELED_COUNTY",
+        "quarantine_dedup_cross_county",
+        (
+            "Filed under TX Bexar, exact copy of Andrews County, TX 2020 General CVR "
+            "(TX-11, HD-81, 8th Court of Appeals; 207 rows / 82,138 votes matching "
+            "Andrews__CVRAndrewsTexas.xlsx)."
+        ),
+    ),
 }
 
 KNOWN_DUPLICATE_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
