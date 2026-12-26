@@ -7,7 +7,7 @@
 import { INCONSISTENT } from '../inconsistent.js';
 import { erratumMatchesPlace } from './analytics.js';
 import { plainErratum, withBasis } from './errata-text.js';
-import { evidenceFor, type ErrorPlace } from './erratum-parts.js';
+import { evidenceFor, evidenceInBrief, type ErrorPlace } from './erratum-parts.js';
 import { OFFICE_COLUMNS } from './offices.js';
 import { loadCorrections, loadErrata } from './sources.js';
 
@@ -365,6 +365,40 @@ export function heldBackForState(
   };
 }
 
+/** An error is behind a state's missing rate when its offices have at least this share of the voters. */
+const WORTH_TELLING = 0.1;
+
+/**
+ * What a state's page says about the numbers behind its rates that can't be worked out, next to its wrong totals.
+ * `kinds` are the wrong counts that those rates use. `share` tells how much of the state's voters these offices have.
+ */
+export function withRatesOfState(totals: HeldBack | null, year: number, stateAbbr: string, stateName: string, kinds: ReadonlySet<HeldCount>, lookUp: FiledLookup, share: (codes: readonly string[]) => number): HeldBack | null {
+  const more = (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) => kinds.has(count) && !totals?.counts.includes(count));
+  if (!more.length) return totals;
+  const all = rulesFor(year, stateAbbr).filter((r) => (r.cause === 'size' || r.stateTotalWrong) && more.some((count) => r.counts.includes(count) || r.stateOnly.includes(count)));
+  // An error in a few small offices isn't why the state has no rate. Their own pages tell it.
+  const large = all.filter((r) => r.stateTotalWrong || share(r.offices) >= WORTH_TELLING);
+  const rules = large.length ? large : all;
+  const filed = lookUp(more);
+  const [shown, blank] = [more.filter((c) => filed[c] !== undefined), more.filter((c) => filed[c] === undefined)];
+  const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
+  return {
+    ...totals,
+    erratumIds: [...new Set([...(totals?.erratumIds ?? []), ...rules.map((r) => r.erratumId)])],
+    counts: [...(totals?.counts ?? []), ...more],
+    filed: { ...totals?.filed, ...filed },
+    note: [
+      totals?.note ?? '',
+      `Local numbers of ${names(more)} from ${stateName} in ${year} conflict with other records, and the numbers that we can use cover too few of its voters. So we don't work out a rate from them.`,
+      shown.length ? `We show what the file adds up to, ${MARKED}.` : '',
+      blank.length ? `The file has no usable number of ${names(blank)}.` : '',
+    ].filter(Boolean).join(' '),
+  };
+}
+
+/** Whether counties and towns mark this count on their own pages. */
+export const isOnPlacePages = (count: HeldCount): boolean => !(STATE_ONLY as readonly HeldCount[]).includes(count);
+
 let errataById: Map<string, Record<string, string>> | null = null;
 
 /** The evidence for these errors, from the list of known errors, with only the parts about this town or county. */
@@ -381,7 +415,10 @@ export function reasonsFor(year: number, stateAbbr: string, id: string, { erratu
         ),
       );
     const erratum = errataById!.get(erratumId);
+    // No county's or town's page tells an error in counts that only states have, so the state's page says where it is.
+    const onlyHere = id === stateAbbr && rules.every((r) => r.erratumId !== erratumId || !r.counts.length);
     const text = erratum?.evidence_summary;
+    if (text && onlyHere) return [withBasis(plainErratum(evidenceInBrief(text)), erratum)];
     return text ? [withBasis(plainErratum(evidenceFor(text, year, stateAbbr, places)), erratum)] : [];
   });
 }

@@ -447,3 +447,25 @@ test('A summary never rests on an unusual number, and the measure says so', asyn
   assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
 });
+
+test("A state's page explains every rate that it calls inconsistent", async () => {
+  const store = await getCoreStore();
+  let explained = 0;
+  for (const year of store.availableYears) {
+    for (const abbr of store.statesByAbbr.keys()) {
+      const state = (await getStateDetail(abbr, year))!;
+      if (!state.measures.some((m) => m.statusLabel === INCONSISTENT)) continue;
+      const box = state.inconsistent;
+      assert.ok(box?.reasons.length && box.files.length, `${abbr} ${year} has no reason or file`);
+      assert.ok(box.numbers.length || /The file has no usable/.test(box.note), `${abbr} ${year} has no number`);
+      explained += 1;
+    }
+  }
+  assert.ok(explained > 50, String(explained));
+  // No county's page shows ballots from abroad, so the state's page gives the figures and doesn't send readers there for them.
+  const mexico = (await getStateDetail('NM', 2020))!.inconsistent!;
+  assert.ok(mexico.reasons.some((r) => /6,292 of 6,292/.test(r)));
+  assert.ok(mexico.towns!.length < 10);
+  // One small county's mistake isn't why Michigan has no number of voters per poll worker.
+  assert.equal((await getStateDetail('MI', 2020))!.inconsistent!.reasons.length, 1);
+});
