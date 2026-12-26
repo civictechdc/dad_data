@@ -40,7 +40,7 @@ function Files({ files, list }: { files: ComparedFile[]; list?: { name: string; 
       <h2 className="text-[15px] font-semibold m-0 mt-4 mb-1">Where to look it up</h2>
       <ul className="m-0 pl-5 space-y-1 max-w-[80ch] text-[var(--ink-soft)] break-words">
         {files.map((f) => (
-          <li key={f.name}>
+          <li key={f.url ?? f.name}>
             {f.url ? (
               <a className={LINK} href={f.url}>
                 {f.name}

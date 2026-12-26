@@ -60,7 +60,7 @@ export function comparedFiles(catalog: DdkCatalogState, year: number, erratumIds
     // Our copy of the votes doesn't have every election that the publisher's file has.
     return file ? [years && !(years as readonly number[]).includes(year) ? { ...file, copy: null } : file] : [];
   });
-  const own = new Map(named.flatMap(filesNamed).map((f) => [f.name, f]));
+  const own = new Map(named.flatMap(filesNamed).map((f) => [f.url ?? f.name, f]));
   for (const file of own.values()) if (/\bEAVS\b/.test(file.name)) file.url ??= survey?.url ?? null;
   const federal = loadSurveyFiles()[0];
   return [...(survey ? [{ ...survey, ...(federal && { name: `${survey.name}, ${federal.file}`, url: federal.url! }), rows: offices.length <= ROWS_SHOWN ? offices.map(rowName) : [] }] : []), ...outside, ...own.values()];
