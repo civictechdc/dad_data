@@ -1427,6 +1427,9 @@ def test_extract_cvr_archive_direct_call_gates(tmp_path: Path) -> None:
     )
     for blocked_reason in (
         "EMPTY_OR_CORRUPT",
+        "ENCRYPTED_ARCHIVE",
+        "MISLABELED_STATE;ENCRYPTED_ARCHIVE",
+        "DUPLICATE_MIRROR_CVR",
         "pii_manual_hold",
         "ocr_required",
         "probe_error:boom",
@@ -1435,6 +1438,92 @@ def test_extract_cvr_archive_direct_call_gates(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError):
             assert_cvr_source_allowed(sauk_key, extra_quarantine_keys={sauk_key: blocked_reason})
-    for blocked_q in ("EMPTY_OR_CORRUPT", "pii_found", "ocr_required", "probe_error:x", "manual"):
+    for blocked_q in (
+        "EMPTY_OR_CORRUPT",
+        "ENCRYPTED_ARCHIVE",
+        "DUPLICATE_MIRROR_CVR",
+        "pii_found",
+        "ocr_required",
+        "probe_error:x",
+        "manual",
+    ):
         with pytest.raises(ValueError):
             assert_cvr_source_allowed(sauk_key, quarantine_reason=blocked_q)
+
+    # 7. FF-FinalD: group_and_filter scopes LA VSAP extra_quarantine to UNMAPPED_VSAP_CODEBOOK
+    # and blocks S1-remapped ENCRYPTED_ARCHIVE.
+    la_rows_ok, _ = _split_into_part_records(
+        la_key,
+        payload,
+        n_parts=2,
+        quarantine_reason="UNMAPPED_VSAP_CODEBOOK",
+        route="quarantine_mislabel",
+    )
+    la_admitted, la_excluded = group_and_filter_chunked_archives(
+        la_rows_ok,
+        categories=["cvr"],
+        extra_quarantine={la_key: "UNMAPPED_VSAP_CODEBOOK"},
+    )
+    assert len(la_admitted) == 1 and la_excluded == []
+
+    for bad_la_reason in ("MISLABELED_STATE", "DUPLICATE_MIRROR_CVR", "ENCRYPTED_ARCHIVE"):
+        la_bad_adm, la_bad_excl = group_and_filter_chunked_archives(
+            la_rows_ok,
+            categories=["cvr"],
+            extra_quarantine={la_key: bad_la_reason},
+        )
+        assert la_bad_adm == [] and len(la_bad_excl) == 1
+
+    sauk_rows, _ = _split_into_part_records(
+        sauk_key,
+        payload,
+        n_parts=2,
+        quarantine_reason="MISLABELED_STATE",
+        route="quarantine_mislabel",
+    )
+    sauk_adm, sauk_excl = group_and_filter_chunked_archives(
+        sauk_rows,
+        categories=["cvr"],
+        extra_quarantine={sauk_key: "ENCRYPTED_ARCHIVE"},
+    )
+    assert sauk_adm == [] and len(sauk_excl) == 1
+
+    # 8. FF-FinalD: direct-call extract_cvr_archive ignores synthetic remap_directive when checking
+    # extra_quarantine, and validates each part key / part.quarantine_reason.
+    unremapped_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/pre2024__adams__cvr.zip"
+    synthetic_dir = RemapDirective(r2_key=unremapped_key, remap_route="cvr_canonical")
+    with pytest.raises(ValueError, match="audit-quarantined key"):
+        _call(
+            _make_arch(unremapped_key, remap_directive=synthetic_dir),
+            extra_q={unremapped_key: "MISLABELED_STATE"},
+        )
+
+    la_part_arch = _make_arch(la_key)
+    with pytest.raises(ValueError, match="audit-quarantined key"):
+        _call(la_part_arch, extra_q={f"{la_key}.part000": "MISLABELED_STATE"})
+
+    bad_part_q = ChunkedArchive(
+        base_key=unremapped_key,
+        slug=archive_slug(unremapped_key),
+        category="cvr",
+        source_group="votedatabase_cvr_mirror",
+        source_trust="unverified_third_party_mirror",
+        parts=(
+            ChunkPart(
+                r2_key=f"{unremapped_key}.part000",
+                part_index=0,
+                sha256="0" * 64,
+                stored_bytes=len(payload),
+                license_class="open_academic_civic",
+                quarantine_reason="MISLABELED_STATE",
+                route="",
+                source_group="votedatabase_cvr_mirror",
+                source_trust="unverified_third_party_mirror",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=len(payload),
+        remap_directive=None,
+    )
+    with pytest.raises(ValueError, match="quarantined CVR input"):
+        _call(bad_part_q)

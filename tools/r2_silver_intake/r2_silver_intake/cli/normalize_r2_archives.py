@@ -132,6 +132,9 @@ _HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = (
     "pii",
     "ocr",
     "empty_or_corrupt",
+    "encrypted_archive",
+    "duplicate_",
+    "non_cvr_",
     "probe_error",
     "manual",
 )
@@ -608,7 +611,13 @@ def is_archive_row_admissible(
         return False, q_entry[0]
     if rk in extra_quarantine:
         ext_q = str(extra_quarantine[rk])
-        if remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+        ext_low = ext_q.strip().lower()
+        is_remappable_extra = (
+            remap_dir is not None
+            and ext_low in _REMAPPABLE_EXTRA_MISLABELS
+            and not any(tok in ext_low for tok in _HARD_REMAP_BLOCK_TOKENS)
+        )
+        if not is_remappable_extra:
             return False, ext_q
     pii_ok, pii_reason = check_catalog_record_pii_gate(
         row, enforce_license_gate=enforce_license_gate
@@ -619,7 +628,13 @@ def is_archive_row_admissible(
         if not (remap_dir is not None and route in _REMAPPABLE_QUARANTINE_ROUTES):
             return False, route
     if q_reason:
-        if remap_dir is None or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+        q_low = q_reason.strip().lower()
+        is_remappable_q = (
+            remap_dir is not None
+            and q_low.startswith("mislabeled_")
+            and not any(tok in q_low for tok in _HARD_REMAP_BLOCK_TOKENS)
+        )
+        if not is_remappable_q:
             return False, q_reason
     stored_bytes = int(row.get("stored_bytes") or 0)
     if max_bytes > 0 and stored_bytes > max_bytes:

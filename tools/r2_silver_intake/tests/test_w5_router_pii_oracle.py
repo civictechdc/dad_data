@@ -1930,3 +1930,60 @@ def test_ff_underscore_helper_parquets_do_not_bypass_derived_or_tabular_gates(
         and f.get("file") == "tabular/_helper.parquet"
         for f in rep_banner["p0_failures"]
     ), rep_banner["p0_failures"]
+
+
+def test_ff_final_d_encrypted_archive_preserved_under_s1_remap() -> None:
+    """S1 remaps must keep ENCRYPTED_ARCHIVE in probe_bytes_sample & recompute_catalog_routes."""
+    s1_key = "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz"
+    csv_gz = gzip.compress(b"Cast Vote Record,Precinct,President\n1,P01,Alice\n")
+
+    probed = probe_bytes_sample(
+        csv_gz,
+        r2_key=s1_key,
+        sha256="a" * 64,
+        extra_quarantine_keys={s1_key: "ENCRYPTED_ARCHIVE"},
+    )
+    assert probed.quarantine_reason == "ENCRYPTED_ARCHIVE"
+    assert probed.route == "quarantine_mislabel"
+
+    # recompute_catalog_routes via cur_q OR extra_quarantine_keys
+    base_row = {col: "" for col in SCHEMA_CATALOG_COLUMNS}
+    base_row.update(
+        {
+            "r2_key": s1_key,
+            "sha256": "a" * 64,
+            "source_group": "tier4_serp_mo",
+            "source_slug": "tier4_serp_mo",
+            "license_class": "open_academic_civic",
+            "stored_bytes": len(csv_gz),
+            "raw_bytes": 100,
+            "declared_ext": ".csv.gz",
+            "detected_format": "csv",
+            "encoding": "utf-8",
+            "delimiter": ",",
+            "has_bom": False,
+            "header_row_index": 0,
+            "header_row_span": 1,
+            "col_count": 3,
+            "header_sig": "0" * 16,
+            "columns_json": json.dumps(["Cast Vote Record", "Precinct", "President"]),
+            "vendor_hint": "",
+            "quarantine_reason": "ENCRYPTED_ARCHIVE",
+            "pii_columns_json": "[]",
+            "route": "quarantine_mislabel",
+            "source_trust": "unverified_third_party_mirror",
+            "sample_preview": "",
+        }
+    )
+    recomputed_cur = recompute_catalog_routes([base_row])
+    assert recomputed_cur[0]["quarantine_reason"] == "ENCRYPTED_ARCHIVE"
+    assert recomputed_cur[0]["route"] == "quarantine_mislabel"
+
+    row_ext = dict(base_row)
+    row_ext["quarantine_reason"] = ""
+    row_ext["route"] = "cvr_canonical"
+    recomputed_ext = recompute_catalog_routes(
+        [row_ext], extra_quarantine_keys={s1_key: "ENCRYPTED_ARCHIVE"}
+    )
+    assert recomputed_ext[0]["quarantine_reason"] == "ENCRYPTED_ARCHIVE"
+    assert recomputed_ext[0]["route"] == "quarantine_mislabel"

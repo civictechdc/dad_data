@@ -730,6 +730,10 @@ def lookup_mirror_quarantine_or_remap(
 
     active_overrides = _get_default_overrides() if overrides is None else overrides
     ov = match_intake_override(r2_key, active_overrides)
+    if ov is None:
+        base_key = strip_part_suffix(r2_key)
+        if base_key != r2_key:
+            ov = match_intake_override(base_key, active_overrides)
     if ov is not None and any(
         val is not None for val in (ov.remap_state, ov.remap_county, ov.remap_cycle, ov.remap_route)
     ):

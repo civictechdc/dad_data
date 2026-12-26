@@ -441,6 +441,9 @@ _KNOWN_MANUAL_REVIEW_GATES_LOWER: dict[str, tuple[str, str, str]] = {
 _REMAPPABLE_MISLABEL_VERDICTS: frozenset[str] = frozenset({"mislabeled_state", "mislabeled_cycle"})
 _HARD_CVR_QUARANTINE_TOKENS: tuple[str, ...] = (
     "empty_or_corrupt",
+    "encrypted_archive",
+    "duplicate_",
+    "non_cvr_",
     "pii",
     "ocr",
     "probe_error",
@@ -493,12 +496,18 @@ def assert_cvr_source_allowed(
         )
         if extra_reason is not None:
             extra_low = str(extra_reason).strip().lower()
+            has_hard = any(tok in extra_low for tok in _HARD_CVR_QUARANTINE_TOKENS)
             is_remappable_extra = (
                 is_cvr_remapped
                 and extra_low in _REMAPPABLE_MISLABEL_VERDICTS
-                and not any(tok in extra_low for tok in _HARD_CVR_QUARANTINE_TOKENS)
+                and not has_hard
             )
-            if not is_remappable_extra:
+            is_vsap_extra = (
+                allow_la_vsap_codebook
+                and extra_low == "unmapped_vsap_codebook"
+                and not has_hard
+            )
+            if not (is_remappable_extra or is_vsap_extra):
                 raise ValueError(
                     f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}"
                 )
@@ -511,6 +520,8 @@ def assert_cvr_source_allowed(
         )
     ql = (quarantine_reason or "").strip().lower()
     if any(tok in ql for tok in _HARD_CVR_QUARANTINE_TOKENS):
+        raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")
+    if "unmapped_vsap_codebook" in ql and not allow_la_vsap_codebook:
         raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")
     if "mislabeled_" in ql and not (is_cvr_remapped and ql.startswith("mislabeled_")):
         raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")

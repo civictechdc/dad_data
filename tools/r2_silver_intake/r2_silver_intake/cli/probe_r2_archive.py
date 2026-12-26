@@ -206,20 +206,20 @@ def recompute_catalog_routes(
 
         q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
         cur_q = row["quarantine_reason"]
+        preserve_q_tokens = (
+            "pii",
+            "ocr",
+            "probe_error",
+            "empty_or_corrupt",
+            "encrypted_archive",
+        )
         if remap_dir is not None:
-            if any(
-                tok in cur_q.lower() for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
-            ):
+            if any(tok in cur_q.lower() for tok in preserve_q_tokens):
                 quarantine = cur_q
             elif extra_quarantine_keys and rk in extra_quarantine_keys:
                 ext_q = str(extra_quarantine_keys[rk])
                 quarantine = (
-                    ext_q
-                    if any(
-                        tok in ext_q.lower()
-                        for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
-                    )
-                    else ""
+                    ext_q if any(tok in ext_q.lower() for tok in preserve_q_tokens) else ""
                 )
             else:
                 quarantine = ""

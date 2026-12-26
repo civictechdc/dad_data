@@ -1458,3 +1458,54 @@ def test_archives_tar_xz_s1_remap_mislabel_admitted_and_corrupt_blocked(
     assert cat_bad["summary"]["archives_processed"] == 0
     assert cat_bad["summary"]["archives_skipped"] == 1
     assert list((stage_bad / "silver" / "v1" / "cvr_canonical").glob("*.parquet")) == []
+
+
+def test_ff_final_d_archive_admissibility_and_quarantine_hard_tokens() -> None:
+    """S1 remaps on archives must block ENCRYPTED_ARCHIVE, DUPLICATE_*, NON_CVR_*, and compounds."""
+    from r2_silver_intake.cli.normalize_r2_archives import _effective_cvr_quarantine_args
+
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    _, sauk_remap = lookup_mirror_quarantine_or_remap(sauk_key)
+    assert sauk_remap is not None
+
+    base_row: dict[str, Any] = {
+        "r2_key": sauk_key,
+        "route": "quarantine_mislabel",
+        "license_class": "open_academic_civic",
+        "quarantine_reason": "MISLABELED_STATE",
+        "stored_bytes": 1024,
+    }
+
+    ok_mis, reason_mis = is_archive_row_admissible(
+        dict(base_row), extra_quarantine={sauk_key: "MISLABELED_STATE"}, max_bytes=0
+    )
+    assert ok_mis is True and reason_mis == ""
+
+    for hard_val in (
+        "ENCRYPTED_ARCHIVE",
+        "DUPLICATE_MIRROR_CVR",
+        "NON_CVR_SUMMARY",
+        "MISLABELED_STATE;ENCRYPTED_ARCHIVE",
+    ):
+        ok_q, reason_q = is_archive_row_admissible(
+            {**base_row, "quarantine_reason": hard_val},
+            extra_quarantine={},
+            max_bytes=0,
+        )
+        assert ok_q is False and reason_q == hard_val
+
+        ok_eq, reason_eq = is_archive_row_admissible(
+            {**base_row, "quarantine_reason": ""},
+            extra_quarantine={sauk_key: hard_val},
+            max_bytes=0,
+        )
+        assert ok_eq is False and reason_eq == hard_val
+
+    eff_q, eff_eq = _effective_cvr_quarantine_args(
+        sauk_key,
+        {"quarantine_reason": "MISLABELED_STATE;ENCRYPTED_ARCHIVE"},
+        {sauk_key: "MISLABELED_STATE;ENCRYPTED_ARCHIVE"},
+        sauk_remap,
+    )
+    assert eff_q == "MISLABELED_STATE;ENCRYPTED_ARCHIVE"
+    assert eff_eq[sauk_key] == "MISLABELED_STATE;ENCRYPTED_ARCHIVE"

@@ -1223,3 +1223,39 @@ def test_nist_cvrsnapshot_direct_text_metadata_no_contest_leak() -> None:
     assert row["selection_name"] == "Alice"
     assert row["party"] == ""
     assert int(row["votes"]) == 1
+
+
+def test_ff_final_d_assert_cvr_source_allowed_encrypted_dup_vsap_guards() -> None:
+    """Block ENCRYPTED_ARCHIVE, DUPLICATE_*, NON_CVR_*, and unremapped VSAP mislabels."""
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    la_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+
+    for hard in (
+        "ENCRYPTED_ARCHIVE",
+        "MISLABELED_STATE;ENCRYPTED_ARCHIVE",
+        "DUPLICATE_MIRROR_CVR",
+        "NON_CVR_MANIFEST",
+    ):
+        with pytest.raises(ValueError):
+            assert_cvr_source_allowed(sauk_key, quarantine_reason=hard)
+        with pytest.raises(ValueError):
+            assert_cvr_source_allowed(sauk_key, extra_quarantine_keys={sauk_key: hard})
+
+    assert_cvr_source_allowed(
+        la_key,
+        quarantine_reason="UNMAPPED_VSAP_CODEBOOK",
+        allow_la_vsap_codebook=True,
+        extra_quarantine_keys={la_key: "UNMAPPED_VSAP_CODEBOOK"},
+    )
+    with pytest.raises(ValueError):
+        assert_cvr_source_allowed(
+            la_key,
+            allow_la_vsap_codebook=True,
+            extra_quarantine_keys={la_key: "MISLABELED_STATE"},
+        )
+    with pytest.raises(ValueError):
+        assert_cvr_source_allowed(
+            sauk_key,
+            quarantine_reason="UNMAPPED_VSAP_CODEBOOK",
+            allow_la_vsap_codebook=False,
+        )
