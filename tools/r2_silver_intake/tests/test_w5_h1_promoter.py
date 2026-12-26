@@ -3197,3 +3197,127 @@ def test_ff_promote_h1_redacts_host_paths_from_oserror_and_arrow_invalid(
     assert "redacted" in pre_idx["excluded"][0]["detail"].lower()
     assert_no_private_leaks(pre_idx, label="pre_norm_redact.json")
     assert "/" + "Users" + "/" not in pre_out.read_text(encoding="utf-8")
+
+
+def test_merge_live_merges_cluster_indexes_when_auto_rebuild_false(tmp_path: Path) -> None:
+    """merge_live=True must still merge live cluster indexes when auto_rebuild_indexes=False."""
+    client = _MockR2Client()
+
+    def _write_tab_with_receipt(root: Path, filename: str, df: pd.DataFrame, r2_raw: str) -> bytes:
+        tab_dir = root / "tabular"
+        tab_dir.mkdir(parents=True, exist_ok=True)
+        pq_path = tab_dir / filename
+        raw_pq = _df_to_parquet_bytes(df)
+        pq_path.write_bytes(raw_pq)
+        pq_sha = hashlib.sha256(raw_pq).hexdigest()
+        pq_md5 = hashlib.md5(raw_pq).hexdigest()
+        rec = {
+            "receipt_version": "silver_receipt.v2",
+            "visibility": "public",
+            "artifact": filename,
+            "silver_r2_key": f"silver/v1/tabular/{filename}",
+            "adapter_id": "tabular_adapter",
+            "parser_version": "tabular@2.0.0",
+            "entity_grain": "voter_aggregate",
+            "sha256": pq_sha,
+            "parquet_sha256": pq_sha,
+            "md5": pq_md5,
+            "bytes": len(raw_pq),
+            "size_bytes": len(raw_pq),
+            "rows": len(df),
+            "row_count": len(df),
+            "raw_sha256": {r2_raw: "1" * 64},
+            "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/{r2_raw}"],
+            "extra_meta": {"source_group": filename.split("__", 1)[0], "header_sig": "sig1"},
+        }
+        Path(str(pq_path) + ".sha256.json").write_text(
+            json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return raw_pq
+
+    # 1. Seed existing live object + live _tabular_cluster_index.parquet + live catalog on R2.
+    live_stage = tmp_path / "live_seed"
+    live_key = "silver/v1/tabular/live_grp__sig1.parquet"
+    live_bytes = _write_tab_with_receipt(
+        live_stage,
+        "live_grp__sig1.parquet",
+        pd.DataFrame({"county": ["Ada"], "votes": [10], "source_r2_key": ["raw/id/live.csv"]}),
+        "raw/id/live.csv",
+    )
+    leg_sha, leg_md5, leg_sz = client.put_raw(live_key, live_bytes)
+    client.put_raw(
+        f"{live_key}.sha256.json",
+        (live_stage / "tabular" / "live_grp__sig1.parquet.sha256.json").read_bytes(),
+    )
+    assert rebuild_cluster_indexes(live_stage)["tabular"] == 1
+    idx_rel = "silver/v1/tabular/_tabular_cluster_index.parquet"
+    client.put_raw(
+        idx_rel,
+        (live_stage / "tabular" / "_tabular_cluster_index.parquet").read_bytes(),
+    )
+    client.put_raw(
+        f"{idx_rel}.sha256.json",
+        (live_stage / "tabular" / "_tabular_cluster_index.parquet.sha256.json").read_bytes(),
+    )
+    client.put_raw(
+        "manifests/silver_catalog.v1.json",
+        json.dumps(
+            {
+                "schema_version": "eavs_silver_catalog.v1",
+                "bucket": DEFAULT_RAW_BUCKET,
+                "families": {
+                    "tabular": {
+                        "artifacts": [
+                            {
+                                "silver_r2_key": live_key,
+                                "receipt_r2_key": f"{live_key}.sha256.json",
+                                "adapter_id": "tabular_adapter",
+                                "parser_version": "tabular@2.0.0",
+                                "raw_r2_keys": ["raw/id/live.csv"],
+                                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/live.csv"],
+                                "parquet_bytes": leg_sz,
+                                "parquet_sha256": leg_sha,
+                                "parquet_md5": leg_md5,
+                                "row_count": 1,
+                                "col_count": 3,
+                            }
+                        ]
+                    }
+                },
+                "derived_families": {},
+            }
+        ).encode("utf-8"),
+    )
+
+    # 2. Stage a new dataset, pre-build local cluster index (1 row), and publish with
+    #    merge_live=True + auto_rebuild_indexes=False.
+    stage_pub = tmp_path / "stage_pub"
+    staged_key = "silver/v1/tabular/new_grp__sig1.parquet"
+    _write_tab_with_receipt(
+        stage_pub,
+        "new_grp__sig1.parquet",
+        pd.DataFrame({"county": ["Canyon"], "votes": [30], "source_r2_key": ["raw/id/new.csv"]}),
+        "raw/id/new.csv",
+    )
+    assert rebuild_cluster_indexes(stage_pub)["tabular"] == 1
+    assert len(pd.read_parquet(stage_pub / "tabular" / "_tabular_cluster_index.parquet")) == 1
+
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc_merge_idx.parquet",
+        [{"r2_key": "raw/id/new.csv", "route": "tabular"}],
+    )
+    res = publish_silver_release(
+        silver_v1_root=stage_pub,
+        schema_catalog_path=sc_path,
+        out_catalog_path=tmp_path / "out_merge_idx.json",
+        client=client,
+        merge_live=True,
+        auto_shard=False,
+        auto_rebuild_indexes=False,
+        run_odcs_gate=False,
+    )
+    assert "tabular" in res["merged_index_families"]
+    merged_idx_path = tmp_path / "uploaded_idx.parquet"
+    merged_idx_path.write_bytes(client.objects[idx_rel])
+    merged_df = pd.read_parquet(merged_idx_path)
+    assert merged_df["silver_r2_key"].tolist() == [live_key, staged_key]

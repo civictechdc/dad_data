@@ -2099,7 +2099,7 @@ def publish_silver_release(
     merged_index_families: list[str] = []
     if catalog_key in pre_manifests:
         live_catalog, prior_catalog_bytes = _fetch_live_catalog(client, catalog_key, pre_manifests)
-    if merge_live and auto_rebuild_indexes:
+    if merge_live:
         merged_index_families = _merge_live_cluster_indexes(
             silver_v1_root,
             client=client,
