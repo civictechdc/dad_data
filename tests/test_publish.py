@@ -385,6 +385,25 @@ def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():
         assert name not in publish.SETTINGS["retired"], name
 
 
+def test_published_tables_are_linked_once():
+    names = {name for link in publish.SETTINGS["linked"] for name in (link["table"], link["to"])}
+    descriptor = {
+        "project_id": "urn:x:project",
+        "tables": [
+            {"contract_object": name, "table_name": name.replace("_", "-")} for name in names
+        ],
+        "relationships": [],
+    }
+    publish.add_links(descriptor, publish.SETTINGS["linked"])
+    links = descriptor["relationships"]
+    assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
+    assert links[1]["source"]["paths"] == [[{"field": "origin_zip3"}]]
+    assert links[1]["target"]["paths"] == [[{"field": "zip3"}]]
+    # The next release finds them in the catalog and leaves them there.
+    publish.add_links(descriptor, publish.SETTINGS["linked"])
+    assert len({link["id"] for link in links}) == len(links) == len(publish.SETTINGS["linked"])
+
+
 def test_a_retired_table_leaves_nothing_behind():
     def table(name: str, *columns: str) -> dict:
         schema = {"properties": [{"name": column} for column in columns]}
