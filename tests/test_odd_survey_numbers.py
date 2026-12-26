@@ -44,6 +44,7 @@ CHECKS = (
     "survey_proven_totals",
     "survey_own_sums",
     "survey_filed_again",
+    "survey_repeated_answers",
     "survey_traded_answers",
     "survey_broken_lists",
     "survey_missing_rejections",
@@ -87,6 +88,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_odd_offices": slice(3, 5),
         "survey_odd_states": slice(2, 4),
         "survey_filed_again": slice(0, 1),
+        "survey_repeated_answers": slice(2, 4),
         "survey_traded_answers": slice(0, 2),
         "survey_broken_lists": slice(2, 4),
         "survey_missing_rejections": slice(1, 4),
@@ -421,7 +423,7 @@ OVERSEAS = """INSERT INTO survey_numbers SELECT place, "Year", replace(question,
         (f"UPDATE survey_numbers SET number = number * 1.6 WHERE {OFFICE} = 'count_oc'", "survey_odd_offices", {("above_its_limit", "count_oc")}),
         (f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = 'trans_mail_tot'", "survey_odd_offices", {("above_its_limit", "trans_mail_tot")}),
         # Each way alone fits, but together they are too many.
-        (f"UPDATE survey_numbers SET number = number * 3 WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", {("ways_above_all", "trans_tot")}),
+        (f"UPDATE survey_numbers SET number = number * 3 WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", {("parts_above_total", "trans_tot")}),
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('trans_mail_tot', 'trans_email_tot')", "survey_broken_lists", {("zeros_for_parts", "trans_tot")}),
         # The part left blank can hold them all.
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'trans_mail_tot'; DELETE FROM survey_numbers WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", set()),
@@ -432,7 +434,7 @@ OVERSEAS = """INSERT INTO survey_numbers SELECT place, "Year", replace(question,
 def test_military_and_overseas_ballots_fit_by_voter_and_by_way(mistake, check, wrong):
     # Large enough offices for the parts to be compared.
     con = state(f"{OVERSEAS}; {mistake}")
-    kinds = {"above_its_limit", "ways_above_all", "zeros_for_parts", "zero_counted"}
+    kinds = {"above_its_limit", "parts_above_total", "zeros_for_parts", "zero_counted"}
     assert {line for line in found(con, check) if line[0] in kinds} == wrong
 
 
@@ -446,6 +448,51 @@ def test_military_and_overseas_ballots_fit_by_voter_and_by_way(mistake, check, w
 def test_parts_that_make_a_wrong_total_are_wrong_too(marked, wrong):
     mark = f"INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
     assert found(state(OVERSEAS, mark), "survey_broken_lists") == wrong
+
+
+@pytest.mark.parametrize(
+    ("mistake", "total"),
+    [
+        # Each part alone still fits its total.
+        ("number * 0.7", "remov_tot"),
+        ("number * 1.01", None),
+        # States count different kinds of forms in this total.
+        ("number * 0.45", "reg_tot"),
+    ],
+)
+def test_reasons_may_not_add_up_to_more_than_all_removals(mistake, total):
+    con = state(
+        f"UPDATE survey_numbers SET number = round({mistake}) WHERE {OFFICE} = '{total or 'remov_tot'}'"
+    )
+    lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
+    assert lines == ({("parts_above_total", total)} if total == "remov_tot" else set())
+
+
+@pytest.mark.parametrize(
+    ("total", "part"), [("mail_rej_tot", "mail_rej_postmark"), ("sdr_tot", "sdr_noed")]
+)
+def test_the_newest_questions_are_on_their_lists(total, part):
+    con = state(
+        f"""DELETE FROM survey_numbers WHERE question LIKE 'mail_rej_%';
+        INSERT INTO survey_numbers SELECT place, "Year", list.question, eavs_row_id, number
+          FROM filed, (VALUES ('{total}'), ('{part}')) AS list (question) WHERE filed.question = 'mail_ret';
+        UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = '{part}'"""
+    )
+    lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
+    assert lines == {("parts_above_total", total)}
+
+
+# The survey asks for the rejected provisional ballots twice.
+PROVISIONAL = """INSERT INTO survey_numbers SELECT place, "Year", asked, eavs_row_id, number
+  FROM filed, unnest(['prov_rej', 'prov_rej_tot']) AS list (asked) WHERE question = 'mail_rej_tot'"""
+
+
+@pytest.mark.parametrize("asked", ["prov_rej", "prov_rej_tot"])
+def test_two_answers_to_one_question_agree(asked):
+    assert found(state(PROVISIONAL), "survey_odd_offices") == set()
+    con = state(f"{PROVISIONAL}; UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = '{asked}'")
+    [other] = {"prov_rej", "prov_rej_tot"} - {asked}
+    assert found(con, "survey_odd_offices") == {("above_its_limit", other)}
 
 
 def test_a_reason_covers_only_the_list_it_names():
@@ -500,3 +547,27 @@ def test_too_many_ballots_dont_make_a_zero_wrong(larger, wrong):
         f"UPDATE survey_numbers SET number = 20 * number WHERE {IN_2016} IN {larger} AND place = 0"
     )
     assert found(state(f"{none}; {many}"), "survey_missing_rejections") == wrong
+
+
+AGAIN = """UPDATE survey_numbers SET number = filed.number FROM filed
+  WHERE filed.place = survey_numbers.place AND filed.question = survey_numbers.question AND filed."Year" = 2014
+    AND survey_numbers."Year" = 2016 AND survey_numbers.question LIKE 'mail_%' AND survey_numbers.place"""
+
+
+@pytest.mark.parametrize(
+    ("offices", "less", "wrong"),
+    [
+        ("= 30", 1, {"OFFICE 30"}),
+        # In one small office the same numbers can come back by chance, but not in two that repeat the same year.
+        ("= 0", 50, set()),
+        ("IN (0, 6)", 50, {"OFFICE 0", "OFFICE 6"}),
+    ],
+)
+def test_a_section_is_not_from_an_earlier_survey(offices, less, wrong):
+    smaller = "; ".join(
+        f"UPDATE {table} SET number = round(number / {less})"
+        for table in ("filed", "survey_numbers")
+    )
+    con = state(f"{smaller}; {AGAIN} {offices}")
+    rows = wrong_rows(con, "survey_repeated_answers")
+    assert {row[3] for row in rows if row[2] == "mail"} == wrong

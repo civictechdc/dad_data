@@ -393,6 +393,10 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
     numbers = sorted(set(re.findall(r"'used', j\.(\w+)\)", sql)))
     sql = re.sub(r"'used', (j\.\w+)\)", r"'used': \1}", sql)
     columns = ", ".join(f"{name} DOUBLE" for name in numbers)
+    details = ", ".join(
+        f"CASE WHEN eavs_row_id = 'b' AND '{name}' = 'remov_voterreq' THEN 4 END AS {name}"
+        for name in sorted(set(re.findall(r"d\.(remov_\w+)", sql)))
+    )
     con.execute(f"""
         CREATE TABLE timeseries (eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR,
           "Jurisdiction_Name" VARCHAR, {columns});
@@ -400,6 +404,7 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
           remov_tot, remov_moved, mail_ret, turnout_tot, pworker_tot) VALUES
           ('a', 2022, 'AL', 'A', 5000, 0, 12, 0, 1500, 8),
           ('b', 2022, 'AL', 'B', 0, 10, 30, 40, 900, 0);
+        CREATE TABLE timeseries_details AS SELECT eavs_row_id, {details} FROM timeseries;
         CREATE TABLE jurisdictions AS SELECT * REPLACE (
             CASE WHEN eavs_row_id = 'a' THEN NULL ELSE remov_tot END AS remov_tot,
             CASE WHEN eavs_row_id = 'b' THEN NULL ELSE remov_moved END AS remov_moved,
@@ -423,6 +428,10 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
     assert listed[1][4] == "The office gave 0 as the total, but one of its parts is 12."
     assert (
         listed[3][4] == "The office also reports 900 ballots cast, so the 0 stands for no answer."
+    )
+    # The sum holds every reason, not only the four that the answer tables use.
+    assert listed[4][4].endswith(
+        "took 10 voters off the list in all, but its reasons add up to 34."
     )
 
 

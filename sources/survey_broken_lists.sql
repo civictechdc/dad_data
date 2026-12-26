@@ -1,11 +1,13 @@
 -- Lists of parts that contradict their total, in one office and one year:
 -- the parts of a total that is marked as wrong, but they have no mark and add up to exactly that total;
--- ways of sending that add up to more than all ballots;
+-- parts that add up to more than their total;
 -- and zeros for every part, or for the ballots counted, where another answer shows that there were some.
 WITH lists AS (
   SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
-    ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
+    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig|post)'),
+    ('prov_(rej|rej_tot)', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
+    ('prov_tot', '^prov_(countfull|countpart|rej|oth)$'),
+    ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$'),
     ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
     ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
     ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$'),
@@ -14,6 +16,10 @@ WITH lists AS (
     ('reg_dup', '^regdup_'),
     ('reg_rej', '^regrej_'),
     ('pworker_tot', '^pworker_(under18|[0-9]+to[0-9]+|over70)$'),
+    ('sdr_tot', '^sdr_(ed|noed)$'),
+    ('pollplace_(ed|ev)_tot', '^pollplace_\1_(eo|noneo|oth)$'),
+    ('uocv_regist_tot', '^uocv_regist_(us|oc|oth)$'),
+    ('fwab_rec_tot', '^fwab_(count|rej)_tot$'),
     ('(trans|retrn|count|rej)_tot', '^\1_(us|oc)$'),
     ('(trans|retrn|count)_(tot|us|oc)', '^\1_(mail|email|fax|oth)_\2$'),
     ('rej_(tot|us|oc)', '^rej_(late|sign|postmark|oth)_\1$')
@@ -62,7 +68,8 @@ ballots AS (
 readings AS (
   SELECT eavs_row_id, total AS question, parts, number, CASE WHEN is_marked OR parts_added = 0 THEN parts_added ELSE unmarked_added END AS parts_added,
     CASE WHEN is_marked THEN CASE WHEN number >= 20 AND parts_added = number AND above_zero >= 2 AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
-      WHEN regexp_like(total, '^(trans|retrn|count)_') AND parts LIKE '%mail%' AND 10 * unmarked_added >= 11 * number + 200 THEN 'ways_above_all'
+      -- Many states count only some kinds of registration forms in the total, all offices alike.
+      WHEN total NOT LIKE 'reg%' AND 10 * unmarked_added >= 11 * number + 200 THEN 'parts_above_total'
       -- Where a part is blank, it can hold them all.
       WHEN number >= 20 AND parts_added = 0 AND given >= 2 AND unmarked > 0 AND common_given = common THEN 'zeros_for_parts' END AS reading
   FROM added

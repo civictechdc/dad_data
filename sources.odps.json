@@ -183,6 +183,7 @@
     {"name": "survey_missing_rejections", "contractId": "urn:dad-data:contract:survey_missing_rejections", "version": "1.0.0"},
     {"name": "survey_traded_answers", "contractId": "urn:dad-data:contract:survey_traded_answers", "version": "1.0.0"},
     {"name": "survey_filed_again", "contractId": "urn:dad-data:contract:survey_filed_again", "version": "1.0.0"},
+    {"name": "survey_repeated_answers", "contractId": "urn:dad-data:contract:survey_repeated_answers", "version": "1.0.0"},
     {"name": "survey_usual_numbers", "contractId": "urn:dad-data:contract:survey_usual_numbers", "version": "1.0.0"},
     {"name": "survey_counts", "contractId": "urn:dad-data:contract:survey_counts", "version": "1.0.0"},
     {"name": "survey_place_codes", "contractId": "urn:dad-data:contract:survey_place_codes", "version": "1.0.0"},

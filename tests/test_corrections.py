@@ -116,6 +116,38 @@ def test_each_official_number_names_its_source():
             assert "https://" in errors[row["erratum_id"]]["source_reference"], row
 
 
+def test_each_corrected_place_has_its_own_numbers_in_the_evidence():
+    """A visitor to one office's page reads what its number was compared with, not an example from another."""
+    letters = lambda text: re.sub("[^A-Z]", "", text.upper().replace("SAINT ", "ST "))
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    offices = defaultdict(set)
+    for row in read("corrections.csv"):
+        if row["level"] == "row":
+            code = f"{row['Year']}|{row['State_Abbr']}|{row['FIPSCode']}:"
+            offices[row["erratum_id"]].add((code, row["Jurisdiction_Name"]))
+    for erratum_id, places in offices.items():
+        error = errors[erratum_id]
+        evidence = error["evidence_summary"]
+        assert not re.search("such as [A-Z]|corrections list names", evidence), erratum_id
+        # One cause for a whole state is shown with the state's numbers.
+        if error["scope"] == "statewide" or len(places) == 1:
+            continue
+        named = letters(evidence)
+        for code, name in places:
+            short = letters(
+                re.sub(
+                    r"^(CITY|TOWN|VILLAGE) OF | - .*| (COUNTY|PARISH|BOROUGH|TOWN|CITY)$", "", name
+                )
+            )
+            assert f"({code}" in evidence or short in named, (erratum_id, name)
+
+
+def test_each_count_of_votes_names_the_file_it_comes_from():
+    for row in read("upstream_errata.csv"):
+        if re.search(r"\d votes( for (president|U\.S\. Senate))?[;,)]", row["evidence_summary"]):
+            assert "https://" in row["source_reference"], row["erratum_id"]
+
+
 def test_new_evidence_has_no_long_dashes():
     used = {row["erratum_id"] for row in read("corrections.csv")}
     for row in read("upstream_errata.csv"):
