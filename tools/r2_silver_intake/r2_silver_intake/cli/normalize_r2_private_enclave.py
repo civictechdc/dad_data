@@ -1248,14 +1248,39 @@ def _run_duckdb_json(sql: str, *, timeout: float = 600.0) -> list[dict[str, Any]
     return parsed if isinstance(parsed, list) else []
 
 
+_CP1252_UNDEF_TO_CP850: dict[int, str] = {
+    0x81: "ü",
+    0x8D: "ì",
+    0x8F: "Å",
+    0x90: "É",
+    0x9D: "Ø",
+}
+
+
+def _cp850_undef5_error_handler(exc: UnicodeError) -> tuple[str | bytes, int]:
+    """Repair only the 5 bytes undefined in cp1252 using their cp850 glyphs."""
+    if isinstance(exc, UnicodeDecodeError) and isinstance(exc.object, (bytes, bytearray)):
+        ch = _CP1252_UNDEF_TO_CP850.get(exc.object[exc.start])
+        if ch is not None:
+            return ch, exc.start + 1
+    raise exc
+
+
+codecs.register_error("_cp850_undef5", _cp850_undef5_error_handler)
+
+
 def _decode_mixed_line_utf8_cp1252(raw_line: bytes) -> str:
-    """Decode one raw byte line preserving UTF-8 first, then cp1252, then utf-8 replace."""
+    """Decode one raw byte line: UTF-8, cp1252, targeted 5-byte CP850 repair, UTF-8 replace."""
     try:
         return raw_line.decode("utf-8")
     except UnicodeDecodeError:
         pass
     try:
         return raw_line.decode("cp1252")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw_line.decode("cp1252", errors="_cp850_undef5")
     except UnicodeDecodeError:
         return raw_line.decode("utf-8", errors="replace")
 
@@ -1267,7 +1292,8 @@ def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     - GZIP / BZIP2 unwrapping and fail-closed binary container rejection.
     - UTF-16 (BOM, explicit hint, or BOM-less alternating-NUL) with SQL Server isolated
       ``\\t\\x00\\t`` NULLs (such as NC ``provisional_*.txt(.gz)`` exports).
-    - Mixed UTF-8 / cp1252 line-preserving decoding (``utf-8 -> cp1252 -> utf-8(errors="replace")``)
+    - Mixed UTF-8 / cp1252 line-preserving decoding
+      (``utf-8 -> cp1252 -> targeted 5-byte CP850 repair -> utf-8(errors="replace")``)
       without mojibake on valid UTF-8 lines or silent row drops.
     """
     payload = raw
@@ -1403,8 +1429,9 @@ def _transcode_mixed_utf8_cp1252_to_utf8_file(
     """Stream-transcode mixed UTF-8 / cp1252 files line-by-line into clean UTF-8 on disk.
 
     Preserves 100% of rows under bounded O(line) RAM by decoding each line with
-    ``utf-8 -> cp1252 -> utf-8(errors="replace")``, stripping BOM/NUL/DOS-EOF artifacts,
-    and enforcing fail-closed NUL and control/DEL/U+FFFD guards matching ``decode_text_bytes``.
+    ``utf-8 -> cp1252 -> targeted 5-byte CP850 repair -> utf-8(errors="replace")``, stripping
+    BOM/NUL/DOS-EOF artifacts, and enforcing fail-closed NUL and control/DEL/U+FFFD guards
+    matching ``decode_text_bytes``.
     """
 
     def _open_bin() -> Any:
@@ -1667,9 +1694,10 @@ def _duckdb_private_csv_to_parquet(
 
     Preserves 100% of enclave columns (zero PII blocking), attaches ``_source_r2_key`` and
     ``_source_sha256`` directly inside the DuckDB ``SELECT`` clause, handles UTF-16/stray-NUL
-    streaming transcoding, deep ``cp1252`` line-preserving ``utf-8 -> cp1252 -> utf-8(replace)``
-    fallback, and strict Python ``csv.reader`` -> RFC-4180 fallback with ``bad_rows == 0`` and
-    zero silent row drops.
+    streaming transcoding, deep ``cp1252`` line-preserving
+    ``utf-8 -> cp1252 -> targeted 5-byte CP850 repair -> utf-8(errors="replace")`` fallback,
+    and strict Python ``csv.reader`` -> RFC-4180 fallback (with ``rfc4180_quoting=True``)
+    enforcing zero silent row drops.
     """
     enc, needs_transcode, is_gz, is_bz2 = _probe_text_stream_encoding(
         csv_path, hint_encoding=hint_encoding
@@ -1810,6 +1838,7 @@ def _duckdb_private_csv_to_parquet(
                     encoding="utf-8",
                     visibility="private",
                     filter_subtotals=False,
+                    rfc4180_quoting=True,
                     memory_limit=memory_limit,
                     threads=threads,
                     timeout=timeout,

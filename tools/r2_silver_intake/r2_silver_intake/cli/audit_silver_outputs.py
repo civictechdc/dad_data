@@ -1039,16 +1039,35 @@ def _check_tabular_formula_literals(
     data_cols: Sequence[str],
     rel: str,
     p0_failures: list[dict[str, Any]],
+    p1_warnings: list[dict[str, Any]] | None = None,
+    num_rows: int = 0,
 ) -> None:
     if not data_cols or pf.num_row_groups == 0:
         return
-    str_cols = [
-        name
-        for name in data_cols
-        if str(pf.schema_arrow.field(name).type) in ("string", "large_string", "string_view")
-    ]
+    data_col_set = set(data_cols)
+    str_cols: list[str] = []
+    truncated = False
+    for arrow_field in pf.schema_arrow:
+        if arrow_field.name not in data_col_set:
+            continue
+        if str(arrow_field.type) in ("string", "large_string", "string_view"):
+            if len(str_cols) < 512:
+                str_cols.append(arrow_field.name)
+            else:
+                truncated = True
+                break
     if not str_cols:
         return
+    if truncated and p1_warnings is not None and num_rows > 1:
+        p1_warnings.append(
+            {
+                "gate": "tabular_formula_check_truncated",
+                "file": rel,
+                "checked_cols": len(str_cols),
+                "total_data_cols": len(data_cols),
+                "num_rows": num_rows,
+            }
+        )
 
     chunks: list[dict[str, list[Any]]] = []
     rg0 = pf.read_row_group(0, columns=str_cols)
@@ -1503,6 +1522,15 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
         )
 
     data_cols = ctx.data_cols
+    is_extreme_wide_singleton = ctx.num_rows == 1 and len(data_cols) >= 500
+    if is_extreme_wide_singleton:
+        ctx.p0_failures.append(
+            {
+                "gate": "tabular_extreme_wide_singleton",
+                "file": ctx.rel,
+                "col_count": len(data_cols),
+            }
+        )
     head_rows = ctx.head_rows
     row0 = head_rows[0] if head_rows else {}
     row1 = [row0.get(c) for c in data_cols] if head_rows else None
@@ -1546,9 +1574,15 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
             ctx.p0_failures.append({"gate": "tabular_shifted_cvr_header_leak", "file": ctx.rel})
             break
 
-    _check_tabular_formula_literals(
-        ctx.pf, data_cols=data_cols, rel=ctx.rel, p0_failures=ctx.p0_failures
-    )
+    if not is_extreme_wide_singleton:
+        _check_tabular_formula_literals(
+            ctx.pf,
+            data_cols=data_cols,
+            rel=ctx.rel,
+            p0_failures=ctx.p0_failures,
+            p1_warnings=ctx.p1_warnings,
+            num_rows=ctx.num_rows,
+        )
 
     row0_source_group = str(row0.get("_source_group") or "").strip().lower()
     receipt_legiscan = any(

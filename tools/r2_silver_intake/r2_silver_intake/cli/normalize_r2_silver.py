@@ -1039,6 +1039,7 @@ def run_geojson_family(
             grp_remaps: list[RemapDirective] = []
             grp_states: set[str] = set()
             grp_exceeded = False
+            grp_dropped_empty_null_geoms = 0
             for row in grp_rows:
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
@@ -1102,6 +1103,7 @@ def run_geojson_family(
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "empty_geojson")
                     continue
+                dropped_ghosts = int(df.attrs.get("dropped_empty_null_geometry_features") or 0)
                 sanitized_df, pii_err = sanitize_geojson_properties_for_public(
                     df,
                     r2_key=rk,
@@ -1135,6 +1137,7 @@ def run_geojson_family(
                 if gmeta.get("exceeded_transfer_limit"):
                     grp_exceeded = True
                 grp_gaps.extend(gmeta.get("source_gaps") or [])
+                grp_dropped_empty_null_geoms += dropped_ghosts
                 frames.append(df)
                 grp_keys.append(rk)
                 grp_shas[rk] = sha
@@ -1159,6 +1162,10 @@ def run_geojson_family(
                 geo_extra_meta["validated_state"] = group_state
             if dedup_removed > 0:
                 geo_extra_meta["dedup_removed"] = int(dedup_removed)
+            if grp_dropped_empty_null_geoms > 0:
+                geo_extra_meta["dropped_empty_null_geometry_features"] = int(
+                    grp_dropped_empty_null_geoms
+                )
             if bb_res.get("out_of_us_rows", 0) > 0:
                 geo_extra_meta["out_of_us_rows"] = int(bb_res["out_of_us_rows"])
                 geo_extra_meta["sample_out_of_us"] = list(bb_res.get("sample_out_of_us") or [])
@@ -1190,7 +1197,7 @@ def run_geojson_family(
                 adapter_id="geojson",
                 silver_r2_key=silver_key,
                 conservation={
-                    "raw_rows": raw_feature_count,
+                    "raw_rows": raw_feature_count + grp_dropped_empty_null_geoms,
                     "silver_rows": len(combined),
                     "bad_rows": 0,
                 },

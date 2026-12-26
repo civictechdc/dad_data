@@ -3892,6 +3892,38 @@ def _classify_json_member_partition(member_name: str, obj: Any) -> str:
     return "other"
 
 
+def _collect_nested_dict_keys(val: Any, out: set[str]) -> None:
+    """Collect stringified keys from any nested dicts inside ``val`` iteratively."""
+    stack = [val]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                out.add(str(k))
+                if isinstance(v, (dict, list)):
+                    stack.append(v)
+        elif isinstance(cur, list):
+            for item in cur:
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+
+
+def _is_adjacency_graph_dict(obj: Any) -> bool:
+    """Return True for DRA2020-style ``{node_id: [neighbor_id, ...]}`` adjacency dicts."""
+    if not isinstance(obj, dict) or len(obj) < 50:
+        return False
+    list_ok = 0
+    has_non_empty = False
+    for val in obj.values():
+        if isinstance(val, list) and all(
+            isinstance(x, (str, int)) and not isinstance(x, bool) for x in val[:5]
+        ):
+            list_ok += 1
+            if val:
+                has_non_empty = True
+    return has_non_empty and (list_ok / len(obj)) >= 0.85
+
+
 def unpack_json_zip(
     zip_path: Path,
     *,
@@ -4005,28 +4037,51 @@ def unpack_json_zip(
                 continue
 
             part_name = _classify_json_member_partition(name, obj)
-            records: list[dict[str, Any]] = []
-            if isinstance(obj, dict):
-                records = [obj]
-            elif isinstance(obj, list):
-                records = [r for r in obj if isinstance(r, dict)]
-
             # Buffer ALL records of this member locally so a PII hit on record N
             # atomically rejects records 0..N-1 as well.
             member_rows: list[dict[str, str]] = []
             member_blocked_reason = ""
-            for rec in records:
-                flat = _flatten_json_record(rec)
-                if not flat:
-                    continue
-                pii_hits = detect_pii_columns(list(flat.keys()), entity_grain="voter_aggregate")
-                if pii_hits:
-                    member_blocked_reason = f"pii_col_gate:{','.join(pii_hits[:3])}"
-                    break
-                if any(_SSN_VALUE_RE.search(v) for v in flat.values() if v):
-                    member_blocked_reason = "pii_ssn_value_gate"
-                    break
-                member_rows.append(flat)
+            if isinstance(obj, dict) and _is_adjacency_graph_dict(obj):
+                part_name = "other"
+                top_keys = [str(k) for k in obj]
+                top_key_set = set(top_keys)
+                nested_keys: set[str] = set()
+                for v in obj.values():
+                    if isinstance(v, (dict, list)):
+                        _collect_nested_dict_keys(v, nested_keys)
+                extra_keys = sorted(nested_keys - top_key_set)
+                key_pii = detect_pii_columns(top_keys + extra_keys, entity_grain="voter_aggregate")
+                if key_pii:
+                    member_blocked_reason = f"pii_col_gate:{','.join(key_pii[:3])}"
+                else:
+                    for k, v in obj.items():
+                        row = {
+                            "node_id": str(k),
+                            "neighbor_count": str(len(v) if isinstance(v, list) else 0),
+                            "neighbors_json": json.dumps(v, ensure_ascii=False, sort_keys=False),
+                        }
+                        if any(_SSN_VALUE_RE.search(val) for val in row.values() if val):
+                            member_blocked_reason = "pii_ssn_value_gate"
+                            break
+                        member_rows.append(row)
+            else:
+                records: list[dict[str, Any]] = []
+                if isinstance(obj, dict):
+                    records = [obj]
+                elif isinstance(obj, list):
+                    records = [r for r in obj if isinstance(r, dict)]
+                for rec in records:
+                    flat = _flatten_json_record(rec)
+                    if not flat:
+                        continue
+                    pii_hits = detect_pii_columns(list(flat.keys()), entity_grain="voter_aggregate")
+                    if pii_hits:
+                        member_blocked_reason = f"pii_col_gate:{','.join(pii_hits[:3])}"
+                        break
+                    if any(_SSN_VALUE_RE.search(v) for v in flat.values() if v):
+                        member_blocked_reason = "pii_ssn_value_gate"
+                        break
+                    member_rows.append(flat)
             if member_blocked_reason:
                 pii_blocked.append(name)
                 skipped_members.append({"member": name, "reason": member_blocked_reason})

@@ -10,7 +10,7 @@ Provides shared spatial utilities used by ``json_structured`` and ``archive_unpa
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import gzip
 import hashlib
 import io
@@ -662,6 +662,58 @@ def detect_arcgis_truncation(
     }
 
 
+_ARCGIS_SYSTEM_PROP_KEYS: frozenset[str] = frozenset(
+    {
+        "objectid",
+        "object_id",
+        "fid",
+        "f_id",
+        "globalid",
+        "global_id",
+        "shape_area",
+        "shape_length",
+        "created_date",
+        "last_edited_date",
+        "created_user",
+        "last_edited_user",
+        "creationdate",
+        "creation_date",
+        "editdate",
+        "edit_date",
+        "creator",
+        "editor",
+    }
+)
+_ARCGIS_ID_PROP_KEYS: frozenset[str] = frozenset(
+    {"objectid", "object_id", "fid", "f_id", "globalid", "global_id"}
+)
+
+
+def _is_empty_arcgis_ghost_feature(feat: Mapping[str, Any], geom: Any) -> bool:
+    """Return True when a feature has no coordinates and only empty/ArcGIS-system attributes."""
+    if isinstance(geom, dict) and _iter_geom_coords(geom):
+        return False
+    props = feat.get("properties") if isinstance(feat.get("properties"), Mapping) else {}
+    raw_fid = feat.get("id")
+    feature_id = "" if raw_fid is None else str(raw_fid).strip()
+    if feature_id:
+        id_prop_vals = {
+            str(v).strip()
+            for k, v in props.items()
+            if normalize_policy_col_name(str(k)) in _ARCGIS_ID_PROP_KEYS
+            and v is not None
+            and str(v).strip() != ""
+        }
+        if feature_id not in id_prop_vals:
+            return False
+    for k, v in props.items():
+        if normalize_policy_col_name(str(k)) in _ARCGIS_SYSTEM_PROP_KEYS:
+            continue
+        if v is not None and str(v).strip() != "":
+            return False
+    return True
+
+
 def parse_geojson_features(
     payload: bytes | dict[str, Any],
     *,
@@ -686,7 +738,11 @@ def parse_geojson_features(
         geoms = reproject_geojson_geometries_duckdb(geoms, src_crs)
 
     rows: list[dict[str, Any]] = []
+    dropped_empty_null_geoms = 0
     for idx, (feat, geom) in enumerate(zip(raw_features, geoms, strict=True)):
+        if _is_empty_arcgis_ghost_feature(feat, geom):
+            dropped_empty_null_geoms += 1
+            continue
         gtype = str(geom.get("type") or "") if isinstance(geom, dict) else ""
         coords = _iter_geom_coords(geom) if isinstance(geom, dict) else []
         if coords:
@@ -709,7 +765,7 @@ def parse_geojson_features(
                 "source_r2_key": source_r2_key,
                 "source_sha256": source_sha256,
                 "feature_index": idx,
-                "feature_id": str(feat.get("id") or ""),
+                "feature_id": "" if feat.get("id") is None else str(feat.get("id")).strip(),
                 "geometry_type": gtype,
                 "lon_min": lon_min,
                 "lat_min": lat_min,
@@ -723,10 +779,15 @@ def parse_geojson_features(
             }
         )
     if not rows:
-        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+        out_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+        if dropped_empty_null_geoms > 0:
+            out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
+        return out_df
     out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    if dropped_empty_null_geoms > 0:
+        out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
     truncation_gap = detect_arcgis_truncation(
-        obj, source_r2_key=source_r2_key, feature_count=len(out_df)
+        obj, source_r2_key=source_r2_key, feature_count=len(raw_features)
     )
     if truncation_gap is not None:
         out_df.attrs["source_gaps"] = [truncation_gap]

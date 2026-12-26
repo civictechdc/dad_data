@@ -678,7 +678,7 @@ def classify_chunked_archive(base_key: str, source_group: str = "") -> str:
         return "parquet"
 
     if (
-        leaf.endswith((".geojson", ".geojson.gz", ".gpkg", ".shp.zip"))
+        leaf.endswith((".geojson", ".geojson.gz", ".gpkg", ".shp.zip", "_shp.zip"))
         or _CENSUS_CD_ZIP_RE.search(low)
         or any(
             tok in low

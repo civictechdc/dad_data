@@ -498,14 +498,10 @@ def assert_cvr_source_allowed(
             extra_low = str(extra_reason).strip().lower()
             has_hard = any(tok in extra_low for tok in _HARD_CVR_QUARANTINE_TOKENS)
             is_remappable_extra = (
-                is_cvr_remapped
-                and extra_low in _REMAPPABLE_MISLABEL_VERDICTS
-                and not has_hard
+                is_cvr_remapped and extra_low in _REMAPPABLE_MISLABEL_VERDICTS and not has_hard
             )
             is_vsap_extra = (
-                allow_la_vsap_codebook
-                and extra_low == "unmapped_vsap_codebook"
-                and not has_hard
+                allow_la_vsap_codebook and extra_low == "unmapped_vsap_codebook" and not has_hard
             )
             if not (is_remappable_extra or is_vsap_extra):
                 raise ValueError(
@@ -2255,15 +2251,85 @@ def aggregate_hart_tx_5col_csv(
     )
 
 
+_SUMMARY_BALLOT_ID_TOKENS = frozenset(
+    {
+        "castvoterecord",
+        "cvrnumber",
+        "ballotid",
+        "tabulator",
+        "tabulatornum",
+        "batchid",
+        "recordid",
+    }
+)
+_PRECINCT_MATRIX_BALLOT_ID_TOKENS = _SUMMARY_BALLOT_ID_TOKENS | frozenset(
+    {
+        "imprintedid",
+        "rownumber",
+        "boxid",
+    }
+)
+_CALLTHEMAP_SUMMARY_TOKENS = frozenset(
+    {
+        "calledutc",
+        "countupdatedutc",
+        "uncontested",
+        "finished",
+        "leads",
+        "votesother",
+        "sharepct",
+        "seats",
+        "yessharepct",
+        "yesvotes",
+        "novotes",
+    }
+)
+_TX_CANVASS_VALUE_TOKENS = frozenset(
+    {
+        "earlyvotes",
+        "electiondayvotes",
+        "absenteevotes",
+        "totalvotes",
+        "regvoters",
+        "totalprovisionalballots",
+        "totalprovisionalballotscounted",
+    }
+)
+_COOKE_PCT_HEADER_TOKENS = frozenset(
+    {
+        "methodofvoting",
+        "provisionaltotal",
+        "registeredvoterstotal",
+        "ballotscasttotal",
+    }
+)
+_INT_OR_WHOLE_FLOAT_RE = re.compile(r"\d+(?:\.0+)?")
+_FIXED_WIDTH_GAP_RE = re.compile(r"\S\s{4,}\S")
+_FIXED_WIDTH_HEADER_GUARD_TOKENS = _SUMMARY_BALLOT_ID_TOKENS | frozenset(
+    {
+        "imprintedid",
+        "contest",
+        "contestname",
+        "candidate",
+        "candidatename",
+        "precinct",
+        "precinctname",
+    }
+)
+
+
 def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
     """Detect non-CVR summary, ENR, GEMS precinct tally, adjudication log, and RLA sheets."""
     if not rows:
         return False
     # Check rows 0..11 for strong RLA/summary signatures; restrict row-level
-    # header heuristics (rules 1..5, 7..11) to rows 0..2 so legitimate CVR ballot data
+    # header heuristics (rules 1..5, 7..15) to rows 0..2 so legitimate CVR ballot data
     # at rows 3..11 (e.g. a Redacted ballot in an ES&S flat CVR) is never misclassified.
+    top5_norms: list[set[str]] = []
     for idx, r in enumerate(rows[:12]):
         norm_set = {_norm_header_key(c) for c in r if _normalize_cell_ws(c)}
+        if idx < 5:
+            top5_norms.append(norm_set)
         if not norm_set:
             continue
         strong_rla = norm_set & {
@@ -2386,6 +2452,46 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
             )
         ):
             return True
+        has_ballot_id = bool(norm_set & _SUMMARY_BALLOT_ID_TOKENS)
+        # 13. TX precinct/canvass vote-total CSV (e.g., Palo_Pinto_TX.csv.gz)
+        if {"racename", "candidatename"} <= norm_set and bool(norm_set & _TX_CANVASS_VALUE_TOKENS):
+            return True
+        # 14. Election-results trackers / live feeds (Tarrant_TX, CallTheMap 2026g CSVs)
+        if (
+            {"precinctsreporting", "totalvotes"} <= norm_set
+            or {"totalnonabsenteevotes", "totalabsenteevotes"} <= norm_set
+            or len(norm_set & _CALLTHEMAP_SUMMARY_TOKENS) >= 2
+            or ({"measure", "choice", "votes"} <= norm_set and not has_ballot_id)
+        ):
+            return True
+        # 15a. SOS precinct-by-precinct canvass headers (Cooke__SOS_PCT_BY_PCT_*)
+        if not has_ballot_id and (
+            {"voters", "ballotscast"} <= norm_set
+            or (
+                {"countynumber", "precinctname"} <= norm_set
+                and bool(norm_set & _COOKE_PCT_HEADER_TOKENS)
+            )
+        ):
+            return True
+
+    # 15b. Transposed precinct-matrix summary sheets (Cooke__GENERAL_ELECTION_*.xlsx)
+    if top5_norms and not any(ns & _PRECINCT_MATRIX_BALLOT_ID_TOKENS for ns in top5_norms):
+        for r, ns in zip(rows[:5], top5_norms, strict=True):
+            if (ns & {"precincts", "precinct"}) and sum(
+                1 for c in r if _INT_OR_WHOLE_FLOAT_RE.fullmatch(_normalize_cell_ws(c))
+            ) >= 5:
+                return True
+
+    # 16. Fixed-width text reports without delimited headers (Hood__cvr.txt.gz)
+    head_rows = rows[:10]
+    if (
+        len(head_rows) >= 3
+        and max(len(r) for r in head_rows) <= 3
+        and sum(1 for r in head_rows if any(_FIXED_WIDTH_GAP_RE.search(c) for c in r))
+        >= max(2, len(head_rows) // 2)
+        and not any(ns & _FIXED_WIDTH_HEADER_GUARD_TOKENS for ns in top5_norms[:3])
+    ):
+        return True
 
     # 10. GEMS Sovereign 24-col headerless precinct summary (Coles, Macon IL)
     gems_hits = 0
@@ -2408,12 +2514,24 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
 
 def is_non_cvr_summary_or_log_csv(lines: Sequence[str], *, delimiter: str = "") -> bool:
     """Detect non-CVR summary/ENR/GEMS/adjudication-log/RLA CSV text lines."""
-    non_empty = [ln[:16_384] for ln in lines[:20] if ln.strip()][:12]
+    lines_slice = list(itertools.islice(lines, 512))
+    non_empty = [ln[:16_384] for ln in lines_slice if ln.strip()]
     if not non_empty:
         return False
-    eff_delim = delimiter or _detect_delimiter(non_empty)
-    rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in non_empty]
-    return is_non_cvr_summary_or_log_rows(rows)
+    sample_phys = non_empty[:12]
+    eff_delim = delimiter or _detect_delimiter(sample_phys)
+    try:
+        rows = list(itertools.islice(_iter_logical_csv_rows(lines_slice, eff_delim), 12))
+    except csv.Error:
+        rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
+    if not rows:
+        rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
+    if is_non_cvr_summary_or_log_rows(rows):
+        return True
+    if len(rows) < 2 and len(non_empty) >= 3:
+        fallback_rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
+        return is_non_cvr_summary_or_log_rows(fallback_rows)
+    return False
 
 
 def is_unlabeled_binary_cvr_rows(rows: Sequence[Sequence[str]]) -> bool:
