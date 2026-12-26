@@ -837,6 +837,20 @@ def _read_csv_checked_once(
         return df, bad_count
 
 
+def _count_leading_blank_csv_lines(lines: Sequence[str], *, delimiter: str) -> int:
+    """Count blank/all-delimiter lines skipped before a caller header index (quote-aware)."""
+    strip_chars = (delimiter or ",") + " \t\r\n"
+    blank_count = 0
+    in_quote = False
+    for line in lines:
+        if not in_quote and not line.strip(strip_chars):
+            blank_count += 1
+            continue
+        if '"' in line and line.count('"') % 2 == 1:
+            in_quote = not in_quote
+    return blank_count
+
+
 def read_delimited_text_checked(
     raw: bytes,
     delimiter: str = "",
@@ -852,7 +866,7 @@ def read_delimited_text_checked(
     stripped = head_txt.lstrip()
     if not stripped:
         empty = pd.DataFrame()
-        stats = {"bad_rows": 0, "header_rows": 0, "banner_rows": 0, "raw_rows": 0}
+        stats = {"bad_rows": 0, "header_rows": 0, "banner_rows": 0, "blank_rows": 0, "raw_rows": 0}
         return (empty, stats) if return_stats else empty
     if stripped.startswith(("\\section", "\\subsection", "<!DOCTYPE", "<html")):
         raise ValueError("non_tabular_prose_or_html")
@@ -882,16 +896,24 @@ def read_delimited_text_checked(
     if (
         not probe.is_multi_section
         and not (ov is not None and ov.header_rows)
-        and "report generated with electionware" not in head_txt.lower()
+        and "report generated with electionware" not in text.lower()
     ):
         cleaned_text, trim_stats = strip_all_blank_csv_rows_and_banner(
             text,
             delimiter=eff_delim,
-            strip_banner=(ov is None or ov.has_header is not False),
+            strip_banner=((ov is None or ov.has_header is None) and bool(probe.has_header)),
         )
         pre_blank_rows = trim_stats["blank_rows_stripped"]
         pre_banner_rows = trim_stats["banner_rows_stripped"]
         if pre_blank_rows > 0 or pre_banner_rows > 0:
+            if pre_banner_rows > 0:
+                caller_idx = 0
+            elif caller_idx > 0:
+                leading_blanks = _count_leading_blank_csv_lines(
+                    text.splitlines(keepends=True)[:caller_idx],
+                    delimiter=eff_delim,
+                )
+                caller_idx = max(caller_idx - leading_blanks, 0)
             text = cleaned_text
             if not text.strip():
                 empty = pd.DataFrame()
@@ -904,9 +926,25 @@ def read_delimited_text_checked(
                     "raw_rows": 0,
                 }
                 return (empty, stats) if return_stats else empty
-            probe = probe_csv_dialect_and_header(text[:32_768], r2_key=r2_key, delimiter=delim_hint)
-            if pre_banner_rows > 0:
-                caller_idx = 0
+            refreshed_head = text[:32_768]
+            probe = probe_csv_dialect_and_header(
+                refreshed_head, r2_key=r2_key, delimiter=delim_hint
+            )
+            if probe.header_row_span >= 3 or probe.vendor_hint in (
+                "dominion_csv_4row",
+                "ess_cvr_csv",
+                "dominion_csv_flat",
+            ):
+                raise ValueError("multirow_or_cvr_header")
+            eff_delim = (
+                ov.delimiter
+                if ov is not None and ov.delimiter is not None
+                else (delimiter or probe.delimiter or ",")
+            )
+            use_quote_none = eff_delim == "\t" and not sample_has_quoted_fields(
+                refreshed_head, eff_delim
+            )
+            quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
 
     def _fallback_strict(
         orig_exc: BaseException,
@@ -989,7 +1027,8 @@ def read_delimited_text_checked(
             "bad_rows": total_bad,
             "bad_rows_allowed": bad_rows_allowed,
             "header_rows": total_hdr,
-            "banner_rows": max(len(blocks) - 1, 0),
+            "banner_rows": pre_banner_rows + max(len(blocks) - 1, 0),
+            "blank_rows": pre_blank_rows,
             "raw_rows": len(out_df) + total_bad + total_hdr,
         }
         return (out_df, stats) if return_stats else out_df
@@ -1061,7 +1100,14 @@ def read_delimited_text_checked(
             )
             if max_cols <= 0:
                 empty = pd.DataFrame()
-                stats = {"bad_rows": 0, "header_rows": 0, "banner_rows": 0, "raw_rows": 0}
+                stats = {
+                    "bad_rows": 0,
+                    "bad_rows_allowed": bad_rows_allowed,
+                    "header_rows": 0,
+                    "banner_rows": pre_banner_rows,
+                    "blank_rows": pre_blank_rows,
+                    "raw_rows": 0,
+                }
                 return (empty, stats) if return_stats else empty
             names = [f"col_{i}" for i in range(max_cols)]
         try:
@@ -1257,7 +1303,7 @@ def duckdb_stream_csv_to_parquet(
     encoding: str = "",
     visibility: ReceiptVisibility = "public",
     filter_subtotals: bool = False,
-    strict_mode: bool = True,
+    rfc4180_quoting: bool = False,
     memory_limit: str = "2GB",
     threads: int = 4,
     max_temp_directory_size: str = "10GB",
@@ -1318,8 +1364,9 @@ def duckdb_stream_csv_to_parquet(
         base_opts.append("encoding='latin-1'")
     if use_quote_none:
         base_opts.append("quote=''")
-    if not strict_mode:
-        base_opts.append("strict_mode=false")
+    elif rfc4180_quoting:
+        base_opts.append("quote='\"'")
+        base_opts.append("escape='\"'")
 
     if raw_cols:
         cols_map = "{" + ", ".join(f"{sql_literal(c)}: 'VARCHAR'" for c in raw_cols) + "}"
@@ -1575,7 +1622,8 @@ def extract_df_gap_meta(df: pd.DataFrame | None) -> dict[str, Any]:
     gaps = df.attrs.get("source_gaps")
     if gaps:
         out["source_gaps"] = list(gaps) if isinstance(gaps, (list, tuple)) else [gaps]
-    dropped_empty_geom = int(df.attrs.get("dropped_empty_null_geometry_features") or 0)
+    raw_dropped = df.attrs.get("dropped_empty_null_geometry_features")
+    dropped_empty_geom = 0 if isinstance(raw_dropped, bool) else int(raw_dropped or 0)
     if dropped_empty_geom > 0:
         out["dropped_empty_null_geometry_features"] = dropped_empty_geom
     return out

@@ -1867,6 +1867,7 @@ def read_csv_text_strict(
                 f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
             )
         header_row = non_blank_rows[hdr_idx]
+        raw_header_for_drop = list(header_row)
         banner_rows = pre_banner_rows + hdr_idx
         header_rows = 1
         data_rows = non_blank_rows[hdr_idx + 1 :]
@@ -1900,10 +1901,12 @@ def read_csv_text_strict(
                         sub_j = data_rows[0][j].strip()
                         if sub_j.lower() not in folded_cols[j].lower():
                             folded_cols[j] = f"{folded_cols[j]} ({sub_j})"
+                            raw_header_for_drop[j] = folded_cols[j]
                     col_names = _make_unique_col_names(folded_cols)
                     data_rows = data_rows[1:]
                     header_rows += 1
     else:
+        raw_header_for_drop = []
         banner_rows = pre_banner_rows + (hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0)
         header_rows = 0
         data_rows = non_blank_rows[hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0 :]
@@ -1983,6 +1986,8 @@ def read_csv_text_strict(
         )
 
     df = pd.DataFrame(accepted, columns=col_names, dtype=str)
+    if eff_has_header and raw_header_for_drop:
+        df = _drop_empty_raw_header_columns(df, raw_header_for_drop)
     return df, stats
 
 
@@ -2395,24 +2400,37 @@ _BANNER_HEADER_TOKENS: frozenset[str] = _SEMANTIC_HEADER_TOKENS | frozenset(
 _EMPTY_UNNAMED_COL_RE = re.compile(r"^unnamed:\s*\d+$", re.IGNORECASE)
 
 
-def drop_empty_placeholder_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop empty or ``Unnamed: N`` columns whose values are 100% null or whitespace-empty."""
-    if df.empty or len(df.columns) == 0:
+def _is_all_blank_series(ser: pd.Series) -> bool:
+    return bool((ser.isna() | ser.astype(str).str.strip().eq("")).all())
+
+
+def _drop_empty_raw_header_columns(df: pd.DataFrame, header_row: Sequence[str]) -> pd.DataFrame:
+    """Drop columns whose raw header is empty/``Unnamed: N`` and values are 100% blank."""
+    if df.empty or len(df.columns) == 0 or not header_row:
         return df
-    keep_idx: list[int] = []
-    for idx, col in enumerate(df.columns):
-        name = str(col).strip()
-        if not name or _EMPTY_UNNAMED_COL_RE.match(name):
-            ser = df.iloc[:, idx]
-            if bool((ser.isna() | ser.astype(str).str.strip().eq("")).all()):
-                continue
-        keep_idx.append(idx)
+    raw_empty_indices = {
+        i
+        for i, raw_h in enumerate(header_row)
+        if not str(raw_h).strip() or _EMPTY_UNNAMED_COL_RE.match(str(raw_h).strip())
+    }
+    if not raw_empty_indices:
+        return df
+    keep_idx = [
+        i
+        for i in range(len(df.columns))
+        if i not in raw_empty_indices or not _is_all_blank_series(df.iloc[:, i])
+    ]
     if len(keep_idx) == len(df.columns):
         return df
-    out = df.iloc[:, keep_idx]
+    out = df.iloc[:, keep_idx].copy()
     if df.attrs:
         out.attrs.update(df.attrs)
     return out
+
+
+def drop_empty_placeholder_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop empty or ``Unnamed: N`` columns whose values are 100% null or whitespace-empty."""
+    return _drop_empty_raw_header_columns(df, [str(c) for c in df.columns])
 
 
 def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
@@ -2424,10 +2442,6 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
     r_next = rows[h + 1]
     non_empty_counts = [sum(1 for c in rows[k] if c.strip()) for k in range(h + 2)]
     ne_h = non_empty_counts[h]
-    if len(r0) < 3 and (h == 1 or ne_h < 4):
-        return False
-    if not (1 <= non_empty_counts[0] <= 2) or ne_h < 3 or non_empty_counts[h + 1] < 2:
-        return False
     r0_non_empty = [c.strip() for c in r0 if c.strip()]
     r0_looks_like_sparse_header = (
         len(r0_non_empty) == 2
@@ -2436,7 +2450,10 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
             _DATE_CELL_RE.match(c) or _is_pure_number_cell(c) or ":" in c for c in r0_non_empty
         )
     )
-    if r0_looks_like_sparse_header and (h == 1 or ne_h < 4):
+    relaxed_r0_guard = (len(r0) < 3) or r0_looks_like_sparse_header
+    if relaxed_r0_guard and (h == 1 or ne_h < 4):
+        return False
+    if not (1 <= non_empty_counts[0] <= 2) or ne_h < 3 or non_empty_counts[h + 1] < 2:
         return False
     text_h = [c.strip() for c in r_h if c.strip() and not _is_pure_number_cell(c)]
     uniq_h = {c.lower() for c in text_h}
@@ -2465,8 +2482,7 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
             1 for c in non_date_h if normalize_policy_col_name(c) in _BANNER_HEADER_TOKENS
         )
         has_date_col_contrast = any(
-            bool(_DATE_CELL_RE.match(r_h[j].strip()))
-            and (_is_pure_number_cell(r_next[j]) or bool(_DATE_CELL_RE.match(r_next[j].strip())))
+            bool(_DATE_CELL_RE.match(r_h[j].strip())) and _is_pure_number_cell(r_next[j])
             for j in range(m_cmp)
         )
         return (
@@ -2478,7 +2494,16 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
     r_h_has_non_year_digits = any(
         any(ch.isdigit() for ch in c) and not _is_year_header_token(c) for c in text_h
     )
-    return has_type_contrast or (r_h_sem_hits >= 2 and not r_h_has_non_year_digits)
+    strong_hdr_evidence = r_h_sem_hits >= 2 and not r_h_has_non_year_digits
+    if relaxed_r0_guard:
+        banner_has_meta_cue = any(
+            _DATE_CELL_RE.match(c.strip()) or _is_pure_number_cell(c.strip()) or ":" in c
+            for k in range(1, h)
+            for c in rows[k]
+            if c.strip()
+        )
+        return strong_hdr_evidence or (has_type_contrast and banner_has_meta_cue)
+    return has_type_contrast or strong_hdr_evidence
 
 
 def strip_all_blank_csv_rows_and_banner(
@@ -2562,10 +2587,12 @@ def _evaluate_candidate_csv_rows(
     blank_rows = pre_blank_rows + (len(all_rows) - len(non_blank_rows))
     if not non_blank_rows:
         return None
+    header_row_for_drop: list[str] = []
     if has_header:
         if hdr_idx >= len(non_blank_rows):
             return None
         header_row = non_blank_rows[hdr_idx]
+        header_row_for_drop = list(header_row)
         data_rows = non_blank_rows[hdr_idx + 1 :]
         expected_width = len(header_row)
         col_names = _make_unique_col_names(header_row)
@@ -2619,7 +2646,10 @@ def _evaluate_candidate_csv_rows(
         "has_header": has_header,
         "has_trailing_comma": align_trailing,
     }
-    return pd.DataFrame(accepted, columns=col_names, dtype=str), stats
+    df_out = pd.DataFrame(accepted, columns=col_names, dtype=str)
+    if has_header and header_row_for_drop:
+        df_out = _drop_empty_raw_header_columns(df_out, header_row_for_drop)
+    return df_out, stats
 
 
 def _escape_interior_unescaped_quotes(text: str, delimiter: str) -> str:
