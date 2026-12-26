@@ -20429,6 +20429,501 @@
      "Year": 2016
     },
     "reason": "2016: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2008
+    },
+    "reason": "2008: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2008_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2010
+    },
+    "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2010_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2012
+    },
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2012_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2020
+    },
+    "reason": "2020: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2020_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "exact_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "answered_people_share",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_lower",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_metric_upper",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "manski_bound_width",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "cd_denom_weighted_est",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "requires_manski_bounds",
+    "group": {
+     "State_Abbr": "CT",
+     "Year": 2022
+    },
+    "reason": "2022: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. (Known errors: CT_2022_NO_MAIL_BALLOT_REJECTED)"
    }
   ]
  },
