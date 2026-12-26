@@ -14,17 +14,25 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
+from r2_silver_intake.cli import DEFAULT_RAW_BUCKET
 from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_silver import (
     _clearballot_county_prefix,
     _effective_silver_route,
     _infer_state_abbr,
+    _is_fvap_evag_xml_row,
     _is_row_admissible,
+    _read_delimited_bytes,
     run_cvr_family,
     run_enr_family,
     run_geojson_family,
     run_tabular_cluster_family,
+)
+from r2_silver_intake.intake.adapters.tabular import (
+    is_crystal_reports_precinct_workbook,
+    read_csv_bytes_strict,
+    read_csv_text_strict,
 )
 from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES
 
@@ -365,6 +373,14 @@ def test_s1_remaps_end_to_end_cvr_geojson_and_tabular_receipts(tmp_path: Path) -
     assert idx_rec["raw_sha256"]
     assert idx_rec["adapter_id"] == "tabular_index"
     assert idx_rec["parser_version"] == adapter_parser_version("tabular_index")
+
+    # Unmodified Gate 2 audit across all S1-remapped outputs MUST PASS with zero gate filters!
+    audit = audit_silver_directory(
+        tmp_path / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
 
 
 # ---------------------------------------------------------------------------
@@ -748,9 +764,10 @@ def test_run_cvr_family_applies_clearballot_precinct_crosswalk_without_county_le
     )
     wasco_cvr = gzip.compress(
         (
-            "Cast Vote Record,Precinct,Ballot Style,Governor\n"
-            "1,,BS01,Candidate A\n"
-            "2,,BS01,Candidate A\n"
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Candidate A\n"
+            "1,1,1,1001,,BS01,1\n"
+            "2,1,2,1002,,BS01,1\n"
         ).encode("utf-8")
     )
     deschutes_pct = gzip.compress(
@@ -758,18 +775,21 @@ def test_run_cvr_family_applies_clearballot_precinct_crosswalk_without_county_le
     )
     deschutes_cvr = gzip.compress(
         (
-            "Cast Vote Record,Precinct,Ballot Style,Governor\n"
-            "1,2-Dec,BS12,Candidate B\n"
-            "2,1-Mar,BS03,Candidate B\n"
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Candidate B\n"
+            "1,1,1,2001,2-Dec,BS12,1\n"
+            "2,1,2,2002,1-Mar,BS03,1\n"
         ).encode("utf-8")
     )
     sheb_pct = gzip.compress(
         b"PrecinctID,BallotStyleID,PrecinctName\n42,BS42,City of Sheboygan Ward 1\n"
     )
     sheb_cvr = gzip.compress(
-        ("Cast Vote Record,Precinct,Ballot Style,US President\n1,42,BS42,Candidate C\n").encode(
-            "utf-8"
-        )
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:US President:Vote For=1:Candidate C\n"
+            "1,1,1,3001,42,BS42,1\n"
+        ).encode("utf-8")
     )
 
     client = _MockR2Client(
@@ -865,16 +885,85 @@ def test_run_cvr_family_applies_clearballot_precinct_crosswalk_without_county_le
 
     or_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "or_clearballot.parquet"
     or_df = pd.read_parquet(or_pq)
+    assert set(or_df["vendor_format"]) == {"clearballot_csv"}
     wasco_rows = or_df[or_df["source_r2_key"] == wasco_cvr_key]
     deschutes_rows = or_df[or_df["source_r2_key"] == deschutes_cvr_key]
     assert set(wasco_rows["precinct_name"]) == {"Wasco Precinct 101"}
     assert set(deschutes_rows["precinct_name"]) == {"12-2", "03-1"}
     assert int(or_df["votes"].sum()) == 4
 
+    # Matched ClearBallot sidecar r2_key + sha256 MUST be stamped in CVR receipt provenance.
+    or_rec = json.loads(Path(str(or_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert or_rec["raw_sha256"][wasco_pct_key] == _sha(wasco_pct)
+    assert or_rec["raw_sha256"][deschutes_pct_key] == _sha(deschutes_pct)
+    assert f"r2://{DEFAULT_RAW_BUCKET}/{wasco_pct_key}" in or_rec["source_urls"]
+    assert f"r2://{DEFAULT_RAW_BUCKET}/{deschutes_pct_key}" in or_rec["source_urls"]
+    assert or_rec["extra_meta"]["clearballot_precinct_sidecar_keys"] == sorted(
+        [wasco_pct_key, deschutes_pct_key]
+    )
+    assert or_rec["extra_meta"]["clearballot_precinct_sidecar_sha256s"] == {
+        deschutes_pct_key: _sha(deschutes_pct),
+        wasco_pct_key: _sha(wasco_pct),
+    }
+
     wi_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "wi_clearballot.parquet"
     wi_df = pd.read_parquet(wi_pq)
     assert set(wi_df["precinct_name"]) == {"City of Sheboygan Ward 1"}
     assert int(wi_df["votes"].sum()) == 1
+    wi_rec = json.loads(Path(str(wi_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert wi_rec["raw_sha256"][sheb_pct_key] == _sha(sheb_pct)
+    assert wi_rec["extra_meta"]["clearballot_precinct_sidecar_keys"] == [sheb_pct_key]
+
+    # Re-run with only_stale=True: unchanged sidecars stay fresh (0 downloads)!
+    client.downloads.clear()
+    rep_fresh = run_cvr_family(
+        cvr_rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+        catalog_rows=[*cvr_rows, *sidecar_rows],
+    )
+    assert rep_fresh["processed_files"] == 3
+    assert client.downloads == []
+
+    # Mutate sidecar SHA in catalog -> only_stale MUST invalidate and re-process or_clearballot!
+    wasco_pct_v2 = gzip.compress(
+        b"PrecinctID,BallotStyleID,PrecinctName\n101,BS01,Wasco Precinct 101 Updated\n"
+    )
+    client.blobs[wasco_pct_key] = wasco_pct_v2
+    sidecar_rows_v2 = [
+        {**r, "sha256": _sha(wasco_pct_v2), "stored_bytes": len(wasco_pct_v2)}
+        if r["r2_key"] == wasco_pct_key
+        else r
+        for r in sidecar_rows
+    ]
+    client.downloads.clear()
+    rep_refreshed = run_cvr_family(
+        cvr_rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+        catalog_rows=[*cvr_rows, *sidecar_rows_v2],
+    )
+    assert rep_refreshed["processed_files"] == 3
+    assert wasco_pct_key in client.downloads
+    assert sheb_cvr_key not in client.downloads
+    or_df_v2 = pd.read_parquet(or_pq)
+    assert set(or_df_v2.loc[or_df_v2["source_r2_key"] == wasco_cvr_key, "precinct_name"]) == {
+        "Wasco Precinct 101 Updated"
+    }
+    or_rec_v2 = json.loads(Path(str(or_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert or_rec_v2["raw_sha256"][wasco_pct_key] == _sha(wasco_pct_v2)
+    # Restore original blob for downstream sidecar tabular check below.
+    client.blobs[wasco_pct_key] = wasco_pct
 
     # Also emit sidecars cleanly to tabular via run_tabular_cluster_family.
     tab_rep = run_tabular_cluster_family(
@@ -919,3 +1008,458 @@ def test_unremapped_quarantined_dominion_duplicates_stay_blocked(bad_key: str) -
     )
     assert ok is False
     assert reason
+
+
+# ---------------------------------------------------------------------------
+# 6. Phase 2 Hardening Tests: ClearBallot prefixes/isolation/vendor-gate,
+#    FVAP XML scoping, empty_or_corrupt, Crystal Reports, header_row_index
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("r2_key", "expected_prefix"),
+    [
+        ("raw/cb/md/pre2024__prince_george__cvr.csv.gz", "prince_george"),
+        ("raw/cb/md/pre2024__prince_george__precincts.csv.gz", "prince_george"),
+        ("raw/cb/va/pre2024__prince_william__cvr.csv.gz", "prince_william"),
+        ("raw/cb/va/pre2024__prince_william__precincts.csv.gz", "prince_william"),
+        ("raw/cb/wa/pre2024__king__cvr.csv.gz", "king"),
+        ("raw/cb/va/pre2024__king_william__cvr.csv.gz", "king_william"),
+        ("raw/cb/nj/pre2024__cape_may__cvr.csv.gz", "cape_may"),
+        ("raw/cb/mo/pre2024__cape_girardeau__cvr.csv.gz", "cape_girardeau"),
+        ("raw/cb/fl/pre2024__palm_beach__cvr.csv.gz", "palm_beach"),
+        ("raw/cb/il/pre2024__rock_island__cvr.csv.gz", "rock_island"),
+        ("raw/cb/or/pre2024__wasco__precincts.csv.gz", "wasco"),
+        ("raw/cb/or/pre2024__or__wasco__precincts.csv.gz", "wasco"),
+        (
+            "raw/cb/or/OR_Deschutes_2020_Nov_General_Official_Election.cvr.csv.gz",
+            "deschutes",
+        ),
+        ("raw/cb/or/OR_Coos_2020.precincts.csv.gz", "coos"),
+        ("raw/cb/or/2020_wasco.precincts.csv.gz", "wasco"),
+        ("raw/cb/or/2020_general_coos.precincts.csv.gz", "coos"),
+        ("raw/cb/or/precincts.csv.gz", ""),
+        ("raw/cb/or/2020_precincts.csv.gz", ""),
+        ("raw/cb/or/2020_general_precincts.csv.gz", ""),
+        ("raw/cb/or/OR_precincts.csv.gz", ""),
+    ],
+)
+def test_clearballot_county_prefix_multiword_state_year_and_empty(
+    r2_key: str, expected_prefix: str
+) -> None:
+    assert _clearballot_county_prefix(r2_key) == expected_prefix
+
+
+def test_clearballot_crosswalk_isolation_fail_closed_and_vendor_gate(tmp_path: Path) -> None:
+    pg_cvr_key = "raw/cb/shared/pre2024__prince_george__cvr.csv.gz"
+    pg_pct_key = "raw/cb/shared/pre2024__prince_george__precincts.csv.gz"
+    pw_cvr_key = "raw/cb/shared/pre2024__prince_william__cvr.csv.gz"
+    pw_pct_key = "raw/cb/shared/pre2024__prince_william__precincts.csv.gz"
+    bare_pct_key = "raw/cb/shared/precincts.csv.gz"
+    year_bare_pct_key = "raw/cb/shared/2020_precincts.csv.gz"
+    unmatched_cvr_key = "raw/cb/shared/pre2024__rock_island__cvr.csv.gz"
+
+    # Non-ClearBallot CVRs sharing a county prefix with ClearBallot sidecars!
+    ess_cvr_key = "raw/cb/shared/pre2024__prince_george__ess_export.csv.gz"
+    dom_cvr_key = "raw/cb/shared/pre2024__prince_william__dominion_4row.csv.gz"
+
+    # Cross-election sidecars for same county: 2020 vs 2022 + untagged CVR.
+    wasco_2020_cvr_key = "raw/cb/elec/2020_wasco.cvr.csv.gz"
+    wasco_untagged_cvr_key = "raw/cb/elec/wasco.cvr.csv.gz"
+    wasco_2020_pct_key = "raw/cb/elec/2020_wasco.precincts.csv.gz"
+    wasco_2022_pct_key = "raw/cb/elec/2022_wasco.precincts.csv.gz"
+
+    pg_pct = gzip.compress(b"PrecinctID,BallotStyleID,PrecinctName\n10,BS10,Prince George 10\n")
+    pw_pct = gzip.compress(b"PrecinctID,BallotStyleID,PrecinctName\n10,BS10,Prince William 10\n")
+    bare_pct = gzip.compress(b"PrecinctID,BallotStyleID,PrecinctName\n10,BS10,WRONG BARE\n")
+    year_bare_pct = gzip.compress(
+        b"PrecinctID,BallotStyleID,PrecinctName\n10,BS10,WRONG 2020 BARE\n"
+    )
+    wasco_2020_pct = gzip.compress(
+        b"PrecinctID,BallotStyleID,PrecinctName\n101,BS01,Wasco 2020 Pct 101\n"
+    )
+    wasco_2022_pct = gzip.compress(
+        b"PrecinctID,BallotStyleID,PrecinctName\n101,BS01,Wasco 2022 Pct 101\n"
+    )
+
+    pg_cvr = gzip.compress(
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Cand A\n"
+            "1,1,1,1,10,BS10,1\n"
+        ).encode("utf-8")
+    )
+    pw_cvr = gzip.compress(
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Cand B\n"
+            "1,1,1,2,10,BS10,1\n"
+        ).encode("utf-8")
+    )
+    unmatched_cvr = gzip.compress(
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Cand C\n"
+            "1,1,1,3,10,BS10,1\n"
+        ).encode("utf-8")
+    )
+    ess_cvr = gzip.compress(
+        ("Cast Vote Record,Precinct,Ballot Style,Governor\n1,10,BS10,ESS Candidate\n").encode(
+            "utf-8"
+        )
+    )
+    dom_cvr = gzip.compress(
+        (
+            "5.11.1.0,2024 General Election,,,,,,\n"
+            ",,,,,,Governor,Governor\n"
+            ",,,,,,Dom Cand A,Dom Cand B\n"
+            "CvrNumber,TabulatorNum,BatchId,RecordId,CountingGroup,PrecinctPortion,DEM,REP\n"
+            "1,1,1,1,Absentee,10,1,0\n"
+        ).encode("utf-8")
+    )
+    wasco_2020_cvr = gzip.compress(
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Cand W20\n"
+            "1,1,1,10,,BS01,1\n"
+        ).encode("utf-8")
+    )
+    wasco_untagged_cvr = gzip.compress(
+        (
+            "RowNumber,BoxID,BoxPosition,BallotID,PrecinctID,BallotStyleID,"
+            "Choice_1:Governor:Vote For=1:Cand WU\n"
+            "1,1,1,11,101,BS01,1\n"
+        ).encode("utf-8")
+    )
+
+    blobs = {
+        pg_cvr_key: pg_cvr,
+        pg_pct_key: pg_pct,
+        pw_cvr_key: pw_cvr,
+        pw_pct_key: pw_pct,
+        bare_pct_key: bare_pct,
+        year_bare_pct_key: year_bare_pct,
+        unmatched_cvr_key: unmatched_cvr,
+        ess_cvr_key: ess_cvr,
+        dom_cvr_key: dom_cvr,
+        wasco_2020_cvr_key: wasco_2020_cvr,
+        wasco_untagged_cvr_key: wasco_untagged_cvr,
+        wasco_2020_pct_key: wasco_2020_pct,
+        wasco_2022_pct_key: wasco_2022_pct,
+    }
+    client = _MockR2Client(blobs)
+
+    def _row(rk: str, group: str, route: str = "cvr_canonical") -> dict[str, Any]:
+        return {
+            "r2_key": rk,
+            "sha256": _sha(blobs[rk]),
+            "stored_bytes": len(blobs[rk]),
+            "source_group": group,
+            "route": route,
+            "detected_format": "csv",
+            "license_class": "open_academic_civic",
+            "source_trust": "unverified_third_party_mirror",
+        }
+
+    cvr_rows = [
+        _row(pg_cvr_key, "cb_multi"),
+        _row(pw_cvr_key, "cb_multi"),
+        _row(unmatched_cvr_key, "cb_multi"),
+        _row(ess_cvr_key, "non_cb_vendors"),
+        _row(dom_cvr_key, "non_cb_vendors"),
+        _row(wasco_2020_cvr_key, "cb_election_match"),
+        _row(wasco_untagged_cvr_key, "cb_election_ambig"),
+    ]
+    sidecar_rows = [
+        _row(pg_pct_key, "sidecars", "tabular"),
+        _row(pw_pct_key, "sidecars", "tabular"),
+        _row(bare_pct_key, "sidecars", "tabular"),
+        _row(year_bare_pct_key, "sidecars", "tabular"),
+        _row(wasco_2020_pct_key, "sidecars", "tabular"),
+        _row(wasco_2022_pct_key, "sidecars", "tabular"),
+    ]
+
+    stage_dir = tmp_path / "stage_cb_harden"
+    stage_dir.mkdir(parents=True)
+    rep = run_cvr_family(
+        cvr_rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        catalog_rows=[*cvr_rows, *sidecar_rows],
+    )
+    assert rep["processed_files"] == 7
+
+    # 1. Multi-word counties stay isolated; bare/2020_precincts never broadcast to rock_island!
+    multi_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "cb_multi.parquet"
+    multi_df = pd.read_parquet(multi_pq)
+    assert set(multi_df.loc[multi_df["source_r2_key"] == pg_cvr_key, "precinct_name"]) == {
+        "Prince George 10"
+    }
+    assert set(multi_df.loc[multi_df["source_r2_key"] == pw_cvr_key, "precinct_name"]) == {
+        "Prince William 10"
+    }
+    assert set(multi_df.loc[multi_df["source_r2_key"] == unmatched_cvr_key, "precinct_name"]) == {
+        "10"
+    }
+    assert bare_pct_key not in client.downloads
+    assert year_bare_pct_key not in client.downloads
+
+    # 2. Non-ClearBallot ES&S & Dominion CVRs MUST NOT be overwritten by ClearBallot sidecars!
+    non_cb_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "non_cb_vendors.parquet"
+    non_cb_df = pd.read_parquet(non_cb_pq)
+    assert set(non_cb_df.loc[non_cb_df["source_r2_key"] == ess_cvr_key, "vendor_format"]) == {
+        "ess_cvr_csv"
+    }
+    assert set(non_cb_df.loc[non_cb_df["source_r2_key"] == ess_cvr_key, "precinct_name"]) == {"10"}
+    assert set(non_cb_df.loc[non_cb_df["source_r2_key"] == dom_cvr_key, "vendor_format"]) == {
+        "dominion_csv_4row"
+    }
+    assert set(non_cb_df.loc[non_cb_df["source_r2_key"] == dom_cvr_key, "precinct_name"]) == {"10"}
+    non_cb_rec = json.loads(Path(str(non_cb_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert "clearballot_precinct_sidecar_keys" not in non_cb_rec["extra_meta"]
+    assert pg_pct_key not in non_cb_rec["raw_sha256"]
+    assert pw_pct_key not in non_cb_rec["raw_sha256"]
+
+    # 3. Election-matched sidecar picks 2020_wasco.precincts; ambiguous untagged CVR fails closed!
+    e_match_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "cb_election_match.parquet"
+    e_match_df = pd.read_parquet(e_match_pq)
+    assert set(e_match_df["precinct_name"]) == {"Wasco 2020 Pct 101"}
+    e_match_rec = json.loads(Path(str(e_match_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert e_match_rec["extra_meta"]["clearballot_precinct_sidecar_keys"] == [wasco_2020_pct_key]
+    assert e_match_rec["raw_sha256"][wasco_2020_pct_key] == _sha(wasco_2020_pct)
+
+    e_ambig_pq = stage_dir / "silver" / "v1" / "cvr_canonical" / "cb_election_ambig.parquet"
+    e_ambig_df = pd.read_parquet(e_ambig_pq)
+    assert set(e_ambig_df["precinct_name"]) == {"101"}
+    e_ambig_rec = json.loads(Path(str(e_ambig_pq) + ".sha256.json").read_text(encoding="utf-8"))
+    assert "clearballot_precinct_sidecar_keys" not in e_ambig_rec["extra_meta"]
+
+    audit = audit_silver_directory(
+        stage_dir / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+
+
+def test_is_fvap_evag_xml_row_rejects_generic_xml() -> None:
+    assert (
+        _is_fvap_evag_xml_row(
+            {"r2_key": "raw/misc/clarity_export.xml", "detected_format": "xml", "vendor_hint": ""}
+        )
+        is False
+    )
+    assert _is_fvap_evag_xml_row({"r2_key": "raw/misc/clarity_export.xml"}) is False
+    assert (
+        _is_fvap_evag_xml_row({"r2_key": "raw/fvap_evag/VA_offices.xml", "detected_format": "xml"})
+        is True
+    )
+    assert (
+        _is_fvap_evag_xml_row({"r2_key": "raw/other/offices.xml", "vendor_hint": "fvap_evag_xml"})
+        is True
+    )
+    assert (
+        _is_fvap_evag_xml_row({"r2_key": "raw/fvap_evag/summary.csv", "detected_format": "csv"})
+        is False
+    )
+
+
+def test_empty_or_corrupt_hard_blocked_even_when_remapped() -> None:
+    mo_boone = "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz"
+    for q_reason in ("empty_or_corrupt", "probe_empty_or_corrupt_header"):
+        row = {
+            "r2_key": mo_boone,
+            "route": "quarantine_empty_or_corrupt",
+            "quarantine_reason": q_reason,
+            "license_class": "open_academic_civic",
+        }
+        ok, reason = _is_row_admissible(row, extra_quarantine={})
+        assert ok is False
+        assert reason
+        assert _effective_silver_route(row) == "quarantine_empty_or_corrupt"
+
+    ok_ext, ext_reason = _is_row_admissible(
+        {"r2_key": mo_boone, "route": "cvr_canonical", "license_class": "open_academic_civic"},
+        extra_quarantine={mo_boone: "empty_or_corrupt"},
+    )
+    assert ok_ext is False
+    assert "empty_or_corrupt" in ext_reason
+
+
+def test_ordinary_two_sheet_election_excel_not_misclassified_as_crystal_reports(
+    tmp_path: Path,
+) -> None:
+    for idx, sheet_names in enumerate((("Summary", "Precincts"), ("Sheet1", "Sheet2"))):
+        wb = openpyxl.Workbook()
+        ws1 = wb.active
+        assert ws1 is not None
+        ws1.title = sheet_names[0]
+        ws1.append(["2024 General Election Official Results"])
+        ws1.append(["County", "Registered Voters", "Ballots Cast", "Turnout"])
+        ws1.append(["Ada", "10000", "7500", "75.0%"])
+        ws1.append(["Canyon", "8000", "6000", "75.0%"])
+
+        ws2 = wb.create_sheet(sheet_names[1])
+        ws2.append(["2024 General Election Official Results"])
+        ws2.append(["Precinct", "Registered Voters", "Ballots Cast", "Candidate A"])
+        ws2.append(["P01", "500", "400", "220"])
+        ws2.append(["P02", "600", "450", "260"])
+
+        xlsx_path = tmp_path / f"normal_election_{idx}.xlsx"
+        wb.save(xlsx_path)
+        assert is_crystal_reports_precinct_workbook(xlsx_path) is False
+
+    # Confirm run_tabular_cluster_family emits ordinary tabular Excel columns (not Crystal schema).
+    normal_bytes = (tmp_path / "normal_election_0.xlsx").read_bytes()
+    key = "raw/tier1_id/id_2024_general_results.xlsx"
+    client = _MockR2Client({key: normal_bytes})
+    stage_dir = tmp_path / "stage_normal_xlsx"
+    stage_dir.mkdir(parents=True)
+    rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": key,
+                "sha256": _sha(normal_bytes),
+                "stored_bytes": len(normal_bytes),
+                "source_group": "tier1_id",
+                "header_sig": "id_normal",
+                "route": "excel",
+                "detected_format": "xlsx",
+                "license_class": "public_domain_state",
+            }
+        ],
+        family="excel",
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 1
+    out_pq = stage_dir / "silver" / "v1" / "excel" / "tier1_id__id_normal.parquet"
+    df = pd.read_parquet(out_pq)
+    assert "page_sheet" not in df.columns
+    assert "registered_voters" in df.columns
+    assert "ballots_cast" in df.columns
+
+
+def test_header_row_index_preserved_in_strict_csv_and_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = (
+        "State,Year,Report\n"
+        "\n"
+        "Generated,2024,Official\n"
+        "county,precinct,votes\n"
+        "Ada,P1,100\n"
+        "Canyon,P2,250\n"
+    )
+    df_txt, stats_txt = read_csv_text_strict(
+        text, r2_key="raw/id/banner.csv", delimiter=",", header_row_index=3
+    )
+    assert list(df_txt.columns) == ["county", "precinct", "votes"]
+    assert len(df_txt) == 2
+    assert stats_txt["banner_rows"] == 2
+    assert stats_txt["blank_rows"] == 1
+    assert stats_txt["header_rows"] == 1
+
+    # Raw bytes with banner/blank rows + high-byte C1 char (0x81).
+    raw_c1 = (
+        b"State,Year,Report\n"
+        b"\n"
+        b"Generated,2024,Official\n"
+        b"county,precinct,votes\n"
+        b"Ada,P1\x81,100\n"
+        b"Canyon,P2,250\n"
+    )
+    df_bytes, stats_bytes = read_csv_bytes_strict(
+        raw_c1, r2_key="raw/id/banner_c1.csv", delimiter=",", header_row_index=3
+    )
+    assert list(df_bytes.columns) == ["county", "precinct", "votes"]
+    assert len(df_bytes) == 2
+    assert stats_bytes["banner_rows"] == 2
+    assert stats_bytes["blank_rows"] == 1
+
+    # Force read_delimited_text_checked to fail so _read_delimited_bytes MUST execute the
+    # read_csv_bytes_strict(..., header_row_index=3) fallback path!
+    def _boom(*args: Any, **kwargs: Any) -> Any:
+        raise pd.errors.ParserError("forced fallback to strict CSV reader")
+
+    monkeypatch.setattr(
+        "r2_silver_intake.cli.normalize_r2_silver.read_delimited_text_checked", _boom
+    )
+    df_fb, stats_fb = _read_delimited_bytes(
+        raw_c1,
+        delimiter=",",
+        header_row_index=3,
+        r2_key="raw/id/banner_c1.csv",
+        return_stats=True,
+    )
+    assert list(df_fb.columns) == ["county", "precinct", "votes"]
+    assert len(df_fb) == 2
+    assert stats_fb["banner_rows"] == 2
+    assert stats_fb["blank_rows"] == 1
+
+
+def test_source_prefixed_provenance_excluded_from_empty_to_null_norm(tmp_path: Path) -> None:
+    evag_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<ElectionOffices state="VA">\n'
+        "  <ElectionOffice>\n"
+        "    <JurisdictionName>Fairfax County</JurisdictionName>\n"
+        "    <Notes>   </Notes>\n"
+        "  </ElectionOffice>\n"
+        "  <ElectionOffice>\n"
+        "    <JurisdictionName>Arlington County</JurisdictionName>\n"
+        "    <Notes>Main Office</Notes>\n"
+        "  </ElectionOffice>\n"
+        "</ElectionOffices>\n"
+    ).encode("utf-8")
+    evag_key = "raw/fvap_evag/VA_empty_prov.xml"
+    client = _MockR2Client({evag_key: evag_xml})
+    stage_dir = tmp_path / "stage_evag_prov"
+    stage_dir.mkdir(parents=True)
+    rep = run_tabular_cluster_family(
+        [
+            {
+                "r2_key": evag_key,
+                "sha256": _sha(evag_xml),
+                "stored_bytes": len(evag_xml),
+                "source_group": "",
+                "header_sig": "evag_prov",
+                "route": "tabular",
+                "detected_format": "xml",
+                "vendor_hint": "fvap_evag_xml",
+                "license_class": "public_domain_federal",
+                "source_trust": "",
+            }
+        ],
+        family="tabular",
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert rep["processed_files"] == 1
+    out_pq = stage_dir / "silver" / "v1" / "tabular" / "misc__evag_prov.parquet"
+    df = pd.read_parquet(out_pq)
+    # Data column whitespace becomes SQL NULL, while provenance columns remain non-null strings.
+    assert pd.isna(df.loc[0, "notes"])
+    assert df.loc[0, "source_group"] == "fvap_evag"
+    assert df.loc[0, "source_trust"] == "official_or_primary"
+    audit = audit_silver_directory(
+        stage_dir / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+    assert not any(
+        w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"]
+    ), audit["p1_warnings"]

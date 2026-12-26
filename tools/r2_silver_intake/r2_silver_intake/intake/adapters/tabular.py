@@ -1658,11 +1658,14 @@ def read_csv_text_strict(
     probe: CsvDialectProbe | None = None,
     delimiter: str | None = None,
     has_header: bool | None = None,
+    header_row_index: int | None = None,
     max_bad_rows: int = 0,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Parse one CSV/TSV/pipe section with strict ``bad_rows`` accounting (zero silent skips).
 
     Enforces:
+    - Explicit leading banner/blank row skipping when ``header_row_index > 0`` without stripping
+      past the requested column header row.
     - All-blank/all-delimiter trailing row trimming + sparse leading banner skipping.
     - Pure-Python :func:`probe_csv_dialect_and_header` dialect and header detection.
     - Clean synthetic ``col_0, col_1, ...`` names when ``has_header=False`` (never promotes Row 0).
@@ -1676,16 +1679,43 @@ def read_csv_text_strict(
         if probe_head and (probe_head.count("\x00") / len(probe_head)) < 0.01:
             text = text.replace("\x00", "")
 
-    if probe is not None and (delimiter is None or delimiter == probe.delimiter):
+    explicit_hdr_idx = header_row_index is not None and int(header_row_index) > 0
+    if header_row_index is not None and int(header_row_index) < 0:
+        raise ValueError(f"header_row_index={header_row_index} must be >= 0 ({r2_key})")
+
+    explicit_blank_rows = 0
+    explicit_banner_rows = 0
+    if explicit_hdr_idx:
+        skip_n = int(header_row_index)  # type: ignore[arg-type]
+        raw_lines = text.splitlines(keepends=True)
+        if skip_n >= len(raw_lines):
+            raise ValueError(
+                f"header_row_index={skip_n} out of range for {len(raw_lines)} lines ({r2_key})"
+            )
+        leading_lines = raw_lines[:skip_n]
+        explicit_blank_rows = sum(1 for ln in leading_lines if not ln.strip())
+        explicit_banner_rows = len(leading_lines) - explicit_blank_rows
+        text = "".join(raw_lines[skip_n:])
+
+    if (
+        not explicit_hdr_idx
+        and probe is not None
+        and (delimiter is None or delimiter == probe.delimiter)
+    ):
         info = probe
     else:
         info = probe_csv_dialect_and_header(text, r2_key=r2_key, delimiter=delimiter)
     eff_delim = delimiter if delimiter is not None else info.delimiter
-    eff_has_header = info.has_header if has_header is None else has_header
+    eff_has_header = (
+        (True if has_header is None else has_header)
+        if explicit_hdr_idx
+        else (info.has_header if has_header is None else has_header)
+    )
 
     is_electionware_text = "report generated with electionware" in text.lower()
     allow_banner_strip = (
-        (has_header is None)
+        (not explicit_hdr_idx)
+        and (has_header is None)
         and (eff_has_header is True)
         and (not is_electionware_text)
         and (probe is None or int(info.header_row_index) == 0)
@@ -1695,9 +1725,9 @@ def read_csv_text_strict(
         delimiter=eff_delim,
         strip_banner=allow_banner_strip,
     )
-    pre_blank_rows = trim_stats["blank_rows_stripped"]
-    pre_banner_rows = trim_stats["banner_rows_stripped"]
-    if pre_banner_rows > 0:
+    pre_blank_rows = explicit_blank_rows + trim_stats["blank_rows_stripped"]
+    pre_banner_rows = explicit_banner_rows + trim_stats["banner_rows_stripped"]
+    if pre_banner_rows > explicit_banner_rows:
         info = probe_csv_dialect_and_header(
             cleaned_text[:32_768], r2_key=r2_key, delimiter=eff_delim
         )
@@ -1705,7 +1735,7 @@ def read_csv_text_strict(
     text = cleaned_text
     hdr_idx = (
         0
-        if (has_header is True and probe is None)
+        if (explicit_hdr_idx or (has_header is True and probe is None))
         else (info.header_row_index if eff_has_header else 0)
     )
 
@@ -1772,7 +1802,11 @@ def read_csv_text_strict(
         }
 
     # Multipage Electionware Summary Results Reports mix page-1 width (e.g. 7) with pages 2+ (14).
-    if has_header is None and _is_multipage_electionware_report(text, non_blank_rows):
+    if (
+        not explicit_hdr_idx
+        and has_header is None
+        and _is_multipage_electionware_report(text, non_blank_rows)
+    ):
         max_w = max(len(r) for r in non_blank_rows)
         col_names = [f"col_{i}" for i in range(max_w)]
         accepted = [
@@ -1793,7 +1827,8 @@ def read_csv_text_strict(
 
     # Re-verify row 0 on full multiline CSV records (catches embedded newlines like NYC Recap).
     if (
-        has_header is None
+        not explicit_hdr_idx
+        and has_header is None
         and eff_has_header
         and len(non_blank_rows) >= 2
         and len(non_blank_rows[0]) >= 4
@@ -1809,7 +1844,8 @@ def read_csv_text_strict(
                 f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
             )
         if (
-            has_header is None
+            not explicit_hdr_idx
+            and has_header is None
             and hdr_idx > 0
             and len(non_blank_rows[0]) == len(non_blank_rows[hdr_idx])
             and not _is_banner_above_header_rows(non_blank_rows, hdr_idx)
@@ -1818,7 +1854,8 @@ def read_csv_text_strict(
         header_row = non_blank_rows[hdr_idx]
         next_row = non_blank_rows[hdr_idx + 1] if hdr_idx + 1 < len(non_blank_rows) else None
         if (
-            has_header is None
+            not explicit_hdr_idx
+            and has_header is None
             and len(header_row) >= 4
             and is_headerless_first_row(header_row, row1=next_row)
         ):
@@ -2784,6 +2821,7 @@ def read_csv_bytes_strict(
     encoding: str = "",
     delimiter: str | None = None,
     has_header: bool | None = None,
+    header_row_index: int | None = None,
     max_bad_rows: int = 0,
     normalize_empty_to_null: bool = False,
     max_decompressed_bytes: int = MAX_DECOMPRESSED_CSV_BYTES,
@@ -2811,6 +2849,7 @@ def read_csv_bytes_strict(
         r2_key=r2_key,
         delimiter=delimiter,
         has_header=has_header,
+        header_row_index=header_row_index,
         max_bad_rows=max_bad_rows,
     )
     if normalize_empty_to_null:
@@ -2833,6 +2872,12 @@ _CRYSTAL_CUE_RE = re.compile(
     r"voter\s+turnout|precincts\s+reporting|official\s+results|unofficial\s+results)",
     re.IGNORECASE,
 )
+_CRYSTAL_STRICT_REPORT_CUE_RE = re.compile(
+    r"(?:\bpage\s+\d+\s+of\s+\d+\b|\brun\s+date\b|\brun\s+time\b|"
+    r"\breport\s+generated\b|\bcrystal\s+reports?\b)",
+    re.IGNORECASE,
+)
+_CRYSTAL_PAGE_SHEET_NAME_RE = re.compile(r"^(?:sheet|page)\s*\d+$", re.IGNORECASE)
 _CRYSTAL_BOILERPLATE_RE = re.compile(
     r"^(?:page\s+\d+(?:\s+of\s+\d+)?|run\s+date\b.*|run\s+time\b.*|"
     r"official\s+results\b.*|unofficial\s+results\b.*|"
@@ -2899,6 +2944,81 @@ def _resolve_excel_path_ctx(
     return Path(raw_or_path), None
 
 
+def _sheet_has_crystal_vertical_layout_markers(raw_df: pd.DataFrame) -> bool:
+    """Return True when a worksheet exhibits vertical Crystal Reports report blocks (not a grid)."""
+    if raw_df.empty:
+        return False
+    has_standalone_precinct = False
+    has_kv_turnout_row = False
+    has_choice_header_row = False
+    has_report_boilerplate = False
+    for i in range(min(30, len(raw_df))):
+        cells = [_cell_str(v) for v in raw_df.iloc[i].tolist()]
+        populated = [c for c in cells if c]
+        if not populated:
+            continue
+        num_cells = [c for c in populated if _is_crystal_num_or_pct(c)]
+        text_cells = [c for c in populated if not _is_crystal_num_or_pct(c)]
+        if len(populated) <= 2 and all(_CRYSTAL_BOILERPLATE_RE.match(c) for c in populated):
+            has_report_boilerplate = True
+        if not num_cells and len(text_cells) == 1 and _CRYSTAL_PRECINCT_RE.match(text_cells[0]):
+            has_standalone_precinct = True
+        if num_cells and len(text_cells) == 1 and _CRYSTAL_TURNOUT_RE.search(text_cells[0]):
+            has_kv_turnout_row = True
+        if not num_cells and len(text_cells) >= 2:
+            hdr_hits = sum(1 for c in text_cells if c.strip().lower() in _CRYSTAL_COL_HEADER_TOKENS)
+            if hdr_hits >= 2 and any(
+                c.strip().lower() in ("choice", "candidate") for c in text_cells
+            ):
+                has_choice_header_row = True
+    return (has_standalone_precinct and (has_kv_turnout_row or has_choice_header_row)) or (
+        has_report_boilerplate and has_kv_turnout_row and has_choice_header_row
+    )
+
+
+def _matches_crystal_reports_workbook(
+    sheets: Sequence[str],
+    sample_dfs: Sequence[pd.DataFrame],
+) -> bool:
+    """Strict Crystal Reports classifier avoiding false positives on ordinary multi-sheet Excel."""
+    if not sheets:
+        return False
+    has_doc_map = any(s.strip().lower() == "document map" for s in sheets)
+    page_sheets = [s for s in sheets if s.strip().lower() != "document map"]
+    if not page_sheets:
+        return False
+    homogeneous_page_sheets = len(page_sheets) >= 2 and all(
+        _CRYSTAL_PAGE_SHEET_NAME_RE.match(s.strip()) for s in page_sheets
+    )
+
+    max_general_cues = 0
+    max_strict_cues = 0
+    has_vertical_layout = False
+    for raw_df in sample_dfs:
+        if raw_df.empty:
+            continue
+        head_txt = " ".join(
+            _cell_str(v)
+            for i in range(min(30, len(raw_df)))
+            for v in raw_df.iloc[i].tolist()
+            if _cell_str(v)
+        )
+        gen_hits = len({m.group(0).strip().lower() for m in _CRYSTAL_CUE_RE.finditer(head_txt)})
+        strict_hits = len(
+            {m.group(0).strip().lower() for m in _CRYSTAL_STRICT_REPORT_CUE_RE.finditer(head_txt)}
+        )
+        max_general_cues = max(max_general_cues, gen_hits)
+        max_strict_cues = max(max_strict_cues, strict_hits)
+        if homogeneous_page_sheets and not has_vertical_layout:
+            has_vertical_layout = _sheet_has_crystal_vertical_layout_markers(raw_df)
+
+    if has_doc_map and max_general_cues >= 1:
+        return True
+    if max_strict_cues >= 1 and max_general_cues >= 2:
+        return True
+    return homogeneous_page_sheets and has_vertical_layout and max_general_cues >= 2
+
+
 def is_crystal_reports_precinct_workbook(
     raw_or_path: Path | str | bytes | bytearray,
 ) -> bool:
@@ -2908,27 +3028,14 @@ def is_crystal_reports_precinct_workbook(
         sheets = list_excel_sheets_calamine(path)
         if not sheets:
             return False
-        has_doc_map = any(s.strip().lower() == "document map" for s in sheets)
         page_sheets = [s for s in sheets if s.strip().lower() != "document map"]
         if not page_sheets:
             return False
-
-        cue_hits = 0
-        for sname in page_sheets[:3]:
-            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
-            if raw_df.empty:
-                continue
-            head_txt = " ".join(
-                _cell_str(v)
-                for i in range(min(30, len(raw_df)))
-                for v in raw_df.iloc[i].tolist()
-                if _cell_str(v)
-            )
-            matches = {m.group(0).strip().lower() for m in _CRYSTAL_CUE_RE.finditer(head_txt)}
-            cue_hits = max(cue_hits, len(matches))
-            if (has_doc_map and cue_hits >= 1) or (len(page_sheets) >= 2 and cue_hits >= 2):
-                return True
-        return False
+        sample_dfs = [
+            read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            for sname in page_sheets[:3]
+        ]
+        return _matches_crystal_reports_workbook(sheets, sample_dfs)
     finally:
         if td is not None:
             td.cleanup()
@@ -2971,25 +3078,15 @@ def parse_crystal_reports_precinct_workbook(
                         doc_map_labels.add(s.lower())
 
         # Verify Crystal Reports layout cues on the first few page sheets.
-        cue_hits = 0
         cached_sheets: dict[str, pd.DataFrame] = {}
         for sname in page_sheets[:3]:
-            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
-            cached_sheets[sname] = raw_df
-            if raw_df.empty:
-                continue
-            head_txt = " ".join(
-                _cell_str(v)
-                for i in range(min(30, len(raw_df)))
-                for v in raw_df.iloc[i].tolist()
-                if _cell_str(v)
-            )
-            cue_hits = max(
-                cue_hits,
-                len({m.group(0).strip().lower() for m in _CRYSTAL_CUE_RE.finditer(head_txt)}),
+            cached_sheets[sname] = read_excel_calamine(
+                path, sheet_name=sname, header=None, dtype=str
             )
 
-        if not ((doc_map_sheets and cue_hits >= 1) or (len(page_sheets) >= 2 and cue_hits >= 2)):
+        if not _matches_crystal_reports_workbook(
+            sheets, [cached_sheets[s] for s in page_sheets[:3]]
+        ):
             return pd.DataFrame(columns=list(CRYSTAL_REPORTS_COLUMNS))
 
         rows: list[dict[str, str]] = []
