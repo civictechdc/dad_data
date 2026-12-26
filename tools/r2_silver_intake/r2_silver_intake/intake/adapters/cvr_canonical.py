@@ -1182,7 +1182,7 @@ def aggregate_dominion_4row_csv(
 
 
 _CLEARBALLOT_SIDECAR_RE = re.compile(
-    r"(?:^|\.)(?:parties|precincts|choices|contests)(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
+    r"(?:^|\.|__)(?:parties|precincts|choices|contests)(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
     re.IGNORECASE,
 )
 _DOMINION_MANIFEST_OR_CONFIG_RE = re.compile(
@@ -3843,6 +3843,7 @@ def load_dominion_manifest_bundle_from_mapping(
 def load_dominion_manifest_bundle_from_zip(
     zf: zipfile.ZipFile,
     *,
+    skipped_members: list[dict[str, Any]] | None = None,
     _depth: int = 0,
     _max_depth: int = 2,
     _max_nested_bytes: int = 256 * 1024 * 1024,
@@ -3855,21 +3856,39 @@ def load_dominion_manifest_bundle_from_zip(
     ev_label = ""
     ev_jur = ""
 
+    def _safe_read_manifest(mname: str) -> bytes | None:
+        try:
+            return zf.read(mname)
+        except (KeyError, OSError, EOFError, zlib.error, zipfile.BadZipFile) as exc:
+            if skipped_members is not None:
+                skipped_members.append({"member": mname, "error": str(exc)})
+            return None
+
     for mname in zf.namelist():
         nl = mname.replace("\\", "/").lower()
         base = _member_basename_lower(mname)
         if nl.endswith("/") or nl.startswith("__macosx/") or base.startswith("._"):
             continue
         if base == "contestmanifest.json":
-            _merge_dominion_manifest_bytes(zf.read(mname), contests)
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                _merge_dominion_manifest_bytes(raw, contests)
         elif base == "candidatemanifest.json":
-            _merge_dominion_manifest_bytes(zf.read(mname), candidates)
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                _merge_dominion_manifest_bytes(raw, candidates)
         elif base == "precinctportionmanifest.json":
-            _merge_dominion_manifest_bytes(zf.read(mname), precincts)
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                _merge_dominion_manifest_bytes(raw, precincts)
         elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
-            _merge_dominion_manifest_bytes(zf.read(mname), groups)
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                _merge_dominion_manifest_bytes(raw, groups)
         elif base == "electioneventmanifest.json" and not ev_label:
-            ev_label, ev_jur = parse_dominion_election_event_manifest(zf.read(mname))
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                ev_label, ev_jur = parse_dominion_election_event_manifest(raw)
 
     if _depth < _max_depth:
         for mname in zf.namelist():
@@ -3886,6 +3905,7 @@ def load_dominion_manifest_bundle_from_zip(
                 with zipfile.ZipFile(io.BytesIO(zf.read(mname))) as nzf:
                     (nc, ncand, np, ncg), (nel, nej) = load_dominion_manifest_bundle_from_zip(
                         nzf,
+                        skipped_members=skipped_members,
                         _depth=_depth + 1,
                         _max_depth=_max_depth,
                         _max_nested_bytes=_max_nested_bytes,
@@ -3910,9 +3930,11 @@ def load_dominion_manifest_bundle_from_zip(
 
 def _load_dominion_zip_lookups(
     zf: zipfile.ZipFile,
+    *,
+    skipped_members: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
     """Read optional Dominion manifest lookup tables inside a CVR ZIP (incl. nested ZIPs)."""
-    lookups, _ = load_dominion_manifest_bundle_from_zip(zf)
+    lookups, _ = load_dominion_manifest_bundle_from_zip(zf, skipped_members=skipped_members)
     return lookups
 
 
@@ -4942,14 +4964,34 @@ def parse_wy_dem_ballots_json(
         )
 
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
-    for ballot in payload["ballots"]:
+    for ballot_idx, ballot in enumerate(payload["ballots"]):
         if not isinstance(ballot, Mapping):
-            continue
+            raise ValueError(
+                f"wy_dem_ballots_json_malformed_ballot: entry {ballot_idx} is "
+                f"{type(ballot).__name__}, expected object in {source_r2_key!r}"
+            )
         votes = ballot.get("votes")
         if not isinstance(votes, list):
-            continue
+            raise ValueError(
+                f"wy_dem_ballots_json_malformed_votes: entry {ballot_idx} has "
+                f"{type(votes).__name__}, expected list in {source_r2_key!r}"
+            )
         prec = _normalize_cell_ws(str(ballot.get("precinct") or ballot.get("precinct_name") or ""))
         btype = _normalize_cell_ws(str(ballot.get("ballot_type") or ""))
+        if not votes:
+            counts[
+                (
+                    prec,
+                    btype,
+                    f"{_WY_RCV_CONTEST_PREFIX} | rcv_rank_1",
+                    "UNDERVOTE",
+                    "",
+                    False,
+                    True,
+                    False,
+                )
+            ] += 1
+            continue
         for rank_idx, raw_choice in enumerate(votes, start=1):
             contest_name = f"{_WY_RCV_CONTEST_PREFIX} | rcv_rank_{rank_idx}"
             choice = _normalize_cell_ws("" if raw_choice is None else str(raw_choice))
