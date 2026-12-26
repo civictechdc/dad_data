@@ -234,7 +234,65 @@ def test_negative_controls_genuine_cvrs_still_parse(tmp_path: Path) -> None:
     )
 
 
+def test_hardening_unclosed_quote_two_commas_and_float_matrix() -> None:
+    # Unmatched quote on line 1 must not collapse fixed-width lines to 1 logical row.
+    unclosed_fixed_width = [
+        '5102725    3 *    1 6" Pipe Committee                       Measure A\n',
+        "5102725    3     13 August Pfluger                          US Rep, District 11\n",
+        "5102725    3     20 John Cornyn                             US Senator\n",
+        "5102725    3     31 Mary Jane                               Governor\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(unclosed_fixed_width) is True
+
+    # Unmatched quote on line 1 of a summary CSV still triggers line-based fallback.
+    unclosed_summary = [
+        'race_name,candidate_name,early_votes,"broken note\n',
+        "President,Alice,100,ok\n",
+        "President,Bob,200,ok\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(unclosed_summary) is True
+
+    # Fixed-width lines containing 2 commas (3 parsed fields) still match Rule 16.
+    two_comma_fixed_width = [
+        "5102725    3     10 Jane Doe                                "
+        "Judge, 355th District, Place 1\n",
+        "5102725    3     13 August Pfluger                          US Rep, District 11\n",
+        "5102725    3     20 John Cornyn                             US Senator\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(two_comma_fixed_width) is True
+
+    # Float-string Excel header cells ("1.0".."5.0") trigger Rule 15b.
+    float_matrix_rows = [
+        ["GENERAL ELECTION  NOVEMBER 3, 2020 "],
+        ["", "PRECINCTS ", "", "1.0", "2.0", "3.0", "4.0", "5.0"],
+        ["", "REGISTERED VOTERS - TOTAL", "", "100.0", "200.0", "150.0", "120.0", "180.0"],
+    ]
+    assert is_non_cvr_summary_or_log_rows(float_matrix_rows) is True
+
+    # Unified ballot-ID guards (row_number / box_id / imprinted_id) protect Rules 15b & 16.
+    assert (
+        is_non_cvr_summary_or_log_rows(
+            [
+                ["Box ID", "Precinct", "C1", "C2", "C3"],
+                ["", "PRECINCTS", "", "1.0", "2.0", "3.0", "4.0", "5.0"],
+            ]
+        )
+        is False
+    )
+    assert (
+        is_non_cvr_summary_or_log_rows(
+            [
+                ["Imprinted ID"],
+                ["5102725    3     10 Alice                                   President"],
+                ["5102725    3     11 Bob                                     President"],
+            ]
+        )
+        is False
+    )
+
+
 def test_oracle_quarantines_bexar_cvr_exact_keys_only() -> None:
+    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 59
     for key in (_BEXAR_CSV_KEY, _BEXAR_XLSX_KEY):
         assert key in KNOWN_MISLABELED_MIRROR_KEYS
         verdict, action, note = KNOWN_MISLABELED_MIRROR_KEYS[key]

@@ -498,14 +498,10 @@ def assert_cvr_source_allowed(
             extra_low = str(extra_reason).strip().lower()
             has_hard = any(tok in extra_low for tok in _HARD_CVR_QUARANTINE_TOKENS)
             is_remappable_extra = (
-                is_cvr_remapped
-                and extra_low in _REMAPPABLE_MISLABEL_VERDICTS
-                and not has_hard
+                is_cvr_remapped and extra_low in _REMAPPABLE_MISLABEL_VERDICTS and not has_hard
             )
             is_vsap_extra = (
-                allow_la_vsap_codebook
-                and extra_low == "unmapped_vsap_codebook"
-                and not has_hard
+                allow_la_vsap_codebook and extra_low == "unmapped_vsap_codebook" and not has_hard
             )
             if not (is_remappable_extra or is_vsap_extra):
                 raise ValueError(
@@ -2266,14 +2262,11 @@ _SUMMARY_BALLOT_ID_TOKENS = frozenset(
         "recordid",
     }
 )
-_PRECINCT_MATRIX_BALLOT_ID_TOKENS = frozenset(
+_PRECINCT_MATRIX_BALLOT_ID_TOKENS = _SUMMARY_BALLOT_ID_TOKENS | frozenset(
     {
-        "castvoterecord",
-        "cvrnumber",
-        "ballotid",
-        "tabulator",
-        "tabulatornum",
         "imprintedid",
+        "rownumber",
+        "boxid",
     }
 )
 _CALLTHEMAP_SUMMARY_TOKENS = frozenset(
@@ -2310,10 +2303,11 @@ _COOKE_PCT_HEADER_TOKENS = frozenset(
         "ballotscasttotal",
     }
 )
+_INT_OR_WHOLE_FLOAT_RE = re.compile(r"\d+(?:\.0+)?")
 _FIXED_WIDTH_GAP_RE = re.compile(r"\S\s{4,}\S")
-_FIXED_WIDTH_HEADER_GUARD_TOKENS = frozenset(
+_FIXED_WIDTH_HEADER_GUARD_TOKENS = _SUMMARY_BALLOT_ID_TOKENS | frozenset(
     {
-        "castvoterecord",
+        "imprintedid",
         "contest",
         "contestname",
         "candidate",
@@ -2484,7 +2478,7 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
     if top5_norms and not any(ns & _PRECINCT_MATRIX_BALLOT_ID_TOKENS for ns in top5_norms):
         for r, ns in zip(rows[:5], top5_norms, strict=True):
             if (ns & {"precincts", "precinct"}) and sum(
-                1 for c in r if _normalize_cell_ws(c).isdigit()
+                1 for c in r if _INT_OR_WHOLE_FLOAT_RE.fullmatch(_normalize_cell_ws(c))
             ) >= 5:
                 return True
 
@@ -2492,8 +2486,8 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
     head_rows = rows[:10]
     if (
         len(head_rows) >= 3
-        and max(len(r) for r in head_rows) <= 2
-        and sum(1 for r in head_rows if r and _FIXED_WIDTH_GAP_RE.search(r[0]))
+        and max(len(r) for r in head_rows) <= 3
+        and sum(1 for r in head_rows if any(_FIXED_WIDTH_GAP_RE.search(c) for c in r))
         >= max(2, len(head_rows) // 2)
         and not any(ns & _FIXED_WIDTH_HEADER_GUARD_TOKENS for ns in top5_norms[:3])
     ):
@@ -2520,17 +2514,24 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
 
 def is_non_cvr_summary_or_log_csv(lines: Sequence[str], *, delimiter: str = "") -> bool:
     """Detect non-CVR summary/ENR/GEMS/adjudication-log/RLA CSV text lines."""
-    sample_phys = [ln[:16_384] for ln in lines[:20] if ln.strip()][:12]
-    if not sample_phys:
+    lines_slice = list(itertools.islice(lines, 512))
+    non_empty = [ln[:16_384] for ln in lines_slice if ln.strip()]
+    if not non_empty:
         return False
+    sample_phys = non_empty[:12]
     eff_delim = delimiter or _detect_delimiter(sample_phys)
     try:
-        rows = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 12))
+        rows = list(itertools.islice(_iter_logical_csv_rows(lines_slice, eff_delim), 12))
     except csv.Error:
         rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
     if not rows:
         rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
-    return is_non_cvr_summary_or_log_rows(rows)
+    if is_non_cvr_summary_or_log_rows(rows):
+        return True
+    if len(rows) < 2 and len(non_empty) >= 3:
+        fallback_rows = [_safe_parse_csv_prefix_line(ln, eff_delim) for ln in sample_phys]
+        return is_non_cvr_summary_or_log_rows(fallback_rows)
+    return False
 
 
 def is_unlabeled_binary_cvr_rows(rows: Sequence[Sequence[str]]) -> bool:
