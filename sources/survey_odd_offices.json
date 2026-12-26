@@ -29,6 +29,7 @@
             "sql": "survey_odd_offices.sql",
             "from": [
               "survey_unmarked_numbers",
+              "survey_ways_of_voting",
               "survey_numbers",
               "survey_place_codes",
               "survey_answers",

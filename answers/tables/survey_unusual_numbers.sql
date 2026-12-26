@@ -233,36 +233,45 @@ WITH cells AS (
   FROM timeseries t JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id WHERE t.regist_tot > 0
 ), state_sums AS (
   SELECT cell['question'] AS question, c."State_Abbr", c."Year", sum(cell['number']) AS number, max(cell['number']) AS largest,
-         sum(cell['number']) / sum(voters) AS share, sum(voters) AS voters
+         sum(cell['number']) / sum(c.voters) AS share, sum(c.voters) AS voters, max(whole.voters) AS state_voters
   FROM state_cells c
+  JOIN (SELECT "State_Abbr", "Year", sum(regist_tot) AS voters FROM timeseries WHERE regist_tot > 0 GROUP BY "State_Abbr", "Year") whole
+    ON whole."State_Abbr" = c."State_Abbr" AND whole."Year" = c."Year"
   LEFT JOIN (SELECT DISTINCT eavs_row_id, question FROM survey_inconsistent_numbers WHERE level = 'office') marked
     ON marked.eavs_row_id = c.eavs_row_id AND marked.question = cell['question']
   WHERE cell['number'] >= 0 AND marked.question IS NULL
     -- What "other" kinds and the models of a machine stand for changes from one survey to the next. How people vote changes with the law.
     AND NOT regexp_like(cell['question'], '_oth[0-9]*(_|$)|_count[123]$|^vrs_|^turnout_(ed|ev|mail|allmail)$')
-  GROUP BY cell['question'], c."State_Abbr", c."Year" HAVING sum(cell['number']) > 0
+  GROUP BY cell['question'], c."State_Abbr", c."Year"
+  -- The rest says nothing about the state where the offices with a usable number have fewer than half of its voters.
+  HAVING sum(cell['number']) > 0 AND 2 * sum(c.voters) >= max(whole.voters)
 ), state_compared AS (
-  SELECT one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, count(*) AS other_surveys, min(other.share) AS lowest,
+  SELECT one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, one.state_voters, count(*) AS other_surveys, min(other.share) AS lowest,
          max(other.share) AS highest, median(other.share) AS usual, min(other."Year") AS first_year
   FROM state_sums one
   JOIN state_sums other ON other.question = one.question AND other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
   WHERE one.question IN (SELECT question FROM state_sums GROUP BY question HAVING max(largest) > 5)
-  GROUP BY one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters HAVING count(*) >= 3
+  GROUP BY one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, one.state_voters HAVING count(*) >= 3
 ), mail_voters AS (
   SELECT one."State_Abbr", one."Year", one.share, median(other.share) AS usual
   FROM (SELECT "State_Abbr", "Year", sum(coalesce(turnout_mail, 0) + coalesce(turnout_allmail, 0)) / sum(turnout_tot) AS share FROM timeseries WHERE turnout_tot > 0 GROUP BY "State_Abbr", "Year") one
   JOIN (SELECT "State_Abbr", "Year", sum(coalesce(turnout_mail, 0) + coalesce(turnout_allmail, 0)) / sum(turnout_tot) AS share FROM timeseries WHERE turnout_tot > 0 GROUP BY "State_Abbr", "Year") other
     ON other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
   GROUP BY one."State_Abbr", one."Year", one.share
+), state_rates AS (
+  -- For every 100,000 voters, or for every million where a rate would come out near 0.
+  SELECT s.*, CASE WHEN least(share, lowest) < 0.00005 THEN 1000000 ELSE 100000 END AS per FROM state_compared s
 ), whole_states AS (
   -- The rule for one office trusts what a whole state does at once. Most mistakes in the survey are a whole state's, so this one looks at the states.
   SELECT s.question, s."Year", s."State_Abbr", s.number,
-         'The state''s offices together gave ' || with_commas(CAST(s.number AS BIGINT)) || ', which is '
-           || CASE WHEN s.share < 0.00001 THEN 'fewer than 1' ELSE with_commas(CAST(round(100000 * s.share) AS BIGINT)) END
-           || ' for every 100,000 registered voters. In its ' || CAST(s.other_surveys AS VARCHAR) || ' other surveys with a usable number it was '
-           || CASE WHEN s.lowest < 0.00001 THEN 'fewer than 1' ELSE with_commas(CAST(round(100000 * s.lowest) AS BIGINT)) END || ' to '
-           || with_commas(CAST(ceil(100000 * s.highest) AS BIGINT)) || '. A new law or a new way to count can explain that, and so can a mistake in the whole state.' AS evidence
-  FROM state_compared s
+         CASE WHEN s.voters < s.state_voters THEN 'The offices with a usable number, which have ' || CAST(floor(100 * s.voters / s.state_voters) AS INT) || ' percent of the state''s registered voters, together gave '
+              ELSE 'The state''s offices together gave ' END || with_commas(CAST(s.number AS BIGINT)) || ', which is '
+           || CASE WHEN s.per * s.share < 1 THEN 'fewer than 1' ELSE with_commas(CAST(round(s.per * s.share) AS BIGINT)) END
+           || ' for every ' || with_commas(s.per) || CASE WHEN s.voters < s.state_voters THEN ' of their' ELSE '' END || ' registered voters. In its ' || CAST(s.other_surveys AS VARCHAR) || ' other surveys with a usable number it was '
+           || CASE WHEN s.per * s.lowest < 1 THEN 'fewer than 1' ELSE with_commas(CAST(round(s.per * s.lowest) AS BIGINT)) END
+           || CASE WHEN round(s.per * s.lowest) = ceil(s.per * s.highest) THEN '' ELSE ' to ' || with_commas(CAST(ceil(s.per * s.highest) AS BIGINT)) END
+           || '. A new law or a new way to count can explain that, and so can a mistake in the whole state.' AS evidence
+  FROM state_rates s
   LEFT JOIN doubtful_numbers known ON known.eavs_row_id IS NULL AND known.question = s.question AND known."State_Abbr" = s."State_Abbr" AND CAST(known."Year" AS BIGINT) = s."Year"
   WHERE known.question IS NULL AND greatest(s.usual * s.voters, s.number) >= 200
     -- A question that a state had just begun to answer starts low.

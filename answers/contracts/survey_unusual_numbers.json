@@ -6,7 +6,7 @@
   "name": "Survey numbers that are unusual but not proven wrong",
   "status": "active",
   "description": {
-    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys, from the deaths in its county, from the state's own count of mail ballots, or from what the whole state reported in its other surveys, where nothing we found proves them wrong. We didn't take them out of any other table."
+    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys, from the deaths in its county, from the state's own count of mail ballots, or from what the whole state reported in its other surveys, where nothing we found proves them wrong. We didn't take them out of any other table. A whole state is compared only where the offices with a usable number have at least half of its registered voters."
   },
   "schema": [
     {

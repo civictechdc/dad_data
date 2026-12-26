@@ -1,0 +1,112 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_ways_of_voting",
+  "version": "1.0.0",
+  "name": "Voters by way of voting",
+  "status": "active",
+  "description": {
+    "purpose": "The voters of each office in one year by the way they voted, in one row. The check of odd offices reads it many times, so it is worked out once.",
+    "limitations": "Numbers that `survey_corrections` marks as wrong are empty, and the sum leaves them out."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_ways_of_voting",
+      "name": "survey_ways_of_voting",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_ways_of_voting.sql",
+            "from": [
+              "survey_unmarked_numbers"
+            ]
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_code",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's own code in the survey, or its name where it has none.",
+          "required": true
+        },
+        {
+          "name": "ballots",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "All voters who took part."
+        },
+        {
+          "name": "election_day",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Voters on Election Day."
+        },
+        {
+          "name": "early",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Early voters in person."
+        },
+        {
+          "name": "by_mail",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Voters by mail."
+        },
+        {
+          "name": "all_mail",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Voters in elections held by mail alone."
+        },
+        {
+          "name": "added",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "All ways of voting together, also provisional, military and overseas voters."
+        }
+      ]
+    }
+  ]
+}

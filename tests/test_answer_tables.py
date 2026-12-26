@@ -8,6 +8,7 @@ import types
 
 import duckdb
 import pandas as pd
+import pytest
 
 import answers
 
@@ -343,7 +344,34 @@ def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch)
         }
     )
     state = pd.DataFrame({"Year": [2020], "State_Abbr": ["AZ"], "in_person_turnout": [30.0]})
-    assert run["without_partial_counts"](state, survey)["in_person_turnout"].isna().all()
+    counts = {"in_person_turnout": "in_person_turnout"}
+    assert (
+        run["without_partial_counts"](state, survey, counts, 0.9)["in_person_turnout"].isna().all()
+    )
+
+
+@pytest.mark.parametrize(
+    ("offices", "kept"),
+    [
+        # Voters and rejected ballots of each office: one of two is too few, unless it answers for the whole state.
+        ([(100.0, 649.0), (900.0, None)], False),
+        ([(600.0, 649.0), (400.0, None)], True),
+        ([(None, 649.0), (900.0, None), (100.0, 1.0)], True),
+        ([(None, 1.0), (900.0, None), (100.0, 649.0)], False),
+    ],
+)
+def test_a_state_count_of_overseas_ballots_needs_half_of_the_voters(monkeypatch, offices, kept):
+    library = types.SimpleNamespace(table_function=lambda function: function)
+    monkeypatch.setitem(sys.modules, "docspec_function", library)
+    run = runpy.run_path(str(answers.ROOT / "functions" / "state_survey_ratios" / "run.py"))
+    survey = pd.DataFrame(offices, columns=["regist_tot", "rej_tot"]).assign(
+        Year=2024, State_Abbr="AL", turnout_tot=None
+    )
+    state = pd.DataFrame({"Year": [2024], "State_Abbr": ["AL"], "rej_tot_clean": [650.0]})
+    result = run["without_partial_counts"](
+        state, survey, run["OVERSEAS_COUNTS"], run["MIN_ANSWERED_OVERSEAS"]
+    )
+    assert result["rej_tot_clean"].notna().all() == kept
 
 
 def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
@@ -481,6 +509,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "prov_tot",
+            "remov_novote",
             "remov_death",
         )
     )
@@ -496,6 +526,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # 2010, for which there is no count, office 1 removed 500 dead voters and office 2 removed 390.
     # In 2012 office 3 removed 5.
     # In 2012 every office gave six times as many polling places, so only the whole state stands out.
+    # Five offices did the same with provisional ballots, too few to stand for the state, and seven with voters who didn't vote.
     # The state has twice the returned mail ballots of office 1 in 2014 and nearly the same in 2018.
     # In 2014 its count of office 3 is higher too, but there the voters by mail and in person make
     # up all ballots, so the state's file is off.
@@ -514,6 +545,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
           1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
           CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
+          CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
+          CASE WHEN o <= 7 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS remov_novote,
           CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
           {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
@@ -584,6 +617,18 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             (
                 "The state's offices together gave 14,868, which is 124 for every 100,000 registered voters. In its 6 other surveys "
                 "with a usable number it was 19 to 21. A new law or a new way to count can explain that, and so can a mistake in the whole state."
+            ),
+        ),
+        (
+            "state|2012|AL|remov_novote",
+            8400,
+            None,
+            None,
+            "state_far_from_other_surveys",
+            (
+                "The offices with a usable number, which have 58 percent of the state's registered voters, together gave 8,400, "
+                "which is 120 for every 100,000 of their registered voters. In its 6 other surveys "
+                "with a usable number it was 20. A new law or a new way to count can explain that, and so can a mistake in the whole state."
             ),
         ),
     ]

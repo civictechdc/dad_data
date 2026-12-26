@@ -83,7 +83,12 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
         CREATE TABLE survey_changed_values AS
           SELECT eavs_row_id, question, filed.number AS filed_number, survey_numbers.number, 'other_row' AS reason
           FROM survey_numbers JOIN filed USING (eavs_row_id, question) WHERE filed.number <> survey_numbers.number""")
-    for table in ("survey_usual_numbers", "survey_unmarked_numbers", *CHECKS):
+    for table in (
+        "survey_usual_numbers",
+        "survey_unmarked_numbers",
+        "survey_ways_of_voting",
+        *CHECKS,
+    ):
         con.execute(f"CREATE TABLE {table} AS {(HERE / f'{table}.sql').read_text()}")
     return con
 
