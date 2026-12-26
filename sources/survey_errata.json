@@ -1,0 +1,89 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_errata",
+  "version": "1.0.0",
+  "name": "Why survey numbers are marked as wrong",
+  "status": "active",
+  "description": {
+    "purpose": "The sentences that explain each error in the federal election survey, so that the numbers in them can be compared with the filed ones.",
+    "limitations": "Compares only the sums of registration forms. The pages and tables read the full list, answers/assets/upstream_errata.csv."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/civictechdc/dad_data/blob/main/answers/assets/upstream_errata.csv"
+    }
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "answers/assets/upstream_errata.csv",
+      "format": "csv",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_errata",
+      "name": "survey_errata",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {}
+        }
+      ],
+      "quality": [
+        {
+          "id": "sums_are_as_filed",
+          "description": "A sum of registration forms by kind or by source adds up all numbers that the office filed. One without the numbers that another error marks says so, next to the full one.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH pieces AS (SELECT erratum_id, unnest(string_to_array(evidence_summary, '); ')) AS piece FROM ${object} WHERE evidence_summary LIKE '%registration forms: %'), read AS (SELECT erratum_id, regexp_replace(piece, '^.*?([0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+): .*$', '\\1') AS place, regexp_replace(piece, '^.*[|][0-9A-Z_]+: ((new |duplicate |rejected )?registration forms): .*$', '\\1') AS forms, regexp_replace(piece, '^.* ([0-9,]*[0-9]) by kind.*$', '\\1') AS by_kind, regexp_replace(piece, '^.* ([0-9,]*[0-9]) by source.*$', '\\1') AS by_source FROM pieces WHERE regexp_like(piece, '[0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+: ((new |duplicate |rejected )?registration forms): [0-9,]+ in all')), told AS (SELECT erratum_id, place, forms, 'kind' AS list, CAST(replace(by_kind, ',', '') AS DOUBLE) AS number FROM read WHERE regexp_like(by_kind, '^[0-9,]+$') UNION ALL SELECT erratum_id, place, forms, 'source', CAST(replace(by_source, ',', '') AS DOUBLE) FROM read WHERE regexp_like(by_source, '^[0-9,]+$')), filed AS (SELECT concat_ws('|', split_part(part.eavs_row_id, '|', 1), split_part(part.eavs_row_id, '|', 2), split_part(part.eavs_row_id, '|', 3)) AS place, CASE lists.total WHEN 'reg_tot' THEN 'registration forms' WHEN 'reg_valid' THEN 'new registration forms' WHEN 'reg_dup' THEN 'duplicate registration forms' ELSE 'rejected registration forms' END AS forms, lists.list, part.eavs_row_id, sum(part.number) AS number FROM survey_lists lists JOIN survey_numbers part ON part.question = lists.question WHERE lists.total IN ('reg_tot', 'reg_valid', 'reg_dup', 'reg_rej') GROUP BY 1, 2, 3, 4) SELECT told.erratum_id, told.place, told.forms, told.list, told.number, max(filed.number) AS filed_number FROM told LEFT JOIN filed ON filed.place = told.place AND filed.forms = told.forms AND filed.list = told.list GROUP BY 1, 2, 3, 4, 5 HAVING count(CASE WHEN filed.number = told.number THEN 1 END) = 0) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "survey_lists",
+                  "survey_numbers"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "erratum_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The name of the error, as in corrections.csv.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "evidence_summary",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What shows that the numbers are wrong, with the numbers of each office.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

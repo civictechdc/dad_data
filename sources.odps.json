@@ -188,6 +188,7 @@
     {"name": "survey_counts", "contractId": "urn:dad-data:contract:survey_counts", "version": "1.0.0"},
     {"name": "survey_place_codes", "contractId": "urn:dad-data:contract:survey_place_codes", "version": "1.0.0"},
     {"name": "survey_corrections", "contractId": "urn:dad-data:contract:survey_corrections", "version": "1.0.0"},
+    {"name": "survey_errata", "contractId": "urn:dad-data:contract:survey_errata", "version": "1.0.0"},
     {"name": "survey_answers", "contractId": "urn:dad-data:contract:survey_answers", "version": "1.0.0"},
     {"name": "survey_limits", "contractId": "urn:dad-data:contract:survey_limits", "version": "1.0.0"},
     {"name": "survey_lists", "contractId": "urn:dad-data:contract:survey_lists", "version": "1.0.0"},
