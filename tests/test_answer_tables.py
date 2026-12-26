@@ -237,6 +237,16 @@ def test_state_rates_come_from_the_totals_shown():
     assert con.sql(rates).fetchall() == [(0.5, None, 0.35, None)]
 
 
+def test_the_states_own_count_of_ballots_goes_before_the_sum_of_its_offices():
+    con = answer_tables([*SMALL_AND_LARGE, {"place": "01005", "regist_tot": 50, "turnout_tot": 10}])
+    totals = "SELECT turnout_tot, round(turnout_rate, 6) FROM state_totals"
+    assert con.sql(totals).fetchall() == [(360, 0.342857)]
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", level, action, columns, correct_value)
+      VALUES (2022, 'AL', 'state_total', 'set', 'turnout_tot', 420)""")
+    con.execute(f"CREATE OR REPLACE TABLE state_totals AS {answer_sql('state_totals')}")
+    assert con.sql(totals).fetchall() == [(420, 0.4)]
+
+
 def test_poll_workers_that_follow_a_formula_are_no_count():
     sql = (answers.ROOT / "answers" / "tables" / "jurisdictions.sql").read_text()
     minimums = sql[sql.index("worker_ratios AS (") : sql.index("), placed AS (")]
