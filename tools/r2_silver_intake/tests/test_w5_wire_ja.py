@@ -96,9 +96,9 @@ def test_phase_a_routes_json_enr_and_json_tabular_ar_mo_vt_and_nulls(
             }
         }
     ).encode("utf-8")
-    ar_cfg = json.dumps({"appConfig": {"apiUrl": "https://results.enr.clarityelections.com/AR"}}).encode(
-        "utf-8"
-    )
+    ar_cfg = json.dumps(
+        {"appConfig": {"apiUrl": "https://results.enr.clarityelections.com/AR"}}
+    ).encode("utf-8")
     mo_full = json.dumps(
         {
             "FullDataFile": {
@@ -315,12 +315,16 @@ def test_phase_a_routes_json_enr_and_json_tabular_ar_mo_vt_and_nulls(
     assert len(df_enr.columns) == 24
     assert set(df_enr["state_abbr"]) == {"AR", "MO", "VT"}
     assert "vt_electionresults" in set(df_enr["vendor"])
-    _assert_receipt_provenance(json.loads(Path(f"{enr_pq}.sha256.json").read_text(encoding="utf-8")))
+    _assert_receipt_provenance(
+        json.loads(Path(f"{enr_pq}.sha256.json").read_text(encoding="utf-8"))
+    )
 
     tab_pqs = sorted((stage_dir / "silver" / "v1" / "tabular").glob("json_tab_*.parquet"))
     assert len(tab_pqs) == 2
     for tpq in tab_pqs:
-        _assert_receipt_provenance(json.loads(Path(f"{tpq}.sha256.json").read_text(encoding="utf-8")))
+        _assert_receipt_provenance(
+            json.loads(Path(f"{tpq}.sha256.json").read_text(encoding="utf-8"))
+        )
         tbl = pq.read_table(tpq)
         for col_name in ("notes", "note"):
             if col_name in tbl.column_names:
@@ -332,9 +336,7 @@ def test_phase_a_routes_json_enr_and_json_tabular_ar_mo_vt_and_nulls(
         require_documented_provenance=True,
     )
     assert audit["verdict"] == "PASS", audit
-    assert not any(
-        w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"]
-    )
+    assert not any(w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"])
 
 
 def test_phase_a_and_b_honor_superseded_skip_without_downloading(
@@ -351,8 +353,7 @@ def test_phase_a_and_b_honor_superseded_skip_without_downloading(
             raise AssertionError(f"Should not download superseded_skip key: {key}")
 
     nv_key1 = (
-        "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/"
-        "vivid_2026_ballot_and_turnout.json"
+        "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/vivid_2026_ballot_and_turnout.json"
     )
     nv_key2 = "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/turnout-seed.json"
     or_key = "raw/fetched-tier-bc/local_browser_harvest/or_socrata/or_8h6y_5uec.csv"
@@ -563,26 +564,9 @@ def test_phase_a_big_local_explosion_and_s1_remap_stamping(
         require_receipts=True,
         require_documented_provenance=True,
     )
-    # Audit must pass all provenance, schema, and null-masking gates (ignoring pre-merge
-    # S1-remap mislabel/state-swap gates in audit_silver_outputs.py owned by W5-Wire-Provenance).
-    non_s1_p0 = [
-        f
-        for f in audit["p0_failures"]
-        if not (
-            (
-                f.get("gate") == "mislabel_or_manual_quarantine_leak"
-                and set(f.get("keys") or ()).issubset({wy_remap_key})
-            )
-            or (
-                f.get("gate") == "geojson_wrong_state_swap"
-                and f.get("source_r2_key") == wy_remap_key
-            )
-        )
-    ]
-    assert non_s1_p0 == [], audit["p0_failures"]
-    assert not any(
-        w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"]
-    )
+    assert audit["p0_failure_count"] == 0, audit["p0_failures"]
+    assert audit["verdict"] == "PASS"
+    assert not any(w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"])
 
 
 def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
@@ -604,12 +588,18 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
     manual_key = next(iter(KNOWN_MANUAL_REVIEW_GATES))
 
     # Admission checks: remapped keys pass even under cvr_canonical/quarantine_mislabel routes.
-    assert classify_catalog_row_kind(
-        {"r2_key": sauk_key, "route": "cvr_canonical", "declared_ext": ".zip"}
-    ) == "zip"
-    assert classify_catalog_row_kind(
-        {"r2_key": oakland_key, "route": "cvr_canonical", "declared_ext": ".zip"}
-    ) == "zip"
+    assert (
+        classify_catalog_row_kind(
+            {"r2_key": sauk_key, "route": "cvr_canonical", "declared_ext": ".zip"}
+        )
+        == "zip"
+    )
+    assert (
+        classify_catalog_row_kind(
+            {"r2_key": oakland_key, "route": "cvr_canonical", "declared_ext": ".zip"}
+        )
+        == "zip"
+    )
     assert is_archive_row_admissible(
         {
             "r2_key": sauk_key,
@@ -632,28 +622,34 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
         extra_quarantine={},
         max_bytes=10_000_000,
     ) == (True, "")
-    assert is_archive_row_admissible(
-        {
-            "r2_key": unremapped_key,
-            "route": "unmapped",
-            "license_class": "open_academic_civic",
-            "quarantine_reason": "",
-            "stored_bytes": 1024,
-        },
-        extra_quarantine={},
-        max_bytes=10_000_000,
-    )[0] is False
-    assert is_archive_row_admissible(
-        {
-            "r2_key": manual_key,
-            "route": "unmapped",
-            "license_class": "open_academic_civic",
-            "quarantine_reason": "",
-            "stored_bytes": 1024,
-        },
-        extra_quarantine={},
-        max_bytes=10_000_000,
-    )[0] is False
+    assert (
+        is_archive_row_admissible(
+            {
+                "r2_key": unremapped_key,
+                "route": "unmapped",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000_000,
+        )[0]
+        is False
+    )
+    assert (
+        is_archive_row_admissible(
+            {
+                "r2_key": manual_key,
+                "route": "unmapped",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000_000,
+        )[0]
+        is False
+    )
 
     # Build a synthetic ES&S CVR ZIP for Sauk + macOS AppleDouble junk members.
     zip_buf = io.BytesIO()
@@ -729,22 +725,14 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
         require_receipts=True,
         require_documented_provenance=True,
     )
-    non_s1_p0 = [
-        f
-        for f in audit["p0_failures"]
-        if not (
-            f.get("gate") == "mislabel_or_manual_quarantine_leak"
-            and set(f.get("keys") or ()).issubset({sauk_key})
-        )
-    ]
-    assert non_s1_p0 == [], audit["p0_failures"]
+    assert audit["p0_failure_count"] == 0, audit["p0_failures"]
+    assert audit["verdict"] == "PASS"
 
 
 def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """WY Dem .tar.xz routes 04/ballots.json -> parse_wy_dem_ballots_json & skips ._*."""
+    """WY Dem .tar.xz routes 04/ballots.json -> real parse_wy_dem_ballots_json & skips ._*."""
     wy_key = "raw/fetched-tier-bc/wy/cvr_rcv_mirror/rcv_report_WY_dem_2020_04.tar.xz"
     ballots_payload = json.dumps(
         {
@@ -768,56 +756,6 @@ def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
             ti.size = len(data)
             tf.addfile(ti, io.BytesIO(data))
     tar_bytes = tar_path.read_bytes()
-
-    captured_calls: list[dict[str, Any]] = []
-
-    def _fake_parse_wy_dem_ballots_json(
-        raw_bytes: bytes,
-        *,
-        source_r2_key: str,
-        source_sha256: str = "",
-        source_trust: str = "unverified_third_party_mirror",
-    ) -> pd.DataFrame:
-        captured_calls.append(
-            {
-                "raw_bytes": raw_bytes,
-                "source_r2_key": source_r2_key,
-                "source_sha256": source_sha256,
-                "source_trust": source_trust,
-            }
-        )
-        obj = json.loads(raw_bytes.decode("utf-8"))
-        counts: dict[str, int] = {}
-        for b in obj["ballots"]:
-            if b["votes"]:
-                first_choice = b["votes"][0]
-                counts[first_choice] = counts.get(first_choice, 0) + 1
-        rows = [
-            {
-                "vendor_format": "wy_dem_ballots_json",
-                "source_r2_key": source_r2_key,
-                "source_sha256": source_sha256,
-                "source_trust": source_trust,
-                "reconciled_vs_official": False,
-                "jurisdiction_name": "WY",
-                "election_label": "2020P",
-                "precinct_name": "Statewide",
-                "ballot_type": "RCV",
-                "contest_name": "2020 Wyoming Democratic Presidential Caucus",
-                "selection_name": cand,
-                "party": "DEM",
-                "is_overvote": False,
-                "is_undervote": False,
-                "is_writein": False,
-                "votes": v,
-            }
-            for cand, v in sorted(counts.items())
-        ]
-        return pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
-
-    monkeypatch.setattr(
-        cvr_canonical, "parse_wy_dem_ballots_json", _fake_parse_wy_dem_ballots_json, raising=False
-    )
 
     stage_dir = tmp_path / "stage_wy"
     client = _MemR2Client({wy_key: tar_bytes})
@@ -844,19 +782,19 @@ def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
         min_free_gib=0.01,
     )
 
-    assert len(captured_calls) == 1
-    assert captured_calls[0]["raw_bytes"] == ballots_payload
-    assert captured_calls[0]["source_r2_key"] == wy_key
-    assert captured_calls[0]["source_sha256"] == _sha(tar_bytes)
-
     assert cat["summary"]["archives_processed"] == 1
     assert cat["summary"]["appledouble_members_skipped"] == 2
 
     cvr_pqs = list((stage_dir / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
     assert len(cvr_pqs) == 1
     df_cvr = pd.read_parquet(cvr_pqs[0])
-    assert int(df_cvr["votes"].sum()) == 3
-    assert set(df_cvr["selection_name"]) == {"Joe Biden", "Bernie Sanders"}
+    assert list(df_cvr.columns) == list(CVR_CANONICAL_COLUMNS)
+    assert set(df_cvr["vendor_format"]) == {"wy_rcv_ballots_json"}
+    assert int(df_cvr["votes"].sum()) == 5
+    rank1 = df_cvr[df_cvr["contest_name"].str.endswith("rcv_rank_1")]
+    assert int(rank1["votes"].sum()) == 3
+    assert set(rank1["selection_name"]) == {"Joe Biden", "Bernie Sanders"}
+    assert set(df_cvr["selection_name"]) == {"Joe Biden", "Bernie Sanders", "Elizabeth Warren"}
 
     rec = json.loads(Path(f"{cvr_pqs[0]}.sha256.json").read_text(encoding="utf-8"))
     _assert_receipt_provenance(rec)
@@ -868,6 +806,7 @@ def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
         require_documented_provenance=True,
     )
     assert audit["verdict"] == "PASS", audit
+    assert audit["p0_failure_count"] == 0
 
 
 def test_archives_big_local_zip_explodes_snapshots_and_nulls_blanks(
@@ -959,6 +898,4 @@ def test_archives_big_local_zip_explodes_snapshots_and_nulls_blanks(
         require_documented_provenance=True,
     )
     assert audit["verdict"] == "PASS", audit
-    assert not any(
-        w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"]
-    )
+    assert not any(w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"])

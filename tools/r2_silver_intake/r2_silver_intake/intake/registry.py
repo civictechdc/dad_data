@@ -122,7 +122,7 @@ _CLEARBALLOT_SIDECAR_RE = re.compile(
 )
 
 
-_PART_ARCHIVE_RE = re.compile(r"\.part(?:\d+|s\.json)$", re.IGNORECASE)
+_PART_ARCHIVE_RE = re.compile(r"\.part(?:\d+(?:\.|$)|s\.json$)", re.IGNORECASE)
 
 
 def _is_cvr_excluded_sidecar(r2_key_low: str) -> bool:
@@ -139,6 +139,10 @@ def _is_cvr_excluded_sidecar(r2_key_low: str) -> bool:
 
 _NAME_TOKEN_RE = re.compile(
     r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
+    re.IGNORECASE,
+)
+_CANDIDATE_REMAINDER_PII_RE = re.compile(
+    r"(^|_)(addr(?:ess)?|street|mail(?:ing)?|signature|res(?:idential)?|home)($|_)",
     re.IGNORECASE,
 )
 
@@ -177,7 +181,11 @@ def detect_pii_columns(
                 rem = re.sub(r"_+", "_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
                 if not (
                     rem
-                    and (_GLOBAL_PII_BLOCK_RE.search(rem) or _VOTER_AGG_PII_BLOCK_RE.search(rem))
+                    and (
+                        _GLOBAL_PII_BLOCK_RE.search(rem)
+                        or _VOTER_AGG_PII_BLOCK_RE.search(rem)
+                        or _CANDIDATE_REMAINDER_PII_RE.search(rem)
+                    )
                 ):
                     continue
             hits.append(str(raw))
@@ -340,7 +348,7 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                 or _str_field(r, "vendor_hint") in ("geojson", "geopackage")
                 or (
                     _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
-                    and _str_field(r, "detected_format") in ("", "sqlite", "binary", "gzip", "gpkg")
+                    and _str_field(r, "detected_format") in ("", "sqlite", "gpkg")
                 )
             ),
         ),

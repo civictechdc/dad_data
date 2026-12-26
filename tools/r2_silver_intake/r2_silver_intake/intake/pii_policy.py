@@ -161,6 +161,22 @@ _LAW_VOTERID_FLAG_RE = re.compile(
     re.IGNORECASE,
 )
 
+# State-policy / statutory compact dataset markers (e.g., Correlates of State Policy) where
+# ``driver_license_compact`` is a state-year interstate compact indicator (NEVER a personal DL).
+_STATE_POLICY_COMPACT_MARKERS: tuple[str, ...] = (
+    *_LAW_DATASET_MARKERS,
+    "cspp",
+    "correlates_state_policy",
+)
+_STATUTORY_DL_COMPACT_RE = re.compile(r"^driver_?s?_?license_?compact$", re.IGNORECASE)
+
+# Aggregate precinct election result dataset markers (e.g., Dataverse dzkgsj full_2016/2020/2024)
+# where exact column ``voter_reg`` alongside GEOID/PREC_ID1 and vote totals is registered voters.
+_AGG_PRECINCT_VOTER_REG_MARKERS: tuple[str, ...] = (
+    "dzkgsj",
+    "acad_dataverse_hidden_election_colls",
+)
+
 # Geographic / GIS / polling-location path markers where DistrictFullName / full_name are places.
 _GIS_OR_POLLING_MARKERS: tuple[str, ...] = (
     "gis",
@@ -268,7 +284,8 @@ _PUBLIC_EAVS_NVRA_STATS_MARKERS: tuple[str, ...] = (
     "5_a_covr_agency",
     "2024_gen_stats_report",
     "/nvra/",
-    "timeseries/",
+    "eac/timeseries/",
+    "eavs/timeseries/",
     "policy_survey/",
     "eavs_time_series",
     "policy_survey_time_series",
@@ -314,17 +331,17 @@ _BALLOT_CONTEST_HEADER_RE = re.compile(
 _AGG_METRIC_DISQUALIFY_RE = re.compile(
     r"(^|_)(first_?name|last_?name|middle_?name|full_?name|name|addr(?:ess)?|"
     r"ssn|dob|voter|owner|person|donor|filer|telephone|tel|email|e_?mail|"
-    r"cell|contact|user|ip|number)($|_)",
+    r"cell|contact|user|ip|number|num)($|_)",
     re.IGNORECASE,
 )
 _AGG_STAT_SUFFIX_PAT = (
-    r"(?:_(?:acs|cen|moe|est|pct|rate|cnt|num|total|home|homes|unit|units|"
+    r"(?:_(?:acs|cen|moe|est|pct|rate|cnt|total|home|homes|unit|units|"
     r"19\d\d|20\d\d|\d{2}_\d{2}))*"
 )
 _AGG_METRIC_BENIGN_COL_RE = re.compile(
     rf"^(?:"
     rf"(?:e|m|ep|mp|epl|f|pct|est|tot|cnt|share|prop)_mobile{_AGG_STAT_SUFFIX_PAT}|"
-    rf"(?:(?:pct|est|tot|cnt|num|share|prop|acs|cen|moe)_)?mobile_"
+    rf"(?:(?:pct|est|tot|cnt|share|prop|acs|cen|moe)_)?mobile_"
     rf"(?:acs|cen|moe|est|pct|rate|cnt|total|home|homes|unit|units){_AGG_STAT_SUFFIX_PAT}|"
     rf"(?:(?:acs|cen|moe|est|pct|tot|cnt)_)?phone_(?:response|return)(?:_rate)?"
     rf"{_AGG_STAT_SUFFIX_PAT}"
@@ -337,6 +354,10 @@ _AGG_METRIC_STEM_RE = re.compile(
 )
 _NAME_TOKEN_RE = re.compile(
     r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
+    re.IGNORECASE,
+)
+_CANDIDATE_REMAINDER_PII_RE = re.compile(
+    r"(^|_)(addr(?:ess)?|street|mail(?:ing)?|signature|res(?:idential)?|home)($|_)",
     re.IGNORECASE,
 )
 _NON_GIS_ONLY_CONTACT_RE = re.compile(r"(?:e_?mail|campaign_)", re.IGNORECASE)
@@ -440,6 +461,12 @@ def _match_hard_block_paths(
     return [pat for pat in HARD_BLOCK_PATH_PATTERNS if pat in hay]
 
 
+def _is_cdc_wonder_provisional_path(path_low: str) -> bool:
+    return "cdc_wonder" in path_low and (
+        "cdc_wonder/" in path_low or "provisional_county" in path_low
+    )
+
+
 def _is_agg_provisional_exempt(
     matched_hard_blocks: Sequence[str],
     *,
@@ -457,12 +484,15 @@ def _is_agg_provisional_exempt(
         if "provisional_" in al_low and not (
             "ri/provisional/" in al_low
             or "provisional_ballot_report" in al_low
+            or _is_cdc_wonder_provisional_path(al_low)
+            or (_is_cdc_wonder_provisional_path(r2_low) and "provisional_county" in al_low)
             or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in al_base)
         ):
             return False
     return (
         "ri/provisional/" in r2_low
         or "provisional_ballot_report" in r2_low
+        or _is_cdc_wonder_provisional_path(r2_low)
         or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
     )
 
@@ -631,13 +661,16 @@ def classify_pii_columns(
     eff_key = allowlist_key if allowlist_key is not None else r2_key
     hay = eff_key.lower() if allowlist_key is not None else f"{eff_key} {source_group}".lower()
     is_law_dataset = _has_any_marker(hay, _LAW_DATASET_MARKERS)
+    is_state_policy_compact = _has_any_marker(hay, _STATE_POLICY_COMPACT_MARKERS)
     is_gis_or_polling = _has_any_marker(hay, _GIS_OR_POLLING_MARKERS) or eff_key.lower().endswith(
         (".geojson", ".geojson.gz", ".esri.json", ".esri.json.gz", ".gpkg", ".gpkg.gz")
     )
     is_public_office_or_dir = _has_any_marker(hay, _PUBLIC_OFFICE_OR_DIR_MARKERS)
     is_clerk_office_dir = _has_any_marker(hay, _CLERK_OFFICE_DIR_MARKERS)
     is_public_candidate = _has_any_marker(hay, _PUBLIC_CANDIDATE_MARKERS)
-    is_eavs_nvra_stats = _has_any_marker(hay, _PUBLIC_EAVS_NVRA_STATS_MARKERS)
+    is_eavs_nvra_stats = _has_any_marker(hay, _PUBLIC_EAVS_NVRA_STATS_MARKERS) or (
+        "eavs" in hay and "timeseries" in hay
+    )
     is_policy_survey = _has_any_marker(hay, _POLICY_SURVEY_MARKERS)
     is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
 
@@ -646,6 +679,13 @@ def classify_pii_columns(
     drop_cols: list[str] = []
 
     norm_set = {norm for _, norm in norm_pairs}
+    has_precinct_geo_col = any(n == "geoid" or n.startswith("prec_id") for n in norm_set)
+    has_vote_total_col = any("votes" in n or "vote_" in n or n.endswith("_vote") for n in norm_set)
+    is_agg_precinct_voter_reg = (
+        _has_any_marker(hay, _AGG_PRECINCT_VOTER_REG_MARKERS)
+        and has_precinct_geo_col
+        and has_vote_total_col
+    )
     has_first_and_last = any(n in ("first_name", "firstname") for n in norm_set) and any(
         n in ("last_name", "lastname") for n in norm_set
     )
@@ -653,16 +693,19 @@ def classify_pii_columns(
         _HARD_REAL_PII_COL_RE.search(n)
         and not _EAVS_NVRA_DL_AGG_RE.match(n)
         and not (is_policy_survey and _POLICY_SURVEY_SSN_FLAG_RE.match(n))
+        and not (is_state_policy_compact and _STATUTORY_DL_COMPACT_RE.match(n))
+        and not (is_agg_precinct_voter_reg and n == "voter_reg")
         for n in norm_set
     ) or (not is_law_dataset and any(n == "voter_id" or n == "voterid" for n in norm_set))
-    # Fail-closed guard for EAVS/NVRA aggregate stats: disable allowance if ANY real personal
-    # identifier column (other than aggregate DL renewal/provisional count metrics or Policy
-    # Survey's statutory onlineregdoc_ssn flag) is present.
+    # Fail-closed guard for EAVS/NVRA aggregate stats & policy/precinct allowlists: disable
+    # allowance if ANY real personal identifier column is present.
     has_disqualifying_real_pii = (
         any(
             _HARD_REAL_PII_COL_RE.search(n)
             and not _EAVS_NVRA_DL_AGG_RE.match(n)
             and not (is_policy_survey and _POLICY_SURVEY_SSN_FLAG_RE.match(n))
+            and not (is_state_policy_compact and _STATUTORY_DL_COMPACT_RE.match(n))
+            and not (is_agg_precinct_voter_reg and n == "voter_reg")
             for n in norm_set
         )
         or ("voter_id" in norm_set)
@@ -689,6 +732,21 @@ def classify_pii_columns(
             and not has_disqualifying_real_pii
             and _POLICY_SURVEY_SSN_FLAG_RE.match(norm)
         ):
+            benign_cols.append(raw)
+            continue
+
+        # 3a-ter. Interstate Driver License Compact statutory indicator on state/policy datasets.
+        if (
+            is_state_policy_compact
+            and not has_disqualifying_real_pii
+            and _STATUTORY_DL_COMPACT_RE.match(norm)
+        ):
+            benign_cols.append(raw)
+            continue
+
+        # 3a-quater. Aggregate precinct registered-voter total ``voter_reg`` (exact column only,
+        # never ``voter_reg_num`` / ``voter_reg_id``, gated to aggregate precinct vote tables).
+        if is_agg_precinct_voter_reg and not has_disqualifying_real_pii and norm == "voter_reg":
             benign_cols.append(raw)
             continue
 
@@ -795,7 +853,13 @@ def classify_pii_columns(
             and _NAME_TOKEN_RE.search(norm)
         ):
             remainder = _MULTI_US_RE.sub("_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
-            if not (remainder and _is_pii_candidate("", remainder)):
+            if not (
+                remainder
+                and (
+                    _is_pii_candidate("", remainder)
+                    or _CANDIDATE_REMAINDER_PII_RE.search(remainder)
+                )
+            ):
                 benign_cols.append(raw)
                 continue
         if (
@@ -857,6 +921,7 @@ def _safe_silver_alias(col_norm: str, idx: int) -> str:
     """Rename an audited benign column header so it satisfies Silver's strict Parquet audit gate."""
     out = col_norm
     replacements: tuple[tuple[str, str], ...] = (
+        (r"^voter_?reg$", "registered_voters_total"),
         (r"voter_?id(?=$|_)", "voter_ident_policy"),
         (r"(^|_)ssn(\d*)(?=$|_)", r"\1ident_policy\2"),
         (r"full_?name\b", "label_name"),
