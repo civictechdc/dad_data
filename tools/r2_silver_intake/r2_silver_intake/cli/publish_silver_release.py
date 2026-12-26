@@ -40,6 +40,7 @@ from r2_silver_intake.cli import (
     verify_etag_and_size,
 )
 from r2_silver_intake.cli.audit_silver_outputs import (
+    _contains_silver_private,
     audit_silver_directory,
     check_schema_catalog_no_leaks,
 )
@@ -60,7 +61,7 @@ PRIVATE_ENCLAVE_CLASSIFICATION = "private_enclave_do_not_publish_public"
 PRE_NORMALIZED_SCHEMA_VERSION = "eavs_pre_normalized_parquets.v1"
 CLUSTER_INDEX_ADAPTER_ID = "cluster_index"
 CLUSTER_INDEX_PARSER_VERSION = "silver_cluster_index.v2"
-LIVE_RECEIPT_CAPTURE_MAX_BYTES = 512 * 1024
+LIVE_RECEIPT_CAPTURE_MAX_BYTES = 8 * 1024 * 1024
 DERIVED_FAMILY_NAMES: frozenset[str] = frozenset({"derived"})
 _SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
 _SEAL_KEY_RE = re.compile(r"^manifests/seals/silver_release\.(\d+)\.[^/]+\.seal\.json$")
@@ -433,8 +434,15 @@ def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
 def _is_table_artifact_documented(art: Mapping[str, Any], *, require_receipt: bool) -> list[str]:
     """Return list of missing mandatory provenance fields for one catalog table entry."""
     missing: list[str] = []
-    has_source = bool(art.get("raw_r2_keys") or art.get("source_urls"))
-    if not has_source:
+    raw_keys = art.get("raw_r2_keys")
+    src_urls = art.get("source_urls")
+    has_raw_keys = isinstance(raw_keys, list) and any(
+        isinstance(k, str) and k.strip() for k in raw_keys
+    )
+    has_src_urls = isinstance(src_urls, list) and any(
+        isinstance(u, str) and u.strip() for u in src_urls
+    )
+    if not (has_raw_keys or has_src_urls):
         missing.append("raw_r2_keys_or_source_urls")
     if require_receipt and not str(art.get("receipt_r2_key") or "").strip():
         missing.append("receipt_r2_key")
@@ -567,19 +575,34 @@ def _validate_pre_normalized_payload(
         if rk in seen_keys:
             raise ValueError(f"Duplicate pre_normalized_parquets r2_key in {label}: {rk!r}")
         seen_keys.add(rk)
+        for list_field in ("columns", "source_urls", "raw_r2_keys"):
+            raw_list = item.get(list_field)
+            if raw_list is not None and not isinstance(raw_list, list):
+                raise ValueError(
+                    f"Invalid {label}: entry {rk!r} field {list_field!r} must be a list, "
+                    f"got {type(raw_list).__name__}"
+                )
         entry: dict[str, Any] = {
             "r2_key": rk,
             "source_group": str(item.get("source_group") or ""),
             "row_count": int(item.get("row_count") or 0),
             "col_count": int(item.get("col_count") or 0),
-            "columns": [str(c) for c in (item.get("columns") or ())],
+            "columns": [str(c) for c in (item.get("columns") or [])],
             "parquet_bytes": int(item.get("parquet_bytes") or 0),
             "parquet_sha256": str(item.get("parquet_sha256") or ""),
             "parquet_md5": str(item.get("parquet_md5") or ""),
             "adapter_id": str(item.get("adapter_id") or ""),
             "parser_version": str(item.get("parser_version") or ""),
-            "source_urls": [str(u) for u in (item.get("source_urls") or ()) if str(u).strip()],
-            "raw_r2_keys": [str(k) for k in (item.get("raw_r2_keys") or ()) if str(k).strip()],
+            "source_urls": [
+                u.strip()
+                for u in (item.get("source_urls") or [])
+                if isinstance(u, str) and u.strip()
+            ],
+            "raw_r2_keys": [
+                k.strip()
+                for k in (item.get("raw_r2_keys") or [])
+                if isinstance(k, str) and k.strip()
+            ],
             "raw_input_sha256_count": int(item.get("raw_input_sha256_count") or 0),
             "trace_status": str(item.get("trace_status") or ""),
             "license_class": str(item.get("license_class") or ""),
@@ -593,6 +616,12 @@ def _validate_pre_normalized_payload(
             entry["source_slug"] = str(item["source_slug"])
         if item.get("disclosure_k_min_verified") is not None:
             entry["disclosure_k_min_verified"] = int(item["disclosure_k_min_verified"])
+        missing_prov = _is_table_artifact_documented(entry, require_receipt=False)
+        if missing_prov:
+            raise ValueError(
+                f"Invalid {label}: entry {rk!r} missing mandatory provenance fields: "
+                f"{','.join(missing_prov)}"
+            )
         cleaned_entries.append(entry)
 
     cleaned_entries.sort(key=lambda e: str(e["r2_key"]))
@@ -629,8 +658,61 @@ def _load_and_validate_pre_normalized_index(path: Path) -> dict[str, Any]:
 def _needs_live_receipt_hydration(art: Mapping[str, Any]) -> bool:
     has_adapter = bool(str(art.get("adapter_id") or "").strip())
     has_parser = bool(str(art.get("parser_version") or "").strip())
-    has_sources = bool(art.get("raw_r2_keys") or art.get("source_urls"))
+    raw_keys = art.get("raw_r2_keys")
+    src_urls = art.get("source_urls")
+    has_sources = (
+        isinstance(raw_keys, list) and any(isinstance(k, str) and k.strip() for k in raw_keys)
+    ) or (isinstance(src_urls, list) and any(isinstance(u, str) and u.strip() for u in src_urls))
     return not (has_adapter and has_parser and has_sources)
+
+
+def _merge_hydrated_lineage_nondestructive(
+    art_ref: dict[str, Any],
+    lin: Mapping[str, Any],
+) -> None:
+    """Merge hydrated receipt lineage into ``art_ref`` without clobbering existing values."""
+    str_fields = (
+        "adapter_id",
+        "parser_version",
+        "entity_grain",
+        "source_trust",
+        "promoted_from_enclave_sha256",
+        "remapped_from_r2_key",
+    )
+    for field_name in str_fields:
+        existing_str = str(art_ref.get(field_name) or "").strip()
+        new_str = str(lin.get(field_name) or "").strip()
+        if not existing_str:
+            if new_str or field_name not in art_ref or art_ref.get(field_name) is None:
+                art_ref[field_name] = new_str
+
+    existing_raw_keys = art_ref.get("raw_r2_keys")
+    has_existing_raw = isinstance(existing_raw_keys, list) and any(
+        isinstance(k, str) and k.strip() for k in existing_raw_keys
+    )
+    if not has_existing_raw:
+        art_ref["raw_r2_keys"] = list(lin.get("raw_r2_keys") or [])
+        art_ref["raw_r2_key_count"] = int(lin.get("raw_r2_key_count") or 0)
+        art_ref["raw_r2_keys_truncated"] = bool(lin.get("raw_r2_keys_truncated"))
+    else:
+        art_ref["raw_r2_key_count"] = max(
+            int(art_ref.get("raw_r2_key_count") or 0),
+            len(existing_raw_keys),
+        )
+        if "raw_r2_keys_truncated" not in art_ref:
+            art_ref["raw_r2_keys_truncated"] = bool(lin.get("raw_r2_keys_truncated"))
+
+    existing_urls = art_ref.get("source_urls")
+    has_existing_urls = isinstance(existing_urls, list) and any(
+        isinstance(u, str) and u.strip() for u in existing_urls
+    )
+    if not has_existing_urls:
+        art_ref["source_urls"] = list(lin.get("source_urls") or [])
+
+    art_ref["raw_input_sha256_count"] = max(
+        int(art_ref.get("raw_input_sha256_count") or 0),
+        int(lin.get("raw_input_sha256_count") or 0),
+    )
 
 
 def _merge_live_catalog_entries(
@@ -644,6 +726,7 @@ def _merge_live_catalog_entries(
     client: R2Client | None = None,
     bucket: str = DEFAULT_RAW_BUCKET,
     hydrate_workers: int = 8,
+    visibility: str = "public",
 ) -> list[str]:
     """Carry forward untouched verified live catalog artifacts, hydrating legacy receipts."""
     if live_catalog is None:
@@ -712,19 +795,32 @@ def _merge_live_catalog_entries(
         ) -> tuple[dict[str, Any], dict[str, Any] | None]:
             fam_name, ark_key, art_ref = item
             rec_key = str(art_ref.get("receipt_r2_key") or f"{ark_key}.sha256.json").strip()
-            if existing_objects and rec_key not in existing_objects:
+            rec_obj = existing_objects.get(rec_key) if existing_objects else None
+            if existing_objects and rec_obj is None:
                 return art_ref, None
-            try:
-                res = client.stream_verify_object(
-                    rec_key, capture_max_bytes=LIVE_RECEIPT_CAPTURE_MAX_BYTES
+            res = client.stream_verify_object(
+                rec_key,
+                expected_size=rec_obj.size if rec_obj is not None else None,
+                expected_etag=rec_obj.etag if rec_obj is not None else None,
+                capture_max_bytes=LIVE_RECEIPT_CAPTURE_MAX_BYTES,
+            )
+            if res.body is None:
+                raise RuntimeError(
+                    f"Live receipt {rec_key} exceeded {LIVE_RECEIPT_CAPTURE_MAX_BYTES} byte "
+                    f"capture bound (size={res.size})."
                 )
-                if res.body is None:
-                    return art_ref, None
-                loaded = json.loads(res.body.decode("utf-8"))
-                if not isinstance(loaded, dict):
-                    return art_ref, None
-            except Exception:
-                return art_ref, None
+            loaded = json.loads(res.body.decode("utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError(f"Live receipt {rec_key} is not a JSON object.")
+            rec_pq_sha = (
+                str(loaded.get("parquet_sha256") or loaded.get("sha256") or "").strip().lower()
+            )
+            art_pq_sha = str(art_ref.get("parquet_sha256") or "").strip().lower()
+            if rec_pq_sha and art_pq_sha and rec_pq_sha != art_pq_sha:
+                raise ValueError(
+                    f"Live receipt parquet_sha256 mismatch for {ark_key}: "
+                    f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
+                )
             lin = _extract_receipt_lineage_from_dict(
                 loaded,
                 silver_r2_key=ark_key,
@@ -742,11 +838,15 @@ def _merge_live_catalog_entries(
         for art_ref, lin in hydrated_pairs:
             if lin is None:
                 continue
-            for field_name, val in lin.items():
-                art_ref[field_name] = val
+            _merge_hydrated_lineage_nondestructive(art_ref, lin)
             if not art_ref.get("receipt_r2_key") and art_ref.get("silver_r2_key"):
                 art_ref["receipt_r2_key"] = f"{art_ref['silver_r2_key']}.sha256.json"
             assert_no_private_leaks(art_ref, label=f"hydrated:{art_ref.get('silver_r2_key')}")
+            if visibility == "public" and _contains_silver_private(art_ref):
+                raise ValueError(
+                    f"Refusing public live hydration with silver_private leak: "
+                    f"{art_ref.get('silver_r2_key')}"
+                )
 
     catalog["families"] = families
     if has_derived_section or derived_families:
@@ -1820,6 +1920,14 @@ def publish_silver_release(
             f"Refusing to publish schema_catalog.parquet with private leaks: {sc_leaks[:3]}"
         )
 
+    # 2b. Validate optional prune-keys & pre-normalized index BEFORE mutating disk.
+    explicit_prune_keys = _load_prune_keys_file(prune_keys_file, allowed_prefix="silver/v1/")
+    pre_normalized_payload: dict[str, Any] | None = (
+        _load_and_validate_pre_normalized_index(pre_normalized_index_path)
+        if pre_normalized_index_path is not None
+        else None
+    )
+
     # 3. Auto-shard oversized Parquets and rebuild family cluster indexes.
     sharding_report: dict[str, Any] = {
         "sharded_source_count": 0,
@@ -1858,12 +1966,6 @@ def publish_silver_release(
                 f"{(odcs_receipt.get('failures') or [])[:3]}"
             )
 
-    explicit_prune_keys = _load_prune_keys_file(prune_keys_file, allowed_prefix="silver/v1/")
-    pre_normalized_payload: dict[str, Any] | None = (
-        _load_and_validate_pre_normalized_index(pre_normalized_index_path)
-        if pre_normalized_index_path is not None
-        else None
-    )
     audit_for_catalog = inline_audit
 
     if dry_run:
@@ -1981,6 +2083,8 @@ def publish_silver_release(
             explicit_prune_keys=explicit_prune_keys,
             client=client,
             bucket=bucket,
+            hydrate_workers=workers,
+            visibility="public",
         )
 
     assert_catalog_provenance_complete(catalog)
@@ -2473,6 +2577,8 @@ def publish_silver_private_enclave(
             explicit_prune_keys=explicit_prune_keys,
             client=client,
             bucket=bucket,
+            hydrate_workers=workers,
+            visibility="private",
         )
     assert_catalog_provenance_complete(catalog)
     out_catalog_path.write_text(
