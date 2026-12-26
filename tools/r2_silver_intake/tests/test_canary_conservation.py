@@ -48,6 +48,9 @@ def _public_receipt(pq_path: Path, *, conservation: dict[str, Any] | None = None
         "receipt_version": "silver_receipt.v2",
         "visibility": "public",
         "artifact": pq_path.name,
+        "adapter_id": "tabular",
+        "parser_version": "tabular@2.0.0",
+        "source_urls": [f"r2://dad-spicygov-raw/raw/public/{pq_path.stem}.csv"],
         "silver_r2_key": f"silver/v1/tabular/{pq_path.name}",
         "raw_input_sha256": "a" * 64,
         "raw_sha256": "a" * 64,
@@ -66,6 +69,9 @@ def _private_receipt(
         "receipt_version": "silver_receipt.v2",
         "visibility": "private",
         "artifact": pq_path.name,
+        "adapter_id": "private_tabular",
+        "parser_version": "private_tabular@2.0.0",
+        "source_urls": [f"r2://dad-spicygov-raw/raw/restricted/{pq_path.stem}.csv"],
         "enclave_classification": enclave_classification,
         "silver_r2_key": silver_r2_key or f"silver_private/v1/tabular/{pq_path.name}",
         "raw_input_sha256": "b" * 64,
@@ -195,9 +201,123 @@ def test_audit_cli_exposes_visibility_and_require_receipts() -> None:
     )
     assert args.visibility == "private"
     assert args.require_receipts is True
+    assert args.require_documented_provenance is True
     default_args = parser.parse_args(["--silver-root", "silver/v1", "--out", "out.json"])
     assert default_args.visibility == "public"
     assert default_args.require_receipts is False
+    assert default_args.require_documented_provenance is True
+    opt_out = parser.parse_args(
+        ["--silver-root", "silver/v1", "--out", "out.json", "--no-require-documented-provenance"]
+    )
+    assert opt_out.require_documented_provenance is False
+    explicit_on = parser.parse_args(
+        ["--silver-root", "silver/v1", "--out", "out.json", "--require-documented-provenance"]
+    )
+    assert explicit_on.require_documented_provenance is True
+
+
+def test_default_documented_provenance_gate_covers_public_private_derived_and_cluster_index(
+    tmp_path: Path,
+) -> None:
+    # 1. Public receipt missing source_urls fails closed by default.
+    pub_root = tmp_path / "pub"
+    pub_pq = _write_pq(
+        pub_root / "tabular" / "no_url.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/public/a.csv", "county": "Wake", "votes": "10"}]),
+    )
+    bad_pub = _public_receipt(pub_pq)
+    bad_pub["source_urls"] = []
+    _write_receipt(pub_pq, bad_pub)
+    pub_res = audit_silver_directory(pub_root, visibility="public", require_receipts=True)
+    assert pub_res["verdict"] == "FAIL"
+    assert "receipt_missing_documented_provenance" in _gates(pub_res)
+
+    # Opt-out flag still bypasses provenance gate cleanly when explicitly requested.
+    pub_opt_out = audit_silver_directory(
+        pub_root,
+        visibility="public",
+        require_receipts=True,
+        require_documented_provenance=False,
+    )
+    assert pub_opt_out["verdict"] == "PASS", pub_opt_out["p0_failures"]
+
+    # 2. Private receipt missing adapter_id fails closed by default.
+    priv_root = tmp_path / "priv"
+    priv_pq = _write_pq(
+        priv_root / "tabular" / "vr.parquet",
+        pd.DataFrame([{"source_r2_key": "raw/restricted/vr.csv", "voter_id": "V1"}]),
+    )
+    bad_priv = _private_receipt(priv_pq)
+    bad_priv["adapter_id"] = ""
+    _write_receipt(priv_pq, bad_priv)
+    priv_res = audit_silver_directory(priv_root, visibility="private", require_receipts=True)
+    assert priv_res["verdict"] == "FAIL"
+    assert "receipt_missing_documented_provenance" in _gates(priv_res)
+
+    # 3. Derived receipt with top-level derived_from + source_urls passes Gate 2 by default.
+    der_root = tmp_path / "der"
+    der_pq = _write_pq(
+        der_root / "derived" / "agg.parquet",
+        pd.DataFrame([{"state": "GA", "ballots_cast": 25}]),
+    )
+    _write_receipt(
+        der_pq,
+        {
+            "receipt_version": "silver_receipt.v2",
+            "visibility": "public",
+            "artifact": der_pq.name,
+            "silver_r2_key": f"silver/v1/derived/{der_pq.name}",
+            "adapter_id": "derived_builder",
+            "parser_version": "derived@1.0.0",
+            "source_urls": ["r2://dad-spicygov-raw/raw/ga/eavs_2024.csv"],
+            "derived_from": ["silver/v1/tabular/ga_eavs.parquet"],
+            "asserted": False,
+            "disclosure_control": {
+                "k_min": 11,
+                "rule_registry": "derived_rules@1.0.0",
+                "suppressed_record_share": 0.0,
+            },
+        },
+    )
+    der_res = audit_silver_directory(der_root, visibility="public", require_receipts=True)
+    assert der_res["verdict"] == "PASS", der_res["p0_failures"]
+
+    # 4. Cluster index with manifests/schema_catalog.parquet passes; missing provenance fails.
+    idx_root = tmp_path / "idx"
+    idx_pq = _write_pq(
+        idx_root / "tabular" / "_tabular_cluster_index.parquet",
+        pd.DataFrame([{"cluster_id": "c1", "rows": 10}]),
+    )
+    _write_receipt(
+        idx_pq,
+        {
+            "receipt_version": "silver_receipt.v2",
+            "visibility": "public",
+            "artifact": idx_pq.name,
+            "silver_r2_key": "silver/v1/tabular/_tabular_cluster_index.parquet",
+            "adapter_id": "tabular_index",
+            "parser_version": "tabular_index@2.0.0",
+            "source_urls": ["r2://dad-spicygov-raw/manifests/schema_catalog.parquet"],
+        },
+    )
+    idx_ok = audit_silver_directory(idx_root, visibility="public", require_receipts=True)
+    assert idx_ok["verdict"] == "PASS", idx_ok["p0_failures"]
+
+    _write_receipt(
+        idx_pq,
+        {
+            "receipt_version": "silver_receipt.v2",
+            "visibility": "public",
+            "artifact": idx_pq.name,
+            "silver_r2_key": "silver/v1/tabular/_tabular_cluster_index.parquet",
+            "adapter_id": "tabular_index",
+            "parser_version": "tabular_index@2.0.0",
+            "source_urls": [],
+        },
+    )
+    idx_bad = audit_silver_directory(idx_root, visibility="public", require_receipts=True)
+    assert idx_bad["verdict"] == "FAIL"
+    assert "receipt_missing_documented_provenance" in _gates(idx_bad)
 
 
 def test_public_visibility_blocks_restricted_and_enclave_receipts(tmp_path: Path) -> None:

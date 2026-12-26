@@ -18,8 +18,11 @@ import pandas as pd
 import pytest
 
 from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_pdf_ocr import (
+    PDF_OCR_SUMMARY_R2_KEY,
+    PDF_OCR_TABLES_R2_KEY,
     build_parser,
     load_pdf_summary_frames,
     main,
@@ -752,8 +755,22 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     assert set(out_tbl["source_r2_key"].tolist()) == {"raw/co/audit_b.pdf", "raw/co/canvass_a.pdf"}
     assert list(stage_dir.glob("pdf_ocr_raw_*")) == []
 
-    # Passes full Silver blind audit with 0 P0 failures!
-    audit_receipt = audit_silver_directory(stage_dir / "silver" / "v1", sample_size=10, seed=42)
+    # Verify documented provenance fields on both staged OCR receipts.
+    for fname, expected_key in (
+        ("pdf_ocr_summary.parquet.sha256.json", PDF_OCR_SUMMARY_R2_KEY),
+        ("pdf_ocr_tables.parquet.sha256.json", PDF_OCR_TABLES_R2_KEY),
+    ):
+        rec = json.loads((out_dir / fname).read_text(encoding="utf-8"))
+        assert rec["adapter_id"] == "pdf_ocr"
+        assert rec["parser_version"] == adapter_parser_version("pdf_ocr")
+        assert rec["silver_r2_key"] == expected_key
+        assert rec["source_urls"]
+        assert rec["raw_sha256"]
+
+    # Passes full Silver blind audit with 0 P0 failures (including documented provenance gate)!
+    audit_receipt = audit_silver_directory(
+        stage_dir / "silver" / "v1", sample_size=10, seed=42, require_receipts=True
+    )
     assert audit_receipt["verdict"] == "PASS"
     assert audit_receipt["p0_failure_count"] == 0
 

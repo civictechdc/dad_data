@@ -585,6 +585,10 @@ def _write_tabular_with_receipt(
     sha = hashlib.sha256(raw).hexdigest()
     md5 = hashlib.md5(raw).hexdigest()
     rec: dict[str, Any] = {
+        "receipt_version": "silver_receipt.v2",
+        "visibility": "private" if enclave else "public",
+        "adapter_id": "private_tabular" if enclave else "tabular",
+        "parser_version": "private_tabular@2.0.0" if enclave else "tabular@2.0.0",
         "artifact": pq_path.name,
         "bytes": len(raw),
         "size_bytes": len(raw),
@@ -592,6 +596,7 @@ def _write_tabular_with_receipt(
         "parquet_sha256": sha,
         "md5": md5,
         "rows": len(df),
+        "source_urls": ["r2://dad-spicygov-raw/raw/id/results.csv"],
         "raw_sha256": {"raw/id/results.csv": "1" * 64},
         "silver_r2_key": f"{prefix}/tabular/{pq_path.name}",
         "extra_meta": {"source_group": pq_path.stem.split("__", 1)[0], "header_sig": "sig1"},

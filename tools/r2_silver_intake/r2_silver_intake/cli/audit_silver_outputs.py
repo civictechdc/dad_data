@@ -524,7 +524,7 @@ def _validate_receipt_payload(
     family: str,
     p0_failures: list[dict[str, Any]],
     p1_warnings: list[dict[str, Any]],
-    require_documented_provenance: bool = False,
+    require_documented_provenance: bool = True,
 ) -> None:
     """Validate receipt visibility, path leaks, conservation counts, and truncation gaps."""
     leak_hits = find_forbidden_tokens(receipt, path=f"$.receipt[{rel}]")
@@ -718,20 +718,43 @@ def _validate_receipt_payload(
                 }
             )
 
-    # Gate 2 fail-closed documented provenance completeness for non-index Parquets.
-    if not Path(rel).name.startswith("_"):
+    # Gate 2 fail-closed documented provenance completeness (public, private, derived & indexes).
+    rel_name = Path(rel).name
+    is_cluster_index = rel_name.endswith("_cluster_index.parquet")
+    if not rel_name.startswith("_") or is_cluster_index:
         missing_prov: list[str] = []
         if require_documented_provenance:
             raw_source_urls = receipt.get("source_urls")
-            has_source_urls = isinstance(raw_source_urls, list) and any(
-                isinstance(u, str) and bool(u.strip()) for u in raw_source_urls
+            clean_source_urls = (
+                [u.strip() for u in raw_source_urls if isinstance(u, str) and u.strip()]
+                if isinstance(raw_source_urls, list)
+                else []
             )
+            has_source_urls = bool(clean_source_urls)
             if not has_source_urls:
                 missing_prov.append("source_urls")
 
             raw_sha_val = receipt.get("raw_sha256")
             raw_in_sha_val = receipt.get("raw_input_sha256")
             em_keys = em.get("source_r2_keys")
+            has_derived_from = any(
+                (isinstance(v, str) and bool(v.strip()))
+                or (isinstance(v, Mapping) and bool(v))
+                or (
+                    isinstance(v, (list, tuple))
+                    and any(
+                        (isinstance(item, str) and bool(item.strip()))
+                        or (not isinstance(item, str) and bool(item))
+                        for item in v
+                    )
+                )
+                for v in (receipt.get("derived_from"), em.get("derived_from"))
+            )
+            has_cluster_catalog_ref = is_cluster_index and any(
+                u.endswith("/manifests/schema_catalog.parquet")
+                or u == "manifests/schema_catalog.parquet"
+                for u in clean_source_urls
+            )
             has_raw_lineage = (
                 (isinstance(raw_sha_val, Mapping) and bool(raw_sha_val))
                 or (isinstance(raw_sha_val, str) and bool(raw_sha_val.strip()))
@@ -742,7 +765,8 @@ def _validate_receipt_payload(
                     isinstance(em_keys, (list, tuple))
                     and any(isinstance(k, str) and bool(k.strip()) for k in em_keys)
                 )
-                or bool(em.get("derived_from"))
+                or has_derived_from
+                or has_cluster_catalog_ref
                 or bool(str(receipt.get("promoted_from_enclave_sha256") or "").strip())
                 or bool(str(em.get("promoted_from_enclave_sha256") or "").strip())
             )
@@ -807,7 +831,7 @@ def _audit_parquet_receipt(
     parquet_source_keys: set[str],
     overrides: Sequence[IntakeOverride],
     p0_failures: list[dict[str, Any]],
-    require_documented_provenance: bool = False,
+    require_documented_provenance: bool = True,
 ) -> None:
     """Compatibility wrapper for direct receipt audit callers."""
     receipt, emitted_private_leak = _load_receipt_payload(
@@ -1804,7 +1828,7 @@ def _inspect_one_parquet(
     ext_mismatch_keys: set[str],
     overrides: Sequence[IntakeOverride],
     seed: int,
-    require_documented_provenance: bool = False,
+    require_documented_provenance: bool = True,
 ) -> dict[str, Any]:
     """Run all file-level rules on one Parquet using O(1) metadata + 5-row peek."""
     rel = pq_path.relative_to(silver_root).as_posix()
@@ -2095,7 +2119,7 @@ def audit_silver_directory(
     seed: int = 42,
     visibility: AuditVisibility = "public",
     require_receipts: bool = False,
-    require_documented_provenance: bool = False,
+    require_documented_provenance: bool = True,
     workers: int = 8,
 ) -> dict[str, Any]:
     """Run all 8 fail-closed invariant rules + stratified blind sample in parallel."""
@@ -2243,7 +2267,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--visibility", choices=("public", "private"), default="public")
     p.add_argument("--require-receipts", action="store_true")
-    p.add_argument("--require-documented-provenance", action="store_true")
+    p.add_argument(
+        "--require-documented-provenance",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Require documented provenance fields in receipts (default: enabled).",
+    )
     p.add_argument("--workers", type=int, default=8)
     return p
 

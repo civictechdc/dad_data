@@ -273,6 +273,8 @@ def test_b1_odcs_and_audit_binary_selection_collapse_gate(tmp_path: Path) -> Non
         source_urls=["r2://bucket/raw/nj/collapsed.csv"],
         entity_grain="voter_aggregate",
         raw_sha256={"raw/nj/collapsed.csv": "b" * 64},
+        adapter_id="cvr_canonical",
+        parser_version="cvr_canonical@2.0.0",
     )
     audit = audit_silver_directory(silver_root)
     assert audit["verdict"] == "FAIL"
@@ -308,6 +310,8 @@ def test_m1_sparse_out_of_us_coords_warning_and_receipt(
         source_urls=["r2://bucket/raw/co/precincts.geojson"],
         entity_grain="public_facility",
         raw_sha256={"raw/co/precincts.geojson": "a" * 64},
+        adapter_id="geojson",
+        parser_version="geojson@2.0.0",
     )
     audit = audit_silver_directory(silver_root)
     assert audit["verdict"] == "PASS"
@@ -758,6 +762,8 @@ def test_r1_yes_no_measures_and_floor_boundary_parity(tmp_path: Path) -> None:
         source_urls=["r2://bucket/raw/nj/boundary.csv"],
         entity_grain="voter_aggregate",
         raw_sha256={"raw/nj/boundary.csv": "b" * 64, "raw/nj/yesno.csv": "c" * 64},
+        adapter_id="cvr_canonical",
+        parser_version="cvr_canonical@2.0.0",
     )
     audit = audit_silver_directory(silver_root)
     bin_fails = [f for f in audit["p0_failures"] if f["gate"] == "cvr_binary_selection_collapse"]

@@ -237,6 +237,8 @@ def _write_tabular_with_receipt(root: Path, filename: str, df: pd.DataFrame) -> 
     rec = {
         "receipt_version": "silver_receipt.v2",
         "visibility": "public",
+        "adapter_id": "tabular",
+        "parser_version": "tabular@2.0.0",
         "artifact": pq_path.name,
         "silver_r2_key": f"silver/v1/tabular/{pq_path.name}",
         "bytes": len(raw),
@@ -246,6 +248,7 @@ def _write_tabular_with_receipt(root: Path, filename: str, df: pd.DataFrame) -> 
         "md5": md5,
         "rows": len(df),
         "row_count": len(df),
+        "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/results.csv"],
         "raw_sha256": {"raw/id/results.csv": "2" * 64},
         "extra_meta": {"source_group": pq_path.stem.split("__", 1)[0], "header_sig": "sig1"},
     }
@@ -465,6 +468,8 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
         ok_pq,
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_clean_key}"],
         raw_sha256={restricted_clean_key: "a" * 64},
+        adapter_id="h1_promoter",
+        parser_version="h1_promoter@1.0.0",
         extra_meta={"promoted_from_enclave_sha256": valid_sha},
     )
     ok_audit = audit_silver_directory(
@@ -484,6 +489,8 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
         unprom_pq,
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_clean_key}"],
         raw_sha256={restricted_clean_key: "a" * 64},
+        adapter_id="h1_promoter",
+        parser_version="h1_promoter@1.0.0",
     )
     unprom_audit = audit_silver_directory(
         unprom_root, schema_catalog_path=sc_path, require_receipts=True, workers=1
@@ -502,6 +509,8 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
         bad_sha_pq,
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_clean_key}"],
         raw_sha256={restricted_clean_key: "a" * 64},
+        adapter_id="h1_promoter",
+        parser_version="h1_promoter@1.0.0",
         extra_meta={"promoted_from_enclave_sha256": valid_sha.upper()},
     )
     bad_sha_audit = audit_silver_directory(
@@ -549,6 +558,8 @@ def test_h1_promoted_zero_pii_admitted_and_unpromoted_or_pii_blocked(tmp_path: P
         vf_pq,
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_voter_key}"],
         raw_sha256={restricted_voter_key: "b" * 64},
+        adapter_id="h1_promoter",
+        parser_version="h1_promoter@1.0.0",
         extra_meta={"promoted_from_enclave_sha256": valid_sha},
     )
     vf_audit = audit_silver_directory(
@@ -1078,6 +1089,8 @@ def test_gate6_uint64_above_int64_max_and_stricter_k_min_threshold(tmp_path: Pat
             {
                 "receipt_version": "silver_receipt.v2",
                 "visibility": "public",
+                "adapter_id": "derived_builder",
+                "parser_version": "derived@1.0.0",
                 "artifact": ok_u64_pq.name,
                 "silver_r2_key": f"silver/v1/derived/{ok_u64_pq.name}",
                 "bytes": len(raw),
@@ -1093,6 +1106,7 @@ def test_gate6_uint64_above_int64_max_and_stricter_k_min_threshold(tmp_path: Pat
                     "rule_registry": "derived_rules@1.0.0",
                     "suppressed_record_share": 0.0,
                 },
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/ga/eavs_2024.csv"],
                 "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
             }
         ),
@@ -1122,6 +1136,8 @@ def test_gate6_uint64_above_int64_max_and_stricter_k_min_threshold(tmp_path: Pat
             {
                 "receipt_version": "silver_receipt.v2",
                 "visibility": "public",
+                "adapter_id": "derived_builder",
+                "parser_version": "derived@1.0.0",
                 "artifact": bad_u64_pq.name,
                 "silver_r2_key": f"silver/v1/derived/{bad_u64_pq.name}",
                 "bytes": len(raw2),
@@ -1137,6 +1153,7 @@ def test_gate6_uint64_above_int64_max_and_stricter_k_min_threshold(tmp_path: Pat
                     "rule_registry": "derived_rules@1.0.0",
                     "suppressed_record_share": 0.0,
                 },
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/ga/eavs_2024.csv"],
                 "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
             }
         ),
@@ -1204,6 +1221,8 @@ def test_finding4_trailing_newline_sha_strict_asserted_and_conflicting_metadata(
         nl_pq,
         source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{restricted_key}"],
         raw_sha256={restricted_key: "a" * 64},
+        adapter_id="h1_promoter",
+        parser_version="h1_promoter@1.0.0",
         extra_meta={"promoted_from_enclave_sha256": valid_sha + "\n"},
     )
     nl_audit = audit_silver_directory(
@@ -1286,6 +1305,8 @@ def test_polish_dict_encoded_string_leak_and_future_derived_family_merge(tmp_pat
             {
                 "receipt_version": "silver_receipt.v2",
                 "visibility": "public",
+                "adapter_id": "derived_builder",
+                "parser_version": "derived@1.0.0",
                 "artifact": dict_pq.name,
                 "silver_r2_key": f"silver/v1/derived/{dict_pq.name}",
                 "bytes": len(raw),
@@ -1301,6 +1322,7 @@ def test_polish_dict_encoded_string_leak_and_future_derived_family_merge(tmp_pat
                     "rule_registry": "derived_rules@1.0.0",
                     "suppressed_record_share": 0.0,
                 },
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/ga/eavs_2024.csv"],
                 "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
             }
         ),
