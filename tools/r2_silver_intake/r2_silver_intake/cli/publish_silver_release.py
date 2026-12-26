@@ -57,6 +57,7 @@ from r2_silver_intake.intake.writers import write_silver_parquet
 DEFAULT_SHARD_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_SHARD_TARGET_BYTES = 135 * 1024 * 1024
 PRIVATE_ENCLAVE_CLASSIFICATION = "private_enclave_do_not_publish_public"
+PRE_NORMALIZED_SCHEMA_VERSION = "eavs_pre_normalized_parquets.v1"
 DERIVED_FAMILY_NAMES: frozenset[str] = frozenset({"derived"})
 _SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
 _SEAL_KEY_RE = re.compile(r"^manifests/seals/silver_release\.(\d+)\.[^/]+\.seal\.json$")
@@ -411,7 +412,97 @@ def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
         summary["derived_silver_parquets"] = derived_parquets
         summary["derived_silver_rows"] = derived_rows
         summary["derived_silver_bytes"] = derived_bytes
+    pre_norm = catalog.get("pre_normalized_parquets")
+    if isinstance(pre_norm, Mapping):
+        pre_entries = pre_norm.get("entries") or ()
+        summary["pre_normalized_parquet_count"] = len(pre_entries)
+        summary["pre_normalized_row_count"] = sum(
+            int(e.get("row_count") or 0) for e in pre_entries if isinstance(e, Mapping)
+        )
+        summary["pre_normalized_bytes"] = sum(
+            int(e.get("parquet_bytes") or 0) for e in pre_entries if isinstance(e, Mapping)
+        )
     catalog["summary"] = summary
+
+
+def _validate_pre_normalized_payload(
+    raw_doc: Any,
+    *,
+    label: str = "pre_normalized_parquets.v1.json",
+) -> dict[str, Any]:
+    """Validate and normalize ``eavs_pre_normalized_parquets.v1`` for Ring-0 catalog inclusion."""
+    if not isinstance(raw_doc, Mapping):
+        raise ValueError(f"Invalid {label}: expected a JSON object.")
+    schema_ver = str(raw_doc.get("schema_version") or "").strip()
+    if schema_ver != PRE_NORMALIZED_SCHEMA_VERSION:
+        raise ValueError(
+            f"Invalid {label}: schema_version={schema_ver!r} != {PRE_NORMALIZED_SCHEMA_VERSION!r}"
+        )
+    assert_no_private_leaks(raw_doc, label=label)
+
+    raw_entries = raw_doc.get("entries") if "entries" in raw_doc else raw_doc.get("admitted")
+    if not isinstance(raw_entries, list):
+        raise ValueError(f"Invalid {label}: expected 'admitted' or 'entries' list.")
+
+    cleaned_entries: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for item in raw_entries:
+        if not isinstance(item, Mapping):
+            raise ValueError(f"Invalid {label}: entry must be an object.")
+        rk = str(item.get("r2_key") or "").strip()
+        if not rk:
+            raise ValueError(f"Invalid {label}: entry missing r2_key.")
+        if rk.startswith(("silver/v1/", "silver_private/")) or "silver_private" in rk.lower():
+            raise ValueError(
+                f"Refusing to attach pre_normalized_parquets key {rk!r} inside {label}: "
+                "must stay outside silver/v1/ and silver_private/ namespaces."
+            )
+        if rk in seen_keys:
+            raise ValueError(f"Duplicate pre_normalized_parquets r2_key in {label}: {rk!r}")
+        seen_keys.add(rk)
+        entry: dict[str, Any] = {
+            "r2_key": rk,
+            "source_group": str(item.get("source_group") or ""),
+            "row_count": int(item.get("row_count") or 0),
+            "col_count": int(item.get("col_count") or 0),
+            "columns": [str(c) for c in (item.get("columns") or ())],
+            "parquet_bytes": int(item.get("parquet_bytes") or 0),
+            "parquet_sha256": str(item.get("parquet_sha256") or ""),
+            "parquet_md5": str(item.get("parquet_md5") or ""),
+        }
+        if item.get("disclosure_k_min_verified") is not None:
+            entry["disclosure_k_min_verified"] = int(item["disclosure_k_min_verified"])
+        cleaned_entries.append(entry)
+
+    cleaned_entries.sort(key=lambda e: str(e["r2_key"]))
+    raw_summary = raw_doc.get("summary") if isinstance(raw_doc.get("summary"), Mapping) else {}
+    raw_excl_by = raw_summary.get("excluded_by_reason")
+    excluded_by_reason = (
+        {str(k): int(v) for k, v in sorted(raw_excl_by.items())}
+        if isinstance(raw_excl_by, Mapping)
+        else {}
+    )
+    normalized: dict[str, Any] = {
+        "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+        "generated_at_utc": str(raw_doc.get("generated_at_utc") or ""),
+        "summary": {
+            "admitted_count": len(cleaned_entries),
+            "admitted_rows": sum(int(e["row_count"]) for e in cleaned_entries),
+            "admitted_bytes": sum(int(e["parquet_bytes"]) for e in cleaned_entries),
+            "excluded_count": int(raw_summary.get("excluded_count") or 0),
+            "excluded_by_reason": excluded_by_reason,
+        },
+        "entries": cleaned_entries,
+    }
+    assert_no_private_leaks(normalized, label=label)
+    if "silver_private" in json.dumps(normalized).lower():
+        raise ValueError(f"Refusing to attach {label}: silver_private token detected.")
+    return normalized
+
+
+def _load_and_validate_pre_normalized_index(path: Path) -> dict[str, Any]:
+    raw_doc = json.loads(path.read_text(encoding="utf-8"))
+    return _validate_pre_normalized_payload(raw_doc, label=path.name)
 
 
 def _merge_live_catalog_entries(
@@ -1216,6 +1307,7 @@ def build_final_silver_catalog(
     schema_catalog_path: Path,
     audit_receipt: dict[str, Any],
     odcs_receipt: dict[str, Any] | None = None,
+    pre_normalized_parquets: dict[str, Any] | None = None,
     wave_catalogs: Sequence[Path] = (),
     bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
@@ -1339,6 +1431,18 @@ def build_final_silver_catalog(
                 (odcs_receipt.get("ddk_conformance") or {}).get("decision") or ""
             ),
         }
+    if pre_normalized_parquets is not None:
+        validated_pre = _validate_pre_normalized_payload(
+            pre_normalized_parquets, label="silver_catalog.pre_normalized_parquets"
+        )
+        catalog["pre_normalized_parquets"] = validated_pre
+        catalog["summary"]["pre_normalized_parquet_count"] = int(
+            validated_pre["summary"]["admitted_count"]
+        )
+        catalog["summary"]["pre_normalized_row_count"] = int(
+            validated_pre["summary"]["admitted_rows"]
+        )
+        catalog["summary"]["pre_normalized_bytes"] = int(validated_pre["summary"]["admitted_bytes"])
     assert_no_private_leaks(catalog, label="silver_catalog.v1.json")
     return catalog
 
@@ -1352,6 +1456,7 @@ def publish_silver_release(
     out_catalog_path: Path,
     client: R2Client,
     invalid_audit_path: Path | None = None,
+    pre_normalized_index_path: Path | None = None,
     wave_catalogs: Sequence[Path] = (),
     workers: int = 4,
     dry_run: bool = False,
@@ -1430,6 +1535,11 @@ def publish_silver_release(
             )
 
     explicit_prune_keys = _load_prune_keys_file(prune_keys_file, allowed_prefix="silver/v1/")
+    pre_normalized_payload: dict[str, Any] | None = (
+        _load_and_validate_pre_normalized_index(pre_normalized_index_path)
+        if pre_normalized_index_path is not None
+        else None
+    )
     audit_for_catalog = inline_audit
 
     if dry_run:
@@ -1438,6 +1548,7 @@ def publish_silver_release(
             schema_catalog_path=schema_catalog_path,
             audit_receipt=audit_for_catalog,
             odcs_receipt=odcs_receipt,
+            pre_normalized_parquets=pre_normalized_payload,
             wave_catalogs=wave_catalogs,
             bucket=bucket,
         )
@@ -1513,11 +1624,24 @@ def publish_silver_release(
 
     release_ordinal = _compute_next_release_ordinal(pre_manifests, live_catalog)
 
+    effective_pre_normalized = pre_normalized_payload
+    if (
+        effective_pre_normalized is None
+        and merge_live
+        and isinstance(live_catalog, Mapping)
+        and live_catalog.get("pre_normalized_parquets") is not None
+    ):
+        effective_pre_normalized = _validate_pre_normalized_payload(
+            live_catalog["pre_normalized_parquets"],
+            label="live_catalog.pre_normalized_parquets",
+        )
+
     catalog = build_final_silver_catalog(
         silver_v1_root,
         schema_catalog_path=schema_catalog_path,
         audit_receipt=audit_for_catalog,
         odcs_receipt=odcs_receipt,
+        pre_normalized_parquets=effective_pre_normalized,
         wave_catalogs=wave_catalogs,
         bucket=bucket,
     )
@@ -2166,6 +2290,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--silver-private-root", type=Path, default=None)
     p.add_argument("--out-private-catalog", type=Path, default=None)
     p.add_argument("--invalid-audit", type=Path, default=None)
+    p.add_argument("--pre-normalized-index", type=Path, default=None)
     p.add_argument("--wave-catalog", type=Path, action="append", default=[])
     p.add_argument("--env-file", type=Path, default=None)
     p.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
@@ -2201,6 +2326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_catalog_path=args.out_catalog,
         client=client,
         invalid_audit_path=args.invalid_audit,
+        pre_normalized_index_path=args.pre_normalized_index,
         wave_catalogs=args.wave_catalog,
         workers=args.workers,
         dry_run=args.dry_run,
