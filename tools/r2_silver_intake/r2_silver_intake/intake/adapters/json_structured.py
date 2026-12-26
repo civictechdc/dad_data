@@ -2224,7 +2224,8 @@ def _extract_tabular_records(
     obj: Any, *, drop_norm: frozenset[str], _depth: int = 0
 ) -> tuple[list[str], list[dict[str, Any]], bool]:
     """Extract ``(columns, rows, used_fallback)`` from Census, BEA, HUD, FVAP, TopoJSON, or JSON."""
-    # 1. Census API array-of-arrays: [["NAME", "B01001_001E"], ["Alabama", "5024279"], ...]
+    # 1. Census API / Wayback CDX array-of-arrays:
+    #    [["NAME", "B01001_001E"], ["Alabama", "5024279"], ...] or headerless rows.
     if (
         isinstance(obj, list)
         and len(obj) >= 2
@@ -2232,9 +2233,18 @@ def _extract_tabular_records(
         and obj[0]
         and all(isinstance(h, str) and h.strip() for h in obj[0])
     ):
+        from r2_silver_intake.intake.adapters.tabular import is_headerless_first_row
+
         headers = [str(h).strip() for h in obj[0]]
+        row1 = [str(c) for c in obj[1]] if len(obj) > 1 and isinstance(obj[1], list) else None
+        if is_headerless_first_row(headers, row1=row1):
+            max_w = max((len(r) for r in obj if isinstance(r, list)), default=len(headers))
+            headers = [f"col_{i}" for i in range(max_w)]
+            data_rows = obj
+        else:
+            data_rows = obj[1:]
         rows: list[dict[str, Any]] = []
-        for raw_row in obj[1:]:
+        for raw_row in data_rows:
             if not isinstance(raw_row, list):
                 continue
             row_dict = {
