@@ -29,17 +29,19 @@ def without_partial_counts(result, survey, counts, enough):
     """Leaves out a state's count when the offices that gave it hold too few of its voters."""
     voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1).fillna(0)
     states = [survey[key] for key in KEYS]
+    # North Dakota has no registration, so there this says nothing about an office.
+    registered = survey["regist_tot"].astype("float64").fillna(0)
+    for_others = (registered == 0) & (registered.groupby(states).transform("sum") > 0)
     for name, question in counts.items():
         if question not in survey:
             continue
         answered = survey[question].notna()
         share = voters.where(answered, 0).groupby(states).sum() / voters.groupby(states).sum()
         # A state without any count of voters can't be judged, and neither can one where an office without
-        # voters of its own gives most of the count, as Maine's does for voters overseas.
+        # registered voters of its own gives most of the count, as Maine's does for voters overseas.
+        # In some years it files their ballots as its turnout, so the turnout doesn't tell it apart.
         given = survey[question].astype("float64").fillna(0)
-        for_all = (
-            given.where(voters == 0, 0).groupby(states).sum() * 2 > given.groupby(states).sum()
-        )
+        for_all = given.where(for_others, 0).groupby(states).sum() * 2 > given.groupby(states).sum()
         behind = pd.Series(
             pd.MultiIndex.from_frame(result[KEYS]).map(share.where(~for_all)), index=result.index
         ).fillna(1)
