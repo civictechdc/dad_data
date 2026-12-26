@@ -1150,7 +1150,7 @@ def _check_enr_family(ctx: ParquetInspectContext) -> None:
 
 
 _CVR_HEADER_PREC_TOKENS: frozenset[str] = frozenset(
-    {"precinct", "precinct name", "precinctportion", "precinct portion"}
+    {"precinct", "precinct name", "precinctname", "precinctportion", "precinct portion"}
 )
 _CVR_HEADER_BTYPE_TOKENS: frozenset[str] = frozenset(
     {

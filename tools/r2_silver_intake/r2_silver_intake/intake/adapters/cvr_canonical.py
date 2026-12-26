@@ -473,7 +473,7 @@ def _normalize_cvr_mark_value(val: str) -> str:
 
 def is_cvr_meta_column(name: str) -> bool:
     """Return True when a CVR header column is ballot/scanner metadata rather than a contest."""
-    cleaned = re.sub(r"\s+", " ", _strip_redacted_suffix(name)).lower()
+    cleaned = re.sub(r"\s+", " ", _strip_redacted_suffix((name or "").lstrip("\ufeff"))).lower()
     if not cleaned:
         return True
     if cleaned in _META_COLS:
@@ -3756,6 +3756,9 @@ def _extract_verifier_json_objects(lines: Iterable[str]) -> Iterator[dict[str, A
             ):
                 yield from _unwrap_graphql_envelope(data_env)
                 return
+            if any(k in first_obj for k in ("ballots", "castVoteRecords", "event")):
+                yield from _unwrap_graphql_envelope(first_obj)
+                return
             yield first_obj
             for raw in it:
                 s = raw.strip()
@@ -3833,11 +3836,12 @@ def aggregate_macomb_jsonl_cvr(
     cand_names: dict[tuple[str, str], tuple[str, bool, str]] = {}
     eff_label = election_label
     eff_jur = jurisdiction_name
+    civera_jur_resolved = False
     is_civera = False
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
 
     def _register_header(obj: Mapping[str, Any], *, civera_meta: bool) -> None:
-        nonlocal eff_label, eff_jur, is_civera
+        nonlocal eff_label, eff_jur, civera_jur_resolved, is_civera
         if civera_meta:
             is_civera = True
         if not eff_label:
@@ -3853,8 +3857,12 @@ def aggregate_macomb_jsonl_cvr(
             st = str(obj.get("state") or "").strip().upper()
             if cnty and st:
                 eff_jur = f"{cnty} County, {st}"
+                civera_jur_resolved = True
             elif cnty or st:
                 eff_jur = cnty or st
+                civera_jur_resolved = True
+            elif eff_jur == "Macomb County, MI":
+                eff_jur = ""
         for c in obj.get("contests") or ():
             if not isinstance(c, dict):
                 continue
@@ -3889,6 +3897,8 @@ def aggregate_macomb_jsonl_cvr(
         # Civera compact ballot format: {"id": ..., "uuid": ..., "m": bool, "a": bool, "v": [...]}
         if "v" in obj and isinstance(obj.get("v"), list) and "votes" not in obj:
             is_civera = True
+            if not civera_jur_resolved and eff_jur == "Macomb County, MI":
+                eff_jur = ""
             btype_base = "adjudicated" if obj.get("a") else "standard"
             # Never emit ballot-level batch/tabulator/row or UUID tokens as precinct_name.
             prec = ""

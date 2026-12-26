@@ -303,40 +303,56 @@ def validate_and_repair_geojson_geometries_duckdb(
             "SET geometry_always_xy = true;\n"
         )
         con.register("_geom_repair_in", table)
-        base_expr = (
-            f"ST_Transform(ST_Force2D(ST_GeomFromGeoJSON(geom_json)), "
-            f"{_sql_quote(norm_crs)}, 'EPSG:4326', true)"
+        raw_expr = (
+            f"TRY(ST_Transform(TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json)))), "
+            f"{_sql_quote(norm_crs)}, 'EPSG:4326', true))"
             if norm_crs
-            else "ST_Force2D(ST_GeomFromGeoJSON(geom_json))"
+            else "TRY(ST_Force2D(TRY(ST_GeomFromGeoJSON(geom_json))))"
         )
         if repair_invalid:
             sql = (
+                f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in), "
+                "checked AS ("
+                "  SELECT idx, g, "
+                "    (g IS NOT NULL AND NOT ST_IsEmpty(g)) AS has_g, "
+                "    CASE WHEN g IS NOT NULL AND NOT ST_IsEmpty(g) "
+                "         THEN COALESCE(TRY(ST_IsValid(g)), FALSE) ELSE FALSE END AS is_val "
+                "  FROM raw"
+                "), "
+                "repaired AS ("
+                "  SELECT idx, g, has_g, is_val, "
+                "    CASE WHEN has_g AND NOT is_val THEN TRY(ST_MakeValid(g)) ELSE NULL END AS rg "
+                "  FROM checked"
+                "), "
+                "classified AS ("
+                "  SELECT idx, g, is_val, rg, "
+                "    (rg IS NOT NULL AND NOT ST_IsEmpty(rg) "
+                "     AND COALESCE(TRY(ST_IsValid(rg)), FALSE)) AS rep_ok "
+                "  FROM repaired"
+                ") "
                 "SELECT idx, "
                 "CASE "
-                "  WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
-                "  WHEN ST_IsValid(g) THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
-                "  WHEN ST_MakeValid(g) IS NOT NULL AND NOT ST_IsEmpty(ST_MakeValid(g)) "
-                "       AND ST_IsValid(ST_MakeValid(g)) "
-                "       THEN CAST(ST_AsGeoJSON(ST_MakeValid(g)) AS VARCHAR) "
+                "  WHEN is_val THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
+                "  WHEN rep_ok THEN CAST(ST_AsGeoJSON(rg) AS VARCHAR) "
                 "  ELSE '{}' "
                 "END AS out_geom, "
                 "CASE "
-                "  WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' "
-                "  WHEN ST_IsValid(g) THEN 'valid' "
-                "  WHEN ST_MakeValid(g) IS NOT NULL AND NOT ST_IsEmpty(ST_MakeValid(g)) "
-                "       AND ST_IsValid(ST_MakeValid(g)) THEN 'repaired' "
+                "  WHEN is_val THEN 'valid' "
+                "  WHEN rep_ok THEN 'repaired' "
                 "  ELSE 'unrepairable' "
                 "END AS status "
-                f"FROM (SELECT idx, {base_expr} AS g FROM _geom_repair_in) "
+                "FROM classified "
                 "ORDER BY idx"
             )
         else:
             sql = (
+                f"WITH raw AS (SELECT idx, {raw_expr} AS g FROM _geom_repair_in) "
                 "SELECT idx, "
                 "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
                 "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom, "
-                "'valid' AS status "
-                f"FROM (SELECT idx, {base_expr} AS g FROM _geom_repair_in) "
+                "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' ELSE 'valid' END "
+                "AS status "
+                "FROM raw "
                 "ORDER BY idx"
             )
         rows = con.execute(sql).fetchall()
@@ -1038,6 +1054,8 @@ def parse_geopackage_features(
         src_sql = _sql_quote(str(gpkg_path.resolve()))
         con = duckdb.connect(":memory:")
         rows: list[dict[str, Any]] = []
+        repaired_count = 0
+        unrepairable_count = 0
         try:
             con.execute(
                 f"SET memory_limit = {_sql_quote(memory_limit)};\n"
@@ -1095,18 +1113,10 @@ def parse_geopackage_features(
                 src_crs = extract_source_crs_from_meta(ly)
                 g_ident = _sql_ident(geom_col)
                 raw_g_expr = (
-                    f"ST_Transform(ST_Force2D({g_ident}), {_sql_quote(src_crs)}, 'EPSG:4326', true)"
+                    f"TRY(ST_Transform(TRY(ST_Force2D({g_ident})), "
+                    f"{_sql_quote(src_crs)}, 'EPSG:4326', true))"
                     if src_crs
-                    else f"ST_Force2D({g_ident})"
-                )
-                g_expr = (
-                    f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
-                    f"WHEN ST_IsValid({raw_g_expr}) THEN {raw_g_expr} "
-                    f"WHEN ST_MakeValid({raw_g_expr}) IS NOT NULL "
-                    f"     AND NOT ST_IsEmpty(ST_MakeValid({raw_g_expr})) "
-                    f"     AND ST_IsValid(ST_MakeValid({raw_g_expr})) "
-                    f"     THEN ST_MakeValid({raw_g_expr}) "
-                    f"ELSE NULL END"
+                    else f"TRY(ST_Force2D({g_ident}))"
                 )
 
                 existing_lower = {c.lower() for c in attr_cols}
@@ -1116,18 +1126,75 @@ def parse_geopackage_features(
                 geom_json_alias = "__silver_internal_gpkg_geom_json"
                 while geom_json_alias.lower() in existing_lower or geom_json_alias == geom_alias:
                     geom_json_alias += "_"
-                geom_alias_ident = _sql_ident(geom_alias)
+                status_alias = "__silver_internal_gpkg_status"
+                while status_alias.lower() in existing_lower or status_alias in (
+                    geom_alias,
+                    geom_json_alias,
+                ):
+                    status_alias += "_"
+                raw_g_alias = "__silver_internal_gpkg_raw_g"
+                while raw_g_alias.lower() in existing_lower or raw_g_alias in (
+                    geom_alias,
+                    geom_json_alias,
+                    status_alias,
+                ):
+                    raw_g_alias += "_"
+                rep_g_alias = "__silver_internal_gpkg_rep_g"
+                while rep_g_alias.lower() in existing_lower or rep_g_alias in (
+                    geom_alias,
+                    geom_json_alias,
+                    status_alias,
+                    raw_g_alias,
+                ):
+                    rep_g_alias += "_"
                 geom_json_alias_ident = _sql_ident(geom_json_alias)
+                status_alias_ident = _sql_ident(status_alias)
+                raw_g_ident = _sql_ident(raw_g_alias)
+                rep_g_ident = _sql_ident(rep_g_alias)
 
                 select_attrs = ", ".join(_sql_ident(c) for c in attr_cols)
                 select_prefix = f"{select_attrs}, " if select_attrs else ""
                 query = (
+                    f"WITH raw AS ("
+                    f"  SELECT {select_prefix}"
+                    f"    ({g_ident} IS NULL OR ST_IsEmpty({g_ident})) AS __orig_empty, "
+                    f"    CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) "
+                    f"         THEN NULL ELSE {raw_g_expr} END AS {raw_g_ident} "
+                    f"  FROM {read_expr}"
+                    f"), checked AS ("
+                    f"  SELECT {select_prefix}__orig_empty, {raw_g_ident}, "
+                    f"    ({raw_g_ident} IS NOT NULL AND NOT ST_IsEmpty({raw_g_ident})) "
+                    f"AS __has_g, "
+                    f"    CASE WHEN {raw_g_ident} IS NOT NULL AND NOT ST_IsEmpty({raw_g_ident}) "
+                    f"         THEN COALESCE(TRY(ST_IsValid({raw_g_ident})), FALSE) "
+                    f"         ELSE FALSE END AS __is_val "
+                    f"  FROM raw"
+                    f"), repaired AS ("
+                    f"  SELECT {select_prefix}__orig_empty, {raw_g_ident}, __has_g, __is_val, "
+                    f"    CASE WHEN __has_g AND NOT __is_val "
+                    f"         THEN TRY(ST_MakeValid({raw_g_ident})) ELSE NULL END "
+                    f"         AS {rep_g_ident} "
+                    f"  FROM checked"
+                    f"), classified AS ("
+                    f"  SELECT {select_prefix}__orig_empty, {raw_g_ident}, __is_val, "
+                    f"{rep_g_ident}, "
+                    f"    ({rep_g_ident} IS NOT NULL AND NOT ST_IsEmpty({rep_g_ident}) "
+                    f"     AND COALESCE(TRY(ST_IsValid({rep_g_ident})), FALSE)) AS __rep_ok "
+                    f"  FROM repaired"
+                    f") "
                     f"SELECT {select_prefix}"
-                    f"CASE WHEN {geom_alias_ident} IS NULL OR ST_IsEmpty({geom_alias_ident}) "
-                    f"THEN '{{}}' "
-                    f"ELSE CAST(ST_AsGeoJSON({geom_alias_ident}) AS VARCHAR) END "
-                    f"AS {geom_json_alias_ident} "
-                    f"FROM (SELECT {select_prefix}{g_expr} AS {geom_alias_ident} FROM {read_expr})"
+                    f"CASE "
+                    f"  WHEN __is_val THEN CAST(ST_AsGeoJSON({raw_g_ident}) AS VARCHAR) "
+                    f"  WHEN __rep_ok THEN CAST(ST_AsGeoJSON({rep_g_ident}) AS VARCHAR) "
+                    f"  ELSE '{{}}' "
+                    f"END AS {geom_json_alias_ident}, "
+                    f"CASE "
+                    f"  WHEN __orig_empty THEN 'empty' "
+                    f"  WHEN __is_val THEN 'valid' "
+                    f"  WHEN __rep_ok THEN 'repaired' "
+                    f"  ELSE 'unrepairable' "
+                    f"END AS {status_alias_ident} "
+                    f"FROM classified"
                 )
                 lower_attr_map = {c.lower(): idx for idx, c in enumerate(attr_cols)}
                 fid_pos = next(
@@ -1145,7 +1212,13 @@ def parse_geopackage_features(
                     if not chunk:
                         break
                     for rec in chunk:
-                        geom_str = rec[-1]
+                        status_val = str(rec[-1] or "")
+                        if status_val == "repaired":
+                            repaired_count += 1
+                        elif status_val == "unrepairable":
+                            unrepairable_count += 1
+                            continue
+                        geom_str = rec[-2]
                         geom_obj: dict[str, Any] = {}
                         if geom_str:
                             try:
@@ -1183,8 +1256,14 @@ def parse_geopackage_features(
             con.close()
 
     if not rows:
-        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
-    return pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+        out_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+    else:
+        out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    if repaired_count > 0:
+        out_df.attrs["repaired_invalid_geometries"] = repaired_count
+    if unrepairable_count > 0:
+        out_df.attrs["dropped_unrepairable_geometries"] = unrepairable_count
+    return out_df
 
 
 __all__ = [

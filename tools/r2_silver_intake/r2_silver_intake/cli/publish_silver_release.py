@@ -1073,15 +1073,16 @@ def _lineage_entry_from_parts(
 ) -> dict[str, Any]:
     raw_full = list(lineage.get("raw_r2_keys_full") or lineage.get("raw_r2_keys") or [])
     urls_full = list(lineage.get("source_urls_full") or lineage.get("source_urls") or [])
+    eff_count = max(int(lineage.get("raw_r2_key_count") or 0), len(raw_full))
     return {
         "silver_r2_key": silver_r2_key,
         "receipt_r2_key": receipt_r2_key,
         "family": family,
         "adapter_id": str(lineage.get("adapter_id") or ""),
         "parser_version": str(lineage.get("parser_version") or ""),
-        "raw_r2_key_count": max(int(lineage.get("raw_r2_key_count") or 0), len(raw_full)),
+        "raw_r2_key_count": eff_count,
         "raw_r2_keys": raw_full,
-        "raw_r2_keys_truncated": False,
+        "raw_r2_keys_truncated": len(raw_full) < eff_count,
         "truncated_in_catalog": bool(lineage.get("raw_r2_keys_truncated")) or len(raw_full) > 200,
         "source_urls": urls_full,
         "source_urls_count": len(urls_full),
@@ -1091,6 +1092,148 @@ def _lineage_entry_from_parts(
         "promoted_from_enclave_sha256": str(lineage.get("promoted_from_enclave_sha256") or ""),
         "remapped_from_r2_key": str(lineage.get("remapped_from_r2_key") or ""),
     }
+
+
+def _entry_is_lineage_complete(
+    entry: Mapping[str, Any] | None,
+    art: Mapping[str, Any],
+) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    if bool(entry.get("raw_r2_keys_truncated")):
+        return False
+    raw_keys = entry.get("raw_r2_keys")
+    if not isinstance(raw_keys, list):
+        return False
+    expected = max(
+        int(entry.get("raw_r2_key_count") or 0),
+        int(art.get("raw_r2_key_count") or 0),
+    )
+    return len(raw_keys) >= expected
+
+
+def _hydrate_carried_forward_lineage_entries(
+    *,
+    family_items: Sequence[tuple[str, Mapping[str, Any]]],
+    carried_keys: set[str],
+    lineage_entries: dict[str, dict[str, Any]],
+    prior_lineage_map: Mapping[str, Mapping[str, Any]],
+    existing_objects: Mapping[str, Any],
+    client: R2Client | None,
+    bucket: str,
+    hydrate_workers: int,
+    visibility: str,
+) -> None:
+    """Populate untruncated lineage entries for carried-forward artifacts during ``merge_live``."""
+    hydrate_targets: list[tuple[str, str, str, Mapping[str, Any], Mapping[str, Any] | None]] = []
+    for fam, f_entry in family_items:
+        for art in f_entry.get("artifacts") or []:
+            ark = str(art.get("silver_r2_key") or "")
+            if not ark or ark not in carried_keys or ark in lineage_entries:
+                continue
+            rec_key = str(art.get("receipt_r2_key") or f"{ark}.sha256.json").strip()
+            prior_entry = prior_lineage_map.get(ark)
+            if _entry_is_lineage_complete(prior_entry, art):
+                assert prior_entry is not None
+                lineage_entries[ark] = dict(prior_entry)
+                continue
+            art_raw_keys = (
+                art.get("raw_r2_keys") if isinstance(art.get("raw_r2_keys"), list) else []
+            )
+            art_expected = int(art.get("raw_r2_key_count") or 0)
+            needs_receipt_hydrate = (
+                bool(art.get("raw_r2_keys_truncated"))
+                or len(art_raw_keys) < art_expected
+                or (prior_entry is not None and bool(prior_entry.get("raw_r2_keys_truncated")))
+            )
+            if (
+                needs_receipt_hydrate
+                and client is not None
+                and hasattr(client, "stream_verify_object")
+            ):
+                hydrate_targets.append((fam, ark, rec_key, art, prior_entry))
+            elif prior_entry is not None:
+                lineage_entries[ark] = dict(prior_entry)
+            else:
+                lineage_entries[ark] = _lineage_entry_from_parts(
+                    silver_r2_key=ark,
+                    receipt_r2_key=rec_key,
+                    family=fam,
+                    lineage=art,
+                )
+
+    if not hydrate_targets:
+        return
+
+    assert client is not None
+
+    def _hydrate_full_one(
+        item: tuple[str, str, str, Mapping[str, Any], Mapping[str, Any] | None],
+    ) -> tuple[str, dict[str, Any]]:
+        fam_name, ark_key, rec_key, art_ref, prior_entry = item
+        rec_obj = existing_objects.get(rec_key) if existing_objects else None
+        if existing_objects and rec_obj is None:
+            fallback = (
+                dict(prior_entry)
+                if prior_entry is not None
+                else _lineage_entry_from_parts(
+                    silver_r2_key=ark_key,
+                    receipt_r2_key=rec_key,
+                    family=fam_name,
+                    lineage=art_ref,
+                )
+            )
+            return ark_key, fallback
+        res = client.stream_verify_object(
+            rec_key,
+            expected_size=rec_obj.size if rec_obj is not None else None,
+            expected_etag=rec_obj.etag if rec_obj is not None else None,
+            capture_max_bytes=LIVE_RECEIPT_CAPTURE_MAX_BYTES,
+        )
+        if res.body is None:
+            raise RuntimeError(
+                f"Live receipt {rec_key} exceeded {LIVE_RECEIPT_CAPTURE_MAX_BYTES} byte "
+                f"capture bound (size={res.size})."
+            )
+        loaded = json.loads(res.body.decode("utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError(f"Live receipt {rec_key} is not a JSON object.")
+        rec_pq_sha = str(loaded.get("parquet_sha256") or loaded.get("sha256") or "").strip().lower()
+        art_pq_sha = str(art_ref.get("parquet_sha256") or "").strip().lower()
+        if rec_pq_sha and art_pq_sha and rec_pq_sha != art_pq_sha:
+            raise ValueError(
+                f"Live receipt parquet_sha256 mismatch for {ark_key}: "
+                f"receipt={rec_pq_sha} != catalog={art_pq_sha}"
+            )
+        lin = _extract_receipt_lineage_from_dict(
+            loaded,
+            silver_r2_key=ark_key,
+            family=fam_name,
+            bucket=bucket,
+            visibility=visibility,
+            include_full=True,
+        )
+        entry = _lineage_entry_from_parts(
+            silver_r2_key=ark_key,
+            receipt_r2_key=rec_key,
+            family=fam_name,
+            lineage=lin,
+        )
+        assert_no_private_leaks(entry, label=f"hydrated_lineage:{ark_key}")
+        if visibility == "public" and _contains_silver_private(entry):
+            raise ValueError(
+                f"Refusing public lineage hydration with silver_private leak: {ark_key}"
+            )
+        return ark_key, entry
+
+    max_w = max(1, min(int(hydrate_workers), len(hydrate_targets)))
+    if max_w == 1:
+        pairs = [_hydrate_full_one(t) for t in hydrate_targets]
+    else:
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            pairs = list(pool.map(_hydrate_full_one, hydrate_targets))
+    for ark_key, entry in pairs:
+        lineage_entries[ark_key] = entry
 
 
 def _build_silver_lineage_sidecar(
@@ -1880,6 +2023,7 @@ def build_final_silver_catalog(
     pre_normalized_parquets: dict[str, Any] | None = None,
     wave_catalogs: Sequence[Path] = (),
     bucket: str = DEFAULT_RAW_BUCKET,
+    lineage_entries_out: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble leak-free ``silver_catalog.v1.json`` directly from verified disk artifacts."""
     sc_sha, sc_md5, sc_bytes = sha256_and_md5_file(schema_catalog_path)
@@ -2041,11 +2185,10 @@ def build_final_silver_catalog(
         visibility="public",
     )
     catalog["lineage_sidecar"] = lineage_pointer
-    catalog["_lineage_entries_full"] = lineage_entries
-    assert_no_private_leaks(
-        {k: v for k, v in catalog.items() if k != "_lineage_entries_full"},
-        label="silver_catalog.v1.json",
-    )
+    if lineage_entries_out is not None:
+        lineage_entries_out.clear()
+        lineage_entries_out.update(lineage_entries)
+    assert_no_private_leaks(catalog, label="silver_catalog.v1.json")
     return catalog
 
 
@@ -2161,6 +2304,7 @@ def publish_silver_release(
     audit_for_catalog = inline_audit
 
     if dry_run:
+        lineage_entries_dry: dict[str, dict[str, Any]] = {}
         catalog = build_final_silver_catalog(
             silver_v1_root,
             schema_catalog_path=schema_catalog_path,
@@ -2169,8 +2313,8 @@ def publish_silver_release(
             pre_normalized_parquets=pre_normalized_payload,
             wave_catalogs=wave_catalogs,
             bucket=bucket,
+            lineage_entries_out=lineage_entries_dry,
         )
-        lineage_entries_dry = catalog.pop("_lineage_entries_full", {})
         _, lineage_bytes_dry, lineage_ptr_dry = _build_silver_lineage_sidecar(
             lineage_entries_dry,
             catalog_r2_key=catalog_key,
@@ -2267,6 +2411,7 @@ def publish_silver_release(
             label="live_catalog.pre_normalized_parquets",
         )
 
+    lineage_entries_live: dict[str, dict[str, Any]] = {}
     catalog = build_final_silver_catalog(
         silver_v1_root,
         schema_catalog_path=schema_catalog_path,
@@ -2275,8 +2420,8 @@ def publish_silver_release(
         pre_normalized_parquets=effective_pre_normalized,
         wave_catalogs=wave_catalogs,
         bucket=bucket,
+        lineage_entries_out=lineage_entries_live,
     )
-    lineage_entries_live: dict[str, dict[str, Any]] = dict(catalog.pop("_lineage_entries_full", {}))
     catalog["release_ordinal"] = release_ordinal
     carried_forward_keys: list[str] = []
     lineage_key = "manifests/silver_lineage.v1.json"
@@ -2294,21 +2439,17 @@ def publish_silver_release(
             visibility="public",
         )
         prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
-        carried_set = set(carried_forward_keys)
-        for fam, f_entry in _iter_catalog_family_entries(catalog):
-            for art in f_entry.get("artifacts") or []:
-                ark = str(art.get("silver_r2_key") or "")
-                if not ark or ark not in carried_set or ark in lineage_entries_live:
-                    continue
-                if ark in prior_lineage_map:
-                    lineage_entries_live[ark] = prior_lineage_map[ark]
-                else:
-                    lineage_entries_live[ark] = _lineage_entry_from_parts(
-                        silver_r2_key=ark,
-                        receipt_r2_key=str(art.get("receipt_r2_key") or f"{ark}.sha256.json"),
-                        family=fam,
-                        lineage=art,
-                    )
+        _hydrate_carried_forward_lineage_entries(
+            family_items=list(_iter_catalog_family_entries(catalog)),
+            carried_keys=set(carried_forward_keys),
+            lineage_entries=lineage_entries_live,
+            prior_lineage_map=prior_lineage_map,
+            existing_objects=existing,
+            client=client,
+            bucket=bucket,
+            hydrate_workers=workers,
+            visibility="public",
+        )
 
     _, lineage_bytes, lineage_pointer = _build_silver_lineage_sidecar(
         lineage_entries_live,
@@ -2853,21 +2994,17 @@ def publish_silver_private_enclave(
             visibility="private",
         )
         prior_priv_lin = _fetch_live_lineage_entries(client, priv_lineage_key, pre_manifests)
-        carried_priv_set = set(carried_forward_keys)
-        for fam, f_entry in sorted((catalog.get("families") or {}).items()):
-            for art in f_entry.get("artifacts") or []:
-                ark = str(art.get("silver_r2_key") or "")
-                if not ark or ark not in carried_priv_set or ark in priv_lineage_entries:
-                    continue
-                if ark in prior_priv_lin:
-                    priv_lineage_entries[ark] = prior_priv_lin[ark]
-                else:
-                    priv_lineage_entries[ark] = _lineage_entry_from_parts(
-                        silver_r2_key=ark,
-                        receipt_r2_key=str(art.get("receipt_r2_key") or f"{ark}.sha256.json"),
-                        family=fam,
-                        lineage=art,
-                    )
+        _hydrate_carried_forward_lineage_entries(
+            family_items=sorted((catalog.get("families") or {}).items()),
+            carried_keys=set(carried_forward_keys),
+            lineage_entries=priv_lineage_entries,
+            prior_lineage_map=prior_priv_lin,
+            existing_objects=existing,
+            client=client,
+            bucket=bucket,
+            hydrate_workers=workers,
+            visibility="private",
+        )
         _, priv_lineage_bytes, priv_lineage_ptr = _build_silver_lineage_sidecar(
             priv_lineage_entries,
             catalog_r2_key=catalog_key,

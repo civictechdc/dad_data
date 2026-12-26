@@ -13,8 +13,13 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from r2_silver_intake.cli import R2ObjectInfo, StreamVerificationResult
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
-from r2_silver_intake.cli.publish_silver_release import publish_silver_release
+from r2_silver_intake.cli.publish_silver_release import (
+    _lineage_entry_from_parts,
+    build_final_silver_catalog,
+    publish_silver_release,
+)
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     aggregate_cvr_delimited_lines,
@@ -38,6 +43,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     drop_orphan_partial_footer_rows,
     read_csv_bytes_strict,
     read_csv_text_strict,
+    read_excel_workbook_calamine,
 )
 from r2_silver_intake.intake.registry import SCHEMA_CATALOG_COLUMNS
 
@@ -775,3 +781,497 @@ def test_audit_gate2_cvr_headers_per_part_invalid_multigrain_and_rule8(tmp_path:
     ]
     assert len(r8_warns) == 1
     assert r8_warns[0]["masked_row_count"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Blind Reviewer P1/P2 regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_geojson_and_gpkg_survive_unrepairable_rings_and_1pt_linestring(tmp_path: Path) -> None:
+    unclosed_poly = {
+        "type": "Polygon",
+        "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]],
+    }
+    one_pt_line = {"type": "LineString", "coordinates": [[0.0, 0.0]]}
+    valid_poly = {
+        "type": "Polygon",
+        "coordinates": [
+            [[-84.5, 33.7], [-84.3, 33.7], [-84.3, 33.9], [-84.5, 33.9], [-84.5, 33.7]]
+        ],
+    }
+
+    repaired, stats = validate_and_repair_geojson_geometries_duckdb(
+        [unclosed_poly, one_pt_line, valid_poly],
+        repair_invalid=True,
+    )
+    assert stats["unrepairable_count"] == 2
+    assert stats["repaired_count"] == 0
+    assert repaired[0] == {}
+    assert repaired[1] == {}
+    assert repaired[2] == valid_poly
+
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "id": 1,
+                "properties": {"n": "unclosed"},
+                "geometry": unclosed_poly,
+            },
+            {"type": "Feature", "id": 2, "properties": {"n": "line1"}, "geometry": one_pt_line},
+            {"type": "Feature", "id": 3, "properties": {"n": "ok"}, "geometry": valid_poly},
+        ],
+    }
+    gdf = parse_geojson_features(fc, source_r2_key="raw/ga/mixed_unrepairable.geojson")
+    assert gdf["feature_id"].tolist() == ["3"]
+    assert gdf.attrs["dropped_unrepairable_geometries"] == 2
+
+    # GeoPackage path: unclosed polygon ring dropped via TRY(ST_MakeValid), valid sibling kept.
+    gpkg_path = tmp_path / "unclosed_and_valid.gpkg"
+    con = duckdb.connect(":memory:")
+    con.execute("LOAD spatial; SET geometry_always_xy = true;")
+    try:
+        con.execute(
+            f"""
+            COPY (
+                SELECT 1 AS objectid, 'bad' AS name,
+                       ST_GeomFromGeoJSON('{json.dumps(unclosed_poly)}') AS geom
+                UNION ALL
+                SELECT 2 AS objectid, 'good' AS name,
+                       ST_GeomFromGeoJSON('{json.dumps(valid_poly)}') AS geom
+            ) TO '{gpkg_path}'
+            WITH (FORMAT GDAL, DRIVER 'GPKG', SRS 'EPSG:4326');
+            """
+        )
+    finally:
+        con.close()
+
+    gpkg_df = parse_geopackage_features(gpkg_path, source_r2_key="raw/test/mixed.gpkg")
+    assert gpkg_df["feature_id"].tolist() == ["2"]
+    assert gpkg_df.attrs["dropped_unrepairable_geometries"] == 1
+
+
+def test_merge_live_lineage_carries_forward_and_hydrates_truncated_receipt(tmp_path: Path) -> None:
+    # Negative control: _lineage_entry_from_parts never hardcodes raw_r2_keys_truncated=False.
+    partial_entry = _lineage_entry_from_parts(
+        silver_r2_key="silver/v1/tabular/partial.parquet",
+        receipt_r2_key="silver/v1/tabular/partial.parquet.sha256.json",
+        family="tabular",
+        lineage={
+            "raw_r2_key_count": 250,
+            "raw_r2_keys": [f"raw/p/k_{i:03d}.csv" for i in range(200)],
+            "raw_r2_keys_truncated": True,
+        },
+    )
+    assert partial_entry["raw_r2_keys_truncated"] is True
+
+    # Build staged Parquet + receipt + schema catalog.
+    silver_root = tmp_path / "silver_v1"
+    (silver_root / "tabular").mkdir(parents=True)
+    staged_pq = silver_root / "tabular" / "staged_new.parquet"
+    pq.write_table(
+        pa.table({"state": ["AR"], "_source_r2_key": ["raw/staged/s0.csv"]}),
+        staged_pq,
+    )
+    s_bytes = staged_pq.read_bytes()
+    s_sha = hashlib.sha256(s_bytes).hexdigest()
+    s_md5 = hashlib.md5(s_bytes).hexdigest()
+    _write_receipt(
+        staged_pq,
+        {
+            "receipt_version": "silver_receipt.v2",
+            "adapter_id": "tabular_csv",
+            "parser_version": "w6",
+            "silver_r2_key": "silver/v1/tabular/staged_new.parquet",
+            "parquet_sha256": s_sha,
+            "parquet_bytes": len(s_bytes),
+            "md5": s_md5,
+            "raw_sha256": {"raw/staged/s0.csv": "a" * 64},
+            "source_urls": ["r2://dad-spicygov-raw/raw/staged/s0.csv"],
+        },
+    )
+    sc_path = tmp_path / "schema_catalog.parquet"
+    pd.DataFrame(
+        [
+            {
+                c: (
+                    "raw/staged/s0.csv"
+                    if c == "r2_key"
+                    else (
+                        "tabular"
+                        if c == "route"
+                        else (
+                            0
+                            if c
+                            in (
+                                "stored_bytes",
+                                "raw_bytes",
+                                "header_row_index",
+                                "header_row_span",
+                                "col_count",
+                            )
+                            else (False if c == "has_bom" else "")
+                        )
+                    )
+                )
+                for c in SCHEMA_CATALOG_COLUMNS
+            }
+        ]
+    ).to_parquet(sc_path, index=False)
+
+    # Verify build_final_silver_catalog emits no internal _lineage_entries_full key.
+    out_lin: dict[str, dict[str, Any]] = {}
+    built = build_final_silver_catalog(
+        silver_root,
+        schema_catalog_path=sc_path,
+        audit_receipt={
+            "verdict": "PASS",
+            "parquets_audited": 1,
+            "p0_failure_count": 0,
+            "p1_warning_count": 0,
+        },
+        lineage_entries_out=out_lin,
+    )
+    assert "_lineage_entries_full" not in built
+    assert "silver/v1/tabular/staged_new.parquet" in out_lin
+
+    # Build two carried-forward live artifacts:
+    # - carried_a: already complete in prior silver_lineage.v1.json (must NOT refetch receipt)
+    # - carried_b: 250 keys truncated to 200 in prior catalog, missing from prior lineage
+    #   (first rollout -> must hydrate full 250 keys from live .sha256.json receipt)
+    carried_a_key = "silver/v1/tabular/carried_a.parquet"
+    carried_b_key = "silver/v1/tabular/carried_b.parquet"
+    a_pq_bytes = staged_pq.read_bytes()
+    b_pq_bytes = staged_pq.read_bytes()
+    a_sha, a_md5 = hashlib.sha256(a_pq_bytes).hexdigest(), hashlib.md5(a_pq_bytes).hexdigest()
+    b_sha, b_md5 = hashlib.sha256(b_pq_bytes).hexdigest(), hashlib.md5(b_pq_bytes).hexdigest()
+    b_all_keys = [f"raw/cb/k_{i:03d}.csv" for i in range(250)]
+    b_rec_bytes = json.dumps(
+        {
+            "receipt_version": "silver_receipt.v2",
+            "adapter_id": "tabular_csv",
+            "parser_version": "w5",
+            "silver_r2_key": carried_b_key,
+            "parquet_sha256": b_sha,
+            "parquet_bytes": len(b_pq_bytes),
+            "md5": b_md5,
+            "raw_sha256": {k: f"{idx:064x}" for idx, k in enumerate(b_all_keys)},
+            "source_urls": [f"r2://dad-spicygov-raw/{k}" for k in b_all_keys],
+        }
+    ).encode("utf-8")
+
+    prior_lineage_bytes = json.dumps(
+        {
+            "schema_version": "eavs_silver_lineage.v1",
+            "catalog_r2_key": "manifests/silver_catalog.v1.json",
+            "entries": {
+                carried_a_key: {
+                    "silver_r2_key": carried_a_key,
+                    "receipt_r2_key": f"{carried_a_key}.sha256.json",
+                    "family": "tabular",
+                    "adapter_id": "tabular_csv",
+                    "parser_version": "w5",
+                    "raw_r2_key_count": 2,
+                    "raw_r2_keys": ["raw/ca/0.csv", "raw/ca/1.csv"],
+                    "raw_r2_keys_truncated": False,
+                    "truncated_in_catalog": False,
+                    "source_urls": [
+                        "r2://dad-spicygov-raw/raw/ca/0.csv",
+                        "r2://dad-spicygov-raw/raw/ca/1.csv",
+                    ],
+                    "source_urls_count": 2,
+                    "raw_input_sha256_count": 2,
+                    "entity_grain": "",
+                    "source_trust": "",
+                    "promoted_from_enclave_sha256": "",
+                    "remapped_from_r2_key": "",
+                }
+            },
+        }
+    ).encode("utf-8")
+
+    live_catalog_bytes = json.dumps(
+        {
+            "schema_version": "eavs_silver_catalog.v1",
+            "release_ordinal": 1,
+            "families": {
+                "tabular": {
+                    "parquet_count": 2,
+                    "row_count": 2,
+                    "parquet_bytes": len(a_pq_bytes) + len(b_pq_bytes),
+                    "artifacts": [
+                        {
+                            "silver_r2_key": carried_a_key,
+                            "receipt_r2_key": f"{carried_a_key}.sha256.json",
+                            "adapter_id": "tabular_csv",
+                            "parser_version": "w5",
+                            "raw_r2_key_count": 2,
+                            "raw_r2_keys": ["raw/ca/0.csv", "raw/ca/1.csv"],
+                            "raw_r2_keys_truncated": False,
+                            "source_urls": [
+                                "r2://dad-spicygov-raw/raw/ca/0.csv",
+                                "r2://dad-spicygov-raw/raw/ca/1.csv",
+                            ],
+                            "parquet_bytes": len(a_pq_bytes),
+                            "parquet_sha256": a_sha,
+                            "parquet_md5": a_md5,
+                            "row_count": 1,
+                            "col_count": 2,
+                        },
+                        {
+                            "silver_r2_key": carried_b_key,
+                            "receipt_r2_key": f"{carried_b_key}.sha256.json",
+                            "adapter_id": "tabular_csv",
+                            "parser_version": "w5",
+                            "raw_r2_key_count": 250,
+                            "raw_r2_keys": b_all_keys[:200],
+                            "raw_r2_keys_truncated": True,
+                            "source_urls": [f"r2://dad-spicygov-raw/{k}" for k in b_all_keys[:200]],
+                            "parquet_bytes": len(b_pq_bytes),
+                            "parquet_sha256": b_sha,
+                            "parquet_md5": b_md5,
+                            "row_count": 1,
+                            "col_count": 2,
+                        },
+                    ],
+                }
+            },
+        }
+    ).encode("utf-8")
+
+    class _MemR2Client:
+        bucket = "dad-spicygov-raw"
+        account_id = "acct"
+
+        def __init__(self, objs: dict[str, bytes]) -> None:
+            self.objs = dict(objs)
+            self.stream_reads: list[str] = []
+
+        def list_objects(self, prefix: str = "") -> list[R2ObjectInfo]:
+            return [
+                R2ObjectInfo(
+                    key=k,
+                    size=len(v),
+                    etag=hashlib.md5(v).hexdigest(),
+                )
+                for k, v in sorted(self.objs.items())
+                if k.startswith(prefix)
+            ]
+
+        def put_bytes(self, key: str, data: bytes, content_type: str = "") -> None:
+            _ = content_type
+            self.objs[key] = bytes(data)
+
+        def put_file(self, key: str, path: Path, content_type: str = "") -> tuple[str, str, int]:
+            _ = content_type
+            data = path.read_bytes()
+            self.objs[key] = data
+            return hashlib.sha256(data).hexdigest(), hashlib.md5(data).hexdigest(), len(data)
+
+        def put_json(self, key: str, payload: Any) -> bytes:
+            data = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            self.objs[key] = data
+            return data
+
+        def stream_verify_object(
+            self,
+            key: str,
+            *,
+            expected_size: int | None = None,
+            expected_etag: str | None = None,
+            capture_max_bytes: int = 0,
+        ) -> StreamVerificationResult:
+            _ = (expected_size, expected_etag, capture_max_bytes)
+            self.stream_reads.append(key)
+            data = self.objs[key]
+            md5 = hashlib.md5(data).hexdigest()
+            return StreamVerificationResult(
+                key=key,
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                md5=md5,
+                etag=md5,
+                body=data,
+            )
+
+    fake_client = _MemR2Client(
+        {
+            "manifests/silver_catalog.v1.json": live_catalog_bytes,
+            "manifests/silver_lineage.v1.json": prior_lineage_bytes,
+            carried_a_key: a_pq_bytes,
+            carried_b_key: b_pq_bytes,
+            f"{carried_b_key}.sha256.json": b_rec_bytes,
+        }
+    )
+    out_cat = tmp_path / "manifests" / "silver_catalog.v1.json"
+    res = publish_silver_release(
+        silver_v1_root=silver_root,
+        schema_catalog_path=sc_path,
+        out_catalog_path=out_cat,
+        client=fake_client,  # type: ignore[arg-type]
+        merge_live=True,
+        auto_shard=False,
+        auto_rebuild_indexes=False,
+        run_odcs_gate=False,
+        workers=1,
+    )
+    assert res["carried_forward_count"] == 2
+    assert f"{carried_a_key}.sha256.json" not in fake_client.stream_reads
+    assert f"{carried_b_key}.sha256.json" in fake_client.stream_reads
+
+    uploaded_lineage = json.loads(
+        fake_client.objs["manifests/silver_lineage.v1.json"].decode("utf-8")
+    )
+    ea = uploaded_lineage["entries"][carried_a_key]
+    eb = uploaded_lineage["entries"][carried_b_key]
+    assert ea["raw_r2_keys"] == ["raw/ca/0.csv", "raw/ca/1.csv"]
+    assert ea["raw_r2_keys_truncated"] is False
+    assert len(eb["raw_r2_keys"]) == 250
+    assert eb["raw_r2_keys_truncated"] is False
+    assert eb["truncated_in_catalog"] is True
+
+
+def test_civera_minified_unwrapped_envelope_and_no_meta_clears_macomb_default() -> None:
+    single_line = json.dumps(
+        {
+            "state": "ID",
+            "county": "ada",
+            "cycle": "2023-03-14",
+            "contests": [
+                {
+                    "id": "2129",
+                    "division": {"displayName": "Kuna SD"},
+                    "ballotQuestion": {"questionText": "Bond"},
+                    "candidates": [{"id": "1", "displayName": "Yes", "isWriteIn": False}],
+                }
+            ],
+            "ballots": [
+                {
+                    "id": 1,
+                    "uuid": "U1",
+                    "m": False,
+                    "a": False,
+                    "v": [[2129, None, None, "1", "Yes", False]],
+                }
+            ],
+        }
+    )
+    df_env = aggregate_macomb_jsonl_cvr([single_line], source_r2_key="raw/civera/ada.json")
+    assert set(df_env["vendor_format"]) == {"civera_graphql_jsonl"}
+    assert set(df_env["jurisdiction_name"]) == {"Ada County, ID"}
+    assert int(df_env["votes"].sum()) == 1
+
+    # _meta-less Civera JSONL must NOT inherit default "Macomb County, MI".
+    nometa_line = json.dumps(
+        {"id": 1, "uuid": "U2", "m": False, "a": False, "v": [[1, None, None, "2", "No", False]]}
+    )
+    df_nm = aggregate_macomb_jsonl_cvr([nometa_line], source_r2_key="raw/civera/unknown.jsonl")
+    assert set(df_nm["vendor_format"]) == {"civera_graphql_jsonl"}
+    assert set(df_nm["jurisdiction_name"]) == {""}
+    assert int(df_nm["votes"].sum()) == 1
+
+
+def test_ev_state_named_county_guard_excel_and_bom_parity(tmp_path: Path) -> None:
+    # 1. State-named US counties (Washington, Delaware, Ohio) stay county_total when elec_col
+    #    is populated and total does not reconcile to the remaining counties' sum.
+    mixed = pd.DataFrame(
+        [
+            {
+                "Jurisdiction": "South Carolina",
+                "Election Name": None,
+                "Poll Place": None,
+                "Total": "500",
+            },
+            {
+                "Jurisdiction": "Washington",
+                "Election Name": "Statewide General Election",
+                "Poll Place": None,
+                "Total": "150",
+            },
+            {
+                "Jurisdiction": "Delaware",
+                "Election Name": "Statewide General Election",
+                "Poll Place": None,
+                "Total": "200",
+            },
+            {
+                "Jurisdiction": "Ohio",
+                "Election Name": "Statewide General Election",
+                "Poll Place": None,
+                "Total": "150",
+            },
+            {"Jurisdiction": None, "Election Name": None, "Poll Place": "Site W", "Total": "150"},
+            {"Jurisdiction": None, "Election Name": None, "Poll Place": "Site D", "Total": "200"},
+            {"Jurisdiction": None, "Election Name": None, "Poll Place": "Site O", "Total": "150"},
+        ]
+    )
+    ann = annotate_early_voting_row_grain(mixed)
+    assert ann["row_grain"].tolist() == [
+        "state_total",
+        "county_total",
+        "county_total",
+        "county_total",
+        "polling_site",
+        "polling_site",
+        "polling_site",
+    ]
+
+    # 2. Excel multigrain EV sheet annotates row_grain and drops trailing orphan footer row.
+    xlsx_path = tmp_path / "ev_multigrain.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(["Jurisdiction", "Election Name", "Poll Place", "D1", "D2", "D3", "D4", "Total"])
+    ws.append(["South Carolina", None, None, "100", "100", "100", "100", "400"])
+    ws.append(["Washington", "Gen", None, "40", "40", "40", "40", "160"])
+    ws.append([None, None, "Site W", "40", "40", "40", "40", "160"])
+    ws.append(["Aiken", "Gen", None, "60", "60", "60", "60", "240"])
+    ws.append([None, None, "Site A", "60", "60", "60", "60", "240"])
+    ws.append([None, None, None, "999999", None, None, None, None])
+    wb.save(xlsx_path)
+
+    sheets = read_excel_workbook_calamine(xlsx_path)
+    ev_df = next(iter(sheets.values()))
+    assert "row_grain" in ev_df.columns
+    assert "999999" not in ev_df["D1"].astype(str).tolist()
+    assert ev_df["row_grain"].tolist() == [
+        "state_total",
+        "county_total",
+        "polling_site",
+        "county_total",
+        "polling_site",
+    ]
+
+    # 3. BOM stripping in is_cvr_meta_column + precinctname parity in audit_silver_outputs.
+    assert is_cvr_meta_column("\ufeffcontest") is True
+    assert is_cvr_meta_column("\ufeffMachineSerial") is True
+
+    root = tmp_path / "audit_bom"
+    (root / "cvr_canonical").mkdir(parents=True)
+    pd.DataFrame(
+        [
+            {
+                "vendor_format": "ess_cvr_csv",
+                "source_r2_key": "raw/mi/x.csv.gz",
+                "source_sha256": "a" * 64,
+                "source_trust": "unverified_third_party_mirror",
+                "reconciled_vs_official": False,
+                "jurisdiction_name": "MI",
+                "election_label": "2024",
+                "precinct_name": "precinctname",
+                "ballot_type": "Ballot Style",
+                "contest_name": "President",
+                "selection_name": "Alice",
+                "party": "",
+                "is_overvote": False,
+                "is_undervote": False,
+                "is_writein": False,
+                "votes": 3,
+            }
+        ],
+        columns=list(CVR_CANONICAL_COLUMNS),
+    ).to_parquet(root / "cvr_canonical" / "pn_hdr.parquet", index=False)
+    rep = audit_silver_directory(root, require_documented_provenance=False, workers=1)
+    assert any(f["gate"] == "cvr_repeated_header_row_leak" for f in rep["p0_failures"])

@@ -1219,12 +1219,16 @@ def _normalize_excel_sheet_with_stats(
 
     data, footer_rows = trim_excel_footer_rows(data)
     data = unwrap_dataframe_formula_literals(data)
+    orphan_dropped = 0
+    if not data.empty:
+        data, orphan_dropped = drop_orphan_partial_footer_rows(data)
+        data = annotate_early_voting_row_grain(data)
     receipt = ExcelSheetRegionReceipt(
         sheet_name=sheet_name,
         role="data",
         banner_rows=hdr_idx,
         header_rows=hdr_span,
-        footer_rows=footer_rows,
+        footer_rows=footer_rows + orphan_dropped,
         blank_rows=blank_rows,
         raw_rows=raw_body_len,
         silver_rows=len(data),
@@ -1350,14 +1354,18 @@ def read_excel_workbook_calamine(
             df, srec = _normalize_excel_sheet_with_stats(raw_df, sheet_name=sname)
         else:
             df = read_excel_calamine(path, sheet_name=sname, dtype=str)
+            orphan_dropped = 0
+            if not df.empty:
+                df, orphan_dropped = drop_orphan_partial_footer_rows(df)
+                df = annotate_early_voting_row_grain(df)
             srec = ExcelSheetRegionReceipt(
                 sheet_name=sname,
                 role="data",
                 banner_rows=0,
                 header_rows=1,
-                footer_rows=0,
+                footer_rows=orphan_dropped,
                 blank_rows=0,
-                raw_rows=len(df),
+                raw_rows=len(df) + orphan_dropped,
                 silver_rows=len(df),
                 col_count=int(df.shape[1]),
             )
@@ -1814,18 +1822,24 @@ def annotate_early_voting_row_grain(df: pd.DataFrame) -> pd.DataFrame:
     t_vals = df[total_col].tolist() if total_col else [None] * len(df)
 
     # First pass: classify polling_site vs jurisdiction subtotal candidates.
+    # Guard US state names that collide with county names (e.g., Washington, Delaware,
+    # New York, Ohio) by requiring either blank election_name (when county rows populate it)
+    # or numeric reconciliation against the sum of remaining county_total rows.
     prelim: list[str] = []
-    for j_v, p_v in zip(j_vals, p_vals, strict=True):
+    state_name_candidates: list[int] = []
+    for i, (j_v, p_v) in enumerate(zip(j_vals, p_vals, strict=True)):
         j_empty = _is_empty_cell_value(j_v)
         p_empty = _is_empty_cell_value(p_v)
         if not p_empty and j_empty:
             prelim.append("polling_site")
         elif not j_empty and p_empty:
             j_low = str(j_v).strip().lower()
-            if j_low in _US_STATE_NAMES_LOWER or j_low in ("statewide", "state total", "total"):
+            if j_low in ("statewide", "state total", "total"):
                 prelim.append("state_total")
             else:
                 prelim.append("county_total")
+                if j_low in _US_STATE_NAMES_LOWER:
+                    state_name_candidates.append(i)
         elif not p_empty:
             prelim.append("polling_site")
         elif not j_empty:
@@ -1833,10 +1847,38 @@ def annotate_early_voting_row_grain(df: pd.DataFrame) -> pd.DataFrame:
         else:
             prelim.append("unknown")
 
+    sub_idxs = [i for i, g in enumerate(prelim) if g == "county_total"]
+    if "state_total" not in prelim and state_name_candidates:
+        cand_set = set(state_name_candidates)
+        other_counties_have_elec = bool(elec_col) and any(
+            not _is_empty_cell_value(e_vals[i]) for i in sub_idxs if i not in cand_set
+        )
+        parsed_totals_by_sub = (
+            {i: _parse_numeric_total(t_vals[i]) for i in sub_idxs} if total_col else {}
+        )
+        all_totals_numeric = (
+            bool(parsed_totals_by_sub)
+            and len(sub_idxs) >= 3
+            and all(v is not None for v in parsed_totals_by_sub.values())
+        )
+        for cand_i in state_name_candidates:
+            blank_elec_ok = other_counties_have_elec and _is_empty_cell_value(e_vals[cand_i])
+            reconciles_total = False
+            if all_totals_numeric:
+                cand_val = parsed_totals_by_sub[cand_i]
+                other_sum = sum(
+                    v for k, v in parsed_totals_by_sub.items() if k != cand_i and v is not None
+                )
+                reconciles_total = (
+                    cand_val is not None and cand_val > 0 and abs(cand_val - other_sum) <= 1e-6
+                )
+            if blank_elec_ok or reconciles_total:
+                prelim[cand_i] = "state_total"
+                break
+
     # Fallback: if no state_total was named explicitly, check whether a single subtotal row
     # with blank election_name equals the sum of all other county_total rows.
     if "state_total" not in prelim and total_col:
-        sub_idxs = [i for i, g in enumerate(prelim) if g == "county_total"]
         if len(sub_idxs) >= 3:
             parsed_totals = {i: _parse_numeric_total(t_vals[i]) for i in sub_idxs}
             if all(v is not None for v in parsed_totals.values()):
@@ -3005,6 +3047,12 @@ def _try_lossless_quote_recovery(
             df_rec, stats_rec = res
             if int(stats_rec.get("bad_rows", 0)) != 0:
                 continue
+            orphan_dropped = 0
+            if has_header and not df_rec.empty:
+                df_rec, orphan_dropped = drop_orphan_partial_footer_rows(df_rec)
+                df_rec = annotate_early_voting_row_grain(df_rec)
+            stats_rec["orphan_footer_rows_dropped"] = orphan_dropped
+            stats_rec["silver_rows"] = len(df_rec)
             stats_rec["quote_recovery"] = strat_name
             return df_rec, stats_rec
     return None
