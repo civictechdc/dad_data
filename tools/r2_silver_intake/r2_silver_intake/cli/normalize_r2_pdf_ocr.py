@@ -36,6 +36,7 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
@@ -322,13 +323,37 @@ def _write_staged_silver_pair(
             source_shas[rk] = sha
 
     source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)[:200]]
+    fallback_source_keys: list[str] = []
     if not source_urls:
         source_urls = [f"r2://{bucket}/silver/v1/pdf_reports/pdf_document_summary.parquet"]
+        fallback_source_keys = ["silver/v1/pdf_reports/pdf_document_summary.parquet"]
 
     still_needs_ocr_count = int(df_summary["needs_ocr"].sum()) if not df_summary.empty else 0
     pdfs_with_tables_count = (
         int((df_summary["table_rows_extracted"] > 0).sum()) if not df_summary.empty else 0
     )
+    ocr_parser_version = adapter_parser_version("pdf_ocr")
+
+    sum_extra: dict[str, Any] = {
+        "extractor_tool": extractor_tool,
+        "dpi": int(dpi),
+        "max_pages": int(max_pages),
+        "documents_processed": len(df_summary),
+        "documents_still_needs_ocr": still_needs_ocr_count,
+        "documents_with_tables": pdfs_with_tables_count,
+        "pii_blocked_count": int(pii_blocked_count),
+    }
+    tbl_extra: dict[str, Any] = {
+        "extractor_tool": extractor_tool,
+        "dpi": int(dpi),
+        "max_pages": int(max_pages),
+        "table_rows_extracted": len(df_tables),
+        "documents_with_tables": pdfs_with_tables_count,
+        "pii_blocked_count": int(pii_blocked_count),
+    }
+    if fallback_source_keys:
+        sum_extra["source_r2_keys"] = list(fallback_source_keys)
+        tbl_extra["source_r2_keys"] = list(fallback_source_keys)
 
     sum_pair = write_silver_parquet(
         df_summary,
@@ -338,15 +363,11 @@ def _write_staged_silver_pair(
         source_urls=source_urls,
         entity_grain="voter_aggregate",
         raw_sha256=source_shas,
-        extra_meta={
-            "extractor_tool": extractor_tool,
-            "dpi": int(dpi),
-            "max_pages": int(max_pages),
-            "documents_processed": len(df_summary),
-            "documents_still_needs_ocr": still_needs_ocr_count,
-            "documents_with_tables": pdfs_with_tables_count,
-            "pii_blocked_count": int(pii_blocked_count),
-        },
+        visibility="public",
+        adapter_id="pdf_ocr",
+        parser_version=ocr_parser_version,
+        silver_r2_key=PDF_OCR_SUMMARY_R2_KEY,
+        extra_meta=sum_extra,
     )
     tbl_pair = write_silver_parquet(
         df_tables,
@@ -356,14 +377,11 @@ def _write_staged_silver_pair(
         source_urls=source_urls,
         entity_grain="voter_aggregate",
         raw_sha256=source_shas,
-        extra_meta={
-            "extractor_tool": extractor_tool,
-            "dpi": int(dpi),
-            "max_pages": int(max_pages),
-            "table_rows_extracted": len(df_tables),
-            "documents_with_tables": pdfs_with_tables_count,
-            "pii_blocked_count": int(pii_blocked_count),
-        },
+        visibility="public",
+        adapter_id="pdf_ocr",
+        parser_version=ocr_parser_version,
+        silver_r2_key=PDF_OCR_TABLES_R2_KEY,
+        extra_meta=tbl_extra,
     )
     return sum_pair, tbl_pair
 
