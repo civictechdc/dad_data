@@ -336,7 +336,7 @@ def _write_staged_silver_pair(
         ):
             source_shas[rk] = sha
 
-    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)[:200]]
+    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)]
     fallback_derived_from: list[str] = []
     if not source_urls:
         source_urls = [f"r2://{bucket}/silver/v1/pdf_reports/pdf_document_summary.parquet"]

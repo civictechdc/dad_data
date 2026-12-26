@@ -1987,7 +1987,7 @@ def _write_merged_pdf_outputs(
         return artifacts
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    src_urls = [f"r2://{bucket}/{k}" for k in sorted(pdf_source_shas)[:200]]
+    src_urls = [f"r2://{bucket}/{k}" for k in sorted(pdf_source_shas)]
 
     if not df_sum.empty:
         pq_path, rec_path = write_silver_parquet(

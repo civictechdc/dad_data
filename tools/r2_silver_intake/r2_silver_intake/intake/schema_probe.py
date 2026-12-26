@@ -158,7 +158,23 @@ def _decompress_gzip_prefix(raw: bytes, max_out: int = DEFAULT_PEEK_BYTES) -> by
 
 
 _NON_TABULAR_TEXT_EXTS: frozenset[str] = frozenset(
-    {".qmd", ".md", ".markdown", ".log", ".py", ".yml", ".yaml", ".js", ".css", ".sh", ".sql", ".r"}
+    {
+        ".qmd",
+        ".md",
+        ".markdown",
+        ".log",
+        ".py",
+        ".yml",
+        ".yaml",
+        ".js",
+        ".css",
+        ".sh",
+        ".sql",
+        ".r",
+        ".png",
+        ".jpg",
+        ".tex",
+    }
 )
 _NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
     {

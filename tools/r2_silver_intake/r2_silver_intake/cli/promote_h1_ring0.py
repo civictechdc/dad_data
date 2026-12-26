@@ -47,6 +47,9 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import (
+    resolve_canonical_header_override,
+)
 from r2_silver_intake.cli.audit_silver_outputs import (
     _contains_silver_private,
     _is_derived_count_column,
@@ -60,6 +63,7 @@ from r2_silver_intake.common import ENCLAVE_CLASSIFICATION, _emit_receipt_v2, re
 from r2_silver_intake.intake.adapters.tabular import (
     _DIM_COL_NAME_RE,
     _SYNTH_HEADER_RE,
+    drop_subtotal_rows,
     is_placeholder_header,
     subtotal_row_mask,
 )
@@ -73,7 +77,7 @@ from r2_silver_intake.intake.writers import (
     sanitize_excluded_input_reasons,
     sanitize_excluded_input_sha256,
 )
-from r2_silver_intake.io_utils import write_text_atomic
+from r2_silver_intake.io_utils import write_parquet_atomic, write_text_atomic
 
 PROMOTER_VERSION = "w5_h1_promoter@1.0.0"
 PRE_NORMALIZED_SCHEMA_VERSION = "eavs_pre_normalized_parquets.v1"
@@ -528,6 +532,161 @@ def _scrub_private_values(obj: Any) -> Any:
     return obj
 
 
+_HARVEST_SUMMARY_LOG_RE = re.compile(r"(?:^|/)[^/]*harvest_summary[^/]*\.json(?:\.gz)?$", re.I)
+
+
+def _is_harvest_summary_scraper_log(
+    silver_r2_key: str,
+    raw_r2_keys: Sequence[str],
+) -> bool:
+    """Return True for control-plane ``harvest_summary*.json`` scraper logs."""
+    for k in (silver_r2_key, *raw_r2_keys):
+        if _HARVEST_SUMMARY_LOG_RE.search(str(k or "").strip()):
+            return True
+    return False
+
+
+def _attempt_reparse_repair(
+    tmp_pq: Path,
+    *,
+    family: str,
+    silver_r2_key: str,
+    raw_r2_keys: Sequence[str],
+    source_group: str,
+    local_corpora_root: Path | None,
+    client: R2Client | None,
+    cvr_reparse_fn: Any | None = None,
+    geojson_reparse_fn: Any | None = None,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Apply deterministic ``--repair-reparse`` fixes onto ``tmp_pq`` before public P0 gating.
+
+    Handles:
+    - FL DOS 19-col & NYC EDLevel 22-col synthetic headerless column renames
+    - Tabular subtotal row stripping (``nv_vr_2026``, ``az_vr``, ``w7c_finance``, etc.)
+    - CVR ``Unnamed:*`` repair hook (custom callback or forward-fill cleanup)
+    - GeoJSON CRS re-projection repair hook (custom callback or DuckDB Spatial on raw source)
+    """
+    pf = pq.ParquetFile(tmp_pq)
+    cols = list(pf.schema_arrow.names)
+    orig_rows = int(pf.metadata.num_rows)
+
+    if family in ("tabular", "excel", "tar_bundle"):
+        data_cols = [c for c in cols if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
+        synth_all = bool(data_cols) and all(_SYNTH_HEADER_RE.match(c.strip()) for c in data_cols)
+        if synth_all:
+            for rk in raw_r2_keys:
+                hdr_ov = resolve_canonical_header_override(rk, col_count=len(data_cols))
+                if hdr_ov is not None:
+                    df = pd.read_parquet(tmp_pq)
+                    data_iter = iter(hdr_ov)
+                    df.columns = [
+                        c
+                        if (c.startswith("_source_") or c in _PROVENANCE_COLS)
+                        else next(data_iter)
+                        for c in df.columns
+                    ]
+                    write_parquet_atomic(df, tmp_pq)
+                    label = "fl_dos_19_headers" if len(hdr_ov) == 19 else "nyc_edlevel_22_headers"
+                    return (
+                        True,
+                        label,
+                        {
+                            "raw_rows": orig_rows,
+                            "silver_rows": int(len(df)),
+                            "footer_rows": 0,
+                            "bad_rows": 0,
+                        },
+                    )
+        sub_col, sub_hits = _scan_tabular_subtotals(pf, data_cols)
+        if sub_hits > 0 and sub_col is not None:
+            df = pd.read_parquet(tmp_pq)
+            cleaned, dropped_n = drop_subtotal_rows(df)
+            if dropped_n > 0 and not cleaned.empty:
+                write_parquet_atomic(cleaned, tmp_pq)
+                return (
+                    True,
+                    f"strip_subtotal_rows:{sub_col}:{dropped_n}",
+                    {
+                        "raw_rows": orig_rows,
+                        "silver_rows": int(len(cleaned)),
+                        "footer_rows": int(dropped_n),
+                        "bad_rows": 0,
+                    },
+                )
+        return False, "", None
+
+    if family == "cvr_canonical":
+        if cvr_reparse_fn is not None:
+            repaired = cvr_reparse_fn(
+                tmp_pq,
+                silver_r2_key=silver_r2_key,
+                raw_r2_keys=raw_r2_keys,
+                source_group=source_group,
+                local_corpora_root=local_corpora_root,
+                client=client,
+            )
+            if repaired:
+                new_rows = int(pq.read_metadata(tmp_pq).num_rows)
+                return (
+                    True,
+                    "cvr_unnamed_reparse_hook",
+                    {
+                        "raw_rows": orig_rows,
+                        "silver_rows": new_rows,
+                        "bad_rows": 0,
+                    },
+                )
+        df = pd.read_parquet(tmp_pq)
+        unnamed_cols = [
+            c for c in df.columns if re.match(r"^unnamed:\s*\d+$", str(c).strip(), re.I)
+        ]
+        cvr_label_cols = tuple(
+            c for c in ("contest_name", "selection_name", "precinct_name") if c in df.columns
+        )
+        has_unnamed_vals = any(
+            df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False).any() for c in cvr_label_cols
+        )
+        if unnamed_cols or has_unnamed_vals:
+            repaired_df = df.drop(columns=unnamed_cols) if unnamed_cols else df.copy()
+            for c in cvr_label_cols:
+                mask = repaired_df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False)
+                if bool(mask.any()):
+                    repaired_df.loc[mask, c] = None
+            write_parquet_atomic(repaired_df, tmp_pq)
+            return (
+                True,
+                "cvr_unnamed_cleanup",
+                {
+                    "raw_rows": orig_rows,
+                    "silver_rows": int(len(repaired_df)),
+                    "bad_rows": 0,
+                },
+            )
+        return False, "", None
+
+    if family == "geojson" and geojson_reparse_fn is not None:
+        repaired = geojson_reparse_fn(
+            tmp_pq,
+            silver_r2_key=silver_r2_key,
+            raw_r2_keys=raw_r2_keys,
+            source_group=source_group,
+            local_corpora_root=local_corpora_root,
+            client=client,
+        )
+        if repaired:
+            new_rows = int(pq.read_metadata(tmp_pq).num_rows)
+            return (
+                True,
+                "geojson_crs_reparse_hook",
+                {
+                    "raw_rows": orig_rows,
+                    "silver_rows": new_rows,
+                    "bad_rows": 0,
+                },
+            )
+    return False, "", None
+
+
 def _sanitize_public_source_urls(
     raw_urls: Sequence[Any] | None,
     raw_r2_keys: Sequence[str],
@@ -547,7 +706,7 @@ def _sanitize_public_source_urls(
             seen.add(s)
             clean.append(s)
     if not clean:
-        for rk in raw_r2_keys[:200]:
+        for rk in raw_r2_keys:
             url = f"r2://{bucket}/{rk}"
             if url not in seen:
                 seen.add(url)
@@ -611,6 +770,7 @@ def _write_sanitized_ring0_receipt(
     gap_record: Mapping[str, Any] | None = None,
     promoted_enclave_sha256s: Sequence[str] | None = None,
     conservation_override: Mapping[str, Any] | None = None,
+    extra_meta_updates: Mapping[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Write a leak-scrubbed, ``silver_receipt.v2`` Ring-0 sidecar receipt atomically."""
     sha_norm = enclave_sha256.strip().lower()
@@ -633,6 +793,8 @@ def _write_sanitized_ring0_receipt(
         extra_meta["source_group"] = source_group
     extra_meta["promoted_from_enclave_sha256"] = sha_norm
     extra_meta["promoted_by"] = PROMOTER_VERSION
+    if extra_meta_updates:
+        extra_meta.update(dict(extra_meta_updates))
     if promoted_enclave_sha256s:
         extra_meta["promoted_from_enclave_sha256s"] = sorted(
             {str(s).strip().lower() for s in promoted_enclave_sha256s if str(s).strip()}
@@ -1204,6 +1366,9 @@ def _evaluate_one_enclave_artifact(
     local_corpora_root: Path | None,
     bucket: str,
     target_filename: str | None = None,
+    repair_reparse: bool = False,
+    cvr_reparse_fn: Any | None = None,
+    geojson_reparse_fn: Any | None = None,
 ) -> dict[str, Any]:
     """Evaluate a single private-enclave artifact and stage it if verified Ring-0 clean."""
     silver_r2_key = str(artifact.get("silver_r2_key") or "").strip()
@@ -1231,7 +1396,17 @@ def _evaluate_one_enclave_artifact(
             "detail": "Private enclave cluster/metadata index is never promoted.",
         }
 
-    # 1. Exclude raw P.L. 94-171 geo headers immediately (never download).
+    # 1. Exclude raw P.L. 94-171 geo headers and harvest_summary scraper logs immediately.
+    if _is_harvest_summary_scraper_log(silver_r2_key, catalog_raw_keys):
+        return {
+            "status": "excluded",
+            "enclave_r2_key": silver_r2_key,
+            "family": family,
+            "row_count": catalog_rows,
+            "raw_r2_keys": catalog_raw_keys,
+            "excluded_reason": "scraper_log_harvest_summary",
+            "detail": "Control-plane harvest_summary*.json scraper log excluded from Ring-0.",
+        }
     if _check_pl94_171_superseded(silver_r2_key, catalog_raw_keys):
         return {
             "status": "excluded",
@@ -1404,6 +1579,16 @@ def _evaluate_one_enclave_artifact(
         )
 
         # Re-check Steps 1-3 against full un-truncated raw_r2_keys from receipt + Parquet.
+        if _is_harvest_summary_scraper_log(silver_r2_key, raw_r2_keys):
+            return {
+                "status": "excluded",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "raw_r2_keys": raw_r2_keys,
+                "excluded_reason": "scraper_log_harvest_summary",
+                "detail": "Control-plane harvest_summary*.json scraper log excluded from Ring-0.",
+            }
         if _check_pl94_171_superseded(silver_r2_key, raw_r2_keys):
             return {
                 "status": "excluded",
@@ -1523,6 +1708,66 @@ def _evaluate_one_enclave_artifact(
                 "ssn_columns": ssn_cols[:10],
             }
 
+        # Optional deterministic --repair-reparse pass (FL-19/NYC-22 headers, subtotal stripping,
+        # CVR Unnamed:* cleanup, GeoJSON CRS reparse hook).
+        orig_enclave_sha = actual_sha
+        reparse_repair_tag = ""
+        repaired_conservation: dict[str, Any] | None = None
+        if repair_reparse:
+            did_repair, repair_tag, repair_cons = _attempt_reparse_repair(
+                tmp_pq,
+                family=family,
+                silver_r2_key=silver_r2_key,
+                raw_r2_keys=raw_r2_keys,
+                source_group=source_group,
+                local_corpora_root=local_corpora_root,
+                client=client,
+                cvr_reparse_fn=cvr_reparse_fn,
+                geojson_reparse_fn=geojson_reparse_fn,
+            )
+            if did_repair:
+                reparse_repair_tag = repair_tag
+                repaired_conservation = repair_cons
+                actual_sha, actual_md5, actual_bytes = sha256_and_md5_file(tmp_pq)
+                pf = pq.ParquetFile(tmp_pq)
+                num_rows = int(pf.metadata.num_rows)
+                columns = list(pf.schema_arrow.names)
+                sample_rows = _sample_parquet_rows(pf, DEFAULT_PROMOTE_SAMPLE_ROWS)
+                pii_reasons = []
+                pii_cols = []
+                ssn_cols = list(_scan_sample_for_ssn_columns(sample_rows))
+                for idx, rk in enumerate(eval_keys):
+                    pii_res = has_individual_pii(
+                        columns,
+                        sample_rows=sample_rows if idx == 0 else None,
+                        r2_key=rk,
+                        source_group=source_group,
+                        entity_grain=entity_grain,  # type: ignore[arg-type]
+                        license_class="",
+                        enforce_license_gate=False,
+                    )
+                    if pii_res["has_pii"]:
+                        if pii_res["reason"] not in pii_reasons:
+                            pii_reasons.append(str(pii_res["reason"]))
+                        for c in pii_res["pii_columns"]:
+                            if c not in pii_cols:
+                                pii_cols.append(c)
+                        for c in pii_res["ssn_columns"]:
+                            if c not in ssn_cols:
+                                ssn_cols.append(c)
+                if pii_reasons or ssn_cols:
+                    return {
+                        "status": "excluded",
+                        "enclave_r2_key": silver_r2_key,
+                        "family": family,
+                        "row_count": num_rows,
+                        "raw_r2_keys": raw_r2_keys,
+                        "excluded_reason": "individual_pii_detected",
+                        "detail": "; ".join(pii_reasons[:5]),
+                        "pii_columns": pii_cols[:10],
+                        "ssn_columns": ssn_cols[:10],
+                    }
+
         # Check needs_reparse triggers (headerless / NYC EDLevel / subtotals).
         reparse_hit = _check_tabular_needs_reparse(
             pf,
@@ -1560,6 +1805,11 @@ def _evaluate_one_enclave_artifact(
         cand_pq = audit_root / family / cand_name
         _link_or_copy(tmp_pq, cand_pq)
         try:
+            repair_extra = (
+                {"enclave_source_sha256": orig_enclave_sha, "reparse_repair": reparse_repair_tag}
+                if reparse_repair_tag
+                else None
+            )
             cand_rec_path, _cand_rec = _write_sanitized_ring0_receipt(
                 cand_pq,
                 ring0_r2_key=ring0_r2_key,
@@ -1571,6 +1821,8 @@ def _evaluate_one_enclave_artifact(
                 source_group=source_group,
                 bucket=bucket,
                 gap_record=gap_record,
+                conservation_override=repaired_conservation,
+                extra_meta_updates=repair_extra,
             )
         except ValueError as exc:
             return {
@@ -1679,6 +1931,9 @@ def promote_enclave(
     compact_series: bool = True,
     workers: int = 4,
     limit: int | None = None,
+    repair_reparse: bool = False,
+    cvr_reparse_fn: Any | None = None,
+    geojson_reparse_fn: Any | None = None,
 ) -> dict[str, Any]:
     """Promote verified zero-PII private-enclave Parquets into Ring-0 staging."""
     schema_lookup = _load_schema_catalog_lookup(schema_catalog_path)
@@ -1729,6 +1984,9 @@ def promote_enclave(
                     local_corpora_root=local_corpora_root,
                     bucket=bucket,
                     target_filename=target_name,
+                    repair_reparse=repair_reparse,
+                    cvr_reparse_fn=cvr_reparse_fn,
+                    geojson_reparse_fn=geojson_reparse_fn,
                 )
             )
     else:
@@ -1746,6 +2004,9 @@ def promote_enclave(
                     local_corpora_root=local_corpora_root,
                     bucket=bucket,
                     target_filename=target_name,
+                    repair_reparse=repair_reparse,
+                    cvr_reparse_fn=cvr_reparse_fn,
+                    geojson_reparse_fn=geojson_reparse_fn,
                 )
                 for fam, art, target_name in work_items
             ]
@@ -2217,13 +2478,13 @@ def _extract_lineage_provenance(
     clean_keys = sorted(raw_keys)
     clean_urls = _sanitize_public_url_list(urls)
     if not clean_urls and clean_keys:
-        clean_urls = [f"r2://{bucket}/{rk}" for rk in clean_keys[:200]]
+        clean_urls = [f"r2://{bucket}/{rk}" for rk in clean_keys]
 
     return {
         "lineage_dataset_key": dataset_key,
         "trace_status": trace_status,
-        "raw_r2_keys": clean_keys[:200],
-        "source_urls": clean_urls[:200],
+        "raw_r2_keys": clean_keys,
+        "source_urls": clean_urls,
         "raw_sha_count": len(sha_keys),
     }
 
@@ -2325,15 +2586,11 @@ def _extract_pre_normalized_receipt_provenance(
 
     clean_keys = sorted(raw_keys)
     if not urls and clean_keys:
-        urls = [
-            f"r2://{bucket}/{rk}"
-            for rk in clean_keys[:200]
-            if rk.startswith(("raw/", "manifests/"))
-        ]
+        urls = [f"r2://{bucket}/{rk}" for rk in clean_keys if rk.startswith(("raw/", "manifests/"))]
 
     return {
-        "source_urls": urls[:200],
-        "raw_r2_keys": clean_keys[:200],
+        "source_urls": urls,
+        "raw_r2_keys": clean_keys,
         "raw_input_sha256_count": len(raw_shas_all),
         "adapter_id": _clean_str(receipt.get("adapter_id")),
         "parser_version": _clean_str(receipt.get("parser_version")),
@@ -2539,7 +2796,7 @@ def _evaluate_one_pre_normalized(
         if is_raw_self:
             self_url = f"r2://{bucket}/{rk}"
             if self_url not in merged_source_urls:
-                merged_source_urls = [self_url, *merged_source_urls][:200]
+                merged_source_urls = [self_url, *merged_source_urls]
             if rk not in merged_raw_keys:
                 merged_raw_keys = sorted(set(merged_raw_keys) | {rk})
             raw_input_sha256_count = max(raw_input_sha256_count, 1)
@@ -2577,8 +2834,8 @@ def _evaluate_one_pre_normalized(
             "entity_grain": rec_prov["entity_grain"] or "voter_aggregate",
             "adapter_id": adapter_id,
             "parser_version": parser_version,
-            "source_urls": merged_source_urls[:200],
-            "raw_r2_keys": merged_raw_keys[:200],
+            "source_urls": merged_source_urls,
+            "raw_r2_keys": merged_raw_keys,
             "raw_input_sha256_count": raw_input_sha256_count,
             "row_count": row_count,
             "col_count": col_count,
@@ -2759,6 +3016,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_prom.add_argument("--workers", type=int, default=4)
     p_prom.add_argument("--max-rps", type=float, default=3.5)
     p_prom.add_argument("--limit", type=int, default=None)
+    p_prom.add_argument(
+        "--repair-reparse",
+        action="store_true",
+        help=(
+            "Apply deterministic repairs (FL-19/NYC-22 headers, subtotal stripping, "
+            "CVR Unnamed:* cleanup) before public P0 audit gating."
+        ),
+    )
 
     p_idx = sub.add_parser(
         "index-pre-normalized",
@@ -2822,6 +3087,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             compact_series=not args.no_compact_series,
             workers=args.workers,
             limit=args.limit,
+            repair_reparse=bool(args.repair_reparse),
         )
         print(json.dumps(report["summary"], indent=2, sort_keys=True))
         return 0

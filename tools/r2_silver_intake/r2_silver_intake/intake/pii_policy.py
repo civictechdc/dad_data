@@ -408,6 +408,75 @@ _BALLOT_CANDIDATE_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Exact audited dataset-key + column allowlists for verified non-PII public facility/office
+# addresses, aggregate email-mode counts, and public GIS/election-office XML false positives.
+# Never relaxes _HARD_REAL_PII_COL_RE or global regexes; disabled if any real PII column appears.
+_EXACT_DATASET_BENIGN_COLS: dict[str, frozenset[str]] = {
+    (
+        "companions-cache/eavs_big_harvests/w1_and_w2a/external/companions/"
+        "federal/fvap_evag/fvap_election_offices.parquet"
+    ): frozenset({"office_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w2_shocks_polls/external/companions/"
+        "shocks_polls/polling_registry/polling_places_national_registry.parquet"
+    ): frozenset({"facility_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w2_shocks_polls/external/companions/"
+        "shocks_polls/publici_polling/publici_polling_sites.parquet"
+    ): frozenset({"facility_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w3_pdf_extract/external/"
+        "companions_local/pdf_extract/fl_ev_dropbox_locations.parquet"
+    ): frozenset({"facility_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w3_pdf_extract/external/"
+        "companions_local/pdf_extract/md_dropbox_locations.parquet"
+    ): frozenset({"facility_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w5_expansion/5b_policy_surveys_dv/"
+        "fvap_pevs_leo_jurisdiction_2014_2016.parquet"
+    ): frozenset(
+        {
+            "transmitted_by_email",
+            "undeliverable_by_email",
+            "received_by_email",
+            "late_by_email",
+            "percent_rejected_by_email",
+            "counted_by_email",
+        }
+    ),
+    (
+        "companions-cache/eavs_big_harvests/w5_expansion/5h_tier2_enrichment/"
+        "usps_modernization_facilities_2026.parquet"
+    ): frozenset({"facility_street_address"}),
+    (
+        "companions-cache/eavs_big_harvests/w5_expansion/5h_tier2_enrichment/"
+        "usps_zip_delivery_consolidation_2026.parquet"
+    ): frozenset({"facility_street_address"}),
+    ("raw/fetched-tier-bc/tier4_serp_ga/gis/ga_forsyth_election_boundaries_l0.geojson"): frozenset(
+        {"pocemail"}
+    ),
+}
+_FVAP_EVAG_XML_PREFIX = "raw/tier-bc-harvests/w1_and_w2a/raw/companions/federal/fvap_evag/"
+_FVAP_EVAG_XML_BENIGN_COLS: frozenset[str] = frozenset(
+    {
+        "address_street_address",
+        "election_office_address_street_address",
+        "election_office_email_email_address",
+        "election_office_email_is_primary_address",
+        "election_office_phone_number_is_fax",
+        "election_office_phone_number_number",
+        "email_email_address",
+        "email_is_primary_address",
+        "phone_number_is_fax",
+        "phone_number_number",
+    }
+)
+# Verified 100% county-level aggregate (93 NE counties; zero voter IDs/names/addresses/DOBs/SSNs).
+_EXACT_AGG_PROVISIONAL_KEYS: frozenset[str] = frozenset(
+    {"raw/fetched-tier-bc/tier1_ne/ne_provisional_data.json"}
+)
+
 # Forbidden tabular CVR column names checked by scripts/provenance/audit_silver_outputs.py.
 _FORBIDDEN_AUDIT_TABULAR_COLS: frozenset[str] = frozenset(
     {
@@ -484,6 +553,7 @@ def _is_agg_provisional_exempt(
         if "provisional_" in al_low and not (
             "ri/provisional/" in al_low
             or "provisional_ballot_report" in al_low
+            or al_low in _EXACT_AGG_PROVISIONAL_KEYS
             or _is_cdc_wonder_provisional_path(al_low)
             or (_is_cdc_wonder_provisional_path(r2_low) and "provisional_county" in al_low)
             or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in al_base)
@@ -492,6 +562,7 @@ def _is_agg_provisional_exempt(
     return (
         "ri/provisional/" in r2_low
         or "provisional_ballot_report" in r2_low
+        or r2_low in _EXACT_AGG_PROVISIONAL_KEYS
         or _is_cdc_wonder_provisional_path(r2_low)
         or ("votedatabase_cvr_mirror/" in r2_low and "cvr_export" in base_low)
     )
@@ -673,6 +744,11 @@ def classify_pii_columns(
     )
     is_policy_survey = _has_any_marker(hay, _POLICY_SURVEY_MARKERS)
     is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
+    eff_key_low = eff_key.lower()
+    exact_benign_cols = _EXACT_DATASET_BENIGN_COLS.get(eff_key_low, frozenset())
+    is_fvap_evag_office_xml = eff_key_low.startswith(
+        _FVAP_EVAG_XML_PREFIX
+    ) and eff_key_low.endswith(("_election_offices.xml", "_election_offices.xml.gz"))
 
     real_pii_cols: list[str] = []
     benign_cols: list[str] = []
@@ -753,6 +829,21 @@ def classify_pii_columns(
         # 3. Hard personal identifier columns (NEVER rescued).
         if _HARD_REAL_PII_COL_RE.search(norm):
             real_pii_cols.append(raw)
+            continue
+
+        # 3b. Exact audited dataset-key + explicit column allowlists (disabled if any real PII
+        # identifier column co-occurs, failing closed on planted voter rows). Evaluated before
+        # generic context rules so exact allowlisted public-office keys (e.g. ga_forsyth l0)
+        # are not rejected by broad GIS-only contact fallbacks.
+        if not has_disqualifying_real_pii and norm in exact_benign_cols:
+            benign_cols.append(raw)
+            continue
+        if (
+            is_fvap_evag_office_xml
+            and not has_disqualifying_real_pii
+            and norm in _FVAP_EVAG_XML_BENIGN_COLS
+        ):
+            benign_cols.append(raw)
             continue
 
         # 4a. Technical IP metadata or ArcGIS/GIS system audit columns -> drop_cols.

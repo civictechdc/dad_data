@@ -65,10 +65,12 @@ from r2_silver_intake.cli import (
     sha256_and_md5_file,
 )
 from r2_silver_intake.cli._runner_common import (
+    _PROVENANCE_NULL_EXCLUDE_COLS,
     CsvStreamResult,
     adapter_parser_version,
     add_selective_replay_args,
     are_archive_receipts_complete,
+    assert_r2_keys_group_closure,
     build_pdf_source_urls,
     duckdb_spatial_to_geojson_parquet,
     duckdb_stream_csv_to_parquet,
@@ -80,6 +82,7 @@ from r2_silver_intake.cli._runner_common import (
     merge_pdf_receipt_shas,
     parse_clusters_arg,
     read_delimited_text_checked,
+    resolve_canonical_header_override,
     resolve_override,
     stamp_silver_receipt_v2,
 )
@@ -164,7 +167,10 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     parse_layout_table_rows,
     pdf_results_to_frames,
 )
-from r2_silver_intake.intake.adapters.tabular import read_excel_workbook_calamine
+from r2_silver_intake.intake.adapters.tabular import (
+    normalize_empty_strings_to_null,
+    read_excel_workbook_calamine,
+)
 from r2_silver_intake.intake.oracle import (
     KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
@@ -1069,10 +1075,23 @@ def _coerce_private_tabular_frame(df: pd.DataFrame) -> pd.DataFrame:
         used.add(final)
         new_cols.append(final)
     clean.columns = new_cols
-    for col in clean.columns:
-        if pd.api.types.is_object_dtype(clean[col]) or pd.api.types.is_string_dtype(clean[col]):
-            clean[col] = clean[col].map(lambda v: "" if pd.isna(v) else str(v))
-    return clean
+    prov_excl: list[str] = []
+    for idx in range(clean.shape[1]):
+        col_name = str(clean.columns[idx])
+        ser = clean.iloc[:, idx]
+        is_prov = col_name.startswith("_source_") or col_name in _PROVENANCE_NULL_EXCLUDE_COLS
+        if is_prov:
+            prov_excl.append(col_name)
+            if pd.api.types.is_object_dtype(ser.dtype) or pd.api.types.is_string_dtype(ser.dtype):
+                clean.iloc[:, idx] = ser.map(lambda v: "" if pd.isna(v) else str(v))
+        elif pd.api.types.is_object_dtype(ser.dtype) or pd.api.types.is_string_dtype(ser.dtype):
+            clean.iloc[:, idx] = pd.Series(
+                [pd.NA if pd.isna(v) else str(v) for v in ser.tolist()],
+                index=clean.index,
+                dtype=pd.StringDtype(),
+                name=col_name,
+            )
+    return normalize_empty_strings_to_null(clean, exclude_cols=prov_excl)
 
 
 def _emit_private_tabular_df(
@@ -2190,6 +2209,22 @@ def _detect_delim_and_header_state(
     return eff_delim, max(int(eff_hdr), 0), False
 
 
+def _resolve_header_override_from_head(
+    head_text: str,
+    delimiter: str,
+    r2_key: str,
+) -> tuple[str, ...] | None:
+    """Resolve verified canonical FL-19 / NYC-22 headers when sample column count matches."""
+    if not head_text.strip():
+        return resolve_canonical_header_override(r2_key, col_count=0)
+    non_empty = [ln for ln in head_text.splitlines() if ln.strip()]
+    if not non_empty:
+        return None
+    sample_rows = _split_delimited_sample_lines(non_empty[0], delimiter or ",", max_lines=1)
+    ncols = len(sample_rows[0]) if sample_rows else 0
+    return resolve_canonical_header_override(r2_key, col_count=ncols) if ncols > 0 else None
+
+
 def _peek_delimited_columns(head_text: str, *, delimiter: str = "") -> list[str]:
     """Extract header column names from a delimited text sample (or ``[]`` if headerless)."""
     if not head_text.strip():
@@ -3044,6 +3079,7 @@ def _process_private_archive(
     duckdb_csv_threshold_bytes: int,
     extra_meta_base: Mapping[str, Any] | None = None,
     extra_candidate_lookup: Mapping[str, str] | None = None,
+    apply_canonical_headers: bool = False,
 ) -> tuple[list[dict[str, Any]], list[PdfExtractionResult], list[dict[str, str]]]:
     """Process a private ZIP or TAR archive cleanly into enclave Silver Parquets + PDF results."""
     state_abbr = _infer_state_abbr(source_r2_key)
@@ -3547,6 +3583,9 @@ def _process_private_archive(
                 head_txt,
                 r2_key=ov_r2_key,
             )
+            # Keep col_0..col_N on zip members so sibling recount members carrying official
+            # named headers unify cleanly; canonical FL-19/NYC-22 renames apply post-merge via
+            # apply_canonical_headers=True or promote_h1_ring0 --repair-reparse.
             part_pq = tmp_root / f"priv_duck_mem_{member_counter}.parquet"
             try:
                 csv_res = _duckdb_private_csv_to_parquet(
@@ -3795,6 +3834,38 @@ def _process_private_archive(
                     if merged_cons_b:
                         schema_conservation[unified_cols] = merged_cons_b
 
+            # Post-merge canonical rename for known headerless FL DOS 19-col / NYC EDLevel 22-col
+            # archives when no official named-header sibling was present to align against.
+            if apply_canonical_headers and len(schema_pq_groups) == 1:
+                only_cols = next(iter(schema_pq_groups))
+                only_data = [c for c in only_cols if not c.startswith("_source_")]
+                if only_data and all(
+                    re.match(r"^(?:col_\d+|unnamed:\s*\d+)$", str(c).strip(), re.I)
+                    for c in only_data
+                ):
+                    canon_ov = resolve_canonical_header_override(
+                        source_r2_key, col_count=len(only_data)
+                    )
+                    if canon_ov is not None:
+                        data_iter = iter(canon_ov)
+                        new_cols = tuple(
+                            c if c.startswith("_source_") else next(data_iter) for c in only_cols
+                        )
+                        renamed_pqs: list[Path] = []
+                        for r_idx, sp in enumerate(schema_pq_groups[only_cols]):
+                            tbl = pq.read_table(sp).rename_columns(list(new_cols))
+                            rpq = tmp_root / f"priv_canon_{r_idx}.parquet"
+                            pq.write_table(tbl, rpq, compression="zstd")
+                            sp.unlink(missing_ok=True)
+                            renamed_pqs.append(rpq)
+                        m_cnt = schema_member_counts.pop(only_cols)
+                        m_cons = schema_conservation.pop(only_cols, None)
+                        schema_pq_groups.pop(only_cols)
+                        schema_pq_groups[new_cols] = renamed_pqs
+                        schema_member_counts[new_cols] = m_cnt
+                        if m_cons is not None:
+                            schema_conservation[new_cols] = m_cons
+
         artifacts: list[dict[str, Any]] = []
 
         # Emit tabular enclave Parquets grouped cleanly by exact Arrow column schema.
@@ -3920,6 +3991,7 @@ def _process_single_private_file(
     min_free_gib: float,
     duckdb_csv_threshold_bytes: int,
     extra_candidate_lookup: Mapping[str, str] | None = None,
+    apply_canonical_headers: bool = False,
 ) -> tuple[list[dict[str, Any]], list[PdfExtractionResult], str]:
     """Dispatch a single local/downloaded private-enclave raw file by magic bytes + format."""
     rk = _clean_str(row.get("r2_key"))
@@ -3977,6 +4049,7 @@ def _process_single_private_file(
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
                 extra_meta_base=base_meta,
                 extra_candidate_lookup=extra_candidate_lookup,
+                apply_canonical_headers=apply_canonical_headers,
             )
         finally:
             if unpacked_zip is not None:
@@ -4521,6 +4594,11 @@ def _process_single_private_file(
             header_row_index=hdr_idx_hint,
             r2_key=rk,
         )
+        hdr_ov = (
+            _resolve_header_override_from_head(head_txt, eff_delim, rk)
+            if (is_headerless and apply_canonical_headers)
+            else None
+        )
         csv_res = _duckdb_private_csv_to_parquet(
             raw_path,
             out_pq,
@@ -4528,6 +4606,7 @@ def _process_single_private_file(
             source_sha256=sha,
             delimiter=eff_delim,
             has_header=False if is_headerless else None,
+            header_override=hdr_ov,
             skip_rows=0 if is_headerless else eff_skip,
             hint_encoding=enc_hint,
             tmp_root=tmp_root,
@@ -4572,6 +4651,15 @@ def _process_single_private_file(
     if df.empty:
         return [], [], "empty_csv"
     df = _coerce_frame_to_arrow_strings(df)
+    small_hdr_ov = (
+        resolve_canonical_header_override(rk, col_count=len(df.columns))
+        if apply_canonical_headers
+        else None
+    )
+    if small_hdr_ov is not None and all(
+        re.match(r"^(?:col_\d+|unnamed:\s*\d+)$", str(c).strip(), re.I) for c in df.columns
+    ):
+        df.columns = list(small_hdr_ov)
     if (
         not is_voter_path
         and not head_is_non_cvr
@@ -4925,6 +5013,7 @@ def _run_one_single_row(
     duckdb_csv_threshold_bytes: int,
     extra_candidate_lookup: Mapping[str, str] | None = None,
     only_stale: bool = False,
+    apply_canonical_headers: bool = False,
 ) -> dict[str, Any]:
     """Process one single private-enclave object inside an immediately cleaned temp directory."""
     rk = _clean_str(row.get("r2_key"))
@@ -5012,6 +5101,7 @@ def _run_one_single_row(
                 min_free_gib=min_free_gib,
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
                 extra_candidate_lookup=extra_candidate_lookup,
+                apply_canonical_headers=apply_canonical_headers,
             )
             if arts or pdfs:
                 return {
@@ -5058,6 +5148,7 @@ def run_private_enclave_normalization(
     limit: int = 0,
     max_pdf_pages: int = 80,
     duckdb_csv_threshold_bytes: int = DUCKDB_LARGE_CSV_THRESHOLD_BYTES,
+    apply_canonical_headers: bool = False,
     extra_quarantine: Mapping[str, str] | None = None,
     skip_keys: set[str] | frozenset[str] | None = None,
     eavs_data_dir: Path | None = None,
@@ -5081,6 +5172,13 @@ def run_private_enclave_normalization(
     )
     unfiltered_single_rows = list(single_rows)
     if allowed_r2_keys is not None or allowed_clusters:
+        if allowed_r2_keys is not None:
+            assert_r2_keys_group_closure(
+                allowed_r2_keys,
+                part_groups={
+                    arch.base_key: [p.r2_key for p in arch.parts] for arch in chunked_archives
+                },
+            )
         chunked_archives = [
             arch
             for arch in chunked_archives
@@ -5293,6 +5391,7 @@ def run_private_enclave_normalization(
                         "chunked_base_key": archive.base_key,
                         "part_count": len(archive.parts),
                     },
+                    apply_canonical_headers=apply_canonical_headers,
                 )
                 all_artifacts.extend(arts)
                 pdf_accumulator.extend(pdfs)
@@ -5386,6 +5485,7 @@ def run_private_enclave_normalization(
                 duckdb_csv_threshold_bytes=duckdb_csv_threshold_bytes,
                 extra_candidate_lookup=sibling_lookups.get(parent_dir),
                 only_stale=only_stale,
+                apply_canonical_headers=apply_canonical_headers,
             )
             _record_single_result(idx, res)
     else:
@@ -5413,6 +5513,7 @@ def run_private_enclave_normalization(
                         else ""
                     ),
                     only_stale=only_stale,
+                    apply_canonical_headers=apply_canonical_headers,
                 )
                 for row in single_rows
             ]
@@ -5511,6 +5612,14 @@ def build_parser() -> argparse.ArgumentParser:
             "(route only true-PII items to Ring-P)."
         ),
     )
+    p.add_argument(
+        "--canonical-headers",
+        action="store_true",
+        help=(
+            "Supply verified canonical FL DOS 19-col / NYC EDLevel 22-col headers "
+            "after member header unification on headerless archives."
+        ),
+    )
     add_selective_replay_args(p)
     return p
 
@@ -5538,6 +5647,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         limit=int(args.limit),
         enforce_license_gate=enforce_license_gate,
     )
+    if allowed_r2_keys is not None:
+        assert_r2_keys_group_closure(
+            allowed_r2_keys,
+            part_groups={arch.base_key: [p.r2_key for p in arch.parts] for arch in chunked_preview},
+        )
 
     needs_remote_r2 = bool(args.upload)
     if not needs_remote_r2:
@@ -5601,6 +5715,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         allowed_r2_keys=allowed_r2_keys,
         allowed_clusters=allowed_clusters,
         enforce_license_gate=enforce_license_gate,
+        apply_canonical_headers=bool(args.canonical_headers),
     )
 
     out_cat = args.out_catalog or (args.stage_dir / "private_enclave_silver_catalog.v1.json")

@@ -212,7 +212,7 @@ def _write_checkpoint(
     tbl_silver_r2_key = f"{silver_prefix}/pdf_reports/{tables_filename}"
     fallback_lineage_key = f"{silver_prefix}/pdf_reports/pdf_document_summary.parquet"
 
-    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)[:200]] or [
+    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)] or [
         f"r2://{bucket}/{fallback_lineage_key}"
     ]
     extra_base: dict[str, Any] = {
