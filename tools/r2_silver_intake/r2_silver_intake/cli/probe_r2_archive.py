@@ -189,8 +189,6 @@ def recompute_catalog_routes(
         elif low_rk.endswith((".gpkg", ".gpkg.gz")) and row["detected_format"] in (
             "",
             "sqlite",
-            "binary",
-            "gzip",
             "gpkg",
         ):
             row["detected_format"] = "gpkg"
@@ -209,11 +207,20 @@ def recompute_catalog_routes(
         q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
         cur_q = row["quarantine_reason"]
         if remap_dir is not None:
-            if any(tok in cur_q.lower() for tok in ("pii", "ocr", "probe_error")):
+            if any(
+                tok in cur_q.lower() for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
+            ):
                 quarantine = cur_q
             elif extra_quarantine_keys and rk in extra_quarantine_keys:
                 ext_q = str(extra_quarantine_keys[rk])
-                quarantine = ext_q if ("pii" in ext_q.lower() or "ocr" in ext_q.lower()) else ""
+                quarantine = (
+                    ext_q
+                    if any(
+                        tok in ext_q.lower()
+                        for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
+                    )
+                    else ""
+                )
             else:
                 quarantine = ""
         elif q_entry is not None:

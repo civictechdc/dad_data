@@ -235,21 +235,30 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             route="quarantine_mislabel",
             priority=30,
             description=(
-                "Mirror files flagged MISLABELED_*, DUPLICATE_*, NON_CVR_*, or EMPTY_OR_CORRUPT "
-                "by intake oracle (unless an active override remap admits them)."
+                "Mirror files flagged MISLABELED_*, DUPLICATE_*, NON_CVR_*, EMPTY_OR_CORRUPT, "
+                "or ENCRYPTED_ARCHIVE by intake oracle (EMPTY_OR_CORRUPT and ENCRYPTED_ARCHIVE "
+                "always fail closed regardless of active override remaps)."
             ),
             match_fn=lambda r: (
-                not bool(r.get("remap_active"))
-                and "override_remap" not in _str_field(r, "quarantine_reason")
-                and any(
+                any(
                     tok in _str_field(r, "quarantine_reason")
                     for tok in (
-                        "mislabeled_",
                         "empty_or_corrupt",
-                        "duplicate_unresolved_dominion_json",
-                        "duplicate_mirror_cvr",
-                        "non_cvr_",
-                        "unmapped_vsap_codebook",
+                        "encrypted_archive",
+                    )
+                )
+                or (
+                    not bool(r.get("remap_active"))
+                    and "override_remap" not in _str_field(r, "quarantine_reason")
+                    and any(
+                        tok in _str_field(r, "quarantine_reason")
+                        for tok in (
+                            "mislabeled_",
+                            "duplicate_unresolved_dominion_json",
+                            "duplicate_mirror_cvr",
+                            "non_cvr_",
+                            "unmapped_vsap_codebook",
+                        )
                     )
                 )
             ),
@@ -441,13 +450,15 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
 
 
 def should_suppress_remap_route(record: dict[str, object]) -> bool:
-    """Return True when a probe error or OCR gate must override any declarative remap_route."""
+    """Return True when a probe error, corrupt/encrypted gate, or OCR gate must override remap."""
     det = _str_field(record, "detected_format")
     q_reason = _str_field(record, "quarantine_reason")
     vhint = _str_field(record, "vendor_hint")
     return (
         det == "probe_error"
         or "probe_error" in q_reason
+        or "empty_or_corrupt" in q_reason
+        or "encrypted_archive" in q_reason
         or "ocr_required" in q_reason
         or (det == "pdf" and vhint == "pdf_scanned_needs_ocr")
     )

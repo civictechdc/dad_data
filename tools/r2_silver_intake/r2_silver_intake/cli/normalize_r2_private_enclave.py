@@ -166,9 +166,12 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import read_excel_workbook_calamine
 from r2_silver_intake.intake.oracle import (
+    KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
+    lookup_known_encrypted_archive_entry,
+    lookup_known_mirror_entry,
 )
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
@@ -206,7 +209,13 @@ _SIDECAR_SUFFIXES: tuple[str, ...] = (".parts.json", ".manifest.json", ".sha256.
 _EXCLUDED_PPMF_RE = re.compile(r"(?:das_ppmf_replicate|ppmf20_)", re.IGNORECASE)
 _EXCLUDED_RIND_RE = re.compile(r"(?:tarrant_2024g_ballots|openstates_pgdump)", re.IGNORECASE)
 _MISLABEL_AUDIT_VERDICTS: frozenset[str] = frozenset(
-    {"MISLABELED_STATE", "MISLABELED_CYCLE", "EMPTY_OR_CORRUPT"}
+    {
+        "MISLABELED_STATE",
+        "MISLABELED_CYCLE",
+        "EMPTY_OR_CORRUPT",
+        "DUPLICATE_MIRROR_CVR",
+        "ENCRYPTED_ARCHIVE",
+    }
 )
 
 _CENSUS_PL_ZIP_RE = re.compile(r"(?:^|/)[a-z]{2}2020\.(?:pl|cd\d+)\.zip$", re.IGNORECASE)
@@ -637,9 +646,18 @@ def _always_excluded_reason(
         return route
     if r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
         return f"known_mislabeled:{KNOWN_MISLABELED_MIRROR_KEYS[r2_key][0]}"
+    dup_entry = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+    if dup_entry is not None:
+        return f"known_duplicate:{dup_entry[0]}"
+    enc_entry = lookup_known_encrypted_archive_entry(r2_key)
+    if enc_entry is not None:
+        return f"known_encrypted:{enc_entry[0]}"
     if route == "quarantine_mislabel":
         return "quarantine_mislabel"
-    if "mislabeled_" in q_low or "empty_or_corrupt" in q_low:
+    if any(
+        tok in q_low
+        for tok in ("mislabeled_", "empty_or_corrupt", "duplicate_mirror_cvr", "encrypted_archive")
+    ):
         return f"quarantine_reason:{q_reason}"
     if extra_quarantine.get(r2_key) in _MISLABEL_AUDIT_VERDICTS:
         return f"audit_mislabel:{extra_quarantine[r2_key]}"
@@ -764,7 +782,9 @@ def select_private_enclave_targets(
                     "excluded_rind_raw_only",
                     "explicit_skip_key",
                 )
-                or excl_reason.startswith("known_mislabeled:")
+                or excl_reason.startswith(
+                    ("known_mislabeled:", "known_duplicate:", "known_encrypted:")
+                )
             ):
                 excluded.append({"r2_key": rk, "kind": "single", "reason": excl_reason})
             continue
@@ -805,6 +825,12 @@ def select_private_enclave_targets(
             hard_excl = "explicit_skip_key"
         elif base_key in KNOWN_MISLABELED_MIRROR_KEYS:
             hard_excl = f"known_mislabeled:{KNOWN_MISLABELED_MIRROR_KEYS[base_key][0]}"
+        elif (
+            dup_entry := lookup_known_mirror_entry(base_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+        ) is not None:
+            hard_excl = f"known_duplicate:{dup_entry[0]}"
+        elif (enc_entry := lookup_known_encrypted_archive_entry(base_key)) is not None:
+            hard_excl = f"known_encrypted:{enc_entry[0]}"
         elif extra_q.get(base_key) in _MISLABEL_AUDIT_VERDICTS:
             hard_excl = f"audit_mislabel:{extra_q[base_key]}"
         elif _EXCLUDED_PPMF_RE.search(base_key):
@@ -829,7 +855,9 @@ def select_private_enclave_targets(
                     "excluded_rind_raw_only",
                     "explicit_skip_key",
                 )
-                or hard_excl.startswith("known_mislabeled:")
+                or hard_excl.startswith(
+                    ("known_mislabeled:", "known_duplicate:", "known_encrypted:")
+                )
             ):
                 excluded.append(
                     {
@@ -1352,6 +1380,19 @@ def _probe_text_stream_encoding(
         return "mixed_utf8_cp1252", True, is_gz, is_bz2
 
 
+def _check_control_bytes_probe(probe: str) -> None:
+    """Fail closed when >2% of a NUL-stripped probe is non-whitespace control, DEL, or U+FFFD."""
+    if not probe:
+        return
+    ctrl = sum(
+        1
+        for ch in probe
+        if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch in ("\x7f", "\ufffd")
+    )
+    if (ctrl / len(probe)) > 0.02:
+        raise ValueError("binary_control_bytes_in_text")
+
+
 def _transcode_mixed_utf8_cp1252_to_utf8_file(
     src_path: Path,
     dest_path: Path,
@@ -1362,7 +1403,8 @@ def _transcode_mixed_utf8_cp1252_to_utf8_file(
     """Stream-transcode mixed UTF-8 / cp1252 files line-by-line into clean UTF-8 on disk.
 
     Preserves 100% of rows under bounded O(line) RAM by decoding each line with
-    ``utf-8 -> cp1252 -> utf-8(errors="replace")`` and stripping BOM/NUL/DOS-EOF artifacts.
+    ``utf-8 -> cp1252 -> utf-8(errors="replace")``, stripping BOM/NUL/DOS-EOF artifacts,
+    and enforcing fail-closed NUL and control/DEL/U+FFFD guards matching ``decode_text_bytes``.
     """
 
     def _open_bin() -> Any:
@@ -1372,19 +1414,64 @@ def _transcode_mixed_utf8_cp1252_to_utf8_file(
             return bz2.open(src_path, "rb")
         return src_path.open("rb")
 
-    with (
-        _open_bin() as bfh,
-        dest_path.open("w", encoding="utf-8", newline="") as out_fh,
-    ):
-        for idx, raw_line in enumerate(bfh):
-            line = _decode_mixed_line_utf8_cp1252(raw_line)
-            if idx == 0:
-                line = line.lstrip("\ufeff")
-            if "\x00" in line:
-                line = line.replace("\x00", "")
-            if "\x1a" in line:
-                line = line.replace("\x1a", "")
-            out_fh.write(line)
+    prev_tail = ""
+    total_chars = 0
+    total_nulls = 0
+    total_non_null_chars = 0
+    probe_buf: list[str] = []
+    probe_len = 0
+    clean_probe_buf: list[str] = []
+    clean_probe_len = 0
+
+    try:
+        with (
+            _open_bin() as bfh,
+            dest_path.open("w", encoding="utf-8", newline="") as out_fh,
+        ):
+            for idx, raw_line in enumerate(bfh):
+                line = _decode_mixed_line_utf8_cp1252(raw_line)
+                if idx == 0:
+                    line = line.lstrip("\ufeff")
+                if not line:
+                    continue
+                if "\x00\x00\x00\x00" in (prev_tail + line):
+                    raise ValueError("binary_null_bytes_in_text")
+                prev_tail = (prev_tail + line)[-3:]
+                total_chars += len(line)
+                if "\x00" in line:
+                    total_nulls += line.count("\x00")
+                if probe_len < 8192:
+                    need = 8192 - probe_len
+                    piece = line[:need]
+                    probe_buf.append(piece)
+                    probe_len += len(piece)
+                if "\x00" in line:
+                    line = line.replace("\x00", "")
+                total_non_null_chars += len(line)
+                if clean_probe_len < 8192:
+                    need_clean = 8192 - clean_probe_len
+                    piece_clean = line[:need_clean]
+                    clean_probe_buf.append(piece_clean)
+                    clean_probe_len += len(piece_clean)
+                if "\x1a" in line:
+                    line = line.replace("\x1a", "")
+                out_fh.write(line)
+
+        if total_chars > 0 and total_nulls > 0:
+            probe_str = "".join(probe_buf)
+            probe_nulls = probe_str.count("\x00")
+            probe_ratio = (probe_nulls / len(probe_str)) if probe_str else 0.0
+            total_ratio = total_nulls / total_chars
+            if probe_ratio >= 0.01 or total_ratio >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+
+        clean_probe = "".join(clean_probe_buf)
+        if total_non_null_chars <= 8192 and clean_probe.endswith("\x1a"):
+            clean_probe = clean_probe.rstrip("\x1a")
+        _check_control_bytes_probe(clean_probe)
+    except BaseException:
+        dest_path.unlink(missing_ok=True)
+        raise
     return dest_path
 
 
@@ -1413,8 +1500,11 @@ def _transcode_stream_to_utf8_file(
     prev_tail = ""
     total_chars = 0
     total_nulls = 0
+    total_non_null_chars = 0
     probe_buf: list[str] = []
     probe_len = 0
+    clean_probe_buf: list[str] = []
+    clean_probe_len = 0
 
     try:
         with (
@@ -1446,6 +1536,12 @@ def _transcode_stream_to_utf8_file(
                         probe_len += len(piece)
                     if "\x00" in chunk:
                         chunk = chunk.replace("\x00", "")
+                    total_non_null_chars += len(chunk)
+                    if clean_probe_len < 8192:
+                        need_clean = 8192 - clean_probe_len
+                        piece_clean = chunk[:need_clean]
+                        clean_probe_buf.append(piece_clean)
+                        clean_probe_len += len(piece_clean)
                     if "\x1a" in chunk:
                         chunk = chunk.replace("\x1a", "")
                     out_fh.write(chunk)
@@ -1462,6 +1558,11 @@ def _transcode_stream_to_utf8_file(
                     raise ValueError("binary_null_bytes_in_text")
             elif probe_ratio >= 0.01 or total_ratio >= 0.01:
                 raise ValueError("binary_null_bytes_in_text")
+
+        clean_probe = "".join(clean_probe_buf)
+        if total_non_null_chars <= 8192 and clean_probe.endswith("\x1a"):
+            clean_probe = clean_probe.rstrip("\x1a")
+        _check_control_bytes_probe(clean_probe)
     except BaseException:
         dest_path.unlink(missing_ok=True)
         raise
@@ -1628,6 +1729,15 @@ def _duckdb_private_csv_to_parquet(
                 timeout=timeout,
             )
         except (RuntimeError, ValueError) as first_exc:
+            if isinstance(first_exc, ValueError) and str(first_exc).startswith(
+                (
+                    "binary_container_not_text",
+                    "ole2_xls_not_text",
+                    "binary_null_bytes_in_text",
+                    "binary_control_bytes_in_text",
+                )
+            ):
+                raise
             last_exc: Exception = first_exc
             # Fallback 1: deep cp1252 / non-UTF-8 bytes past the 2 MiB probe window
             # (tripping either DuckDB 'File is not latin-1 encoded' / 'Invalid unicode'
@@ -1717,6 +1827,16 @@ def _duckdb_private_csv_to_parquet(
                     columns=res.columns,
                     bad_rows_allowed=bad_rows_allowed,
                 )
+            except ValueError as fb2_val_exc:
+                if str(fb2_val_exc).startswith(
+                    (
+                        "csv_rejects_exceeded:",
+                        "binary_null_bytes_in_text",
+                        "binary_control_bytes_in_text",
+                    )
+                ):
+                    raise
+                raise last_exc from None
             except Exception:
                 raise last_exc from None
     finally:

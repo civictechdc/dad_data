@@ -905,7 +905,9 @@ def _known_quarantine_reason(
     if remap_dir is not None:
         if extra_quarantine_keys and r2_key in extra_quarantine_keys:
             ext_q = str(extra_quarantine_keys[r2_key])
-            if "pii" in ext_q.lower() or "ocr" in ext_q.lower():
+            if any(
+                tok in ext_q.lower() for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
+            ):
                 return ext_q
         return ""
     if q_entry is not None:
