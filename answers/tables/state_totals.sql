@@ -12,14 +12,19 @@ WITH totals AS (
          -- Ballots and voters of the offices that gave both.
          sum(turnout_tot) FILTER (WHERE regist_tot IS NOT NULL) AS rate_ballots,
          sum(regist_tot) FILTER (WHERE turnout_tot IS NOT NULL) AS rate_voters,
-         CAST(count(regist_tot) AS DOUBLE) / count(*) AS regist_coverage,
-         CAST(count(turnout_tot) AS DOUBLE) / count(*) AS turnout_coverage,
          -- Empty when no jurisdiction answered the question.
          CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
          CASE WHEN count(epb_use) > 0 THEN count(*) FILTER (WHERE epb_use > 0) END AS electronic_poll_books,
          bool_or(filed_no_ballots) AND count(turnout_tot) = 0 AND bool_or(regexp_like('turnout_tot', wrong_state)) IS NOT TRUE AS is_turnout_all_zero,
          bool_or(filed_no_voters) AND count(regist_tot) = 0 AND bool_or(regexp_like('regist_tot', wrong_state)) IS NOT TRUE AS is_regist_all_zero
   FROM state_rows
+  GROUP BY "Year", "State_Abbr"
+), answered AS (
+  -- The share of offices that gave the number, also where their sum can't be right.
+  SELECT "Year", "State_Abbr",
+         CAST(count(regist_tot) AS DOUBLE) / count(*) AS regist_coverage,
+         CAST(count(turnout_tot) AS DOUBLE) / count(*) AS turnout_coverage
+  FROM jurisdictions
   GROUP BY "Year", "State_Abbr"
 ), rates AS (
   SELECT count(*) AS published FROM state_rates
@@ -30,8 +35,10 @@ WITH totals AS (
 ), counted AS (
   SELECT t.* REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
                       -- Only when all offices gave their voters do the state's ballots belong to them.
-                      CASE WHEN t.regist_coverage = 1 AND t.turnout_coverage = 1 THEN coalesce(o.turnout_tot, t.rate_ballots) ELSE t.rate_ballots END AS rate_ballots)
+                      CASE WHEN a.regist_coverage = 1 AND a.turnout_coverage = 1 THEN coalesce(o.turnout_tot, t.rate_ballots) ELSE t.rate_ballots END AS rate_ballots),
+         a.regist_coverage, a.turnout_coverage
   FROM totals t
+  JOIN answered a ON a."Year" = t."Year" AND a."State_Abbr" = t."State_Abbr"
   LEFT JOIN official o ON o."Year" = t."Year" AND o."State_Abbr" = t."State_Abbr"
 )
 SELECT t.* EXCEPT (rate_ballots, rate_voters), r."Year" IS NOT NULL AS has_state_rates, r.cvap_est,
