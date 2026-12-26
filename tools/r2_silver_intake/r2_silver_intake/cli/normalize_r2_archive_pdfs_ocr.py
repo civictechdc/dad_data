@@ -32,6 +32,7 @@ from r2_silver_intake.cli import (
     assert_no_private_leaks,
     load_r2_token,
 )
+from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
@@ -201,10 +202,18 @@ def _write_checkpoint(
             strict=True,
         ):
             parent_key, _ = split_archive_member_key(rk)
-            source_shas.setdefault(parent_key, sha)
+            clean_sha = sha.strip()
+            if parent_key and clean_sha:
+                source_shas.setdefault(parent_key, clean_sha)
+
+    silver_prefix = "silver_private/v1" if private_enclave else "silver/v1"
+    visibility = "private" if private_enclave else "public"
+    sum_silver_r2_key = f"{silver_prefix}/pdf_reports/{summary_filename}"
+    tbl_silver_r2_key = f"{silver_prefix}/pdf_reports/{tables_filename}"
+    fallback_lineage_key = f"{silver_prefix}/pdf_reports/pdf_document_summary.parquet"
 
     source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)[:200]] or [
-        f"r2://{bucket}/manifests/schema_catalog.parquet"
+        f"r2://{bucket}/{fallback_lineage_key}"
     ]
     extra_base: dict[str, Any] = {
         "extractor_tool": extractor_tool,
@@ -214,8 +223,13 @@ def _write_checkpoint(
         "table_rows_extracted": int(len(df_tbl)),
         "pii_blocked_count": int(pii_blocked_count),
     }
+    if not source_shas:
+        extra_base["derived_from"] = [fallback_lineage_key]
     if private_enclave:
         extra_base["enclave_classification"] = ENCLAVE_CLASSIFICATION
+
+    parser_ver = adapter_parser_version("archive_pdf_ocr")
+    enclave_cls = ENCLAVE_CLASSIFICATION if private_enclave else None
 
     sum_pair = write_silver_parquet(
         df_sum,
@@ -224,7 +238,12 @@ def _write_checkpoint(
         arrow_schema=PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
         source_urls=source_urls,
         entity_grain="voter_aggregate",
-        raw_sha256=source_shas,
+        raw_sha256=source_shas or None,
+        visibility=visibility,
+        adapter_id="archive_pdf_ocr",
+        parser_version=parser_ver,
+        silver_r2_key=sum_silver_r2_key,
+        enclave_classification=enclave_cls,
         extra_meta=dict(extra_base),
     )
     tbl_pair = write_silver_parquet(
@@ -234,20 +253,25 @@ def _write_checkpoint(
         arrow_schema=PDF_TABLE_ROWS_ARROW_SCHEMA,
         source_urls=source_urls,
         entity_grain="voter_aggregate",
-        raw_sha256=source_shas,
+        raw_sha256=source_shas or None,
+        visibility=visibility,
+        adapter_id="archive_pdf_ocr",
+        parser_version=parser_ver,
+        silver_r2_key=tbl_silver_r2_key,
+        enclave_classification=enclave_cls,
         extra_meta=dict(extra_base),
     )
-    if private_enclave:
-        for _, rec_path in (sum_pair, tbl_pair):
-            rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    for _, rec_path in (sum_pair, tbl_pair):
+        rec = json.loads(rec_path.read_text(encoding="utf-8"))
+        if private_enclave:
             rec["enclave_classification"] = ENCLAVE_CLASSIFICATION
             rec["silver_prefix"] = "silver_private/v1"
-            rec.pop("local_path", None)
-            assert_no_private_leaks(rec, label=rec_path.name)
-            rec_path.write_text(
-                json.dumps(rec, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+        rec.pop("local_path", None)
+        assert_no_private_leaks(rec, label=rec_path.name)
+        rec_path.write_text(
+            json.dumps(rec, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     return sum_pair, tbl_pair
 
 

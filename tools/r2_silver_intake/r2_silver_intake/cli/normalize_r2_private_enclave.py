@@ -1269,31 +1269,7 @@ def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
         utf16_enc = bomless_enc
 
     if utf16_enc is not None:
-        try:
-            return decode_text_bytes(payload, hint_encoding=hint_encoding or utf16_enc)
-        except ValueError as exc:
-            if "binary_null_bytes_in_text" not in str(exc):
-                raise
-            # SQL Server UTF-16 exports (e.g. NC provisional_*.txt) emit isolated \t\x00\t NULLs
-            # across every row (>1% NUL density). Strip isolated NULs while still failing closed
-            # on dense binary NUL runs or >2% non-NUL control/replacement characters.
-            text = payload.decode(utf16_enc, errors="replace").lstrip("\ufeff")
-            if text.endswith("\x1a"):
-                text = text.rstrip("\x1a")
-            probe = text[:8192]
-            if "\x00\x00\x00\x00" in probe:
-                raise
-            text = text.replace("\x00", "")
-            probe_clean = text[:8192]
-            if probe_clean:
-                ctrl = sum(
-                    1
-                    for ch in probe_clean
-                    if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch == "\ufffd"
-                )
-                if (ctrl / len(probe_clean)) > 0.02:
-                    raise ValueError("binary_control_bytes_in_text") from exc
-            return text.replace("\x1a", "")
+        return decode_text_bytes(payload, hint_encoding=utf16_enc)
 
     # Non-UTF-16: fast-path pure UTF-8 directly into io_utils.decode_text_bytes;
     # for mixed UTF-8 + cp1252 streams, transcode line-by-line preserving UTF-8 rows cleanly.
@@ -1336,10 +1312,17 @@ def _probe_text_stream_encoding(
     if not sample:
         return "utf-8", False, is_gz, is_bz2
 
-    if sample[:2] in (b"\xff\xfe", b"\xfe\xff") or hint_encoding.lower().startswith(
-        ("utf-16", "utf_16")
-    ):
+    hint_low = hint_encoding.lower().strip()
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return "utf-16", True, is_gz, is_bz2
+
+    if hint_low.startswith(("utf-16", "utf_16")):
+        if "le" in hint_low:
+            return "utf-16-le", True, is_gz, is_bz2
+        if "be" in hint_low:
+            return "utf-16-be", True, is_gz, is_bz2
+        bomless_enc = detect_bomless_utf16(sample)
+        return (bomless_enc or "utf-16"), True, is_gz, is_bz2
 
     if (bomless_enc := detect_bomless_utf16(sample)) is not None:
         return bomless_enc, True, is_gz, is_bz2
@@ -1426,27 +1409,62 @@ def _transcode_stream_to_utf8_file(
             return bz2.open(src_path, "rb")
         return src_path.open("rb")
 
-    with (
-        _open_bin() as bfh,
-        dest_path.open("w", encoding="utf-8", newline="") as out_fh,
-    ):
-        wrapper = io.TextIOWrapper(bfh, encoding=encoding, errors="replace", newline="")
-        try:
-            first = True
-            while True:
-                chunk = wrapper.read(1 << 20)
-                if not chunk:
-                    break
-                if first:
-                    chunk = chunk.lstrip("\ufeff")
-                    first = False
-                if "\x00" in chunk:
-                    chunk = chunk.replace("\x00", "")
-                if "\x1a" in chunk:
-                    chunk = chunk.replace("\x1a", "")
-                out_fh.write(chunk)
-        finally:
-            wrapper.detach()
+    is_utf16 = encoding.lower().startswith(("utf-16", "utf_16"))
+    prev_tail = ""
+    total_chars = 0
+    total_nulls = 0
+    probe_buf: list[str] = []
+    probe_len = 0
+
+    try:
+        with (
+            _open_bin() as bfh,
+            dest_path.open("w", encoding="utf-8", newline="") as out_fh,
+        ):
+            wrapper = io.TextIOWrapper(bfh, encoding=encoding, errors="replace", newline="")
+            try:
+                first = True
+                while True:
+                    chunk = wrapper.read(1 << 20)
+                    if not chunk:
+                        break
+                    if first:
+                        chunk = chunk.lstrip("\ufeff")
+                        first = False
+                    if not chunk:
+                        continue
+                    if "\x00\x00\x00\x00" in (prev_tail + chunk):
+                        raise ValueError("binary_null_bytes_in_text")
+                    prev_tail = (prev_tail + chunk)[-3:]
+                    total_chars += len(chunk)
+                    if "\x00" in chunk:
+                        total_nulls += chunk.count("\x00")
+                    if probe_len < 8192:
+                        need = 8192 - probe_len
+                        piece = chunk[:need]
+                        probe_buf.append(piece)
+                        probe_len += len(piece)
+                    if "\x00" in chunk:
+                        chunk = chunk.replace("\x00", "")
+                    if "\x1a" in chunk:
+                        chunk = chunk.replace("\x1a", "")
+                    out_fh.write(chunk)
+            finally:
+                wrapper.detach()
+
+        if total_chars > 0 and total_nulls > 0:
+            probe_str = "".join(probe_buf)
+            probe_nulls = probe_str.count("\x00")
+            probe_ratio = (probe_nulls / len(probe_str)) if probe_str else 0.0
+            total_ratio = total_nulls / total_chars
+            if is_utf16:
+                if probe_ratio > 0.05 or total_ratio > 0.05:
+                    raise ValueError("binary_null_bytes_in_text")
+            elif probe_ratio >= 0.01 or total_ratio >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+    except BaseException:
+        dest_path.unlink(missing_ok=True)
+        raise
     return dest_path
 
 
@@ -1454,10 +1472,12 @@ def _transcode_delimited_strict_to_rfc4180_csv(
     src_utf8_path: Path,
     dest_csv_path: Path,
     *,
-    delimiter: str,
-    has_header: bool | None,
+    delimiter: str = "",
+    has_header: bool | None = None,
     skip_rows: int = 0,
     bad_rows_allowed: int = 0,
+    r2_key: str = "",
+    out_delimiter: str = ",",
 ) -> tuple[bool, int, int]:
     """Stream-normalize clean UTF-8 delimited text via strict ``csv.reader`` to RFC-4180 CSV.
 
@@ -1466,10 +1486,28 @@ def _transcode_delimited_strict_to_rfc4180_csv(
     """
     with src_utf8_path.open("r", encoding="utf-8", newline="") as peek_fh:
         head_sample = peek_fh.read(32_768)
-    eff_delim = delimiter or ","
-    eff_has_hdr = True if has_header is None else bool(has_header)
+    ov = resolve_override(r2_key) if r2_key else None
+    delim_hint = (
+        ov.delimiter if (ov is not None and ov.delimiter is not None) else delimiter
+    ) or None
+    probe = probe_csv_dialect_and_header(head_sample, r2_key=r2_key, delimiter=delim_hint)
+    eff_delim = (
+        ov.delimiter
+        if (not delimiter and ov is not None and ov.delimiter is not None)
+        else (delimiter or probe.delimiter or ",")
+    )
+    if has_header is not None:
+        eff_has_hdr = bool(has_header)
+    elif ov is not None and ov.has_header is not None:
+        eff_has_hdr = bool(ov.has_header)
+    else:
+        eff_has_hdr = bool(probe.has_header)
+
+    eff_skip = max(int(skip_rows), 0)
     use_quote_none = eff_delim == "\t" and not _sample_has_quoted_fields(head_sample, eff_delim)
     quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
+    write_delim = out_delimiter or ","
+    write_quoting = csv.QUOTE_ALL if write_delim == "\t" else csv.QUOTE_MINIMAL
 
     width: int | None = None
     bad_rows = 0
@@ -1481,9 +1519,11 @@ def _transcode_delimited_strict_to_rfc4180_csv(
         dest_csv_path.open("w", encoding="utf-8", newline="") as out_fh,
     ):
         reader = csv.reader(in_fh, delimiter=eff_delim, quoting=quoting_mode)
-        writer = csv.writer(out_fh, delimiter=",", quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
+        writer = csv.writer(
+            out_fh, delimiter=write_delim, quoting=write_quoting, lineterminator="\n"
+        )
         for row in reader:
-            if skipped < skip_rows:
+            if skipped < eff_skip:
                 skipped += 1
                 continue
             if not row or not any(cell.strip() for cell in row):
@@ -1635,6 +1675,7 @@ def _duckdb_private_csv_to_parquet(
 
             rfc_csv = work_dir / f".strict_rfc4180_{key_h10}.csv"
             ephemeral_inputs.append(rfc_csv)
+            out_delim_fb2 = ov.delimiter if (ov is not None and ov.delimiter is not None) else ","
             try:
                 eff_has_hdr, _n_rows, _n_bad = _transcode_delimited_strict_to_rfc4180_csv(
                     utf8_plain,
@@ -1643,14 +1684,16 @@ def _duckdb_private_csv_to_parquet(
                     has_header=has_header,
                     skip_rows=skip_rows,
                     bad_rows_allowed=bad_rows_allowed,
+                    r2_key=source_r2_key,
+                    out_delimiter=out_delim_fb2,
                 )
-                return duckdb_stream_csv_to_parquet(
+                res = duckdb_stream_csv_to_parquet(
                     rfc_csv,
                     out_parquet,
                     source_r2_key=source_r2_key,
                     source_sha256=source_sha256,
                     source_member=source_member,
-                    delimiter=",",
+                    delimiter=out_delim_fb2,
                     has_header=eff_has_hdr,
                     header_override=header_override,
                     skip_rows=0,
@@ -1660,6 +1703,19 @@ def _duckdb_private_csv_to_parquet(
                     memory_limit=memory_limit,
                     threads=threads,
                     timeout=timeout,
+                )
+                total_bad = res.bad_rows + _n_bad
+                if total_bad > bad_rows_allowed:
+                    out_parquet.unlink(missing_ok=True)
+                    raise ValueError(f"csv_rejects_exceeded:{total_bad}>{bad_rows_allowed}")
+                return CsvStreamResult(
+                    silver_rows=res.silver_rows,
+                    bad_rows=total_bad,
+                    header_rows=res.header_rows,
+                    banner_rows=res.banner_rows + max(int(skip_rows), 0),
+                    raw_rows=res.raw_rows + _n_bad,
+                    columns=res.columns,
+                    bad_rows_allowed=bad_rows_allowed,
                 )
             except Exception:
                 raise last_exc from None
@@ -2542,6 +2598,17 @@ def _read_small_delimited_private(
             return_stats=return_stats,
         )
     except ValueError as exc:
+        err_msg = str(exc)
+        if any(
+            sentinel in err_msg
+            for sentinel in (
+                "non_tabular_prose_or_html",
+                "multirow_or_cvr_header",
+                "binary_null_bytes_in_text",
+                "binary_control_bytes_in_text",
+            )
+        ):
+            raise
         # Strict Python csv.reader fallback for tab-delimited text with sporadic unescaped quotes;
         # enforces exact column count on every row (zero silent row drops).
         eff_delim, eff_skip, is_headerless = _detect_delim_and_header_state(
@@ -2568,7 +2635,8 @@ def _read_small_delimited_private(
             body = non_empty_rows
             hdr_rows = 0
         else:
-            cols = [c.strip() or f"col_{i}" for i, c in enumerate(non_empty_rows[0])]
+            raw_cols = [c.strip() or f"col_{i}" for i, c in enumerate(non_empty_rows[0])]
+            cols = _deduplicate_columns(raw_cols)
             width = len(cols)
             body = non_empty_rows[1:]
             hdr_rows = 1
