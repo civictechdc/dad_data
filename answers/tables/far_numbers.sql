@@ -1,5 +1,4 @@
--- Numbers of one office that are far from its other surveys, for survey_unusual_numbers, which reads them more than once.
--- A 0 is compared with the surveys right before and after it in `lone_zeros`, and with other offices in `rare_zeros`.
+-- Numbers of one office that are far from its other surveys. `odd_numbers` puts them together with the zeros that stand out.
 WITH typical AS (
   -- The state's typical office that year, so that a year with more of everything stays comparable.
   SELECT question, "State_Abbr", "Year", median(ln(number + 0.5)) AS size
@@ -52,14 +51,3 @@ SELECT eavs_row_id, question, "Year", "State_Abbr", place_id, place_name, number
        'The office''s ' || CAST(surveys - 1 AS VARCHAR) || ' other surveys with a usable number have ' || with_commas(lowest_other)
          || CASE WHEN lowest_other = highest_other THEN '' ELSE ' to ' || with_commas(highest_other) END || '.' AS evidence
 FROM far_from_all
-UNION ALL
-SELECT z.eavs_row_id, z.question, z."Year", z."State_Abbr", z.place_id, z.place_name, 0, NULL, NULL, NULL, NULL, 'zero_unlike_other_surveys', z.evidence
-FROM lone_zeros z
-LEFT JOIN far_from_all f ON f.eavs_row_id = z.eavs_row_id AND f.question = z.question
-WHERE f.question IS NULL
-UNION ALL
-SELECT z.eavs_row_id, z.question, z."Year", z."State_Abbr", z.place_id, z.place_name, 0, NULL, NULL, NULL, NULL, 'zero_unlike_similar_offices', z.evidence
-FROM rare_zeros z
-LEFT JOIN far_from_all f ON f.eavs_row_id = z.eavs_row_id AND f.question = z.question
-LEFT JOIN lone_zeros l ON l.eavs_row_id = z.eavs_row_id AND l.question = z.question
-WHERE f.question IS NULL AND l.question IS NULL

@@ -102,7 +102,7 @@ WITH died AS (
       {each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)})) AS cell
     FROM timeseries t
     JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
-    JOIN (SELECT DISTINCT eavs_row_id FROM far_numbers) listed ON listed.eavs_row_id = t.eavs_row_id
+    JOIN (SELECT DISTINCT eavs_row_id FROM odd_numbers) listed ON listed.eavs_row_id = t.eavs_row_id
   ) AS every_cell
   WHERE cell['number'] >= 0
 ), contradicted AS (
@@ -118,7 +118,7 @@ WITH died AS (
   SELECT t.eavs_row_id, rules.total, rules.parts
   FROM timeseries t
   JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
-  JOIN (SELECT DISTINCT eavs_row_id FROM far_numbers) listed ON listed.eavs_row_id = t.eavs_row_id
+  JOIN (SELECT DISTINCT eavs_row_id FROM odd_numbers) listed ON listed.eavs_row_id = t.eavs_row_id
   CROSS JOIN (VALUES
     ('voters_left_over', 'turnout_tot', '^turnout_'),
     ('counted_without_voters', 'mail_count', '^turnout_mail$'),
@@ -147,7 +147,7 @@ WITH died AS (
   END
 ), found AS (
   SELECT j.*
-  FROM far_numbers j
+  FROM odd_numbers j
   WHERE NOT EXISTS (
     SELECT 1 FROM contradicted c
     WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
