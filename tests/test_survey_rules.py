@@ -48,7 +48,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     con.execute(f"CREATE TABLE survey_places AS {(HERE / 'survey_places.sql').read_text()}")
     datasets, files = [], {}
     needed = ("survey_places", "presidential_votes", "census_places", "counties", "survey_answers")
-    needed += ("survey_counts", "survey_place_codes", "split_cities")
+    needed += ("survey_counts", "survey_place_codes", "split_cities", "survey_corrections")
     for name in needed:
         files[name] = folder / f"{name}.parquet"
         con.execute(f"COPY {name} TO '{files[name]}' (FORMAT parquet)")
@@ -60,7 +60,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == 10 and not report["unmapped_count"]
+    assert report["rules_checked"] == 11 and not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
@@ -119,6 +119,14 @@ ONE = "WHERE eavs_row_id = '010032014'"
 )
 def test_a_mistake_is_found(tmp_path, change, rule):
     assert broken_rules(tmp_path, change) == {f"survey_places.{rule}": 1}
+
+
+def test_a_mark_on_ballots_that_fit_the_votes_is_found(tmp_path):
+    change = """INSERT INTO survey_corrections (erratum_id, "Year", place_id, State_Abbr,
+      registered_voters_wrong, ballots_wrong) VALUES ('AL_MARK', 2024, '01003', 'AL', false, true)"""
+    assert broken_rules(tmp_path, change) == {"survey_places.marked_ballots_miss_votes": 1}
+    known = ("marked_ballots_miss_votes", "01003", "2024")
+    assert broken_rules(tmp_path, change, known) == {}
 
 
 def test_a_county_missing_from_the_vote_file_is_found(tmp_path):

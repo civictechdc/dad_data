@@ -6,8 +6,8 @@
   "name": "Survey totals and parts that contradict each other in one office",
   "status": "active",
   "description": {
-    "purpose": "Each list of parts that can't go with its total: parts without a mark that make up exactly a total that is marked as wrong, ballots by way of sending that add up to more than all, and zeros where another answer of the office shows that there were some. In 2008 Pima County, Arizona, filed 0 military and overseas ballots counted, but 2,506 that came back.",
-    "limitations": "Counts below 20 are left out. Zeros for the parts are only listed where the office left no common question of the list blank, since a blank part can hold them all."
+    "purpose": "Each list of parts that can't go with its total: parts without a mark that make up exactly a total that is marked as wrong, parts that add up to more than their total, and zeros where another answer of the office shows that there were some. In 2008 Pima County, Arizona, filed 0 military and overseas ballots counted, but 2,506 that came back.",
+    "limitations": "Counts below 20 are left out, and so are differences of less than a tenth. Registration forms by kind or source are not compared with a smaller total, since many states count only some of them in it. Zeros for the parts are only listed where the office left no common question of the list blank, since a blank part can hold them all."
   },
   "authoritativeDefinitions": [
     {
@@ -68,7 +68,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Why the list is here: `parts_of_a_wrong_total`, `ways_above_all`, `zeros_for_parts` or `zero_counted`.",
+          "description": "Why the list is here: `parts_of_a_wrong_total`, `parts_above_total`, `zeros_for_parts` or `zero_counted`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2
@@ -129,7 +129,7 @@
           "name": "parts_added",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The sum of the parts, for `ways_above_all` without the marked ones. For `zero_counted`, the largest other answer that shows ballots; of military and overseas ballots that came back, the rejected ones are taken off.",
+          "description": "The sum of the parts, for `parts_above_total` without the marked ones. For `zero_counted`, the largest other answer that shows ballots; of military and overseas ballots that came back, the rejected ones are taken off.",
           "required": true
         },
         {

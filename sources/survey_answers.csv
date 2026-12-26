@@ -143,6 +143,8 @@ ballots_match_president,2012,LA,22025,CATAHOULA PARISH,"Doubtful, so the count s
 ballots_match_president,2012,LA,22035,EAST CARROLL PARISH,"The votes are too many: 4,008, and another list has 3,384. The ballots fit the other years."
 ballots_match_president,2024,TX,48301,LOVING COUNTY,"A county of about 100 voters, where 17 blank ballots make the difference."
 ballots_match_president,2004,WI,55043,GRANT COUNTY,"The county's total is left out. Nothing shows which of its towns is short, so their own numbers stay."
+ballots_match_president,2020,ID,16025,CAMAS COUNTY,"The vote file has 754 votes, but the official results have 674, which fit the 682 ballots."
+marked_ballots_miss_votes,2012,IN,18173,WARRICK COUNTY,"The vote file is missing votes. The certified results have 28,427, far more than the 24,984 ballots."
 numbers_on_their_own_row.pollplace_ev_eo,2008,TX,all,All counties,"Most counties have 1 of these offices, so the few with more fit another row by chance. No distance agrees with the counties' other years: the closest agreement is 0.16 of 1."
 totals_keep_their_parts.reg_tot,2022,HI,all,All counties,"Each county's total misses its sources by 11 to 109 forms, and the four differences happen to cancel out. No county's total equals another's sources."
 same_as_original,2006,AK,02000,ALASKA,"The 2006 file has Alaska twice, and the comparison adds the two rows up. Ours has the row with the registered voters. The other one has 123 more early ballots."
@@ -283,3 +285,11 @@ number_can_be_right.turnout_ev,2024,VT,5002752900,NORWICH,"The town lists all it
 every_office,2024,WI,WI_31550,VILLAGE OF GREENVILLE,"The survey gives the village another code in 2024, 31525 instead of 31550. Its row is there under that code."
 parts_can_be_right.reg_tot,2008,IL,17101,LAWRENCE COUNTY,"The total is marked because it leaves out changes of address. The forms by source make it up exactly, so nothing speaks against them."
 parts_can_be_right.pworker_tot,2024,NC,37119,MECKLENBURG COUNTY,"The total and the poll workers on Election Day seem to have traded places. In 2018 and 2022 the ages made up the poll workers on Election Day. They add up to 3,116, which would be that number, so they can be right."
+parts_can_be_right.prov_tot,2020,MO,all,MISSOURI,The counties seem to give provisional ballots of another kind on top of the total: they stand beyond it in 45 of 45 counties that have some.
+parts_can_be_right.turnout_tot,2018,MS,all,MISSISSIPPI,People who voted absentee in person stand under early voting and under mail ballots in nearly every county.
+parts_can_be_right.turnout_tot,2020,VT,all,VERMONT,"The voters on Election Day are blank. The total leaves them out, but the other ways of voting can be right."
+parts_can_be_right.turnout_tot,2024,VT,all,VERMONT,"The voters on Election Day are blank. The total leaves them out, but the other ways of voting can be right."
+parts_can_be_right.turnout_tot,2016,IL,17193,WHITE COUNTY,"The voters by mail are blank. The total leaves them out, but the other ways of voting can be right."
+parts_can_be_right.turnout_tot,2012,MS,28107,PANOLA COUNTY,"The voters by mail are blank. The total leaves them out, but the other ways of voting can be right."
+parts_can_be_right.turnout_tot,2008,CA,06003,ALPINE COUNTY,"The county votes only by mail, so nobody voted another way."
+parts_can_be_right.turnout_tot,2014,CA,06003,ALPINE COUNTY,"The county votes only by mail, so nobody voted another way."
