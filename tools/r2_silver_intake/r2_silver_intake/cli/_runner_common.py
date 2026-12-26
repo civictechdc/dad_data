@@ -45,9 +45,11 @@ from r2_silver_intake.intake.adapters.tabular import (
     _RLA_BALLOT_SERIAL_COLS,
     _is_pure_number_cell,
     _is_year_header_token,
+    drop_empty_placeholder_columns,
     is_headerless_first_row,
     is_rla_audit_report,
     read_csv_text_strict,
+    strip_all_blank_csv_rows_and_banner,
     strip_leading_hash_header,
     unwrap_dataframe_formula_literals,
 )
@@ -874,6 +876,38 @@ def read_delimited_text_checked(
     use_quote_none = eff_delim == "\t" and not sample_has_quoted_fields(head_txt, eff_delim)
     quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
 
+    pre_blank_rows = 0
+    pre_banner_rows = 0
+    caller_idx = max(int(header_row_index), 0)
+    if (
+        not probe.is_multi_section
+        and not (ov is not None and ov.header_rows)
+        and "report generated with electionware" not in head_txt.lower()
+    ):
+        cleaned_text, trim_stats = strip_all_blank_csv_rows_and_banner(
+            text,
+            delimiter=eff_delim,
+            strip_banner=(ov is None or ov.has_header is not False),
+        )
+        pre_blank_rows = trim_stats["blank_rows_stripped"]
+        pre_banner_rows = trim_stats["banner_rows_stripped"]
+        if pre_blank_rows > 0 or pre_banner_rows > 0:
+            text = cleaned_text
+            if not text.strip():
+                empty = pd.DataFrame()
+                stats = {
+                    "bad_rows": 0,
+                    "bad_rows_allowed": bad_rows_allowed,
+                    "header_rows": 0,
+                    "banner_rows": pre_banner_rows,
+                    "blank_rows": pre_blank_rows,
+                    "raw_rows": 0,
+                }
+                return (empty, stats) if return_stats else empty
+            probe = probe_csv_dialect_and_header(text[:32_768], r2_key=r2_key, delimiter=delim_hint)
+            if pre_banner_rows > 0:
+                caller_idx = 0
+
     def _fallback_strict(
         orig_exc: BaseException,
     ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
@@ -894,6 +928,10 @@ def read_delimited_text_checked(
                 raise orig_exc from None
             raise
         stats_s.setdefault("bad_rows_allowed", bad_rows_allowed)
+        stats_s["blank_rows"] = int(stats_s.get("blank_rows", 0)) + pre_blank_rows
+        stats_s["banner_rows"] = int(stats_s.get("banner_rows", 0)) + pre_banner_rows
+        if int(stats_s.get("header_rows", 0)) > 0:
+            df_s = drop_empty_placeholder_columns(df_s)
         df_s = unwrap_dataframe_formula_literals(df_s)
         return (df_s, stats_s) if return_stats else df_s
 
@@ -967,7 +1005,6 @@ def read_delimited_text_checked(
         raw_lines_all = text.splitlines()
         raw_non_empty_indices = [i for i, ln in enumerate(raw_lines_all) if ln.strip()]
         probe_idx = max(int(probe.header_row_index), 0)
-        caller_idx = max(int(header_row_index), 0)
         if probe_idx > 0 or caller_idx == 0:
             eff_skip = (
                 raw_non_empty_indices[probe_idx]
@@ -1048,7 +1085,8 @@ def read_delimited_text_checked(
             "bad_rows": bad_rows,
             "bad_rows_allowed": bad_rows_allowed,
             "header_rows": 0,
-            "banner_rows": 0,
+            "banner_rows": pre_banner_rows,
+            "blank_rows": pre_blank_rows,
             "raw_rows": len(df) + bad_rows,
         }
         return (df, stats) if return_stats else df
@@ -1074,7 +1112,8 @@ def read_delimited_text_checked(
                         "bad_rows": 0,
                         "bad_rows_allowed": bad_rows_allowed,
                         "header_rows": 1,
-                        "banner_rows": hdr_idx,
+                        "banner_rows": pre_banner_rows + hdr_idx,
+                        "blank_rows": pre_blank_rows,
                         "raw_rows": 0,
                     }
                     return (df, stats) if return_stats else df
@@ -1094,12 +1133,14 @@ def read_delimited_text_checked(
                     raise
                 if synth_col in df.columns and df[synth_col].astype(str).str.strip().eq("").all():
                     df = df.drop(columns=[synth_col])
+                df = drop_empty_placeholder_columns(df)
                 df = unwrap_dataframe_formula_literals(df)
                 stats = {
                     "bad_rows": bad_rows,
                     "bad_rows_allowed": bad_rows_allowed,
                     "header_rows": 1,
-                    "banner_rows": hdr_idx,
+                    "banner_rows": pre_banner_rows + hdr_idx,
+                    "blank_rows": pre_blank_rows,
                     "raw_rows": len(df) + bad_rows,
                 }
                 return (df, stats) if return_stats else df
@@ -1118,12 +1159,14 @@ def read_delimited_text_checked(
         if _is_ragged_or_empty_err(exc):
             return _fallback_strict(exc)
         raise
+    df = drop_empty_placeholder_columns(df)
     df = unwrap_dataframe_formula_literals(df)
     stats = {
         "bad_rows": bad_rows,
         "bad_rows_allowed": bad_rows_allowed,
         "header_rows": 1,
-        "banner_rows": eff_skip,
+        "banner_rows": pre_banner_rows + eff_skip,
+        "blank_rows": pre_blank_rows,
         "raw_rows": len(df) + bad_rows,
     }
     return (df, stats) if return_stats else df
@@ -1214,6 +1257,7 @@ def duckdb_stream_csv_to_parquet(
     encoding: str = "",
     visibility: ReceiptVisibility = "public",
     filter_subtotals: bool = False,
+    strict_mode: bool = True,
     memory_limit: str = "2GB",
     threads: int = 4,
     max_temp_directory_size: str = "10GB",
@@ -1274,6 +1318,8 @@ def duckdb_stream_csv_to_parquet(
         base_opts.append("encoding='latin-1'")
     if use_quote_none:
         base_opts.append("quote=''")
+    if not strict_mode:
+        base_opts.append("strict_mode=false")
 
     if raw_cols:
         cols_map = "{" + ", ".join(f"{sql_literal(c)}: 'VARCHAR'" for c in raw_cols) + "}"
@@ -1520,7 +1566,7 @@ def _census_fips_pack_expr(col_name: str, col_type: str) -> str:
 
 
 def extract_df_gap_meta(df: pd.DataFrame | None) -> dict[str, Any]:
-    """Extract ``exceeded_transfer_limit`` and ``source_gaps`` metadata from ``df.attrs``."""
+    """Extract gap metadata (transfer limit, ``source_gaps``, dropped empty geoms) from attrs."""
     if df is None:
         return {}
     out: dict[str, Any] = {}
@@ -1529,6 +1575,9 @@ def extract_df_gap_meta(df: pd.DataFrame | None) -> dict[str, Any]:
     gaps = df.attrs.get("source_gaps")
     if gaps:
         out["source_gaps"] = list(gaps) if isinstance(gaps, (list, tuple)) else [gaps]
+    dropped_empty_geom = int(df.attrs.get("dropped_empty_null_geometry_features") or 0)
+    if dropped_empty_geom > 0:
+        out["dropped_empty_null_geometry_features"] = dropped_empty_geom
     return out
 
 

@@ -2392,6 +2392,29 @@ _BANNER_HEADER_TOKENS: frozenset[str] = _SEMANTIC_HEADER_TOKENS | frozenset(
 )
 
 
+_EMPTY_UNNAMED_COL_RE = re.compile(r"^unnamed:\s*\d+$", re.IGNORECASE)
+
+
+def drop_empty_placeholder_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop empty or ``Unnamed: N`` columns whose values are 100% null or whitespace-empty."""
+    if df.empty or len(df.columns) == 0:
+        return df
+    keep_idx: list[int] = []
+    for idx, col in enumerate(df.columns):
+        name = str(col).strip()
+        if not name or _EMPTY_UNNAMED_COL_RE.match(name):
+            ser = df.iloc[:, idx]
+            if bool((ser.isna() | ser.astype(str).str.strip().eq("")).all()):
+                continue
+        keep_idx.append(idx)
+    if len(keep_idx) == len(df.columns):
+        return df
+    out = df.iloc[:, keep_idx]
+    if df.attrs:
+        out.attrs.update(df.attrs)
+    return out
+
+
 def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
     """Return True when rows ``0..h-1`` are sparse banners above a contrasting header row ``h``."""
     if h < 1 or h >= len(rows) - 1:
@@ -2399,10 +2422,10 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
     r0 = rows[0]
     r_h = rows[h]
     r_next = rows[h + 1]
-    if len(r0) < 3:
-        return False
     non_empty_counts = [sum(1 for c in rows[k] if c.strip()) for k in range(h + 2)]
     ne_h = non_empty_counts[h]
+    if len(r0) < 3 and (h == 1 or ne_h < 4):
+        return False
     if not (1 <= non_empty_counts[0] <= 2) or ne_h < 3 or non_empty_counts[h + 1] < 2:
         return False
     r0_non_empty = [c.strip() for c in r0 if c.strip()]
@@ -2413,7 +2436,7 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
             _DATE_CELL_RE.match(c) or _is_pure_number_cell(c) or ":" in c for c in r0_non_empty
         )
     )
-    if r0_looks_like_sparse_header:
+    if r0_looks_like_sparse_header and (h == 1 or ne_h < 4):
         return False
     text_h = [c.strip() for c in r_h if c.strip() and not _is_pure_number_cell(c)]
     uniq_h = {c.lower() for c in text_h}
@@ -2422,8 +2445,6 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
     if not all(1 <= non_empty_counts[k] <= 2 and non_empty_counts[k] * 2 <= ne_h for k in range(h)):
         return False
     if is_headerless_first_row(r_h, row1=r_next):
-        return False
-    if any(_DATE_CELL_RE.match(c) for c in text_h):
         return False
     m_cmp = min(len(r_h), len(r_next))
     if any(
@@ -2437,6 +2458,22 @@ def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
         and (_is_pure_number_cell(r_next[j]) or bool(_DATE_CELL_RE.match(r_next[j].strip())))
         for j in range(m_cmp)
     )
+    date_h = [c for c in text_h if _DATE_CELL_RE.match(c)]
+    if date_h:
+        non_date_h = [c for c in text_h if not _DATE_CELL_RE.match(c)]
+        non_date_sem_hits = sum(
+            1 for c in non_date_h if normalize_policy_col_name(c) in _BANNER_HEADER_TOKENS
+        )
+        has_date_col_contrast = any(
+            bool(_DATE_CELL_RE.match(r_h[j].strip()))
+            and (_is_pure_number_cell(r_next[j]) or bool(_DATE_CELL_RE.match(r_next[j].strip())))
+            for j in range(m_cmp)
+        )
+        return (
+            len(non_date_h) >= 2
+            and non_date_sem_hits >= 2
+            and (has_type_contrast or has_date_col_contrast)
+        )
     r_h_sem_hits = sum(1 for c in text_h if normalize_policy_col_name(c) in _BANNER_HEADER_TOKENS)
     r_h_has_non_year_digits = any(
         any(ch.isdigit() for ch in c) and not _is_year_header_token(c) for c in text_h
