@@ -236,11 +236,21 @@ export function withBasis(text: string, erratum: Record<string, string>): string
   return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: we can't prove that this number is the wrong one.` : text;
 }
 
+const NAMES: ReadonlySet<string> = new Set(Object.values(COLUMN_WORDS));
+
+/** The answers of a place, without those that stand there twice, such as two that have the same name on a page. */
+function sayOnce(list: string): string {
+  const items = list.slice(1, -1).split(', ');
+  return `(${items.filter((item, i) => !NAMES.has(/^(.*): [\d,]+$/.exec(item)?.[1] ?? '') || items.indexOf(item) === i).join(', ')})`;
+}
+
 export function plainErratum(text: string): string {
   return text
     // "(2022|TX|4802700000: ..." and "Bexar 2012|TX|4802900000: ..." carry the row's code. The words around it name the place.
     .replace(/ \(\d{4}\|[A-Z]{2}\|\w+\)/g, '')
     .replace(/\(\d{4}\|[A-Z]{2}\|\w+: */g, '(')
+    // An office that is named for two reasons has its code before each.
+    .replace(/, \d{4}\|[A-Z]{2}\|\w+: */g, ', ')
     .replace(/ \d{4}\|[A-Z]{2}\|\w+/g, '')
     .replace(/,? (?:yielding|which would yield) [^.;]*(?:unguarded|fillna\(0\))/g, '')
     .replace(/ if unguarded/g, '')
@@ -280,5 +290,6 @@ export function plainErratum(text: string): string {
     .replace(/ ?= ?-88\b/g, ': does not apply')
     .replace(/\bis -99\b(?: \(Data not available\))?/g, 'is not available')
     .replace(/ ?= ?blank\b/g, ': blank')
-    .replace(/([a-z)])=(?=\d)/g, '$1: ');
+    .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
+    .replace(/\([^()]*\)/g, sayOnce);
 }

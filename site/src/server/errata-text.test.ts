@@ -17,6 +17,15 @@ test('The numbers in a description stay as they were', () => {
   assert.equal(plainErratum('Bexar 2012|TX|4802900000: regist_tot=8,995'), 'Bexar: registered voters: 8,995');
 });
 
+test('A place that stands in the list for two reasons reads as one sentence, and says each number once', () => {
+  assert.equal(
+    plainErratum('Norton County (2016|KS|2013700000: count_tot=6, prov_rej_id=0, 2016|KS|2013700000: count_tot=6, remov_death=0).'),
+    'Norton County (overseas and military ballots counted: 6, provisional ballots rejected because of a missing or wrong ID: 0, voters removed because they died: 0).',
+  );
+  assert.equal(plainErratum('Kent County (reg_rej=0, in person: 5, reg_dup=0, in person: 5).'), 'Kent County (registration forms rejected: 0, in person: 5, duplicate registration forms: 0, in person: 5).');
+  for (const text of said) assert.doesNotMatch(text, /[a-zA-Z]=\d|, *: /, text);
+});
+
 test('A mark that rests on a judgment call says so', () => {
   assert.match(withBasis('Far below its usual.', { basis: 'judgment' }), /^Far below its usual\. This is our judgment call/);
   assert.equal(withBasis('More ballots than voters.', { basis: 'contradiction' }), 'More ballots than voters.');

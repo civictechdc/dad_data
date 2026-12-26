@@ -16,6 +16,8 @@ interface Unusual {
   number: number;
   /** The office's other surveys. Missing for a number that is here only for another reason. */
   others: { lowest: number; highest: number; surveys: number } | null;
+  /** Whether it is only the same office's, or state's, other surveys that make it unusual. */
+  isAgainstSurveys: boolean;
   /** What we found when we compared it with something else, such as the office's other answers. */
   why: string | null;
 }
@@ -31,6 +33,7 @@ export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>>
       count: COUNT_OF.get(String(r.question))!,
       number: Number(r.number),
       others: r.other_surveys == null ? null : { lowest: Number(r.lowest_other), highest: Number(r.highest_other), surveys: Number(r.other_surveys) },
+      isAgainstSurveys: String(r.reason).endsWith('_other_surveys'),
       why: r.reason === 'far_from_other_surveys' ? null : String(r.evidence),
     };
     const row = r.level === 'state' ? stateRow(String(r.State_Abbr)) : officeRow(r);
@@ -88,7 +91,7 @@ export function describe(found: Unusual[], name: string, files: ComparedFile[] =
   // Next to a number with a range, one without would look as if we had nothing to compare it with.
   const mixed = found.some((u) => u.others) && found.some((u) => u.why && !u.others);
   return {
-    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${found.every((u) => u.others) ? `${one ? 'It is' : 'They are'} far from its other surveys` : `${one ? 'It looks' : 'They look'} odd next to other surveys`}, but nothing we found proves ${one ? 'it' : 'them'} wrong. So we keep ${one ? 'it' : 'them'} as reported.`,
+    note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${found.every((u) => u.others) ? `${one ? 'It is' : 'They are'} far from its other surveys` : `${one ? 'It looks' : 'They look'} odd next to ${found.every((u) => u.isAgainstSurveys) ? 'other surveys' : `what we compared ${one ? 'it' : 'them'} with`}`}, but nothing we found proves ${one ? 'it' : 'them'} wrong. So we keep ${one ? 'it' : 'them'} as reported.`,
     counts: found.map((u) => u.count),
     numbers: found.map((u) => ({
       label: label(u.count),
@@ -113,9 +116,10 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
   });
   if (!places.length) return null;
   const one = places.length === 1;
+  const told = offices.flatMap((o) => ofOffice(all, o));
   return {
-    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to the same office's other surveys, but nothing we found proves them wrong. So we keep them as reported.`,
-    counts: [...new Set(offices.flatMap((o) => ofOffice(all, o).map((u) => u.count)))],
+    note: `${one ? 'One office' : `${say(places.length)} offices`} in ${name} reported numbers that are ${QUIET}. They look odd next to ${told.every((u) => u.isAgainstSurveys) ? "the same office's other surveys" : `what we compared them with${told.some((u) => u.isAgainstSurveys) ? ", such as the same office's other surveys" : ''}`}, but nothing we found proves them wrong. So we keep them as reported.`,
+    counts: [...new Set(told.map((u) => u.count))],
     numbers: [],
     reasons: [],
     places: places.sort((a, b) => a.name.localeCompare(b.name)),

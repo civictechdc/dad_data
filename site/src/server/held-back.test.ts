@@ -401,10 +401,18 @@ test('An unusual number that nothing contradicts is told and still used', async 
 });
 
 test('In a box with a range for one number, a number without one points to its reason', () => {
-  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, why: null };
-  const read = { count: 'mailReturned' as const, number: 19, others: null, why: 'The office reported 19.' };
+  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, isAgainstSurveys: true, why: null };
+  const read = { count: 'mailReturned' as const, number: 19, others: null, isAgainstSurveys: false, why: 'The office reported 19.' };
   assert.match(describe([ranged, read], 'Pettis County')!.numbers[1]!.others[0]!.value, /What we could compare/);
   assert.deepEqual(describe([read], 'Pettis County')!.numbers[0]!.others, []);
+});
+
+test('A box says that a number looks odd next to other surveys only if it was compared with those', () => {
+  const zero = { count: 'mailRejected' as const, number: 0, others: null, isAgainstSurveys: true, why: 'The office gave 0, but 38 in 2020 and 318 in 2022.' };
+  const other = { ...zero, isAgainstSurveys: false, why: 'The office gave 0. Offices with about as many voters hardly ever did.' };
+  assert.match(describe([zero], 'Mobile County')!.note, /It looks odd next to other surveys/);
+  assert.match(describe([other], 'Mobile County')!.note, /It looks odd next to what we compared it with/);
+  assert.match(describe([zero, other], 'Mobile County')!.note, /They look odd next to what we compared them with/);
 });
 
 test('Each box names the file behind its numbers, with an address and the office\'s row', async () => {
