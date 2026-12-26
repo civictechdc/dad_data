@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 import csv
+from fnmatch import filter as fnmatch_filter
+from fnmatch import fnmatch
 import json
 from pathlib import Path
 import re
@@ -162,8 +164,49 @@ def test_no_place_is_corrected_twice_for_one_column():
             continue
         key = (row["Year"], row["State_Abbr"], row["FIPSCode"], row["Jurisdiction_Name"])
         columns = set(row["columns"].split(";"))
-        assert not columns & seen[key], row
+        # A group such as turnout_* holds each of its columns.
+        twice = [
+            (new, old)
+            for new in columns
+            for old in seen[key]
+            if fnmatch(new, old) or fnmatch(old, new)
+        ]
+        assert not twice, (row["erratum_id"], key, twice)
         seen[key] |= columns
+
+
+def test_each_error_names_every_column_that_it_marks():
+    """A group marked for its total once hid thousands of numbers that no explanation spoke of."""
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    for row in read("corrections.csv"):
+        named = errors[row["erratum_id"]]["affected_columns"].split(";")
+        for column in row["columns"].split(";"):
+            assert any(fnmatch(column, name) for name in named), (column, row)
+
+
+def test_a_group_in_an_error_does_not_stand_next_to_its_own_columns():
+    for row in read("upstream_errata.csv"):
+        named = row["affected_columns"].split(";")
+        for group in (name for name in named if "*" in name):
+            assert fnmatch_filter(named, group) == [group], row["erratum_id"]
+
+
+def test_a_state_total_is_marked_by_the_error_that_marks_its_offices():
+    """The site looks for the offices behind a state's mark and drops the whole rate without any."""
+    offices = defaultdict(set)
+    totals = []
+    for row in read("corrections.csv"):
+        key = row["Year"], row["State_Abbr"]
+        columns = row["columns"].split(";")
+        if row["level"] == "row":
+            offices[key].update((row["erratum_id"], column) for column in columns)
+        elif row["level"] == "state_total" and "*" not in row["columns"]:
+            totals += [(key, row["erratum_id"], column) for column in columns]
+    for key, error, column in totals:
+        marking = {name for name, group in offices[key] if fnmatch(column, group)}
+        # An error without offices is about the state's number itself.
+        if marking and any(name == error for name, _ in offices[key]):
+            assert error in marking, (key, error, column, marking)
 
 
 def test_each_column_is_one_of_the_survey_or_names_a_group():
