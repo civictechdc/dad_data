@@ -26,6 +26,7 @@ const COUNTS = [...COUNT_OF.values()];
 
 /** Counts that the list of wrong numbers has no words for. */
 const MORE_WORDS: Partial<Record<Count, string>> = {
+  abroadSent: 'ballots sent out to military and overseas voters',
   abroadReturned: 'ballots sent back by military and overseas voters',
   abroadRejected: 'rejected ballots of military and overseas voters',
   provisionalCast: 'provisional ballots',

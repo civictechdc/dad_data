@@ -16,6 +16,7 @@ export const OFFICE_COLUMNS = {
   mailSent: 'mail_trans_tot',
   mailReturned: 'mail_ret',
   mailRejected: 'mail_rej_tot',
+  abroadSent: 'trans_tot',
   abroadReturned: 'retrn_tot',
   abroadRejected: 'rej_tot',
   provisionalCast: 'prov_tot',
@@ -35,6 +36,7 @@ export type RateKey =
   | 'nonvoting_removal_rate'
   | 'provisional_rejection_per_1k'
   | 'provisional_share_rejected'
+  | 'uocava_return_rate'
   | 'uocava_rejection_rate'
   | 'turnout_of_registered'
   | 'voters_per_polling_place'
@@ -77,6 +79,7 @@ export const RATES: Record<RateKey, RateSpec> = {
   provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalCast', scale: 1, isShare: true, uses: ['provisional'] },
   turnout_of_registered: { part: 'ballots', whole: 'registered', scale: 1, isShare: true, uses: ['ballots', 'registered'] },
+  uocava_return_rate: { part: 'abroadReturned', whole: 'abroadSent', scale: 1, isShare: true, uses: [], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
   uocava_rejection_rate: { part: 'abroadRejected', whole: 'abroadReturned', scale: 1, isShare: true, uses: [], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
   voters_per_polling_place: { part: 'electionDay', whole: 'pollingPlaces', scale: 1, isShare: false, uses: ['election_day', 'polling_places'], checked: (year) => POLLING_PLACE_YEARS.includes(year), checkedYears: POLLING_PLACE_YEARS.join(' and '), tooFew: (c) => (c.electionDay ?? 0) <= MIN_ELECTION_DAY_SHARE * (c.ballots ?? 0) },
   dropboxes_per_100k: { part: 'dropBoxes', whole: 'active', scale: 100_000, isShare: true, uses: ['active', 'drop_boxes'] },

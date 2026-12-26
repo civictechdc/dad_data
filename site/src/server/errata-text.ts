@@ -75,7 +75,7 @@ const COLUMN_WORDS: Record<string, string> = {
   prov_rej_notreginstate: 'provisional ballots rejected because the voter was not registered in the state',
   prov_rej_wrongjuris: 'provisional ballots rejected because the voter lives elsewhere',
   prov_rej_wrongprecinct: 'provisional ballots rejected because of the wrong precinct',
-  prov_rej_tot: 'provisional ballots rejected',
+  prov_rej_tot: 'provisional ballots in the list of reasons for rejecting them',
   prov_tot: 'provisional ballots cast',
   provrsn_challengedeo: 'provisional ballots cast because an election official questioned the voter',
   provrsn_challengedoth: 'provisional ballots cast because someone else questioned the voter',

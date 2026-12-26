@@ -26,6 +26,7 @@ const NONE_OF: Record<string, string> = {
   mail_rejection_rate: 'no mail ballots sent back',
   mail_return_rate: 'no mail ballots sent out',
   provisional_share_rejected: 'no provisional ballots',
+  uocava_return_rate: 'no ballots sent out to military and overseas voters',
   uocava_rejection_rate: 'no ballots sent back by military and overseas voters',
   voters_per_polling_place: 'almost no votes cast in person on Election Day',
   voters_per_pollworker: 'almost no votes cast in person',
@@ -34,6 +35,7 @@ const NONE_OF: Record<string, string> = {
 /** An office's count in words, where the list of wrong numbers has no name of its own for it. */
 const OTHER_COUNTS: Partial<Record<Count, string>> = {
   provisionalCast: 'provisional ballots cast',
+  abroadSent: 'ballots sent out to military and overseas voters',
   abroadReturned: 'ballots sent back by military and overseas voters',
   abroadRejected: 'rejected ballots from military and overseas voters',
 };
