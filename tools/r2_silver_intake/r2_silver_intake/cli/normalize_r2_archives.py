@@ -13,14 +13,18 @@ CVR zero-ballot-row, UTF-16 header, and disk headroom gates, and emits collision
 from __future__ import annotations
 
 import argparse
+import bz2
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import gzip
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import re
+import tarfile
 import tempfile
 from typing import Any
 import zipfile
@@ -45,6 +49,7 @@ from r2_silver_intake.cli._runner_common import (
     load_r2_keys_file,
     matches_selective_filters,
     parse_clusters_arg,
+    resolve_override,
 )
 from r2_silver_intake.cli.normalize_r2_silver import (
     _infer_state_abbr,
@@ -60,6 +65,7 @@ from r2_silver_intake.common import (
     receipt_path_for,
     verify_parquet_receipt,
 )
+from r2_silver_intake.intake.adapters import cvr_canonical
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
     extract_pdf_bundle_archive,
@@ -88,7 +94,10 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
 )
-from r2_silver_intake.intake.adapters.json_structured import is_enhancedvoting_payload
+from r2_silver_intake.intake.adapters.json_structured import (
+    explode_big_local_election_results,
+    is_enhancedvoting_payload,
+)
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
     PDF_DOCUMENT_SUMMARY_COLUMNS,
@@ -97,10 +106,12 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     PdfExtractionResult,
     pdf_results_to_frames,
 )
+from r2_silver_intake.intake.adapters.tabular import normalize_empty_strings_to_null
 from r2_silver_intake.intake.oracle import (
-    KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
+    RemapDirective,
+    detect_pii_zip_members,
     extract_election_years,
+    lookup_mirror_quarantine_or_remap,
 )
 from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
 from r2_silver_intake.intake.registry import canonical_header_sig
@@ -111,6 +122,8 @@ KY_RECAP_TAR_R2_KEY: str = "raw/fetched-tier-bc/tier2_ky/ky_recap_pdfs_2022G_h2b
 ALL_ARCHIVE_KINDS: tuple[str, ...] = ("zip", "xz", "gpkg", "bz2", "ky_tar")
 UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".xz", ".gpkg.gz", ".bz2"})
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
+_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "ocr", "empty_or_corrupt", "probe_error")
+_REMAP_YEAR_RE = re.compile(r"(20(?:0\d|1\d|2\d|30))")
 
 _VALID_TABULAR_ARCHIVE_KINDS: frozenset[str] = frozenset(
     {"census_cd_pl_zip", "tabular_zip", "json_zip", "tar", "bz2"}
@@ -149,6 +162,243 @@ def archive_output_slug(r2_key: str, source_group: str = "") -> str:
     return "_".join(parts)
 
 
+def _is_appledouble_or_macos_member(member_name: str) -> bool:
+    """Return True for macOS AppleDouble forks (``._*``), ``.DS_Store``, or ``__MACOSX/``."""
+    norm = member_name.replace("\\", "/")
+    if "__MACOSX/" in norm or norm.startswith("__MACOSX/"):
+        return True
+    base = Path(norm).name
+    return base.startswith("._") or base == ".DS_Store"
+
+
+def _count_appledouble_members_in_zip(zip_path: Path) -> int:
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            return sum(1 for m in zf.namelist() if _is_appledouble_or_macos_member(m))
+    except (zipfile.BadZipFile, OSError):
+        return 0
+
+
+def _parse_remap_cycle_year(remap_cycle: str | None) -> int:
+    if not remap_cycle:
+        return 0
+    m = _REMAP_YEAR_RE.search(str(remap_cycle))
+    return int(m.group(1)) if m else 0
+
+
+def _format_remapped_jurisdiction(
+    remap_county: str | None,
+    remap_state: str | None,
+) -> str:
+    jur = _clean_str(remap_county)
+    st = _clean_str(remap_state).upper()
+    if jur and st and not jur.upper().endswith(f", {st}") and jur.upper() != st:
+        return f"{jur}, {st}"
+    return jur or st
+
+
+def _remap_extra_meta(remap_dir: RemapDirective | None) -> dict[str, Any]:
+    if remap_dir is None:
+        return {}
+    meta: dict[str, Any] = {
+        "remapped_from_r2_key": remap_dir.remapped_from_r2_key or remap_dir.r2_key,
+        "remap_reason": remap_dir.reason or "s1_override_remap",
+    }
+    if remap_dir.remap_state:
+        meta["remap_state"] = remap_dir.remap_state
+    if remap_dir.remap_county:
+        meta["remap_county"] = remap_dir.remap_county
+    if remap_dir.remap_cycle:
+        meta["remap_cycle"] = remap_dir.remap_cycle
+    return meta
+
+
+def _apply_remap_to_cvr_df(
+    cvr_df: pd.DataFrame,
+    remap_dir: RemapDirective | None,
+) -> pd.DataFrame:
+    """Stamp authoritative S1 remapped ``jurisdiction_name`` and ``election_label`` on CVR rows."""
+    if remap_dir is None or cvr_df.empty:
+        return cvr_df
+    out = cvr_df.copy()
+    remapped_jur = _format_remapped_jurisdiction(remap_dir.remap_county, remap_dir.remap_state)
+    if remapped_jur and "jurisdiction_name" in out.columns:
+        out["jurisdiction_name"] = remapped_jur
+    if remap_dir.remap_cycle and "election_label" in out.columns:
+        out["election_label"] = remap_dir.remap_cycle
+    return out
+
+
+def _looks_like_wy_dem_ballots_json(raw_bytes: bytes) -> bool:
+    """Return True for WY Dem ``ballots.json``: ``{"ballots": [{"id": ..., "votes": [...]}]}``."""
+    head = raw_bytes[:16_384].decode("utf-8-sig", errors="replace")
+    if '"ballots"' not in head:
+        return False
+    try:
+        obj = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(obj, dict):
+        return False
+    ballots = obj.get("ballots")
+    if not isinstance(ballots, list) or not ballots:
+        return False
+    first = ballots[0]
+    return (
+        isinstance(first, dict)
+        and "votes" in first
+        and isinstance(first.get("votes"), list)
+    )
+
+
+def _call_wy_dem_ballots_parser(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+) -> pd.DataFrame:
+    """Invoke ``cvr_canonical.parse_wy_dem_ballots_json`` with signature-safe optional kwargs."""
+    parser_fn = cvr_canonical.parse_wy_dem_ballots_json
+    kwargs: dict[str, Any] = {
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+    }
+    try:
+        sig = inspect.signature(parser_fn)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if has_var_kw or "source_trust" in sig.parameters:
+            kwargs["source_trust"] = source_trust
+    except (TypeError, ValueError):
+        pass
+    return parser_fn(raw_bytes, **kwargs)
+
+
+def _extract_wy_dem_ballots_from_tar(
+    archive_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+) -> tuple[pd.DataFrame, int, bool]:
+    """Scan a ``.tar.xz``/``.tar.*`` for WY Dem ``ballots.json`` while skipping AppleDouble forks.
+
+    Returns ``(cvr_df, appledouble_skipped_count, has_other_cvr_members)``.
+    """
+    frames: list[pd.DataFrame] = []
+    appledouble_skipped = 0
+    has_other_cvr_members = False
+
+    open_mode = "r:xz" if str(archive_path).lower().endswith(".xz") else "r:*"
+    with tarfile.open(archive_path, open_mode) as tf:
+        for member in tf:
+            if not member.isfile():
+                continue
+            if _is_appledouble_or_macos_member(member.name):
+                appledouble_skipped += 1
+                continue
+            if detect_pii_zip_members([member.name]):
+                raise ValueError(f"pii_tar_member_blocked:{member.name}")
+            base = Path(member.name.replace("\\", "/")).name.lower()
+            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+            if not base_no_comp.endswith(".json"):
+                if base_no_comp.endswith(
+                    (
+                        ".toi",
+                        ".toc",
+                        ".soi",
+                        ".soc",
+                        ".csv",
+                        ".tsv",
+                        ".xlsx",
+                        ".xls",
+                        ".xml",
+                        ".cvr",
+                        ".jsonl",
+                        ".ndjson",
+                    )
+                ):
+                    has_other_cvr_members = True
+                continue
+            if "manifest" in base_no_comp:
+                continue
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            raw_b = fh.read()
+            if raw_b[:2] == b"\x1f\x8b":
+                raw_b = gzip.decompress(raw_b)
+            elif raw_b[:3] == b"BZh":
+                raw_b = bz2.decompress(raw_b)
+            is_ballots_member = base_no_comp == "ballots.json" or _looks_like_wy_dem_ballots_json(
+                raw_b
+            )
+            if is_ballots_member:
+                part = _call_wy_dem_ballots_parser(
+                    raw_b,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    source_trust=source_trust,
+                )
+                if part is not None and not part.empty:
+                    frames.append(part)
+            else:
+                has_other_cvr_members = True
+
+    if not frames:
+        return (
+            pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)),
+            appledouble_skipped,
+            has_other_cvr_members,
+        )
+    return pd.concat(frames, ignore_index=True), appledouble_skipped, has_other_cvr_members
+
+
+def _looks_like_big_local_df(df: pd.DataFrame) -> bool:
+    """Return True when a tabular DataFrame holds unexploded Big Local election result snapshots."""
+    if df.empty:
+        return False
+    low_cols = {str(c).lower() for c in df.columns}
+    if not (low_cols & {"races", "ballot_measures", "candidates"}):
+        return False
+    if not (low_cols & {"races", "ballot_measures", "election", "scraped_datetime"}):
+        return False
+    for rec in df.head(20).to_dict(orient="records"):
+        for ck, val in rec.items():
+            if str(ck).lower() not in ("races", "ballot_measures", "candidates"):
+                continue
+            if isinstance(val, list) and val:
+                return True
+            if isinstance(val, str):
+                s = val.strip()
+                if s.startswith("[") and "{" in s:
+                    return True
+    return False
+
+
+def _maybe_explode_big_local_df(
+    df: pd.DataFrame,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_group: str,
+    source_trust: str,
+) -> tuple[pd.DataFrame, bool]:
+    """Explode Big Local News snapshot DataFrames inside archive extraction."""
+    if not _looks_like_big_local_df(df):
+        return df, False
+    exploded = explode_big_local_election_results(
+        df,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_group=source_group or "big_local_election_results",
+        source_trust=source_trust,
+    )
+    if exploded.empty:
+        return df, False
+    return exploded, True
+
+
 def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
     """Return one of ``zip``, ``xz``, ``gpkg``, ``bz2``, ``ky_tar`` if eligible, else None."""
     rk = _clean_str(row.get("r2_key"))
@@ -163,7 +413,11 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
         return "ky_tar"
 
     route = _clean_str(row.get("route"))
-    if route != "unmapped":
+    _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    is_remapped_archive = remap_dir is not None and low_rk.endswith(
+        (".zip", ".tar.xz", ".xz", ".gpkg.gz", ".bz2")
+    )
+    if route != "unmapped" and not is_remapped_archive:
         return None
 
     ext = _clean_str(row.get("declared_ext")).lower()
@@ -197,26 +451,33 @@ def is_archive_row_admissible(
     max_bytes: int,
     enforce_license_gate: bool = True,
 ) -> tuple[bool, str]:
-    """Fail-closed admission check applied BEFORE fetching any archive bytes."""
+    """Fail-closed admission check honoring S1 RemapDirectives BEFORE fetching any archive bytes."""
     rk = _clean_str(row.get("r2_key"))
     route = _clean_str(row.get("route"))
     q_reason = _clean_str(row.get("quarantine_reason"))
 
-    if rk in KNOWN_MISLABELED_MIRROR_KEYS:
-        return False, KNOWN_MISLABELED_MIRROR_KEYS[rk][0]
-    if rk in KNOWN_MANUAL_REVIEW_GATES:
-        return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
+    sup_ov = resolve_override(rk)
+    if sup_ov is not None and sup_ov.format == "superseded_skip":
+        return False, "superseded_skip"
+
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    if q_entry is not None:
+        return False, q_entry[0]
     if rk in extra_quarantine:
-        return False, extra_quarantine[rk]
+        ext_q = str(extra_quarantine[rk])
+        if remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+            return False, ext_q
     pii_ok, pii_reason = check_catalog_record_pii_gate(
         row, enforce_license_gate=enforce_license_gate
     )
     if not pii_ok:
         return False, pii_reason
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
-        return False, route
+        if not (remap_dir is not None and route == "quarantine_mislabel"):
+            return False, route
     if q_reason:
-        return False, q_reason
+        if remap_dir is None or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+            return False, q_reason
     stored_bytes = int(row.get("stored_bytes") or 0)
     if max_bytes > 0 and stored_bytes > max_bytes:
         return False, "exceeds_max_file_mib"
@@ -371,6 +632,8 @@ def _read_dominion_event_meta_from_zip(zip_path: Path) -> tuple[str, str]:
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             for mname in zf.namelist():
+                if _is_appledouble_or_macos_member(mname):
+                    continue
                 if mname.rsplit("/", 1)[-1].lower() == "electioneventmanifest.json":
                     return parse_dominion_election_event_manifest(zf.read(mname))
     except (zipfile.BadZipFile, OSError, KeyError):
@@ -551,7 +814,11 @@ def _try_parse_enhancedvoting_zip_enr(
     frames: list[pd.DataFrame] = []
     state_abbr = _infer_state_abbr(source_r2_key)
     with zipfile.ZipFile(zip_path, "r") as zf:
-        json_members = [m for m in zf.namelist() if m.lower().endswith(".json")]
+        json_members = [
+            m
+            for m in zf.namelist()
+            if not _is_appledouble_or_macos_member(m) and m.lower().endswith(".json")
+        ]
         if not json_members:
             return None
         for mname in json_members:
@@ -592,11 +859,20 @@ def _emit_enr_parquet(
     upload: bool,
     keep_local: bool,
     bucket: str,
+    extra_meta_updates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver" / "v1" / "enr"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_pq = out_dir / f"arch_enr_{slug}.parquet"
     silver_key = f"silver/v1/enr/arch_enr_{slug}.parquet"
+    extra_meta: dict[str, Any] = {
+        "source_group": source_group,
+        "source_file_count": 1,
+        "archive_kind": "json_zip_enhancedvoting",
+        "vendors": sorted(set(df["vendor"].astype(str))),
+    }
+    if extra_meta_updates:
+        extra_meta.update(extra_meta_updates)
     pq_path, rec_path = write_silver_parquet(
         df,
         out_pq,
@@ -610,12 +886,7 @@ def _emit_enr_parquet(
         adapter_id="json_enr",
         silver_r2_key=silver_key,
         conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
-        extra_meta={
-            "source_group": source_group,
-            "source_file_count": 1,
-            "archive_kind": "json_zip_enhancedvoting",
-            "vendors": sorted(set(df["vendor"].astype(str))),
-        },
+        extra_meta=extra_meta,
     )
     return _upload_silver_pair(
         client,
@@ -639,11 +910,19 @@ def _emit_gis_parquet(
     upload: bool,
     keep_local: bool,
     bucket: str,
+    extra_meta_updates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver" / "v1" / "geojson"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_pq = out_dir / f"arch_gis_{slug}.parquet"
     silver_key = f"silver/v1/geojson/arch_gis_{slug}.parquet"
+    extra_meta: dict[str, Any] = {
+        "source_group": source_group,
+        "source_file_count": 1,
+        "invalid_coord_rows": int((~df["coords_valid"]).sum()),
+    }
+    if extra_meta_updates:
+        extra_meta.update(extra_meta_updates)
     pq_path, rec_path = write_silver_parquet(
         df,
         out_pq,
@@ -657,11 +936,7 @@ def _emit_gis_parquet(
         adapter_id="geojson",
         silver_r2_key=silver_key,
         conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
-        extra_meta={
-            "source_group": source_group,
-            "source_file_count": 1,
-            "invalid_coord_rows": int((~df["coords_valid"]).sum()),
-        },
+        extra_meta=extra_meta,
     )
     return _upload_silver_pair(
         client,
@@ -688,18 +963,33 @@ def _emit_tabular_parquet(
     keep_local: bool,
     bucket: str,
     suffix: str = "",
+    extra_meta_updates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     out_dir = stage_dir / "silver" / "v1" / "tabular"
     out_dir.mkdir(parents=True, exist_ok=True)
     fname = f"arch_tab_{slug}__{suffix}.parquet" if suffix else f"arch_tab_{slug}.parquet"
     out_pq = out_dir / fname
     silver_key = f"silver/v1/tabular/{fname}"
-    data_cols = [c for c in df.columns if c not in _PROVENANCE_COLS]
+    prov_exclude = [
+        c for c in df.columns if str(c).startswith("_source_") or str(c) in _PROVENANCE_COLS
+    ]
+    norm_df = normalize_empty_strings_to_null(df, exclude_cols=prov_exclude)
+    data_cols = [c for c in norm_df.columns if c not in _PROVENANCE_COLS]
     hdr_sig = canonical_header_sig(data_cols) or slug[-8:]
+    extra_meta: dict[str, Any] = {
+        "family": "tabular",
+        "archive_kind": archive_kind,
+        "source_group": source_group,
+        "header_sig": hdr_sig,
+        "source_file_count": 1,
+        "subtotals_dropped": int(subtotals_dropped),
+    }
+    if extra_meta_updates:
+        extra_meta.update(extra_meta_updates)
     pq_path, rec_path = write_silver_parquet(
-        df,
+        norm_df,
         out_pq,
-        expected_columns=list(df.columns),
+        expected_columns=list(norm_df.columns),
         arrow_schema=None,
         source_urls=[f"r2://{bucket}/{r2_key}"],
         entity_grain="voter_aggregate",
@@ -709,19 +999,12 @@ def _emit_tabular_parquet(
         adapter_id=archive_kind or "archive_tabular",
         silver_r2_key=silver_key,
         conservation={
-            "raw_rows": len(df) + int(subtotals_dropped),
-            "silver_rows": len(df),
+            "raw_rows": len(norm_df) + int(subtotals_dropped),
+            "silver_rows": len(norm_df),
             "footer_rows": int(subtotals_dropped),
             "bad_rows": 0,
         },
-        extra_meta={
-            "family": "tabular",
-            "archive_kind": archive_kind,
-            "source_group": source_group,
-            "header_sig": hdr_sig,
-            "source_file_count": 1,
-            "subtotals_dropped": int(subtotals_dropped),
-        },
+        extra_meta=extra_meta,
     )
     return _upload_silver_pair(
         client,
@@ -759,8 +1042,15 @@ def _process_one_archive(
     source_group = _clean_str(row.get("source_group")) or "archives"
     source_trust = _clean_str(row.get("source_trust")) or "official_or_primary"
     slug = archive_output_slug(rk, source_group)
-    state_abbr = _infer_state_abbr(rk)
-    cycle = _infer_cycle_from_key(rk)
+    _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    state_abbr = (
+        remap_dir.remap_state if remap_dir is not None and remap_dir.remap_state else ""
+    ) or _infer_state_abbr(rk)
+    remap_county = (remap_dir.remap_county or "") if remap_dir is not None else ""
+    cycle = (
+        _parse_remap_cycle_year(remap_dir.remap_cycle if remap_dir is not None else None)
+        or _infer_cycle_from_key(rk)
+    )
 
     ok, reason = is_archive_row_admissible(
         row,
@@ -835,7 +1125,9 @@ def _process_one_archive(
     pdf_pii_blocked = 0
     zip_class = ""
     subtotals_dropped = 0
+    appledouble_skipped = 0
     pii_blocked_members: list[str] = []
+    common_extra_meta: dict[str, Any] = _remap_extra_meta(remap_dir)
 
     with tempfile.TemporaryDirectory(dir=stage_dir, prefix="arch_work_") as td:
         td_root = Path(td)
@@ -848,6 +1140,8 @@ def _process_one_archive(
                 eavs_data_dir=eavs_data_dir,
                 corpora_root=corpora_root,
             )
+            if not sha:
+                sha = sha256_and_md5_file(archive_path)[0]
         except Exception as exc:
             return {
                 "r2_key": rk,
@@ -866,17 +1160,46 @@ def _process_one_archive(
                     enforce_license_gate=enforce_license_gate,
                     source_group=source_group,
                 )
-                cvr_df = parse_rcv_tar_xz(
+                wy_cvr_df, ad_count, has_other_members = _extract_wy_dem_ballots_from_tar(
                     archive_path,
                     source_r2_key=rk,
                     source_sha256=sha,
-                    state_abbr=state_abbr,
-                    cycle=cycle,
                     source_trust=source_trust,
-                    extra_quarantine_keys=extra_quarantine,
                 )
+                appledouble_skipped += ad_count
+                if appledouble_skipped > 0:
+                    common_extra_meta["appledouble_members_skipped"] = appledouble_skipped
+
+                xz_frames: list[pd.DataFrame] = []
+                if not wy_cvr_df.empty:
+                    xz_frames.append(wy_cvr_df)
+                if has_other_members or wy_cvr_df.empty:
+                    other_cvr_df = parse_rcv_tar_xz(
+                        archive_path,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        state_abbr=state_abbr,
+                        county_or_jurisdiction=remap_county,
+                        cycle=cycle,
+                        source_trust=source_trust,
+                        extra_quarantine_keys=extra_quarantine,
+                    )
+                    if not other_cvr_df.empty:
+                        xz_frames.append(other_cvr_df)
+                cvr_df = (
+                    pd.concat(xz_frames, ignore_index=True)
+                    if xz_frames
+                    else pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+                )
+                cvr_df = _apply_remap_to_cvr_df(cvr_df, remap_dir)
                 if cvr_df.empty:
-                    return {"r2_key": rk, "kind": kind, "status": "skipped", "reason": "empty_rcv"}
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "status": "skipped",
+                        "reason": "empty_rcv",
+                        "appledouble_members_skipped": appledouble_skipped,
+                    }
                 art = _emit_cvr_parquet(
                     cvr_df,
                     stage_dir=stage_dir,
@@ -888,6 +1211,7 @@ def _process_one_archive(
                     upload=upload,
                     keep_local=keep_local,
                     bucket=bucket,
+                    extra_meta_updates=common_extra_meta or None,
                 )
                 outputs.append(("cvr_canonical", art))
 
@@ -912,6 +1236,7 @@ def _process_one_archive(
                     upload=upload,
                     keep_local=keep_local,
                     bucket=bucket,
+                    extra_meta_updates=common_extra_meta or None,
                 )
                 outputs.append(("geojson", art))
 
@@ -925,6 +1250,7 @@ def _process_one_archive(
                 )
                 subtotals_dropped += dropped_n
                 if target_fam == "cvr_canonical" and not df.empty:
+                    df = _apply_remap_to_cvr_df(df, remap_dir)
                     art = _emit_cvr_parquet(
                         df,
                         stage_dir=stage_dir,
@@ -936,9 +1262,20 @@ def _process_one_archive(
                         upload=upload,
                         keep_local=keep_local,
                         bucket=bucket,
+                        extra_meta_updates=common_extra_meta or None,
                     )
                     outputs.append(("cvr_canonical", art))
                 elif target_fam == "tabular" and not df.empty:
+                    df, bl_exploded = _maybe_explode_big_local_df(
+                        df,
+                        source_r2_key=rk,
+                        source_sha256=sha,
+                        source_group=source_group,
+                        source_trust=source_trust,
+                    )
+                    tab_meta = dict(common_extra_meta)
+                    if bl_exploded:
+                        tab_meta["big_local_exploded"] = True
                     art = _emit_tabular_parquet(
                         df,
                         stage_dir=stage_dir,
@@ -952,6 +1289,7 @@ def _process_one_archive(
                         upload=upload,
                         keep_local=keep_local,
                         bucket=bucket,
+                        extra_meta_updates=tab_meta or None,
                     )
                     outputs.append(("tabular", art))
                 else:
@@ -983,6 +1321,10 @@ def _process_one_archive(
                     }
 
             elif kind == "zip":
+                appledouble_skipped += _count_appledouble_members_in_zip(archive_path)
+                if appledouble_skipped > 0:
+                    common_extra_meta["appledouble_members_skipped"] = appledouble_skipped
+
                 info = inspect_and_classify_zip(archive_path, r2_key=rk)
                 zip_class = str(info["kind"])
                 if info["pii_member_hits"]:
@@ -992,6 +1334,7 @@ def _process_one_archive(
                         "zip_class": zip_class,
                         "status": "skipped",
                         "reason": f"pii_zip_members:{','.join(info['pii_member_hits'][:3])}",
+                        "appledouble_members_skipped": appledouble_skipped,
                     }
 
                 if zip_class == "cvr_zip":
@@ -1007,6 +1350,7 @@ def _process_one_archive(
                         source_r2_key=rk,
                         source_sha256=sha,
                         state_abbr=state_abbr,
+                        county_or_jurisdiction=remap_county,
                         cycle=cycle,
                         source_trust=source_trust,
                         extra_quarantine_keys=extra_quarantine,
@@ -1035,6 +1379,7 @@ def _process_one_archive(
                             )
                             if blank_jur.any():
                                 cvr_df.loc[blank_jur, "jurisdiction_name"] = m_jur
+                    cvr_df = _apply_remap_to_cvr_df(cvr_df, remap_dir)
                     if cvr_df.empty:
                         return {
                             "r2_key": rk,
@@ -1042,12 +1387,11 @@ def _process_one_archive(
                             "zip_class": zip_class,
                             "status": "skipped",
                             "reason": "empty_cvr_zip",
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
-                    em_updates = (
-                        {"sibling_manifest_r2_keys": list(sib_manifest_keys)}
-                        if sib_manifest_keys
-                        else None
-                    )
+                    em_updates: dict[str, Any] = dict(common_extra_meta)
+                    if sib_manifest_keys:
+                        em_updates["sibling_manifest_r2_keys"] = list(sib_manifest_keys)
                     art = _emit_cvr_parquet(
                         cvr_df,
                         stage_dir=stage_dir,
@@ -1059,7 +1403,7 @@ def _process_one_archive(
                         upload=upload,
                         keep_local=keep_local,
                         bucket=bucket,
-                        extra_meta_updates=em_updates,
+                        extra_meta_updates=em_updates or None,
                     )
                     outputs.append(("cvr_canonical", art))
 
@@ -1078,6 +1422,7 @@ def _process_one_archive(
                             "zip_class": zip_class,
                             "status": "skipped",
                             "reason": "empty_shapefile_zip",
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
                     art = _emit_gis_parquet(
                         gis_df,
@@ -1090,6 +1435,7 @@ def _process_one_archive(
                         upload=upload,
                         keep_local=keep_local,
                         bucket=bucket,
+                        extra_meta_updates=common_extra_meta or None,
                     )
                     outputs.append(("geojson", art))
 
@@ -1112,6 +1458,7 @@ def _process_one_archive(
                             "archive_kind": "census_cd_pl_zip",
                             "source_group": source_group,
                             "source_file_count": 1,
+                            **common_extra_meta,
                         },
                     )
                     for pq_p, rec_p, silver_key, _item in seg_results:
@@ -1132,6 +1479,7 @@ def _process_one_archive(
                             "status": "skipped",
                             "reason": "empty_census_cd_pl_zip",
                             "skipped_members": int(stream_res.get("archive_members_skipped") or 0),
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
 
                 elif zip_class == "tabular_zip":
@@ -1147,7 +1495,7 @@ def _process_one_archive(
                     subtotals_dropped += int(res["subtotals_dropped"])
                     pii_blocked_members = list(res["pii_blocked_members"])
                     tab_df: pd.DataFrame = res["tabular_df"]
-                    cvr_df = res["cvr_df"]
+                    cvr_df = _apply_remap_to_cvr_df(res["cvr_df"], remap_dir)
 
                     if not cvr_df.empty:
                         art_cvr = _emit_cvr_parquet(
@@ -1161,9 +1509,20 @@ def _process_one_archive(
                             upload=upload,
                             keep_local=keep_local,
                             bucket=bucket,
+                            extra_meta_updates=common_extra_meta or None,
                         )
                         outputs.append(("cvr_canonical", art_cvr))
                     if not tab_df.empty:
+                        tab_df, bl_exploded = _maybe_explode_big_local_df(
+                            tab_df,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_group=source_group,
+                            source_trust=source_trust,
+                        )
+                        tab_meta = dict(common_extra_meta)
+                        if bl_exploded:
+                            tab_meta["big_local_exploded"] = True
                         art_tab = _emit_tabular_parquet(
                             tab_df,
                             stage_dir=stage_dir,
@@ -1177,6 +1536,7 @@ def _process_one_archive(
                             upload=upload,
                             keep_local=keep_local,
                             bucket=bucket,
+                            extra_meta_updates=tab_meta or None,
                         )
                         outputs.append(("tabular", art_tab))
                     if not outputs:
@@ -1188,6 +1548,7 @@ def _process_one_archive(
                             "status": "skipped",
                             "reason": skip_r,
                             "pii_blocked_count": len(pii_blocked_members),
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
 
                 elif zip_class == "json_zip":
@@ -1209,6 +1570,7 @@ def _process_one_archive(
                             upload=upload,
                             keep_local=keep_local,
                             bucket=bucket,
+                            extra_meta_updates=common_extra_meta or None,
                         )
                         outputs.append(("enr", art_e))
                     else:
@@ -1235,12 +1597,23 @@ def _process_one_archive(
                                 upload=upload,
                                 keep_local=keep_local,
                                 bucket=bucket,
+                                extra_meta_updates=common_extra_meta or None,
                             )
                             outputs.append(("geojson", art_g))
                         emitted_part = False
                         for part_name, part_df in sorted(part_tables.items()):
                             if part_df is None or part_df.empty:
                                 continue
+                            part_df, bl_exploded = _maybe_explode_big_local_df(
+                                part_df,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_group=source_group,
+                                source_trust=source_trust,
+                            )
+                            part_meta = dict(common_extra_meta)
+                            if bl_exploded:
+                                part_meta["big_local_exploded"] = True
                             art_p = _emit_tabular_parquet(
                                 part_df,
                                 stage_dir=stage_dir,
@@ -1255,10 +1628,21 @@ def _process_one_archive(
                                 keep_local=keep_local,
                                 bucket=bucket,
                                 suffix=str(part_name),
+                                extra_meta_updates=part_meta or None,
                             )
                             outputs.append(("tabular", art_p))
                             emitted_part = True
                         if not emitted_part and not tdf.empty:
+                            tdf, bl_exploded = _maybe_explode_big_local_df(
+                                tdf,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_group=source_group,
+                                source_trust=source_trust,
+                            )
+                            tdf_meta = dict(common_extra_meta)
+                            if bl_exploded:
+                                tdf_meta["big_local_exploded"] = True
                             art_t = _emit_tabular_parquet(
                                 tdf,
                                 stage_dir=stage_dir,
@@ -1272,6 +1656,7 @@ def _process_one_archive(
                                 upload=upload,
                                 keep_local=keep_local,
                                 bucket=bucket,
+                                extra_meta_updates=tdf_meta or None,
                             )
                             outputs.append(("tabular", art_t))
                     if not outputs:
@@ -1282,6 +1667,7 @@ def _process_one_archive(
                             "status": "skipped",
                             "reason": "pii_col_gate" if pii_blocked_members else "empty_json_zip",
                             "pii_blocked_count": len(pii_blocked_members),
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
 
                 elif zip_class == "pdf_bundle_zip":
@@ -1304,6 +1690,7 @@ def _process_one_archive(
                             "status": "skipped",
                             "reason": "pdf_pii_or_empty",
                             "pii_blocked_count": pdf_pii_blocked,
+                            "appledouble_members_skipped": appledouble_skipped,
                         }
                 else:
                     return {
@@ -1312,6 +1699,7 @@ def _process_one_archive(
                         "zip_class": zip_class,
                         "status": "skipped",
                         "reason": "other_unparsed_zip",
+                        "appledouble_members_skipped": appledouble_skipped,
                     }
         except Exception as exc:
             return {
@@ -1320,6 +1708,7 @@ def _process_one_archive(
                 "zip_class": zip_class,
                 "status": "skipped",
                 "reason": f"parse_err:{sanitize_preview_text(str(exc))[:120]}",
+                "appledouble_members_skipped": appledouble_skipped,
             }
 
     return {
@@ -1333,6 +1722,7 @@ def _process_one_archive(
         "pdf_ocr_count": pdf_ocr_count,
         "pdf_pii_blocked": pdf_pii_blocked,
         "subtotals_dropped": subtotals_dropped,
+        "appledouble_members_skipped": appledouble_skipped,
         "pii_blocked_count": len(pii_blocked_members) + pdf_pii_blocked,
     }
 
@@ -1505,6 +1895,7 @@ def run_archive_normalization(
     processed_count = 0
     resumed_count = 0
     total_subtotals = 0
+    total_appledouble_skipped = 0
     total_pii_blocked = 0
     total_pdf_ocr = 0
 
@@ -1535,13 +1926,14 @@ def run_archive_normalization(
 
     def _consume(res: dict[str, Any]) -> None:
         nonlocal done, processed_count, resumed_count, total_subtotals, total_pii_blocked
-        nonlocal total_pdf_ocr
+        nonlocal total_pdf_ocr, total_appledouble_skipped
         done += 1
         kind_counts[str(res.get("kind") or "unknown")] += 1
         if res.get("zip_class"):
             zip_class_counts[str(res["zip_class"])] += 1
         total_pii_blocked += int(res.get("pii_blocked_count") or 0)
         total_subtotals += int(res.get("subtotals_dropped") or 0)
+        total_appledouble_skipped += int(res.get("appledouble_members_skipped") or 0)
         total_pdf_ocr += int(res.get("pdf_ocr_count") or 0)
 
         status = str(res.get("status") or "")
@@ -1619,6 +2011,7 @@ def run_archive_normalization(
             "total_silver_rows": sum(int(a["row_count"]) for a in all_artifacts),
             "total_silver_bytes": sum(int(a["parquet_bytes"]) for a in all_artifacts),
             "subtotals_dropped": total_subtotals,
+            "appledouble_members_skipped": total_appledouble_skipped,
             "pii_blocked_members": total_pii_blocked,
             "pdf_documents_extracted": len(all_pdf_results),
             "pdf_ocr_queue_count": total_pdf_ocr,

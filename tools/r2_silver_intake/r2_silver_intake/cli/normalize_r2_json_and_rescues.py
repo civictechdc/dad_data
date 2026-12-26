@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Wave 4C Silver normalizer for structured JSON/Esri/Tally ENR and audited PII rescues.
+"""Wave 5 Silver normalizer for structured JSON/Esri/Tally/VT ENR, JSON tabular & PII rescues.
 
-Phase A harvests non-EnhancedVoting / non-AZ-CDN ``route == "json_enr"`` objects while
-skipping control-plane metadata (``.odcs.json``, ``*_receipt.json``, ``*Manifest.json``, etc.):
-- Tally/Clarity/misc ENR JSON -> ``silver/v1/enr/enr_tally_and_misc.parquet``
-- Esri ArcGIS JSON & GeoJSON  -> ``silver/v1/geojson/json_gis_{slug}.parquet``
-- Tabular JSON / JSONL        -> ``silver/v1/tabular/json_tab_{slug}.parquet``
+Phase A harvests non-EnhancedVoting / non-AZ-CDN ``route in ("json_enr", "json_tabular")`` objects
+while honoring ``overrides.json`` ``superseded_skip`` exclusions, S1 ``RemapDirective`` overrides,
+and skipping control-plane metadata (``.odcs.json``, ``*_receipt.json``, ``*Manifest.json``,
+``appConfig.json``, ``GetElectionInfo.json``, etc.):
+- Tally/MO/AR/VT/Clarity/misc ENR JSON -> ``silver/v1/enr/enr_tally_and_misc.parquet``
+- Esri ArcGIS JSON & GeoJSON           -> ``silver/v1/geojson/json_gis_{slug}.parquet``
+- Tabular JSON / JSONL / Big Local     -> ``silver/v1/tabular/json_tab_{slug}.parquet``
 
 Phase B audits ``route == "quarantine_pii_restricted"`` rows (excluding restricted-license
 rows by default unless ``--allow-license-restricted-zero-pii`` is enabled) via
@@ -48,6 +50,7 @@ from r2_silver_intake.cli._runner_common import (
     load_r2_keys_file,
     matches_selective_filters,
     parse_clusters_arg,
+    resolve_override,
 )
 from r2_silver_intake.cli.normalize_r2_silver import (
     _BALLOT_ID_COOCCUR_COLS,
@@ -58,7 +61,6 @@ from r2_silver_intake.cli.normalize_r2_silver import (
     _gunzip_if_needed,
     _has_shifted_cvr_header,
     _infer_state_abbr,
-    _is_row_admissible,
     _read_delimited_bytes,
     _slug,
     _upload_silver_pair,
@@ -67,7 +69,6 @@ from r2_silver_intake.cli.probe_r2_archive import load_extra_quarantine_keys
 from r2_silver_intake.common import (
     assert_disk_headroom,
     verify_parquet_receipt,
-    write_parquet_with_receipt,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -81,6 +82,7 @@ from r2_silver_intake.intake.adapters.geojson import (
 )
 from r2_silver_intake.intake.adapters.json_structured import (
     classify_json_payload,
+    explode_big_local_election_results,
     extract_json_property_keys,
     is_control_metadata_json,
     parse_esri_json_to_geojson_df,
@@ -89,16 +91,19 @@ from r2_silver_intake.intake.adapters.json_structured import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
+    normalize_empty_strings_to_null,
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
 )
 from r2_silver_intake.intake.oracle import (
-    KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
+    RemapDirective,
     detect_pii_zip_members,
+    lookup_mirror_quarantine_or_remap,
 )
+from r2_silver_intake.intake.overrides import IntakeOverride
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
+    check_catalog_record_pii_gate,
     classify_pii_columns,
     is_license_restricted,
     sanitize_dataframe_for_silver,
@@ -109,6 +114,8 @@ from r2_silver_intake.intake.writers import write_silver_parquet
 MIN_WAVE4C_FREE_DISK_GIB: float = 25.0
 _LARGE_JSON_TAB_SPLIT_BYTES: int = 32 * 1024 * 1024
 _EXCLUDED_PHASE_A_VENDORS: frozenset[str] = frozenset({"enhancedvoting_json", "az_cdn_json"})
+_PHASE_A_ELIGIBLE_ROUTES: frozenset[str] = frozenset({"json_enr", "json_tabular"})
+_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "ocr", "empty_or_corrupt", "probe_error")
 _STRIP_EXT_RE = re.compile(
     r"\.(?:tar\.gz|geojson\.gz|esri\.json\.gz|jsonl\.gz|ndjson\.gz|json\.gz|csv\.gz|"
     r"tsv\.gz|txt\.gz|geojson|jsonl|ndjson|json|csv|tsv|txt|xlsx|xls|zip|tar|gz)$",
@@ -126,6 +133,123 @@ def _file_slug(source_group: str, r2_key: str, sha256: str) -> str:
     stem = _slug(_STRIP_EXT_RE.sub("", base), max_len=36)
     short_h = sha256[:8] if sha256 else hashlib.sha256(r2_key.encode("utf-8")).hexdigest()[:8]
     return f"{grp}__{stem}_{short_h}"
+
+
+def _is_appledouble_member(member_name: str) -> bool:
+    norm = member_name.replace("\\", "/")
+    if "__MACOSX/" in norm or norm.startswith("__MACOSX/"):
+        return True
+    base = Path(norm).name
+    return base.startswith("._") or base == ".DS_Store"
+
+
+def _ensure_sha256(sha: str, raw: bytes) -> str:
+    clean = str(sha or "").strip().lower()
+    if clean:
+        return clean
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _superseded_skip_override(r2_key: str) -> IntakeOverride | None:
+    ov = resolve_override(r2_key)
+    if ov is not None and ov.format == "superseded_skip":
+        return ov
+    return None
+
+
+def _remap_extra_meta(remap_dir: RemapDirective | None) -> dict[str, Any]:
+    if remap_dir is None:
+        return {}
+    meta: dict[str, Any] = {
+        "remapped_from_r2_key": remap_dir.remapped_from_r2_key or remap_dir.r2_key,
+        "remap_reason": remap_dir.reason or "s1_override_remap",
+    }
+    if remap_dir.remap_state:
+        meta["remap_state"] = remap_dir.remap_state
+    if remap_dir.remap_county:
+        meta["remap_county"] = remap_dir.remap_county
+    if remap_dir.remap_cycle:
+        meta["remap_cycle"] = remap_dir.remap_cycle
+    return meta
+
+
+def _check_phase_a_admissible(
+    row: dict[str, Any],
+    extra_quarantine: dict[str, str],
+    *,
+    enforce_license_gate: bool = True,
+) -> tuple[bool, str, RemapDirective | None]:
+    """Fail-closed Phase A admission honoring S1 RemapDirectives while blocking manual gates."""
+    rk = str(row.get("r2_key") or "")
+    route = str(row.get("route") or "")
+    q_reason = str(row.get("quarantine_reason") or "")
+
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    if q_entry is not None:
+        return False, q_entry[0], None
+    if rk in extra_quarantine:
+        ext_q = str(extra_quarantine[rk])
+        if remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+            return False, ext_q, None
+    pii_ok, pii_reason = check_catalog_record_pii_gate(
+        row, enforce_license_gate=enforce_license_gate
+    )
+    if not pii_ok:
+        return False, pii_reason, None
+    if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
+        if not (remap_dir is not None and route == "quarantine_mislabel"):
+            return False, route, None
+    if q_reason:
+        if remap_dir is None or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+            return False, q_reason, None
+    return True, "", remap_dir
+
+
+def _looks_like_big_local_df(df: pd.DataFrame) -> bool:
+    """Return True when a tabular DataFrame still holds unexploded Big Local snapshot cells."""
+    if df.empty:
+        return False
+    low_cols = {str(c).lower() for c in df.columns}
+    if not (low_cols & {"races", "ballot_measures", "candidates"}):
+        return False
+    if not (low_cols & {"races", "ballot_measures", "election", "scraped_datetime"}):
+        return False
+    for rec in df.head(20).to_dict(orient="records"):
+        for ck, val in rec.items():
+            if str(ck).lower() not in ("races", "ballot_measures", "candidates"):
+                continue
+            if isinstance(val, list) and val:
+                return True
+            if isinstance(val, str):
+                s = val.strip()
+                if s.startswith("[") and "{" in s:
+                    return True
+    return False
+
+
+def _maybe_explode_big_local_df(
+    df: pd.DataFrame,
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    source_group: str,
+    source_trust: str,
+    drop_cols: Sequence[str] = (),
+) -> tuple[pd.DataFrame, bool]:
+    """Explode Big Local News snapshot DataFrames when unexploded JSON-array cells remain."""
+    if not _looks_like_big_local_df(df):
+        return df, False
+    exploded = explode_big_local_election_results(
+        df,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_group=source_group or "big_local_election_results",
+        source_trust=source_trust,
+        drop_cols=drop_cols,
+    )
+    if exploded.empty:
+        return df, False
+    return exploded, True
 
 
 def _sanitize_and_verify_receipt(rec_path: Path, silver_r2_key: str) -> None:
@@ -205,16 +329,18 @@ def _emit_gis_parquet(
     client: R2Client | None,
     upload: bool,
     keep_local: bool,
+    bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
     out_pq.parent.mkdir(parents=True, exist_ok=True)
+    clean_shas = {k: v for k, v in source_shas.items() if k and v}
     pq_path, rec_path = write_silver_parquet(
         df,
         out_pq,
         expected_columns=GEOJSON_FEATURES_COLUMNS,
         arrow_schema=GEOJSON_FEATURES_ARROW_SCHEMA,
-        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_keys)[:200]],
+        source_urls=[f"r2://{bucket}/{k}" for k in list(source_keys)[:200]],
         entity_grain="public_facility",
-        raw_sha256=source_shas,
+        raw_sha256=clean_shas or None,
         visibility="public",
         parser_version=adapter_parser_version("json_geojson"),
         adapter_id="json_geojson",
@@ -244,20 +370,28 @@ def _emit_tabular_parquet(
     client: R2Client | None,
     upload: bool,
     keep_local: bool,
+    bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
     out_pq.parent.mkdir(parents=True, exist_ok=True)
-    pq_path, rec_path = write_parquet_with_receipt(
-        df,
+    prov_exclude = [
+        c for c in df.columns if str(c).startswith("_source_") or str(c) in _PROVENANCE_COLS
+    ]
+    norm_df = normalize_empty_strings_to_null(df, exclude_cols=prov_exclude)
+    clean_shas = {k: v for k, v in source_shas.items() if k and v}
+    pq_path, rec_path = write_silver_parquet(
+        norm_df,
         out_pq,
-        source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in list(source_keys)[:200]],
+        expected_columns=list(norm_df.columns),
+        arrow_schema=None,
+        source_urls=[f"r2://{bucket}/{k}" for k in list(source_keys)[:200]],
         entity_grain="voter_aggregate",
         tier="C",
-        raw_sha256=source_shas,
+        raw_sha256=clean_shas or None,
         visibility="public",
         parser_version=adapter_parser_version("json_tabular"),
         adapter_id="json_tabular",
         silver_r2_key=silver_r2_key,
-        conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
+        conservation={"raw_rows": len(norm_df), "silver_rows": len(norm_df), "bad_rows": 0},
         extra_meta=extra_meta,
     )
     _sanitize_and_verify_receipt(rec_path, silver_r2_key)
@@ -307,12 +441,15 @@ def run_phase_a_json_structured(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     enforce_license_gate: bool = True,
+    bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
-    """Phase A: Normalize all eligible non-EV/non-AZ ``json_enr`` rows into ENR/GIS/Tabular."""
+    """Phase A: Normalize eligible non-EV/non-AZ ``json_enr`` and ``json_tabular`` rows."""
+    stage_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
     enr_frames: list[pd.DataFrame] = []
     enr_keys: list[str] = []
     enr_shas: dict[str, str] = {}
+    enr_remaps: list[RemapDirective] = []
     conservation_mismatches: list[dict[str, Any]] = []
 
     tab_clusters: dict[
@@ -320,6 +457,7 @@ def run_phase_a_json_structured(
     ] = defaultdict(list)
     artifacts: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    excluded_inputs: list[dict[str, Any]] = []
     pii_blocked: list[dict[str, Any]] = []
 
     processed_enr = 0
@@ -338,15 +476,28 @@ def run_phase_a_json_structured(
                     flush=True,
                 )
             rk = str(row.get("r2_key") or "")
+            route = str(row.get("route") or "")
             vhint = str(row.get("vendor_hint") or "")
+            sha = str(row.get("sha256") or "")
             if vhint in _EXCLUDED_PHASE_A_VENDORS:
                 skipped.append({"r2_key": rk, "reason": f"excluded_vendor:{vhint}"})
+                continue
+            sup_ov = _superseded_skip_override(rk)
+            if sup_ov is not None:
+                excluded_inputs.append(
+                    {
+                        "r2_key": rk,
+                        "sha256": sha,
+                        "reason": f"superseded_skip:{sup_ov.reason}",
+                    }
+                )
+                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
                 continue
             if is_control_metadata_json(rk):
                 control_meta_skipped += 1
                 skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
                 continue
-            ok, reason = _is_row_admissible(
+            ok, reason, remap_dir = _check_phase_a_admissible(
                 row, extra_quarantine, enforce_license_gate=enforce_license_gate
             )
             if not ok:
@@ -357,11 +508,14 @@ def run_phase_a_json_structured(
                 skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
                 continue
 
-            sha = str(row.get("sha256") or "")
             s_group = str(row.get("source_group") or "misc")
             lic = str(row.get("license_class") or "")
             trust = str(row.get("source_trust") or "official_or_primary")
             slug = _file_slug(s_group, rk, sha)
+            remap_meta = _remap_extra_meta(remap_dir)
+            eff_state = (
+                remap_dir.remap_state if remap_dir is not None and remap_dir.remap_state else ""
+            ) or _infer_state_abbr(rk)
 
             # Fast resume check for single-file GIS or large tabular outputs before downloading.
             if resume or only_stale:
@@ -417,6 +571,9 @@ def run_phase_a_json_structured(
             finally:
                 raw_path.unlink(missing_ok=True)
 
+            sha = _ensure_sha256(sha, raw)
+            slug = _file_slug(s_group, rk, sha)
+
             kind = classify_json_payload(raw, r2_key=rk)
             if kind == "control_metadata":
                 control_meta_skipped += 1
@@ -432,27 +589,35 @@ def run_phase_a_json_structured(
                         raw,
                         source_r2_key=rk,
                         source_sha256=sha,
-                        state_abbr=_infer_state_abbr(rk),
+                        state_abbr=eff_state,
                         source_trust=trust,
                     )
                 except Exception as exc:
                     skipped.append({"r2_key": rk, "reason": f"enr_parse_err:{str(exc)[:90]}"})
                     continue
                 if df_enr.empty:
-                    skipped.append({"r2_key": rk, "reason": "empty_parsed_enr"})
+                    if route != "json_tabular":
+                        skipped.append({"r2_key": rk, "reason": "empty_parsed_enr"})
+                        continue
+                else:
+                    mismatches = reconcile_vote_type_totals(df_enr)
+                    if mismatches:
+                        conservation_mismatches.append(
+                            {
+                                "r2_key": rk,
+                                "mismatch_count": len(mismatches),
+                                "sample": mismatches[:3],
+                            }
+                        )
+                        skipped.append({"r2_key": rk, "reason": "enr_conservation_mismatch"})
+                        continue
+                    enr_frames.append(df_enr)
+                    enr_keys.append(rk)
+                    enr_shas[rk] = sha
+                    if remap_dir is not None:
+                        enr_remaps.append(remap_dir)
+                    processed_enr += 1
                     continue
-                mismatches = reconcile_vote_type_totals(df_enr)
-                if mismatches:
-                    conservation_mismatches.append(
-                        {"r2_key": rk, "mismatch_count": len(mismatches), "sample": mismatches[:3]}
-                    )
-                    skipped.append({"r2_key": rk, "reason": "enr_conservation_mismatch"})
-                    continue
-                enr_frames.append(df_enr)
-                enr_keys.append(rk)
-                enr_shas[rk] = sha
-                processed_enr += 1
-                continue
 
             if kind == "esri_gis":
                 assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
@@ -509,20 +674,29 @@ def run_phase_a_json_structured(
                             "invalid_coord_rows": int((~df_gis["coords_valid"]).sum()),
                             "pii_policy_reason": policy["reason"],
                             "pii_dropped_cols": policy["drop_cols"],
+                            **remap_meta,
                             **extract_df_gap_meta(df_gis),
                         },
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
+                        bucket=bucket,
                     )
                 )
                 processed_gis += 1
                 continue
 
-            # Structured tabular JSON / JSONL
+            # Structured tabular JSON / JSONL (including big_local_election_results & VT indexes)
             try:
                 df_tab = parse_structured_json_table(
                     raw,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                )
+                df_tab, _ = _maybe_explode_big_local_df(
+                    df_tab,
                     source_r2_key=rk,
                     source_sha256=sha,
                     source_group=s_group,
@@ -559,6 +733,14 @@ def run_phase_a_json_structured(
             if policy["drop_cols"]:
                 df_tab = parse_structured_json_table(
                     raw,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_group=s_group,
+                    source_trust=trust,
+                    drop_cols=policy["drop_cols"],
+                )
+                df_tab, _ = _maybe_explode_big_local_df(
+                    df_tab,
                     source_r2_key=rk,
                     source_sha256=sha,
                     source_group=s_group,
@@ -624,11 +806,13 @@ def run_phase_a_json_structured(
                             "pii_policy_reason": policy["reason"],
                             "pii_dropped_cols": policy["drop_cols"],
                             "pii_safe_column_renames": rename_map,
+                            **remap_meta,
                             **tab_gap_meta,
                         },
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
+                        bucket=bucket,
                     )
                 )
             else:
@@ -643,12 +827,13 @@ def run_phase_a_json_structured(
                             "drop_cols": policy["drop_cols"],
                             "renames": rename_map,
                             "gap_meta": tab_gap_meta,
+                            "remap_meta": remap_meta,
                         },
                     )
                 )
             processed_tab += 1
 
-    # Emit consolidated Tally / Clarity / misc ENR Parquet
+    # Emit consolidated Tally / Clarity / VT / misc ENR Parquet
     if enr_frames:
         assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
         out_enr = stage_dir / "silver" / "v1" / "enr" / "enr_tally_and_misc.parquet"
@@ -673,13 +858,23 @@ def run_phase_a_json_structured(
             resumed_count += len(enr_keys)
         else:
             combined_enr = finalize_enr_frame(pd.concat(enr_frames, ignore_index=True))
+            enr_extra_meta: dict[str, Any] = {
+                "phase": "wave4c_phase_a_enr",
+                "source_file_count": len(enr_keys),
+                "conservation_mismatch_files": len(conservation_mismatches),
+                "vendors": sorted(set(combined_enr["vendor"].astype(str))),
+            }
+            if enr_remaps:
+                enr_extra_meta.update(_remap_extra_meta(enr_remaps[0]))
+                if len(enr_remaps) > 1:
+                    enr_extra_meta["remapped_inputs"] = [_remap_extra_meta(rd) for rd in enr_remaps]
             out_enr.parent.mkdir(parents=True, exist_ok=True)
             pq_path, rec_path = write_silver_parquet(
                 combined_enr,
                 out_enr,
                 expected_columns=ELECTION_RESULTS_COLUMNS,
                 arrow_schema=ELECTION_RESULTS_ARROW_SCHEMA,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in enr_keys[:200]],
+                source_urls=[f"r2://{bucket}/{k}" for k in enr_keys[:200]],
                 entity_grain="voter_aggregate",
                 raw_sha256=enr_shas,
                 visibility="public",
@@ -691,12 +886,7 @@ def run_phase_a_json_structured(
                     "silver_rows": len(combined_enr),
                     "bad_rows": 0,
                 },
-                extra_meta={
-                    "phase": "wave4c_phase_a_enr",
-                    "source_file_count": len(enr_keys),
-                    "conservation_mismatch_files": len(conservation_mismatches),
-                    "vendors": sorted(set(combined_enr["vendor"].astype(str))),
-                },
+                extra_meta=enr_extra_meta,
             )
             _sanitize_and_verify_receipt(rec_path, silver_enr_key)
             artifacts.append(
@@ -720,6 +910,7 @@ def run_phase_a_json_structured(
         c_dropped = sorted({c for it in items for c in (it[4].get("drop_cols") or ())})
         c_renames: dict[str, str] = {}
         c_gaps: list[dict[str, Any]] = []
+        c_remaps: list[dict[str, Any]] = []
         c_exceeded = False
         for it in items:
             c_renames.update(it[4].get("renames") or {})
@@ -727,6 +918,9 @@ def run_phase_a_json_structured(
             if gm.get("exceeded_transfer_limit"):
                 c_exceeded = True
             c_gaps.extend(gm.get("source_gaps") or [])
+            rm = it[4].get("remap_meta") or {}
+            if rm:
+                c_remaps.append(rm)
         c_extra_meta: dict[str, Any] = {
             "family": "tabular",
             "phase": "wave4c_phase_a_tabular",
@@ -737,6 +931,10 @@ def run_phase_a_json_structured(
             "pii_dropped_cols": c_dropped,
             "pii_safe_column_renames": c_renames,
         }
+        if c_remaps:
+            c_extra_meta.update(c_remaps[0])
+            if len(c_remaps) > 1:
+                c_extra_meta["remapped_inputs"] = c_remaps
         if c_exceeded:
             c_extra_meta["exceeded_transfer_limit"] = True
         if c_gaps:
@@ -778,6 +976,7 @@ def run_phase_a_json_structured(
                 client=client,
                 upload=upload,
                 keep_local=keep_local,
+                bucket=bucket,
             )
         )
 
@@ -790,6 +989,8 @@ def run_phase_a_json_structured(
         "processed_files": processed_enr + processed_gis + processed_tab,
         "resumed_files": resumed_count,
         "control_metadata_skipped": control_meta_skipped,
+        "excluded_inputs_count": len(excluded_inputs),
+        "excluded_inputs": excluded_inputs,
         "pii_blocked_count": len(pii_blocked),
         "pii_blocked": pii_blocked,
         "conservation_mismatch_files": len(conservation_mismatches),
@@ -870,7 +1071,7 @@ def _read_rescued_tabular_file(
 
     if fmt == "zip" or raw[:4] in (b"PK\x03\x04", b"PK00") or low_key.endswith(".zip"):
         with zipfile.ZipFile(raw_path) as zf:
-            names = zf.namelist()
+            names = [m for m in zf.namelist() if not _is_appledouble_member(m)]
             pii_mem = detect_pii_zip_members(names)
             if pii_mem:
                 raise PermissionError(f"pii_zip_members:{','.join(pii_mem[:3])}")
@@ -937,12 +1138,15 @@ def run_phase_b_pii_rescues(
     eavs_data_dir: Path | None = None,
     corpora_root: Path | None = None,
     enforce_license_gate: bool = True,
+    bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
     """Phase B: Audit ``quarantine_pii_restricted`` rows and rescue verified false positives."""
+    stage_dir.mkdir(parents=True, exist_ok=True)
     assert_disk_headroom(stage_dir, min_free_gib=MIN_WAVE4C_FREE_DISK_GIB)
     artifacts: list[dict[str, Any]] = []
     still_quarantined_pii: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    excluded_inputs: list[dict[str, Any]] = []
     rescued_gis = 0
     rescued_tab = 0
     resumed_count = 0
@@ -964,6 +1168,18 @@ def run_phase_b_pii_rescues(
             q_reason = str(row.get("quarantine_reason") or "")
             fmt = str(row.get("detected_format") or "")
 
+            sup_ov = _superseded_skip_override(rk)
+            if sup_ov is not None:
+                excluded_inputs.append(
+                    {
+                        "r2_key": rk,
+                        "sha256": sha,
+                        "reason": f"superseded_skip:{sup_ov.reason}",
+                    }
+                )
+                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                continue
+
             # Fail-closed checks: license gate (when enforced), oracle blocks, manual review gates.
             if enforce_license_gate and is_license_restricted(lic):
                 still_quarantined_pii.append(
@@ -975,17 +1191,22 @@ def run_phase_b_pii_rescues(
                     }
                 )
                 continue
-            if (
-                rk in KNOWN_MISLABELED_MIRROR_KEYS
-                or rk in KNOWN_MANUAL_REVIEW_GATES
-                or rk in extra_quarantine
-                or q_reason
-            ):
+            q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+            ext_q = str(extra_quarantine.get(rk) or "")
+            blocked_by_extra = bool(ext_q) and (
+                remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS)
+            )
+            blocked_by_qreason = bool(q_reason) and (
+                remap_dir is None
+                or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS)
+            )
+            if q_entry is not None or blocked_by_extra or blocked_by_qreason:
+                block_detail = q_reason or (q_entry[0] if q_entry is not None else ext_q)
                 still_quarantined_pii.append(
                     {
                         "r2_key": rk,
                         "source_group": s_group,
-                        "reason": f"oracle_or_manual_quarantine:{q_reason or 'known_block'}",
+                        "reason": f"oracle_or_manual_quarantine:{block_detail or 'known_block'}",
                         "real_pii_cols": [],
                     }
                 )
@@ -993,6 +1214,7 @@ def run_phase_b_pii_rescues(
             if is_control_metadata_json(rk):
                 skipped.append({"r2_key": rk, "reason": "control_metadata_json"})
                 continue
+            remap_meta = _remap_extra_meta(remap_dir)
 
             catalog_cols = _parse_catalog_columns(row)
             if not catalog_cols:
@@ -1099,6 +1321,9 @@ def run_phase_b_pii_rescues(
                     eavs_data_dir=eavs_data_dir,
                     corpora_root=corpora_root,
                 )
+                if not sha:
+                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                    slug = _file_slug(s_group, rk, sha)
                 read_stats: dict[str, Any] = {}
                 kind, payload, json_raw_bytes = _read_rescued_tabular_file(
                     raw_path,
@@ -1187,11 +1412,13 @@ def run_phase_b_pii_rescues(
                             "pii_policy_reason": post_policy["reason"],
                             "pii_benign_cols": post_policy["benign_cols"],
                             "pii_dropped_cols": post_policy["drop_cols"],
+                            **remap_meta,
                             **extract_df_gap_meta(df_gis),
                         },
                         client=client,
                         upload=upload,
                         keep_local=keep_local,
+                        bucket=bucket,
                     )
                 )
                 rescued_gis += 1
@@ -1200,6 +1427,14 @@ def run_phase_b_pii_rescues(
             # Rescued tabular dataset: re-verify ALL actual parsed columns before writing!
             assert isinstance(payload, pd.DataFrame)
             df_tab = payload
+            df_tab, _ = _maybe_explode_big_local_df(
+                df_tab,
+                source_r2_key=rk,
+                source_sha256=sha,
+                source_group=s_group,
+                source_trust=trust,
+                drop_cols=pre_policy["drop_cols"],
+            )
             if df_tab.empty:
                 reason = (
                     "only_subtotal_rows"
@@ -1324,11 +1559,13 @@ def run_phase_b_pii_rescues(
                         "pii_benign_cols": all_benign_cols,
                         "pii_dropped_cols": all_drop_cols,
                         "pii_safe_column_renames": rename_map,
+                        **remap_meta,
                         **tab_gap_meta,
                     },
                     client=client,
                     upload=upload,
                     keep_local=keep_local,
+                    bucket=bucket,
                 )
             )
             rescued_tab += 1
@@ -1340,6 +1577,8 @@ def run_phase_b_pii_rescues(
         "rescued_tabular_files": rescued_tab,
         "processed_files": rescued_gis + rescued_tab,
         "resumed_files": resumed_count,
+        "excluded_inputs_count": len(excluded_inputs),
+        "excluded_inputs": excluded_inputs,
         "still_quarantined_pii_count": len(still_quarantined_pii),
         "still_quarantined_pii": still_quarantined_pii,
         "skipped_files": len(skipped),
@@ -1431,7 +1670,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         phase_a_rows = [
             r
             for r in records
-            if str(r.get("route") or "") == "json_enr"
+            if str(r.get("route") or "") in _PHASE_A_ELIGIBLE_ROUTES
             and str(r.get("vendor_hint") or "") not in _EXCLUDED_PHASE_A_VENDORS
         ]
         if args.limit > 0:
@@ -1449,6 +1688,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,
             enforce_license_gate=enforce_license_gate,
+            bucket=args.bucket,
         )
 
     if "b" in selected_phases:
@@ -1476,9 +1716,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             eavs_data_dir=args.eavs_data_dir,
             corpora_root=args.corpora_root,
             enforce_license_gate=enforce_license_gate,
+            bucket=args.bucket,
         )
 
     all_artifacts = [art for rep in phase_reports.values() for art in (rep.get("artifacts") or ())]
+    all_excluded_inputs = [
+        ex for rep in phase_reports.values() for ex in (rep.get("excluded_inputs") or ())
+    ]
     still_quarantined = (
         phase_reports.get("phase_b_pii_rescues", {}).get("still_quarantined_pii") or []
     )
@@ -1494,10 +1738,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "total_raw_files_processed": sum(
                 int(r.get("processed_files") or 0) for r in phase_reports.values()
             ),
+            "excluded_inputs_count": len(all_excluded_inputs),
             "still_quarantined_pii_count": len(still_quarantined),
             "uploaded_to_r2": bool(args.upload),
         },
         "phases": phase_reports,
+        "excluded_inputs": all_excluded_inputs,
         "still_quarantined_pii": still_quarantined,
     }
     assert_no_private_leaks(catalog, label="silver_catalog_wave4c.v1.json")
