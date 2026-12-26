@@ -8,7 +8,7 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { COUNT_WORDS, HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
 import { loadErrata } from './sources.js';
 
@@ -114,7 +114,7 @@ test('A place with two errors in one year leaves out both numbers', async () => 
   const region = await getCountyDetail('09110', 2024);
   assert.equal(region?.registeredVoters, null);
   assert.equal(region!.turnoutTotal, null);
-  assert.match(region!.heldBack!.note, /ballots cast.*registered voters/);
+  assert.match(region!.heldBack!.note, /registered voters.*ballots cast/);
 });
 
 test('No county ballot count is left that is far from the same kind of election on both sides', async () => {
@@ -295,6 +295,7 @@ test('Every inconsistent count is shown, unless the federal file has none', asyn
   for (const p of places) {
     assert.ok(p.filed, p.erratumIds.join());
     shown += Object.keys(p.filed).length;
+    for (const count of Object.keys(p.filed) as Array<keyof typeof COUNT_WORDS>) assert.ok(p.note.includes(COUNT_WORDS[count]), `${p.note} doesn't name ${count}`);
     if (!Object.keys(p.filed).length) assert.match(p.note, /The file has no usable number|use the state's own count/);
     assert.doesNotMatch(p.note, /[Ll]eft out|undefined/);
   }
@@ -426,6 +427,7 @@ test('A source that the list of errors names keeps its name and address, and our
     { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
   ]);
   assert.equal(filesNamed('Missouri official results, by county as listed at https://en.wikipedia.org/wiki/X')[0]!.name, 'Missouri official results, by county, as listed on en.wikipedia.org');
+  assert.equal(filesNamed('votes for governor by county, https://en.wikipedia.org/wiki/Y')[0]!.name, 'votes for governor by county, as listed on en.wikipedia.org');
 });
 
 test('A list of errors leaves out a long list of places, and says where their numbers are', () => {
