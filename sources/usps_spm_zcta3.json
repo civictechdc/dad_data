@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://spm.usps.com/"}],
   "servers": [
-    {"server": "answers", "type": "api", "location": "https://spm.usps.com/api/officialScore/toDate/get", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "json", "lines": true, "columns": ["member_z3s", "row.Year", "row.week", "row.rptg_start_date", "row.rptg_end_date", "row.mail_class", "row.district_name", "row.geo_widened_flag", "row.low_volume_ind", "row.on_time_pct", "row.on_time_plus1_pct", "row.avg_days_to_deliver"]}}]}
+    {"server": "answers", "type": "api", "location": "https://spm.usps.com/api/officialScore/toDate/get", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "74a7ef42eda53c9d4a4192e522f499d43a270e857d4ca751254627fec7b587cd", "format": "json", "lines": true, "columns": ["member_z3s", "row.Year", "row.week", "row.rptg_start_date", "row.rptg_end_date", "row.mail_class", "row.district_name", "row.geo_widened_flag", "row.low_volume_ind", "row.on_time_pct", "row.on_time_plus1_pct", "row.avg_days_to_deliver"]}}]}
   ],
   "schema": [
     {

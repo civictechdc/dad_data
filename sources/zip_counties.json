@@ -18,7 +18,8 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "zip_counties.sql", "from": ["census_blocks_2020", "census_block_zips", "ct_towns", "states", "usps_zip_offices_2026", "zip_county_corrections"]}}],
       "quality": [
-        {"id": "shares_add_up", "description": "The shares of a ZIP code add up to 1.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5 FROM ${object} GROUP BY zip5 HAVING abs(sum(share_of_zip) - 1) > 0.000001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+        {"id": "shares_add_up", "description": "The shares of a ZIP code add up to 1.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT zip5 FROM ${object} GROUP BY zip5 HAVING abs(sum(share_of_zip) - 1) > 0.000001) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "closed_offices", "description": "The ZIP code of every closed post office is in a county. Add one that isn't to zip_county_corrections.csv.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT o.office_name, o.\"State_Abbr\", o.zip5 FROM suspended_post_offices o WHERE NOT EXISTS (SELECT 1 FROM ${object} z WHERE z.zip5 = o.zip5)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["suspended_post_offices"]}}]}
       ],
       "properties": [
         {"name": "zip5", "logicalType": "string", "logicalTypeOptions": {"pattern": "^[0-9]{5}$"}, "physicalType": "Utf8", "description": "The ZIP code.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},

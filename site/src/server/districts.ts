@@ -181,7 +181,7 @@ export async function districtsInCounty(store: CoreStore, fips: string): Promise
 }
 
 /**
- * The rollups add up every county's numbers, including those the site leaves out. Returns the names of the counties
+ * The rollups add up every county's numbers, including inconsistent ones. Returns the names of the counties
  * whose wrong counts are in this measure.
  */
 function wrongCountsIn(store: CoreStore, ds: DistrictStore, geoid: string, year: number, key: RateKey): string[] {
@@ -276,8 +276,9 @@ export async function buildDistrictDetail(
     const unclear = status === 'typical' && (atLow !== 'typical' || atHigh !== 'typical');
 
     const hasRange = !isExact && low !== null && high !== null;
-    const range = hasRange ? `${pct(low)} to ${pct(high)}` : null;
-    const between = `between ${pct(low)} and ${pct(high)}`;
+    const same = pct(low) === pct(high);
+    const range = !hasRange || (same && value !== null) ? null : same ? pct(low) : `${pct(low)} to ${pct(high)}`;
+    const between = same ? `about ${pct(low)}` : `between ${pct(low)} and ${pct(high)}`;
     const why = state?.missing ? whyMissing(state.missing, m.key, year, district.stateName) : null;
     const partial = (state && partialNote(state, district.stateName)) ?? '';
     return {
@@ -294,7 +295,7 @@ export async function buildDistrictDetail(
           : status === 'lower'
             ? 'Lower than most'
             : status === 'not_reported'
-              ? (why?.label ?? (wrong.length ? MISSING_LABEL.left_out : tooWide ? "Can't tell" : MISSING_LABEL.not_reported))
+              ? (why?.label ?? (wrong.length ? MISSING_LABEL.inconsistent : tooWide ? "Can't tell" : MISSING_LABEL.not_reported))
               : unclear
                 ? 'Too wide to tell'
                 : 'Typical',
@@ -308,7 +309,7 @@ export async function buildDistrictDetail(
       plainSentence: why
         ? why.sentence
         : wrong.length
-        ? `The federal survey file has numbers for ${wrong.length > 3 ? `${wrong.length} counties here` : listOf(wrong)} in ${year} that can't be right, so we left this out.`
+        ? `The federal survey file has numbers for ${wrong.length > 3 ? `${wrong.length} counties here` : listOf(wrong)} in ${year} that conflict with other records, so we don't work out a rate from them.`
         : tooWide
         ? noSplits
           ? `Too many ${places} here left this out of their reports for us to say.`
@@ -318,7 +319,7 @@ export async function buildDistrictDetail(
         : isExact
           ? `${pct(value)} of ${m.said}. ${kind === 'whole' ? 'The district is the whole state' : `No ${place} here is split`}, so this is a count, not an estimate. ${partial}`.trim()
           : value !== null
-            ? `About ${pct(value)} of ${m.said}. The true figure is ${between}.`
+            ? `About ${pct(value)} of ${m.said}.${same ? '' : ` The true figure is ${between}.`}`
             : `${capitalize(between)} of ${m.said}. ${noSplits ? `We have no full count from some ${places} here` : `Some ${places} here are split between districts`}, so we can't say it more closely.`,
     };
   });

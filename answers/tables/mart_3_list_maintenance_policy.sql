@@ -33,15 +33,6 @@ WITH rates AS (
   FROM notice_reason_shares
   WHERE meets_coverage_threshold AND share_of_notices IS NOT NULL
   GROUP BY "Year", "State_Abbr"
-), bills AS (
-  -- A two-year session counts toward the election in its last year.
-  SELECT CASE WHEN year_end % 2 = 0 THEN year_end ELSE year_start END AS "Year", "State_Abbr",
-         sum(coalesce(bills, 0.0)) AS legiscan_election_bills_count,
-         sum(coalesce(enacted, 0.0)) AS legiscan_enacted_election_bills
-  FROM legiscan
-  GROUP BY 1, 2
-), openstates_bills AS (
-  SELECT "Year", "State_Abbr", count(*) AS openstates_election_bill_count FROM openstates GROUP BY "Year", "State_Abbr"
 ), ky AS (
   SELECT "Year", "State_Abbr", sum(total_removals) AS state_nvra_removals_statewide
   FROM ky_removals_monthly GROUP BY "Year", "State_Abbr"
@@ -62,7 +53,7 @@ WITH rates AS (
          p."Year" IS NOT NULL AS has_policy_survey,
          v.* EXCEPT ("Year", "State_Abbr"), i.* EXCEPT ("Year", "State_Abbr"),
          g.overall AS map_overall_score, g.overall / g.most_possible AS map_overall_score_pct, g.year_read AS map_score_year,
-         j.* EXCEPT ("Year", "State_Abbr"), b.* EXCEPT ("Year", "State_Abbr"), o.* EXCEPT ("Year", "State_Abbr"),
+         j.* EXCEPT ("Year", "State_Abbr"),
          w.* EXCEPT ("Year", county_fips_2022, county_source), k.state_nvra_removals_statewide,
          coalesce(w.county_source, CASE WHEN k."Year" IS NOT NULL THEN 'ky_removals' END) AS state_nvra_source,
          CASE WHEN w."Year" IS NOT NULL THEN 'county' WHEN k."Year" IS NOT NULL THEN 'state' END AS state_nvra_geo_level,
@@ -72,9 +63,9 @@ WITH rates AS (
          d.score AS jansa_dori_score, d."Year" IS NOT NULL AS has_jansa_dori,
          z.* EXCEPT ("Year", county_fips_2022, county_status),
          coalesce(z.county_status, y.state_status) AS eric_panel_eric_membership_status,
-         e.zero_removals, e.zero_notices, e.town_codes_shifted,
+         e.zero_removals, e.zero_notices,
          f.registration_error IS TRUE OR c.excluded_share >= 0.10 AS registration_error,
-         f.voter_roll_error IS TRUE OR e.town_codes_shifted OR c.excluded_share >= 0.10 AS voter_roll_error
+         f.voter_roll_error IS TRUE OR c.excluded_share >= 0.10 AS voter_roll_error
   FROM county_totals c
   LEFT JOIN rates r ON r."Year" = c."Year" AND r."State_Abbr" = c."State_Abbr" AND r.county_fips_2022 = c.county_fips_2022
   LEFT JOIN state_errors e ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr"
@@ -88,8 +79,6 @@ WITH rates AS (
   LEFT JOIN sdi_2_0 i ON i."Year" = c."Year" AND i."State_Abbr" = c."State_Abbr"
   LEFT JOIN map_policy_scores g ON c."Year" >= 2024 AND g."State_Abbr" = c."State_Abbr"
   LEFT JOIN jloffredo j ON j."Year" = c."Year" AND j."State_Abbr" = c."State_Abbr"
-  LEFT JOIN bills b ON b."Year" = c."Year" AND b."State_Abbr" = c."State_Abbr"
-  LEFT JOIN openstates_bills o ON o."Year" = c."Year" AND o."State_Abbr" = c."State_Abbr"
   LEFT JOIN state_removals w ON w."Year" = c."Year" AND w.county_fips_2022 = c.county_fips_2022
   LEFT JOIN ky k ON k."Year" = c."Year" AND k."State_Abbr" = c."State_Abbr"
   LEFT JOIN expected_churn x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022
@@ -105,6 +94,11 @@ WITH rates AS (
          CASE WHEN churn_components_complete AND expected_natural_churn_rate > 0 AND expected_natural_churn_rate <= 1
                    AND NOT zero_removals AND NOT registration_error
               THEN expected_natural_churn_rate * (2.0 - expected_natural_churn_rate) END AS two_year_churn,
+         unless(zero_removals OR registration_error, removed_rate) AS eavs_purge_rate_tot,
+         -- The scores are made from a saved copy of the survey's removals, so they only count while the two agree.
+         voter_roll_error OR sentinel_data_source_tier = 'eavs_a12_national'
+           AND (abs(voter_churn_rate - unless(zero_removals OR registration_error, removed_rate)) <= 0.000001) IS NOT TRUE
+           AS score_error,
          excluded_share > 0 OR rate_is_partial IS TRUE OR array_has_any(partly, make_array(
            'regist_tot', 'regist_actv', 'regist_inctv', 'remov_tot', 'remov_moved', 'remov_death', 'remov_convic',
            'remov_novote', 'confnotc_tot', 'confnotc_udeliv', 'confnotc_unret', 'confnotc_nochange', 'confnotc_update')) AS is_partly
@@ -119,7 +113,6 @@ SELECT * EXCEPT (eavs_confnotc_update, voter_churn_rate, sentinel_expected_churn
        eavs_remov_novote AS eavs_remov_novote_a12e,
        coalesce(eavs_remov_novote, eavs_remov_convic) IS NOT NULL AS eavs_a12e_verified_not_a12d,
        CASE WHEN "Year" >= 2024 THEN eavs_confnotc_update END AS eavs_confnotc_update,
-       unless(zero_removals OR registration_error, removed_rate) AS eavs_purge_rate_tot,
        unless(zero_removals OR registration_error OR (eavs_remov_novote > eavs_remov_tot) IS TRUE
               OR (eavs_remov_tot > eavs_regist_tot) IS TRUE, nonvoting_rate) AS eavs_a12e_nonvoting_removal_rate,
        unless(zero_notices OR registration_error, noticed_rate) AS eavs_confnotc_rate_of_registered,
@@ -127,10 +120,10 @@ SELECT * EXCEPT (eavs_confnotc_update, voter_churn_rate, sentinel_expected_churn
        removed_rate / two_year_churn AS purge_vs_expected_churn_ratio,
        removed - registered * two_year_churn AS excess_removals_above_churn,
        removed_rate / two_year_churn > 2 AS excess_purge_anomaly_flag,
-       unless(voter_roll_error, voter_churn_rate) AS voter_churn_rate,
-       unless(voter_roll_error, sentinel_expected_churn_rate) AS sentinel_expected_churn_rate,
-       unless(voter_roll_error, sentinel_eb_posterior_churn_rate) AS sentinel_eb_posterior_churn_rate,
-       unless(voter_roll_error, sentinel_churn_anomaly_z) AS sentinel_churn_anomaly_z,
-       unless(voter_roll_error, sentinel_nmf_residual) AS sentinel_nmf_residual,
-       CASE WHEN NOT voter_roll_error THEN sentinel_churn_anomaly_flag END AS sentinel_churn_anomaly_flag
+       unless(score_error, voter_churn_rate) AS voter_churn_rate,
+       unless(score_error, sentinel_expected_churn_rate) AS sentinel_expected_churn_rate,
+       unless(score_error, sentinel_eb_posterior_churn_rate) AS sentinel_eb_posterior_churn_rate,
+       unless(score_error, sentinel_churn_anomaly_z) AS sentinel_churn_anomaly_z,
+       unless(score_error, sentinel_nmf_residual) AS sentinel_nmf_residual,
+       CASE WHEN NOT score_error THEN sentinel_churn_anomaly_flag END AS sentinel_churn_anomaly_flag
 FROM checked

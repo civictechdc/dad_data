@@ -71,6 +71,7 @@ export function SortableTable<T>({
   initialSort = null,
   caption,
   empty,
+  firstRows,
   children,
 }: {
   columns: Array<SortColumn<T>>;
@@ -80,12 +81,17 @@ export function SortableTable<T>({
   caption?: React.ReactNode;
   /** Shown in place of rows when there are none. */
   empty?: React.ReactNode;
+  /** How many rows a long table opens with. A button under it shows the rest. Sorting covers all of them. */
+  firstRows?: number;
   children: (row: T, index: number) => React.ReactNode;
 }) {
   const [sort, setSort] = useState<SortState | null>(initialSort);
+  const [showAll, setShowAll] = useState(false);
   const keyOf = (c: SortColumn<T>) => c.key ?? c.label;
   const by = columns.find((c) => keyOf(c) === sort?.key);
   const sorted = by && sort ? [...rows].sort((a, b) => compareSortValues(by.value(a), by.value(b), sort.dir)) : rows;
+
+  const shown = firstRows && !showAll ? sorted.slice(0, firstRows) : sorted;
 
   return (
     <table className="dd-table">
@@ -111,13 +117,24 @@ export function SortableTable<T>({
         </tr>
       </thead>
       <tbody>
-        {sorted.map(children)}
+        {shown.map(children)}
         {rows.length === 0 && empty && (
           <tr>
             <td colSpan={columns.length}>{empty}</td>
           </tr>
         )}
       </tbody>
+      {firstRows !== undefined && rows.length > firstRows && (
+        <tfoot>
+          <tr>
+            <td colSpan={columns.length}>
+              <button type="button" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll} className="dd-btn dd-btn-secondary">
+                {showAll ? `Show only ${firstRows}` : `Show all ${rows.length.toLocaleString('en-US')}`}
+              </button>
+            </td>
+          </tr>
+        </tfoot>
+      )}
     </table>
   );
 }

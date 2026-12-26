@@ -2,7 +2,7 @@
 // survey rates here: one office's own rate, or the offices of a county, a state or the country added up.
 
 import { cleanNumeric } from './analytics.js';
-import type { HeldCount } from './held-back.js';
+import type { FiledCounts, HeldCount, OfficialCounts } from './held-back.js';
 
 /** One office's answers, by survey column. Null means blank. */
 export const OFFICE_COLUMNS = {
@@ -12,6 +12,7 @@ export const OFFICE_COLUMNS = {
   removedNotVoting: 'remov_novote',
   ballots: 'turnout_tot',
   electionDay: 'turnout_ed',
+  earlyVoting: 'turnout_ev',
   mailSent: 'mail_trans_tot',
   mailReturned: 'mail_ret',
   mailRejected: 'mail_rej_tot',
@@ -21,9 +22,10 @@ export const OFFICE_COLUMNS = {
   provisionalRejected: 'prov_rej',
   dropBoxes: 'dropbox_tot',
   pollingPlaces: 'pollplace_ed_tot',
+  pollWorkers: 'pworker_tot',
 } as const;
 
-type Count = keyof typeof OFFICE_COLUMNS;
+export type Count = keyof typeof OFFICE_COLUMNS;
 export type OfficeCounts = Partial<Record<Count, number | null>>;
 
 export type RateKey =
@@ -52,11 +54,9 @@ interface RateSpec {
   checked?: (year: number) => boolean;
   /** Those elections, in words. */
   checkedYears?: string;
-  /** Other counts from the same office that this rate can't be right next to. */
-  clashes?: (c: OfficeCounts) => boolean;
+  /** The part can't be larger than this count of the same office either, unless that one is known to be wrong. */
+  within?: Count;
 }
-
-const over = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && a > b;
 
 /**
  * Elections for which the answer tables count each county's Election Day polling places. They drop counts that are
@@ -73,7 +73,7 @@ export const RATES: Record<RateKey, RateSpec> = {
   mail_rejection_rate: { part: 'mailRejected', whole: 'mailReturned', scale: 1, isShare: true, uses: ['mail_returned', 'mail_rejected'] },
   mail_return_rate: { part: 'mailReturned', whole: 'mailSent', scale: 1, isShare: true, uses: ['mail_sent', 'mail_returned'] },
   purge_rate: { part: 'removed', whole: 'registered', scale: 1, isShare: true, uses: ['removed', 'registered'] },
-  nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], clashes: (c) => over(c.removedNotVoting, c.removed) },
+  nonvoting_removal_rate: { part: 'removedNotVoting', whole: 'registered', scale: 1, isShare: true, uses: ['removed_not_voting', 'registered'], within: 'removed' },
   provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalCast', scale: 1, isShare: true, uses: ['provisional'] },
   turnout_of_registered: { part: 'ballots', whole: 'registered', scale: 1, isShare: true, uses: ['ballots', 'registered'] },
@@ -89,8 +89,10 @@ export const isRateKey = (key: string): key is RateKey => key in RATES;
 /** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in. */
 export type Missing =
   | 'not_reported'
-  /** Reported, and left out by the list of known errors. */
-  | 'left_out'
+  /** Worked out from a number that the list of known errors says is wrong. The page shows that number, marked. */
+  | 'inconsistent'
+  /** The number of poll workers is the same multiple of the precincts or polling places in nearly all of the state. */
+  | 'worked_out'
   /** Reported, but the numbers contradict each other. */
   | 'mismatch'
   /** Reported as zero of the thing the rate divides by, such as no mail ballots sent back. */
@@ -101,6 +103,8 @@ export type Missing =
   | 'few_offices'
   /** Reported, but too small for a rate to mean much. */
   | 'too_small'
+  /** Too few people answered the survey that this comes from. */
+  | 'few_answers'
   /** Reported, but not checked for mistakes that year. */
   | 'other_years'
   /** Worked out from a state's counties, and the state files one report. */
@@ -113,6 +117,8 @@ export interface Metric {
   /** The share of the area's voters whose offices are in the value. */
   coverage: number;
   missing: Missing | null;
+  /** What about all the offices did file, where only the number that the rate divides by is missing. */
+  filed?: number;
 }
 
 export const noMetric = (missing: Missing, coverage = 0): Metric => ({ value: null, numerator: null, denominator: null, coverage, missing });
@@ -122,6 +128,9 @@ export interface Office extends OfficeCounts {
   stateAbbr: string;
   /** The survey's code for the office. */
   code: string;
+  /** The survey table's name for the row, without the number at its end. */
+  surveyRow: string;
+  name: string;
   /** Null where the office covers more than one county, or its county isn't known. */
   countyFips: string | null;
   /** True for a row that covers the whole state, such as Alaska's one report, or Maine's for voters abroad. */
@@ -132,6 +141,8 @@ export interface Office extends OfficeCounts {
   heldInState: ReadonlySet<HeldCount>;
   /** Numbers where the state's own count takes the place of the survey's. */
   official: ReadonlySet<HeldCount>;
+  /** The survey's own numbers in those places. */
+  replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
   /** Voters, for weighing offices against each other. */
@@ -148,15 +159,56 @@ export function readCounts(row: Record<string, unknown>): OfficeCounts {
   return counts;
 }
 
+/** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
+export const kindOf = (count: Count) =>
+  (count.startsWith('provisional') ? 'provisional' : count.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)) as HeldCount;
+
+/** The answer behind each kind of number. "mail" and "polling" are groups, and their parts are here one by one. */
+const FILED: ReadonlyArray<[HeldCount, Count]> = [
+  ['registered', 'registered'],
+  ['active', 'active'],
+  ['removed', 'removed'],
+  ['removed_not_voting', 'removedNotVoting'],
+  ['ballots', 'ballots'],
+  ['election_day', 'electionDay'],
+  ['early_voting', 'earlyVoting'],
+  ['mail_sent', 'mailSent'],
+  ['mail_returned', 'mailReturned'],
+  ['mail_rejected', 'mailRejected'],
+  ['polling_places', 'pollingPlaces'],
+  ['poll_workers', 'pollWorkers'],
+  ['drop_boxes', 'dropBoxes'],
+  ['provisional', 'provisionalRejected'],
+];
+
+/** An office's number as the survey table has it, even where the state's own count takes its place. */
+export const surveyNumber = (o: Office, count: Count): number | null => o.replaced[kindOf(count) as keyof OfficialCounts] ?? o[count] ?? null;
+
+/** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
+export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
+  const filed: FiledCounts = {};
+  for (const [kind, count] of FILED) {
+    if (!kinds.includes(kind)) continue;
+    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
+    if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
+  }
+  return filed;
+}
+
 /** Whether one office's numbers can be used for a rate, and the reason when they can't. */
 export function whyUnusable(c: OfficeCounts, key: RateKey, held?: ReadonlySet<HeldCount>, rejected?: ReadonlySet<RateKey>): Missing | null {
-  const { part, whole, isShare, tooFew, uses, clashes } = RATES[key];
-  if (held && uses.some((u) => held.has(u))) return 'left_out';
+  const { part, whole, isShare, tooFew, uses, within } = RATES[key];
+  const absent = (x: Count) => c[x] == null && !held?.has(kindOf(x));
+  // Leaving out one count as wrong isn't why there is no rate where the other was never given.
+  if (held && uses.some((u) => held.has(u))) return absent(part) ? 'not_reported' : absent(whole) ? 'incomplete' : 'inconsistent';
   const [n, of] = [c[part], c[whole]];
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
-  if (n == null || of == null) return 'not_reported';
+  if (n == null) return 'not_reported';
+  if (of == null) return 'incomplete';
   if (tooFew?.(c)) return 'none_to_count';
-  if ((isShare && n > of) || clashes?.(c) || rejected?.has(key)) return 'mismatch';
+  if (isShare && n > of) return 'mismatch';
+  if (within && !held?.has(kindOf(within)) && n > (c[within] ?? Infinity)) return 'mismatch';
+  if (rejected?.has(key)) return 'mismatch';
   return null;
 }
 
@@ -170,9 +222,13 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   const { part, whole, scale } = RATES[key];
   const without = new Map<Missing, number>();
   let [numerator, denominator, used, unused, all] = [0, 0, 0, 0, false];
+  let [filed, filedBy, voters] = [0, 0, 0];
   for (const o of offices) {
     if (!isChecked(key, o.year)) return noMetric('other_years');
-    const why = whyUnusable(o, key, area === 'state' ? o.heldInState : o.held, o.rejected);
+    const held = area === 'state' ? o.heldInState : o.held;
+    const why = whyUnusable(o, key, held, o.rejected);
+    voters += o.size;
+    if (o[part] != null && !held.has(kindOf(part))) [filed, filedBy] = [filed + o[part], filedBy + o.size];
     if (why === null) {
       numerator += o[part]!;
       denominator += o[whole]!;
@@ -188,8 +244,15 @@ export function addUp(offices: Iterable<Office>, key: RateKey, area: 'county' | 
   if (denominator > 0 && coverage >= MIN_COVERAGE) {
     return { value: (numerator / denominator) * scale, numerator, denominator, coverage, missing: null };
   }
-  const reasons = [...without].filter(([why]) => unused === 0 || why !== 'none_to_count').sort((a, b) => b[1] - a[1]);
+  const missing = mainReason(without, denominator > 0);
+  return { ...noMetric(missing, coverage), ...(missing === 'incomplete' && filedBy > 0 && filedBy >= voters * MIN_FULL_COVERAGE && { filed }) };
+}
+
+/** Why an area has no number, from the reasons of its places and the voters behind each: the one with the most voters. */
+export function mainReason(without: ReadonlyMap<Missing, number>, someReported = false): Missing {
+  const others = [...without].filter(([why]) => why !== 'none_to_count');
+  const reasons = (others.some(([, voters]) => voters > 0) ? others : [...without]).sort((a, b) => b[1] - a[1]);
   const most = reasons[0]?.[0] ?? 'not_reported';
-  // Where some of the offices did report it, the place can't be said not to have.
-  return noMetric(most === 'not_reported' && (denominator > 0 || reasons.length > 1) ? 'few_offices' : most, coverage);
+  // Where some of the places did report it, the area can't be said not to have.
+  return most === 'not_reported' && (someReported || reasons.length > 1) ? 'few_offices' : most;
 }

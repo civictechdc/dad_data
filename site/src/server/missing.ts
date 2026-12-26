@@ -1,18 +1,22 @@
 // Words for a number that isn't there, or that covers only part of a place. A page never says "not reported" about a
 // number that an office did send in.
 
-import { formatMeasureValue } from './analytics.js';
+import { INCONSISTENT, markInconsistent } from '../inconsistent.js';
+import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
-import { isRateKey, MIN_FULL_COVERAGE, RATES, type Metric, type Missing } from './offices.js';
+import { COUNT_WORDS } from './held-back.js';
+import { isRateKey, kindOf, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
-  not_reported: 'Not reported',
-  left_out: 'Left out',
+  not_reported: 'No number',
+  inconsistent: INCONSISTENT,
+  worked_out: 'Not a real count',
   mismatch: "Doesn't add up",
   none_to_count: 'None to count',
   incomplete: 'Not reported in full',
   few_offices: 'Too few reported',
   too_small: 'Too small to say',
+  few_answers: 'Too few answers',
   other_years: 'Not checked',
   no_counties: 'No county reports',
 };
@@ -27,26 +31,50 @@ const NONE_OF: Record<string, string> = {
   voters_per_pollworker: 'almost no votes cast in person',
 };
 
+/** An office's count in words, where the list of wrong numbers has no name of its own for it. */
+const OTHER_COUNTS: Partial<Record<Count, string>> = {
+  provisionalCast: 'provisional ballots cast',
+  abroadReturned: 'ballots sent back by military and overseas voters',
+  abroadRejected: 'rejected ballots from military and overseas voters',
+};
+const countWords = (count: Count): string => OTHER_COUNTS[count] ?? COUNT_WORDS[kindOf(count)];
+
 const isSurvey = (key: string) => isRateKey(key) || MEASURE_SPECS[key]?.source === MEASURE_SPECS.mail_rejection_rate!.source;
 
-/** Why a place has no number, as a short label and as a sentence. */
-export function whyMissing(missing: Missing, key: string, year: number, place: string): { label: string; sentence: string } {
+/** Why poll workers are no count where nearly every office filed the same number for each precinct or polling place. */
+export const workersWorkedOut = (year: number) =>
+  `The poll workers filed for ${year} seem to be worked out from the number of precincts or polling places, not counted.`;
+
+/** Why a place has no number, as a short label and as a sentence. `filed` names the numbers behind it that the file does have. */
+export function whyMissing(missing: Missing, key: string, year: number, place: string, filed = ''): { label: string; sentence: string } {
   const label = MISSING_LABEL[missing];
   switch (missing) {
     case 'not_reported':
-      return isSurvey(key) ? { label, sentence: `${place} did not report this for ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
-    case 'left_out':
-      return { label, sentence: `The federal survey file has numbers for ${year}, but they can't be right, so we left this out.` };
+      return isSurvey(key) ? { label, sentence: `The federal survey has no number for this from ${place} in ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
+    case 'inconsistent':
+      return {
+        label,
+        sentence: filed
+          ? `The federal survey file has ${filed} for ${year}. That conflicts with other records, so we don't work out a rate from it.`
+          : `The federal survey file has numbers for ${year}, but they conflict with other records, so we don't work out a rate from them.`,
+      };
+    case 'worked_out':
+      return { label, sentence: `${workersWorkedOut(year)} So there is no rate to show.` };
     case 'mismatch':
       return { label, sentence: `${place} reported this for ${year}, but the numbers don't add up, so we don't show a rate.` };
     case 'none_to_count':
       return { label, sentence: `${place} reported ${NONE_OF[key] ?? 'none'} for ${year}, so there is no rate to show.` };
     case 'incomplete':
+      if (filed && isRateKey(key)) {
+        return { label, sentence: `We have a count of ${countWords(RATES[key].part)} in ${place} in ${year} (${filed}), but no usable count of ${countWords(RATES[key].whole)}. So there is no rate to show.` };
+      }
       return { label, sentence: `${place} reported only some of the counts we need for ${year}, so there is no number to show.` };
     case 'few_offices':
       return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
+    case 'few_answers':
+      return { label, sentence: `Fewer than ${MIN_WAIT_ANSWERS} voters in ${place} told a national survey how long they waited in ${year}. That is too few for an average.` };
     case 'other_years': {
       const years = isRateKey(key) ? RATES[key].checkedYears : undefined;
       return { label, sentence: `We don't show ${year}. Offices' answers to this question have been checked for mistakes only for ${years}.` };
@@ -61,9 +89,9 @@ export function showMetric(metric: Metric, key: string, year: number): string {
   return metric.value === null ? whyMissing(metric.missing ?? 'not_reported', key, year, '').label : formatMeasureValue(metric.value, MEASURE_SPECS[key]!.unit);
 }
 
-/** A count as every page writes it. `leftOut` says whether the office sent one that we don't use. */
-export function showCount(count: number | null, leftOut: boolean): string {
-  return count !== null ? count.toLocaleString('en-US') : MISSING_LABEL[leftOut ? 'left_out' : 'not_reported'];
+/** A count as every page writes it. `filed` is what the federal file has where that conflicts with other records. */
+export function showCount(count: number | null, filed?: number): string {
+  return count !== null ? count.toLocaleString('en-US') : filed !== undefined ? markInconsistent(filed) : MISSING_LABEL.not_reported;
 }
 
 /** A note for a number that covers only part of a place, or null when it covers about all of it. */

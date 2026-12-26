@@ -16,4 +16,6 @@ export const loadZipPlaces = async () => loadCsvFile('zip_places.csv');
 export const loadCountyDistricts = () => loadCsvFile('county_districts.csv');
 /** Each state's certified count for president, from the Federal Election Commission's official results. */
 export const loadCertifiedResults = () => loadCsvFile('fec_president.csv');
+/** How many planted mistakes the survey checks caught, newest test last. */
+export const loadCheckTests = () => loadCsvFile('check_tests.csv');
 export const loadEricTimeline = () => loadCsvFile('eric_membership_timeline.csv');

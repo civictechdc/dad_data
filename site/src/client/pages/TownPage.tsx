@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { TownDetailResponse } from '../../server/types';
 import { countyPath, statePath } from '../../places';
-import { HeldBackNote } from '../components/HeldBack';
+import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import { SortableTable } from '../components/SortableTable';
 import { MeasureLink, type MeasureView } from '../components/PlaceText';
@@ -78,11 +78,11 @@ export function TownPage() {
               <p className="text-[17px] text-[var(--ink-soft)] m-0 max-w-[66ch]">{data.summarySentence}</p>
               {data.county?.crossesCountyLines && countyTo && (
                 <p className="text-[15px] text-[var(--ink-soft)] mt-3 mb-0 max-w-[66ch]">
-                  It crosses county lines, so its numbers are not part of the totals for{' '}
+                  It crosses county lines. All of its voters count in the totals for{' '}
                   <Link to={countyTo} className="text-[var(--blue)] underline">
                     {data.county.name}
                   </Link>
-                  .
+                  , where most of its people live.
                 </p>
               )}
               {data.missingYear !== null && (
@@ -120,12 +120,14 @@ export function TownPage() {
             ].map(([label, value]) => (
               <div key={label} className="dd-card p-4">
                 <dt className="eyebrow">{label}</dt>
-                <dd className="font-serif text-[26px] font-semibold m-0 mt-1">{value}</dd>
+                <dd className="font-serif text-[26px] font-semibold m-0 mt-1"><Count unusual={isUnusual(data.unusual, label!)}>{value}</Count></dd>
               </div>
             ))}
           </dl>
 
-          {data.heldBack && <HeldBackNote note={data.heldBack.note} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
         </div>
       </header>
 
@@ -165,8 +167,8 @@ export function TownPage() {
                       {h.year}
                     </Link>
                   </td>
-                  <td className="font-mono-data">{h.shown.registered}</td>
-                  <td className="font-mono-data">{h.shown.ballots}</td>
+                  <td className="font-mono-data"><Count>{h.shown.registered}</Count></td>
+                  <td className="font-mono-data"><Count>{h.shown.ballots}</Count></td>
                   <td className="font-mono-data">{h.shown.mail_rejection_rate}</td>
                   <td className="font-mono-data">{h.shown.purge_rate}</td>
                 </tr>

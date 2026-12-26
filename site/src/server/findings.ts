@@ -1,7 +1,7 @@
 /**
  * Builds the findings from the live tables.
  *
- * A check is a comparison with a separate record or another place, and it can come out either
+ * A check is a comparison with another place, another year or a separate record, and it can come out either
  * way. How completely an office answered, what state law says and how the machines work are not
  * checks: they are listed as context and never raise the count.
  */
@@ -17,7 +17,6 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   isMaterialPartialCounty,
-  resolveWaitTimeEstimate,
   wilsonInterval,
 } from './analytics.js';
 import {
@@ -25,6 +24,7 @@ import {
   buildStateReportingSummary,
   computeStateMetric,
   getMetricFromCounty,
+  getTypicalWait,
   peerGroupOf,
   is50StateOrDc,
   LOW_REPORTING_THRESHOLD,
@@ -321,7 +321,7 @@ function mailRule(store: CoreStore): PlaceRule {
           'Federal election survey, ballot-fixing questions',
           fixDir === null ? null : fixDir === 'fell',
           c.mailCureSuccess === null || fixBase === null || fixDir === null
-            ? 'The county did not report how many voters fixed a problem with their ballot.'
+            ? 'The federal survey has no number from the county of voters who fixed a problem with their ballot.'
             : `${fixDir === 'fell' ? 'Fewer' : fixDir === 'rose' ? 'More' : 'About as many'} voters with a ballot problem got it fixed ${fixDir === 'steady' ? 'as' : 'than'} ${than}: ${perHundredShort(c.mailCureSuccess)}, compared with ${perHundredShort(fixBase)}.`,
           `eavs_mail_cure_success_rate=${formatMeasureValue(c.mailCureSuccess, 'percent')} vs ${formatMeasureValue(fixBase, 'percent')} (${before ? `same county, ${before.year}` : 'similar-county median'}).`,
         ),
@@ -420,7 +420,7 @@ function removalsRule(store: CoreStore): PlaceRule {
       return [
         makeCheck(
           'expected-moves',
-          'Census and death records',
+          'Moves from tax returns (IRS) and deaths (Census Bureau)',
           aboveChurn,
           c.purgeChurnRatio === null || !ratioQ
             ? 'We have no estimate of how many voters here moved or died.'
@@ -554,8 +554,22 @@ function provisionalRule(store: CoreStore): PlaceRule {
   };
 }
 
+/** How much of the county voted at a polling place that day. Where most people vote by mail or early, few did. */
+function electionDayShare(c: CountyYearRecord): ContextNote[] {
+  const atPolls = getMetricFromCounty(c, 'voters_per_polling_place').numerator ?? null;
+  if (atPolls === null || !c.turnoutTot || atPolls > c.turnoutTot) return [];
+  return [
+    {
+      id: 'election-day-share',
+      source: 'How people voted here',
+      plainSummary: `${capitalize(perHundred(atPolls / c.turnoutTot))} ballots in this county were cast in person on Election Day. The rest were cast early, by mail or another way.`,
+      technicalDetail: `F1b ÷ F1a: ${atPolls.toLocaleString('en-US')} of ${c.turnoutTot.toLocaleString('en-US')}.`,
+    },
+  ];
+}
+
 function pollingRule(store: CoreStore): PlaceRule {
-  const typicalWait = median((store.countiesByYear.get(store.waitYear) ?? []).map((c) => c.waitMinutes));
+  const typicalWait = getTypicalWait(store);
   return {
     questionSlug: 'polling-places',
     idPrefix: 'polling',
@@ -581,11 +595,10 @@ function pollingRule(store: CoreStore): PlaceRule {
       const cut = !before || before.pollingPlaces === null || now === null ? null : now <= before.pollingPlaces * 0.9;
       const workers = computeQuantiles(p.peersNow.map((o) => o.votersPerPollworker));
       const stretched = c.votersPerPollworker === null || !workers ? null : c.votersPerPollworker > workers.p75;
-      const row = c.year === store.waitYear ? store.waitMrpByFips.get(c.fips) : undefined;
-      const wait = row ? resolveWaitTimeEstimate(row) : null;
-      // The state's estimate says nothing about this county, so only a county's own answers count.
-      const ownWait = wait && wait.source === 'spae_direct' ? wait.minutes : null;
-      const slow = ownWait === null || typicalWait === null ? null : ownWait > typicalWait;
+      // The state's average says nothing about this county, so only a county's own answers count.
+      const found = c.year === store.waitYear ? store.waitsByFips.get(c.fips) : null;
+      const wait = found?.of === 'county' ? found : null;
+      const slow = wait === null || typicalWait === null ? null : wait.minutes > typicalWait;
       return [
         makeCheck(
           'fewer-places',
@@ -609,15 +622,16 @@ function pollingRule(store: CoreStore): PlaceRule {
           'waits',
           'National voter survey, wait times',
           slow,
-          ownWait === null || typicalWait === null
+          wait === null || typicalWait === null
             ? 'Too few voters here answered the national survey to say how long they waited.'
-            : `Voters here said they waited about ${Math.round(ownWait)} minutes. The typical county: ${Math.round(typicalWait)}.`,
-          `SPAE county mean ${ownWait?.toFixed(1) ?? 'n/a'} min; county median ${typicalWait?.toFixed(1) ?? 'n/a'} min.`,
+            : `The ${wait.answers} voters who answered here said they waited about ${Math.round(wait.minutes)} minutes on average. In the typical state: ${Math.round(typicalWait)}.`,
+          `SPAE county mean ${wait?.minutes.toFixed(1) ?? 'n/a'} min (n=${wait?.answers ?? 'n/a'}); median of state means ${typicalWait?.toFixed(1) ?? 'n/a'} min.`,
         ),
       ];
     },
-    context: ({ c }) =>
-      c.voteCenters
+    context: ({ c }) => [
+      ...electionDayShare(c),
+      ...(c.voteCenters
         ? [
             {
               id: 'vote-centers',
@@ -626,7 +640,8 @@ function pollingRule(store: CoreStore): PlaceRule {
               technicalDetail: 'vote_center_indicator=true (many precincts for each polling place).',
             },
           ]
-        : [],
+        : []),
+    ],
     unknowns: [
       'Polling places come in different sizes. A large one with many check-in tables can serve more voters without a line.',
       'We do not know how voters spread out over the day or between polling places.',
@@ -920,7 +935,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
     ),
     makeCheck(
       'expected-moves',
-      'Census and death records',
+      'Moves from tax returns (IRS) and deaths (Census Bureau)',
       higher(churnLeft, churnStayed),
       churnLeft === null || churnStayed === null
         ? 'We have no estimate of expected moves and deaths for one of the groups.'
@@ -939,6 +954,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
   ];
   const agree = checks.filter((c) => c.agrees).length;
   if (agree < FINDING_RULES.minPatternChecks) return null;
+  const mostAgree = agree * 2 > checks.length;
 
   const makeItem = (abbr: string): StateMultipleItem | null => {
     const st = store.statesByAbbr.get(abbr);
@@ -996,7 +1012,7 @@ function buildEricFinding(store: CoreStore): FindingDetail | null {
   return {
     id,
     kind: 'pattern',
-    kindLabel: KIND_LABEL.pattern,
+    kindLabel: mostAgree ? KIND_LABEL.pattern : 'The records disagree',
     questionSlug: question.slug,
     questionTitle: question.title,
     topicSlug: question.topic.slug,
@@ -1464,6 +1480,14 @@ function buildMissingFinding(store: CoreStore): FindingDetail | null {
       },
     ],
   };
+}
+
+/**
+ * A finding is listed only if more than half of its checks agree. The rest keep a page, because "the
+ * records disagree" is an answer too, but they are never counted or shown as something that stands out.
+ */
+export function isListed(f: Pick<FindingDetail, 'checksAgree' | 'checksTotal'>): boolean {
+  return f.checksAgree * 2 > f.checksTotal;
 }
 
 /** Every finding, ordered by how many checks agree, then by the share that agree. */

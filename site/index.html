@@ -13,6 +13,8 @@
       property="og:description"
       content="Not who won, but how the election was run: whether ballots were counted, who stayed on the voter list, and whether polls had enough staff."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Data and Democracy" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -25,6 +27,11 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>Data and Democracy</h1>
+      <p>This site shows how U.S. elections were run, from public records. Its pages need JavaScript to draw their charts and tables.</p>
+      <p>Without it, you can read <a href="https://ddk.spicygov.ai/?catalog=eavs-clc">the catalog of every table</a> or <a href="https://github.com/civictechdc/dad_data">the code and the data checks</a>.</p>
+    </noscript>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>
 </html>

@@ -1,4 +1,6 @@
+import type { CatalogPublisher } from './catalog.js';
 import type { HeldBack, HeldCount } from './held-back.js';
+import type { Missing } from './offices.js';
 
 /** How a measure's value is written. `points` is a gap between two shares. */
 export type MeasureUnit =
@@ -47,7 +49,7 @@ export interface WilsonCI {
 
 export type CheckVerdict = 'agrees' | 'differs' | 'no_data';
 
-/** One comparison with a separate record. Only these are counted in "N of M checks agree". */
+/** One comparison with another place, another year or a separate record. Only these are counted in "N of M checks agree". */
 export interface CheckItem {
   id: string;
   source: string;
@@ -295,6 +297,8 @@ export interface TableSummary {
   rows: number;
   sizeBytes: number;
   columnCount: number;
+  /** Who released the original data. */
+  publishers: string[];
 }
 
 export interface DataLibraryResponse {
@@ -306,7 +310,15 @@ export interface DataLibraryResponse {
 
 export interface TableDetailResponse extends TableSummary {
   releaseId: string;
-  limitations: string;
+  rowMeaning: string;
+  warnings: string[];
+  technicalNotes: string[];
+  sources: CatalogPublisher[];
+  /** Tables in this library that it was made from. */
+  madeFrom: Array<{ alias: string; name: string }>;
+  geography: string;
+  years: string;
+  citation: string;
   origin: string;
   columns: Array<{ name: string; type: string; description: string }>;
   /** True when a column in the table states the license of each row. */
@@ -322,6 +334,8 @@ export interface TopicDetailResponse extends QuestionDetailResponse {
   tables: TableSummary[];
   reportingBars: StateReportingBar[];
   showElectionResults: boolean;
+  /** Looked into, but half or more of the checks disagree. Linked, never counted as findings. */
+  notListed: FindingCardSummary[];
 }
 
 export interface DistrictSummary {
@@ -505,6 +519,46 @@ export interface QuestionDetailResponse {
   };
 }
 
+/** A number that conflicts with another record, as the federal file has it. */
+export interface InconsistentNumber {
+  /** What it counts. */
+  label: string;
+  filed: string;
+  /** Numbers to hold it against: another source's, or the same place's in other years. */
+  others: Array<{ label: string; value: string }>;
+}
+
+/** What a place's page says about its inconsistent numbers. */
+export interface InconsistentNumbers {
+  /** What is wrong, and what the page does about it. */
+  note: string;
+  numbers: InconsistentNumber[];
+  /** What each conflicts with, from the public list of known errors. */
+  reasons: string[];
+}
+
+/** What a place's page says about the numbers that our tables changed. */
+export interface ChangedNumbers extends InconsistentNumbers {
+  /** The cities and towns behind a county's changed totals. */
+  places: Array<{ name: string; id: string }>;
+  /** The public tables that list these numbers. */
+  tables: ChangeList[];
+}
+
+/** What a place's page says about numbers that are far from the same office's other surveys, and still used. */
+export interface UnusualNumbers {
+  note: string;
+  /** The counts that are unusual here, by the name the site's code gives them. */
+  counts: string[];
+  numbers: InconsistentNumber[];
+  /** What we found for the numbers that we read one by one. */
+  reasons: string[];
+  /** The offices behind a county or a state, with the numbers' names. */
+  places: Array<{ name: string; path: string | null; numbers: string }>;
+}
+
+export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers';
+
 export interface StateMeasureCompare {
   key: string;
   topicSlug: string;
@@ -565,11 +619,12 @@ export interface VcuJurisdictionRow {
   reportingPct?: number | null;
   reportingTier?: string | null;
   hasUpstreamErrataFlag?: boolean;
-  vtShiftQuarantineFlag: boolean;
-  /** Set when the federal file's numbers for this office are wrong and left out. */
+  /** Set when the federal file's numbers for this office conflict with other records. */
   heldBack: HeldBack | null;
   smallNSuppressedFlag: boolean;
   pworkerStatutoryFloorFlag: boolean;
+  /** Why there is no number of voters for each poll worker, when the office did report its poll workers. */
+  pollWorkersMissing: Missing | null;
 }
 
 /** One city, town or other local election office that reports to the federal survey on its own. */
@@ -594,6 +649,9 @@ export interface TownDetailResponse {
   reportingPct: number | null;
   summarySentence: string;
   heldBack: HeldBack | null;
+  inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
+  unusual: UnusualNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   measures: StateMeasureCompare[];
@@ -646,8 +704,13 @@ export interface StateDetailResponse {
     reportingPct: number | null;
     reportingTier: string;
   };
-  /** The totals that are left out, and why. */
+  /** The totals that conflict with other records, and why. */
   heldBack: { counts: HeldCount[]; note: string } | null;
+  inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
+  unusual: UnusualNumbers | null;
+  /** The state's own totals that are unusual, apart from those of its offices. */
+  unusualTotal: UnusualNumbers | null;
   districts: DistrictSummary[];
   measures: StateMeasureCompare[];
   findings: FindingCardSummary[];
@@ -705,13 +768,15 @@ export interface CountyDetailResponse {
   registryIsPartialCountyFeed?: boolean;
   registryCoveredJurisdictionName?: string | null;
   pworkerStatutoryFloorFlag?: boolean;
-  vtShiftQuarantineFlag?: boolean;
   heldBack: HeldBack | null;
+  inconsistent: InconsistentNumbers | null;
+  changed: ChangedNumbers | null;
+  unusual: UnusualNumbers | null;
   /** The numbers as a page writes them, with the reason where one is missing. */
   shown: Record<string, string>;
   unknowns?: string[];
   /** The largest place whose voters the county's numbers miss, because it crosses county lines. */
-  leftOut: { id: string; name: string; registeredVoters: number; others: number } | null;
+  crossingCity: { id: string; name: string; registeredVoters: number; others: number } | null;
   constituentVcus?: Array<VcuJurisdictionRow & { shown: Record<string, string> }>;
   /** Set when the reader asked for a year this county has no data for. */
   missingYear: number | null;

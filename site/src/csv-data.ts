@@ -50,14 +50,14 @@ export const ANALYTICAL_MARTS: readonly MartCatalogEntry[] = [
     table: "mart_2_mail_rejection_lost_votes.parquet",
     domain: "Mail Voting & Lifecycle",
     description:
-      "EAVS mail sent/returned/rejected/cured + 7-state mail lifecycle funnel + USPS SPM Election Mail + postal/storm late-risk tiers.",
+      "EAVS mail sent/returned/rejected/cured + 7-state mail lifecycle funnel + USPS SPM Election Mail + closed post offices.",
   },
   {
     id: "mart_3",
     table: "mart_3_list_maintenance_policy.parquet",
     domain: "List Maintenance & Policy",
     description:
-      "EAVS A12e (remov_novote) + ERIC timeline + COVI + SDI 2.0 + MAP + LegiScan/OpenStates legislation + Expected-Churn detector.",
+      "EAVS A12e (remov_novote) + ERIC timeline + COVI + SDI 2.0 + MAP + Expected-Churn detector.",
   },
   {
     id: "mart_4",

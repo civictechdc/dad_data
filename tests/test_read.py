@@ -208,6 +208,26 @@ CvrNumber,CountingGroup,PrecinctPortion,,,NP,NP
         read.raw_table("a", how, zipped(text.replace("CvrNumber", "VoterId")))
 
 
+def test_the_other_voting_system_gives_the_same_counts():
+    text = """Cast Vote Record,Batch,Ballot Style,MAYOR (1),"PARKS (2)",
+1,x,9,A (3),B (4),C (5)
+2,x,9,undervote,B (4),undervote
+3,x,9,overvote,overvote,overvote
+4,x,9,A (3),,
+"""
+    table = read.raw_table("a", {"format": "cast_choices"}, text.encode())
+    assert sorted(tuple(row.values()) for row in table.to_pylist()) == [
+        ("MAYOR (1) (Vote For=1)", "0", "1"),
+        ("MAYOR (1) (Vote For=1)", "1", "2"),
+        ("MAYOR (1) (Vote For=1)", "2", "1"),
+        ("PARKS (2) (Vote For=2)", "1", "1"),
+        ("PARKS (2) (Vote For=2)", "2", "1"),
+        ("PARKS (2) (Vote For=2)", "3", "1"),
+    ]
+    with pytest.raises(ValueError, match="VoterId"):
+        read.raw_table("a", {"format": "cast_choices"}, text.replace("Batch", "VoterId").encode())
+
+
 def workbook(sheet, **how):
     """Read rows as if they came from a workbook."""
 
@@ -237,6 +257,13 @@ def test_a_workbook_opens_only_when_its_voter_id_column_was_checked():
     assert workbook(sheet, **how, not_personal=["novoterid"]) == [{"state": "AL"}]
     with pytest.raises(ValueError, match="single voters: voter_id"):
         workbook([[*sheet[0], "Voter ID"], ["AL", 1.0, 2.0]], **how, not_personal=["novoterid"])
+
+
+def test_a_name_can_stand_over_two_columns_that_hold_the_same():
+    sheet = [["Code", "Votes", "Code"], ["01", 5, "01"]]
+    assert workbook(sheet) == [{"code": "01", "votes": "5"}]
+    with pytest.raises(ValueError, match="more than one column is named Code"):
+        workbook([*sheet, ["02", 6, "03"]])
 
 
 def test_group_headings_can_be_part_of_a_column_name():

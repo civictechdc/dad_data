@@ -1,6 +1,4 @@
 rule,year,state_abbr,place_id,place_name,reason
-own_name,all,ME,2301955225,OLD ORCHARD BEACH,Fixed in eavs_clc. The published tables show it until the next build.
-own_name,all,ME,2303155085,OLD TOWN,Fixed in eavs_clc. The published tables show it until the next build.
 own_name,all,SD,46102,SHANNON COUNTY,"Shannon County was renamed Oglala Lakota County in 2015, and its code changed."
 every_county,2004,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2006,NY,36005,BRONX COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
@@ -13,10 +11,6 @@ every_county,2006,NY,36081,QUEENS COUNTY,The federal survey file has no row for 
 every_county,2004,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2006,NY,36085,RICHMOND COUNTY,The federal survey file has no row for the city's five counties in 2004 and 2006.
 every_county,2008,OH,39119,MUSKINGUM COUNTY,The federal survey file has no row for the county in 2008.
-every_county,2020,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
-every_county,2024,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
-registered_voters_fit,2016,IL,17143,PEORIA COUNTY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
-registered_voters_fit,2016,IL,IL_BOARD_PEORIA,PEORIA CITY,"The city's row holds most of the county in 2016, the year their election offices merged. Together they fit."
 registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_MENASHA_WINNEBAGO_COUNTY,TOWN OF MENASHA - WINNEBAGO COUNTY,Most of the town became the Village of Fox Crossing in 2016.
 registered_voters_fit,2024,WI,WI_08275,TOWN OF BLOOMFIELD - WALWORTH COUNTY,"Registered voters and ballots (63) fell together, which fits a town that lost most of its area."
 ballots_fit,2020,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merged with the Town of Williamstown in 2018. Registered voters grew with it.
@@ -24,14 +18,6 @@ ballots_fit,2024,WI,WI_38900,VILLAGE OF KEKOSKEE - DODGE COUNTY,The village merg
 ballots_fit,2024,WI,WI_42450,VILLAGE OF LANNON - WAUKESHA COUNTY,"Ballots are 91% of registered voters, like nearby places, and the village is growing."
 ballots_fit,2020,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
 ballots_fit,2024,MO,29095,JACKSON COUNTY,"The vote file counts Kansas City apart from the county, and the survey rows here include it."
-registered_voters_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-registered_voters_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-ballots_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
 registered_voters_fit,2012,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
 registered_voters_fit,2012,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
 registered_voters_fit,2014,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
@@ -40,7 +26,243 @@ registered_voters_fit,2016,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HA
 registered_voters_fit,2016,WI,WI_74650,TOWN OF SOMERS - KENOSHA COUNTY,Most of the town became the Village of Somers in 2015.
 registered_voters_fit,2006,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
 registered_voters_fit,2010,WI,55078,MENOMINEE COUNTY,"A small county that answers for itself in only three elections, too few to say which number is wrong."
-parts_fit,2014,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2016,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2020,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
-parts_fit,2024,VT,all,VERMONT,Every town's answers are on another town's row this year. The website leaves out the whole state.
+registered_voters_fit,2022,VT,5000724175,ESSEX,Essex Junction left the town and became its own city in July 2022.
+same_as_original,2022,DE,10001,KENT COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,DE,10003,NEW CASTLE COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,DE,10005,SUSSEX COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,HI,15001,HAWAII COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,HI,15003,HONOLULU COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,HI,15007,KAUAI COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2022,HI,15009,MAUI COUNTY,"The 2004 to 2024 file has a later answer from the state. It adds voters removed for not voting, and its parts add up to its totals."
+same_as_original,2010,IL,all,ILLINOIS,"Illinois filed its removals and notices again, and the 2004 to 2024 file has those counts. The list of moved rows in eavs_clc also trades Lake and La Salle back."
+same_as_original,2022,IN,18141,ST. JOSEPH COUNTY,"The 2022 file holds the registered voters of four counties, from Shelby to Starke, on each other's rows. The 2004 to 2024 file has them right."
+same_as_original,2022,IN,18145,SHELBY COUNTY,"The 2022 file holds the registered voters of four counties, from Shelby to Starke, on each other's rows. The 2004 to 2024 file has them right."
+same_as_original,2022,IN,18147,SPENCER COUNTY,"The 2022 file holds the registered voters of four counties, from Shelby to Starke, on each other's rows. The 2004 to 2024 file has them right."
+same_as_original,2022,IN,18149,STARKE COUNTY,"The 2022 file holds the registered voters of four counties, from Shelby to Starke, on each other's rows. The 2004 to 2024 file has them right."
+same_as_original,2024,NY,36059,NASSAU COUNTY,"Nassau County's ballots differ by 128 of 721,587 between the two federal files, too few to say which is right."
+same_as_original,2010,TX,all,TEXAS,"Texas filed its voter list counts again (TX_2010 NVRA_SectionA_Resubmitted.xls), and the 2004 to 2024 file has those counts."
+same_as_original,2024,TX,48335,MITCHELL COUNTY,"Mitchell County's returned mail ballots are 112 in the 2024 file. The 2004 to 2024 file has 56, the same as it sent and counted."
+same_as_original,2014,WA,53011,CLARK COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53017,DOUGLAS COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53043,LINCOLN COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53059,SKAMANIA COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53065,STEVENS COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53069,WAHKIAKUM COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+same_as_original,2014,WA,53077,YAKIMA COUNTY,The 2014 file leaves out the notices of seven counties. The 2004 to 2024 file has them.
+two_answers_fit.regist_actv.turnout_tot,2004,WI,all,WISCONSIN,"Voters can register at the polls, and in 2004 many small towns had no voter list before Election Day."
+two_answers_fit.regist_actv.turnout_tot,2004,WY,all,WYOMING,"Voters can register at the polls, so more people can vote than were on the active list."
+two_answers_fit.regist_actv.turnout_tot,2012,WY,all,WYOMING,"Voters can register at the polls, so more people can vote than were on the active list."
+two_answers_fit.mail_trans_tot.mail_ret,2016,SD,all,SOUTH DAKOTA,"In 48 of 66 counties every ballot sent out came back. The state's others lost only a few, so it can be true."
+two_answers_fit.mail_count.all_mail_voters,2022,AL,all,ALABAMA,"50 of 67 counties give the same number for both. The others, such as Madison, seem to add voters who handed in an absentee ballot in person."
+two_answers_fit.mail_count.all_mail_voters,2018,UT,all,UTAH,"Its counties split their mail voters between two questions. Added together, the two come to within 2% of the ballots counted."
+two_answers_fit.mail_count.all_mail_voters,2020,UT,all,UTAH,"Its counties split their mail voters between two questions. Added together, the two come to within 1% of the ballots counted."
+in_original,2010,WI,all,WISCONSIN,"The 2004 to 2024 file has no codes for Wisconsin's offices in this year, so nothing ties them to the year's own file."
+in_original,2012,WI,all,WISCONSIN,"The 2004 to 2024 file has no codes for Wisconsin's offices in this year, so nothing ties them to the year's own file."
+in_original,2014,WI,all,WISCONSIN,"The 2004 to 2024 file has no codes for Wisconsin's offices in this year, so nothing ties them to the year's own file."
+in_original,2012,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
+in_original,2016,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
+in_original,2020,PR,all,PUERTO RICO,The year's own file leaves Puerto Rico out.
+wrong_counts_leave_total,2012,NY,all,NEW YORK,"Manhattan's row holds the voters of all of New York City, so the state's total is right."
+wrong_counts_leave_total,2010,VT,50023,Washington County,"Moretown's active voters include its 155 inactive ones, which is less than 1% of the county's active voters."
+answers_agree.ways_of_voting,2012,UT,49013,DUCHESNE COUNTY,"The county voted by mail. It counted 6,364 mail ballots of 6,384."
+answers_agree.ways_of_voting,2016,TX,48329,MIDLAND COUNTY,"The county gave no answer for early voters, and most Texans vote early."
+answers_agree.ways_of_voting,2016,TX,48397,ROCKWALL COUNTY,"The county gave no answer for early and mail voters, and most Texans vote early."
+answers_agree.ways_of_voting,2020,CA,06065,RIVERSIDE COUNTY,"The county gave no answer for mail voters. It counted 907,868 mail ballots."
+answers_agree.ways_of_voting,2020,FL,12045,GULF COUNTY,The county gave no answer for early and mail voters.
+answers_agree.ways_of_voting,2022,UT,49029,MORGAN COUNTY,"The county voted by mail. It counted 5,212 mail ballots, as many as its ballots."
+same_as_original,2020,CO,08039,ELBERT COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years."
+same_as_original,2020,CO,08041,EL PASO COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years."
+same_as_original,2020,CO,08065,LAKE COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years."
+same_as_original,2020,CO,08067,LA PLATA COUNTY,"The 2020 file has the poll workers of El Paso and Elbert, and of La Plata and Lake, on each other's rows. Ours fit the county's other years."
+same_as_original,2020,CT,0900387000,WINDSOR TOWN,"The 2020 file has the poll workers, polling places and precincts of Windsor and Windsor Locks on each other's rows. Ours fit the town's other years."
+same_as_original,2020,CT,0900387070,WINDSOR LOCKS TOWN,"The 2020 file has the poll workers, polling places and precincts of Windsor and Windsor Locks on each other's rows. Ours fit the town's other years."
+same_as_original,2020,KY,21149,MCLEAN COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size."
+same_as_original,2020,KY,21155,MARION COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size."
+same_as_original,2020,KY,21161,MASON COUNTY,"The 2020 file has the poll workers of Marion, Mason and McLean on each other's rows. Ours fit the county's size."
+same_as_original,2020,MT,30055,MCCONE COUNTY,The 2020 file has the poll workers of Madison and McCone on each other's rows. Ours fit the county's size.
+same_as_original,2020,MT,30057,MADISON COUNTY,The 2020 file has the poll workers of Madison and McCone on each other's rows. Ours fit the county's size.
+same_as_original,2024,NY,36019,CLINTON COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.
+same_as_original,2024,NY,36069,ONTARIO COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.
+same_as_original,2024,NY,36071,ORANGE COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.
+same_as_original,2024,NY,36073,ORLEANS COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.
+same_as_original,2024,NY,36083,RENSSELAER COUNTY,The county's mail ballots sent out are missing from the 2024 file. Ours fit its other elections.
+same_as_original,2022,OK,40087,MCCLAIN COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2022,OK,40089,MCCURTAIN COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2022,OK,40091,MCINTOSH COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2022,OK,40093,MAJOR COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2022,OK,40095,MARSHALL COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2022,OK,40097,MAYES COUNTY,"The 2022 file has the polling places of six counties that start with M on each other's rows, where ours are right. Our precincts are the wrong ones, and corrections.csv leaves them out."
+same_as_original,2020,SC,45065,MCCORMICK COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
+same_as_original,2020,SC,45067,MARION COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
+same_as_original,2020,SC,45069,MARLBORO COUNTY,"The 2020 file has the poll workers of Marion, Marlboro and McCormick on each other's rows. Ours fit the county's other years."
+every_row_in_a_county,2006,CT,all,CONNECTICUT COUNTIES,The survey has the state's eight old counties that year. They can't be divided over the nine planning regions that replaced them.
+every_row_in_a_county,2004,NY,NY_MULTI_NYC,NEW YORK CITY,The survey has one row for the city's five counties. They are left out of the county tables.
+every_row_in_a_county,2006,NY,NY_MULTI_NYC,NEW YORK CITY,The survey has one row for the city's five counties. They are left out of the county tables.
+every_row_in_a_county,all,ME,ME_NAME_UOCAVA_ME,UOCAVA,Voters from overseas and the military that the state counts itself. They belong to no county.
+every_row_in_a_county,2004,WI,WI_NAME_%,PARTS OF 63 CITIES,"The survey names a city that crosses a county line once per county, without saying which. These 63 rows hold 1.3% of the state's voters."
+answers_agree.inactive_voters,2008,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
+answers_agree.inactive_voters,2010,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
+answers_agree.inactive_voters,2012,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
+answers_agree.inactive_voters,2014,CA,all,every county,"California counties keep people on an inactive list for years after their mail comes back, and don't count them as registered voters. Some have more of them than registered voters, in several surveys in a row."
+every_county_has_votes,all,HI,15005,KALAWAO COUNTY,"Maui County runs its elections, and the vote file has no row for it."
+every_county_has_votes,all,MO,29095,JACKSON COUNTY,"Kansas City counts its own votes, so the county's votes before 2020 leave out most of its voters and can't be compared."
+every_county_has_votes,all,SD,46102,OGLALA LAKOTA COUNTY,"The vote file lists it as Shannon County, its name and code until 2015."
+every_county_has_votes,all,VA,51059,FAIRFAX COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Fairfax city, a place of the same name."
+every_county_has_votes,all,VA,51600,FAIRFAX CITY,"The vote file for 2004 to 2016 adds its votes to those of Fairfax County, a place of the same name."
+every_county_has_votes,all,VA,51067,FRANKLIN COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Franklin city, a place of the same name."
+every_county_has_votes,all,VA,51620,FRANKLIN CITY,"The vote file for 2004 to 2016 adds its votes to those of Franklin County, a place of the same name."
+every_county_has_votes,all,VA,51159,RICHMOND COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Richmond city, a place of the same name."
+every_county_has_votes,all,VA,51760,RICHMOND CITY,"The vote file for 2004 to 2016 adds its votes to those of Richmond County, a place of the same name."
+every_county_has_votes,all,VA,51161,ROANOKE COUNTY,"The vote file for 2004 to 2016 adds its votes to those of Roanoke city, a place of the same name."
+every_county_has_votes,all,VA,51770,ROANOKE CITY,"The vote file for 2004 to 2016 adds its votes to those of Roanoke County, a place of the same name."
+ballots_match_president,2004,CA,06025,IMPERIAL COUNTY,"The vote file is missing votes. Another list of results has 34,274, within a tenth of the ballots."
+ballots_match_president,2004,CA,06033,LAKE COUNTY,"The vote file is missing votes. Another list of results has 24,719, within a tenth of the ballots."
+ballots_match_president,2004,ME,23005,CUMBERLAND COUNTY,"The vote file is missing votes. Another list of results has 162,962, within a tenth of the ballots."
+ballots_match_president,2004,ME,23013,KNOX COUNTY,"The vote file is missing votes. Another list of results has 23,247, within a tenth of the ballots."
+ballots_match_president,2004,ME,23019,PENOBSCOT COUNTY,"The vote file is missing votes. Another list of results has 82,112, within a tenth of the ballots."
+ballots_match_president,2004,MS,28011,BOLIVAR COUNTY,"The vote file is missing votes. Another list of results has 15,307, within a tenth of the ballots."
+ballots_match_president,2004,MS,28087,LOWNDES COUNTY,"The vote file is missing votes. Another list of results has 24,268, within a tenth of the ballots."
+ballots_match_president,2004,MS,28105,OKTIBBEHA COUNTY,"The vote file is missing votes. Another list of results has 16,279, within a tenth of the ballots."
+ballots_match_president,2004,MS,28143,TUNICA COUNTY,"The vote file is missing votes. Another list of results has 3,129, within a tenth of the ballots."
+ballots_match_president,2004,MS,28127,SIMPSON COUNTY,"The vote file is missing votes. Another list of results has 10,474, within a tenth of the ballots."
+ballots_match_president,2004,MS,28131,STONE COUNTY,"The vote file is missing votes. Another list of results has 5,735, within a tenth of the ballots."
+ballots_match_president,2004,WV,54013,CALHOUN COUNTY,"The vote file is missing votes. Another list of results has 2,889, within a tenth of the ballots."
+ballots_match_president,2008,MT,30011,CARTER COUNTY,"The vote file has too many votes. Another list of results has 722, just under the ballots."
+ballots_match_president,2008,MT,30025,FALLON COUNTY,"The vote file has too many votes. Another list of results has 1,433, just under the ballots."
+ballots_match_president,2008,MT,30067,PARK COUNTY,"The vote file has too many votes. Another list of results has 8,898, just under the ballots."
+ballots_match_president,2008,MT,30075,POWDER RIVER COUNTY,"The vote file has too many votes. Another list of results has 1,038, just under the ballots."
+ballots_match_president,2008,MT,30079,PRAIRIE COUNTY,"The vote file has too many votes. Another list of results has 735, just under the ballots."
+ballots_match_president,2008,MT,30085,ROOSEVELT COUNTY,"The vote file has too many votes. Another list of results has 4,153, just under the ballots."
+ballots_match_president,2008,MT,30097,SWEET GRASS COUNTY,"The vote file has too many votes. Another list of results has 2,083, just under the ballots."
+ballots_match_president,2008,MT,30105,VALLEY COUNTY,"The vote file has too many votes. Another list of results has 3,911, just under the ballots."
+ballots_match_president,2008,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,279, against 3,244 in 2004 and 2,840 in 2016. The ballots fit all other years."
+ballots_match_president,2012,KS,20073,GREENWOOD COUNTY,"The votes are the odd number: 2,123, and another list has 2,706. The ballots fit all other years."
+ballots_match_president,2016,KS,20187,STANTON COUNTY,"The votes are too few: 637, and another list has 742. The ballots fit the other years."
+ballots_match_president,2016,KS,20061,GEARY COUNTY,"Doubtful, so the count stays. The ballots fit the other years, and a later count of the votes is higher than the first."
+ballots_match_president,2012,LA,22025,CATAHOULA PARISH,"Doubtful, so the count stays. The votes fell by a fifth for one year only, and the ballots fit all other years."
+ballots_match_president,2012,LA,22035,EAST CARROLL PARISH,"The votes are too many: 4,008, and another list has 3,384. The ballots fit the other years."
+ballots_match_president,2024,TX,48301,LOVING COUNTY,"A county of about 100 voters, where 17 blank ballots make the difference."
+ballots_match_president,2004,WI,55043,GRANT COUNTY,"The county's total is left out. Nothing shows which of its towns is short, so their own numbers stay."
+numbers_on_their_own_row.pollplace_ev_eo,2008,TX,all,All counties,"Most counties have 1 of these offices, so the few with more fit another row by chance. No distance agrees with the counties' other years: the closest agreement is 0.16 of 1."
+totals_keep_their_parts.reg_tot,2022,HI,all,All counties,"Each county's total misses its sources by 11 to 109 forms, and the four differences happen to cancel out. No county's total equals another's sources."
+same_as_original,2006,AK,02000,ALASKA,"The 2006 file has Alaska twice, and the comparison adds the two rows up. Ours has the row with the registered voters. The other one has 123 more early ballots."
+same_as_original,2012,NH,3300776580,THOMPSON & MESERVE'S PURCHASE 00,"The 2012 file has a 0 for these questions, and the 2004 to 2024 file has no answer."
+same_as_original.removals,2006,IL,1714000000,CHICAGO CITY,"The 2006 file has a 0, and the 2004 to 2024 file has no answer. Neither one is a count: the city sent 294,028 notices that year."
+same_as_original.notices,2014,WA,53003,ASOTIN COUNTY,The 2014 file leaves out the county's notices. The 2004 to 2024 file has a 0.
+questions_have_not_traded.remov_moved,2012,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_moved,2010,NJ,all,NEW JERSEY,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.confnotc_invalid,2014,MI,all,MICHIGAN,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_death,2014,SC,all,SOUTH CAROLINA,Both questions are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_convic,2008,GA,all,GEORGIA,All removals of the state that year are marked as inconsistent in the list of corrections.
+questions_have_not_traded.remov_death,2008,GA,all,GEORGIA,All removals of the state that year are marked as inconsistent in the list of corrections.
+questions_have_not_traded.turnout_ev,2022,MA,all,MASSACHUSETTS,"Massachusetts made voting by mail permanent for everyone in 2022, so mail ballots rose above early votes in person."
+questions_have_not_traded.turnout_prov,2006,CO,all,COLORADO,Provisional ballots were common in Colorado in 2006. They became rare after the state began mailing every voter a ballot in 2013.
+questions_have_not_traded.turnout_ed,2020,VT,all,VERMONT,Vermont mailed every voter a ballot in 2020.
+questions_have_not_traded.turnout_ed,2020,MD,all,MARYLAND,"Maryland had far fewer places open on Election Day in 2020, so more people voted early than that day."
+totals_keep_their_parts.reg_tot,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
+totals_keep_their_parts.reg_valid,2018,CT,all,CONNECTICUT,"In 18 towns, some ways of registering were moved to the right town and others weren't, because only some fit the towns' other years on another row. The total is added up over both, so it can't be right on either row."
+questions_have_not_traded.reg_dup,2022,MI,all,Michigan,"Both 2022 and 2024 have far more duplicate forms and fewer new registrations than before, in every county. Two surveys in a row that agree point to a new way of counting, not to a mistake."
+questions_have_not_traded.reg_dup,2024,MI,all,Michigan,"Both 2022 and 2024 have far more duplicate forms and fewer new registrations than before, in every county. Two surveys in a row that agree point to a new way of counting, not to a mistake."
+questions_have_not_traded.reg_injurischng,2010,IL,all,Illinois,The two questions did trade numbers. Both are marked as wrong for the whole state under IL_2010_REJECTED_FORMS_TRADED.
+questions_have_not_traded.reg_prereg,2016,NM,all,New Mexico,"The state rejected 14,678 forms in 2016 and 15,330 in 2012, so the number fits. Registering before 18 had just begun, so those few forms are right too."
+fits_its_year.in_thousands.regnew_online,2010,PA,all,Pennsylvania,"Pennsylvania had no online registration before 2015. The few forms filed under it in 2010 are strays, and the large numbers of later years make them look small."
+fits_its_year.in_thousands.regtot_online,2010,PA,all,Pennsylvania,"Pennsylvania had no online registration before 2015. The few forms filed under it in 2010 are strays, and the large numbers of later years make them look small."
+fits_its_year.in_thousands.regtot_oth1,2014,IA,all,Iowa,"This question is for other ways to register, which each state names itself. Iowa put 106 forms there in 2014 and hundreds of thousands from 2018 on, so it counts something else since then."
+fits_its_year.in_thousands.regtot_oth3,2014,OR,all,Oregon,"This question is for other ways to register, which each state names itself. Only 7 counties used it in 2014, for 196 forms, and the whole state used it later for another way."
+offices_keep_their_order.confnotc_invalid,2008,MD,all,Maryland,"Maryland counted several times more notices as confirming that a voter had moved in 2008 than later, and the counties differ in how much. Baltimore County and Frederick County, both large, still lead the list."
+offices_keep_their_order.regtot_oth2,2024,NJ,all,New Jersey,"This question is for other ways to register, which each state names itself. Hudson and Bergen, with many before, have fewer in 2024, and Mercer and Salem more, so the counties seem to use it for something else."
+offices_keep_their_order.regnew_mail,2012,NE,all,Nebraska,"Nebraska's counties hardly used this question in 2012 and gave 0 in 2014. Douglas County has 3 instead of several thousand, so the numbers are strays and no other county's list."
+offices_keep_their_order.pworker_61to70,2020,WY,all,Wyoming,"Many older poll workers stayed home in the pandemic, and more so in some counties than in others. Each county's number is still near its usual one."
+offices_keep_their_order.prov,2012,WI,all,Wisconsin,Wisconsin has hardly any provisional ballots: 13 in Madison was the most in 2012. Numbers this small say nothing about the order.
+offices_keep_their_order.count,2014,VT,all,Vermont,"Vermont's towns count only a few military and overseas ballots each. The towns that filed their mail ballots here are marked as wrong, and the order of the others is chance."
+offices_keep_their_order.mail_trans_perm,2018,NJ,all,New Jersey,"In 2018 New Jersey began to send mail ballots to everyone who had asked for one in 2016, so every county's number grew, and by different amounts."
+fits_its_year.poll_workers_worked_out.pworker_tot,2008,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2010,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2012,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2014,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2016,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2018,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2020,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2022,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2024,CT,all,CONNECTICUT,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2006,GA,all,GEORGIA,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2014,KY,all,KENTUCKY,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2014,MA,all,MASSACHUSETTS,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2020,MA,all,MASSACHUSETTS,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2022,MA,all,MASSACHUSETTS,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2024,MA,all,MASSACHUSETTS,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2016,MS,all,MISSISSIPPI,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2018,MS,all,MISSISSIPPI,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2022,MS,all,MISSISSIPPI,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.poll_workers_worked_out.pworker_tot,2004,RI,all,RHODE ISLAND,"Worked out from the number of precincts, not counted. The list of known errors says so, and the voters per poll worker are left out."
+fits_its_year.same_as_another_question.pworker_ev_and_pworker_tot,2020,CO,all,COLORADO,"Nearly everyone voted by mail, and the counties count the same people for early voting and Election Day."
+fits_its_year.same_as_another_question.pworker_ev_and_pworker_tot,2020,MT,all,MONTANA,"Nearly everyone voted by mail, and the counties count the same people for early voting and Election Day."
+fits_its_year.same_as_another_question.reg_dup_and_regdup_mail,2024,IA,all,IOWA,"All duplicate forms came by mail in 95 of 99 counties. The other four split them, so the state does tell the sources apart."
+fits_its_year.same_as_another_question.reg_dup_and_regdup_dmv,2018,MS,all,MISSISSIPPI,The state puts all duplicate forms under motor vehicle offices. No other answer of the state contradicts it.
+fits_its_year.same_as_another_question.reg_dup_and_regdup_inpers,2014,NH,all,NEW HAMPSHIRE,"Voters register with the town clerk or at the polls, so nearly all duplicate forms are filed in person."
+fits_its_year.same_as_another_question.reg_dup_and_regdup_inpers,2016,NH,all,NEW HAMPSHIRE,"Voters register with the town clerk or at the polls, so nearly all duplicate forms are filed in person."
+fits_its_year.same_as_another_question.reg_dup_and_regdup_inpers,2018,NH,all,NEW HAMPSHIRE,"Voters register with the town clerk or at the polls, so nearly all duplicate forms are filed in person."
+fits_its_year.same_as_another_question.reg_dup_and_remov_duplicate,2024,KS,all,KANSAS,"A duplicate form shows a voter who is listed twice, and the counties count the same cases under both questions."
+fits_its_year.same_as_another_question.confnotc_unret_and_remov_novote,2018,SC,all,SOUTH CAROLINA,"The counties take voters off the list when they don't answer the notice, and count the same people under both questions."
+fits_its_year.same_as_another_question.confnotc_unret_and_remov_novote,2010,WY,all,WYOMING,"The counties take voters off the list when they don't answer the notice, and count the same people under both questions."
+fits_its_year.same_as_another_question.confnotc_unret_and_remov_novote,2012,WY,all,WYOMING,"The counties take voters off the list when they don't answer the notice, and count the same people under both questions."
+fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2020,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
+fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2022,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
+fits_its_year.same_as_another_question.confnotc_invalid_and_remov_tot,2024,VT,all,VERMONT,"The towns take voters off the list when the notice shows that they moved away, and count the same people under both questions."
+number_can_be_right.reg_tot,2016,MO,29103,Knox County,"The 3,407 forms are exactly the new, changed and duplicate ones together, and 3,141 of them are changes of address. One voter can send several."
+fits_its_year.total_without_inactive.regist_tot,2008,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,CA,all,CALIFORNIA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,KY,all,KENTUCKY,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2010,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2016,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2018,SC,all,SOUTH CAROLINA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,WA,all,WASHINGTON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,MS,all,MISSISSIPPI,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2014,MS,all,MISSISSIPPI,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,NV,all,NEVADA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,AZ,all,ARIZONA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,CT,all,CONNECTICUT,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,MD,all,MARYLAND,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,OR,all,OREGON,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2008,SD,all,SOUTH DAKOTA,The state counts active voters alone. The description of the registered voters says so.
+fits_its_year.total_without_inactive.regist_tot,2012,IL,all,ILLINOIS,Some counties count inactive voters and others don't. The state's total is marked as inconsistent in the list of corrections.
+fits_its_year.total_without_inactive.regist_tot,2008,MS,all,MISSISSIPPI,Some counties count inactive voters and others don't. The state's total is marked as inconsistent in the list of corrections.
+wrong_counts_leave_total,2010,VT,50003,Bennington County,"Only the 116 inactive voters of Shaftsbury are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2010,VT,50007,Chittenden County,"Only the 291 inactive voters of Shelburne are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2010,VT,50027,Windsor County,"Only the 47 inactive voters of Rochester are missing, which is less than 1% of the county's registered voters."
+wrong_counts_leave_total,2014,MS,all,MISSISSIPPI,"The six counties add 15,224 inactive voters to a total of 1,484,859 that otherwise holds active voters alone, which is about 1%."
+fits_its_year.above_its_limit.turnout_mail_and_mail_ret,2020,AL,all,ALABAMA,"The counties count everyone who voted absentee as a voter by mail, also at the election office. In all 67 counties the ways of voting add up to all voters. The mail ballots sent and returned leave out the ones filled in at the office."
+fits_its_year.above_its_limit.turnout_mail_and_mail_trans_tot,2020,AL,all,ALABAMA,"The counties count everyone who voted absentee as a voter by mail, also at the election office. In all 67 counties the ways of voting add up to all voters. The mail ballots sent and returned leave out the ones filled in at the office."
+fits_its_year.above_its_limit.turnout_mail_and_mail_ret,2022,AL,all,ALABAMA,"Some counties count people who voted absentee at the election office as voters by mail, others under no way of voting. The mail ballots sent and returned leave them out."
+number_can_be_right.turnout_mail,2020,AL,all,ALABAMA,"The counties count everyone who voted absentee as a voter by mail, also at the election office. In all 67 counties the ways of voting add up to all voters. The mail ballots sent and returned leave out the ones filled in at the office."
+number_can_be_right.turnout_mail,2022,AL,all,ALABAMA,"Some counties count people who voted absentee at the election office as voters by mail, others under no way of voting. The mail ballots sent and returned leave them out."
+fits_its_year.above_its_limit.turnout_mail_and_mail_ret,2016,WV,all,WEST VIRGINIA,"The voters by mail seem to include military and overseas voters: 14,786 are close to the 12,558 mail ballots that came back and the 2,207 overseas ballots counted."
+fits_its_year.above_its_limit.turnout_mail_and_mail_trans_tot,2016,WV,all,WEST VIRGINIA,"The voters by mail seem to include military and overseas voters: 14,786 are close to the 12,558 mail ballots that came back and the 2,207 overseas ballots counted."
+fits_its_year.above_its_limit.turnout_mail_and_mail_trans_tot,2018,GU,all,GUAM,"The ways of voting add up to all voters, so the 809 voters by mail seem to include people who voted absentee at the election office. The 624 ballots sent leave them out."
+fits_its_year.above_its_limit.mail_count_and_mail_ret,2004,MD,all,MARYLAND,"Most counties counted a few more ballots than came back, 4 percent in all. Nothing shows which of the two numbers is wrong, and no single county is far off."
+fits_its_year.above_its_limit.turnout_mail_and_mail_ret,2018,KY,all,KENTUCKY,"Most counties report a few more voters by mail than ballots that came back, 4 percent in all. They seem to include military and overseas voters, about 1,300 of whose ballots were counted. No single county is far off."
+fits_its_year.above_its_limit.turnout_tot_and_regist_tot,2004,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."
+fits_its_year.above_its_limit.turnout_tot_and_regist_tot,2008,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."
+fits_its_year.above_its_limit.turnout_tot_and_regist_tot,2012,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."
+number_can_be_right.turnout_tot,2004,WI,all,WISCONSIN,"Voters can register at the polls, and in 2004 many small towns had no voter list before Election Day."
+fits_its_year.above_its_limit.mail_rej_tot_and_mail_ret,2004,MD,all,MARYLAND,"Most counties counted a few more ballots than came back, 4 percent in all, before any rejected ballot is added. Nothing shows which of the numbers is wrong, and only two counties are far off, which are marked."
+number_can_be_right.reg_valid,2024,MA,all,MASSACHUSETTS,"The new registrations by source include people who registered before they turned 18, whom the state counts apart. With them, the sources make exactly the new registrations in 342 of 351 towns."
+number_can_be_right.reg_valid,2024,CO,all,COLORADO,"The new registrations by source include people who registered before they turned 18, whom the state counts apart. With them, the sources make exactly the new registrations in every county."
+number_can_be_right.reg_valid,2024,OR,all,OREGON,"The new registrations by source include people who registered before they turned 18, whom the state counts apart. With them, the sources make exactly the new registrations in every county."
+offices_have_not_traded,2012,PA,4207300000,LAWRENCE COUNTY,"Its notices to confirm an address look exchanged with those of Luzerne County. We can't prove it, so both counties' numbers are marked as wrong."
+proven_total_stays.reg_tot,2014,VT,5002318550,DUXBURY,"The sources of the forms come to 276, which is the new forms and the changes of address together, so the total of 90 leaves out the new forms."
+number_can_be_right.regist_tot,2012,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
+number_can_be_right.regist_actv,2012,WI,WI_NAME_TOWN_OF_HARRISON_CALUMET_COUNTY,TOWN OF HARRISON - CALUMET COUNTY,Most of the town became the Village of Harrison in 2013.
+number_can_be_right.turnout_tot,2004,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."
+number_can_be_right.turnout_tot,2008,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."
+number_can_be_right.turnout_tot,2012,WY,all,WYOMING,"Voters can register at the polls on Election Day, and the counties give the registered voters from before."

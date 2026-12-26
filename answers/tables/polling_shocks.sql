@@ -2,16 +2,14 @@
 -- turnout behind it is wrong in either year, and denied when the county kept as many sites.
 WITH ends AS (
   SELECT c."Year", c.county_fips_2022, c.eavs_pollplace_ed_tot AS sites, c.eavs_turnout_ed AS voters,
-         (c.eavs_regist_actv < c.eavs_turnout_tot) IS TRUE OR e.registration_error IS TRUE AS is_wrong,
-         s.town_codes_shifted
+         (c.eavs_regist_actv < c.eavs_turnout_tot) IS TRUE OR e.registration_error IS TRUE AS is_wrong
   FROM county_totals c
   LEFT JOIN county_errors e
     ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr" AND e.county_fips_2022 = c.county_fips_2022
-  LEFT JOIN state_errors s ON s."Year" = c."Year" AND s."State_Abbr" = c."State_Abbr"
 ), checked AS (
   SELECT f.*, n.sites AS sites, o.sites AS sites_before,
          (code(f.consolidation_shock_source) IN ('eavs_2020_2024', 'both')) IS TRUE
-           AND (n.is_wrong IS TRUE OR o.is_wrong IS TRUE OR (n.voters >= 100) IS NOT TRUE OR n.town_codes_shifted IS TRUE) AS is_hidden
+           AND (n.is_wrong IS TRUE OR o.is_wrong IS TRUE OR (n.voters >= 100) IS NOT TRUE) AS is_hidden
   FROM county_polling_shock_features f
   LEFT JOIN ends n ON n."Year" = f."Year" AND n.county_fips_2022 = f.county_fips_2022
   LEFT JOIN ends o ON o."Year" = f."Year" - 4 AND o.county_fips_2022 = f.county_fips_2022

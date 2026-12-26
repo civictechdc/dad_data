@@ -1,0 +1,34 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:split_cities",
+  "version": "1.0.0",
+  "name": "Which county a city that crosses county lines counts in",
+  "status": "active",
+  "description": {
+    "purpose": "Wisconsin's cities and villages vote and report on their own, and 58 of them cross a county line. This says which county's total each one counts in, and how many of its people live in each county.",
+    "limitations": "Uses the 2020 census for every year. New York City reported as one office until 2008 and is not here, since no one of its five counties holds most of its people."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/data/datasets/time-series/demo/popest/2020s-total-cities-and-towns.html"}],
+  "schema": [
+    {
+      "id": "split_cities",
+      "name": "split_cities",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "split_cities.sql", "from": ["city_counties", "survey_place_codes"]}}],
+      "quality": [
+        {"id": "one_main_county", "description": "Each city counts in one county, the one where most of its people live.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT place_id FROM ${object} GROUP BY place_id HAVING count(*) FILTER (WHERE is_main) <> 1 OR abs(sum(share_of_people) - 1) > 0.000001 OR max(share_of_people) FILTER (WHERE is_main) < max(share_of_people)) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "every_city", "description": "Every Wisconsin city with a Census code and no county is in the list. A few rows of 2004 have only a name, and no numbers or few.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT DISTINCT c.place_id FROM survey_place_codes c LEFT JOIN ${object} s ON s.place_id = c.place_id WHERE c.county_fips_2022 IS NULL AND regexp_like(c.place_id, '^WI_[0-9]{5}$') AND s.place_id IS NULL) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["survey_place_codes"]}}]}
+      ],
+      "properties": [
+        {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The city's code in `survey_place_codes`.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "city_name", "logicalType": "string", "physicalType": "Utf8", "description": "The city, in capitals.", "required": true},
+        {"name": "share_of_people", "logicalType": "number", "logicalTypeOptions": {"minimum": 0, "maximum": 1}, "physicalType": "Float64", "description": "Share of the city's people who live in this county.", "required": true},
+        {"name": "is_main", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the city counts in this county's total.", "required": true},
+        {"name": "total_is_off", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether counting whole cities in one county makes this county's total more than 1% too high or too low.", "required": true}
+      ]
+    }
+  ]
+}

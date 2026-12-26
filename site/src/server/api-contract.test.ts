@@ -260,7 +260,7 @@ test('Explore JSON & CSV, Wait Times, Method, and Search endpoints return valid 
 
   const wt = await getJson('/api/wait-times');
   assert.equal(wt.status, 200);
-  assert.equal(wt.body.mrpSummary.countiesEstimated, 3144);
+  assert.equal(wt.body.pastWaits.longestCounties.length, 12);
 
   const method = await getJson('/api/method');
   assert.equal(method.status, 200);

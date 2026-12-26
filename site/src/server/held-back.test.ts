@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeStateMetric } from './core-store.js';
+import { computeStateMetric, getMetricFromCounty, getMetricFromVcu } from './core-store.js';
 import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, getExploreData, getStateDetail, getTownDetail } from './data-service.js';
-import { HELD_BACK } from './held-back.js';
+import { INCONSISTENT, splitMark } from '../inconsistent.js';
+import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
+import type { StateMeasureCompare } from './types.js';
+import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
+import { evidenceFor } from './erratum-parts.js';
+import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { kindOf, type Missing } from './offices.js';
 import { loadErrata } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
@@ -13,9 +19,11 @@ test('Every group of held-back numbers has a line in the known-error list, and p
     assert.ok(line, `${rule.erratumId} is not in the known-error list`);
     assert.equal(line.state_abbr, rule.stateAbbr);
     assert.ok(line.years!.split(';').includes(String(rule.year)), rule.erratumId);
+    if (!rule.counts.length) continue; // about a count that no page shows
     const isCounty = (id: string) => /^\d{5}$/.test(id);
     for (const fips of [...rule.countyTotals, ...rule.places.filter(isCounty)]) {
       if (fips.endsWith('000')) continue; // a whole territory, which has no county page
+      if (fips === '51515') continue; // Bedford City, Virginia, part of Bedford County since 2013
       assert.ok(store.countyYearMap.get(`${rule.year}:${fips}`)?.heldBack, `${rule.erratumId}: no county ${fips}`);
     }
     for (const id of rule.places) {
@@ -28,28 +36,31 @@ test('Every group of held-back numbers has a line in the known-error list, and p
   }
 });
 
-test('Caribou, Maine shows no 2012 registered voters, says why, and keeps its other years', async () => {
-  const town = await getTownDetail('2300310565', 2012);
-  assert.equal(town?.registeredVoters, null);
-  assert.ok(town?.turnoutTotal);
-  assert.match(town!.heldBack!.note, /another town's numbers on Caribou's row/);
-  assert.equal(town!.measures.find((m) => m.key === 'purge_rate')?.value, null);
-  assert.ok(town!.measures.find((m) => m.key === 'mail_rejection_rate')?.value !== null, 'mail ballots were on the right row');
-  assert.ok(town!.history.find((h) => h.year === 2014)?.registeredVoters);
+test('A place whose numbers another row held shows its own', async () => {
+  // The survey build puts these back (eavs/assets/moved_rows.csv). Each is close to the place's other years.
+  for (const [id, year, low, high] of [['2300310565', 2012, 5000, 7000], ['5001161675', 2024, 5000, 6500]] as const) {
+    const town = await getTownDetail(id, year);
+    assert.ok(town!.registeredVoters! > low && town!.registeredVoters! < high, `${town!.name}: ${town!.registeredVoters}`);
+    assert.equal(town!.heldBack, null);
+  }
+  const city = await getCountyDetail('29510', 2010);
+  assert.ok(city!.registeredVoters! < 300_000);
 });
 
-test('Towns above the row shift keep their 2012 numbers', async () => {
-  const auburn = await getTownDetail('2300102060', 2012);
-  assert.ok(auburn?.registeredVoters);
-  assert.equal(auburn!.heldBack, null);
-  assert.ok((await getCountyDetail('23001', 2012))?.registeredVoters);
-  assert.equal((await getCountyDetail('23003', 2012))?.registeredVoters, null);
+test("A place shows the state's own count in place of a wrong one", async () => {
+  const bristol = (await getTownDetail('5000109025', 2024))!;
+  assert.equal(bristol.turnoutTotal, 2363);
+  assert.match(bristol.heldBack!.note, /We use the state's own count of ballots/);
 });
 
-test('A state keeps its totals when numbers only traded rows, and loses them when they are wrong', async () => {
-  const store = await getCoreStore();
-  assert.ok((await getStateDetail('ME', 2012))?.kpis.registeredVoters);
-  for (const abbr of ['ME', 'NH']) assert.ok(computeStateMetric(store, abbr, 2012, 'purge_rate').value !== null, abbr);
+test('One problem with several counts is told once', () => {
+  for (const [id, year, state] of [['04019', 2024, 'AZ'], ['17031', 2022, 'IL'], ['36061', 2012, 'NY']] as const) {
+    const note = heldBackForCounty(year, state, id, 'The county')!.note;
+    assert.equal(note.split("that conflict with other records.").length, 2, note);
+  }
+});
+
+test('A state loses its total when the numbers in it are wrong', async () => {
   const ny = await getStateDetail('NY', 2016);
   assert.equal(ny?.kpis.registeredVoters, null);
   assert.match(ny!.heldBack!.note, /New York's total of registered voters/);
@@ -57,16 +68,17 @@ test('A state keeps its totals when numbers only traded rows, and loses them whe
   assert.equal(summary.states.find((s) => s.stateAbbr === 'NY')?.registeredVoters, null);
 });
 
-test('St. Louis City and County are compared with places their real size in 2010, and list the error', async () => {
-  const city = await getCountyDetail('29510', 2010);
-  assert.equal(city?.registeredVoters, null);
-  assert.ok(city!.similarCounties.length > 0);
-  assert.ok(city!.errata.some((e) => /St\. Louis County/.test(e.issue)));
+test('A state keeps its rate when the list names the offices with wrong numbers', async () => {
+  // Ohio's line leaves out other columns than Lorain County's, and Illinois' names fewer counts than its counties'.
+  const store = await getCoreStore();
+  for (const abbr of ['OH', 'IL']) assert.ok(computeStateMetric(store, abbr, 2024, 'mail_rejection_rate').value !== null, abbr);
+  assert.equal(unexplainedInState(2024, 'OH').size, 0);
+  assert.ok(unexplainedInState(2024, 'UT').has('ballots'), 'nothing says which offices sent the wrong ballots');
 });
 
 test('Explore never shows a held-back count', async () => {
-  const rows = (await getExploreData({ level: 'town', state: 'ME', year: 2012, measure: 'purge_rate', pageSize: 1000 })).rows;
-  assert.equal(rows.find((r) => r.id === '2300310565')?.registeredVoters ?? null, null);
+  const rows = (await getExploreData({ level: 'county', state: 'AR', year: 2008, measure: 'purge_rate', pageSize: 1000 })).rows;
+  assert.equal(rows.find((r) => r.id === '23013')?.registeredVoters ?? null, null);
   assert.ok(rows.some((r) => r.registeredVoters !== null));
 });
 
@@ -90,20 +102,18 @@ test('Ballot counts that cannot be right are left out, and the numbers next to t
   const faulkner = await getCountyDetail('05045', 2008);
   assert.equal(faulkner?.turnoutTotal, null);
   assert.ok(faulkner!.registeredVoters);
-  assert.equal((await getTownDetail('4400377720', 2020))?.turnoutTotal, null);
   assert.equal((await getCountyDetail('01003', 2014))?.turnoutTotal, null);
   const alabama = await getStateDetail('AL', 2014);
   assert.equal(alabama?.kpis.turnoutTotal, null);
   assert.ok(alabama!.kpis.registeredVoters);
   assert.match(alabama!.heldBack!.note, /Alabama's total of ballots cast/);
-  assert.ok((await getStateDetail('RI', 2020))?.kpis.turnoutTotal, 'towns that traded rows still add up');
 });
 
 test('A place with two errors in one year leaves out both numbers', async () => {
   const region = await getCountyDetail('09110', 2024);
   assert.equal(region?.registeredVoters, null);
   assert.equal(region!.turnoutTotal, null);
-  assert.match(region!.heldBack!.note, /registered voters.*ballots cast/);
+  assert.match(region!.heldBack!.note, /ballots cast.*registered voters/);
 });
 
 test('No county ballot count is left that is far from the same kind of election on both sides', async () => {
@@ -144,17 +154,18 @@ test('District pages leave out rates built on a county count that the site leave
   const ny3 = await getDistrictDetail('NY', '3', 2016);
   const turnout = ny3!.measures.find((m) => m.key === 'turnout_of_registered')!;
   assert.equal(turnout.value, null);
-  assert.equal(turnout.statusLabel, 'Left out');
+  assert.equal(turnout.statusLabel, 'Inconsistent');
   assert.match(turnout.plainSentence, /Nassau County.*in 2016/);
   const later = await getDistrictDetail('NY', '3', 2022);
-  assert.notEqual(later!.measures.find((m) => m.key === 'turnout_of_registered')!.statusLabel, 'Left out');
+  assert.notEqual(later!.measures.find((m) => m.key === 'turnout_of_registered')!.statusLabel, 'Inconsistent');
 });
 
 test('A district whose counties left ballots blank does not show 0% turnout', async () => {
-  const wi2 = await getDistrictDetail('WI', '2', 2006);
-  const turnout = wi2!.measures.find((m) => m.key === 'turnout_of_registered')!;
+  const md2 = await getDistrictDetail('MD', '2', 2006);
+  assert.ok(md2!.availableYears.includes(2006), 'it still has another number for 2006');
+  const turnout = md2!.measures.find((m) => m.key === 'turnout_of_registered')!;
   assert.equal(turnout.value, null);
-  assert.equal(turnout.statusLabel, 'Not reported');
+  assert.equal(turnout.statusLabel, 'No number');
 });
 
 test('Leaving out rejected mail ballots keeps the other mail numbers', async () => {
@@ -162,7 +173,7 @@ test('Leaving out rejected mail ballots keeps the other mail numbers', async () 
   const value = (key: string) => pima!.measures.find((m) => m.key === key)?.value ?? null;
   assert.equal(value('mail_rejection_rate'), null);
   assert.ok(value('mail_return_rate'));
-  assert.match(pima!.heldBack!.note, /count of rejected mail ballots/);
+  assert.match(pima!.heldBack!.note, /show its counts of .*rejected mail ballots, marked/);
 });
 
 test("The state's own count takes the place of a wrong one, and the note says so", async () => {
@@ -198,11 +209,11 @@ test('A state rate needs enough voters behind it, counting the counties whose ba
   assert.ok(metric.coverage < 0.5);
 });
 
-test('A city without a survey code still loses the numbers that its county also counts', async () => {
+test('A city without a survey code still loses the numbers that are its whole county\'s', async () => {
   const offices = (await getCoreStore()).officesByStateYear.get('2016:IL')!;
   const [county, city] = offices.filter((o) => o.countyFips === '17143').sort((a, b) => b.code.length - a.code.length);
-  assert.ok(city!.held.has('registered') && city!.held.has('ballots'));
-  assert.equal(county!.held.has('registered'), false);
+  assert.ok(city!.held.has('registered') && city!.held.has('ballots') && !city!.held.has('removed'));
+  assert.ok(county!.held.has('removed'));
 });
 
 test('A district rate that its county totals contradict is not shown', async () => {
@@ -212,10 +223,194 @@ test('A district rate that its county totals contradict is not shown', async () 
 
 test('A missing number of voters per poll worker says why', async () => {
   const label = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.measures.find((m) => m.key === 'voters_per_pollworker')!.statusLabel;
-  assert.equal(await label('48001', 2012), "Doesn't add up");
+  assert.equal(await label('48001', 2012), 'Inconsistent');
+  // Navajo County, Arizona, filed 0 early voters, and Randolph County, Illinois, counted its mail voters among them.
+  for (const [fips, filed] of [['04017', '0'], ['17157', '3,739']]) {
+    assert.equal(await label(fips!, 2024), 'Inconsistent', fips);
+    const early = (await getCountyDetail(fips!, 2024))!.inconsistent!.numbers.find((n) => n.label === 'People who voted early in person');
+    assert.equal(early?.filed, filed, fips);
+  }
+});
+
+test('A county or town without voters per poll worker gets a reason that fits what it filed', async () => {
+  const store = await getCoreStore();
+  const seen: Partial<Record<Missing, number>> = {};
+  for (const c of store.countyYearMap.values()) {
+    const { missing } = getMetricFromCounty(c, 'voters_per_pollworker');
+    if (!missing) continue;
+    seen[missing] = (seen[missing] ?? 0) + 1;
+    const offices = (store.officesByStateYear.get(`${c.year}:${c.stateAbbr}`) ?? []).filter((o) => o.countyFips === c.fips);
+    const where = `${c.year} ${c.fips}`;
+    if (missing === 'not_reported') assert.ok(!offices.some((o) => o.pollWorkers), `${where} did file poll workers`);
+    if (missing === 'incomplete') assert.ok(offices.some((o) => o.electionDay == null || o.earlyVoting == null || !o.pollWorkers), `${where} left nothing out`);
+  }
+  for (const [town, office] of store.officeOfTown) {
+    if (getMetricFromVcu(town, 'voters_per_pollworker').missing === 'not_reported') assert.ok(!office.pollWorkers, `${town.year} ${town.canonicalGeoId} did file poll workers`);
+  }
+  assert.ok(seen.not_reported! > 1000 && seen.incomplete! > 1000 && seen.inconsistent! > 1000, JSON.stringify(seen));
 });
 
 test('A state with more ballots than registered voters says how that can happen', async () => {
   assert.match((await getStateDetail('WY', 2012))!.summarySentence, /more ballots than registered voters/);
   assert.doesNotMatch((await getStateDetail('WY', 2024))!.summarySentence, /more ballots than registered voters/);
+});
+
+test('Every note about left-out numbers names them', async () => {
+  const store = await getCoreStore();
+  const counties = [...store.countyYearMap.values()].flatMap((c) => (c.heldBack ? [[`${c.year} ${c.fips}`, c.heldBack.note]] : []));
+  const towns = [...store.vcuByStateYear].flatMap(([key, rows]) => rows.flatMap((v) => (v.heldBack ? [[`${key} ${v.canonicalGeoId}`, v.heldBack.note]] : [])));
+  assert.ok(counties.length > 300 && towns.length > 300);
+  for (const [where, note] of [...counties, ...towns]) assert.doesNotMatch(note!, /(count|counts|of) ?[.,]|undefined|  /, where);
+});
+
+test("New Hampshire's cities count in their counties in 2004", async () => {
+  const hillsborough = await getCountyDetail('33011', 2004);
+  assert.ok(hillsborough!.registeredVoters! > 240_000, 'with Manchester and Nashua');
+});
+
+test('A page shows an inconsistent number as filed, marked, next to what it conflicts with', async () => {
+  const ellis = (await getCountyDetail('20051', 2004))!;
+  assert.equal(ellis.turnoutTotal, null, 'nothing is worked out from it');
+  assert.deepEqual(splitMark(ellis.shown.ballots!), { text: '14,029', marked: true });
+  const ballots = ellis.inconsistent!.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.equal(ballots.filed, '14,029');
+  assert.ok(ballots.others.some((o) => o.label === 'In 2008'));
+  assert.ok(ellis.inconsistent!.reasons.some((r) => /12,187 votes/.test(r)));
+  assert.ok(ellis.inconsistent!.reasons.every((r) => !/Phillips/.test(r)), 'only this county');
+  const turnout = (await getCountyDetail('20051', 2008))!.history.find((h) => h.year === 2004)!;
+  assert.ok(splitMark(turnout.shown.ballots!).marked, 'the table of past elections shows it too');
+});
+
+test('A state shows the total of the federal file next to an outside count', async () => {
+  const alabama = (await getStateDetail('AL', 2014))!;
+  assert.equal(alabama.kpis.shown.ballots, '2,986,782 (inconsistent)');
+  assert.ok(alabama.inconsistent!.numbers[0]!.others.some((o) => o.label === "UF Election Lab's count" && o.value === '1,191,274'));
+});
+
+test('Every inconsistent count is shown, unless the federal file has none', async () => {
+  const store = await getCoreStore();
+  const places = [...store.countyYearMap.values(), ...store.vcuRows].flatMap((p) => p.heldBack ?? []);
+  let shown = 0;
+  for (const p of places) {
+    assert.ok(p.filed, p.erratumIds.join());
+    shown += Object.keys(p.filed).length;
+    if (!Object.keys(p.filed).length) assert.match(p.note, /The file has no usable number|use the state's own count/);
+    assert.doesNotMatch(p.note, /[Ll]eft out|undefined/);
+  }
+  assert.ok(shown > 2000, String(shown));
+});
+
+test('A rate that cannot be worked out names the numbers behind it', async () => {
+  const pima = (await getCountyDetail('04019', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(pima.statusLabel, INCONSISTENT);
+  assert.match(pima.plainSentence, /has [\d,]+ for .*rejected mail ballots/);
+});
+
+test('The evidence for many places is cut down to the place on the page', () => {
+  const text = 'Too many ballots, vs. the votes: Ash County (2012|TX|4800100000: 5 vs 4 votes); St. Elm County (2012|TX|4800300000: 9 (all) vs 7 votes). The state adds up to 14.';
+  assert.equal(
+    evidenceFor(text, 2012, 'TX', [{ office: '4800300000', name: 'ST. ELM COUNTY' }]),
+    'Too many ballots, vs. the votes: St. Elm County (2012|TX|4800300000: 9 (all) vs 7 votes). The state adds up to 14.',
+  );
+  assert.equal(evidenceFor(text, 2012, 'TX', []), 'Too many ballots, vs. the votes. The state adds up to 14.');
+  assert.equal(evidenceFor('One place (5 vs 4).', 2012, 'TX', []), 'One place (5 vs 4).');
+});
+
+test('A page shows the numbers we changed, as the federal file has them, with the reason', async () => {
+  // Peru's 1,286 voters are on Norway's row in the 2012 file, and Peru's row has 230.
+  const peru = (await getTownDetail('2301758270', 2012))!.changed!;
+  const voters = peru.numbers.find((n) => n.label === 'Registered voters')!;
+  assert.equal(voters.filed, '230');
+  assert.deepEqual(voters.others, [{ label: 'What we use', value: '1,286' }]);
+  assert.ok(peru.reasons.some((r) => /^Registered voters: .*on the row of Norway/.test(r)));
+
+  const oxford = (await getCountyDetail('23017', 2012))!;
+  const total = oxford.changed!.numbers.find((n) => n.label === 'Registered voters')!;
+  assert.equal(total.others[0]!.value, oxford.shown.registered);
+  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.id === '2301758270'));
+
+  assert.equal((await getTownDetail('2301758270', 2016))!.changed, null, 'nothing changed there that year');
+});
+
+test('Every changed number belongs to an office that the site knows', async () => {
+  const store = await getCoreStore();
+  const rows = new Set([...store.officesByStateYear.values()].flat().map((o) => o.surveyRow));
+  let changed = 0;
+  for (const year of store.availableYears) {
+    for (const row of (await loadChanges(year)).keys()) {
+      assert.ok(rows.has(row), row);
+      changed += 1;
+    }
+  }
+  assert.ok(changed > 1000, `${changed} rows`);
+});
+
+test('A number that was moved and then read as no answer shows both reasons', () => {
+  const row = { eavs_row_id: '2012|ME|2301758270|PERU|1', question: 'remov_tot' };
+  const moved = [{ ...row, filed_number: 12, number: 0, reason: 'other_row', evidence: 'It sat on another row.' }];
+  const unanswered = [{ ...row, filed_number: 0, reason: 'other_numbers', evidence: 'The 0 stands for no answer.' }];
+  assert.deepEqual(mergeChanges(moved, unanswered).get('2012|ME|2301758270|PERU')?.get('removed'), {
+    filed: 12,
+    number: null,
+    reasons: ['other_row', 'other_numbers'],
+    evidence: 'It sat on another row. The 0 stands for no answer.',
+    tables: ['survey-changed-values', 'survey-unanswered-numbers'],
+  });
+  assert.deepEqual(unansweredCounts(unanswered).get('2012|ME|2301758270|PERU'), ['removed']);
+  // The file has nothing there, and neither do we.
+  assert.equal(mergeChanges([{ ...moved[0]!, filed_number: null }], unanswered).size, 0);
+});
+
+test('A number that we changed and that is still inconsistent stands in one box, as the file has it', async () => {
+  const addison = (await getCountyDetail('50001', 2016))!;
+  const workers = addison.inconsistent!.numbers.find((n) => n.label === 'Poll workers')!;
+  assert.equal(workers.filed, '8');
+  assert.deepEqual(workers.others[0], { label: 'After our change', value: '11' });
+  assert.match(addison.inconsistent!.note, /We changed numbers of .* in Addison/);
+  assert.ok(!addison.changed?.numbers.some((n) => n.label === 'Poll workers'));
+});
+
+test('A page tells an error in numbers that it uses, even where it has nothing to mark', async () => {
+  const errors = async (fips: string, year: number) => (await getCountyDetail(fips, year))!.errata.map((e) => e.issue);
+  assert.ok((await errors('01001', 2024)).some((text) => /67 Alabama counties/.test(text)));
+  // Overseas and military ballots have no mark on the page. The error names only some counties.
+  const [inList, outside] = [await errors('05119', 2020), await errors('05001', 2020)];
+  assert.ok(inList.some((text) => /provisional/i.test(text)), inList.join());
+  assert.deepEqual(outside.filter((text) => /provisional/i.test(text)), []);
+});
+
+test('An unusual number that nothing contradicts is told and still used', async () => {
+  const store = await getCoreStore();
+  let told = 0;
+  for (const year of store.availableYears) {
+    const all = await loadUnusual(year);
+    const offices = [...store.officesByStateYear].filter(([key]) => key.startsWith(`${year}:`)).flatMap(([, list]) => list);
+    for (const office of offices) {
+      for (const u of ofOffice(all, office)) {
+        assert.ok(!office.held.has(kindOf(u.count)), `${office.surveyRow} ${u.count} has both marks`);
+        assert.ok(u.why || u.number > 2 * u.others!.highest || 2 * u.number < u.others!.lowest, office.surveyRow);
+        told += 1;
+      }
+    }
+  }
+  // The list is empty until the first release that has it.
+  if (store.catalog.datasets.some((d) => d.alias === 'survey-unusual-numbers')) assert.ok(told > 300, `${told} numbers`);
+});
+
+test('In a box with a range for one number, a number without one points to its reason', () => {
+  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, why: null };
+  const read = { count: 'mailReturned' as const, number: 19, others: null, why: 'The office reported 19.' };
+  assert.match(describe([ranged, read], 'Pettis County')!.numbers[1]!.others[0]!.value, /What we could compare/);
+  assert.deepEqual(describe([read], 'Pettis County')!.numbers[0]!.others, []);
+});
+
+test('A summary never rests on an unusual number, and the measure says so', async () => {
+  const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [] };
+  const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
+  assert.deepEqual([...doubtful], ['mail_rejection_rate']);
+  assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
+  assert.equal(measures[1]!.plainSentence, 'High.');
+  assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
+  assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
 });

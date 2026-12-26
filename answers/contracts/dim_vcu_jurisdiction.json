@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "The counties, cities and towns that run elections or report results. In some states, such as Wisconsin and those in New England, towns and cities do this instead of counties.",
-    "limitations": "Separates NIST SP 1500-100r2 ReportingUnits / election-authority VCUs (towns, cities, townships, villages, wards, and municipal boards) from statistical county rollup containers. Multi-county WI municipalities and statewide units carry NULL county_fips_2022. vt_shift_quarantine_flag=True marks Vermont sub-county VCUs observed during cycles affected by EAC's upstream VT_S_TOWN_FIPS_SHIFT erratum (2014, 2016, 2020, 2024)."
+    "limitations": "Separates NIST SP 1500-100r2 ReportingUnits / election-authority VCUs (towns, cities, townships, villages, wards, and municipal boards) from statistical county rollup containers. Multi-county WI municipalities and statewide units carry NULL county_fips_2022."
   },
   "schema": [
     {
@@ -30,7 +30,6 @@
         {"name": "vcu_admin_grain", "logicalType": "string", "physicalType": "Utf8", "description": "Fine-grained election-authority unit type ('town', 'city', 'township', 'village', 'ward', 'municipal_board', 'county', 'statewide', or 'territory_statewide').", "required": true, "quality": [{"id": "vcu_admin_grain:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["city", "county", "municipal_board", "statewide", "territory_statewide", "town", "township", "village", "ward"]}, "mustBe": 0}]},
         {"name": "is_multi_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the VCU spans multiple counties (e.g. multi-county WI municipalities), keeping county_fips_2022 NULL.", "required": true},
         {"name": "is_sub_county_vcu", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when the reporting entity is a sub-county VCU (municipality_single_county, multi_county, or municipal_board).", "required": true},
-        {"name": "vt_shift_quarantine_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True on Vermont sub-county rows affected by EAC's upstream VT_S_TOWN_FIPS_SHIFT erratum (2014, 2016, 2020, 2024), quarantining EAVS counts and rates to NULL.", "required": true},
         {"name": "first_eavs_year", "logicalType": "integer", "physicalType": "Int64", "description": "Earliest EAVS federal election cycle year in which this VCU reported."},
         {"name": "last_eavs_year", "logicalType": "integer", "physicalType": "Int64", "description": "Most recent EAVS federal election cycle year in which this VCU reported."},
         {"name": "reporting_years_csv", "logicalType": "string", "physicalType": "Utf8", "description": "Comma-separated sorted list of EAVS federal election cycle years observed for this VCU.", "required": true}

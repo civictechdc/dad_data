@@ -4,14 +4,11 @@ WITH offices AS (
   FROM language_coverage
   GROUP BY eavs_row_id
 ), placed AS (
-  -- A Wisconsin city in two counties counts in each, by the share of its adults who live there.
-  SELECT j."Year", j."State_Abbr", coalesce(j.county_fips_2022, w.county_fips_2022) AS county_fips_2022,
-         j.eavs_row_id, j.regist_tot * coalesce(w.share, 1.0) AS voters
+  -- A Wisconsin city in two counties counts in each, by the share of its people who live there.
+  SELECT j."Year", j."State_Abbr", coalesce(w.county_fips_2022, j.county_fips_2022) AS county_fips_2022,
+         j.eavs_row_id, j.regist_tot * coalesce(w.share_of_people, 1.0) AS voters
   FROM jurisdictions j
-  LEFT JOIN wisconsin_split_towns w
-    ON j."State_Abbr" = 'WI' AND j.county_fips_2022 IS NULL
-   AND w.town = CASE WHEN regexp_like(j."FIPSCode", '^(55\d{3})?\d{5}$') THEN right(j."FIPSCode", 5)
-                     WHEN regexp_like(j.canonical_geo_id, '^WI_\d{5}$') THEN right(j.canonical_geo_id, 5) END
+  LEFT JOIN split_cities w ON w.place_id = j.canonical_geo_id
 ), counties AS (
   SELECT p."Year", p."State_Abbr", p.county_fips_2022, max(o.determination_year) AS determination_year,
          bool_or(array_has(o.levels, 'statewide')) IS TRUE AS is_statewide, bool_or(array_has(o.levels, 'county')) IS TRUE AS is_county,

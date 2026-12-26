@@ -18,6 +18,7 @@ import { CountyPage } from './pages/CountyPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { ZipPage } from './pages/ZipPage';
 import { WaitTimesPage } from './pages/WaitTimesPage';
+import { AboutPage } from './pages/AboutPage';
 import { MethodPage } from './pages/MethodPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { SearchPage } from './pages/SearchPage';
@@ -85,6 +86,7 @@ export function App() {
           <Route path="/explore" element={<ExplorePage />} />
           <Route path="/wait-times" element={<WaitTimesPage />} />
           <Route path="/how-we-know" element={<MethodPage />} />
+          <Route path="/about" element={<AboutPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>

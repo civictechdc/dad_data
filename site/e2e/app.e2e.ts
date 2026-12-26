@@ -12,8 +12,8 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await page.locator('main a[href^="/topics/"] h3').count(), 9, 'Home must show nine topic cards');
     const homeTableMatch = bodyText.match(/All (\d+) tables/);
     assert.ok(
-      homeTableMatch && Number(homeTableMatch[1]) >= 91,
-      `Home must count the data library (>= 91 tables), got: ${homeTableMatch?.[0] ?? 'missing'}`,
+      homeTableMatch && Number(homeTableMatch[1]) >= 90,
+      `Home must count the data library (>= 90 tables), got: ${homeTableMatch?.[0] ?? 'missing'}`,
     );
 
     // The map shows one measure at a time. A state without a number is marked, not colored as low.
@@ -22,14 +22,14 @@ test('E2E 1: Home page shows nine topics and the data layers, and the records to
     assert.equal(await page.locator('main a.state-tile').count(), 51, 'The map must link 50 states and D.C.');
     assert.equal(await alaska.getAttribute('aria-label'), 'Alaska: 1.76%', 'Alaska files one statewide row');
     const alabama = await page.locator('main a.state-tile[href="/places/al"]').getAttribute('aria-label');
-    assert.equal(alabama, 'Alabama: Not reported');
+    assert.equal(alabama, 'Alabama: Not reported in full', 'Its counties filed the rejected mail ballots, but not the ones sent back');
     const [plain, hatched] = await page
       .locator('main a.state-tile[href="/places/al"], main a.state-tile[href="/places/vt"]')
       .evaluateAll((tiles) => tiles.map((t) => getComputedStyle(t).backgroundImage));
     assert.ok(hatched!.includes('gradient') && plain === 'none', 'Only a state without a number is hatched');
     const rejected = await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label');
     await page.locator('#home-map-measure').selectOption('turnout_rate');
-    await page.locator('main a.state-tile[href="/places/al"]:not([aria-label*="Not reported"])').waitFor({ timeout: 10_000 });
+    await page.locator('main a.state-tile[href="/places/al"][aria-label$="%"]').waitFor({ timeout: 10_000 });
     assert.notEqual(await page.locator('main a.state-tile[href="/places/tx"]').getAttribute('aria-label'), rejected);
 
     await page.getByRole('button', { name: 'Show as a list' }).click();
@@ -235,7 +235,11 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     // Wait Times
     await page.goto(`${BASE_URL}/wait-times`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1', { timeout: 15_000 });
-    assert.ok((await page.locator('body').innerText()).includes('3,144'), 'Wait times page must show 3,144 counties');
+    // Only counties with enough answers of their own are compared, so most of the 3,144 are not among them.
+    const compared = (await page.locator('body').innerText()).match(/longest averages among the ([\d,]+) where at least 30 voters answered/);
+    assert.ok(compared, 'Wait times page must say how many counties it compares');
+    const comparedCounties = Number(compared[1]!.replace(',', ''));
+    assert.ok(comparedCounties > 0 && comparedCounties < 1000, `Only some counties have 30 answers, got ${compared[1]}`);
 
     // The data library lists every table and narrows by layer
     await page.goto(`${BASE_URL}/data`, { waitUntil: 'domcontentloaded' });
@@ -244,7 +248,7 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     const headerMatch = (await page.locator('main header').innerText()).match(/All (\d+) tables/);
     assert.ok(headerMatch, 'Data library header must show total table count');
     const totalTables = Number(headerMatch[1]);
-    assert.ok(totalTables >= 91, `Expected at least 91 catalog tables, got ${totalTables}`);
+    assert.ok(totalTables >= 90, `Expected at least 90 catalog tables, got ${totalTables}`);
     assert.equal(await tables.count(), totalTables);
 
     const readyButton = page.getByRole('button', { name: /Ready to use/i });
@@ -437,7 +441,7 @@ test('E2E 13: Statistical-county rollups, Milwaukee multi-county VCU caveats, Ex
     await page.waitForSelector('#county-vcus-heading', { timeout: 15_000 });
     const mkeText = await page.locator('main').innerText();
     assert.match(mkeText, /City of Milwaukee/i);
-    assert.match(mkeText, /Multi-county city/i);
+    assert.match(mkeText, /Crosses county lines/i);
 
     // Explore -> Cities and towns filters by place name & state
     await page.goto(`${BASE_URL}/explore?level=town&measure=mail_rejection_rate&state=MA&q=Boston`, {

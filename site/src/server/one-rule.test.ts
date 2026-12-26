@@ -51,14 +51,24 @@ test("every state rate is the sum of its usable offices, with both counts from t
   assert.ok(checked > 2_500, String(checked));
 });
 
+test('a total that is known to be wrong says nothing about its parts', () => {
+  // Louisiana's parishes gave 0 voters taken off the list in 2006, next to thousands taken off for not voting.
+  const parish = { registered: 1000, removed: 0, removedNotVoting: 40 };
+  assert.equal(whyUnusable(parish, 'nonvoting_removal_rate'), 'mismatch');
+  assert.equal(whyUnusable(parish, 'nonvoting_removal_rate', new Set(['removed'] as const)), null);
+  assert.equal(whyUnusable({ ...parish, removed: null }, 'nonvoting_removal_rate'), null);
+});
+
 test('a state counts exactly the counties whose own pages show the rate', () => {
   let checked = 0;
   for (const { year, abbr, where } of everyStateYear()) {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     const counties = (store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr);
     // Offices that cross county lines, or whose numbers only traded rows, are in the state's rate and in no county's.
-    if (!counties.length || offices.some((o) => !o.countyFips || o.held.size > 0) || counties.some((c) => c.heldBack)) continue;
+    if (!counties.length || offices.some((o) => !o.countyFips)) continue;
     for (const key of RATE_KEYS) {
+      const { uses } = RATES[key];
+      if (offices.some((o) => uses.some((count) => o.held.has(count))) || counties.some((c) => c.heldBack?.counts.some((count) => uses.includes(count)))) continue;
       const m = computeStateMetric(store, abbr, year, key);
       const own = counties.map((c) => getMetricFromCounty(c, key));
       if (m.value === null || own.some((c) => c.value === null && c.coverage > 0)) continue;
@@ -68,7 +78,7 @@ test('a state counts exactly the counties whose own pages show the rate', () => 
     }
   }
   // Mail counts that mix in early voters are left out, so some states have no mail rate to compare.
-  assert.ok(checked > 1_400, String(checked));
+  assert.ok(checked > 2_000, String(checked));
 });
 
 test('a number that an office sent in is never called "not reported"', () => {
@@ -76,10 +86,16 @@ test('a number that an office sent in is never called "not reported"', () => {
     const offices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
     for (const key of RATE_KEYS) {
       if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
-      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole]);
+      const sent = offices.filter((o) => o[RATES[key].part] != null && o[RATES[key].whole] !== 0);
       assert.equal(sent.length, 0, `${where} ${key}`);
     }
   }
+});
+
+test('where only the number that a rate divides by is missing, the page shows the other one', async () => {
+  const alabama = (await getStateDetail('AL', 2024))!.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.equal(alabama.formattedValue, 'Not reported in full');
+  assert.match(alabama.plainSentence, /^We have a count of rejected mail ballots in Alabama in 2024 \([\d,]+\), but no usable count of mail ballots sent back\./);
 });
 
 test('states that file one report have state rates', async () => {
@@ -89,6 +105,20 @@ test('states that file one report have state rates', async () => {
   assert.ok(computeStateMetric(store, 'NY', 2008, 'mail_rejection_rate').value !== null);
   const alaska = (await getStateDetail('AK', 2024))!;
   assert.match(alaska.measures.find((m) => m.key === 'voters_per_pollworker')!.plainSentence, /worked out from county reports/);
+});
+
+test('a state is not said to have sent no poll workers when its offices did', async () => {
+  for (const { year, abbr, where } of everyStateYear()) {
+    const key = 'voters_per_pollworker';
+    if (computeStateMetric(store, abbr, year, key).missing !== 'not_reported') continue;
+    const [counties, towns] = [(store.countiesByYear.get(year) ?? []).filter((c) => c.stateAbbr === abbr), store.vcuByStateYear.get(`${year}:${abbr}`) ?? []];
+    // Places where almost everyone votes by mail take nothing away from the state's number.
+    for (const c of counties) assert.match(getMetricFromCounty(c, key).missing!, /not_reported|none_to_count/, `${where} ${c.fips}`);
+    for (const v of towns) assert.match(getMetricFromVcu(v, key).missing!, /not_reported|none_to_count/, `${where} ${v.canonicalGeoId}`);
+  }
+  const mississippi = (await getStateDetail('MS', 2022))!.measures.find((m) => m.key === 'voters_per_pollworker')!;
+  assert.equal(mississippi.formattedValue, 'Not a real count');
+  assert.match(mississippi.plainSentence, /seem to be worked out/);
 });
 
 test('D.C. has one county, and both pages show the same rates', () => {
@@ -190,7 +220,8 @@ test("a county lists its own reporting errors, not another county's, and names a
   assert.doesNotMatch(JSON.stringify(pierce.errata), /Trempealeau/);
   assert.equal(pierce.turnoutTotal, null);
   assert.match(pierce.heldBack!.note, /at least one town in Pierce County/);
-  assert.match(JSON.stringify((await getCountyDetail('55121', 2024))!.errata), /Trempealeau/);
+  assert.doesNotMatch(JSON.stringify(pierce.inconsistent), /Trempealeau/);
+  assert.match(JSON.stringify((await getCountyDetail('55121', 2024))!.inconsistent!.reasons), /Trempealeau/);
   assert.match((await getCountyDetail('23003', 2016))!.unknowns!.join(' '), /total of ballots cast leaves out Connor Twp, which sent no usable number/);
 });
 

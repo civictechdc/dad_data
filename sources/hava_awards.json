@@ -26,7 +26,7 @@
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.place_of_performance_state_code"},
         {"name": "recipient_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office that got the grant."},
         {"name": "program_number", "logicalType": "string", "logicalTypeOptions": {"pattern": "^90\\.40[14]$"}, "physicalType": "Utf8", "description": "90.401 for payments to meet federal election standards. 90.404 for election security and pandemic grants.", "required": true, "transformLogic": "raw.cfda_number"},
-        {"name": "award_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars granted."},
+        {"name": "award_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars granted so far, over the whole life of the grant. `hava_payments` has the money by year."},
         {"name": "start_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day the grant started, as year-month-day."},
         {"name": "end_date", "logicalType": "string", "physicalType": "Utf8", "description": "The day it ends, as year-month-day. Empty when none was reported."},
         {"name": "for_pandemic", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the grant was for holding the 2020 election during the pandemic.", "required": true, "transformLogic": "regexp_like(upper(raw.award_id || ' ' || coalesce(raw.description, '')), 'COVID|CARES|CORONAVIRUS')"},

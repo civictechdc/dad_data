@@ -1,0 +1,140 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_sums",
+  "version": "1.0.0",
+  "name": "Survey totals that don't equal their parts where the state's sum is right",
+  "status": "active",
+  "description": {
+    "purpose": "Each total in the federal election survey that isn't the sum of its parts, in a state where the differences cancel out. That happens when places have each other's number for the total or for one part, so the rule finds numbers on the wrong row, and our own corrections that moved one number and not the ones that belong with it.",
+    "limitations": "Says nothing about a state that didn't give the parts, or whose totals miss for another reason too."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_sums",
+      "name": "survey_sums",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_sums.sql",
+            "from": [
+              "survey_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "totals_keep_their_parts",
+          "description": "No state has totals that miss their parts by 20 or more and cancel out. That means places have each other's numbers.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, total, number, parts_added FROM ${object} WHERE NOT answered AND largest_difference >= 20) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "total",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the total.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "parts",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The names of the parts, as a pattern.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name, as the survey spells it."
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The total, as filed.",
+          "required": true
+        },
+        {
+          "name": "parts_added",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The sum of the parts, as filed.",
+          "required": true
+        },
+        {
+          "name": "largest_difference",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The largest difference in the state for this total.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the two differ.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 -- One row per office and rate: the two counts behind it. `since` is the first year of the question.
 -- A share can't be over 1. A ratio can.
-SELECT "Year", "State_Abbr", county_fips_2022, regist_tot, turnout_tot,
+SELECT "Year", "State_Abbr", county_fips_2022, voters,
        pair['topic'] AS topic, pair['rate'] AS rate, pair['part'] AS part, pair['whole'] AS whole,
        pair['is_ratio'] AS is_ratio
 FROM (

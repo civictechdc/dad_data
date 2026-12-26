@@ -6,8 +6,8 @@
   "name": "Federal election grants by state and year, from October 2007",
   "status": "active",
   "description": {
-    "purpose": "How much each state and territory got from the Election Assistance Commission in grants that started each year.",
-    "limitations": "A state and year with no new grant has no row. Leaves out one 2020 pandemic grant to Minnesota, for $5.8 million, that was reported with no start date."
+    "purpose": "How much money the Election Assistance Commission added to the grants of each state and territory each year.",
+    "limitations": "A state and year with no money added has no row. Money sent back later is not taken off: states sent back much of the 2020 pandemic money in 2021 and 2022."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.usaspending.gov/"}],
   "schema": [
@@ -16,14 +16,14 @@
       "name": "hava_grants_state_year",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "hava_grants_state_year.sql", "from": ["hava_awards"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "hava_grants_state_year.sql", "from": ["hava_payments"]}}],
       "properties": [
-        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The calendar year the grants started."},
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1, "description": "The calendar year the money was added."},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
-        {"name": "award_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Grants."},
-        {"name": "total_award_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars granted."},
+        {"name": "award_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Grants that got money."},
+        {"name": "total_award_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars added."},
         {"name": "hava_90_401_award_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Grants to meet federal election standards."},
-        {"name": "hava_90_401_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars granted to meet federal election standards."},
+        {"name": "hava_90_401_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars added to meet federal election standards."},
         {"name": "hava_90_404_award_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Election security and pandemic grants."},
         {"name": "hava_90_404_amount", "logicalType": "number", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Float64", "description": "Dollars in election security and pandemic grants."},
         {"name": "covid_cares_award_count", "logicalType": "integer", "logicalTypeOptions": {"minimum": 0}, "physicalType": "Int64", "description": "Pandemic grants."},

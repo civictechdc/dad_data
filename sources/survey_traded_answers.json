@@ -1,0 +1,176 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_traded_answers",
+  "version": "1.0.0",
+  "name": "Two answers of one office that look traded",
+  "status": "active",
+  "description": {
+    "purpose": "Each pair of questions where one office's two numbers are both far from its other years, and each fits the other question. In 2010 six Colorado counties gave the voters taken off the list for not voting under another reason. `survey_traded_questions` does the same for whole states.",
+    "limitations": "A single pair proves little: questions from two different sections, which can't have traded, look traded about half as often. Only two kinds are therefore held to be mistakes: the same pair in three offices of a state, and numbers at least five times as far off as usual that fit the other question closely. Leaves out zeros, numbers that a correction marks as wrong, and offices with fewer than three surveys."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_traded_answers",
+      "name": "survey_traded_answers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_traded_answers.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "answers_have_not_traded",
+          "description": "No office gave two answers under each other's question. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, number, usual_number, other_question, other_number, other_usual_number FROM ${object} WHERE traded AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name as filed.",
+          "required": true
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question that it seems to have traded with.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number filed for the question.",
+          "required": true
+        },
+        {
+          "name": "other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The number filed for the other question.",
+          "required": true
+        },
+        {
+          "name": "usual_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the office would have filed for the question, going by its other years and the state's typical office that year.",
+          "required": true
+        },
+        {
+          "name": "other_usual_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same for the other question.",
+          "required": true
+        },
+        {
+          "name": "own_miss",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How far the closer of the two numbers is from its usual one. 1 is the usual distance in that state.",
+          "required": true
+        },
+        {
+          "name": "traded_miss",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same for the numbers traded, for the one that fits worse.",
+          "required": true
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices of the state look the same way for these two questions that year.",
+          "required": true
+        },
+        {
+          "name": "traded",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Three or more offices, or numbers this far off that fit the other question this well.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "`survey_answers` has the reason why the numbers are right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

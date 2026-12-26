@@ -19,17 +19,9 @@ WITH county_lookup AS (
          g.county IS NOT NULL AS is_only_ranked
   FROM ballots_by_contest b
   LEFT JOIN (SELECT DISTINCT "Year", county FROM nyc_ballots) g ON g."Year" = b."Year" AND g.county = b.county
-  UNION ALL SELECT 'clark_nv_cvr', 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false FROM clark_nv_ballots
   UNION ALL
-  -- The state file repeats Clark County, sometimes with its mail ballots alone.
-  SELECT 'nv_2026g_cvr', 'county', n."Year", n."State_Abbr", n.county, ballots, under, over, residual, NULL, false
-  FROM (
-    SELECT *, count(ballot_type) OVER (PARTITION BY "Year", county) > 0
-              AND count(CASE WHEN code(ballot_type) NOT IN ('mail', 'absentee', 'mail-in') THEN 1 END) OVER (PARTITION BY "Year", county) = 0 AS is_mail_only
-    FROM nv_ballots
-  ) n
-  LEFT ANTI JOIN (SELECT DISTINCT "Year", county FROM clark_nv_ballots) c ON c."Year" = n."Year" AND c.county = n.county
-  WHERE NOT (n.county = '32003' AND is_mail_only)
+  SELECT CASE county WHEN '32003' THEN 'clark_nv_cvr' ELSE 'nv_2026g_cvr' END, 'county', "Year", "State_Abbr", county, ballots, under, over, residual, NULL, false
+  FROM nv_ballots
   UNION ALL SELECT 'nyc_ed_cvr', 'county', "Year", "State_Abbr", county, ballots, NULL, NULL, residual, NULL, false FROM nyc_ballots
   UNION ALL
   SELECT 'kuriwaki_2020', CASE WHEN k.county IS NULL AND code(k.county_name) = 'statewide' THEN 'state' ELSE 'county' END, k."Year", k."State_Abbr",

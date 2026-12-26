@@ -28,6 +28,7 @@ function summarize(d: CatalogDatasetMeta): TableSummary {
     rows: d.rows,
     sizeBytes: d.sizeBytes,
     columnCount: d.columns.length,
+    publishers: d.publishers.map((p) => p.name),
   };
 }
 
@@ -36,7 +37,15 @@ function byLayer(a: TableSummary, b: TableSummary): number {
     const i = LAYER_ORDER.findIndex((l) => l === t.layer);
     return i < 0 ? LAYER_ORDER.length : i;
   };
-  return rank(a) - rank(b) || a.alias.localeCompare(b.alias);
+  return rank(a) - rank(b) || a.name.localeCompare(b.name);
+}
+
+/** Splits a long note into its sentences, so a page can list them. "U.S. Census" and "Smith v. Jones" stay whole. */
+export function sentences(text: string): string[] {
+  return text
+    .split(/(?<!\b(?:[A-Z]|vs|v|al|e\.g|i\.e|No|St|Inc|approx))\.\s+(?=[A-Z0-9(])/)
+    .map((s) => s.trim().replace(/\.?$/, '.'))
+    .filter((s) => s !== '.');
 }
 
 /** A layer's most-described tables by size, so the examples follow the catalog. */
@@ -82,7 +91,17 @@ export function buildTableDetail(catalog: DdkCatalogState, alias: string): Table
   return {
     ...summarize(d),
     releaseId: catalog.activeReleaseId,
-    limitations: d.limitations,
+    rowMeaning: d.rowMeaning,
+    warnings: d.warnings,
+    technicalNotes: sentences(d.technicalNotes),
+    sources: d.publishers,
+    madeFrom: d.madeFrom.flatMap((from) => {
+      const table = catalog.datasets.find((x) => x.alias === from);
+      return table ? [{ alias: from, name: table.name }] : [];
+    }),
+    geography: d.geography,
+    years: d.years,
+    citation: d.citation,
     origin: ORIGIN_LABELS[d.origin] ?? '',
     columns: d.columnDetails,
     hasLicenseColumn: d.columns.some((c) => /^(data|(\w+_)?source)_license$/.test(c)),

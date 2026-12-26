@@ -57,7 +57,7 @@ export function moveTownsToOwnCounty(moved: MovedTown[], counties: Map<string, C
     // The town rows don't carry these counts, so the county's can't be put right here.
     c.registActv = c.removMoved = c.removDeath = c.confNotcTot = null;
     c.mailRejLate = c.mailRejNoSig = c.mailRejMismatch = c.mailRejReasons = null;
-    c.electionDayVoters = c.votersPerPollworker = c.pollingPlaces = c.siteLoadSpikePct = null;
+    c.electionDayVoters = c.earlyVoters = c.votersPerPollworker = c.pollingPlaces = c.siteLoadSpikePct = null;
     c.dropboxes = null;
     c.townsMovedNote =
       "The federal survey lists Old Town and Old Orchard Beach under each other's codes. We put each town back in its own county. Until the source tables do the same, we leave out this county's numbers on polling places, poll workers, drop boxes and why mail ballots were rejected.";

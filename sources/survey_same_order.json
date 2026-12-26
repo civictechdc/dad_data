@@ -1,0 +1,136 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_same_order",
+  "version": "1.0.0",
+  "name": "Survey questions whose large offices became small",
+  "status": "active",
+  "description": {
+    "purpose": "Each question and section, by state and year, where the large offices are hardly the large ones of its other years. That happens when a list is sorted another way than the names next to it.",
+    "limitations": "Needs 20 offices and three other years. A question that jumps around in every year is left out by the rule."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_same_order",
+      "name": "survey_same_order",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_same_order.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "offices_keep_their_order",
+          "description": "In every question and section, the offices with large numbers are the ones that have large numbers in other years.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", list, kind, offices, agrees, usually FROM ${object} WHERE NOT answered AND ((kind = 'question' AND agrees < 0.3 AND usually >= 0.85 AND lowest_other >= 0.75) OR (kind = 'section' AND agrees < 0.3 AND usually >= 0.75 AND lowest_other >= 0.5))) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "list",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question, or the section.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "kind",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`question` or `section`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices were compared.",
+          "required": true
+        },
+        {
+          "name": "agrees",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The correlation of the offices' numbers with their usual ones: 1 if they are in line, 0 if not at all.",
+          "required": true
+        },
+        {
+          "name": "usually",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The middle of the same in the other years.",
+          "required": true
+        },
+        {
+          "name": "lowest_other",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The lowest of the same in the other years.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:election_court_cases",
+  "version": "1.0.0",
+  "name": "Supreme Court election cases that a search by name misses",
+  "status": "active",
+  "description": {
+    "purpose": "Names urgent requests to the Supreme Court about elections that have no election word in the parties' names, and gives the state of cases whose names don't show it.",
+    "limitations": "Chosen by reading the Court's orders since 1993. It covers well-known cases on voting rules, district maps and getting on the ballot, and may miss others."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/election_court_cases.csv"}],
+  "servers": [
+    {"server": "list", "type": "local", "path": "sources/election_court_cases.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}
+  ],
+  "schema": [
+    {
+      "id": "election_court_cases",
+      "name": "election_court_cases",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "properties": [
+        {"name": "docket_number", "logicalType": "string", "physicalType": "Utf8", "description": "The Supreme Court's number for the case.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_abbr"},
+        {"name": "case_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name of the case.", "required": true}
+      ]
+    }
+  ]
+}

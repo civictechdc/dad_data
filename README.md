@@ -4,6 +4,16 @@ Election data tables built from contracts, SQL and settings.
 
 Tables that use only the federal election survey (EAVS) are built in [eavs_clc](https://github.com/mikewolfd/eavs_clc). Tables that use any other source belong here.
 
+## Show the data, and show where it is inconsistent
+
+This rule comes before every other one here, for the tables and the website alike.
+
+1. **Show what was filed.** A number that conflicts with another record stays visible as its source has it, marked as inconsistent, next to what it conflicts with and why. An empty cell means that the source has no number. It never means that we took one out.
+2. **Normalize freely, and never change a value without explaining it.** Writing the same thing the same way is fine: a county's code, a state's name, a dash read as empty. Anything that gives a reader another value than the source has is a change: a corrected number, one moved to another row, a 0 read as no answer. Each change needs the value as filed, the new one, the reason and the evidence, where a reader can see them.
+3. **Don't build on an inconsistent number.** It stays out of rates, totals, rankings and findings, and the page or table says so.
+
+The website shows an inconsistent number on the page of its place. The page also lists the numbers we changed that it uses, with the number in the government's file, ours and the reason. The answer tables leave its cell empty, so that nobody adds it up by mistake, and `survey_inconsistent_numbers` lists every one as it was filed, with the evidence. That table is built from `corrections.csv` and `upstream_errata.csv`. `survey_changed_values` lists every number in the survey table that isn't what the government's file has on that row, with both numbers and the reason. eavs_clc makes it by comparing the two files, so no change is left out. `survey_unanswered_numbers` lists every number that `jurisdictions.sql` reads as no answer, such as a 0 that a whole state gave, with the reason. It is made by comparing the two tables, and the build stops at a number without a reason. `survey_unusual_numbers` lists the numbers that are far from the same office's other surveys, but that nothing shows to be wrong. It also has the numbers of `answers/assets/doubtful_numbers.csv`, which the reviews read one by one and couldn't settle. We don't take them out of any other table, and the website labels them "Unusual, not proven wrong". `answers/assets/check_tests.csv` holds the results of tests of the survey checks: the date, how many mistakes were planted in a copy of the survey, and how many the checks caught. The website shows the newest line with its date. Add a line only for the checks that are on `main`. The file is empty until the first such test.
+
 ## How a table is made
 
 1. A **contract** in `sources/` describes one source: where its files are, how to open them, and each column's meaning and SQL. It is an [ODCS](https://github.com/bitol-io/open-data-contract-standard) file, so the documentation is the thing that runs.
@@ -13,7 +23,7 @@ Tables that use only the federal election survey (EAVS) are built in [eavs_clc](
 5. The rules in the contract, such as a required column, a unique key or a rate between 0 and 1, are checked on every build. If one breaks, or a file is empty, the build stops, writes no catalog and moves its tables to `out/failed/`.
 6. `ddk run` writes the catalog, which names the job that made each table and every rule it passed.
 
-The 27 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
+The 30 **answer tables**, such as mail ballots, combine many sources. Their SQL is in `answers/`, and `answers.py` runs it as one DocSpec job. It uses one thread (`answers/limits.json`), so rows are always added up in the same order and two builds give the same bytes.
 
 ## Run it
 
@@ -33,7 +43,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 - **Columns that many tables share**, such as the county code, are described once in `shared/`, with the rules for their values. Link to them.
 - **A column with no SQL** is read from the raw column of the same name. Raw names are lowercase with underscores, and `%` becomes `percent`.
-- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats. A dash, `NA` or `N/A` is empty. Any other text that isn't a number, a percent or a yes or no stops the build, so a changed file can't turn into blanks. List a publisher's own words for "no answer" in the read setting `"missing"`, and use `is_number` to pick a table's rows out of other text.
+- **`number`, `whole`, `measure`, `percent`, `dollars`, `margin`, `share`, `portion`, `yes`, `election_day`, `state_in` and `county_key`** are shared calculations in `functions/`. Look there before writing SQL that repeats. A dash, `NA` or `N/A` is empty. Any other text that isn't a number, a percent or a yes or no stops the build, so a changed file can't turn into blanks. List a publisher's own words for "no answer" in the read setting `"missing"`, and use `is_number` to pick a table's rows out of other text.
 - **How many places a file must have** is a rule in its contract: `rowCount` for a file about fixed years, or a query that names each year without all of a state's counties.
 - **A column that some of a table's files don't have** must be named in those files' read setting `"absent"`. Otherwise a renamed column stops the build. A file that lists its `"columns"` doesn't need it.
 - **County names** become Census codes with `"join": {"county": {"state": "PA", "name": "raw.COLUMN"}}`. A name that matches no county stops the build when the contract requires the code.
@@ -52,7 +62,7 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 - **A public service that answers with JSON** uses the format `json`, with `"rows"` for the part of the answer that holds the records. A name with dots, such as `area.features`, leads to a part inside another part. A map server's table uses `arcgis`, with a `"where"`. A site built on JSON:API, such as eac.gov, uses `jsonapi`: a column that points to another record, such as a maker, holds that record's title. A site that needs a form filled in takes its answers in `"form"`. Answers that come in pages need `"next"`, the part that holds the next page's address. A file with a record on each line needs `"lines": true`.
 - **An XML file**, such as a tax return, uses the format `xml`. `"rows"` is the name of the part that holds one record, and `"columns"` are the parts to read, with dots as above.
 - **A Socrata table**, such as those on data.ny.gov, needs `"group"`, so that the publisher adds up its rows before sending them. `"totals"` names the sums to ask for. `"search": {"COLUMN": "LIST.csv"}` asks only for rows that hold any of the `words` on a list in `sources/`, such as `election_companies.csv`.
-- **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`. For ballots that rank candidates, `ranked_votes` counts how many hold the same choices in the same order, from the same system's JSON files.
+- **Cast vote records from a Dominion voting system** use the format `cast_votes`. The reader adds them up, so no single ballot is kept. `"columns"` names what else to count by, such as `CountingGroup`. Records from an ES&S system use `cast_choices`, which gives the same table. For ballots that rank candidates, `ranked_votes` counts how many hold the same choices in the same order, from the same system's JSON files.
 - **A csv file whose quote marks are part of its text**, not marks around a value, needs `"quote": false`.
 - **A csv file with a few broken rows** can say how many may be left out, in `"bad_rows"`.
 - **Two tables on one sheet** are read as two servers. `"last_row"` stops the first one.
@@ -68,11 +78,12 @@ Copy a file in `sources/`, change it, and add it to `project.ddk.json` and `sour
 
 ## Numbers that look wrong
 
-Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday, and `survey_parts` for counts far larger than the total they belong to. `quality` in each contract holds the rules.
+Some mistakes only show next to other rows: a count that doesn't fit the years around it, a missing county, or a town under another town's code. A contract can hold a rule that lists such rows, and `ddk run` stops and names each one. The rule is a standard SQL check of the [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard/blob/main/docs/data-quality.md) that counts the rows, so other tools can run it too. Its `wrongRows` entry names the other tables it reads. `survey_places` does this for the federal election survey, every Monday. So do `survey_parts`, for counts far larger than the total they belong to, `survey_two_answers`, for states that give one number for two questions, `survey_copied_answers`, for two rows with the same answers, `survey_contradictions`, for answers of one office that can't all be right, `survey_totals`, for state and county totals that wrong counts are still part of, `survey_differences`, for counts that differ from the file published for that year's election and aren't in the list of changed values, `survey_sums`, for totals that miss their parts by amounts that cancel out over a state, and three that look for numbers on another office's row in all 435 questions: `survey_slipped_rows`, for runs of offices, `survey_traded_rows`, for two offices, and `survey_mixed_lists`, for a list by name pasted next to a list by code, and `survey_traded_questions`, for two questions with each other's numbers. `survey_odd_offices` finds numbers that one office can't have, `survey_odd_states` numbers that aren't from their year, and `survey_same_order` lists sorted another way than their names. `survey_moved_lists` checks our own work: numbers that we moved must fit their offices better than the filed ones. `survey_own_sums` lists totals that don't fit the parts of the same office, `survey_filed_again` questions that a state answered with an earlier survey's numbers, and `survey_traded_answers` pairs of answers that a few offices gave under each other's question. `survey_proven_totals` checks our marks: a mark on a total and its parts may not name the number that the office's other answers or years prove right. `quality` in each contract holds the rules.
 
 Each row it names needs an answer:
 
-- **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then leaves it out.
+- **The number is wrong.** Add it to `answers/assets/corrections.csv`, with a line in `upstream_errata.csv` that says which places it is about and what it marks. The website then shows it as filed, marked as inconsistent, with the evidence for that place, and the tables keep it out of rates and totals. Write the evidence as one general sentence, then `Place (what was filed, what it conflicts with)` for each place, separated by semicolons, so that each page can show its own part. The column `basis` says how sure we are: `contradiction` when the filed numbers can't all be right, such as more ballots counted than came back, and `judgment` when we judge the number to be wrong, such as one far from the office's other years. The website tells readers when a mark is our judgment. If one number can't be larger than another, add the pair to `sources/survey_limits.csv`, and every office and state is checked for it.
+- **The federal file lost the number**, because another place's sits on its row. Add a line in `upstream_errata.csv` with the mark `answers_lost`. The scorecards then don't count it as left out.
 - **The number is right**, or is settled some other way. Add a line with the reason to `sources/survey_answers.csv`.
 
 ## Privacy
@@ -153,13 +164,16 @@ uv run python publish.py --replace timeseries.parquet   # also correct a table m
 uv run python publish.py --restore ID   # make an earlier release live again
 ```
 
-Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over with their files, and `wording.json` gives them plain names. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
+Each release is the live catalog with the tables in `out/answers` put in their place. Tables made elsewhere, such as the survey tables from eavs_clc, are carried over with their files, and `wording.json` gives them plain names. For every table, `wording.json` also holds the warnings that visitors read and the publishers it was made from, and `publishers.json` holds each publisher's address and license. Our own work on the tables that we compile, those built here or made from several sources, is under CC BY 4.0 (`own` in `publishers.json`). Each source's own terms still apply to its data. `columns.json` describes the columns whose contract says nothing about them. A column that neither the publisher nor our own code explains stays without a description. The website shows this text from the catalog and has none of its own, so a new table needs an entry. `retired` in `catalog.json` lists the tables that we stopped publishing, and why. A new release leaves them out, but their files stay online. A changed file gets a new address, so earlier releases keep working. Before the switch, every file is checked against its contract and read back. The switch stops if someone else published in the meantime.
 
-A release stops, in a rehearsal too, in three cases:
+`plain_words.json` turns descriptions that were written for analysts into plain words. It lists each old text with the new one, so a description that you change in a contract is published as you wrote it. Under `columns` are the columns that need a text of their own, because they share an old text that means something else elsewhere.
+
+A release stops, in a rehearsal too, in four cases:
 
 - **The tables aren't from a finished build of this version.** When every table is built from every source and passes the rules, `answers.py` leaves `out/answers/finished.json` beside them, with their checksums and one of the code that made them. Copy it along when you move the tables.
 - **A rule names a wrong row.** The rules run again on the files about to be published.
-- **Any value differs from the live table.** Two builds of the same sources give the same numbers, so a difference is a correction or a mistake. The stop names each column, state and year with changed values, and says which of them lost a state, went blank or moved an average by over 20%. Tables made elsewhere get only those last checks. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "accept": [{"rule": "IMPACT-DATA-CHANGED", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives the checksum. Leave out `group` or `column` to cover all of them. Reasons count only for that live file, so clear them after publishing.
+- **The survey file is new and its rules haven't passed.** To replace `timeseries` or `eavs_geo_bridge`, first run `ddk run` for the `survey_` tables on that file, as `.github/workflows/survey.yml` does. `out/data` then holds what the release looks for.
+- **Any value differs from the live table.** Two builds of the same sources give the same numbers, so a difference is a correction or a mistake. The stop names each column, state and year with changed values, and says which of them lost a state, went blank or moved an average by over 20%. Tables made elsewhere get only those last checks. If the change is meant, give its reason in `expected_changes.json`, in the form that `ddk compare --accept` reads: `{"TABLE": {"base": "SHA-256 of the live file", "file": "SHA-256 of the new one", "accept": [{"rule": "IMPACT-DATA-CHANGED", "column": "...", "group": {"State_Abbr": "GA", "Year": 2008}, "reason": "..."}]}}`. The message gives both checksums. Leave out `group` to cover every state and year. Reasons count only for those two files. After another build, read the changes again before you write its checksum, and clear the reasons after publishing.
 
 The rehearsal leaves the whole release in `out/rehearsal`. `--publish` and `--restore` need the storage keys named at the top of `publish.py`. `catalog.json` holds the addresses.
 
@@ -183,7 +197,7 @@ Each has its own README, settings and tests.
 
 ## Known wrong survey numbers
 
-`answers/assets/corrections.csv` lists survey numbers that can't be right. To leave one out, add a line there. The tables and the website read the same file. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
+`answers/assets/corrections.csv` lists survey numbers that conflict with other records. To mark one, add a line there. The tables and the website read the same file. `jurisdictions` keeps the listed numbers as filed and marks them, so read the table that fits what you are adding up:
 
 - `town_offices` for one office
 - `county_rows` for a county
@@ -191,8 +205,18 @@ Each has its own README, settings and tests.
 
 They differ because two towns' swapped numbers are wrong for each town but still add up for the county.
 
+A total is empty when offices with over a tenth of the county's or state's voters gave no answer. A Wisconsin city that crosses a county line counts in the county where most of its people live, which `sources/split_cities.sql` works out from the Census.
+
+`answers/assets/table_corrections.csv` fixes values in other tables, such as a voting law, each with a source. A line names the table, the rows, the wrong value and the right one, and the build stops when no row needs it any more. The website has its own `site/src/data/table_corrections.csv`, only for tables that aren't built here.
+
 One rule covers what no list could: zero ballots from a place with 30 or more registered voters is an unanswered question, so `jurisdictions` leaves it empty.
 
 ## Where Maine's townships are
 
 Maine reports absentee ballots for hundreds of townships that no survey row names. `answers/assets/maine_places.csv` gives the county of each one. It comes from the state's own map of [towns and townships](https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Town_and_Townships_Boundary_Polygons/FeatureServer/0) (`METWP24P`), read on 2026-12-23, plus six names from the U.S. Geological Survey's place names (`GNIS`).
+
+## License
+
+The code is copyright 2026 Civic Tech DC, under the [GNU Affero General Public License, version 3](LICENSE) only. You may use and change it. If you share a changed version, or run one as a website or service, you must offer its users your code under the same license. Parts that began in [eavs_clc](https://github.com/civictechdc/eavs_clc) also keep their [MIT notice](LICENSES/eavs_clc-MIT.txt).
+
+This is about the code. The tables we made are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): reuse them with credit to Civic Tech DC. Each source's own terms still apply to its data.

@@ -33,6 +33,7 @@ const PAGES = [
   '/explore',
   '/wait-times',
   '/how-we-know',
+  '/about',
   '/search?q=mail',
 ];
 
@@ -61,6 +62,28 @@ test('The browser tab shows the site icon, on inner pages too', async () => {
     assert.equal(res.status, 200, `${icon} is missing`);
     assert.match(res.headers.get('content-type') ?? '', /^image\//, `${icon} is not an image`);
   }
+});
+
+test('The about page writes a message for an AI assistant that holds the place\'s own numbers', async () => {
+  await withCleanPage(async (page) => {
+    await page.goto(`${BASE_URL}/about#ai`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#ai-state option[value="GA"]', { timeout: 20_000, state: 'attached' });
+    await page.locator('#ai-state').selectOption('GA');
+    const message = page.locator('#ai-message');
+    await message.waitFor({ timeout: 20_000 });
+    const read = () => message.evaluateAll((boxes) => (boxes[0] as HTMLTextAreaElement).value);
+    assert.match(await read(), /run in Georgia: .+\?/);
+
+    await page.waitForSelector('#ai-county option[value="13121"]', { timeout: 20_000, state: 'attached' });
+    await page.locator('#ai-county').selectOption('13121');
+    await page.waitForSelector('main a[href="/places/ga/13121"]', { timeout: 20_000 });
+    await page.locator('#ai-question').fill('Were mail ballots counted?');
+    const text = await read();
+    assert.match(text, /run in Fulton County, Georgia: Were mail ballots counted\?/);
+    assert.match(text, /Registered voters: [\d,]+/);
+    assert.match(text, /Mail ballots rejected: /);
+    assert.doesNotMatch(text, /undefined|NaN|\[object/);
+  });
 });
 
 /** Tables where a place that has its own page must be a link. */

@@ -26,7 +26,7 @@
         {"name": "not_available", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -99 (Data not available).", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "not_applicable", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -88 (Not applicable).", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "valid_skip", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -77 (Valid skip).", "logicalTypeOptions": {"minimum": 0}, "required": true},
-        {"name": "not_asked", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -66 (Not asked in cycle).", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "not_asked", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells coded -66 (Not asked in cycle), or whose answer the federal file lost.", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "negative_anomaly", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells with unexpected negative values outside sentinels.", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "blank", "logicalType": "integer", "physicalType": "Int64", "description": "Count of cells left blank or null in the source workbook.", "logicalTypeOptions": {"minimum": 0}, "required": true},
         {"name": "asked_cells", "logicalType": "integer", "physicalType": "Int64", "description": "Cells where the EAVS survey item was asked in that cycle.", "logicalTypeOptions": {"minimum": 0}, "required": true},

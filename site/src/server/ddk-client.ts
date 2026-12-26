@@ -1,16 +1,14 @@
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
-import { datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState } from './catalog.js';
+import { catalogRecords, datasetLayer, tableKey, type CatalogDatasetMeta, type DdkCatalogState, type RowChoice } from './catalog.js';
 import { correctionColumns, correctTable } from './table-corrections.js';
 
 const CURRENT_POINTER_URL = 'https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json';
 const DAD_BASE_URL = 'https://dad.spicygov.ai/';
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
-export interface LoadParquetOptions {
+export interface LoadParquetOptions extends RowChoice {
   optionalColumns?: string[];
-  /** Keep only this year's rows. The columns must include `Year`. */
-  year?: number;
 }
 
 type RawRow = Record<string, unknown>;
@@ -108,6 +106,7 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
       (catalog?.datasets ?? []).map((ds: Record<string, any>) => [String(ds.alias), ds]),
     );
 
+    const recordOf = catalogRecords(catalog);
     const datasets: CatalogDatasetMeta[] = [];
     for (const [alias, entry] of tableMap.entries()) {
       const meta = metaByAlias.get(alias);
@@ -129,7 +128,8 @@ export async function getDdkCatalog(): Promise<DdkCatalogState> {
         sizeBytes: entry.sizeBytes,
         columns: columnDetails.map((c) => c.name),
         columnDetails,
-        limitations: String(meta?.contract?.description?.limitations ?? ''),
+        rowMeaning: String(meta?.rowMeaning ?? ''),
+        ...recordOf(String(meta?.id ?? ''), alias, String(meta?.contract?.description?.limitations ?? '')),
         origin: String(meta?.origin ?? ''),
         subjects: Array.isArray(meta?.contract?.tags) ? meta.contract.tags.map(String) : [],
         files: filesByTable.get(alias) ?? [],
@@ -204,7 +204,7 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
   columns?: string[],
   options?: LoadParquetOptions,
 ): Promise<T[]> {
-  const cacheKey = tableKey(tableName, columns, options?.year);
+  const cacheKey = tableKey(tableName, columns, options);
   const cached = tableCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.rows as T[];
@@ -253,7 +253,10 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
       const allRows = safeColumns?.length
         ? read.map((r) => Object.fromEntries(safeColumns.map((c) => [c, r[c]])))
         : read;
-      const clean = options?.year === undefined ? allRows : allRows.filter((r) => Number(r.Year) === options.year);
+      const { year, questions } = options ?? {};
+      const clean = allRows.filter(
+        (r) => (year === undefined || Number(r.Year) === year) && (!questions || questions.includes(String(r.question))),
+      );
       const savedColumns =
         safeColumns && safeColumns.length > 0
           ? safeColumns

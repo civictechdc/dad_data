@@ -1,0 +1,157 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_own_sums",
+  "version": "1.0.0",
+  "name": "Survey totals that don't fit the same office's parts",
+  "status": "active",
+  "description": {
+    "purpose": "Each total that is at least a tenth and 20 away from the sum of the parts that the same office gives, in states where four in five offices add up exactly. In 2020 Chicago filed 19,100 rejected registration forms, but 191,000 by source.",
+    "limitations": "Leaves out offices with a part that `survey_corrections` already marks as wrong. A total can be right although it is above its parts when the office left a part blank: `part_is_blank` says so. Knows nothing of states where many offices don't add up."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_own_sums",
+      "name": "survey_own_sums",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_own_sums.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "totals_fit_their_parts",
+          "description": "No unmarked total is far from the sum of its parts, unless the office left a part blank that other offices of the state give. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, total, parts, number, parts_added FROM ${object} WHERE NOT part_is_blank AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "total",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the total.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "parts",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The questions that make up the total, as a pattern. Some totals have two lists of parts, such as by kind and by source.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The total as filed.",
+          "required": true
+        },
+        {
+          "name": "parts_added",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The sum of its parts. Voters in all-mail elections are left out where the sum fits better without them, since many offices file them as mail voters too.",
+          "required": true
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices of the state that give a total above 0 and at least one part that year.",
+          "required": true
+        },
+        {
+          "name": "offices_that_fit",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of them add up exactly.",
+          "required": true
+        },
+        {
+          "name": "part_is_blank",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the total is above the sum and the office left a part blank that at least one in ten offices of the state gives, or changes of address.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` gives a reason for the difference.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

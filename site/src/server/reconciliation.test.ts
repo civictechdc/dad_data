@@ -138,10 +138,12 @@ test('Invariant 2: Geographic universe parity (51 states & 3,144 non-territory c
   assert.equal(home.jurisdictionCount, 3144, `Home jurisdictionCount must be 3,144 (excluding 91 territory subdivisions), got ${home.jurisdictionCount}`);
 
   // Wait-time universe must match 100% identically across Home, WaitTimes, Explore (county & state), and Places
-  assert.equal(waitTimes.mrpSummary.countiesEstimated, 3144);
-  assert.equal(exploreWaitCounty.reportedCount, 3144, `Explore wait_minutes county count must match WaitTimes (3,144), got ${exploreWaitCounty.reportedCount}`);
+  assert.equal(exploreWaitCounty.totalMatched, 3144, `Explore must list all 3,144 counties, got ${exploreWaitCounty.totalMatched}`);
+  assert.ok(exploreWaitCounty.reportedCount > 2900 && waitTimes.pastWaits.countiesWithOwn < exploreWaitCounty.reportedCount);
   assert.equal(exploreWaitState.totalMatched, 51);
-  assert.equal(exploreWaitState.reportedCount, 51, `Explore wait_minutes state count must include all 51 states & D.C. (incl. AK), got ${exploreWaitState.reportedCount}`);
+  const statesShown = places.tileMap.states.filter((s) => s.value !== null).length;
+  assert.equal(exploreWaitState.reportedCount, statesShown, 'Explore and Places must show a wait time for the same states');
+  assert.ok(statesShown >= 45, `nearly every state has enough answers, got ${statesShown}`);
 
   // Alaska must appear consistently everywhere for wait_minutes
   assert.equal(akExplore.reportedCount, 30, 'Explore wait_minutes for AK must include all 30 boroughs');
@@ -255,22 +257,19 @@ test('Invariant 5: Statistical town-grouped county rollups are isolated from sin
   assert.ok(wi.vcuAvailable, 'WI must report vcuAvailable=true');
   const cityMke = mke.constituentVcus?.find((v) => v.canonicalGeoId === 'WI_53000');
   assert.ok(cityMke && cityMke.isMultiCountyVcu, 'Milwaukee County must surface multi-county City of Milwaukee');
-  assert.match((mke.unknowns ?? []).join(' '), /City of Milwaukee/i);
+  assert.match(mke.crossingCity!.name, /Milwaukee/i);
 });
 
-test('Invariant 6: Vermont 2024 keeps statewide rates intact via timeseries fallback while sub-state shift rows stay quarantined', async () => {
+test('Invariant 6: Vermont 2024 has a rate for the state and counts for its counties', async () => {
   const [vt, chittenden] = await Promise.all([
     getStateDetail('VT', 2024),
     getCountyDetail('50007', 2024),
   ]);
   assert.ok(vt && chittenden);
-  const mail = vt.measures.find((m) => m.key === 'mail_rejection_rate');
+  const rejection = vt.measures.find((m) => m.key === 'mail_rejection_rate')!;
+  assert.ok(rejection.value! > 0.001 && rejection.value! < 0.005, 'the towns whose mail counts fit each other');
   const purge = vt.measures.find((m) => m.key === 'purge_rate');
-  assert.ok(mail && mail.value !== null && mail.value > 0, 'VT 2024 statewide mail_rejection_rate must be populated');
   assert.ok(purge && purge.value !== null && purge.value > 0, 'VT 2024 statewide purge_rate must be populated');
 
-  assert.equal(chittenden.vtShiftQuarantineFlag, true);
-  assert.equal(chittenden.registeredVoters, null);
-  assert.equal(chittenden.turnoutTotal, null);
-  assert.match((chittenden.unknowns ?? []).join(' '), /VT_S_TOWN_FIPS_SHIFT/);
+  assert.ok(chittenden.registeredVoters! > chittenden.turnoutTotal! && chittenden.turnoutTotal! > 0);
 });

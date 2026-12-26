@@ -29,7 +29,11 @@ WITH overseas_national AS (
          q.sdr_election_day_share, q.sdr_non_election_day_share, q.sdr_rate_exceeds_one_flag,
          e.any_error IS TRUE AS any_error,
          e.turnout_error IS TRUE AS turnout_error,
-         e.blanks_in_other IS TRUE AS blanks_in_other
+         e.blanks_in_other IS TRUE AS blanks_in_other,
+         -- Fewer ballots than votes for the top office, or 10% more, can't be right. In 2022 Virginia had
+         -- fewer, and Missouri had the survey's total, which counts absentee voters twice.
+         (u.total_ballots_counted NOT BETWEEN coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes)
+            AND 1.1 * coalesce(f.fec_pres_total_votes, h.fec_highest_office_votes)) IS TRUE AS is_uf_wrong
   FROM state_totals s
   LEFT JOIN uf_vep u ON u."Year" = s."Year" AND u."State_Abbr" = s."State_Abbr"
   LEFT JOIN mit_epi p ON p."Year" = s."Year" AND p."State_Abbr" = s."State_Abbr"
@@ -65,13 +69,13 @@ SELECT "Year", "State_Abbr",
        active_registration_rate > 1 AS eavs_active_registration_rate_exceeds_one_flag,
        vep AS uf_vep,
        vap AS uf_vap,
-       total_ballots_counted AS uf_total_ballots_counted,
+       unless(is_uf_wrong, total_ballots_counted) AS uf_total_ballots_counted,
        highest_office_votes AS uf_highest_office_votes,
-       vep_turnout_rate AS uf_vep_turnout_rate,
-       vap_turnout_rate AS uf_vap_turnout_rate,
+       unless(is_uf_wrong, vep_turnout_rate) AS uf_vep_turnout_rate,
+       unless(is_uf_wrong, vap_turnout_rate) AS uf_vap_turnout_rate,
        ineligible_felons_total AS uf_ineligible_felons_total,
-       unless(turnout_error, share(turnout_tot, total_ballots_counted)) AS eavs_vs_uf_ballots_ratio,
-       unless(turnout_error, turnout_rate_cvap - vep_turnout_rate) AS eavs_cvap_vs_uf_vep_turnout_gap,
+       unless(turnout_error OR is_uf_wrong, share(turnout_tot, total_ballots_counted)) AS eavs_vs_uf_ballots_ratio,
+       unless(turnout_error OR is_uf_wrong, turnout_rate_cvap - vep_turnout_rate) AS eavs_cvap_vs_uf_vep_turnout_gap,
        epi_index AS mit_epi_index,
        epi_release_year AS mit_epi_release_year,
        fec_pres_total_votes, fec_senate_total_votes, fec_house_total_votes, fec_highest_office_votes,

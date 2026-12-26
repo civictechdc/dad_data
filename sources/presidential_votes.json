@@ -3,15 +3,16 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:presidential_votes",
   "version": "1.0.0",
-  "name": "Certified votes for president by county, 2020 and 2024",
+  "name": "Certified votes for president by county, 2004 to 2024",
   "status": "active",
   "description": {
     "purpose": "What ballots in a county can be checked against, because few voters skip the race for president.",
-    "limitations": "Read from the table that eavs_clc publishes. Missouri counts Kansas City apart from Jackson County, so its votes are missing from the county."
+    "limitations": "The votes for 2020 and 2024 are read from the table that eavs_clc publishes, and those for 2004 to 2016 from MIT's own older file. That one leaves out some votes in Maine and California in 2004, and in Montana in 2008. It also leaves out Alaska, which counts by district, and here also eight Virginia places that it adds up in pairs. Missouri counts Kansas City apart from Jackson County, so its votes are missing from the county."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://electionlab.mit.edu/data"}],
   "servers": [
-    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/71b03669fc0d4eb028d400ad41286233b8a15989b4862557288cf528f4867e03/medsl_countypres_clean.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["year", "state_po", "medsl_join_fips", "total_pres_votes"]}}]}
+    {"server": "published", "type": "api", "location": "https://dad.spicygov.ai/data/objects/71b03669fc0d4eb028d400ad41286233b8a15989b4862557288cf528f4867e03/medsl_countypres_clean.parquet", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "parquet", "columns": ["year", "state_po", "medsl_join_fips", "total_pres_votes"]}}]},
+    {"server": "older", "type": "api", "location": "https://raw.githubusercontent.com/MEDSL/county-returns/master/countypres_2000-2016.csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv", "columns": ["year", "state_po", "FIPS", "totalvotes"], "sha256": "017111108d12cd68c1ad75cab5c18f15103d021de7e8a895bf13c6ef2ad3e887"}}]}
   ],
   "schema": [
     {
@@ -19,22 +20,22 @@
       "name": "presidential_votes",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"group": true, "where": "whole(raw.year) >= 2004 AND whole(raw.year) % 4 = 0 AND NOT (whole(raw.year) < 2020 AND (raw.fips IS NULL OR raw.fips = 'NA' OR raw.state_po = 'AK' OR lpad(raw.fips, 5, '0') IN ('29095', '51059', '51067', '51159', '51161', '51600', '51620', '51760', '51770')))"}}],
       "quality": [
         {
           "id": "every_county",
           "description": "A state that lists most of its counties lists them all.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county_has_votes' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
         }
       ],
       "properties": [
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
-        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.medsl_join_fips", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
-        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true, "transformLogic": "raw.state_po"},
-        {"name": "votes", "logicalType": "integer", "physicalType": "Int64", "description": "Votes for all candidates for president.", "required": true, "logicalTypeOptions": {"minimum": 1}, "transformLogic": "whole(raw.total_pres_votes)"}
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "coalesce(raw.medsl_join_fips, lpad(raw.fips, 5, '0'))", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "raw.state_po", "required": true},
+        {"name": "votes", "logicalType": "integer", "physicalType": "Int64", "description": "Votes for all candidates for president.", "required": true, "logicalTypeOptions": {"minimum": 1}, "transformLogic": "max(whole(coalesce(raw.total_pres_votes, raw.totalvotes)))"}
       ]
     }
   ]

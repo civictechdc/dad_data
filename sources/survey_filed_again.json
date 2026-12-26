@@ -1,0 +1,157 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_filed_again",
+  "version": "1.0.0",
+  "name": "Survey questions answered with an earlier survey's numbers",
+  "status": "active",
+  "description": {
+    "purpose": "Each question that three in ten offices of a state answered within 3% of an earlier survey, with how many gave exactly the same number. In 2022 all of Indiana's counties filed the rejected motor vehicle forms of 2020 again.",
+    "limitations": "Compares only numbers of 20 or more that no correction marks as wrong, and only states with 20 such offices. Leaves out polling places, precincts, poll workers, drop boxes and machines, which often stay as they are. Knows nothing of single offices that file a number again, unless there are three of them and one in twenty."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_filed_again",
+      "name": "survey_filed_again",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_filed_again.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "numbers_are_from_their_year",
+          "description": "No state answers a question with an earlier survey's numbers. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT question, \"State_Abbr\", \"Year\", other_year, offices, number, other_number, same_numbers FROM ${object} WHERE filed_again AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "other_year",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The earlier survey.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices gave a number of 20 or more in both years.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Those offices' numbers, added up.",
+          "required": true
+        },
+        {
+          "name": "other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The same for the earlier survey.",
+          "required": true
+        },
+        {
+          "name": "same_numbers",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of the offices gave exactly the same number in both years.",
+          "required": true
+        },
+        {
+          "name": "same_by_chance",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How many would give the same number by chance, going by how large their numbers are and how many are within 3%.",
+          "required": true
+        },
+        {
+          "name": "share_close",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of the offices whose two numbers are within 3% of each other.",
+          "required": true
+        },
+        {
+          "name": "filed_again",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Half of the offices are within 3%, and exactly the same number came from at least three, one in twenty, and twice as many as by chance.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "`survey_answers` has the reason why the numbers are right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

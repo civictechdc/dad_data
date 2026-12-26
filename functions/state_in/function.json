@@ -1,0 +1,43 @@
+{
+  "name": "state_in",
+  "version": "1",
+  "kind": "scalar",
+  "description": "The first state named in a text, or nothing. It knows the 50 states, the District of Columbia and Puerto Rico. A place that shares a state's name counts as that state.",
+  "expression": "regexp_match(text, '(West Virginia|North Carolina|South Carolina|North Dakota|South Dakota|New Hampshire|New Jersey|New Mexico|New York|Rhode Island|District of Columbia|Puerto Rico|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|Ohio|Oklahoma|Oregon|Pennsylvania|Tennessee|Texas|Utah|Vermont|Virginia|Washington|Wisconsin|Wyoming)', 'i')[1]",
+  "arguments": [
+    {
+      "name": "text",
+      "type": "Utf8"
+    }
+  ],
+  "returns": "Utf8",
+  "tests": [
+    {
+      "name": "matches",
+      "arguments": [
+        [
+          "West Virginia State Board of Elections"
+        ],
+        [
+          "Kay Ivey, Governor of Alabama, et al."
+        ],
+        [
+          "Supreme Court of Arkansas"
+        ],
+        [
+          "Secretary of State"
+        ],
+        [
+          "Washington County, Oregon"
+        ]
+      ],
+      "expected": [
+        "West Virginia",
+        "Alabama",
+        "Arkansas",
+        null,
+        "Washington"
+      ]
+    }
+  ]
+}

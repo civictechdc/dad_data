@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type ZipLookup } from '../api';
 import type { CountyDetailResponse } from '../../server/types';
-import { HeldBackNote } from '../components/HeldBack';
+import { ChangedBox, Count, InconsistentBox, isUnusual, UnusualBox } from '../components/Inconsistent';
 import { ApiLink } from '../components/ApiLink';
 import {
   ErrorState,
@@ -129,13 +129,13 @@ export function CountyPage() {
             <div className="dd-card p-4">
               <div className="eyebrow">Registered voters</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.shown.registered}
+                <Count unusual={isUnusual(data.unusual, 'Registered voters')}>{data.shown.registered}</Count>
               </div>
             </div>
             <div className="dd-card p-4">
               <div className="eyebrow">Ballots cast</div>
               <div className="font-serif text-[26px] font-semibold mt-1">
-                {data.shown.ballots}
+                <Count unusual={isUnusual(data.unusual, 'Ballots cast')}>{data.shown.ballots}</Count>
               </div>
             </div>
             <div className="dd-card p-4">
@@ -152,18 +152,19 @@ export function CountyPage() {
             </div>
           </div>
 
-          {data.heldBack && <HeldBackNote note={data.heldBack.note} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
+          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
 
-          {data.leftOut && (
-            <div role="note" aria-label="What these numbers leave out" className="mt-5 bg-[var(--orange-soft)] border-l-4 border-[var(--orange)] p-4 rounded-r-[6px] text-[15px] text-[var(--ink)]">
-              These numbers leave out{' '}
-              <Link to={`${townPath(data.stateAbbr, data.leftOut.id)}?year=${data.year}`} className="font-semibold text-[var(--blue)] underline">
-                {data.leftOut.name}
+          {data.crossingCity && (
+            <p className="mt-5 mb-0 text-[15px] text-[var(--ink-soft)]">
+              These numbers include all of{' '}
+              <Link to={`${townPath(data.stateAbbr, data.crossingCity.id)}?year=${data.year}`} className="text-[var(--blue)] underline">
+                {data.crossingCity.name}
               </Link>
-              {data.leftOut.others > 0 && ` and ${data.leftOut.others} smaller ${data.leftOut.others === 1 ? 'place' : 'places'}`}, which{' '}
-              {data.leftOut.others > 0 ? 'cross county lines and report' : 'crosses county lines and reports'} separately.{' '}
-              {data.leftOut.name} has {data.leftOut.registeredVoters.toLocaleString('en-US')} registered voters.
-            </div>
+              {data.crossingCity.others > 0 && ` and ${data.crossingCity.others} smaller ${data.crossingCity.others === 1 ? 'place' : 'places'}`}, which{' '}
+              {data.crossingCity.others > 0 ? 'cross county lines and report as one place each' : 'crosses county lines and reports as one place'}.
+            </p>
           )}
 
           {data.isStatisticalCountyRollup && (
@@ -257,8 +258,7 @@ export function CountyPage() {
                   Cities and towns in {data.countyName} ({data.year})
                 </h2>
                 <p className="text-[14px] text-[var(--ink-soft)] mt-1 mb-0">
-                  Local election offices reporting separately inside {data.countyName}. Rates for
-                  very small towns or shifted records are held back rather than estimated.
+                  Local election offices reporting separately inside {data.countyName}. We don't work out rates for very small towns or from inconsistent numbers.
                 </p>
               </div>
               <Link
@@ -296,9 +296,7 @@ export function CountyPage() {
                       </Link>
                       {v.isMultiCountyVcu && (
                         <span className="ml-2 inline-block text-[12px] font-mono-data text-[var(--orange-deep)] bg-[var(--orange-soft)] border border-[#f5b97d] rounded px-1.5 py-0.5 whitespace-nowrap">
-                          {v.vcuAdminGrain === 'city'
-                            ? 'Multi-county city (excluded from county rollup)'
-                            : 'Multi-county municipality (excluded from county rollup)'}
+                          Crosses county lines
                         </span>
                       )}
                     </td>
@@ -306,10 +304,10 @@ export function CountyPage() {
                       {v.vcuAdminGrain ?? 'municipality'}
                     </td>
                     <td className="font-mono-data">
-                      {v.shown.registered}
+                      <Count>{v.shown.registered}</Count>
                     </td>
                     <td className="font-mono-data">
-                      {v.shown.ballots}
+                      <Count>{v.shown.ballots}</Count>
                     </td>
                     <td className="font-mono-data">
                       {v.shown.mail_rejection_rate}
@@ -402,7 +400,7 @@ export function CountyPage() {
                       </Link>
                     </td>
                     <td className="font-mono-data">
-                      {h.shown.ballots}
+                      <Count>{h.shown.ballots}</Count>
                     </td>
                     <td className="font-mono-data">
                       {h.shown.mail_rejection_rate}

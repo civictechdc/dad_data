@@ -202,9 +202,9 @@ export function FindingDetailPage() {
             <ChecksAgree agree={finding.checksAgree} total={finding.checksTotal} />
           </div>
           <p className="text-[15px] text-[var(--ink-soft)] m-0 mb-5">
-            One odd number can be a reporting mistake, so we check it against other records. Here,{' '}
+            One odd number can be a reporting mistake, so we check it other ways. Here,{' '}
             {finding.checksAgree} of {finding.checksTotal} point the same way.
-            {noData > 0 ? ` For ${noData}, we have no record to check.` : ''}
+            {noData > 0 ? ` For ${noData}, we have too little to go on.` : ''}
           </p>
 
           <ol className="list-none p-0 m-0 space-y-3">

@@ -19,7 +19,8 @@ import {
   hasBallotCuring,
   hasSameDayRegistration,
   MIN_PEERS,
-  resolveWaitTimeEstimate,
+  surveyWait,
+  waitSource,
   sortEventsNewestFirst,
   sumPairedRatio,
   toCsv,
@@ -75,7 +76,7 @@ test('classifyVsPeers distinguishes higher, lower, typical, and not_reported', (
 
   const missing = classifyVsPeers(null, peers);
   assert.equal(missing.status, 'not_reported');
-  assert.equal(missing.label, 'Not reported');
+  assert.equal(missing.label, 'No number');
 
   const fewPeers = classifyVsPeers(0.065, peers.slice(0, MIN_PEERS - 1));
   assert.equal(fewPeers.status, 'no_comparison');
@@ -130,41 +131,20 @@ test('sumPairedRatio pairs numerators and denominators and excludes rows missing
   assert.equal(res.matchedCount, 2);
 });
 
-test('resolveWaitTimeEstimate respects county MRP kill gate, SPAE sample size gate, and site_load_change_pct', () => {
-  // County MRP killed, small SPAE n=2 -> fall back to state MRP baseline
-  const killedSmallN = resolveWaitTimeEstimate({
-    mrp_point_estimates_killed: true,
-    mrp_wait_mean_minutes: null,
-    polling_wait_minutes: null,
-    mrp_wait_over_30m_prob: null,
-    spae_direct_wait_mean_minutes: 42,
-    spae_direct_wait_valid_n: 2,
-    spae_direct_wait_over_30m_share: 0.5,
-    state_mrp_wait_mean_minutes: 11.4,
-    state_mrp_wait_over_30m_prob: 0.14,
-    site_load_change_pct: 25.5,
-  });
-  assert.equal(killedSmallN.source, 'state_mrp');
-  assert.equal(killedSmallN.minutes, 11.4);
-  assert.equal(killedSmallN.over30Prob, 0.14);
-  assert.equal(killedSmallN.siteLoadChangePct, 25.5);
-  assert.equal(killedSmallN.mrpKilled, true);
-
-  // County MRP killed, reliable SPAE n=25 -> use direct SPAE county survey
-  const killedReliableN = resolveWaitTimeEstimate({
-    mrp_point_estimates_killed: true,
-    mrp_wait_mean_minutes: null,
+test('a wait time needs 30 survey answers, and says whose they are', () => {
+  const row = {
+    spae_direct_wait_valid_n: 30,
     spae_direct_wait_mean_minutes: 18.2,
-    spae_direct_wait_valid_n: 25,
     spae_direct_wait_over_30m_share: 0.22,
-    state_mrp_wait_mean_minutes: 11.4,
-    state_mrp_wait_over_30m_prob: 0.14,
-    site_load_change_pct: -5,
-  });
-  assert.equal(killedReliableN.source, 'spae_direct');
-  assert.equal(killedReliableN.minutes, 18.2);
-  assert.equal(killedReliableN.over30Prob, 0.22);
-  assert.equal(killedReliableN.sampleN, 25);
+    spae_state_wait_valid_n: 29,
+    spae_state_wait_mean_minutes: 11.4,
+    spae_state_wait_over_30m_share: 0.14,
+  };
+  const county = surveyWait(row, 'county');
+  assert.deepEqual(county, { minutes: 18.2, over30Share: 0.22, answers: 30, of: 'county' });
+  assert.equal(waitSource(county), 'Survey answers from 30 voters here');
+  assert.equal(surveyWait(row, 'state'), null);
+  assert.equal(waitSource(surveyWait({ ...row, spae_state_wait_valid_n: 150 }, 'state')), 'Survey answers from 150 voters in the whole state');
 });
 
 test('describeTwoGroupShift distinguishes narrowing gap from diverging gap', () => {
@@ -220,7 +200,7 @@ test('formatPer100 and formatMeasureValue follow plain-English voice rules', () 
   assert.equal(formatPer100(0.042, 'returned mail ballots'), 'About 4.2 in every 100 returned mail ballots');
   assert.equal(formatPer100(0.004, 'returned mail ballots'), 'About 4 in every 1,000 returned mail ballots');
   assert.equal(formatPer100(null, 'returned mail ballots'), 'No reported count of returned mail ballots');
-  assert.equal(formatMeasureValue(null, 'percent'), 'Not reported');
+  assert.equal(formatMeasureValue(null, 'percent'), 'No number');
   assert.equal(formatMeasureValue(0.0345, 'percent'), '3.45%');
   assert.equal(formatMeasureValue(0.892, 'score'), '89%');
 });

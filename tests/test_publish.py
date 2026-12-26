@@ -1,8 +1,11 @@
 """The parts of publishing that decide what changes, without a network."""
 
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+from threading import Thread
 
 from ddk.catalog_access import CatalogError
 from ddk.platform import LocalFilesystemStorageAdapter
@@ -56,19 +59,6 @@ def test_columns_keep_their_shared_meaning_when_a_table_is_replaced():
     assert [item["value"] for item in column["customProperties"]] == ["urn:x:year", "identifier"]
 
 
-def test_cautions_copied_from_the_old_contract_go_and_others_stay():
-    record = {
-        "cautions": [{"summary": "Old.", "details": "Old limit."}, {"summary": "Written by hand"}],
-        "publishers": [{"name": "Old maker"}, {"name": "Same maker"}],
-    }
-    contract = {"description": {"limitations": "Old limit. Another."}}
-    publish.update_record(record, contract, {"replaced_publishers": {"Old maker": "New maker"}})
-    assert record == {
-        "cautions": [{"summary": "Written by hand"}],
-        "publishers": [{"name": "New maker"}, {"name": "Same maker"}],
-    }
-
-
 def test_a_built_table_gets_a_new_address_and_keeps_its_place(tmp_path, monkeypatch):
     name = "dim_state"
     monkeypatch.setattr(publish, "CONTRACTS", {name: publish.CONTRACTS[name]})
@@ -119,14 +109,15 @@ def built(tmp_path, monkeypatch) -> Path:
     folder = tmp_path / "built"
     folder.mkdir()
     (folder / "dim_state.parquet").write_bytes(b"rows")
-    (folder / answers.FINISHED).write_text(json.dumps(answers.finished(folder)))
+    made = answers.finished(folder) | {"read": {"timeseries.parquet": "digest"}}
+    (folder / answers.FINISHED).write_text(json.dumps(made))
     return folder
 
 
 def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
     seen = []
 
-    def upload(storage, folder, output, carried):
+    def upload(storage, folder, output, carried, read):
         (built / "dim_state.parquet").write_bytes(b"a build that runs meanwhile")
         seen.append((folder / "dim_state.parquet").read_bytes())
         return "id"
@@ -142,6 +133,34 @@ def test_only_a_finished_build_is_published(built, tmp_path, monkeypatch):
     (built / "dim_state.parquet").unlink()
     with pytest.raises(FileNotFoundError, match="not built yet: dim_state"):
         publish.publish(None, built, tmp_path / "release")
+
+
+def test_a_new_survey_file_needs_a_run_of_its_rules(built, tmp_path, monkeypatch):
+    survey = tmp_path / "timeseries.parquet"
+    survey.write_bytes(b"rows")
+    monkeypatch.setattr(publish, "SURVEY_RUN", tmp_path)
+    monkeypatch.setattr(publish, "publish_copies", lambda *_: "id")
+    with pytest.raises(SystemExit, match="another timeseries.parquet"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    digest = sha256(b"rows").hexdigest()
+    (tmp_path / "survey_counts.downloads.json").write_text(json.dumps([{"sha256": digest}]))
+    for contract in (publish.ROOT / "sources").glob("survey_*.json"):
+        (tmp_path / f"{contract.stem}.parquet").touch()
+    with pytest.raises(SystemExit, match="split_cities was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "split_cities.parquet").touch()
+    assert publish.publish(None, built, tmp_path / "release", [survey]) == "id"
+    os.utime(tmp_path / "survey_totals.parquet", (0, 0))  # left by an earlier run
+    with pytest.raises(SystemExit, match="survey_totals was not built from it"):
+        publish.publish(None, built, tmp_path / "release", [survey])
+    (tmp_path / "survey_totals.parquet").touch()
+    places = tmp_path / "eavs_geo_bridge.parquet"
+    places.write_bytes(b"places")
+    with pytest.raises(SystemExit, match="another eavs_geo_bridge.parquet"):
+        publish.publish(None, built, tmp_path / "release", [places])
+    (tmp_path / "survey_parts.parquet").unlink()
+    with pytest.raises(SystemExit, match="survey_parts was not built"):
+        publish.publish(None, built, tmp_path / "release", [survey])
 
 
 def test_going_back_keeps_a_way_to_return(tmp_path, monkeypatch):
@@ -165,12 +184,273 @@ def test_plain_wording_replaces_the_technical_name_once():
     assert contract["description"] == {"purpose": "Plain text.", "usage": "Technical."}
 
 
-def test_every_table_made_elsewhere_has_its_own_name():
+@pytest.mark.parametrize("name", ["made_elsewhere", next(iter(publish.CONTRACTS))])
+def test_a_table_gets_its_warnings_and_sources_and_keeps_its_technical_notes(name):
+    description = {"limitations": "Analyst text."}
+    table = {
+        "contract_object": name,
+        "catalog_id": "urn:x",
+        "title": "Plain name",
+        "contract": {"description": description},
+    }
+    record = {"target": {"datasetId": "urn:x"}, "publishers": [{"name": "Us"}]}
+    descriptor = {
+        "tables": [table],
+        "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+    }
+    sources = {
+        "own": "by",
+        "licenses": {"free": {"name": "Free to reuse"}, "by": {"name": "Credit us", "url": "v"}},
+        "publishers": {"census": {"name": "Census Bureau", "url": "u", "license": "free"}},
+    }
+    words = {"limitations": ["First.", "Second."], "publishers": ["census"]}
+    publish.add_sources(descriptor, {name: words}, sources)
+    if name in publish.CONTRACTS:
+        description["limitations"] = "Analyst text."  # its contract is read again for each release
+    publish.add_sources(descriptor, {name: words}, sources)
+    assert description["limitations"] == "First.\nSecond."
+    citation = "Civic Tech DC, Data and Democracy. Plain name. Made from: Census Bureau."
+    own = {}
+    if name in publish.CONTRACTS:  # only a table that we compiled has a license of our own
+        own = {"license": {"name": "Credit us", "url": "v"}}
+        citation += " License for our own work: Credit us (v)."
+        citation += " Each source's own terms still apply to its data."
+    assert record == own | {
+        "target": {"datasetId": "urn:x"},
+        "technicalNotes": "Analyst text.",
+        "cautions": [{"summary": "First."}, {"summary": "Second."}],
+        "publishers": [{"name": "Census Bureau", "url": "u", "license": {"name": "Free to reuse"}}],
+        "citation": {"text": citation},
+    }
+
+
+def test_a_column_description_made_from_its_name_is_no_description():
+    texts = {
+        "x": "t column 'x' (x; unit/scale: count).",
+        "Year": "Year of the election (unit/scale: identifier).",
+        "share": "Share of ballots (0 to 1).",
+        "bare": None,
+    }
+    columns = [
+        {"name": name} | ({"description": text} if text else {}) for name, text in texts.items()
+    ]
+    publish.drop_placeholders([{"contract": {"schema": [{"properties": columns}]}}])
+    assert [column.get("description") for column in columns] == [
+        None,
+        "Year of the election.",
+        "Share of ballots (0 to 1).",
+        None,
+    ]
+
+
+def test_a_column_is_described_only_when_its_contract_does_not():
+    columns = [{"name": "votes", "description": "Votes counted."}, {"name": "sites"}]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    publish.describe_columns(tables, {"t": {"votes": "Other text.", "sites": "Voting places."}})
+    assert [column["description"] for column in columns] == ["Votes counted.", "Voting places."]
+    for unknown in ({"t": {"gone": "Text."}}, {"gone": {"votes": "Text."}}):
+        with pytest.raises(KeyError, match="gone"):
+            publish.describe_columns(tables, unknown)
+
+
+def test_column_descriptions_are_sentences_about_known_tables():
+    columns = json.loads((publish.ROOT / "columns.json").read_text())
     words = json.loads((publish.ROOT / "wording.json").read_text())
-    built = {json.loads(path.read_text())["name"] for path in publish.CONTRACTS.values()}
-    titles = [entry["title"] for entry in words.values()]
-    assert not words.keys() & publish.CONTRACTS.keys()
+    assert columns.keys() <= words.keys()
+    for name, texts in columns.items():
+        for column, text in texts.items():
+            assert not text[0].islower() and text.endswith((".", '."')), f"{name}.{column}"
+        if name in publish.CONTRACTS:
+            schema = json.loads(publish.CONTRACTS[name].read_text())["schema"][0]
+            assert texts.keys() <= {column["name"] for column in schema["properties"]}, name
+
+
+def test_plain_words_replace_only_the_descriptions_that_they_know():
+    columns = [
+        {"name": "wait", "description": "Mean wait (min)."},
+        {"name": "wait_p90", "description": "Mean wait (min)."},
+        {"name": "votes", "description": "Votes counted."},
+        {"name": "sites"},
+    ]
+    tables = [{"contract_object": "t", "contract": {"schema": [{"properties": columns}]}}]
+    plain = {
+        "texts": {"Mean wait (min).": "The average wait in minutes."},
+        "columns": {"t": {"wait_p90": "The longest wait.", "votes": "Not used."}},
+    }
+    publish.use_plain_words(tables, plain)
+    texts = [column.get("description") for column in columns]
+    assert texts == ["The average wait in minutes.", "The longest wait.", "Votes counted.", None]
+
+
+def test_plain_words_are_sentences_and_replace_each_text_once():
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    assert plain["columns"].keys() <= words.keys()
+    texts = [
+        *plain["texts"].values(),
+        *(t for own in plain["columns"].values() for t in own.values()),
+    ]
+    for text in texts:
+        assert not text[0].islower() and text.endswith((".", '."')), text
+    assert plain["texts"].keys().isdisjoint(texts)
+
+
+def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    sources = json.loads((publish.ROOT / "publishers.json").read_text())
+    # A survey file that eavs_clc makes can have its contract, and so its name, in `sources/`.
+    added = json.loads((publish.ROOT / "catalog.json").read_text())["added"]
+    published = publish.CONTRACTS.keys() | added.keys()
+    assert published <= words.keys()
+    for name, entry in words.items():
+        assert ("title" in entry) != (name in published), name
+        assert entry["limitations"] and all("\n" not in line for line in entry["limitations"]), name
+        assert entry["publishers"], name
+    built = {publish.public_contract(name)["name"] for name in published}
+    titles = [entry["title"] for entry in words.values() if "title" in entry]
     assert len(set(titles) | built) == len(titles) + len(built)
+    named = {key for entry in words.values() for key in entry["publishers"]}
+    assert named == sources["publishers"].keys()
+    licenses = {publisher["license"] for publisher in sources["publishers"].values()}
+    assert licenses == sources["licenses"].keys()
+    assert "url" in sources["licenses"][sources["own"]]
+
+
+def test_a_new_table_gets_a_place_in_the_catalog(monkeypatch):
+    contract = publish.public_contract("survey_place_codes")  # read by ddk, so it has more in it
+    assert not contract.keys() & {"servers"}
+    assert not contract["schema"][0].keys() & {"quality", "customProperties"}
+    assert "transformLogic" not in json.dumps(contract)
+    contract["schema"][0]["dataGranularityDescription"] = "One office."
+    monkeypatch.setattr(publish, "public_contract", lambda name: contract)
+    monkeypatch.setattr(
+        publish,
+        "contract_columns",
+        lambda name: [
+            {"name": "Year", "physicalType": "Int64", "primaryKey": True, "primaryKeyPosition": 2},
+            {"name": "office", "physicalType": "Utf8", "primaryKey": True, "primaryKeyPosition": 1},
+            {"name": "votes", "physicalType": "Int64"},
+        ],
+    )
+    old = {"table_name": "old-table", "contract_object": "old_table", "title": "Old table"}
+    old |= {
+        "catalog_id": "urn:x:dataset:old-table",
+        "layer": "linked",
+        "members": [{"sha256": "0"}],
+    }
+    waits, turnout = {"id": "waits", "label": "Waits"}, {"id": "turnout", "label": "Turnout"}
+    record = {"target": {"datasetId": old["catalog_id"]}, "coverage": {"geography": "Ohio"}}
+    record |= {"updateFrequency": "Yearly", "topics": [waits, turnout], "cautions": ["Old."]}
+    descriptor = {
+        "project_id": "urn:x:project",
+        "tables": [old],
+        "identities": [{"dataset": "old-table", "kind": "key", "fields": []}],
+        "relationships": [],
+        "derivations": [],
+        "extensions": {"urn:ddk:publisher:discovery": {"records": [record]}},
+    }
+    fields = [{"dataset": "old-table", "path": [{"field": "Year"}]}]
+    concepts = [
+        {"fields": fields},
+        {"fields": [{"dataset": "old-table", "path": [{"field": "x"}]}]},
+    ]
+    place = {"like": "old_table", "topics": ["waits"], "links": {"office": "old_table"}}
+    added = {"new_table": place | {"made_from": ["old_table"]}}
+    publish.add_tables(descriptor, concepts, added)
+    table = descriptor["tables"][1]
+    assert (table["catalog_id"], table["layer"]) == ("urn:x:dataset:new-table", "linked")
+    assert (table["title"], table["row_meaning"]) == (contract["name"], "One office.")
+    assert table["contract"]["tags"] == ["waits"]
+    assert descriptor["extensions"]["urn:ddk:publisher:discovery"]["records"][1] == {
+        "target": {"datasetId": "urn:x:dataset:new-table", "kind": "dataset"},
+        "coverage": {"geography": "Ohio"},
+        "updateFrequency": "Yearly",
+        "topics": [waits],
+    }
+    key = descriptor["identities"][1]
+    assert [part["path"][0]["field"] for part in key["fields"]] == ["office", "Year"]
+    [link] = descriptor["relationships"]
+    assert link["id"] == "urn:x:relationship:new-table-to-old-table-office"
+    assert descriptor["derivations"] == [{"downstream": "new-table", "upstream": "old-table"}]
+    assert [len(concept["fields"]) for concept in concepts] == [2, 1]
+    # The next release finds it in the catalog and leaves it there.
+    publish.add_tables(descriptor, concepts, added)
+    assert len(descriptor["tables"]) == len(descriptor["identities"]) == 2
+
+
+def test_each_new_table_is_built_here_and_links_by_a_column_that_it_has():
+    for name, place in publish.SETTINGS["added"].items():
+        columns = {column["name"] for column in publish.contract_columns(name)}
+        assert place["links"].keys() <= columns, name
+        assert name not in publish.SETTINGS["retired"], name
+
+
+def test_published_tables_are_linked_once():
+    names = {name for link in publish.SETTINGS["linked"] for name in (link["table"], link["to"])}
+    descriptor = {
+        "project_id": "urn:x:project",
+        "tables": [
+            {"contract_object": name, "table_name": name.replace("_", "-")} for name in names
+        ],
+        "relationships": [],
+    }
+    publish.add_links(descriptor, publish.SETTINGS["linked"])
+    links = descriptor["relationships"]
+    assert links[0]["id"] == "urn:x:relationship:alfin-state-benchmarks-to-dim-state-state-abbr"
+    assert links[1]["source"]["paths"] == [[{"field": "origin_zip3"}]]
+    assert links[1]["target"]["paths"] == [[{"field": "zip3"}]]
+    # The next release finds them in the catalog and leaves them there.
+    publish.add_links(descriptor, publish.SETTINGS["linked"])
+    assert len({link["id"] for link in links}) == len(links) == len(publish.SETTINGS["linked"])
+
+
+def test_a_retired_table_leaves_nothing_behind():
+    def table(name: str, *columns: str) -> dict:
+        schema = {"properties": [{"name": column} for column in columns]}
+        contract = {"id": f"contract:{name}", "schema": [schema]}
+        return {
+            "table_name": f"{name}-alias",
+            "contract_object": name,
+            "catalog_id": f"id:{name}",
+            "contract": contract,
+        }
+
+    def link(source: str, target: str, column: str) -> dict:
+        ends = (
+            {"dataset": f"{name}-alias", "paths": [[{"field": column}]]}
+            for name in (source, target)
+        )
+        return dict(zip(("source", "target"), ends, strict=True))
+
+    ports = [{"contractId": "contract:old"}, {"contractId": "contract:kept"}]
+    records = [{"target": {"datasetId": "id:old"}}, {"target": {"datasetId": "id:kept"}}]
+    kept = link("kept", "place", "code")
+    descriptor = {
+        "tables": [table("old", "code"), table("kept", "code"), table("place", "code", "name")],
+        "identities": [{"dataset": "old-alias"}, {"dataset": "kept-alias"}],
+        # The last link is about a column that the table no longer has.
+        "relationships": [link("old", "place", "code"), kept, link("kept", "place", "name")],
+        "derivations": [
+            {"upstream": "kept-alias", "downstream": "old-alias"},
+            {"upstream": "old-alias", "downstream": "kept-alias"},
+            {"upstream": "place-alias", "downstream": "kept-alias"},
+        ],
+        "products": {"p": {"id": "p", "outputPorts": ports}},
+        "extensions": {"urn:ddk:publisher:discovery": {"records": records}},
+    }
+    # A table that an earlier release already left out is no problem.
+    publish.retire_tables(descriptor, ["old", "gone long ago"])
+    assert [t["contract_object"] for t in descriptor["tables"]] == ["kept", "place"]
+    assert descriptor["relationships"] == [kept]
+    assert descriptor["derivations"] == [{"upstream": "place-alias", "downstream": "kept-alias"}]
+    assert "old" not in json.dumps(descriptor)
+
+
+def test_a_retired_table_has_a_reason_and_no_other_entry():
+    words = json.loads((publish.ROOT / "wording.json").read_text())
+    for name, reason in publish.SETTINGS["retired"].items():
+        assert reason.endswith("."), name
+        assert name not in words and name not in publish.CONTRACTS, name
 
 
 def test_a_published_table_can_be_published_again():
@@ -221,14 +501,17 @@ def test_a_change_needs_a_reason_written_for_the_live_file(tmp_path, monkeypatch
 
     def found(expected: dict) -> list[str]:
         publish.EXPECTED.write_text(json.dumps(expected))
-        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new])
+        return publish.unexpected_changes(storage, {"t": [{"remote_key": "t"}]}, [new], {})
 
     place = {"State_Abbr": "PA", "Year": 2024}
     reason = {"rule": "IMPACT-DATA-BLANK", "column": "ballots", "group": place, "reason": "Wrong."}
     assert "ballots: State_Abbr PA, Year 2024" in found({})[1]
-    assert found({"t": {"base": table_sha256(old), "accept": [reason]}}) == []
-    assert found({"t": {"base": "an earlier file", "accept": [reason]}})
-    assert found({"t": {"base": table_sha256(old), "accept": [reason | {"group": {"Year": 2022}}]}})
+    held = {"base": table_sha256(old), "file": table_sha256(new)}
+    assert found({"t": held | {"accept": [reason]}}) == []
+    # The new file changed after the reason was written.
+    assert found({"t": held | {"file": "an earlier build", "accept": [reason]}})
+    assert found({"t": held | {"base": "an earlier file", "accept": [reason]}})
+    assert found({"t": held | {"accept": [reason | {"group": {"Year": 2022}}]}})
 
 
 def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
@@ -242,19 +525,117 @@ def test_one_changed_number_needs_a_reason(tmp_path, monkeypatch):
             "places": [number] + [100] * 49
         }
         pq.write_table(pa.table(rows), path)
-    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new])
+    [_, line] = publish.unexpected_changes(storage, {"dim_state": [{"remote_key": "t"}]}, [new], {})
     assert "IMPACT-DATA-CHANGED: places" in line and "100 is now 101" in line
 
 
-@pytest.mark.parametrize("gate", ["wrong_rows", "unexpected_changes"])
+def test_two_places_that_trade_numbers_need_a_reason(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    descriptor = {
+        "tables": [{"table_name": "made-elsewhere", "contract_object": "made_elsewhere"}],
+        "identities": [
+            {"dataset": "made-elsewhere", "fields": [{"path": [{"field": name}]}]}
+            for name in ("eavs_row_id", "another_key")
+        ],
+    }
+    keys = publish.live_keys(descriptor)
+    assert keys == {"made_elsewhere": ["eavs_row_id"]}
+    new, old = tmp_path / "made_elsewhere.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    for path, ballots in ((old, [100, 90]), (new, [90, 100])):
+        rows = {"eavs_row_id": ["a", "b"], "State_Abbr": ["OH", "OH"], "Year": [2024, 2024]}
+        pq.write_table(pa.table(rows | {"ballots": ballots}), path)
+    live = {"made_elsewhere": [{"remote_key": "t"}]}
+    found = publish.unexpected_changes(storage, live, [new], keys)
+    assert "IMPACT-DATA-CHANGED: ballots" in found[1]
+
+
+def test_a_table_with_a_new_key_is_still_compared_row_by_row(tmp_path, monkeypatch):
+    storage = LocalFilesystemStorageAdapter(tmp_path / "online")
+    new, old = tmp_path / "dim_state.parquet", tmp_path / "online" / "t"
+    monkeypatch.setattr(publish, "EXPECTED", tmp_path / "expected.json")
+    publish.EXPECTED.write_text("{}")
+    key = publish.field_names(publish.key_fields("dim_state"))
+    pq.write_table(pa.table({"office": ["a", "b", "c"], "ballots": [1, 2, 3]}), old)
+    rows = {name: ["1", "2", "3", "4"] for name in key}
+    rows |= {"office": ["a", "b", "c", None], "ballots": [1, 2, 4, 9]}
+    pq.write_table(pa.table(rows), new)
+    live, keys = {"dim_state": [{"remote_key": "t"}]}, {"dim_state": ["office"]}
+    found = publish.unexpected_changes(storage, live, [new], keys)
+    assert any("IMPACT-DATA-CHANGED: ballots" in line and "3 is now 4" in line for line in found)
+
+
+def test_the_catalog_names_the_new_key_of_a_table():
+    names = publish.field_names(publish.key_fields("dim_state"))
+    table = {"table_name": "dim-state", "contract_object": "dim_state"}
+    other = {"dataset": "dim-state", "fields": [{"path": [{"field": "another_key"}]}]}
+    descriptor = {"tables": [table], "identities": [other]}
+    publish.follow_keys(descriptor)
+    assert publish.live_keys(descriptor) == {"dim_state": names}
+
+
+def test_the_survey_checks_must_read_the_file_that_is_released():
+    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
+    checked = contract["servers"][0]["location"]
+    digest = checked.split("/")[-2]
+    read = {"timeseries.parquet": digest, "state_rates.parquet": "never published"}
+    assert publish.old_sources([[{"url": checked, "sha256": digest}]], read) == []
+    address = f"{publish.SITE}/data/objects/new/timeseries.parquet"
+    new = [[{"url": address, "sha256": "new"}]]
+    lines = publish.old_sources(new, read)
+    assert [line.split(":")[0] for line in lines] == [
+        "the answer tables",
+        "survey_counts.json",
+        "survey_numbers.json",
+    ]
+
+
+def test_a_table_built_here_can_start_from_the_copy_that_it_replaces():
+    contract = json.loads((publish.ROOT / "sources" / "voter_removal_scores.json").read_text())
+    name = Path(contract["servers"][0]["location"]).name
+    new = {"url": f"{publish.SITE}/data/objects/new/{name}", "sha256": "new"}
+    assert publish.old_sources([[new]], {}) == []
+
+
+def test_a_file_whose_address_has_no_checksum_can_be_the_released_one():
+    released = [[{"url": f"{publish.SITE}/data/cleaned/policy_survey.parquet", "sha256": "same"}]]
+    assert publish.old_sources(released, {"policy_survey.parquet": "same"}) == []
+    assert len(publish.old_sources(released, {"policy_survey.parquet": "other"})) == 1
+
+
+def test_a_large_public_file_arrives_whole():
+    file = bytes(9 * 1024**2)
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(file)))
+            self.end_headers()
+            self.wfile.write(file)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        Thread(target=site.serve_forever, daemon=True).start()
+        address = f"http://127.0.0.1:{site.server_port}/file"
+        status, headers, content = publish.whole_answer("GET", address, {}, None, 10)
+        site.shutdown()
+    assert (status, headers["content-length"], content) == (200, str(len(file)), file)
+
+
+@pytest.mark.parametrize("gate", ["old_sources", "wrong_rows", "unexpected_changes"])
 def test_nothing_is_uploaded_when_a_check_finds_something(built, tmp_path, monkeypatch, gate):
     storage = LocalFilesystemStorageAdapter(tmp_path / "online")
     storage.put_bytes(publish.POINTER, b'{"release_id": "live"}')
     online = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     fakes = {
-        "release": lambda *args: ({}, {}),
-        "live_descriptor": lambda *args: {"tables": []},
+        "release": lambda *args: ({}, {"concepts": []}),
+        "live_descriptor": lambda *args: {"tables": [], "identities": []},
+        "add_tables": lambda *args: None,
         "replace_tables": lambda *args: {"data/objects/new": tmp_path / "new.parquet"},
+        "old_sources": lambda *args: [],
         "wrong_rows": lambda *args: [],
         "unexpected_changes": lambda *args: [],
         gate: lambda *args: ["Ohio is wrong"],

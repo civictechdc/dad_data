@@ -11,7 +11,7 @@
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.bls.gov/lau/"}],
   "servers": [
-    {"server": "counties", "type": "api", "location": "https://download.bls.gov/pub/time.series/la/la.data.64.County", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "delimiter": "\t"}}]}
+    {"server": "counties", "type": "api", "location": "https://download.bls.gov/pub/time.series/la/la.data.64.County", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "3d7a5e597a5b5b28dab0fef3da0e16d76802a3109ff410b5bd72af283bfcf1d3", "format": "csv", "delimiter": "\t"}}]}
   ],
   "schema": [
     {

@@ -2,6 +2,7 @@
 name = "dad-data"
 version = "0.1.0"
 description = "Election data tables built from contracts, SQL and settings"
+license = "AGPL-3.0-only"
 requires-python = "~=3.12.0"
 dependencies = [
     "data-design-kit[rdf,s3] @ git+https://github.com/mikewolfd/data-design-kit@c299ddd27a1e8b3650c6cb631015586d98cc0434",

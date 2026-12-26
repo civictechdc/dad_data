@@ -1,10 +1,10 @@
 -- What each known error in the survey marks, in each of its years: a town, a county, or, without a
--- `fips_10_digit`, a whole state.
+-- `fips_10_digit`, a whole state. Answers that the file lost are in `lost_answer_errors`.
 WITH errors AS (
   SELECT state_abbr, scope, places, marks,
          CAST(unnest(string_to_array(years, ';')) AS BIGINT) AS "Year"
   FROM upstream_errata
-  WHERE marks IS NOT NULL
+  WHERE NOT array_has(string_to_array(marks, ';'), 'answers_lost')
 ), placed AS (
   SELECT "Year", state_abbr, marks, NULL AS fips_10_digit FROM errors WHERE code(scope) = 'statewide' OR places IS NULL
   UNION ALL

@@ -32,7 +32,6 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 // Load packaged official CSV & manifest datasets once at startup.
 const errataRows = loadCsvFile('upstream_errata.csv');
 const ericTimelineRows = loadCsvFile('eric_membership_timeline.csv');
-const geoOverridesRows = loadCsvFile('historical_geo_overrides.csv');
 const manifests = {
   eavs_timeseries: loadJsonlFile<Record<string, unknown>>('eavs_manifest.jsonl'),
   policy_survey: loadJsonFile<Record<string, unknown>>('policy_survey_manifest.json'),
@@ -294,17 +293,6 @@ export async function createApp(options?: { attachFrontend?: boolean }) {
     if (status === 'active') rows = rows.filter((r) => !(r.exit_effective_date ?? '').trim());
     else if (status === 'exited') rows = rows.filter((r) => Boolean((r.exit_effective_date ?? '').trim()));
     res.json({ total_count: ericTimelineRows.length, filtered_count: rows.length, rows });
-  });
-
-  app.get('/api/geo-overrides', (req: Request, res: Response) => {
-    const state = typeof req.query.state === 'string' ? req.query.state.trim().toUpperCase() : '';
-    const resolution =
-      typeof req.query.resolution === 'string' ? req.query.resolution.trim().toLowerCase() : '';
-
-    let rows = geoOverridesRows;
-    if (state) rows = rows.filter((r) => (r.state_abbr ?? '').toUpperCase() === state);
-    if (resolution) rows = rows.filter((r) => (r.geo_resolution ?? '').toLowerCase() === resolution);
-    res.json({ total_count: geoOverridesRows.length, filtered_count: rows.length, rows });
   });
 
   app.get('/api/manifests', (_req: Request, res: Response) => {

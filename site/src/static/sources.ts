@@ -2,6 +2,7 @@
 // Replaces src/server/sources.ts and has the same exports.
 
 import correctionsCsv from '../../../answers/assets/corrections.csv?raw';
+import checkTestsCsv from '../../../answers/assets/check_tests.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
 import certifiedCsv from '../data/fec_president.csv?raw';
@@ -26,6 +27,7 @@ export const loadZipPlaces = async (): Promise<Array<Record<string, string>>> =>
 };
 export const loadCountyDistricts = () => parseCsv(countyDistrictsCsv);
 export const loadCertifiedResults = () => parseCsv(certifiedCsv);
+export const loadCheckTests = () => parseCsv(checkTestsCsv);
 export const loadEricTimeline = () => parseCsv(ericCsv);
 
 type Row = Record<string, unknown>;
@@ -67,7 +69,7 @@ export function loadParquetTable<T extends Row = Row>(
   columns?: string[],
   options?: LoadParquetOptions,
 ): Promise<T[]> {
-  const file = tableFile(__BUILD_ID__, tableKey(tableName, columns, options?.year));
+  const file = tableFile(__BUILD_ID__, tableKey(tableName, columns, options));
   return once(file, async () => {
     const saved = await getJson<SavedTable>(file);
     if (columns && columns.length > 0) {
