@@ -259,6 +259,36 @@ def test_a_mark_may_not_name_the_number_that_is_proven_right(mistake, right, mis
     assert found(state(mistake, marks.format(mistaken)), "survey_proven_totals") == set()
 
 
+def test_a_mark_may_not_name_a_total_that_one_full_list_proves():
+    # The forms by kind give exactly the total, and the forms by source are too many.
+    mistake = f"""DELETE FROM survey_numbers WHERE question LIKE 'reg\\_%' ESCAPE '\\' OR question LIKE 'regtot%';
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['reg_tot', 'reg_valid', 'reg_dup', 'reg_injurischng', 'regtot_mail', 'regtot_dmv']), eavs_row_id,
+        unnest([600, 300, 100, 200, 500, 450]) FROM filed WHERE {OFFICE} = 'regist_tot'"""
+    marks = """INSERT INTO survey_corrections (level, survey_row, wrong_columns, erratum_id)
+      VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$', 'AL_2016_SOURCES_DO_NOT_FIT_ALL_FORMS')"""
+    marked = marks.format("reg_tot|regtot_mail")
+    assert found(state(mistake, marked), "survey_proven_totals") == {("reg_tot",)}
+    assert found(state(mistake, marks.format("regtot_mail")), "survey_proven_totals") == set()
+    # Without changes of address, the total can leave those out. A list that is marked as a whole proves nothing.
+    no_changes = mistake.replace("reg_injurischng", "reg_rej")
+    assert found(state(no_changes, marked), "survey_proven_totals") == set()
+    all_kinds = marks.format("reg_tot|reg_valid|reg_dup|reg_injurischng")
+    assert found(state(mistake, all_kinds), "survey_proven_totals") == set()
+
+
+def test_a_mark_on_a_zero_may_not_name_a_number_with_its_own_list():
+    # No ballot was rejected, but two came late, and both are given by kind of voter too.
+    mistake = f"""INSERT INTO survey_numbers SELECT place, "Year", unnest(['rej_tot', 'rej_late_tot', 'rej_late_us', 'rej_late_oc']), eavs_row_id,
+        unnest([0, 2, 1, 1]) FROM filed WHERE {OFFICE} = 'regist_tot'"""
+    marks = """INSERT INTO survey_corrections (level, survey_row, wrong_columns, erratum_id)
+      VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$', 'AL_2016_ZEROS_IN_A_LIST')"""
+    both = marks.format("rej_tot|rej_late_tot")
+    assert found(state(mistake, both), "survey_proven_totals") == {("rej_late_tot",)}
+    assert found(state(mistake, marks.format("rej_tot")), "survey_proven_totals") == set()
+    no_split = mistake.replace("[0, 2, 1, 1]", "[0, 2, 0, 1]")
+    assert found(state(no_split, both), "survey_proven_totals") == set()
+
+
 @pytest.mark.parametrize(("year", "states_like_it"), [("2016", 0), ("all", 3)])
 def test_one_question_under_another_counts_only_where_it_is_rare(year, states_like_it):
     # Duplicate forms are the voters who died. In a question pair that is often equal, that is how states count.
