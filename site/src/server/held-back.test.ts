@@ -418,12 +418,14 @@ test('Each box names the file behind its numbers, with an address and the office
 test('A state\'s inconsistent totals come with a reason and a file', async () => {
   const state = (await getStateDetail('MO', 2022))!.inconsistent!;
   assert.ok(state.reasons.length && state.files.length);
+  assert.ok(state.towns!.some((p) => p.path === '/places/mo/29001'));
 });
 
 test('A source that the list of errors names keeps its name and address, and our own files are left out', () => {
   assert.deepEqual(filesNamed('EAVS_Time_Series_2004_2024.xlsx (v2.0); Vermont Secretary of State, Turnout, https://example.org/a%20b(2).pdf; answers/assets/corrections.csv'), [
     { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
   ]);
+  assert.equal(filesNamed('Missouri official results, by county as listed at https://en.wikipedia.org/wiki/X')[0]!.name, 'Missouri official results, by county, as listed on en.wikipedia.org');
 });
 
 test('A list of errors leaves out a long list of places, and says where their numbers are', () => {

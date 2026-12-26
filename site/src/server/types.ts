@@ -550,7 +550,7 @@ export interface InconsistentNumbers {
   reasons: string[];
   /** The office's answers to related questions in the same survey. */
   answers?: string | null;
-  /** The cities and towns whose inconsistent numbers are in this total. */
+  /** The places whose inconsistent numbers are in this total. */
   towns?: Array<{ name: string; path: string }>;
   /** Where to look the numbers up. */
   files: ComparedFile[];

@@ -1730,6 +1730,19 @@ async function inconsistentIn(
   };
 }
 
+/** The counties and towns behind a state's inconsistent totals. */
+function markedOffices(store: CoreStore, stateAbbr: string, year: number, heldBack: HeldBack | null): InconsistentNumbers['towns'] {
+  const towns = new Map((store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? []).flatMap((t) => (store.officeOfTown.has(t) ? [[store.officeOfTown.get(t)!, t] as const] : [])));
+  const paths = new Map<string, string>();
+  for (const o of store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []) {
+    if (!heldBack?.counts.some((count) => o.heldInState.has(count))) continue;
+    const town = towns.get(o);
+    if (town) paths.set(townPath(stateAbbr, town.canonicalGeoId), town.jurisdictionName);
+    else if (o.countyFips && store.countyYearMap.has(`${year}:${o.countyFips}`)) paths.set(countyPath(stateAbbr, o.countyFips), store.countiesByFips.get(o.countyFips)?.name ?? o.name);
+  }
+  return [...paths].map(([path, name]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The towns behind a county's inconsistent totals. */
 function markedTowns(store: CoreStore, county: CountyYearRecord): InconsistentNumbers['towns'] {
   const wrong = new Set(county.heldBack?.counts);
@@ -2097,7 +2110,7 @@ export async function getStateDetail(
     ...(await boxesOfState(store, abbr, st.name, year, await inconsistentIn(
       store,
       heldBack,
-      { year, stateAbbr: abbr, id: abbr, path: statePath(abbr), offices: store.officesByStateYear.get(`${year}:${abbr}`) ?? [] },
+      { year, stateAbbr: abbr, id: abbr, path: statePath(abbr), offices: store.officesByStateYear.get(`${year}:${abbr}`) ?? [], towns: markedOffices(store, abbr, year, heldBack) },
       new Map(store.availableYears.map((y) => [y, stateNumbers(store, abbr, y)])),
       { ballots: outsideBallots(store, abbr, year) },
     ))),
