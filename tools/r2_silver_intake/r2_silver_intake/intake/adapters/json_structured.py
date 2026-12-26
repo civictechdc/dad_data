@@ -2231,13 +2231,19 @@ def _extract_tabular_records(
         and len(obj) >= 2
         and all(isinstance(r, list) for r in obj[: min(5, len(obj))])
         and obj[0]
-        and all(isinstance(h, str) and h.strip() for h in obj[0])
+        and all(not isinstance(c, (dict, list)) for c in obj[0])
+        and any(c is not None and str(c).strip() for c in obj[0])
     ):
         from r2_silver_intake.intake.adapters.tabular import is_headerless_first_row
 
-        headers = [str(h).strip() for h in obj[0]]
-        row1 = [str(c) for c in obj[1]] if len(obj) > 1 and isinstance(obj[1], list) else None
-        if is_headerless_first_row(headers, row1=row1):
+        all_nonempty_str_hdr = all(isinstance(h, str) and h.strip() for h in obj[0])
+        headers = ["" if h is None else str(h).strip() for h in obj[0]]
+        row1 = (
+            ["" if c is None else str(c) for c in obj[1]]
+            if len(obj) > 1 and isinstance(obj[1], list)
+            else None
+        )
+        if not all_nonempty_str_hdr or is_headerless_first_row(headers, row1=row1):
             max_w = max((len(r) for r in obj if isinstance(r, list)), default=len(headers))
             headers = [f"col_{i}" for i in range(max_w)]
             data_rows = obj

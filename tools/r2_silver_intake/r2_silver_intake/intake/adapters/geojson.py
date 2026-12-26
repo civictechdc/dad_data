@@ -670,8 +670,6 @@ _ARCGIS_SYSTEM_PROP_KEYS: frozenset[str] = frozenset(
         "f_id",
         "globalid",
         "global_id",
-        "shape__area",
-        "shape__length",
         "shape_area",
         "shape_length",
         "created_date",
@@ -789,7 +787,7 @@ def parse_geojson_features(
     if dropped_empty_null_geoms > 0:
         out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
     truncation_gap = detect_arcgis_truncation(
-        obj, source_r2_key=source_r2_key, feature_count=len(out_df)
+        obj, source_r2_key=source_r2_key, feature_count=len(raw_features)
     )
     if truncation_gap is not None:
         out_df.attrs["source_gaps"] = [truncation_gap]

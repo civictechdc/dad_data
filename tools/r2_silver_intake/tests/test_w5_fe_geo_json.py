@@ -286,3 +286,43 @@ def test_extract_tabular_records_headerless_wayback_cdx_and_census_control() -> 
     assert c4_cols == ["NAME", "B01001_001E", "state", "county"]
     assert len(c4_rows) == 1
     assert c4_rows[0]["NAME"] == "Alabama"
+
+    mixed_scalar_rows = [
+        [20120822, "http://example.org", 200, ""],
+        [20120901, "http://example.org", 301, 0],
+    ]
+    m_cols, m_rows, m_fb = _extract_tabular_records(mixed_scalar_rows, drop_norm=frozenset())
+    assert m_fb is False
+    assert m_cols == ["col_0", "col_1", "col_2", "col_3"]
+    assert len(m_rows) == 2
+    assert m_rows[0] == {
+        "col_0": 20120822,
+        "col_1": "http://example.org",
+        "col_2": 200,
+        "col_3": "",
+    }
+    assert m_rows[1] == {"col_0": 20120901, "col_1": "http://example.org", "col_2": 301, "col_3": 0}
+
+    null_row1_geoid = [
+        ["01001", "100"],
+        ["01002", None],
+    ]
+    n_cols, n_rows, n_fb = _extract_tabular_records(null_row1_geoid, drop_norm=frozenset())
+    assert n_fb is False
+    assert n_cols == ["col_0", "col_1"]
+    assert len(n_rows) == 2
+    assert n_rows[0] == {"col_0": "01001", "col_1": "100"}
+    assert n_rows[1] == {"col_0": "01002", "col_1": None}
+
+    nested_arrays = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    assert _extract_tabular_records(nested_arrays, drop_norm=frozenset()) == ([], [], False)
+
+
+def test_parse_geojson_truncation_uses_raw_feature_count() -> None:
+    fc = _porter_county_style_fc()
+    fc["exceededTransferLimit"] = True
+    df = parse_geojson_features(fc, source_r2_key="raw/in/porter_truncated.geojson")
+    assert len(df) == 3
+    assert df.attrs["dropped_empty_null_geometry_features"] == 17
+    assert df.attrs["exceeded_transfer_limit"] is True
+    assert df.attrs["source_gaps"][0]["observed_count"] == 20
