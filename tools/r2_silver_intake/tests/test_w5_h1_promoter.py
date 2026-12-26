@@ -2807,3 +2807,393 @@ def test_promote_enclave_isolates_parquet_data_row_private_path_leak(tmp_path: P
     assert_no_private_leaks(report, label=report_out.name)
     assert "/" + "Users" + "/" not in needs_reparse_out.read_text(encoding="utf-8")
     assert "/" + "Users" + "/" not in report_out.read_text(encoding="utf-8")
+
+
+def test_ff_private_enclave_preserves_derived_from_and_public_strips_silver_private(
+    tmp_path: Path,
+) -> None:
+    """W7: Private enclave preserves silver_private derived_from/source_urls; public strips all."""
+    fallback_key = "silver_private/v1/pdf_reports/pdf_document_summary.parquet"
+    fallback_url = f"r2://{DEFAULT_RAW_BUCKET}/{fallback_key}"
+    empty_priv_rec = {
+        "receipt_version": "silver_receipt.v2",
+        "visibility": "private",
+        "enclave_classification": ENCLAVE_CLASSIFICATION,
+        "silver_prefix": "silver_private/v1",
+        "silver_r2_key": "silver_private/v1/pdf_reports/arch_pdf_ocr_summary.parquet",
+        "adapter_id": "archive_pdf_ocr",
+        "parser_version": "archive_pdf_ocr@1.0.0",
+        "source_urls": [fallback_url],
+        "extra_meta": {
+            "enclave_classification": ENCLAVE_CLASSIFICATION,
+            "derived_from": [fallback_key],
+            "documents_processed": 0,
+        },
+    }
+
+    # 1. Public extraction strips ALL silver_private source_urls & derived_from references.
+    pub_lin = _extract_receipt_lineage_from_dict(
+        empty_priv_rec,
+        silver_r2_key="silver/v1/pdf_reports/arch_pdf_ocr_summary.parquet",
+        family="pdf_reports",
+        bucket=DEFAULT_RAW_BUCKET,
+        visibility="public",
+    )
+    assert pub_lin["raw_r2_keys"] == []
+    assert pub_lin["source_urls"] == []
+    assert not _contains_silver_private(pub_lin)
+
+    # 2. Private extraction preserves silver_private/v1/... fallback lineage.
+    priv_lin = _extract_receipt_lineage_from_dict(
+        empty_priv_rec,
+        silver_r2_key="silver_private/v1/pdf_reports/arch_pdf_ocr_summary.parquet",
+        family="pdf_reports",
+        bucket=DEFAULT_RAW_BUCKET,
+        visibility="private",
+    )
+    assert priv_lin["raw_r2_keys"] == [fallback_key]
+    assert priv_lin["source_urls"] == [fallback_url]
+    assert priv_lin["adapter_id"] == "archive_pdf_ocr"
+    assert priv_lin["parser_version"] == "archive_pdf_ocr@1.0.0"
+
+    # 3. End-to-end publish_silver_private_enclave (dry_run & live) PASSES provenance check!
+    priv_stage = tmp_path / "priv_empty_ocr"
+    pq_path = priv_stage / "pdf_reports" / "arch_pdf_ocr_summary.parquet"
+    pq_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"source_r2_key": pd.Series([], dtype="string")}).to_parquet(pq_path, index=False)
+    pq_bytes = pq_path.read_bytes()
+    pq_sha = hashlib.sha256(pq_bytes).hexdigest()
+    pq_md5 = hashlib.md5(pq_bytes).hexdigest()
+    rec_disk = {
+        **empty_priv_rec,
+        "artifact": pq_path.name,
+        "sha256": pq_sha,
+        "parquet_sha256": pq_sha,
+        "md5": pq_md5,
+        "bytes": len(pq_bytes),
+        "size_bytes": len(pq_bytes),
+        "rows": 0,
+        "row_count": 0,
+    }
+    Path(f"{pq_path}.sha256.json").write_text(
+        json.dumps(rec_disk, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    client = _MockR2Client()
+    dry_out = tmp_path / "priv_dry.json"
+    dry_res = publish_silver_private_enclave(
+        silver_private_v1_root=priv_stage,
+        out_catalog_path=dry_out,
+        client=client,
+        dry_run=True,
+    )
+    assert dry_res["dry_run"] is True
+    assert dry_res["summary"]["provenance_coverage"]["coverage_pct"] == 100.0
+    assert dry_res["summary"]["provenance_coverage"]["undocumented_tables"] == 0
+
+    live_out = tmp_path / "priv_live.json"
+    live_res = publish_silver_private_enclave(
+        silver_private_v1_root=priv_stage,
+        out_catalog_path=live_out,
+        client=client,
+        dry_run=False,
+    )
+    assert live_res["summary"]["provenance_coverage"]["coverage_pct"] == 100.0
+    live_cat = json.loads(live_out.read_text(encoding="utf-8"))
+    art = live_cat["families"]["pdf_reports"]["artifacts"][0]
+    assert art["raw_r2_keys"] == [fallback_key]
+    assert art["source_urls"] == [fallback_url]
+
+
+def test_ff_dry_run_pre_normalized_and_private_fail_closed_on_undocumented_provenance(
+    tmp_path: Path,
+) -> None:
+    """P1-4: dry_run=True with --pre-normalized-index (or explicit flag) fails closed."""
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc.parquet",
+        [{"r2_key": "raw/id/a.csv", "route": "tabular"}],
+    )
+    pre_norm_path = tmp_path / "pre_norm.json"
+    pre_norm_path.write_text(
+        json.dumps(
+            {
+                "schema_version": PRE_NORMALIZED_SCHEMA_VERSION,
+                "generated_at_utc": "2026-12-26T00:00:00Z",
+                "bucket": DEFAULT_RAW_BUCKET,
+                "admitted": [
+                    {
+                        "r2_key": "raw/tx/clean.parquet",
+                        "source_group": "tx",
+                        "adapter_id": "raw_parquet_passthru",
+                        "parser_version": "raw_parquet.v1",
+                        "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/tx/clean.parquet"],
+                        "raw_r2_keys": ["raw/tx/clean.parquet"],
+                        "row_count": 10,
+                        "col_count": 2,
+                        "columns": ["county", "votes"],
+                        "parquet_bytes": 512,
+                        "parquet_sha256": "a" * 64,
+                        "parquet_md5": "a" * 32,
+                    }
+                ],
+                "excluded": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Missing receipt under silver_v1 -> dry_run=True + --pre-normalized-index MUST FAIL!
+    stage_no_rcp = tmp_path / "stage_no_rcp"
+    tab_dir = stage_no_rcp / "tabular"
+    tab_dir.mkdir(parents=True)
+    pd.DataFrame({"county": ["Ada"], "votes": [10]}).to_parquet(
+        tab_dir / "undoc.parquet", index=False
+    )
+    client = _MockR2Client()
+    with pytest.raises(ValueError, match="inline public audit FAIL"):
+        publish_silver_release(
+            silver_v1_root=stage_no_rcp,
+            schema_catalog_path=sc_path,
+            out_catalog_path=tmp_path / "dry_no_rcp.json",
+            client=client,
+            pre_normalized_index_path=pre_norm_path,
+            dry_run=True,
+            auto_rebuild_indexes=False,
+            run_odcs_gate=False,
+        )
+
+    # 2. Receipt present but missing documented provenance -> dry_run=True + pre_norm MUST FAIL!
+    undoc_pq = tab_dir / "undoc.parquet"
+    undoc_b = undoc_pq.read_bytes()
+    Path(f"{undoc_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "artifact": undoc_pq.name,
+                "sha256": hashlib.sha256(undoc_b).hexdigest(),
+                "parquet_sha256": hashlib.sha256(undoc_b).hexdigest(),
+                "md5": hashlib.md5(undoc_b).hexdigest(),
+                "bytes": len(undoc_b),
+                "rows": 1,
+                "adapter_id": "",
+                "parser_version": "",
+                "source_urls": [],
+                "raw_sha256": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="inline public audit FAIL"):
+        publish_silver_release(
+            silver_v1_root=stage_no_rcp,
+            schema_catalog_path=sc_path,
+            out_catalog_path=tmp_path / "dry_bad_rcp.json",
+            client=client,
+            pre_normalized_index_path=pre_norm_path,
+            dry_run=True,
+            auto_rebuild_indexes=False,
+            run_odcs_gate=False,
+        )
+
+    # 3. Private enclave dry_run=True fails closed on undocumented receipt too!
+    priv_bad = tmp_path / "priv_undoc"
+    priv_pq = priv_bad / "tabular" / "priv_undoc.parquet"
+    priv_pq.parent.mkdir(parents=True)
+    pd.DataFrame({"county": ["Ada"], "votes": [5]}).to_parquet(priv_pq, index=False)
+    priv_b = priv_pq.read_bytes()
+    Path(f"{priv_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "private",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_prefix": "silver_private/v1",
+                "silver_r2_key": "silver_private/v1/tabular/priv_undoc.parquet",
+                "sha256": hashlib.sha256(priv_b).hexdigest(),
+                "parquet_sha256": hashlib.sha256(priv_b).hexdigest(),
+                "md5": hashlib.md5(priv_b).hexdigest(),
+                "bytes": len(priv_b),
+                "rows": 1,
+                "source_urls": [],
+                "raw_sha256": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="inline private audit FAIL"):
+        publish_silver_private_enclave(
+            silver_private_v1_root=priv_bad,
+            out_catalog_path=tmp_path / "priv_dry_fail.json",
+            client=client,
+            dry_run=True,
+        )
+
+
+def test_ff_promote_h1_redacts_host_paths_from_oserror_and_arrow_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W8: OSError/ArrowInvalid with /private/tmp or /Users paths are redacted cleanly."""
+    import r2_silver_intake.cli.promote_h1_ring0 as prom_mod
+
+    leaked_tmp_path = "/" + "private/tmp/h1_prom_abc/secret.parquet"
+    leaked_user_path = "/" + "Users" + "/alice/Work/dad_data/enclave.parquet"
+
+    # 1. Enclave promotion: download/receipt OSError & ArrowInvalid with host paths -> redacted!
+    client = _MockR2Client()
+    bad_dl_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_dl_err.parquet",
+        df=pd.DataFrame({"county": ["Ada"], "votes": [10]}),
+        raw_r2_keys=["raw/id/dl_err.csv"],
+        source_group="id_dl",
+    )
+    missing_rcp_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_miss_rcp.parquet",
+        df=pd.DataFrame({"county": ["Ada"], "votes": [11]}),
+        raw_r2_keys=["raw/id/miss_rcp.csv"],
+        source_group="id_miss",
+    )
+    invalid_rcp_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_inv_rcp.parquet",
+        df=pd.DataFrame({"county": ["Ada"], "votes": [12]}),
+        raw_r2_keys=["raw/id/inv_rcp.csv"],
+        source_group="id_inv",
+    )
+    corrupt_key = "silver_private/v1/tabular/priv_tab_corrupt.parquet"
+    corrupt_bytes = b"not-a-valid-parquet-file"
+    c_sha, c_md5, c_sz = client.put_raw(corrupt_key, corrupt_bytes)
+    client.put_raw(
+        f"{corrupt_key}.sha256.json",
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "private",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_r2_key": corrupt_key,
+                "sha256": c_sha,
+                "parquet_sha256": c_sha,
+                "md5": c_md5,
+                "bytes": c_sz,
+                "rows": 1,
+                "raw_sha256": {"raw/id/corrupt.csv": "9" * 64},
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/corrupt.csv"],
+            }
+        ).encode("utf-8"),
+    )
+    corrupt_art = {
+        "silver_r2_key": corrupt_key,
+        "receipt_r2_key": f"{corrupt_key}.sha256.json",
+        "parquet_sha256": c_sha,
+        "parquet_md5": c_md5,
+        "parquet_bytes": c_sz,
+        "row_count": 1,
+        "raw_r2_keys": ["raw/id/corrupt.csv"],
+    }
+
+    orig_fetch = prom_mod._fetch_enclave_artifact_to_temp
+
+    def _patched_fetch(**kw: Any) -> Any:
+        srk = kw["silver_r2_key"]
+        if srk == bad_dl_art["silver_r2_key"]:
+            raise prom_mod._EnclaveParquetDownloadError(
+                f"OSError: [Errno 2] No such file or directory: {leaked_user_path}"
+            )
+        if srk == missing_rcp_art["silver_r2_key"]:
+            raise prom_mod._EnclaveReceiptMissingError(
+                f"Missing receipt at {leaked_tmp_path}.sha256.json"
+            )
+        if srk == invalid_rcp_art["silver_r2_key"]:
+            raise prom_mod._EnclaveReceiptInvalidError(
+                f"Corrupt JSON receipt at {leaked_user_path}.sha256.json"
+            )
+        return orig_fetch(**kw)
+
+    orig_pq_file = pq.ParquetFile
+
+    def _patched_pq_file(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path).name == "priv_tab_corrupt.parquet":
+            raise pa.ArrowInvalid(f"Parquet magic bytes not found in {leaked_tmp_path}")
+        return orig_pq_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(prom_mod, "_fetch_enclave_artifact_to_temp", _patched_fetch)
+    monkeypatch.setattr(prom_mod.pq, "ParquetFile", _patched_pq_file)
+
+    out_stage = tmp_path / "stage_redact"
+    report_out = tmp_path / "report_redact.json"
+    nr_out = tmp_path / "nr_redact.json"
+    keys_out = tmp_path / "keys_redact.txt"
+    rep = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {
+                "tabular": {
+                    "artifacts": [bad_dl_art, missing_rcp_art, invalid_rcp_art, corrupt_art]
+                }
+            },
+        },
+        out_stage=out_stage,
+        report_out=report_out,
+        needs_reparse_out=nr_out,
+        promoted_private_keys_out=keys_out,
+        client=client,
+        workers=1,
+    )
+    assert rep["summary"]["needs_reparse_count"] == 4
+    nr_doc = json.loads(nr_out.read_text(encoding="utf-8"))
+    assert_no_private_leaks(nr_doc, label="nr_redact.json")
+    assert_no_private_leaks(rep, label="report_redact.json")
+    nr_by_key = {it["silver_r2_key"]: it for it in nr_doc["items"]}
+    for key_k, expected_reason in (
+        (bad_dl_art["silver_r2_key"], "enclave_parquet_download_error"),
+        (missing_rcp_art["silver_r2_key"], "missing_enclave_receipt"),
+        (invalid_rcp_art["silver_r2_key"], "invalid_enclave_receipt"),
+        (corrupt_key, "unreadable_parquet"),
+    ):
+        assert nr_by_key[key_k]["reason"] == expected_reason
+        assert "redacted" in nr_by_key[key_k]["detail"].lower()
+    assert "/" + "Users" + "/" not in nr_out.read_text(encoding="utf-8")
+    assert "/" + "private/tmp/" not in nr_out.read_text(encoding="utf-8")
+
+    # 2. Pre-normalized indexer: ArrowInvalid mentioning /Users/... -> excluded with redaction!
+    pre_rk = "raw/tx/corrupt_prenorm.parquet"
+    pre_sha, pre_md5, pre_sz = client.put_raw(pre_rk, b"bad-bytes")
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc_prenorm.parquet",
+        [
+            {
+                "r2_key": pre_rk,
+                "route": "skip_already_parquet",
+                "source_group": "tx",
+                "license_class": "public_domain_state",
+                "stored_bytes": pre_sz,
+                "raw_bytes": pre_sz,
+                "sha256": pre_sha,
+            }
+        ],
+    )
+
+    def _patched_pq_prenorm(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path).name == "corrupt_prenorm.parquet":
+            raise pa.ArrowInvalid(f"Invalid parquet at {leaked_user_path}")
+        return orig_pq_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(prom_mod.pq, "ParquetFile", _patched_pq_prenorm)
+    pre_out = tmp_path / "pre_norm_redact.json"
+    pre_idx = index_pre_normalized_parquets(
+        schema_catalog_path=sc_path,
+        out_path=pre_out,
+        client=client,
+        workers=1,
+    )
+    assert pre_idx["summary"]["excluded_count"] == 1
+    assert pre_idx["excluded"][0]["reason"] == "unreadable_parquet"
+    assert "redacted" in pre_idx["excluded"][0]["detail"].lower()
+    assert_no_private_leaks(pre_idx, label="pre_norm_redact.json")
+    assert "/" + "Users" + "/" not in pre_out.read_text(encoding="utf-8")

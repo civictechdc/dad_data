@@ -1300,7 +1300,10 @@ def _evaluate_one_enclave_artifact(
                 "parquet_sha256": catalog_sha,
                 "raw_r2_keys": catalog_raw_keys,
                 "reason": "enclave_parquet_download_error",
-                "detail": str(exc)[:200],
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback="Enclave Parquet download failed (detail redacted).",
+                ),
             }
         except _EnclaveReceiptMissingError as exc:
             return {
@@ -1311,7 +1314,10 @@ def _evaluate_one_enclave_artifact(
                 "parquet_sha256": catalog_sha,
                 "raw_r2_keys": catalog_raw_keys,
                 "reason": "missing_enclave_receipt",
-                "detail": str(exc)[:200],
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback="Enclave sibling receipt missing (detail redacted).",
+                ),
             }
         except (_EnclaveReceiptInvalidError, json.JSONDecodeError) as exc:
             return {
@@ -1322,7 +1328,10 @@ def _evaluate_one_enclave_artifact(
                 "parquet_sha256": catalog_sha,
                 "raw_r2_keys": catalog_raw_keys,
                 "reason": "invalid_enclave_receipt",
-                "detail": str(exc)[:200],
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback="Enclave sibling receipt invalid or unreadable (detail redacted).",
+                ),
             }
 
         # Verify parquet_sha256 against catalog AND sibling receipt.
@@ -1366,7 +1375,10 @@ def _evaluate_one_enclave_artifact(
                 "parquet_sha256": actual_sha,
                 "raw_r2_keys": catalog_raw_keys,
                 "reason": "unreadable_parquet",
-                "detail": str(exc)[:200],
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback="Enclave Parquet file unreadable (detail redacted).",
+                ),
             }
 
         num_rows = int(pf.metadata.num_rows)
@@ -2411,7 +2423,10 @@ def _evaluate_one_pre_normalized(
                 "r2_key": rk,
                 "source_group": sg,
                 "reason": "unreadable_parquet",
-                "detail": str(exc)[:200],
+                "detail": _redact_private_detail(
+                    str(exc),
+                    fallback="Pre-normalized Parquet file unreadable (detail redacted).",
+                ),
             }
 
         row_count = int(pf.metadata.num_rows)

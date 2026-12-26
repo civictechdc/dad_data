@@ -1819,3 +1819,114 @@ def test_ff_audit_blocks_or_duplicates_encrypted_zips_and_hard_extra_quarantine(
     assert any(f["gate"] == "tabular_ballot_level_cvr_leak" for f in rep_hb["p0_failures"]), rep_hb[
         "p0_failures"
     ]
+
+
+def test_ff_underscore_helper_parquets_do_not_bypass_derived_or_tabular_gates(
+    tmp_path: Path,
+) -> None:
+    """P1-1: derived/_helper.parquet and tabular/_helper.parquet must NEVER bypass family gates."""
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+
+    # 1. derived/_helper.parquet with small-cell k=3 leak AND asserted=True -> caught by Gate 6!
+    der_root = tmp_path / "derived_helper"
+    (der_root / "derived").mkdir(parents=True)
+    der_pq = der_root / "derived" / "_helper.parquet"
+    pd.DataFrame(
+        {
+            "state": ["GA"],
+            "geo_id": ["13121"],
+            "rejected_count": [3],
+            "ballots_cast": [150],
+        }
+    ).to_parquet(der_pq, index=False)
+    Path(f"{der_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "adapter_id": "derived_builder",
+                "parser_version": "derived@1.0.0",
+                "asserted": True,
+                "disclosure_control": {
+                    "k_min": 11,
+                    "rule_registry": "derived_rules@1.0.0",
+                    "suppressed_record_share": 0.02,
+                },
+                "source_urls": ["r2://dad-spicygov-raw/raw/ga/eavs_2024.csv"],
+                "raw_sha256": {"raw/ga/eavs_2024.csv": "1" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_der = audit_silver_directory(
+        der_root, require_receipts=True, require_documented_provenance=True
+    )
+    der_gates = {
+        f["gate"] for f in rep_der["p0_failures"] if f.get("file") == "derived/_helper.parquet"
+    }
+    assert "derived_asserted_must_be_false" in der_gates, rep_der["p0_failures"]
+    assert "derived_small_cell_disclosure_leak" in der_gates, rep_der["p0_failures"]
+
+    # 2. tabular/_helper.parquet with 1-row oversized JSON blob -> caught by _check_tabular_family!
+    tab_blob_root = tmp_path / "tabular_helper_blob"
+    (tab_blob_root / "tabular").mkdir(parents=True)
+    tab_blob_pq = tab_blob_root / "tabular" / "_helper.parquet"
+    pd.DataFrame(
+        {
+            "county": ["Wake"],
+            "payload": ["{" + '"k":' + '"' + ("x" * 12_000) + '"}'],
+        }
+    ).to_parquet(tab_blob_pq, index=False)
+    Path(f"{tab_blob_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": ["r2://dad-spicygov-raw/raw/nc/wake.csv"],
+                "raw_sha256": {"raw/nc/wake.csv": "2" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_blob = audit_silver_directory(
+        tab_blob_root, require_receipts=True, require_documented_provenance=True
+    )
+    assert any(
+        f["gate"] == "tabular_oversized_json_blob_row"
+        and f.get("file") == "tabular/_helper.parquet"
+        for f in rep_blob["p0_failures"]
+    ), rep_blob["p0_failures"]
+
+    # 3. tabular/_helper.parquet with banner/checksum header -> caught by _check_tabular_family!
+    tab_banner_root = tmp_path / "tabular_helper_banner"
+    (tab_banner_root / "tabular").mkdir(parents=True)
+    tab_banner_pq = tab_banner_root / "tabular" / "_helper.parquet"
+    pd.DataFrame(
+        {
+            "no_data_1": ["x"],
+            "no_data_2": ["y"],
+        }
+    ).to_parquet(tab_banner_pq, index=False)
+    Path(f"{tab_banner_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": ["r2://dad-spicygov-raw/raw/nc/banner.csv"],
+                "raw_sha256": {"raw/nc/banner.csv": "3" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_banner = audit_silver_directory(
+        tab_banner_root, require_receipts=True, require_documented_provenance=True
+    )
+    assert any(
+        f["gate"] == "tabular_banner_or_checksum_header"
+        and f.get("file") == "tabular/_helper.parquet"
+        for f in rep_banner["p0_failures"]
+    ), rep_banner["p0_failures"]

@@ -1485,8 +1485,10 @@ def _record_bbox_result(ctx: ParquetInspectContext, rk_s: str, bb_res: Mapping[s
 
 def _check_tabular_family(ctx: ParquetInspectContext) -> None:
     """Rules 2, 4, and 8 for tabular, excel, tar_bundle, and root Parquets."""
-    if ctx.family not in ("tabular", "excel", "tar_bundle", "root") or ctx.pq_path.name.startswith(
-        "_"
+    if (
+        ctx.family not in ("tabular", "excel", "tar_bundle", "root")
+        or _is_cluster_index_filename(ctx.rel)
+        or ctx.pq_path.name in _CONTROL_PLANE_INDEX_FILENAMES
     ):
         return
 
@@ -1804,7 +1806,7 @@ def _has_valid_promoted_enclave_sha256(receipt: Mapping[str, Any] | None) -> boo
 
 def _check_derived_family(ctx: ParquetInspectContext) -> None:
     """Gate 6 fail-closed disclosure-control & provenance checks for ``silver/v1/derived/``."""
-    if ctx.family != "derived" or ctx.pq_path.name.startswith("_"):
+    if ctx.family != "derived" or ctx.pq_path.name in _CONTROL_PLANE_INDEX_FILENAMES:
         return
     rec = ctx.receipt or {}
     extra = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), Mapping) else {}

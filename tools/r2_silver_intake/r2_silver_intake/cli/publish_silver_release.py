@@ -83,6 +83,7 @@ def _call_audit_silver_directory(
     audit_json_path: Path | None = None,
     visibility: str = "public",
     require_receipts: bool = False,
+    require_documented_provenance: bool | None = None,
 ) -> dict[str, Any]:
     """Call ``audit_silver_directory`` passing Wave 2C kwargs only when supported."""
     params = inspect.signature(audit_silver_directory).parameters
@@ -95,6 +96,10 @@ def _call_audit_silver_directory(
         kwargs["visibility"] = visibility
     if "require_receipts" in params or has_var_kw:
         kwargs["require_receipts"] = require_receipts
+    if require_documented_provenance is not None and (
+        "require_documented_provenance" in params or has_var_kw
+    ):
+        kwargs["require_documented_provenance"] = require_documented_provenance
     return audit_silver_directory(silver_root, **kwargs)
 
 
@@ -826,6 +831,7 @@ def _merge_live_catalog_entries(
                 silver_r2_key=ark_key,
                 family=fam_name,
                 bucket=bucket,
+                visibility=visibility,
             )
             return art_ref, lin
 
@@ -887,8 +893,16 @@ def _extract_receipt_lineage_from_dict(
     silver_r2_key: str = "",
     family: str = "",
     bucket: str = DEFAULT_RAW_BUCKET,
+    visibility: str = "public",
 ) -> dict[str, Any]:
     """Extract normalized universal provenance fields from a parsed receipt dict."""
+    if visibility not in ("public", "private"):
+        raise ValueError(f"Invalid visibility {visibility!r}; expected 'public' or 'private'.")
+    allow_private_refs = visibility == "private"
+
+    def _is_disallowed_private_ref(val: str) -> bool:
+        return (not allow_private_refs) and ("silver_private" in val.lower())
+
     rec_map = rec if isinstance(rec, Mapping) else {}
     extra = rec_map.get("extra_meta")
     extra_map = extra if isinstance(extra, Mapping) else {}
@@ -915,7 +929,7 @@ def _extract_receipt_lineage_from_dict(
     if isinstance(raw_urls, (list, tuple)):
         for item in raw_urls:
             s = str(item or "").strip()
-            if not s or "silver_private" in s.lower():
+            if not s or _is_disallowed_private_ref(s):
                 continue
             try:
                 assert_no_private_leaks(s, label="receipt_source_url")
@@ -927,8 +941,36 @@ def _extract_receipt_lineage_from_dict(
             m = _R2_URL_KEY_RE.match(s)
             if m:
                 extracted_k = m.group(1).strip().lstrip("/")
-                if extracted_k and "silver_private" not in extracted_k.lower():
+                if extracted_k and not _is_disallowed_private_ref(extracted_k):
                     src_keys_set.add(extracted_k)
+
+    for derived_val in (rec_map.get("derived_from"), extra_map.get("derived_from")):
+        derived_items: list[str] = []
+        if isinstance(derived_val, str):
+            derived_items.append(derived_val)
+        elif isinstance(derived_val, (list, tuple)):
+            derived_items.extend(str(item or "") for item in derived_val)
+        elif isinstance(derived_val, Mapping):
+            derived_items.extend(str(k or "") for k in derived_val.keys())
+        for raw_item in derived_items:
+            d_s = raw_item.strip()
+            if not d_s or _is_disallowed_private_ref(d_s):
+                continue
+            m = _R2_URL_KEY_RE.match(d_s)
+            if m:
+                extracted_k = m.group(1).strip().lstrip("/")
+                if extracted_k and not _is_disallowed_private_ref(extracted_k):
+                    src_keys_set.add(extracted_k)
+            elif d_s.startswith(("http://", "https://")):
+                try:
+                    assert_no_private_leaks(d_s, label="receipt_derived_from")
+                except ValueError:
+                    continue
+                if d_s not in seen_urls:
+                    seen_urls.add(d_s)
+                    clean_urls.append(d_s)
+            else:
+                src_keys_set.add(d_s)
 
     if is_cluster_index:
         if not src_keys_set:
@@ -936,7 +978,7 @@ def _extract_receipt_lineage_from_dict(
         if not clean_urls:
             clean_urls.append(f"r2://{bucket}/manifests/schema_catalog.parquet")
 
-    raw_r2_keys = sorted(k for k in src_keys_set if k and "silver_private" not in k.lower())
+    raw_r2_keys = sorted(k for k in src_keys_set if k and not _is_disallowed_private_ref(k))
     if not clean_urls and raw_r2_keys:
         clean_urls = [f"r2://{bucket}/{rk}" for rk in raw_r2_keys[:200]]
 
@@ -989,6 +1031,7 @@ def _extract_receipt_lineage(
     silver_r2_key: str = "",
     family: str = "",
     bucket: str = DEFAULT_RAW_BUCKET,
+    visibility: str = "public",
 ) -> dict[str, Any]:
     """Read normalized lineage fields from a sibling ``.sha256.json`` receipt."""
     rec_path = Path(str(pq_path) + ".sha256.json")
@@ -1007,6 +1050,7 @@ def _extract_receipt_lineage(
         silver_r2_key=eff_key,
         family=eff_family,
         bucket=bucket,
+        visibility=visibility,
     )
 
 
@@ -1771,6 +1815,7 @@ def build_final_silver_catalog(
             silver_r2_key=silver_key,
             family=family,
             bucket=bucket,
+            visibility="public",
         )
         art_entry = {
             "silver_r2_key": silver_key,
@@ -1893,8 +1938,21 @@ def publish_silver_release(
     require_s3_cas: bool = False,
     env_file: Path | None = None,
     s3_endpoint_url: str | None = None,
+    require_documented_provenance: bool | None = None,
 ) -> dict[str, Any]:
     """Gate on inline audit + ODCS quality gate, upload Silver Parquets + snapshot/CAS catalog."""
+    if not dry_run and require_documented_provenance is False:
+        raise ValueError("Refusing live Silver publish with require_documented_provenance=False.")
+    enforce_provenance = (
+        True
+        if not dry_run
+        else (
+            pre_normalized_index_path is not None
+            if require_documented_provenance is None
+            else bool(require_documented_provenance)
+        )
+    )
+    audit_require_prov: bool | None = True if enforce_provenance else require_documented_provenance
     catalog_key = "manifests/silver_catalog.v1.json"
     bucket = getattr(client, "bucket", DEFAULT_RAW_BUCKET)
     account_id = getattr(client, "account_id", DEFAULT_ACCOUNT_ID)
@@ -1946,7 +2004,8 @@ def publish_silver_release(
         schema_catalog_path=schema_catalog_path,
         audit_json_path=audit_json_path,
         visibility="public",
-        require_receipts=not dry_run,
+        require_receipts=(not dry_run) or enforce_provenance,
+        require_documented_provenance=audit_require_prov,
     )
     if inline_audit.get("verdict") != "PASS" or int(inline_audit.get("p0_failure_count", 1)) != 0:
         raise ValueError(
@@ -1978,6 +2037,8 @@ def publish_silver_release(
             wave_catalogs=wave_catalogs,
             bucket=bucket,
         )
+        if enforce_provenance:
+            assert_catalog_provenance_complete(catalog)
         catalog_text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
         out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
         out_catalog_path.write_text(catalog_text, encoding="utf-8")
@@ -2400,6 +2461,7 @@ def publish_silver_private_enclave(
         audit_json_path=audit_json_path,
         visibility="private",
         require_receipts=True,
+        require_documented_provenance=True,
     )
     if priv_audit.get("verdict") != "PASS" or int(priv_audit.get("p0_failure_count", 1)) != 0:
         raise ValueError(
@@ -2479,6 +2541,7 @@ def publish_silver_private_enclave(
             silver_r2_key=silver_key,
             family=family,
             bucket=bucket,
+            visibility="private",
         )
         art_entry = {
             "silver_r2_key": silver_key,
@@ -2529,6 +2592,7 @@ def publish_silver_private_enclave(
     }
     catalog["summary"]["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
     assert_no_private_leaks(catalog, label="silver_private_catalog.v1.json")
+    assert_catalog_provenance_complete(catalog)
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
