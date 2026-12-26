@@ -114,7 +114,6 @@ numbers_still_there,mart_1_turnout_residual_votes,2024,AZ,eavs_turnout_rate_cvap
 numbers_still_there,mart_1_turnout_residual_votes,2024,UT,eavs_turnout_rate_cvap eavs_turnout_tot,"Left out on purpose. Cache County left its ballots blank, so the state's total is about 59,000 too low."
 numbers_still_there,mart_5_tech_audits_certification,2024,AZ UT,eavs_turnout_tot,Left out on purpose. The total is wrong because of one county in each state.
 numbers_still_there,mart_9_vcu_jurisdictions,2024,CT,eavs_mail_rejection_rate eavs_mail_ret eavs_turnout_ed,The federal survey file has no answer on returned mail ballots or Election Day voters for any town.
-state_total_fits,mart_4_polling_access_voter_exp,2006,MA,eavs_turnout_ed,"As filed. Only 3 of 14 counties have a number, and the state's total of ballots is left out."
 removals_fit,mart_3_list_maintenance_policy,2012,KS,20021,"As filed. 5,844 of the 6,348 were taken off for not voting, and the list shrank from 16,658 to 12,338."
 state_total_fits,mart_2_mail_rejection_lost_votes,2008,HI,eavs_mail_rej_tot,"Only Honolulu's 13 and Maui's 3 are left. Hawaii County's 769 are ballots that never came back, so they are left out, and Kauai gave no count."
 state_total_fits,mart_3_list_maintenance_policy,2020,ME,eavs_confnotc_tot,As filed. 440 of 497 towns reported no notices.
