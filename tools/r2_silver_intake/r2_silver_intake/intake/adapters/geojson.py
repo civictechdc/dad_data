@@ -11,10 +11,15 @@ Provides shared spatial utilities used by ``json_structured`` and ``archive_unpa
 from __future__ import annotations
 
 from collections.abc import Sequence
+import gzip
 import hashlib
+import io
 import json
 import math
+from pathlib import Path
 import re
+import shutil
+import tempfile
 from typing import Any
 
 import pandas as pd
@@ -151,6 +156,10 @@ _US_MULTI_STATE_BBOXES: tuple[tuple[float, float, float, float], ...] = (
 
 def _sql_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _sql_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
 
 
 def normalize_crs_string(raw: Any) -> str:
@@ -723,6 +732,258 @@ def parse_geojson_features(
     return out_df
 
 
+_GPKG_FID_CANDIDATES: tuple[str, ...] = (
+    "objectid",
+    "fid",
+    "globalid",
+    "geoid20",
+    "geoid",
+    "id",
+)
+
+
+def _json_safe_prop_val(val: Any) -> Any:
+    if val is None:
+        return None
+    if isinstance(val, (bool, int, str)):
+        return val
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, (bytes, bytearray)):
+        return val.hex()
+    if hasattr(val, "isoformat"):
+        return val.isoformat()
+    if isinstance(val, (list, tuple)):
+        return [_json_safe_prop_val(v) for v in val]
+    if isinstance(val, dict):
+        return {str(k): _json_safe_prop_val(v) for k, v in val.items()}
+    return str(val)
+
+
+def _build_geojson_feature_row(
+    *,
+    source_r2_key: str,
+    source_sha256: str,
+    feature_index: int,
+    feature_id: str,
+    geom: dict[str, Any],
+    properties: dict[str, Any],
+) -> dict[str, Any]:
+    gtype = str(geom.get("type") or "") if isinstance(geom, dict) else ""
+    coords = _iter_geom_coords(geom) if isinstance(geom, dict) else []
+    if coords:
+        lons = [p[0] for p in coords]
+        lats = [p[1] for p in coords]
+        lon_min, lon_max = min(lons), max(lons)
+        lat_min, lat_max = min(lats), max(lats)
+        c_lon, c_lat = compute_antimeridian_safe_centroid(lons, lats)
+        valid = (
+            all(math.isfinite(v) for v in (lon_min, lon_max, lat_min, lat_max))
+            and (-180.0 <= lon_min <= lon_max <= 180.0)
+            and (-90.0 <= lat_min <= lat_max <= 90.0)
+        )
+    else:
+        gtype = ""
+        lon_min = lat_min = lon_max = lat_max = c_lon = c_lat = None
+        valid = False
+    return {
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+        "feature_index": feature_index,
+        "feature_id": feature_id,
+        "geometry_type": gtype,
+        "lon_min": lon_min,
+        "lat_min": lat_min,
+        "lon_max": lon_max,
+        "lat_max": lat_max,
+        "centroid_lon": c_lon,
+        "centroid_lat": c_lat,
+        "coords_valid": valid,
+        "properties_json": json.dumps(properties, ensure_ascii=False, sort_keys=True),
+        "geometry_json": json.dumps(geom, ensure_ascii=False),
+    }
+
+
+def parse_geopackage_features(
+    path_or_bytes: Path | str | bytes | bytearray,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    layer_name: str = "",
+    memory_limit: str = "1GB",
+    threads: int = 2,
+) -> pd.DataFrame:
+    """Parse ``.gpkg`` or ``.gpkg.gz`` vector layers via DuckDB Spatial into canonical Silver GIS.
+
+    Streams ``.gpkg.gz`` decompression into a bounded ``TemporaryDirectory`` (cleaned up on exit),
+    enumerates spatial layers via ``ST_Read_Meta``, reprojects non-WGS84 layers using
+    ``SET geometry_always_xy = true`` + ``ST_Transform(..., 'EPSG:4326', true)``, and emits exact
+    ``GEOJSON_FEATURES_COLUMNS`` with ``_gpkg_layer`` provenance inside ``properties_json``.
+    """
+    import duckdb
+
+    with tempfile.TemporaryDirectory(prefix="gpkg_parse_") as td:
+        td_root = Path(td)
+        if isinstance(path_or_bytes, (bytes, bytearray)):
+            raw = bytes(path_or_bytes)
+            if not raw:
+                return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+            gpkg_path = td_root / "data.gpkg"
+            if raw[:2] == b"\x1f\x8b":
+                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gzf, gpkg_path.open("wb") as out_fh:
+                    shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+            else:
+                gpkg_path.write_bytes(raw)
+        else:
+            src_path = Path(path_or_bytes)
+            if not src_path.exists():
+                raise FileNotFoundError(f"GeoPackage path not found: {src_path}")
+            is_gz = src_path.name.lower().endswith(".gz")
+            if not is_gz:
+                with src_path.open("rb") as fh:
+                    is_gz = fh.read(2) == b"\x1f\x8b"
+            if is_gz:
+                gpkg_path = td_root / "data.gpkg"
+                with gzip.open(src_path, "rb") as gzf, gpkg_path.open("wb") as out_fh:
+                    shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+            else:
+                gpkg_path = src_path
+
+        src_sql = _sql_quote(str(gpkg_path.resolve()))
+        con = duckdb.connect(":memory:")
+        rows: list[dict[str, Any]] = []
+        try:
+            con.execute(
+                f"SET memory_limit = {_sql_quote(memory_limit)};\n"
+                f"SET threads = {int(threads)};\n"
+                "LOAD spatial;\n"
+                "SET geometry_always_xy = true;\n"
+            )
+            meta_row = con.execute(f"SELECT layers FROM ST_Read_Meta({src_sql})").fetchone()
+            raw_layers = (meta_row[0] if meta_row else None) or []
+            spatial_layers = [
+                ly
+                for ly in raw_layers
+                if isinstance(ly, dict) and (ly.get("geometry_fields") or [])
+            ]
+            if not spatial_layers:
+                return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+            if layer_name:
+                selected_layers = [
+                    ly for ly in spatial_layers if str(ly.get("name") or "") == layer_name
+                ]
+                if not selected_layers:
+                    raise ValueError(
+                        f"GeoPackage layer {layer_name!r} not found in {source_r2_key}"
+                    )
+            else:
+                selected_layers = spatial_layers
+
+            feat_idx = 0
+            for ly in selected_layers:
+                ly_name = str(ly.get("name") or "")
+                layer_arg = f", layer={_sql_quote(ly_name)}" if ly_name else ""
+                read_expr = f"ST_Read({src_sql}{layer_arg})"
+                desc_rows = con.execute(f"DESCRIBE SELECT * FROM {read_expr}").fetchall()
+                if not desc_rows:
+                    continue
+
+                geom_col = ""
+                attr_cols: list[str] = []
+                for drow in desc_rows:
+                    cname = str(drow[0] or "")
+                    ctype = str(drow[1] or "").upper()
+                    if not geom_col and (
+                        ctype.startswith("GEOMETRY") or ctype in ("WKB_BLOB", "GEOMETRY")
+                    ):
+                        geom_col = cname
+                    elif ctype.startswith("GEOMETRY") or ctype in ("BLOB", "WKB_BLOB"):
+                        continue
+                    else:
+                        attr_cols.append(cname)
+                if not geom_col:
+                    continue
+
+                src_crs = extract_source_crs_from_meta(ly)
+                g_ident = _sql_ident(geom_col)
+                if src_crs:
+                    g_expr = (
+                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
+                        f"ELSE ST_Transform(ST_Force2D({g_ident}), "
+                        f"{_sql_quote(src_crs)}, 'EPSG:4326', true) END"
+                    )
+                else:
+                    g_expr = (
+                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
+                        f"ELSE ST_Force2D({g_ident}) END"
+                    )
+
+                select_attrs = ", ".join(_sql_ident(c) for c in attr_cols)
+                select_prefix = f"{select_attrs}, " if select_attrs else ""
+                query = (
+                    f"SELECT {select_prefix}"
+                    f"CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN '{{}}' "
+                    f"ELSE CAST(ST_AsGeoJSON(__g) AS VARCHAR) END AS __geom_json "
+                    f"FROM (SELECT *, {g_expr} AS __g FROM {read_expr})"
+                )
+                lower_attr_map = {c.lower(): idx for idx, c in enumerate(attr_cols)}
+                fid_pos = next(
+                    (
+                        lower_attr_map[cand]
+                        for cand in _GPKG_FID_CANDIDATES
+                        if cand in lower_attr_map
+                    ),
+                    None,
+                )
+
+                cur = con.execute(query)
+                while True:
+                    chunk = cur.fetchmany(4096)
+                    if not chunk:
+                        break
+                    for rec in chunk:
+                        geom_str = rec[-1]
+                        geom_obj: dict[str, Any] = {}
+                        if geom_str:
+                            try:
+                                parsed_g = json.loads(geom_str)
+                                if isinstance(parsed_g, dict):
+                                    geom_obj = parsed_g
+                            except json.JSONDecodeError:
+                                geom_obj = {}
+                        props: dict[str, Any] = {
+                            c: _json_safe_prop_val(rec[i]) for i, c in enumerate(attr_cols)
+                        }
+                        if ly_name:
+                            props["_gpkg_layer"] = ly_name
+                        fid_val = ""
+                        if fid_pos is not None and rec[fid_pos] is not None:
+                            fid_val = str(rec[fid_pos]).strip()
+                        rows.append(
+                            _build_geojson_feature_row(
+                                source_r2_key=source_r2_key,
+                                source_sha256=source_sha256,
+                                feature_index=feat_idx,
+                                feature_id=fid_val,
+                                geom=geom_obj,
+                                properties=props,
+                            )
+                        )
+                        feat_idx += 1
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(
+                f"DuckDB spatial GeoPackage read failed for {source_r2_key!r}: {exc}"
+            ) from exc
+        finally:
+            con.close()
+
+    if not rows:
+        return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
+    return pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+
+
 __all__ = [
     "GEOJSON_FEATURES_ARROW_SCHEMA",
     "GEOJSON_FEATURES_COLUMNS",
@@ -735,6 +996,7 @@ __all__ = [
     "extract_source_crs_from_meta",
     "normalize_crs_string",
     "parse_geojson_features",
+    "parse_geopackage_features",
     "reproject_geojson_geometries_duckdb",
     "validate_state_bbox",
 ]

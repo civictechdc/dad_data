@@ -138,6 +138,8 @@ _META_COLS = frozenset(
         "batch number",
         "boxid",
         "box id",
+        "boxnumber",
+        "box number",
         "boxposition",
         "box position",
         "countinggroup",
@@ -195,6 +197,7 @@ _META_COLS = frozenset(
         "partyname",
         "party name",
         "style",
+        "type",
         "ballot style id",
         "ballotstyleid",
         "ballot status",
@@ -275,6 +278,7 @@ CVR_META_CONTEST_RE = re.compile(
     r"count|"
     r"status|"
     r"style|"
+    r"type|"
     r"no[\s_]?data|"
     r"ballots?|"
     r"ballot[\s_]?type(?:[\s_]?id)?|"
@@ -309,7 +313,7 @@ CVR_META_CONTEST_RE = re.compile(
     r".*__votes|"
     r".*(?:ballot[\s_]?id|cvr[\s_]?(?:num|number|id)|tabulator[\s_]?(?:cvr|num|id)|"
     r"row[\s_]?num(?:ber)?|audit[\s_]?num(?:ber)?|record[\s_]?id|imprinted[\s_]?id|"
-    r"serial[\s_]?num(?:ber)?|box[\s_]?(?:id|pos)|image[\s_]?(?:path|mask)|"
+    r"serial[\s_]?num(?:ber)?|box[\s_]?(?:id|pos|num(?:ber)?)|image[\s_]?(?:path|mask)|"
     r"pdf[\s_]?name|voting[\s_]?(?:id|session)|unique[\s_]?voting|timestamp|uuid)"
     r")$",
     re.IGNORECASE,
@@ -1928,6 +1932,201 @@ def aggregate_dominion_long_csv(
     )
 
 
+_TIDY_LONG_EXCLUDED_KEYS: frozenset[str] = frozenset(
+    {
+        "adjudicationtype",
+        "adjudicationcount",
+        "rowtype",
+        "percentage",
+        "percent",
+        "linenumber",
+        "precinctsreporting",
+        "precinctsparticipating",
+        "votecount",
+        "totalvotes",
+        "ballotscast",
+    }
+)
+_TIDY_LONG_CONTEXT_KEYS: frozenset[str] = frozenset(
+    {
+        "county",
+        "countyname",
+        "precinct",
+        "precinctname",
+        "precinctportion",
+        "ballottype",
+        "ballotstyle",
+        "countinggroup",
+        "votingtype",
+        "ballots",
+        "votes",
+        "rank",
+        "party",
+        "partyname",
+        "cvr",
+        "cvrnumber",
+        "ballotid",
+        "batch",
+        "tabulator",
+        "imprintedid",
+        "auditnumber",
+        "choiceid",
+        "contestid",
+    }
+)
+
+
+def is_tidy_long_cvr_header(header: Sequence[str]) -> bool:
+    """Detect tidy long-format CVR tables (e.g. Fort Collins ``{county, contest, choice}``)."""
+    norm_keys = {_norm_header_key(c) for c in header if _normalize_cell_ws(c)}
+    if not norm_keys:
+        return False
+    if norm_keys & _TIDY_LONG_EXCLUDED_KEYS:
+        return False
+    has_contest = bool(norm_keys & {"contest", "contestname", "race", "racename"})
+    has_choice = bool(
+        norm_keys
+        & {"candidate", "candidatename", "choice", "choicename", "selection", "selectionname"}
+    )
+    if not (has_contest and has_choice):
+        return False
+    return bool(norm_keys & _TIDY_LONG_CONTEXT_KEYS) or len(norm_keys) <= 8
+
+
+def _aggregate_tidy_long_rows(
+    header: Sequence[str],
+    rows: Iterable[list[str]],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    norm_map = {_norm_header_key(c): i for i, c in enumerate(header)}
+
+    def _find(*names: str) -> int | None:
+        return next((norm_map[n] for n in names if n in norm_map), None)
+
+    c_idx = _find("contest", "contestname", "race", "racename")
+    cand_idx = _find(
+        "candidate", "candidatename", "choice", "choicename", "selection", "selectionname"
+    )
+    if c_idx is None or cand_idx is None:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    party_idx = _find("party", "partyname")
+    prec_idx = _find("precinctportion", "precinctname", "precinct", "precinctid")
+    county_idx = _find("countyname", "county")
+    btype_idx = _find("countinggroup", "ballottype", "ballotstyle", "sessiontype", "votingtype")
+    rank_idx = _find("rank", "rcvrank")
+    weight_idx = _find("votes", "ballots")
+    is_wi_idx = _find("iswritein", "writein")
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for row in rows:
+        contest = _normalize_cell_ws(_unwrap_excel_formula(row[c_idx])) if c_idx < len(row) else ""
+        if not contest or is_cvr_meta_column(contest):
+            continue
+        cand = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[cand_idx])) if cand_idx < len(row) else ""
+        )
+        if not cand:
+            continue
+        weight = 1
+        if weight_idx is not None and weight_idx < len(row):
+            raw_w = _normalize_cell_ws(_unwrap_excel_formula(row[weight_idx])).replace(",", "")
+            if not raw_w:
+                continue
+            weight = _parse_nonneg_int(raw_w)
+            if weight <= 0:
+                continue
+        prec = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        if not prec and county_idx is not None and county_idx < len(row):
+            prec = _normalize_cell_ws(_unwrap_excel_formula(row[county_idx]))
+        btype = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        if rank_idx is not None and rank_idx < len(row):
+            r_val = _parse_nonneg_int(_unwrap_excel_formula(row[rank_idx]))
+            if r_val > 0:
+                btype = f"{btype}|rcv_rank_{r_val}" if btype else f"rcv_rank_{r_val}"
+        party = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[party_idx]))
+            if party_idx is not None and party_idx < len(row)
+            else ""
+        )
+        cand_low = cand.lower()
+        is_over = cand_low in _OVERVOTE_TOKENS
+        is_under = cand_low in _UNDERVOTE_TOKENS
+        flag_wi = (
+            is_wi_idx is not None
+            and is_wi_idx < len(row)
+            and _unwrap_excel_formula(row[is_wi_idx]).strip().lower() in _TRUTHY_VOTE_TOKENS
+        )
+        is_wi = flag_wi or bool(_WRITEIN_RE.search(cand))
+        eff_cand = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else cand)
+        counts[(prec, btype, contest, eff_cand, party, is_over, is_under, is_wi)] += weight
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="tidy_long_cvr_csv",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+def aggregate_tidy_long_cvr_csv(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    delimiter: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Aggregate tidy long-format CVR CSVs (e.g., Fort Collins ``county, contest, choice``)."""
+    is_seq = isinstance(lines, Sequence)
+    if is_seq:
+        sample_chunk = [ln[:16_384] for ln in lines[:8] if ln.strip()][:6]
+        eff_delim = delimiter or (_detect_delimiter(sample_chunk) if sample_chunk else ",")
+    else:
+        eff_delim = delimiter or ","
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    try:
+        header_raw = next(row_iter)
+    except StopIteration:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    if not is_tidy_long_cvr_header(header):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    return _aggregate_tidy_long_rows(
+        header,
+        row_iter,
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
 def _clean_hart_tx_label(raw: str) -> str:
     """Clean single ``|`` line-wrap pipes inside Hart/TX labels while keeping ``||`` intact."""
     s = _normalize_cell_ws(raw)
@@ -2102,6 +2301,37 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
             {"container", "numberofballots"} <= norm_set and not has_contest_cand
         ):
             return True
+        # 12. Tidy county/contest ballot-count summary lacking any candidate/choice column
+        # (e.g., Fort Collins nealmcb audit summary {county, contest, ballots}).
+        if (
+            bool(norm_set & {"contest", "contestname"})
+            and not bool(
+                norm_set
+                & {
+                    "candidate",
+                    "candidatename",
+                    "choice",
+                    "choicename",
+                    "selection",
+                    "selectionname",
+                }
+            )
+            and bool(
+                norm_set
+                & {
+                    "county",
+                    "countyname",
+                    "ballots",
+                    "votes",
+                    "votecount",
+                    "totalvotes",
+                    "ballotscast",
+                    "count",
+                    "total",
+                }
+            )
+        ):
+            return True
 
     # 10. GEMS Sovereign 24-col headerless precinct summary (Coles, Macon IL)
     gems_hits = 0
@@ -2174,6 +2404,8 @@ def sniff_cvr_vendor_and_delimiter(lines: Sequence[str], *, r2_key: str = "") ->
         return "clearballot_2row_csv", eff_delim
     if is_dominion_long_header(head_rows[0]):
         return "dominion_long_csv", eff_delim
+    if is_tidy_long_cvr_header(head_rows[0]):
+        return "tidy_long_cvr_csv", eff_delim
 
     # Check tail for sorted-to-EOF Dominion 4-row headers (e.g., Chaves 2020)
     if len(lines) >= 8:
@@ -2232,6 +2464,8 @@ def aggregate_cvr_delimited_lines(
             vfmt = "clearballot_2row_csv"
         elif is_dominion_long_header(head_rows[0]):
             vfmt = "dominion_long_csv"
+        elif is_tidy_long_cvr_header(head_rows[0]):
+            vfmt = "tidy_long_cvr_csv"
         elif is_unlabeled_binary_cvr_rows(head_rows):
             vfmt = "dominion_csv_4row"
         else:
@@ -2256,6 +2490,8 @@ def aggregate_cvr_delimited_lines(
         return aggregate_clearballot_2row_csv(stream, **kwargs)
     if vfmt == "dominion_long_csv":
         return aggregate_dominion_long_csv(stream, **kwargs)
+    if vfmt == "tidy_long_cvr_csv":
+        return aggregate_tidy_long_cvr_csv(stream, **kwargs)
     if vfmt == "hart_tx_5col_csv":
         return aggregate_hart_tx_5col_csv(stream, **kwargs)
     return aggregate_ess_flat_csv(stream, **kwargs)
@@ -2296,6 +2532,17 @@ def aggregate_ess_flat_csv(
         0,
     )
     header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in parsed_head[hdr_idx]]
+    if is_tidy_long_cvr_header(header):
+        return _aggregate_tidy_long_rows(
+            header,
+            itertools.chain(parsed_head[hdr_idx + 1 :], row_iter),
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=jurisdiction_name,
+            election_label=election_label,
+            reconciled_vs_official=reconciled_vs_official,
+        )
     norm = [c.strip().lower() for c in header]
     prec_idx = next((i for i, c in enumerate(norm) if "precinct" in c), None)
     btype_idx = next(
@@ -3953,3 +4200,667 @@ def aggregate_cvr_zip_bytes(
         dropna=False,
         as_index=False,
     )["votes"].sum()
+
+
+_LA_VSAP_GENERIC_COL_RE = re.compile(
+    r"^(?:selections?|choices?|candidates?|marks?|votes?|tall(?:y|ies)|"
+    r"(?:col|field|mark|choice|selection|vote)[_\s]*\d+)$",
+    re.IGNORECASE,
+)
+_LA_VSAP_LIST_SPLIT_RE = re.compile(r"[;,|\s]+")
+
+
+def _normalize_la_vsap_code_entry(
+    entry: Any,
+) -> tuple[str, str, str]:
+    """Normalize a LA VSAP codebook value into ``(contest_name, selection_name, party)``."""
+    if isinstance(entry, str):
+        return ("", _normalize_cell_ws(entry), "")
+    if isinstance(entry, (tuple, list)):
+        if len(entry) >= 3:
+            return (
+                _normalize_cell_ws(str(entry[0] or "")),
+                _normalize_cell_ws(str(entry[1] or "")),
+                _normalize_cell_ws(str(entry[2] or "")),
+            )
+        if len(entry) == 2:
+            return (
+                _normalize_cell_ws(str(entry[0] or "")),
+                _normalize_cell_ws(str(entry[1] or "")),
+                "",
+            )
+        if len(entry) == 1:
+            return ("", _normalize_cell_ws(str(entry[0] or "")), "")
+    if isinstance(entry, Mapping):
+        return (
+            _normalize_cell_ws(str(entry.get("contest_name") or entry.get("contest") or "")),
+            _normalize_cell_ws(
+                str(
+                    entry.get("selection_name")
+                    or entry.get("candidate_name")
+                    or entry.get("name")
+                    or ""
+                )
+            ),
+            _normalize_cell_ws(str(entry.get("party") or "")),
+        )
+    return ("", _normalize_cell_ws(str(entry or "")), "")
+
+
+def load_la_vsap_candidate_codes(raw_bytes: bytes) -> dict[str, tuple[str, str, str]]:
+    """Parse LA VSAP ``CandidateCodes.csv(.gz)`` -> ``code: (contest_name, selection, party)``.
+
+    Supports both LA's duplicate-header ``code,name,name[,party]`` layout (automatically
+    disambiguating the lower-cardinality contest column from the higher-cardinality candidate
+    column) and explicit ``(contest_id, candidate_id, contest_name, candidate_name[, party])``
+    or 2-column ``(code, name)`` CSVs.
+    """
+    if not raw_bytes:
+        return {}
+    text = decode_text_bytes(raw_bytes)
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not raw_lines:
+        return {}
+    delim = _detect_delimiter(raw_lines)
+    rows = list(_iter_logical_csv_rows(raw_lines, delim))
+    if len(rows) < 2:
+        return {}
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[0]]
+    norm_headers = [_norm_header_key(c) for c in header]
+    data_rows = rows[1:]
+
+    def _find_idx(*targets: str, exclude: set[int] | None = None) -> int | None:
+        ex = exclude or set()
+        for t in targets:
+            for i, nk in enumerate(norm_headers):
+                if i not in ex and nk == t:
+                    return i
+        return None
+
+    code_idx = _find_idx(
+        "candidatecode", "code", "candidateid", "candidacyid", "choiceid", "selectionid", "id"
+    )
+    contest_id_idx = _find_idx(
+        "contestid", "contestcode", exclude={code_idx} if code_idx is not None else set()
+    )
+    contest_name_idx = _find_idx("contestname", "contest", "racename", "race", "office")
+    cand_name_idx = _find_idx(
+        "candidatename", "selectionname", "choicename", "candidate", "selection", "choice"
+    )
+    party_idx = _find_idx("party", "partyname", "partyabbr", "politicalparty")
+
+    if code_idx is None:
+        code_idx = 0
+
+    # Handle duplicate "name,name" columns (LA VSAP CandidateCodes.csv.gz) or generic "name".
+    used = {
+        i
+        for i in (code_idx, contest_id_idx, contest_name_idx, cand_name_idx, party_idx)
+        if i is not None
+    }
+    name_indices = [
+        i
+        for i, nk in enumerate(norm_headers)
+        if i not in used and nk in ("name", "title", "description", "label")
+    ]
+    if contest_name_idx is None and cand_name_idx is None:
+        if len(name_indices) >= 2:
+            i0, i1 = name_indices[0], name_indices[1]
+            u0 = {
+                _normalize_cell_ws(_unwrap_excel_formula(r[i0]))
+                for r in data_rows
+                if i0 < len(r) and _normalize_cell_ws(_unwrap_excel_formula(r[i0]))
+            }
+            u1 = {
+                _normalize_cell_ws(_unwrap_excel_formula(r[i1]))
+                for r in data_rows
+                if i1 < len(r) and _normalize_cell_ws(_unwrap_excel_formula(r[i1]))
+            }
+            if len(data_rows) >= 2 and len(u1) < len(u0):
+                contest_name_idx, cand_name_idx = i1, i0
+            else:
+                contest_name_idx, cand_name_idx = i0, i1
+        elif len(name_indices) == 1:
+            cand_name_idx = name_indices[0]
+        else:
+            rem = [i for i in range(len(header)) if i not in used]
+            if len(rem) >= 2:
+                contest_name_idx, cand_name_idx = rem[0], rem[1]
+            elif len(rem) == 1:
+                cand_name_idx = rem[0]
+    elif contest_name_idx is not None and cand_name_idx is None and name_indices:
+        cand_name_idx = name_indices[0]
+    elif cand_name_idx is not None and contest_name_idx is None and name_indices:
+        contest_name_idx = name_indices[0]
+
+    if cand_name_idx is None:
+        return {}
+
+    lookup: dict[str, tuple[str, str, str]] = {}
+    for r in data_rows:
+        if code_idx >= len(r):
+            continue
+        raw_code = _normalize_lookup_id(_unwrap_excel_formula(r[code_idx]))
+        if not raw_code:
+            continue
+        c_name = (
+            _normalize_cell_ws(_unwrap_excel_formula(r[contest_name_idx]))
+            if contest_name_idx is not None and contest_name_idx < len(r)
+            else ""
+        )
+        s_name = (
+            _normalize_cell_ws(_unwrap_excel_formula(r[cand_name_idx]))
+            if cand_name_idx < len(r)
+            else ""
+        )
+        party = (
+            _normalize_cell_ws(_unwrap_excel_formula(r[party_idx]))
+            if party_idx is not None and party_idx < len(r)
+            else ""
+        )
+        if not s_name:
+            continue
+        entry = (c_name, s_name, party)
+        lookup[raw_code] = entry
+        if raw_code.isdigit():
+            lookup.setdefault(raw_code.lstrip("0") or "0", entry)
+        if contest_id_idx is not None and contest_id_idx < len(r):
+            cid = _normalize_lookup_id(_unwrap_excel_formula(r[contest_id_idx]))
+            if cid:
+                lookup[f"{cid}:{raw_code}"] = entry
+                if cid.isdigit() and raw_code.isdigit():
+                    lookup.setdefault(
+                        f"{cid.lstrip('0') or '0'}:{raw_code.lstrip('0') or '0'}", entry
+                    )
+    return lookup
+
+
+def _split_la_vsap_tokens(
+    cell_val: str, norm_codes: Mapping[str, tuple[str, str, str]]
+) -> list[str]:
+    """Split a LA VSAP cell into candidate-code or selection tokens."""
+    s = _normalize_cell_ws(cell_val)
+    if not s:
+        return []
+    if s in norm_codes or (s.isdigit() and (s.lstrip("0") or "0") in norm_codes):
+        return [s]
+    low = s.lower()
+    if low in _UNDERVOTE_TOKENS or low in _OVERVOTE_TOKENS:
+        return [s]
+    if s.startswith("[") and s.endswith("]"):
+        inner = s[1:-1].strip()
+        if not inner:
+            return []
+        return [
+            t.strip().strip("'\"")
+            for t in _LA_VSAP_LIST_SPLIT_RE.split(inner)
+            if t.strip().strip("'\"")
+        ]
+    if ";" in s or "|" in s:
+        return [t.strip() for t in re.split(r"[;|]+", s) if t.strip()]
+    # Space-separated numeric codes (e.g. "1001 1002 1005")
+    if " " in s:
+        parts = [p.strip() for p in s.split() if p.strip()]
+        if parts and all(p.isdigit() or p in norm_codes for p in parts):
+            return parts
+    return [s]
+
+
+def parse_la_vsap_cvr_bytes(
+    raw_bytes: bytes,
+    candidate_codes: Mapping[str, Any],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "Los Angeles County, CA",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+    max_numeric_selection_ratio: float = 0.05,
+) -> pd.DataFrame:
+    """Stream-parse LA VSAP CVR CSV(.gz) using ``CandidateCodes`` and fail closed on unmapped IDs.
+
+    Ignores ``BoxNumber`` and other scanner/ballot metadata columns, decodes wide contest cells,
+    binary-marked code headers, or encoded tally-array tokens via ``candidate_codes``, and raises
+    ``ValueError`` if ``candidate_codes`` is empty or if non-undervote/overvote numeric-only
+    ``selection_name`` votes exceed ``max_numeric_selection_ratio`` (default 5%).
+    """
+    if not candidate_codes:
+        raise ValueError("la_vsap_empty_candidate_codes")
+
+    norm_codes: dict[str, tuple[str, str, str]] = {}
+    for raw_k, raw_v in candidate_codes.items():
+        nk = _normalize_lookup_id(str(raw_k))
+        if not nk:
+            continue
+        norm_v = _normalize_la_vsap_code_entry(raw_v)
+        if not norm_v[1]:
+            continue
+        norm_codes[nk] = norm_v
+        if nk.isdigit():
+            norm_codes.setdefault(nk.lstrip("0") or "0", norm_v)
+
+    if not norm_codes:
+        raise ValueError("la_vsap_empty_candidate_codes")
+
+    text = decode_text_bytes(raw_bytes)
+    lines = text.splitlines(keepends=True)
+    sample_phys = [ln[:16_384] for ln in lines[:12] if ln.strip()][:8]
+    if not sample_phys:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    eff_delim = _detect_delimiter(sample_phys)
+
+    row_iter = _iter_logical_csv_rows(lines, eff_delim)
+    try:
+        header_raw = next(row_iter)
+    except StopIteration:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    norm_keys = [_norm_header_key(c) for c in header]
+
+    prec_idx = next(
+        (
+            i
+            for i, k in enumerate(norm_keys)
+            if k in ("precinct", "precinctname", "precinctportion", "precinctid")
+        ),
+        next((i for i, k in enumerate(norm_keys) if k == "reportinggroup"), None),
+    )
+    btype_idx = next(
+        (
+            i
+            for i, k in enumerate(norm_keys)
+            if i != prec_idx
+            and k in ("ballottype", "ballotstyle", "countinggroup", "votingtype", "reportinggroup")
+        ),
+        None,
+    )
+
+    def _lookup_code(tok: str, col_hint: str = "") -> tuple[str, str, str] | None:
+        nt = _normalize_lookup_id(tok)
+        if not nt:
+            return None
+        if col_hint:
+            nc = _normalize_lookup_id(col_hint)
+            if f"{nc}:{nt}" in norm_codes:
+                return norm_codes[f"{nc}:{nt}"]
+            if nc.isdigit() and nt.isdigit():
+                k2 = f"{nc.lstrip('0') or '0'}:{nt.lstrip('0') or '0'}"
+                if k2 in norm_codes:
+                    return norm_codes[k2]
+        if nt in norm_codes:
+            return norm_codes[nt]
+        if nt.isdigit():
+            stripped = nt.lstrip("0") or "0"
+            if stripped in norm_codes:
+                return norm_codes[stripped]
+        return None
+
+    # Classify non-metadata value columns.
+    value_cols: list[tuple[int, str, tuple[str, str, str] | None, bool]] = []
+    for i, raw_col in enumerate(header):
+        if i in (prec_idx, btype_idx):
+            continue
+        col_clean = raw_col.strip()
+        if not col_clean:
+            continue
+        hdr_code_match = _lookup_code(col_clean)
+        if hdr_code_match is None and is_cvr_meta_column(col_clean):
+            continue
+        is_generic = bool(_LA_VSAP_GENERIC_COL_RE.match(col_clean))
+        value_cols.append((i, col_clean, hdr_code_match, is_generic))
+
+    if not value_cols:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    non_special_votes = 0
+    numeric_only_votes = 0
+
+    for row in row_iter:
+        prec = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        for i, col_clean, hdr_code_match, is_generic in value_cols:
+            if i >= len(row):
+                continue
+            raw_cell = _normalize_cvr_mark_value(row[i])
+            if not raw_cell:
+                continue
+            # Case 1: Column header itself is a candidate code with binary mark cell (0/1/X).
+            if hdr_code_match is not None:
+                low_c = raw_cell.lower()
+                if low_c == "0" or low_c in _FALSY_VOTE_TOKENS:
+                    continue
+                if low_c in _ACTIVE_MARK_TOKENS:
+                    c_name, s_name, party = hdr_code_match
+                    eff_contest = c_name or col_clean
+                    if not eff_contest or is_cvr_meta_column(eff_contest):
+                        continue
+                    s_low = s_name.lower()
+                    is_over = s_low in _OVERVOTE_TOKENS
+                    is_under = s_low in _UNDERVOTE_TOKENS
+                    is_wi = bool(_WRITEIN_RE.search(s_name))
+                    eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else s_name)
+                    counts[
+                        (prec, btype, eff_contest, eff_sel, party, is_over, is_under, is_wi)
+                    ] += 1
+                    if not is_over and not is_under:
+                        non_special_votes += 1
+                        if eff_sel.strip().isdigit():
+                            numeric_only_votes += 1
+                    continue
+
+            # Case 2: Cell holds 1 or more candidate codes (or explicit undervote/overvote).
+            for tok in _split_la_vsap_tokens(raw_cell, norm_codes):
+                t_low = tok.lower()
+                if t_low in _UNDERVOTE_TOKENS:
+                    if not is_generic and not is_cvr_meta_column(col_clean):
+                        counts[(prec, btype, col_clean, "UNDERVOTE", "", False, True, False)] += 1
+                    continue
+                if t_low in _OVERVOTE_TOKENS:
+                    if not is_generic and not is_cvr_meta_column(col_clean):
+                        counts[(prec, btype, col_clean, "OVERVOTE", "", True, False, False)] += 1
+                    continue
+                resolved = _lookup_code(tok, col_hint=col_clean if not is_generic else "")
+                if resolved is not None:
+                    c_name, s_name, party = resolved
+                    eff_contest = c_name or ("" if is_generic else col_clean)
+                    if not eff_contest or is_cvr_meta_column(eff_contest):
+                        continue
+                    s_low = s_name.lower()
+                    is_over = s_low in _OVERVOTE_TOKENS
+                    is_under = s_low in _UNDERVOTE_TOKENS
+                    is_wi = bool(_WRITEIN_RE.search(s_name))
+                    eff_sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else s_name)
+                    counts[
+                        (prec, btype, eff_contest, eff_sel, party, is_over, is_under, is_wi)
+                    ] += 1
+                    if not is_over and not is_under:
+                        non_special_votes += 1
+                        if eff_sel.strip().isdigit():
+                            numeric_only_votes += 1
+                else:
+                    eff_contest = col_clean if not is_generic else "UNMAPPED_VSAP_CONTEST"
+                    if is_cvr_meta_column(eff_contest):
+                        continue
+                    is_wi = bool(_WRITEIN_RE.search(tok))
+                    counts[(prec, btype, eff_contest, tok, "", False, False, is_wi)] += 1
+                    non_special_votes += 1
+                    if tok.strip().isdigit():
+                        numeric_only_votes += 1
+
+    if non_special_votes > 0:
+        ratio = numeric_only_votes / non_special_votes
+        if ratio > max_numeric_selection_ratio:
+            raise ValueError(
+                f"la_vsap_unmapped_numeric_selections_exceeded: ratio={ratio:.4f} "
+                f"> {max_numeric_selection_ratio:.4f} "
+                f"({numeric_only_votes}/{non_special_votes} votes in {source_r2_key!r})"
+            )
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="la_vsap_cvr",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=reconciled_vs_official,
+    )
+
+
+_EXCEL_MONTH_ABBR_TO_NUM: dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+_EXCEL_DAY_MON_RE = re.compile(
+    r"^(\d{1,2})[\-/ ](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)$",
+    re.IGNORECASE,
+)
+_EXCEL_MON_DAY_RE = re.compile(
+    r"^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[\-/ ](\d{1,2})$",
+    re.IGNORECASE,
+)
+_RCV_RANK_SUFFIX_RE = re.compile(r"\|rcv_rank_\d+$", re.IGNORECASE)
+
+
+def _unmangle_excel_date_precinct_candidates(token: str) -> tuple[int, int, list[str]] | None:
+    """Return ``(month, day, candidates)`` for an Excel-mangled date token like ``2-Dec``."""
+    s = _normalize_cell_ws(token)
+    if not s:
+        return None
+    m1 = _EXCEL_DAY_MON_RE.match(s)
+    if m1 is not None:
+        day = int(m1.group(1))
+        month = _EXCEL_MONTH_ABBR_TO_NUM[m1.group(2).lower()]
+    else:
+        m2 = _EXCEL_MON_DAY_RE.match(s)
+        if m2 is None:
+            return None
+        month = _EXCEL_MONTH_ABBR_TO_NUM[m2.group(1).lower()]
+        day = int(m2.group(2))
+    if not (1 <= day <= 31):
+        return None
+    cands = list(
+        dict.fromkeys(
+            [
+                f"{month:02d}-{day}",
+                f"{month}-{day}",
+                f"{month:02d}-{day:02d}",
+                f"{month}-{day:02d}",
+                f"{day}-{month}",
+                f"{day:02d}-{month:02d}",
+                f"{day}-{month:02d}",
+                f"{day:02d}-{month}",
+            ]
+        )
+    )
+    return month, day, cands
+
+
+def load_clearballot_precincts_csv(raw_bytes: bytes) -> dict[str, tuple[str, str]]:
+    """Parse ClearBallot ``*.precincts.csv(.gz)`` -> ``precinct_id: (precinct_name, style_id)``."""
+    if not raw_bytes:
+        return {}
+    text = decode_text_bytes(raw_bytes)
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not raw_lines:
+        return {}
+    delim = _detect_delimiter(raw_lines)
+    rows = list(_iter_logical_csv_rows(raw_lines, delim))
+    if len(rows) < 2:
+        return {}
+
+    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in rows[0]]
+    norm_map = {_norm_header_key(c): i for i, c in enumerate(header)}
+
+    pid_idx = next(
+        (norm_map[k] for k in ("precinctid", "precinctportionid", "id") if k in norm_map),
+        0,
+    )
+    bstyle_idx = next(
+        (
+            norm_map[k]
+            for k in ("ballotstyleid", "ballotstyle", "styleid", "ballottypeid")
+            if k in norm_map
+        ),
+        1 if len(header) > 1 and pid_idx != 1 else None,
+    )
+    pname_idx = next(
+        (
+            norm_map[k]
+            for k in ("precinctname", "precinctstylename", "precinct", "name")
+            if k in norm_map
+        ),
+        next((i for i in range(len(header)) if i not in (pid_idx, bstyle_idx)), None),
+    )
+    if pname_idx is None:
+        return {}
+
+    lookup: dict[str, tuple[str, str]] = {}
+    for row in rows[1:]:
+        if pid_idx >= len(row) or pname_idx >= len(row):
+            continue
+        pid = _normalize_lookup_id(_unwrap_excel_formula(row[pid_idx]))
+        pname = _normalize_cell_ws(_unwrap_excel_formula(row[pname_idx]))
+        bstyle = (
+            _normalize_lookup_id(_unwrap_excel_formula(row[bstyle_idx]))
+            if bstyle_idx is not None and bstyle_idx < len(row)
+            else ""
+        )
+        if not pid or not pname:
+            continue
+        entry = (pname, bstyle)
+        lookup[pid] = entry
+        if pid.isdigit():
+            lookup.setdefault(pid.lstrip("0") or "0", entry)
+    return lookup
+
+
+def apply_clearballot_precinct_crosswalk(
+    df: pd.DataFrame,
+    precincts_lookup: Mapping[str, tuple[str, str]],
+) -> pd.DataFrame:
+    """Repair blank and Excel-date-mangled ClearBallot ``precinct_name`` values via crosswalk.
+
+    Handles:
+    - Blank ``precinct_name`` (e.g., Wasco, Coos, Linn OR) resolved from unambiguous
+      ``BallotStyleID -> PrecinctName`` mappings via ``ballot_type``.
+    - Raw ``PrecinctID`` tokens replaced with canonical ``PrecinctName``.
+    - Excel date-mangled precinct tokens such as ``'2-Dec'`` -> ``'12-2'`` or ``'1-Mar'`` ->
+      ``'03-1'`` (e.g., Deschutes OR), matched against ``precincts_lookup`` keys/names first
+      and deterministically unmangled with the crosswalk's padding style otherwise.
+    Re-aggregates vote counts after repair so zero duplicate rows or lost votes remain.
+    """
+    if df.empty or "precinct_name" not in df.columns:
+        return df
+
+    # Build normalized lookup indexes from precincts_lookup: id -> (precinct_name, ballot_style_id).
+    id_lookup: dict[str, tuple[str, str]] = {}
+    name_ci_lookup: dict[str, tuple[str, str]] = {}
+    style_to_names: dict[str, set[str]] = defaultdict(set)
+    uses_zero_padded_month = False
+
+    for raw_id, pair in (precincts_lookup or {}).items():
+        if not isinstance(pair, (tuple, list)) or not pair:
+            continue
+        pname = _normalize_cell_ws(str(pair[0] or ""))
+        bstyle = _normalize_lookup_id(str(pair[1] or "")) if len(pair) >= 2 else ""
+        pid = _normalize_lookup_id(str(raw_id))
+        if not pname:
+            continue
+        if re.match(r"^0[1-9]-\d{1,2}$", pid) or re.match(r"^0[1-9]-\d{1,2}$", pname):
+            uses_zero_padded_month = True
+        if pid:
+            id_lookup[pid] = (pname, bstyle)
+            if pid.isdigit():
+                id_lookup.setdefault(pid.lstrip("0") or "0", (pname, bstyle))
+        name_ci_lookup[pname.lower()] = (pname, bstyle)
+        if bstyle:
+            style_to_names[bstyle].add(pname)
+            if bstyle.isdigit():
+                style_to_names[bstyle.lstrip("0") or "0"].add(pname)
+
+    unambiguous_style: dict[str, str] = {
+        k: next(iter(v)) for k, v in style_to_names.items() if len(v) == 1
+    }
+
+    out = df.copy()
+    has_btype = "ballot_type" in out.columns
+    new_precs: list[str] = []
+    new_btypes: list[str] = []
+
+    btype_vals = (
+        out["ballot_type"].fillna("").astype(str).tolist() if has_btype else [""] * len(out)
+    )
+    for raw_prec, raw_btype in zip(
+        out["precinct_name"].fillna("").astype(str).tolist(),
+        btype_vals,
+        strict=True,
+    ):
+        prec = _normalize_cell_ws(raw_prec)
+        btype = _normalize_cell_ws(raw_btype)
+        base_btype = _RCV_RANK_SUFFIX_RE.sub("", btype).strip()
+        norm_base_btype = _normalize_lookup_id(base_btype)
+
+        resolved_prec = prec
+        resolved_btype = btype
+
+        if not prec:
+            # Blank precinct_name -> resolve via ballot_type / BallotStyleID.
+            if norm_base_btype in unambiguous_style:
+                resolved_prec = unambiguous_style[norm_base_btype]
+            elif (
+                norm_base_btype.isdigit()
+                and (norm_base_btype.lstrip("0") or "0") in unambiguous_style
+            ):
+                resolved_prec = unambiguous_style[norm_base_btype.lstrip("0") or "0"]
+            elif norm_base_btype in id_lookup:
+                resolved_prec = id_lookup[norm_base_btype][0]
+        else:
+            norm_p = _normalize_lookup_id(prec)
+            date_info = _unmangle_excel_date_precinct_candidates(prec)
+            if date_info is not None:
+                month, day, cands = date_info
+                matched: tuple[str, str] | None = None
+                for cand in cands:
+                    if cand in id_lookup:
+                        matched = id_lookup[cand]
+                        break
+                    if cand.lower() in name_ci_lookup:
+                        matched = name_ci_lookup[cand.lower()]
+                        break
+                if matched is not None:
+                    resolved_prec = matched[0]
+                    if not resolved_btype and matched[1]:
+                        resolved_btype = matched[1]
+                elif norm_base_btype in unambiguous_style:
+                    resolved_prec = unambiguous_style[norm_base_btype]
+                else:
+                    resolved_prec = (
+                        f"{month:02d}-{day}" if uses_zero_padded_month else f"{month}-{day}"
+                    )
+            elif norm_p in id_lookup:
+                resolved_prec, lu_style = id_lookup[norm_p]
+                if not resolved_btype and lu_style:
+                    resolved_btype = lu_style
+            elif norm_p.isdigit() and (norm_p.lstrip("0") or "0") in id_lookup:
+                resolved_prec, lu_style = id_lookup[norm_p.lstrip("0") or "0"]
+                if not resolved_btype and lu_style:
+                    resolved_btype = lu_style
+
+        new_precs.append(resolved_prec)
+        new_btypes.append(resolved_btype)
+
+    out["precinct_name"] = new_precs
+    if has_btype:
+        out["ballot_type"] = new_btypes
+
+    if "votes" in out.columns:
+        group_cols = [c for c in out.columns if c != "votes"]
+        out = out.groupby(group_cols, dropna=False, as_index=False)["votes"].sum()
+        if all(c in out.columns for c in CVR_CANONICAL_COLUMNS):
+            out = out.loc[:, list(CVR_CANONICAL_COLUMNS)]
+    return out
