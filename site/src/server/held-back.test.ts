@@ -418,6 +418,7 @@ test('Each box names the file behind its numbers, with an address and the office
 test('A state\'s inconsistent totals come with a reason and a file', async () => {
   const state = (await getStateDetail('MO', 2022))!.inconsistent!;
   assert.ok(state.reasons.length && state.files.length);
+  assert.ok(state.towns!.some((p) => p.path === '/places/mo/29001'));
 });
 
 test('A source that the list of errors names keeps its name and address, and our own files are left out', () => {
