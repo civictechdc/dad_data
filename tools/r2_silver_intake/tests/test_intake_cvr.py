@@ -404,9 +404,24 @@ def test_pre2024_cycle_inference_and_dominion_event_manifest_override() -> None:
 
 
 def test_confirmed_mirror_mislabels_blocked_by_oracle() -> None:
-    expected_blocked = (
+    from r2_silver_intake.intake.oracle import (
+        KNOWN_DUPLICATE_MIRROR_KEYS,
+        KNOWN_ENCRYPTED_ARCHIVE_KEYS,
+        KNOWN_MANUAL_REVIEW_GATES,
+        lookup_mirror_quarantine_or_remap,
+    )
+
+    mclean_remapped = (
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
-        "mclean_not_including_city_of_bloomington__McLean_IL_2022_Primary.csv.gz",
+        "mclean_not_including_city_of_bloomington__McLean_IL_2022_Primary.csv.gz"
+    )
+    assert mclean_remapped in KNOWN_MISLABELED_MIRROR_KEYS
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(mclean_remapped)
+    assert q_entry is None
+    assert remap_dir is not None and remap_dir.remap_route == "cvr_canonical"
+    assert_cvr_source_allowed(mclean_remapped)
+
+    expected_blocked = (
         "raw/fetched-tier-bc/tier14_greedy_wave5/aud_MO/"
         "57de30_MST-2026-Post-Election-Audit-Report.pdf",
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/"
@@ -421,6 +436,22 @@ def test_confirmed_mirror_mislabels_blocked_by_oracle() -> None:
         assert rk in KNOWN_MISLABELED_MIRROR_KEYS
         with pytest.raises(ValueError, match="quarantined"):
             assert_cvr_source_allowed(rk)
+
+    # Non-CVR remaps, manual-review gates, duplicates, encrypted archives, and LA VSAP
+    # (without allow_la_vsap_codebook=True) must remain strictly blocked.
+    for rk in KNOWN_MANUAL_REVIEW_GATES:
+        with pytest.raises(ValueError, match="manual-review gated"):
+            assert_cvr_source_allowed(rk)
+    for rk in KNOWN_DUPLICATE_MIRROR_KEYS:
+        with pytest.raises(ValueError, match="quarantined"):
+            assert_cvr_source_allowed(rk)
+    for rk in KNOWN_ENCRYPTED_ARCHIVE_KEYS:
+        with pytest.raises(ValueError, match="quarantined"):
+            assert_cvr_source_allowed(rk)
+    la_vsap_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+    with pytest.raises(ValueError, match="quarantined"):
+        assert_cvr_source_allowed(la_vsap_key)
+    assert_cvr_source_allowed(la_vsap_key, allow_la_vsap_codebook=True)
 
 
 def test_hart_nested_options_and_nist_selection_positions_and_multi_seat_counts() -> None:
@@ -621,14 +652,25 @@ def test_oracle_blocks_new_mislabeled_mirrors_and_cvr_odcs_duckdb2(tmp_path: Pat
 
     import duckdb
 
-    new_blocked = (
+    from r2_silver_intake.intake.oracle import lookup_mirror_quarantine_or_remap
+
+    remapped_cvr_allowed = (
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip",
         (
             "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/mi/"
             "Oakland-CVRExport-7-5-2022_09-27-25_AM.zip"
         ),
-        "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Erath__CVR_November_2020.zip",
         "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz",
+    )
+    for rk in remapped_cvr_allowed:
+        assert rk in KNOWN_MISLABELED_MIRROR_KEYS
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        assert q_entry is None
+        assert remap_dir is not None and remap_dir.remap_route == "cvr_canonical"
+        assert_cvr_source_allowed(rk)
+
+    new_blocked = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Erath__CVR_November_2020.zip",
         "raw/fetched-tier-bc/tier4_serp_wy/wy_rds_precinct_school_districts.geojson.gz",
         "raw/fetched-tier-bc/tier4_serp_ar/cvr_mirror/ar_faulkner_2020_manifest.csv",
     )

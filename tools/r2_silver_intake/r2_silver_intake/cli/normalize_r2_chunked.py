@@ -79,6 +79,7 @@ from r2_silver_intake.cli.normalize_r2_silver import (
     _has_shifted_cvr_header,
     _infer_state_abbr,
     _read_delimited_bytes,
+    _remapped_jurisdiction_and_cycle,
     _slug,
     _upload_silver_pair,
 )
@@ -762,6 +763,26 @@ def _check_part_contiguity(indices: Sequence[int]) -> tuple[bool, str]:
     return True, ""
 
 
+_HARD_QUARANTINE_TOKENS: tuple[str, ...] = (
+    "pii",
+    "ocr",
+    "empty_or_corrupt",
+    "probe_error",
+    "manual",
+    "pii_found",
+    "pii_review_required",
+    "ocr_required",
+)
+
+
+def _is_hard_quarantine_reason(reason: str | None) -> bool:
+    """Return True if a quarantine reason encodes a non-bypassable hard-block verdict."""
+    low = (reason or "").strip().lower()
+    if not low:
+        return False
+    return any(tok in low for tok in _HARD_QUARANTINE_TOKENS)
+
+
 def group_and_filter_chunked_archives(
     records: Sequence[Mapping[str, Any]],
     *,
@@ -892,7 +913,10 @@ def group_and_filter_chunked_archives(
             block_reason = KNOWN_MANUAL_REVIEW_GATES[base_key][0]
         elif q_entry is not None and not la_vsap_override:
             block_reason = q_entry[0]
-        elif base_key in extra_q and remap_dir is None and not is_la_vsap:
+        elif base_key in extra_q and (
+            (remap_dir is None and not is_la_vsap)
+            or _is_hard_quarantine_reason(str(extra_q[base_key]))
+        ):
             block_reason = str(extra_q[base_key])
         elif enforce_license_gate and any(
             is_license_restricted(p.license_class) for p in parts_sorted
@@ -904,11 +928,16 @@ def group_and_filter_chunked_archives(
             for part in parts_sorted:
                 part_q_reason = part.quarantine_reason
                 part_q_low = part_q_reason.lower()
-                is_remapped_mislabel_reason = remap_dir is not None and (
-                    "mislabeled" in part_q_low or "quarantine_remap" in part_q_low
+                is_hard_part_q = _is_hard_quarantine_reason(part_q_reason)
+                is_remapped_mislabel_reason = (
+                    not is_hard_part_q
+                    and remap_dir is not None
+                    and ("mislabeled" in part_q_low or "quarantine_remap" in part_q_low)
                 )
-                is_vsap_deferred_reason = is_la_vsap and (
-                    "vsap" in part_q_low or "unmapped_vsap_codebook" in part_q_low
+                is_vsap_deferred_reason = (
+                    not is_hard_part_q
+                    and is_la_vsap
+                    and ("vsap" in part_q_low or "unmapped_vsap_codebook" in part_q_low)
                 )
                 effective_q_reason = (
                     ""
@@ -966,7 +995,10 @@ def group_and_filter_chunked_archives(
                 ):
                     block_reason = part_q_entry[0]
                     break
-                if part.r2_key in extra_q and remap_dir is None and not is_la_vsap:
+                if part.r2_key in extra_q and (
+                    (remap_dir is None and not is_la_vsap)
+                    or _is_hard_quarantine_reason(str(extra_q[part.r2_key]))
+                ):
                     block_reason = str(extra_q[part.r2_key])
                     break
         if block_reason:
@@ -1380,20 +1412,38 @@ def _stream_cvr_zip_path(
     eligible_members = 0
     succeeded_members = 0
 
-    def _record_corrupt(mname: str, exc: BaseException) -> None:
+    def _record_corrupt(mname: str, exc: BaseException | str, *, exc_type: str = "") -> bool:
         detail = redact_error(exc, max_len=80)
+        prefix = exc_type or (
+            type(exc).__name__ if isinstance(exc, BaseException) else "CorruptManifest"
+        )
         entry = {
             "member": mname,
             "reason": f"corrupt_zip_member:{detail}",
-            "error": f"{type(exc).__name__}:{detail}",
+            "error": f"{prefix}:{detail}",
         }
+        seen = skipped_members if skipped_members is not None else corrupt_members
+        if any(
+            existing.get("member") == mname and existing.get("reason") == entry["reason"]
+            for existing in seen
+        ):
+            return False
         corrupt_members.append(entry)
         if skipped_members is not None:
             skipped_members.append(entry)
+        return True
 
     # Do NOT swallow BadZipFile here: a corrupt Central Directory must fail closed.
     with zipfile.ZipFile(zip_path, "r") as zf:
-        c_map, cand_map, p_map, cg_map = _load_dominion_zip_lookups(zf)
+        manifest_skips: list[dict[str, Any]] = []
+        c_map, cand_map, p_map, cg_map = _load_dominion_zip_lookups(
+            zf, skipped_members=manifest_skips
+        )
+        for ms in manifest_skips:
+            m_name = str(ms.get("member") or "")
+            m_err = str(ms.get("error") or "corrupt_manifest")
+            if _record_corrupt(m_name, m_err):
+                eligible_members += 1
         if outer_lookups is not None:
             oc, ocand, op, ocg = outer_lookups
             c_map = {**oc, **c_map}
@@ -1417,8 +1467,9 @@ def _stream_cvr_zip_path(
             if is_votekit_non_cvr_member(name):
                 continue
 
+            is_nested_zip = nl.endswith(".zip") and depth < max_depth
             is_supported_ext = (
-                (nl.endswith(".zip") and depth < max_depth)
+                is_nested_zip
                 or nl.endswith((".xlsx", ".xls"))
                 or nl.endswith((".xml", ".xml.gz", ".xml.bz2"))
                 or nl.endswith((".jsonl", ".jsonl.gz"))
@@ -1427,11 +1478,12 @@ def _stream_cvr_zip_path(
             )
             if not is_supported_ext:
                 continue
-            eligible_members += 1
+            if not is_nested_zip:
+                eligible_members += 1
 
             part_df: pd.DataFrame | None = None
             try:
-                if nl.endswith(".zip") and depth < max_depth:
+                if is_nested_zip:
                     nested_path = tmp_root / f"nested_cvr_{depth}_{idx}.zip"
                     try:
                         with zf.open(info, "r") as src_fh, nested_path.open("wb") as dst_fh:
@@ -1451,7 +1503,6 @@ def _stream_cvr_zip_path(
                         )
                     finally:
                         nested_path.unlink(missing_ok=True)
-                    succeeded_members += 1
                 elif nl.endswith((".xlsx", ".xls")):
                     ext = ".xlsx" if nl.endswith(".xlsx") else ".xls"
                     xls_path = tmp_root / f"cvr_member_{depth}_{idx}{ext}"
@@ -1468,15 +1519,18 @@ def _stream_cvr_zip_path(
                         )
                     finally:
                         xls_path.unlink(missing_ok=True)
-                    succeeded_members += 1
+                    if part_df is not None and not part_df.empty:
+                        succeeded_members += 1
                 elif nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
                     raw_xml = zf.read(info)
                     if raw_xml[:2] == b"\x1f\x8b":
                         raw_xml = gzip.decompress(raw_xml)
                     elif raw_xml[:3] == b"BZh":
                         raw_xml = bz2.decompress(raw_xml)
+                    prev_xml_total = xml_counts.total()
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
-                    succeeded_members += 1
+                    if xml_counts.total() > prev_xml_total:
+                        succeeded_members += 1
                     continue
                 elif nl.endswith((".jsonl", ".jsonl.gz")):
                     with zf.open(info, "r") as member_fh:
@@ -1487,7 +1541,8 @@ def _stream_cvr_zip_path(
                             source_trust=source_trust,
                             jurisdiction_name=jurisdiction_name,
                         )
-                    succeeded_members += 1
+                    if part_df is not None and not part_df.empty:
+                        succeeded_members += 1
                 elif nl.endswith((".json", ".json.gz", ".json.bz2")):
                     raw_json = zf.read(info)
                     if raw_json[:2] == b"\x1f\x8b":
@@ -1506,8 +1561,10 @@ def _stream_cvr_zip_path(
                             jurisdiction_name=jurisdiction_name,
                             reconciled_vs_official=False,
                         )
-                        succeeded_members += 1
+                        if part_df is not None and not part_df.empty:
+                            succeeded_members += 1
                     else:
+                        prev_dom_total = dom_raw_counts.total()
                         hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                             raw_json,
                             dom_raw_counts,
@@ -1521,7 +1578,8 @@ def _stream_cvr_zip_path(
                             dom_election_hint = hint_label
                         if not dom_jur_hint and hint_jur:
                             dom_jur_hint = hint_jur
-                        succeeded_members += 1
+                        if dom_raw_counts.total() > prev_dom_total:
+                            succeeded_members += 1
                         continue
                 elif nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
                     with zf.open(info, "r") as member_fh:
@@ -1532,8 +1590,11 @@ def _stream_cvr_zip_path(
                             source_trust=source_trust,
                             jurisdiction_name=jurisdiction_name,
                         )
-                    succeeded_members += 1
-            except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                    if part_df is not None and not part_df.empty:
+                        succeeded_members += 1
+            except (zipfile.BadZipFile, gzip.BadGzipFile, zlib.error, EOFError) as exc:
+                if is_nested_zip:
+                    eligible_members += 1
                 _record_corrupt(name, exc)
                 continue
             except Exception as exc:
@@ -1941,6 +2002,19 @@ def extract_cvr_archive(
                 f"Refusing manual-review gated key {archive.base_key!r}: "
                 f"{KNOWN_MANUAL_REVIEW_GATES[archive.base_key][0]}"
             )
+        for q_key in (archive.base_key, *(p.r2_key for p in archive.parts)):
+            if q_key in extra_quarantine and _is_hard_quarantine_reason(
+                str(extra_quarantine[q_key])
+            ):
+                raise ValueError(
+                    f"Refusing hard-blocked audit-quarantined CVR input {archive.base_key!r}: "
+                    f"{extra_quarantine[q_key]}"
+                )
+        for part in archive.parts:
+            if _is_hard_quarantine_reason(part.quarantine_reason):
+                raise ValueError(
+                    f"Refusing hard-blocked CVR part {part.r2_key!r}: {part.quarantine_reason}"
+                )
         if enforce_license_gate and is_license_restricted(part_license):
             raise ValueError(f"Refusing PII-restricted CVR input {archive.base_key!r}")
         if (hard_hit := is_path_hard_blocked(archive.base_key, archive.source_group)) is not None:
@@ -2133,13 +2207,8 @@ def extract_cvr_archive(
             "la_vsap_codebook_entries": len(candidate_codes),
         }
     else:
-        if remap_dir is not None and remap_dir.remap_state:
-            if remap_dir.remap_county and remap_dir.remap_county.lower() != "statewide":
-                jurisdiction = f"{remap_dir.remap_county} County, {remap_dir.remap_state}"
-            else:
-                jurisdiction = remap_dir.remap_state
-        else:
-            jurisdiction = _infer_state_abbr(archive.base_key)
+        remap_jur, remap_cycle = _remapped_jurisdiction_and_cycle(remap_dir)
+        jurisdiction = remap_jur or _infer_state_abbr(archive.base_key)
         df = _parse_cvr_file_path(
             raw_path,
             declared_name=archive.base_key,
@@ -2151,14 +2220,13 @@ def extract_cvr_archive(
             skipped_members=skipped_members,
             member_stats=member_stats,
         )
-        if remap_dir is not None and remap_dir.remap_cycle and not df.empty:
-            empty_lbl = df["election_label"].isna() | (
-                df["election_label"].astype(str).str.strip() == ""
-            )
-            if empty_lbl.any():
-                df = df.copy()
-                df.loc[empty_lbl, "election_label"] = remap_dir.remap_cycle
-                df = _collapse_cvr_frames([df])
+        if remap_dir is not None and not df.empty and (remap_jur or remap_cycle):
+            df = df.copy()
+            if remap_jur:
+                df["jurisdiction_name"] = remap_jur
+            if remap_cycle:
+                df["election_label"] = remap_cycle
+            df = _collapse_cvr_frames([df])
 
     skipped_summary = _summarize_skipped_members(skipped_members)
     corrupt_skips = [

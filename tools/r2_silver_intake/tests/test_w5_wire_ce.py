@@ -871,3 +871,364 @@ def test_nc_absentee_zip_deep_cp1252_streaming_past_256k_and_2m(tmp_path: Path) 
     )
     assert cat_rag["summary"]["processed_single_files"] == 0
     assert cat_rag["summary"]["failed_single_files"] == 1
+
+
+def test_dominion_zeroed_prefix_manifest_skipped_without_crashing(tmp_path: Path) -> None:
+    """Zeroed-prefix ContestManifest.json skips cleanly while CandidateManifest + CVR survive."""
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        load_dominion_manifest_bundle_from_zip,
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "ContestManifest.json",
+            json.dumps({"List": [{"Id": 10, "Description": "US President"}]}),
+        )
+        zf.writestr(
+            "CandidateManifest.json",
+            json.dumps({"List": [{"Id": 101, "Description": "Alice Candidate"}]}),
+        )
+        zf.writestr(
+            "CvrExport_0.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "CountingGroupId": "Mail",
+                            "Original": {
+                                "PrecinctPortionId": "P1",
+                                "Cards": [
+                                    {
+                                        "Contests": [
+                                            {
+                                                "Id": 10,
+                                                "Undervotes": 0,
+                                                "Overvotes": 0,
+                                                "Marks": [{"CandidateId": 101, "IsVote": True}],
+                                            }
+                                        ]
+                                    }
+                                ],
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+        cand_offset = zf.getinfo("CandidateManifest.json").header_offset
+
+    raw = bytearray(buf.getvalue())
+    raw[:cand_offset] = b"\x00" * cand_offset
+    zip_bytes = bytes(raw)
+
+    # Direct unit test on load_dominion_manifest_bundle_from_zip(skipped_members=...)
+    direct_skips: list[dict[str, Any]] = []
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        (contests, candidates, _, _), _ = load_dominion_manifest_bundle_from_zip(
+            zf, skipped_members=direct_skips
+        )
+    assert contests == {}
+    assert candidates == {"101": "Alice Candidate"}
+    assert len(direct_skips) == 1
+    assert direct_skips[0]["member"] == "ContestManifest.json"
+    assert direct_skips[0]["error"]
+
+    base_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/fl/zeroed_manifest_dom.zip"
+    rows, blobs = _split_into_part_records(base_key, zip_bytes, n_parts=2)
+    stage = tmp_path / "stage_dom_zeroed"
+    catalog = run_chunked_normalization(
+        rows,
+        client=_FakeR2Client(blobs),  # type: ignore[arg-type]
+        stage_dir=stage,
+        categories=["cvr"],
+        min_free_gib=0.1,
+    )
+    assert catalog["summary"]["processed_archives"] == 1
+    assert catalog["summary"]["failed_archives"] == 0
+    rep = catalog["archives"][0]
+    assert rep["skipped_members_by_reason"] == {"corrupt_zip_member": 1}
+    assert rep["source_gaps"][0]["gap_reason"] == "corrupt_member_skipped"
+    assert rep["source_gaps"][0]["member"] == "ContestManifest.json"
+
+    pqs = list((stage / "silver" / "v1" / "cvr_canonical").glob("chunk_cvr_*.parquet"))
+    assert len(pqs) == 1
+    df = pd.read_parquet(pqs[0])
+    assert int(df["votes"].sum()) == 1
+    assert set(df["selection_name"]) == {"Alice Candidate"}
+
+
+def test_nested_zip_counts_only_leaf_members_2_of_2(tmp_path: Path) -> None:
+    """Nested ZIP inside chunked ZIP reports total_members=2, processed_members=2 (not 3/3)."""
+    from r2_silver_intake.cli.normalize_r2_chunked import _stream_cvr_zip_path
+
+    inner_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_buf, "w", compression=zipfile.ZIP_DEFLATED) as izf:
+        izf.writestr("a.csv", "Cast Vote Record,Precinct,President\n1,P1,Alice\n")
+        izf.writestr("b.csv", "Cast Vote Record,Precinct,President\n2,P2,Bob\n")
+
+    outer_path = tmp_path / "outer.zip"
+    with zipfile.ZipFile(outer_path, "w", compression=zipfile.ZIP_DEFLATED) as ozf:
+        ozf.writestr("inner.zip", inner_buf.getvalue())
+
+    member_stats: dict[str, int] = {}
+    skipped_members: list[dict[str, Any]] = []
+    df = _stream_cvr_zip_path(
+        outer_path,
+        source_r2_key="raw/test/outer.zip",
+        source_sha256="a" * 64,
+        source_trust="unverified_third_party_mirror",
+        tmp_root=tmp_path,
+        skipped_members=skipped_members,
+        member_stats=member_stats,
+    )
+    assert int(df["votes"].sum()) == 2
+    assert member_stats["total_members"] == 2
+    assert member_stats["processed_members"] == 2
+    assert skipped_members == []
+
+
+def test_corrupt_gz_and_empty_readme_cannot_mask_all_corrupt(tmp_path: Path) -> None:
+    """Corrupt .gz records corrupt_zip_member; empty README.txt cannot mask all_corrupt."""
+    import pytest
+
+    from r2_silver_intake.cli.normalize_r2_chunked import _stream_cvr_zip_path
+
+    # Case 1: Corrupt .gz + intact sibling CSV -> corrupt_zip_member recorded, intact row kept.
+    mixed_path = tmp_path / "corrupt_gz_with_good.zip"
+    with zipfile.ZipFile(mixed_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("broken.csv.gz", b"\x1f\x8b\x08\x00not-valid-gzip-stream")
+        zf.writestr("good.csv", "Cast Vote Record,Precinct,President\n1,P1,Alice\n")
+
+    skipped_mixed: list[dict[str, Any]] = []
+    stats_mixed: dict[str, int] = {}
+    df_mixed = _stream_cvr_zip_path(
+        mixed_path,
+        source_r2_key="raw/test/corrupt_gz_with_good.zip",
+        source_sha256="b" * 64,
+        source_trust="unverified_third_party_mirror",
+        tmp_root=tmp_path,
+        skipped_members=skipped_mixed,
+        member_stats=stats_mixed,
+    )
+    assert int(df_mixed["votes"].sum()) == 1
+    assert len(skipped_mixed) == 1
+    assert skipped_mixed[0]["member"] == "broken.csv.gz"
+    assert str(skipped_mixed[0]["reason"]).startswith("corrupt_zip_member:")
+
+    # Case 2: Empty README.txt + corrupt .csv.gz -> MUST fail closed with all_zip_members_corrupt.
+    masked_path = tmp_path / "empty_readme_and_corrupt_gz.zip"
+    with zipfile.ZipFile(masked_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("README.txt", "")
+        zf.writestr("broken.csv.gz", b"\x1f\x8b\x08\x00not-valid-gzip-stream")
+
+    with pytest.raises(zipfile.BadZipFile, match="all_zip_members_corrupt"):
+        _stream_cvr_zip_path(
+            masked_path,
+            source_r2_key="raw/test/empty_readme_and_corrupt_gz.zip",
+            source_sha256="c" * 64,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_path,
+            skipped_members=[],
+            member_stats={},
+        )
+
+
+def test_extra_quarantine_hard_blocks_still_rejected_on_remap_and_la_vsap(tmp_path: Path) -> None:
+    """Hard-block extra_quarantine tokens fail closed even for S1-remapped and LA VSAP keys."""
+    import pytest
+
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        ChunkedArchive,
+        ChunkPart,
+        extract_cvr_archive,
+    )
+
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    la_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+    payload = b"dummy"
+    sauk_rows, _ = _split_into_part_records(
+        sauk_key,
+        payload,
+        n_parts=2,
+        quarantine_reason="MISLABELED_STATE",
+        route="quarantine_mislabel",
+    )
+    la_rows, _ = _split_into_part_records(
+        la_key,
+        payload,
+        n_parts=2,
+        quarantine_reason="UNMAPPED_VSAP_CODEBOOK",
+        route="quarantine_defer_vsap_parser",
+    )
+
+    for hard_reason in ("pii_manual_hold", "ocr_required", "EMPTY_OR_CORRUPT", "probe_error:boom"):
+        admitted, excluded = group_and_filter_chunked_archives(
+            sauk_rows + la_rows,
+            extra_quarantine={sauk_key: hard_reason, la_key: hard_reason},
+            categories=["cvr"],
+        )
+        assert admitted == []
+        assert {e["base_key"] for e in excluded} == {sauk_key, la_key}
+        assert all(e["reason"] == hard_reason for e in excluded)
+
+    raw_dummy = tmp_path / "dummy.zip"
+    raw_dummy.write_bytes(payload)
+    for key, hard_reason in ((sauk_key, "pii_manual_hold"), (la_key, "ocr_required")):
+        arch = ChunkedArchive(
+            base_key=key,
+            slug=archive_slug(key),
+            category="cvr",
+            source_group="votedatabase_cvr_mirror",
+            source_trust="unverified_third_party_mirror",
+            parts=(
+                ChunkPart(
+                    r2_key=f"{key}.part000",
+                    part_index=0,
+                    sha256="0" * 64,
+                    stored_bytes=len(payload),
+                    license_class="open_academic_civic",
+                    quarantine_reason="",
+                    route="",
+                    source_group="votedatabase_cvr_mirror",
+                    source_trust="unverified_third_party_mirror",
+                    vendor_hint="",
+                ),
+            ),
+            total_bytes=len(payload),
+        )
+        with pytest.raises(ValueError, match="hard-blocked"):
+            extract_cvr_archive(
+                arch,
+                raw_dummy,
+                "0" * 64,
+                tmp_root=tmp_path,
+                stage_dir=tmp_path / "stage",
+                client=None,
+                bucket="dad-spicygov-raw",
+                upload=False,
+                keep_local=True,
+                extra_quarantine={key: hard_reason},
+            )
+
+
+def test_s1_chunked_remap_unconditionally_overwrites_cycle_and_formats_county(
+    tmp_path: Path,
+) -> None:
+    """S1 remap overwrites wrong non-empty election_label and uses 'County, ST' formatting."""
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "ElectionEventManifest.json",
+            json.dumps(
+                {
+                    "List": [
+                        {
+                            "Description": "Wrong Label 2024",
+                            "Jurisdiction": "Wrong County, WI",
+                            "ElectionDate": "20241105",
+                        }
+                    ]
+                }
+            ),
+        )
+        zf.writestr(
+            "ContestManifest.json",
+            json.dumps({"List": [{"Id": 1, "Description": "President"}]}),
+        )
+        zf.writestr(
+            "CandidateManifest.json",
+            json.dumps({"List": [{"Id": 2, "Description": "Alice"}]}),
+        )
+        zf.writestr(
+            "CvrExport_0.json",
+            json.dumps(
+                {
+                    "Sessions": [
+                        {
+                            "CountingGroupId": "Mail",
+                            "Original": {
+                                "PrecinctPortionId": "P1",
+                                "Cards": [
+                                    {
+                                        "Contests": [
+                                            {
+                                                "Id": 1,
+                                                "Marks": [{"CandidateId": 2, "IsVote": True}],
+                                            }
+                                        ]
+                                    }
+                                ],
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
+    sauk_rows, sauk_blobs = _split_into_part_records(
+        sauk_key,
+        buf.getvalue(),
+        n_parts=2,
+        quarantine_reason="MISLABELED_STATE",
+        route="quarantine_mislabel",
+    )
+    stage = tmp_path / "stage_sauk_overwrite"
+    catalog = run_chunked_normalization(
+        sauk_rows,
+        client=_FakeR2Client(sauk_blobs),  # type: ignore[arg-type]
+        stage_dir=stage,
+        categories=["cvr"],
+        min_free_gib=0.1,
+    )
+    assert catalog["summary"]["processed_archives"] == 1
+    pqs = list((stage / "silver" / "v1" / "cvr_canonical").glob("chunk_cvr_*.parquet"))
+    assert len(pqs) == 1
+    df = pd.read_parquet(pqs[0])
+    assert set(df["election_label"]) == {"2020G"}
+    assert set(df["jurisdiction_name"]) == {"Taylor, TX"}
+
+
+def test_clearballot_double_underscore_sidecar_and_wy_dem_ballots_hardening() -> None:
+    """ClearBallot __precincts sidecar matches and WY Dem RCV fails closed / conserves empty."""
+    import pytest
+
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        is_clearballot_sidecar_member,
+        parse_wy_dem_ballots_json,
+    )
+
+    assert is_clearballot_sidecar_member("or/pre2024__wasco__precincts.csv.gz") is True
+    assert is_clearballot_sidecar_member("or/pre2024__wasco__parties.csv.gz") is True
+    assert is_clearballot_sidecar_member("or/pre2024__wasco__choices.csv.gz") is True
+    assert is_clearballot_sidecar_member("or/pre2024__wasco__contests.csv.gz") is True
+    assert is_clearballot_sidecar_member("or/pre2024__wasco__cvr.csv.gz") is False
+
+    # Valid empty votes: [] emits explicit rank_1 UNDERVOTE so ballot count is conserved.
+    payload = json.dumps(
+        {
+            "ballots": [
+                {"id": "b1", "votes": ["Joe Biden"]},
+                {"id": "b2", "votes": []},
+            ]
+        }
+    ).encode("utf-8")
+    df = parse_wy_dem_ballots_json(payload, source_r2_key="raw/test/wy.json")
+    assert int(df["votes"].sum()) == 2
+    uv = df.loc[df["is_undervote"]]
+    assert len(uv) == 1
+    assert int(uv.iloc[0]["votes"]) == 1
+    assert uv.iloc[0]["selection_name"] == "UNDERVOTE"
+    assert uv.iloc[0]["contest_name"] == "2020 Wyoming Democratic Caucus | rcv_rank_1"
+
+    # Malformed non-mapping ballot entry and non-list votes must fail closed.
+    with pytest.raises(ValueError, match="wy_dem_ballots_json_malformed_ballot"):
+        parse_wy_dem_ballots_json(
+            json.dumps({"ballots": ["not-an-object"]}).encode("utf-8"),
+            source_r2_key="raw/test/wy_bad1.json",
+        )
+    with pytest.raises(ValueError, match="wy_dem_ballots_json_malformed_votes"):
+        parse_wy_dem_ballots_json(
+            json.dumps({"ballots": [{"votes": "Joe Biden"}]}).encode("utf-8"),
+            source_r2_key="raw/test/wy_bad2.json",
+        )
