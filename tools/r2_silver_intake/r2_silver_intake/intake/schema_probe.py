@@ -18,6 +18,7 @@ import io
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 from typing import Any
 import zipfile
@@ -211,6 +212,105 @@ def sanitize_preview_text(text: str) -> str:
     return out
 
 
+_R_SERIALIZATION_EXTS: tuple[str, ...] = (".rds", ".rda", ".rdata")
+_R_SERIALIZATION_MAGIC: tuple[bytes, ...] = (
+    b"RDX2",
+    b"RDX3",
+    b"RDA2",
+    b"RDA3",
+    b"RDB2",
+    b"RDB3",
+    b"X\n\x00\x00",
+    b"B\n\x02\x00\x00\x00",
+    b"B\n\x03\x00\x00\x00",
+)
+_STATA_LEGACY_RELEASES: frozenset[int] = frozenset({105, 108, 110, 111, 113, 114, 115})
+_KML_TAG_RE = re.compile(rb"<(?:[A-Za-z0-9_.-]+:)?kml\b", re.IGNORECASE)
+_ZIP_LFH_SIG = b"PK\x03\x04"
+_ZIP_LFH_STRUCT = struct.Struct("<4sHHHHHIIIHH")
+
+
+def _strip_compression_exts(low_key: str) -> str:
+    s = low_key
+    for ext in (".gz", ".bz2", ".xz"):
+        if s.endswith(ext):
+            s = s[: -len(ext)]
+    return s
+
+
+def _is_r_serialization_payload(data: bytes, low_key: str) -> bool:
+    """Detect R ``.rds`` / ``.rda`` / ``.rdata`` binary serialization payloads."""
+    if _strip_compression_exts(low_key).endswith(_R_SERIALIZATION_EXTS):
+        return True
+    return any(data.startswith(sig) for sig in _R_SERIALIZATION_MAGIC)
+
+
+def _is_stata_dta_payload(data: bytes, low_key: str) -> bool:
+    """Detect Stata ``.dta`` payloads (XML ``<stata_dta>`` 117+ and legacy binary <=115)."""
+    stripped = data[:128].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<stata_dta>"):
+        return True
+    if (
+        len(data) >= 16
+        and data[0] in _STATA_LEGACY_RELEASES
+        and data[1] in (1, 2)
+        and data[2] == 1
+        and data[3] == 0
+    ):
+        return True
+    return _strip_compression_exts(low_key).endswith(".dta") and len(data) >= 4 and data[0] == 0x73
+
+
+def _extract_zip_lfh_filenames(data: bytes, *, max_names: int = 12) -> list[str]:
+    """Boundedly extract visible filenames from ZIP Local File Headers (``PK\\x03\\x04``).
+
+    Operates strictly on the already-fetched byte prefix without seeking the Central
+    Directory or performing additional network I/O.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    n = len(data)
+    pos = 0
+    steps = 0
+    while pos < n and len(names) < max_names and steps < 256:
+        steps += 1
+        idx = data.find(_ZIP_LFH_SIG, pos)
+        if idx < 0 or idx + _ZIP_LFH_STRUCT.size > n:
+            break
+        (
+            _sig,
+            _ver,
+            flags,
+            _method,
+            _mtime,
+            _mdate,
+            _crc,
+            comp_size,
+            _uncomp_size,
+            fname_len,
+            extra_len,
+        ) = _ZIP_LFH_STRUCT.unpack_from(data, idx)
+        name_start = idx + _ZIP_LFH_STRUCT.size
+        name_end = name_start + fname_len
+        if fname_len == 0 or fname_len > 512 or name_end > n:
+            pos = idx + 4
+            continue
+        raw_name = data[name_start:name_end]
+        try:
+            member = raw_name.decode("utf-8" if (flags & 0x0800) else "cp437", errors="replace")
+        except LookupError:
+            member = raw_name.decode("utf-8", errors="replace")
+        member = member.strip()
+        if member and not any(ord(ch) < 32 for ch in member) and member not in seen:
+            seen.add(member)
+            names.append(member)
+        next_pos = name_end + extra_len
+        if not (flags & 0x0008) and comp_size > 0 and next_pos + comp_size <= n:
+            next_pos += comp_size
+        pos = max(idx + 4, next_pos)
+    return names
+
+
 def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     """Detect true container/payload format from magic bytes before trusting extensions."""
     low_key = r2_key.lower()
@@ -218,6 +318,10 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
         return "control"
     if low_key.endswith(".parquet") or data[:4] == b"PAR1":
         return "parquet"
+    if _is_r_serialization_payload(data, low_key):
+        return "binary"
+    if _is_stata_dta_payload(data, low_key):
+        return "stata_dta"
     if data[:4] == b"%PDF":
         return "pdf"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -304,6 +408,8 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if stripped.startswith(b"<?xml") or (
         stripped[:1] == b"<" and not _HTML_GATE_RE.search(stripped[:256].decode("utf-8", "ignore"))
     ):
+        if _KML_TAG_RE.search(stripped[:2048]):
+            return "kml"
         return "xml"
     if _HTML_GATE_RE.search(stripped[:512].decode("utf-8", "ignore")):
         return "html"
@@ -793,6 +899,10 @@ def probe_csv_dialect_and_header(
     elif (
         all(tok in joined_low for tok in ("cast vote record", "precinct"))
         and "ballot style" in joined_low
+    ) or (
+        len(cols) >= 2
+        and cols[0].lower() == "cast vote record"
+        and not any(tok in joined_low for tok in ("tabulator", "batch"))
     ):
         vendor = "ess_cvr_csv"
     elif "cast vote record" in joined_low and any(
@@ -890,9 +1000,13 @@ def _infer_json_vendor(keys_low: str) -> str:
 def _sniff_xml(text: str) -> tuple[list[str], str]:
     m = _XML_ROOT_RE.search(text.lstrip("\ufeff \t\r\n")[:2048].replace("<?xml", "   "))
     root = m.group(1) if m else ""
-    rl = root.lower()
+    rl = root.lower().rsplit(":", 1)[-1]
     if rl == "electionresult":
         return ([root], "clarity_xml")
+    if rl == "kml":
+        return ([root], "kml")
+    if rl == "newdataset":
+        return ([root], "dotnet_dataset_xml")
     if "castvoterecord" in rl or rl in ("cvr", "batch", "hartcvr"):
         return ([root], "hart_verity_xml")
     return ([root] if root else [], "")
@@ -979,6 +1093,20 @@ def probe_bytes_sample(
     elif detected_fmt == "gpkg":
         vendor = "geopackage"
         preview = "geopackage"
+    elif detected_fmt == "kml":
+        encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
+        text = inspect_bytes.decode(encoding, errors="replace")
+        cols, vendor = _sniff_xml(text)
+        vendor = vendor or "kml"
+        if not cols:
+            cols = ["kml"]
+        preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
+    elif detected_fmt == "sqlite":
+        vendor = "sqlite_structured"
+        preview = "sqlite"
+    elif detected_fmt == "stata_dta":
+        vendor = "stata_dta"
+        preview = "stata_dta"
     elif detected_fmt in ("json", "geojson"):
         encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
         text = inspect_bytes.decode(encoding, errors="replace")
@@ -1004,7 +1132,7 @@ def probe_bytes_sample(
     elif detected_fmt == "zip":
         low_key = r2_key.lower()
         try:
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            with zipfile.ZipFile(io.BytesIO(inspect_bytes)) as zf:
                 names = zf.namelist()
                 pii_mem = detect_pii_zip_members(names)
                 if pii_mem and not quarantine:
@@ -1028,13 +1156,22 @@ def probe_bytes_sample(
                             vendor = "clarity_summary_csv"
                         break
         except zipfile.BadZipFile:
-            preview = "zip_prefix_only"
-            if "detailxml" in low_key:
+            lfh_names = _extract_zip_lfh_filenames(inspect_bytes)
+            if lfh_names:
+                pii_mem = detect_pii_zip_members(lfh_names)
+                if pii_mem and not quarantine:
+                    quarantine = f"PII_REVIEW_REQUIRED:{','.join(pii_mem[:3])}"
+                preview = f"zip_prefix_only({len(lfh_names)}+): " + ", ".join(lfh_names[:5])[:200]
+            else:
+                preview = "zip_prefix_only"
+            if "detailxml" in low_key or any(n.lower().endswith("detail.xml") for n in lfh_names):
                 vendor = "clarity_xml"
                 cols = ["ElectionResult"]
             elif "clarity" in low_key and "summary" in low_key:
                 vendor = "clarity_summary_csv"
-            elif "clarity" in low_key and ("detailtxt" in low_key or "detailxls" in low_key):
+            elif ("clarity" in low_key and ("detailtxt" in low_key or "detailxls" in low_key)) or (
+                any(n.lower().endswith(("detail.txt", "detail.xls")) for n in lfh_names)
+            ):
                 vendor = "clarity_detail_zip"
     elif detected_fmt == "pdf":
         preview = "pdf"

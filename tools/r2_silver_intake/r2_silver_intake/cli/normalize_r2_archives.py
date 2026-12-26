@@ -46,12 +46,14 @@ from r2_silver_intake.cli._runner_common import (
     add_selective_replay_args,
     are_archive_receipts_complete,
     assert_r2_keys_group_closure,
+    duckdb_stream_csv_to_parquet,
     emit_census_cd_pl_zip_parquets,
     is_output_fresh,
     load_r2_keys_file,
     matches_selective_filters,
     parse_clusters_arg,
     resolve_override,
+    stamp_silver_receipt_v2,
 )
 from r2_silver_intake.cli.normalize_r2_silver import (
     _infer_state_abbr,
@@ -69,13 +71,22 @@ from r2_silver_intake.common import (
 )
 from r2_silver_intake.intake.adapters import cvr_canonical
 from r2_silver_intake.intake.adapters.archive_unpacker import (
+    _validate_archive_member_path,
+    _write_stream_to_safe_path,
     convert_gis_to_geojson_silver,
     extract_pdf_bundle_archive,
     inspect_and_classify_zip,
+    is_gated_oe_sources_tar,
+    is_macos_junk_member,
+    open_zip_or_zip_gz,
     parse_cvr_zip,
     parse_rcv_tar_xz,
     unpack_bz2_tabular_or_cvr,
+    unpack_clarity_tar_bundle,
+    unpack_el155_tar_bundle,
     unpack_json_zip,
+    unpack_openelections_tar_bundle,
+    unpack_sqlite_gz_to_frames,
     unpack_tabular_zip,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
@@ -108,7 +119,10 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     PdfExtractionResult,
     pdf_results_to_frames,
 )
-from r2_silver_intake.intake.adapters.tabular import normalize_empty_strings_to_null
+from r2_silver_intake.intake.adapters.tabular import (
+    is_superseded_stata_dta,
+    normalize_empty_strings_to_null,
+)
 from r2_silver_intake.intake.oracle import (
     RemapDirective,
     detect_pii_zip_members,
@@ -126,8 +140,22 @@ from r2_silver_intake.intake.schema_probe import sanitize_preview_text
 from r2_silver_intake.intake.writers import write_silver_parquet
 
 KY_RECAP_TAR_R2_KEY: str = "raw/fetched-tier-bc/tier2_ky/ky_recap_pdfs_2022G_h2b.tar.gz"
-ALL_ARCHIVE_KINDS: tuple[str, ...] = ("zip", "xz", "gpkg", "bz2", "ky_tar")
-UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".xz", ".gpkg.gz", ".bz2"})
+ALL_ARCHIVE_KINDS: tuple[str, ...] = (
+    "zip",
+    "zip_gz",
+    "xz",
+    "gpkg",
+    "kml_gz",
+    "sqlite_gz",
+    "bz2",
+    "ky_tar",
+    "el155_tar",
+    "clarity_tar",
+    "oe_tar",
+)
+UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset(
+    {".zip", ".zip.gz", ".xz", ".gpkg.gz", ".kml.gz", ".sqlite3.gz", ".sqlite.gz", ".bz2"}
+)
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
 _HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = (
     "pii",
@@ -155,8 +183,78 @@ _WY_ARCHIVE_KEY_RE = re.compile(
 _REMAP_YEAR_RE = re.compile(r"(20(?:0\d|1\d|2\d|30))")
 
 _VALID_TABULAR_ARCHIVE_KINDS: frozenset[str] = frozenset(
-    {"census_cd_pl_zip", "tabular_zip", "json_zip", "tar", "bz2"}
+    {
+        "census_cd_pl_zip",
+        "tabular_zip",
+        "json_zip",
+        "tar",
+        "bz2",
+        "sqlite_gz",
+        "oe_tar",
+        "vra_sec203_zip",
+    }
 )
+_COMPACT_OE_TAR_RE = re.compile(r"(?:^|/)oe_[a-z]{2}_\d{4}", re.IGNORECASE)
+_HUBBARDTON_BALLOT_ZIP_RE = re.compile(r"hubbardton_file_[123]\.zip$", re.IGNORECASE)
+
+
+def _is_tar_archive_key(low_rk: str) -> bool:
+    return low_rk.endswith((".tar", ".tar.gz", ".tgz"))
+
+
+def _is_el155_tar_key(rk: str) -> bool:
+    low = (rk or "").lower()
+    if not _is_tar_archive_key(low):
+        return False
+    return (
+        "tier29a_sc_el155_all" in low
+        or ("tier26b_cloud_cvr_12st" in low and "el155" in low)
+        or "_el155" in low
+    )
+
+
+def _is_clarity_tar_key(rk: str) -> bool:
+    low = (rk or "").lower()
+    if not _is_tar_archive_key(low):
+        return False
+    base = low.rsplit("/", 1)[-1]
+    return "tier11_highroi_clarity" in low or base.startswith("clarity_") or "_clarity_" in low
+
+
+def _is_compact_oe_tar_key(rk: str) -> bool:
+    low = (rk or "").lower()
+    if not _is_tar_archive_key(low) or is_gated_oe_sources_tar(low):
+        return False
+    return _COMPACT_OE_TAR_RE.search(low) is not None or "openelections" in low
+
+
+def _is_vra_sec203_zip(rk: str) -> bool:
+    low = (rk or "").lower()
+    return "sec203_puf" in low and low.endswith(".zip")
+
+
+def _archive_hard_skip_reason(rk: str, row: dict[str, Any]) -> str:
+    """Return explicit fail-closed skip reason for superseded/PII/gated W2A cohorts."""
+    low = (rk or "").replace("\\", "/").lower()
+    base = low.rsplit("/", 1)[-1]
+    fmt = _clean_str(row.get("detected_format")).lower()
+    if "/alfin/" in low or base.startswith("alfin_"):
+        return "already_normalized_alfin"
+    if is_superseded_stata_dta(rk):
+        return "already_normalized_hall_vbm_dta"
+    if "w7d_wait_tenex" in low and (low.endswith((".html", ".htm", ".html.gz")) or fmt == "html"):
+        return "already_normalized_tenex_html"
+    if "co_tracer" in low and not any(
+        tok in base for tok in ("aggregate", "summary", "anonymized")
+    ):
+        return "pii_co_tracer_donor_blocked"
+    if _HUBBARDTON_BALLOT_ZIP_RE.search(low):
+        return "ballot_image_pdfs_skip"
+    if is_gated_oe_sources_tar(rk):
+        return "oe_sources_mega_tar_gated"
+    return ""
+
+
 _SIDECAR_SKIP_SUFFIXES: tuple[str, ...] = (".parts.json", ".manifest.json", ".sha256.json")
 _PROVENANCE_COLS: frozenset[str] = frozenset(
     {
@@ -202,9 +300,9 @@ def _is_appledouble_or_macos_member(member_name: str) -> bool:
 
 def _count_appledouble_members_in_zip(zip_path: Path) -> int:
     try:
-        with zipfile.ZipFile(zip_path, "r") as zf:
+        with open_zip_or_zip_gz(zip_path) as eff_p, zipfile.ZipFile(eff_p, "r") as zf:
             return sum(1 for m in zf.namelist() if _is_appledouble_or_macos_member(m))
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError, ValueError):
         return 0
 
 
@@ -512,7 +610,7 @@ def _maybe_explode_big_local_df(
 
 
 def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
-    """Return one of ``zip``, ``xz``, ``gpkg``, ``bz2``, ``ky_tar`` if eligible, else None."""
+    """Return one of ``ALL_ARCHIVE_KINDS`` if eligible, else ``None``."""
     rk = _clean_str(row.get("r2_key"))
     if not rk:
         return None
@@ -525,9 +623,32 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
         return "ky_tar"
 
     route = _clean_str(row.get("route"))
+    fmt = _clean_str(row.get("detected_format")).lower()
+    if route.startswith(("skip_", "quarantine_")) and not (
+        lookup_mirror_quarantine_or_remap(rk)[1] is not None
+        and route in _REMAPPABLE_QUARANTINE_ROUTES
+    ):
+        return None
+
+    # Allowlisted tar / tar.gz cohorts (oe_sources_* mega-tars stay gated).
+    if _is_el155_tar_key(rk):
+        return "el155_tar"
+    if _is_clarity_tar_key(rk):
+        return "clarity_tar"
+    if _is_compact_oe_tar_key(rk):
+        return "oe_tar"
+
     _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
     ext = _clean_str(row.get("declared_ext")).lower()
-    if ext not in UNMAPPED_TARGET_EXTS:
+    if low_rk.endswith(".zip.gz"):
+        ext = ".zip.gz"
+    elif low_rk.endswith(".kml.gz"):
+        ext = ".kml.gz"
+    elif low_rk.endswith(".sqlite3.gz"):
+        ext = ".sqlite3.gz"
+    elif low_rk.endswith(".sqlite.gz"):
+        ext = ".sqlite.gz"
+    elif ext not in UNMAPPED_TARGET_EXTS:
         if low_rk.endswith(".gpkg.gz"):
             ext = ".gpkg.gz"
         elif low_rk.endswith(".tar.xz") or low_rk.endswith(".xz"):
@@ -540,18 +661,36 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
             return None
 
     is_remapped_archive = remap_dir is not None and low_rk.endswith(
-        (".zip", ".tar.xz", ".xz", ".gpkg.gz", ".bz2")
+        (".zip", ".zip.gz", ".tar.xz", ".xz", ".gpkg.gz", ".kml.gz", ".bz2")
     )
     is_tabular_xz = route == "tabular" and ext == ".xz"
-    if route != "unmapped" and not is_remapped_archive and not is_tabular_xz:
+    is_kml_route = ext == ".kml.gz" and (route in ("unmapped", "geojson") or fmt == "kml")
+    is_sqlite_route = ext in (".sqlite3.gz", ".sqlite.gz") and (
+        route in ("unmapped", "sqlite", "tabular") or fmt == "sqlite"
+    )
+    is_zip_gz_route = ext == ".zip.gz" and route in ("unmapped", "cvr_canonical", "geojson")
+    if (
+        route != "unmapped"
+        and not is_remapped_archive
+        and not is_tabular_xz
+        and not is_kml_route
+        and not is_sqlite_route
+        and not is_zip_gz_route
+    ):
         return None
 
     if ext == ".zip":
         return "zip"
+    if ext == ".zip.gz":
+        return "zip_gz"
     if ext == ".xz":
         return "xz"
     if ext == ".gpkg.gz":
         return "gpkg"
+    if ext == ".kml.gz":
+        return "kml_gz"
+    if ext in (".sqlite3.gz", ".sqlite.gz"):
+        return "sqlite_gz"
     if ext == ".bz2":
         return "bz2"
     return None
@@ -606,6 +745,10 @@ def is_archive_row_admissible(
     sup_ov = resolve_override(rk)
     if sup_ov is not None and sup_ov.format == "superseded_skip":
         return False, "superseded_skip"
+
+    hard_skip = _archive_hard_skip_reason(rk, row)
+    if hard_skip:
+        return False, hard_skip
 
     q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
     if q_entry is not None:
@@ -1057,6 +1200,110 @@ def _emit_enr_parquet(
     )
 
 
+def _emit_vra_sec203_zip_duckdb(
+    archive_path: Path,
+    *,
+    stage_dir: Path,
+    slug: str,
+    r2_key: str,
+    sha256: str,
+    source_group: str,
+    client: R2Client | None,
+    upload: bool,
+    keep_local: bool,
+    bucket: str,
+    extra_meta_updates: dict[str, Any] | None = None,
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    """Stream VRA Sec203 PUF ZIP CSVs via DuckDB (never loading 118 MiB CSVs into pandas RAM)."""
+    outputs: list[tuple[str, dict[str, Any]]] = []
+    pii_blocked: list[str] = []
+    out_dir = stage_dir / "silver" / "v1" / "tabular"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with (
+        open_zip_or_zip_gz(archive_path) as eff_zip,
+        zipfile.ZipFile(eff_zip, "r") as zf,
+        tempfile.TemporaryDirectory(prefix="vra_sec203_") as td,
+    ):
+        td_root = Path(td)
+        clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
+        zip_pii = detect_pii_zip_members(clean_members)
+        if zip_pii:
+            raise ValueError(f"pii_zip_members_blocked:{','.join(zip_pii[:3])}")
+
+        for m in sorted(clean_members):
+            if m.endswith("/") or not m.lower().endswith(".csv"):
+                continue
+            _validate_archive_member_path(td_root, m)
+            with zf.open(m, "r") as zfh:
+                tmp_csv = _write_stream_to_safe_path(zfh, td_root, m)
+            try:
+                # Fail-closed PII header check before streaming to Parquet.
+                with tmp_csv.open("r", encoding="utf-8-sig", errors="replace") as hfh:
+                    hdr_line = hfh.readline()
+                hdr_cols = [c.strip() for c in hdr_line.split(",") if c.strip()]
+                pii_dec = classify_pii_columns(
+                    hdr_cols,
+                    r2_key=r2_key,
+                    allowlist_key=m,
+                    enforce_license_gate=False,
+                )
+                if not pii_dec.get("admissible"):
+                    pii_blocked.append(m)
+                    continue
+
+                mem_slug = _slug(Path(m).stem, max_len=28)
+                fname = f"arch_tab_{slug}__{mem_slug}.parquet"
+                out_pq = out_dir / fname
+                silver_key = f"silver/v1/tabular/{fname}"
+                sres = duckdb_stream_csv_to_parquet(
+                    tmp_csv,
+                    out_pq,
+                    source_r2_key=r2_key,
+                    source_sha256=sha256,
+                    source_member=m,
+                    visibility="public",
+                )
+                extra_meta: dict[str, Any] = {
+                    "family": "tabular",
+                    "archive_kind": "vra_sec203_zip",
+                    "source_group": source_group,
+                    "source_member": m,
+                    "source_file_count": 1,
+                    "streamed_via": "duckdb_stream_csv_to_parquet",
+                }
+                if extra_meta_updates:
+                    extra_meta.update(extra_meta_updates)
+                pq_path, rec_path = stamp_silver_receipt_v2(
+                    out_pq,
+                    source_urls=[f"r2://{bucket}/{r2_key}"],
+                    entity_grain="voter_aggregate",
+                    raw_sha256={r2_key: sha256} if sha256 else None,
+                    visibility="public",
+                    parser_version=adapter_parser_version("tabular"),
+                    adapter_id="vra_sec203_zip",
+                    silver_r2_key=silver_key,
+                    conservation={
+                        "raw_rows": int(sres.silver_rows) + int(sres.bad_rows),
+                        "silver_rows": int(sres.silver_rows),
+                        "bad_rows": int(sres.bad_rows),
+                    },
+                    extra_meta=extra_meta,
+                )
+                art = _upload_silver_pair(
+                    client,
+                    pq_path,
+                    rec_path,
+                    silver_key,
+                    upload=upload,
+                    keep_local=keep_local,
+                )
+                outputs.append(("tabular", art))
+            finally:
+                tmp_csv.unlink(missing_ok=True)
+    return outputs, pii_blocked
+
+
 def _emit_gis_parquet(
     df: pd.DataFrame,
     *,
@@ -1377,7 +1624,7 @@ def _process_one_archive(
                 )
                 outputs.append(("cvr_canonical", art))
 
-            elif kind == "gpkg":
+            elif kind in ("gpkg", "kml_gz"):
                 gis_df = convert_gis_to_geojson_silver(
                     archive_path,
                     source_r2_key=rk,
@@ -1401,6 +1648,148 @@ def _process_one_archive(
                     extra_meta_updates=common_extra_meta or None,
                 )
                 outputs.append(("geojson", art))
+
+            elif kind == "sqlite_gz":
+                sres = unpack_sqlite_gz_to_frames(
+                    archive_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_trust=source_trust,
+                )
+                pii_blocked_tables = list(sres["pii_blocked_tables"])
+                for tname, tdf in sorted(sres["tables"].items()):
+                    if tdf is None or tdf.empty:
+                        continue
+                    t_meta = dict(common_extra_meta)
+                    t_meta["sqlite_table"] = tname
+                    if pii_blocked_tables:
+                        t_meta["pii_blocked_tables_count"] = len(pii_blocked_tables)
+                    art = _emit_tabular_parquet(
+                        tdf,
+                        stage_dir=stage_dir,
+                        slug=slug,
+                        r2_key=rk,
+                        sha256=sha,
+                        source_group=source_group,
+                        subtotals_dropped=0,
+                        archive_kind="sqlite_gz",
+                        client=client,
+                        upload=upload,
+                        keep_local=keep_local,
+                        bucket=bucket,
+                        suffix=_slug(tname, max_len=24),
+                        extra_meta_updates=t_meta,
+                    )
+                    outputs.append(("tabular", art))
+                if not outputs:
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "status": "skipped",
+                        "reason": "pii_col_gate" if pii_blocked_tables else "empty_sqlite",
+                        "pii_blocked_count": len(pii_blocked_tables),
+                    }
+
+            elif kind == "el155_tar":
+                eres = unpack_el155_tar_bundle(
+                    archive_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    state_abbr=state_abbr,
+                    county_or_jurisdiction=remap_county,
+                    cycle=cycle,
+                    source_trust=source_trust,
+                )
+                cvr_df = _apply_remap_to_cvr_df(eres["cvr_df"], remap_dir)
+                if cvr_df.empty:
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "status": "skipped",
+                        "reason": eres.get("status_reason") or "empty_el155_tar",
+                    }
+                art = _emit_cvr_parquet(
+                    cvr_df,
+                    stage_dir=stage_dir,
+                    slug=slug,
+                    r2_key=rk,
+                    sha256=sha,
+                    source_group=source_group,
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                    bucket=bucket,
+                    extra_meta_updates=common_extra_meta or None,
+                )
+                outputs.append(("cvr_canonical", art))
+
+            elif kind == "clarity_tar":
+                cres = unpack_clarity_tar_bundle(
+                    archive_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    state_abbr=state_abbr,
+                    source_trust=source_trust,
+                )
+                enr_df = cres["enr_df"]
+                if enr_df.empty:
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "status": "skipped",
+                        "reason": "empty_clarity_tar",
+                    }
+                c_meta = dict(common_extra_meta)
+                c_meta["elections_ingested"] = int(cres["elections_ingested"])
+                art = _emit_enr_parquet(
+                    enr_df,
+                    stage_dir=stage_dir,
+                    slug=slug,
+                    r2_key=rk,
+                    sha256=sha,
+                    source_group=source_group,
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                    bucket=bucket,
+                    extra_meta_updates=c_meta,
+                )
+                outputs.append(("enr", art))
+
+            elif kind == "oe_tar":
+                ores = unpack_openelections_tar_bundle(
+                    archive_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_trust=source_trust,
+                )
+                oe_df = ores["tabular_df"]
+                if oe_df.empty:
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "status": "skipped",
+                        "reason": (
+                            "pii_col_gate" if ores["pii_blocked_members"] else "empty_oe_tar"
+                        ),
+                        "pii_blocked_count": len(ores["pii_blocked_members"]),
+                    }
+                art = _emit_tabular_parquet(
+                    oe_df,
+                    stage_dir=stage_dir,
+                    slug=slug,
+                    r2_key=rk,
+                    sha256=sha,
+                    source_group=source_group,
+                    subtotals_dropped=0,
+                    archive_kind="oe_tar",
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                    bucket=bucket,
+                    extra_meta_updates=common_extra_meta or None,
+                )
+                outputs.append(("tabular", art))
 
             elif kind == "bz2":
                 target_fam, df, dropped_n, skip_reason = unpack_bz2_tabular_or_cvr(
@@ -1499,7 +1888,32 @@ def _process_one_archive(
                         "reason": "no_extractable_pdfs",
                     }
 
-            elif kind == "zip":
+            elif kind in ("zip", "zip_gz") and _is_vra_sec203_zip(rk):
+                vra_outs, vra_pii = _emit_vra_sec203_zip_duckdb(
+                    archive_path,
+                    stage_dir=stage_dir,
+                    slug=slug,
+                    r2_key=rk,
+                    sha256=sha,
+                    source_group=source_group,
+                    client=client,
+                    upload=upload,
+                    keep_local=keep_local,
+                    bucket=bucket,
+                    extra_meta_updates=common_extra_meta or None,
+                )
+                outputs.extend(vra_outs)
+                if not outputs:
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "zip_class": "vra_sec203_zip",
+                        "status": "skipped",
+                        "reason": "pii_col_gate" if vra_pii else "empty_vra_sec203_zip",
+                        "pii_blocked_count": len(vra_pii),
+                    }
+
+            elif kind in ("zip", "zip_gz"):
                 appledouble_skipped += _count_appledouble_members_in_zip(archive_path)
                 if appledouble_skipped > 0:
                     common_extra_meta["appledouble_members_skipped"] = appledouble_skipped

@@ -10,7 +10,8 @@ from __future__ import annotations
 import bz2
 import codecs
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 import csv
 import gzip
 import hashlib
@@ -19,11 +20,14 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
 from typing import Any
+from urllib.parse import quote as _url_quote
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
@@ -53,6 +57,17 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     is_non_cvr_summary_or_log_csv,
     is_votekit_non_cvr_member,
     load_dominion_manifest_bundle_from_zip,
+    strip_dominion_image_mask_fields,
+)
+from r2_silver_intake.intake.adapters.enr import (
+    ELECTION_RESULTS_COLUMNS,
+    _infer_jurisdiction_level,
+    _opt_int,
+    _split_trailing_party,
+    finalize_enr_frame,
+    parse_clarity_detail_xml,
+    parse_clarity_summary_csv,
+    reconcile_vote_type_totals,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_COLUMNS,
@@ -66,13 +81,23 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
     extract_pdf_document,
 )
 from r2_silver_intake.intake.adapters.tabular import (
+    ACS_20191_SEQ0178_23_HEADERS,
+    _decode_and_guard_xml_bytes,
     _looks_like_delimited_text_bytes,
     _looks_like_non_tabular_text_header,
     drop_subtotal_rows,
+    is_acs_20191_seq0178_member,
     is_headerless_first_row,
+    normalize_empty_strings_to_null,
+    parse_acs_20191_seq0178_csv,
     read_excel_workbook_calamine,
 )
 from r2_silver_intake.intake.oracle import detect_pii_zip_members, extract_election_years
+from r2_silver_intake.intake.pii_policy import (
+    classify_pii_columns,
+    has_individual_pii,
+    sanitize_dataframe_for_silver,
+)
 from r2_silver_intake.intake.registry import detect_pii_columns, normalize_col_name
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text, sniff_csv_header_and_dialect
 from r2_silver_intake.io_utils import detect_bomless_utf16
@@ -1018,8 +1043,8 @@ def parse_cvr_path(
         )
         return _sanitize_cvr_frame(df, source_trust=source_trust)
 
-    # 3. Nested ZIP archive
-    if low_name.endswith(".zip") or (
+    # 3. Nested ZIP or gzipped ZIP (.zip / .zip.gz)
+    if low_name.endswith((".zip", ".zip.gz")) or (
         magic[:4] in (b"PK\x03\x04", b"PK00") and not low_name.endswith(".xlsx")
     ):
         return parse_cvr_zip(
@@ -1033,6 +1058,25 @@ def parse_cvr_path(
             reconciled_vs_official=eff_reconciled,
             extra_quarantine_keys=extra_quarantine_keys,
         )
+
+    # 3b. ES&S iVotronic EL155 / TX .LST fixed-width ballot stream
+    if base_no_comp.endswith(".lst") or _is_el155_non_ballot_log_name(low_name):
+        if _is_el155_non_ballot_log_name(low_name):
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        raw_lst = _decompress_member_bytes(p.read_bytes())
+        txt_lst = decode_text_bytes(raw_lst)
+        if not is_ivotronic_el155_text(txt_lst):
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        df = parse_ivotronic_el155_stream(
+            txt_lst.splitlines(),
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=eff_reconciled,
+        )
+        return _sanitize_cvr_frame(df, source_trust=source_trust)
 
     # 4. XML CVR (Hart Verity / NIST SP 1500-103)
     if base_no_comp.endswith(".xml"):
@@ -1189,7 +1233,7 @@ def parse_cvr_zip(
     dom_election_hint = ""
     dom_jur_hint = ""
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
         all_names = [n for n in zf.namelist() if not is_macos_junk_member(n)]
         pii_hits = detect_pii_zip_members(all_names)
         if pii_hits:
@@ -1278,12 +1322,15 @@ def parse_cvr_zip(
                         if nested_tmp is not None:
                             nested_tmp.unlink(missing_ok=True)
                     continue
+                if _is_el155_non_ballot_log_name(name):
+                    continue
                 if not any(
                     base_no_comp.endswith(ext)
                     for ext in (
                         ".csv",
                         ".tsv",
                         ".txt",
+                        ".lst",
                         ".xlsx",
                         ".xls",
                         ".json",
@@ -1923,13 +1970,20 @@ def convert_gis_to_geojson_silver(
             )
         return parse_geojson_features(obj, source_r2_key=source_r2_key, source_sha256=source_sha256)
 
-    # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz) by decompressing to temp dir.
+    # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz, .zip.gz) via temp decompression.
     if low.endswith(".gz"):
         inner_name = p.name[:-3] or "layer.gpkg"
         with tempfile.TemporaryDirectory(prefix="gis_gz_") as td:
             inner_path = Path(td) / _safe_rel_path(inner_name).name
             with gzip.open(p, "rb") as gzf, inner_path.open("wb") as out_fh:
                 shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+            if inner_path.suffix.lower() in (".zip", ".geojson"):
+                return convert_gis_to_geojson_silver(
+                    inner_path,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    layer_name=layer_name,
+                )
             return _convert_single_gis_file_duckdb(
                 inner_path,
                 source_r2_key=source_r2_key,
@@ -1937,7 +1991,7 @@ def convert_gis_to_geojson_silver(
                 layer_name=layer_name,
             )
 
-    # Handle ZIP containing .shp + sidecars (.dbf/.shx/.prj/.cpg) or .gpkg/.kml.
+    # Handle ZIP containing .shp + sidecars (.dbf/.shx/.prj/.cpg) or .gpkg/.kml/.kml.gz.
     if low.endswith(".zip"):
         with (
             zipfile.ZipFile(p, "r") as zf,
@@ -1958,9 +2012,12 @@ def convert_gis_to_geojson_silver(
                 ".sbn",
                 ".sbx",
                 ".gpkg",
+                ".gpkg.gz",
                 ".kml",
+                ".kml.gz",
                 ".fgb",
                 ".geojson",
+                ".geojson.gz",
             )
             extracted_targets: list[Path] = []
             for m in clean_members:
@@ -1968,7 +2025,19 @@ def convert_gis_to_geojson_silver(
                     continue
                 with zf.open(m, "r") as zfh:
                     ep = _write_stream_to_safe_path(zfh, td_root, m)
-                if ep.suffix.lower() in (".shp", ".gpkg", ".kml", ".fgb", ".geojson"):
+                ep_low = ep.name.lower()
+                if ep_low.endswith(
+                    (
+                        ".shp",
+                        ".gpkg",
+                        ".gpkg.gz",
+                        ".kml",
+                        ".kml.gz",
+                        ".fgb",
+                        ".geojson",
+                        ".geojson.gz",
+                    )
+                ):
                     extracted_targets.append(ep)
 
             if not extracted_targets:
@@ -1976,7 +2045,8 @@ def convert_gis_to_geojson_silver(
 
             frames: list[pd.DataFrame] = []
             for tgt in sorted(extracted_targets):
-                if tgt.suffix.lower() == ".geojson":
+                tgt_low = tgt.name.lower()
+                if tgt_low.endswith((".geojson", ".gz")):
                     part = convert_gis_to_geojson_silver(
                         tgt,
                         source_r2_key=source_r2_key,
@@ -2664,7 +2734,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     ``pdf_bundle_zip``, ``tabular_zip``, ``json_zip``, or ``other_unparsed``.
     """
     low_key = (r2_key or "").lower()
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
         clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         pii_member_hits = detect_pii_zip_members(clean_members)
 
@@ -2727,10 +2797,26 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 tabular_members.append(name)
                 if "cvrexport" in base or "_cvr" in base or base.startswith("cvr"):
                     cvr_members.append(name)
+            elif base_no_comp.endswith(".lst"):
+                if not _is_el155_non_ballot_log_name(name):
+                    try:
+                        raw_lst_head = read_zip_member_head_bytes(zf, name, max_lines=40)
+                        if is_ivotronic_el155_text(decode_text_bytes(raw_lst_head)):
+                            cvr_members.append(name)
+                    except Exception:
+                        pass
             elif base.endswith(".txt"):
+                if not _is_el155_non_ballot_log_name(name):
+                    try:
+                        raw_txt_head = read_zip_member_head_bytes(zf, name, max_lines=40)
+                        if is_ivotronic_el155_text(decode_text_bytes(raw_txt_head)):
+                            cvr_members.append(name)
+                            continue
+                    except Exception:
+                        pass
                 if _zip_txt_member_looks_tabular(zf, name):
                     tabular_members.append(name)
-            elif base.endswith(".zip"):
+            elif base.endswith((".zip", ".zip.gz")):
                 nested_zip_members.append(name)
             elif not _is_non_tabular_member_name(name, base, base_no_comp, ext):
                 # Truncated POSIX 100-char names / unknown exts: sniff magic bytes (incl. gz/bz2).
@@ -2948,6 +3034,16 @@ def _prepare_clean_tabular_df(
     pii_hits = detect_pii_columns(list(clean.columns), entity_grain="voter_aggregate")
     if pii_hits:
         return None, 0, f"pii_col_gate:{','.join(pii_hits[:3])}"
+    pii_policy = classify_pii_columns(
+        list(clean.columns),
+        r2_key=source_r2_key,
+        allowlist_key=source_member or None,
+        enforce_license_gate=False,
+    )
+    if not pii_policy.get("admissible"):
+        blocked_cols = list(pii_policy.get("real_pii_cols") or [])
+        tag = ",".join(blocked_cols[:3]) if blocked_cols else str(pii_policy.get("reason") or "")
+        return None, 0, f"pii_col_gate:{tag}"
     try:
         assert_entity_grain_pii_clean(
             clean,
@@ -3577,7 +3673,8 @@ def unpack_tabular_zip(
     members_ingested = 0
 
     with (
-        zipfile.ZipFile(zip_path, "r") as zf,
+        open_zip_or_zip_gz(zip_path) as eff_zip_path,
+        zipfile.ZipFile(eff_zip_path, "r") as zf,
         tempfile.TemporaryDirectory(prefix="tab_zip_mem_") as td,
     ):
         td_root = Path(td)
@@ -3590,12 +3687,17 @@ def unpack_tabular_zip(
         for name in targets:
             if is_macos_junk_member(name):
                 continue
+            _validate_archive_member_path(td_root, name)
             low = name.lower()
             base = low.rsplit("/", 1)[-1]
             ext = ("." + base.rsplit(".", 1)[1]) if "." in base else ""
             magic_fmt = ""
             if not is_census_geo:
-                if base.endswith(".txt") and not _zip_txt_member_looks_tabular(zf, name):
+                if (
+                    base.endswith(".txt")
+                    and not is_acs_20191_seq0178_member(name)
+                    and not _zip_txt_member_looks_tabular(zf, name)
+                ):
                     continue
                 known_ext = (
                     any(base.endswith(e) for e in TABULAR_EXTS)
@@ -3735,6 +3837,56 @@ def unpack_tabular_zip(
                     skipped_members.append(
                         {"member": name, "reason": f"pii_col_gate:{','.join(pii_head[:3])}"}
                     )
+                    continue
+
+                # ACS 2019 1-year seq 0178 (exact 23-col headerless CVAP file + optional g20191)
+                if is_acs_20191_seq0178_member(name):
+                    first_nonempty = next((ln for ln in text.splitlines() if ln.strip()), "")
+                    first_cells = next(csv.reader([first_nonempty]), []) if first_nonempty else []
+                    if len(first_cells) == len(ACS_20191_SEQ0178_23_HEADERS):
+                        m_st_acs = re.search(
+                            r"[em]20191([a-z]{2})0178000\.txt$", base, re.IGNORECASE
+                        )
+                        geo_bytes: bytes | None = None
+                        if m_st_acs is not None:
+                            st_code = m_st_acs.group(1).lower()
+                            geo_cand = next(
+                                (
+                                    cand_m
+                                    for cand_m in all_clean
+                                    if cand_m.lower().rsplit("/", 1)[-1] == f"g20191{st_code}.csv"
+                                ),
+                                None,
+                            )
+                            if geo_cand is not None:
+                                geo_bytes = zf.read(geo_cand)
+                        acs_df = parse_acs_20191_seq0178_csv(
+                            raw_bytes,
+                            member_name=name,
+                            geo_csv_bytes=geo_bytes,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                        )
+                        if not acs_df.empty:
+                            acs_df["_source_member"] = name
+                            tabular_frames.append(acs_df)
+                            members_ingested += 1
+                        continue
+
+                if not is_census_geo and is_ivotronic_el155_text(text[:32_768]):
+                    cvr_df = parse_ivotronic_el155_stream(
+                        text.splitlines(),
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        jurisdiction_name=state_abbr,
+                    )
+                    cvr_df = _sanitize_cvr_frame(cvr_df, source_trust=source_trust)
+                    if not cvr_df.empty:
+                        cvr_frames.append(cvr_df)
+                        cvr_rerouted.append(name)
+                        members_ingested += 1
                     continue
 
                 if not is_census_geo and _text_sample_looks_cvr(text[:32_768]):
@@ -3953,7 +4105,12 @@ def unpack_json_zip(
     members_total = 0
     members_ingested = 0
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with (
+        open_zip_or_zip_gz(zip_path) as eff_zip_path,
+        zipfile.ZipFile(eff_zip_path, "r") as zf,
+        tempfile.TemporaryDirectory(prefix="json_zip_chk_") as td_chk,
+    ):
+        td_chk_root = Path(td_chk)
         clean_members = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         zip_pii = detect_pii_zip_members(clean_members)
         if zip_pii:
@@ -3961,6 +4118,7 @@ def unpack_json_zip(
 
         seen = 0
         for name in clean_members:
+            _validate_archive_member_path(td_chk_root, name)
             low = name.lower()
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", low.rsplit("/", 1)[-1])
             if not base_no_comp.endswith((".json", ".geojson")):
@@ -3982,6 +4140,7 @@ def unpack_json_zip(
                 elif raw[:3] == b"BZh":
                     raw = bz2.decompress(raw)
                 obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
+                obj = strip_dominion_image_mask_fields(obj)
             except Exception as exc:
                 skipped_members.append(
                     {"member": name, "reason": sanitize_preview_text(str(exc))[:100]}
@@ -4248,4 +4407,1417 @@ def extract_pdf_bundle_archive(
         "pii_blocked": pii_blocked,
         "ocr_queue": ocr_queue,
         "skipped": skipped,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Wave 2A: .zip.gz transparent opener, ES&S iVotronic EL155 / TX .LST parser,
+# Clarity tar bundle unpacker, compact OpenElections tar unpacker, and
+# fail-closed read-only SQLite3 extractor
+# ---------------------------------------------------------------------------
+
+MAX_ZIP_GZ_UNCOMPRESSED_BYTES: int = 1024 * 1024 * 1024  # 1 GiB
+MAX_SQLITE_DECOMPRESSED_BYTES: int = 256 * 1024 * 1024  # 256 MiB
+MAX_TAR_MEMBER_BYTES: int = 256 * 1024 * 1024  # 256 MiB per tar member
+
+
+@contextmanager
+def open_zip_or_zip_gz(
+    zip_path: Path,
+    *,
+    max_uncompressed_bytes: int = MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
+) -> Iterator[Path]:
+    """Yield a readable ``.zip`` path, transparently decompressing ``.zip.gz`` boundedly."""
+    p = Path(zip_path)
+    with p.open("rb") as fh:
+        magic = fh.read(4)
+    if magic[:2] != b"\x1f\x8b" and not p.name.lower().endswith(".zip.gz"):
+        yield p
+        return
+    with tempfile.TemporaryDirectory(prefix="zip_gz_") as td:
+        inner_name = p.name[:-3] if p.name.lower().endswith(".gz") else f"{p.stem}.zip"
+        if not inner_name.lower().endswith(".zip"):
+            inner_name = f"{inner_name}.zip"
+        out_path = Path(td) / _safe_rel_path(inner_name).name
+        written = 0
+        with gzip.open(p, "rb") as gzf, out_path.open("wb") as out_fh:
+            while True:
+                chunk = gzf.read(1 << 20)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_uncompressed_bytes:
+                    raise ValueError(
+                        f"zip_gz_decompression_limit_exceeded({p.name}): "
+                        f"{written} > {max_uncompressed_bytes}"
+                    )
+                out_fh.write(chunk)
+        yield out_path
+
+
+# ---- Shared ES&S iVotronic EL155 / TX .LST ballot stream parser -----------
+
+_EL155_NON_BALLOT_LOG_RE = re.compile(
+    r"(?:^|[/_\-.])(?:el152|el30a?|el45a?|el68a?)(?:[/_\-.]|\d*$|\.[a-z0-9]+$|$)",
+    re.IGNORECASE,
+)
+_EL152_HEADER_RE = re.compile(
+    r"\bVotronic\s+PEB#\s+Type\s+Date\s+Time\s+Event\b",
+    re.IGNORECASE,
+)
+_EL152_LINE_RE = re.compile(
+    r"^\s*\d{6,8}\s+\d{4,6}\s+(?:SUP|VOT|OPEN|CLOS|AUD|ERR)\s+\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2}\b"
+)
+_EL155_RUN_DATE_PRECINCT_RE = re.compile(
+    r"RUN\s+DATE:.*?PRECINCT\s+(.+?)(?:\s+ELECTION\s+ID:\s*(\S+))?\s*$",
+    re.IGNORECASE,
+)
+_EL155_PRECINCT_ONLY_RE = re.compile(
+    r"^\s*PRECINCT\s+(.+?)(?:\s+ELECTION\s+ID:\s*(\S+))?\s*$",
+    re.IGNORECASE,
+)
+_EL155_TOTALS_BANNER_RE = re.compile(
+    r"(?:PRECINCT\s+TOTALS|GRAND\s+TOTALS|ELECTION\s+TOTALS|^\s*CAND\s+VOTES\b)",
+    re.IGNORECASE,
+)
+_EL155_HEADER_COL_RE = re.compile(
+    r"\bVOTR\.\s+B/I\s+CANDIDATES\s+RECEIVING\s+A\s+VOTE\b",
+    re.IGNORECASE,
+)
+_EL155_MARK_FALLBACK_RE = re.compile(
+    r"^(?P<serial>\d{6,8})\s+(?P<bseq>\d{1,5})\s*(?P<star>\*?)\s+(?P<rseq>\d{1,5})\s+(?P<rest>.+)$"
+)
+_PCL_ESCAPE_RE = re.compile(r"\x1b(?:E|&[a-zA-Z0-9.+_-]+|\([a-zA-Z0-9.+_-]+|\[[0-9;?]*[A-Za-z])")
+_EL155_WRITEIN_PREFIX_RE = re.compile(r"^(?:W/I\b|WRITE[\s-]*IN\b)", re.IGNORECASE)
+
+
+def _is_el155_non_ballot_log_name(member_name: str) -> bool:
+    """Return True for ES&S non-ballot event logs and summary reports (EL152/EL30/EL45/EL68)."""
+    norm = (member_name or "").replace("\\", "/")
+    base = norm.rsplit("/", 1)[-1]
+    return _EL155_NON_BALLOT_LOG_RE.search(base) is not None
+
+
+def _strip_pcl_escapes(line: str) -> str:
+    if "\x1b" not in line and "\x0c" not in line:
+        return line
+    cleaned = _PCL_ESCAPE_RE.sub("", line)
+    return cleaned.replace("\x0c", "").replace("\x1b", "")
+
+
+def _parse_el155_mark_line(raw_line: str) -> tuple[str, str] | None:
+    """Parse one ES&S iVotronic EL155 / TX .LST ballot-mark line -> ``(candidate, contest)``.
+
+    Verifies fixed-width column slices ``[0:7]`` terminal serial (discarded — NEVER emitted),
+    ``[7:12]`` ballot sequence, ``[12:14]`` ``*`` ballot-start flag, ``[14:19]`` race/choice seq,
+    ``[20:60]`` 40-char candidate name, and ``[60:]`` contest name, with a bounded fallback for
+    compact spacing. Returns ``None`` for headers, blank lines, and non-ballot log lines.
+    """
+    if not raw_line or _EL152_LINE_RE.match(raw_line):
+        return None
+    line = raw_line.rstrip("\r\n")
+    if len(line) < 22:
+        return None
+    if len(line) >= 61:
+        serial_s = line[0:7].strip()
+        bseq_s = line[7:12].strip()
+        star_s = line[12:14].strip()
+        rseq_s = line[14:19].strip()
+        if (
+            serial_s.isdigit()
+            and len(serial_s) >= 6
+            and bseq_s.isdigit()
+            and star_s in ("", "*")
+            and rseq_s.isdigit()
+        ):
+            cand = re.sub(r"\s+", " ", line[20:60]).strip()
+            contest = re.sub(r"\s+", " ", line[60:]).strip()
+            if cand and contest:
+                return cand, contest
+
+    m = _EL155_MARK_FALLBACK_RE.match(line)
+    if m is None:
+        return None
+    rest = m.group("rest").strip()
+    parts = re.split(r"\s{2,}", rest, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    cand = re.sub(r"\s+", " ", parts[0]).strip()
+    contest = re.sub(r"\s+", " ", parts[1]).strip()
+    if not cand or not contest:
+        return None
+    # Reject EL152-like timestamps leaking into fallback.
+    if re.match(r"^\d{2}/\d{2}/\d{4}\b", cand):
+        return None
+    return cand, contest
+
+
+def is_ivotronic_el155_text(text: str) -> bool:
+    """Return True if text sample is an ES&S iVotronic EL155 / TX .LST ballot image stream."""
+    if not text:
+        return False
+    head = text[:32_768]
+    lines = [_strip_pcl_escapes(ln) for ln in head.splitlines()[:120]]
+    if any(_EL155_HEADER_COL_RE.search(ln) for ln in lines):
+        return True
+    if _EL152_HEADER_RE.search(head):
+        return False
+    el152_hits = sum(1 for ln in lines if _EL152_LINE_RE.match(ln))
+    if el152_hits >= 2:
+        return False
+    mark_hits = sum(1 for ln in lines if _parse_el155_mark_line(ln) is not None)
+    if mark_hits >= 2:
+        return True
+    has_run_prec = any(_EL155_RUN_DATE_PRECINCT_RE.search(ln) for ln in lines)
+    return has_run_prec and mark_hits >= 1
+
+
+def parse_ivotronic_el155_stream(
+    lines: Iterable[str],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "official_or_primary",
+    jurisdiction_name: str = "",
+    election_label: str = "",
+    reconciled_vs_official: bool = False,
+) -> pd.DataFrame:
+    """Stream-aggregate an ES&S iVotronic ``EL155`` or TX ``.LST`` ballot image stream.
+
+    Explicitly skips ``EL152`` event-log sections/lines and ``PRECINCT TOTALS`` summary
+    footers, flags ``W/I ...`` write-ins, NEVER emits machine terminal serials (``VOTR.``),
+    and asserts exact vote conservation (``sum(votes) == parsed_ballot_marks``).
+    """
+    counts: Counter[tuple[str, str, str, str, bool, bool, bool]] = Counter()
+    current_precinct = ""
+    current_election_id = ""
+    in_precinct_totals = False
+    in_el152_section = False
+    parsed_ballot_marks = 0
+
+    for raw in lines:
+        line = _strip_pcl_escapes(raw).rstrip("\r\n")
+        if not line.strip():
+            continue
+        if _EL152_HEADER_RE.search(line):
+            in_el152_section = True
+            continue
+        if _EL152_LINE_RE.match(line):
+            continue
+        m_hdr = _EL155_RUN_DATE_PRECINCT_RE.search(line)
+        if m_hdr is not None:
+            current_precinct = re.sub(r"\s+", " ", m_hdr.group(1)).strip()
+            if m_hdr.group(2):
+                current_election_id = m_hdr.group(2).strip()
+            in_precinct_totals = False
+            in_el152_section = False
+            continue
+        if _EL155_HEADER_COL_RE.search(line):
+            in_precinct_totals = False
+            in_el152_section = False
+            continue
+        m_prec = _EL155_PRECINCT_ONLY_RE.match(line)
+        if m_prec is not None:
+            current_precinct = re.sub(r"\s+", " ", m_prec.group(1)).strip()
+            if m_prec.group(2):
+                current_election_id = m_prec.group(2).strip()
+            in_precinct_totals = False
+            in_el152_section = False
+            continue
+        if _EL155_TOTALS_BANNER_RE.search(line):
+            in_precinct_totals = True
+            continue
+        if in_precinct_totals or in_el152_section:
+            continue
+
+        parsed = _parse_el155_mark_line(line)
+        if parsed is None:
+            continue
+        cand, contest = parsed
+        low_c = cand.lower()
+        is_over = low_c in ("overvote", "over vote", "overvoted")
+        is_under = low_c in ("undervote", "under vote", "no vote", "blank")
+        is_wi = bool(_EL155_WRITEIN_PREFIX_RE.search(cand))
+        sel = "OVERVOTE" if is_over else ("UNDERVOTE" if is_under else cand)
+        counts[(current_precinct, contest, sel, "", is_over, is_under, is_wi)] += 1
+        parsed_ballot_marks += 1
+
+    if not counts:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    eff_label = election_label or current_election_id
+    eff_reconciled = (
+        False if source_trust == "unverified_third_party_mirror" else bool(reconciled_vs_official)
+    )
+    rows: list[dict[str, Any]] = []
+    for (prec, contest, sel, party, is_over, is_under, is_wi), vcnt in sorted(counts.items()):
+        rows.append(
+            {
+                "source_r2_key": source_r2_key,
+                "source_sha256": source_sha256,
+                "vendor_format": "ess_ivotronic_el155",
+                "jurisdiction_name": jurisdiction_name,
+                "election_label": eff_label,
+                "precinct_name": prec,
+                "ballot_type": "",
+                "contest_name": contest,
+                "selection_name": sel,
+                "party": party,
+                "is_overvote": bool(is_over),
+                "is_undervote": bool(is_under),
+                "is_writein": bool(is_wi),
+                "votes": int(vcnt),
+                "source_trust": source_trust,
+                "reconciled_vs_official": eff_reconciled,
+            }
+        )
+    df = pd.DataFrame(rows, columns=list(CVR_CANONICAL_COLUMNS))
+    df["votes"] = df["votes"].astype("int64")
+    total_votes = int(df["votes"].sum())
+    if total_votes != parsed_ballot_marks:
+        raise ValueError(
+            f"el155_vote_conservation_mismatch({source_r2_key}): "
+            f"sum(votes)={total_votes} != parsed_ballot_marks={parsed_ballot_marks}"
+        )
+    return _sanitize_cvr_frame(df, source_trust=source_trust)
+
+
+def unpack_el155_tar_bundle(
+    tar_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    county_or_jurisdiction: str = "",
+    cycle: int = 0,
+    source_trust: str = "official_or_primary",
+    reconciled_vs_official: bool = False,
+) -> dict[str, Any]:
+    """Unpack ES&S iVotronic EL155 tar / tar.gz bundles (including nested ZIPs).
+
+    Skips ``EL152`` event logs, ``EL30``/``EL45``/``EL68`` reports, and empty /
+    ``invalid_empty_payload`` archives cleanly while asserting exact vote conservation.
+    """
+    p = Path(tar_path)
+    eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
+    eff_label = str(int(cycle)) if cycle > 0 else ""
+    frames: list[pd.DataFrame] = []
+    skipped_members: list[dict[str, str]] = []
+    members_ingested = 0
+    total_marks = 0
+
+    if not p.is_file() or p.stat().st_size == 0:
+        return {
+            "cvr_df": pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)),
+            "members_ingested": 0,
+            "parsed_marks": 0,
+            "skipped_members": [],
+            "status_reason": "invalid_empty_payload",
+        }
+
+    def _consume_text_bytes(member_label: str, raw_b: bytes) -> None:
+        nonlocal members_ingested, total_marks
+        if _is_el155_non_ballot_log_name(member_label):
+            skipped_members.append({"member": member_label, "reason": "non_ballot_el_log"})
+            return
+        if not raw_b:
+            skipped_members.append({"member": member_label, "reason": "empty_member"})
+            return
+        raw_dec = _decompress_member_bytes(raw_b)
+        txt = decode_text_bytes(raw_dec)
+        if not is_ivotronic_el155_text(txt):
+            skipped_members.append({"member": member_label, "reason": "non_el155_text"})
+            return
+        part = parse_ivotronic_el155_stream(
+            txt.splitlines(),
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_trust=source_trust,
+            jurisdiction_name=eff_jur,
+            election_label=eff_label,
+            reconciled_vs_official=reconciled_vs_official,
+        )
+        if not part.empty:
+            frames.append(part)
+            total_marks += int(part["votes"].sum())
+            members_ingested += 1
+
+    try:
+        tf_obj = tarfile.open(p, "r:*")
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, OSError):
+        return {
+            "cvr_df": pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)),
+            "members_ingested": 0,
+            "parsed_marks": 0,
+            "skipped_members": [],
+            "status_reason": "invalid_empty_payload",
+        }
+
+    with tf_obj as tf, tempfile.TemporaryDirectory(prefix="el155_tar_") as td:
+        td_root = Path(td)
+        members = [m for m in tf.getmembers() if m.isfile()]
+        if not members:
+            return {
+                "cvr_df": pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)),
+                "members_ingested": 0,
+                "parsed_marks": 0,
+                "skipped_members": [],
+                "status_reason": "invalid_empty_payload",
+            }
+        for member in members:
+            mname = member.name
+            if is_macos_junk_member(mname):
+                continue
+            _validate_archive_member_path(td_root, mname)
+            if member.size > MAX_TAR_MEMBER_BYTES:
+                skipped_members.append({"member": mname, "reason": "member_exceeds_limit"})
+                continue
+            if _is_el155_non_ballot_log_name(mname):
+                skipped_members.append({"member": mname, "reason": "non_ballot_el_log"})
+                continue
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            raw_m = fh.read()
+            base_low = mname.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if base_low.endswith(".zip") or raw_m[:4] in (b"PK\x03\x04", b"PK00"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(raw_m), "r") as nzf:
+                        for inner in nzf.namelist():
+                            if is_macos_junk_member(inner) or inner.endswith("/"):
+                                continue
+                            _validate_archive_member_path(td_root, inner)
+                            full_label = f"{mname}::{inner}"
+                            if _is_el155_non_ballot_log_name(inner):
+                                skipped_members.append(
+                                    {"member": full_label, "reason": "non_ballot_el_log"}
+                                )
+                                continue
+                            inner_low = inner.lower()
+                            if inner_low.endswith((".pdf", ".png", ".jpg", ".gif", ".html")):
+                                skipped_members.append(
+                                    {"member": full_label, "reason": "non_ballot_artifact"}
+                                )
+                                continue
+                            _consume_text_bytes(full_label, nzf.read(inner))
+                except zipfile.BadZipFile:
+                    skipped_members.append({"member": mname, "reason": "bad_nested_zip"})
+                continue
+            if base_low.endswith((".json", ".md", ".html", ".pdf", ".xml")):
+                skipped_members.append({"member": mname, "reason": "non_ballot_metadata"})
+                continue
+            _consume_text_bytes(mname, raw_m)
+
+    if not frames:
+        return {
+            "cvr_df": pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)),
+            "members_ingested": 0,
+            "parsed_marks": 0,
+            "skipped_members": skipped_members,
+            "status_reason": "no_el155_ballot_rows",
+        }
+
+    group_cols = [c for c in CVR_CANONICAL_COLUMNS if c != "votes"]
+    combined = (
+        pd.concat(frames, ignore_index=True)
+        .groupby(group_cols, dropna=False, as_index=False)["votes"]
+        .sum()
+    )
+    combined["votes"] = combined["votes"].astype("int64")
+    if int(combined["votes"].sum()) != total_marks:
+        raise ValueError(
+            f"el155_tar_conservation_mismatch({source_r2_key}): "
+            f"{int(combined['votes'].sum())} != {total_marks}"
+        )
+    return {
+        "cvr_df": combined.loc[:, list(CVR_CANONICAL_COLUMNS)],
+        "members_ingested": members_ingested,
+        "parsed_marks": total_marks,
+        "skipped_members": skipped_members,
+        "status_reason": "",
+    }
+
+
+# ---- Clarity tar bundles, fixed-width detail.txt, detail.xls, summary.json --
+
+_CLARITY_SKIP_BASENAMES: frozenset[str] = frozenset(
+    {
+        "current_ver.txt",
+        "manifest.json",
+        "electionsettings.json",
+        "readme.md",
+        "readme.txt",
+    }
+)
+_CLARITY_TXT_UNIT_HDR_RE = re.compile(
+    r"^(County|Precinct|Jurisdiction|Parish|Borough|Municipality|Ward)\b",
+    re.IGNORECASE,
+)
+_CLARITY_SUMMARY_COL_TOKENS: frozenset[str] = frozenset(
+    {
+        "registered voters",
+        "ballots cast",
+        "times cast",
+        "total votes",
+        "turnout",
+        "undervotes",
+        "overvotes",
+        "precincts reporting",
+        "reporting",
+    }
+)
+_CLARITY_CHOICE_TOTAL_TOKENS: frozenset[str] = frozenset(
+    {"choice total", "total", "total votes", "votes"}
+)
+
+
+def _split_fixed_or_multispace_spans(line: str) -> list[tuple[int, int, str]]:
+    """Split a header/subheader line into ``[(start, end, label), ...]`` using 2+ space gutters."""
+    out: list[tuple[int, int, str]] = []
+    for m in re.finditer(r"\S(?:[^\s]|\s(?!\s))*", line):
+        out.append((m.start(), m.end(), m.group(0).strip()))
+    return out
+
+
+def _normalize_clarity_vote_type(label: str) -> str:
+    low = re.sub(r"\s+", " ", (label or "").strip().lower())
+    if low in _CLARITY_CHOICE_TOTAL_TOKENS or not low:
+        return "total"
+    if "election day" in low or "in person" in low or "polls" in low:
+        return "election_day"
+    if "absentee" in low or "mail" in low or "by mail" in low:
+        return "absentee_mail"
+    if "early" in low or "advance" in low or "one stop" in low:
+        return "early"
+    if "provisional" in low:
+        return "provisional"
+    return re.sub(r"[^a-z0-9]+", "_", low).strip("_") or "total"
+
+
+def parse_clarity_detail_txt(
+    raw_bytes_or_text: bytes | str,
+    *,
+    source_r2_key: str,
+    state_abbr: str = "",
+    election_date: str = "",
+    source_trust: str = "official_or_primary",
+    source_sha256: str = "",
+) -> pd.DataFrame:
+    """Parse Clarity fixed-width ``detail.txt`` reports into canonical ENR rows.
+
+    Handles 30-char fixed-width blocks (contest title -> candidate header -> ``County``/``Precinct``
+    vote-type subheader -> jurisdiction rows -> ``Totals:`` footer), omitting ``Totals:`` rows and
+    preferring individual vote-type breakdown columns over redundant ``Choice Total`` totals so
+    votes are never double-counted.
+    """
+    if isinstance(raw_bytes_or_text, (bytes, bytearray)):
+        raw_b = bytes(raw_bytes_or_text)
+        if raw_b[:4] in (b"PK\x03\x04", b"PK00"):
+            with zipfile.ZipFile(io.BytesIO(raw_b), "r") as zf:
+                txt_name = next((n for n in zf.namelist() if n.lower().endswith(".txt")), None)
+                if txt_name is None:
+                    return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                raw_b = zf.read(txt_name)
+        text = decode_text_bytes(raw_b)
+    else:
+        text = str(raw_bytes_or_text)
+
+    if not text.strip():
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+
+    lines = [ln.rstrip("\r\n") for ln in text.splitlines()]
+    records: list[dict[str, Any]] = []
+    i = 0
+    n_lines = len(lines)
+
+    while i < n_lines:
+        ln = lines[i]
+        m_unit = _CLARITY_TXT_UNIT_HDR_RE.match(ln.lstrip())
+        if m_unit is None:
+            i += 1
+            continue
+
+        unit_kind = m_unit.group(1).strip().lower()
+        jur_level = _infer_jurisdiction_level(unit_kind)
+
+        # Look backward for candidate header line and contest title line.
+        cand_line = ""
+        contest_name = ""
+        back = i - 1
+        while back >= 0 and not lines[back].strip():
+            back -= 1
+        if back >= 0:
+            cand_line = lines[back]
+            back -= 1
+            while back >= 0 and not lines[back].strip():
+                back -= 1
+            while back >= 0 and re.match(r"^\s*(?:vote\s+for\b|[-=]{3,})", lines[back], re.I):
+                back -= 1
+            if back >= 0:
+                contest_name = re.sub(r"\s+", " ", lines[back]).strip()
+        if not contest_name or not cand_line.strip():
+            i += 1
+            continue
+
+        sub_spans = _split_fixed_or_multispace_spans(ln)
+        cand_spans = _split_fixed_or_multispace_spans(cand_line)
+        if len(sub_spans) < 2 or not cand_spans:
+            i += 1
+            continue
+
+        cand_intervals: list[tuple[int, int, str]] = []
+        for idx_c, (cs, _ce, clabel) in enumerate(cand_spans):
+            if clabel.lower() in _CLARITY_SUMMARY_COL_TOKENS:
+                continue
+            next_start = cand_spans[idx_c + 1][0] if idx_c + 1 < len(cand_spans) else 10_000
+            cand_intervals.append((cs, next_start, clabel))
+
+        if not cand_intervals:
+            i += 1
+            continue
+
+        col_bounds: list[tuple[int, int, str]] = []
+        for idx_s, (ss, _se, slabel) in enumerate(sub_spans):
+            next_s = sub_spans[idx_s + 1][0] if idx_s + 1 < len(sub_spans) else 10_000
+            col_bounds.append((ss, next_s, slabel))
+
+        cand_cols: dict[str, list[tuple[int, str, bool]]] = defaultdict(list)
+        for col_idx in range(1, len(col_bounds)):
+            ss, _ns, slabel = col_bounds[col_idx]
+            s_low = slabel.lower()
+            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+                continue
+            owner_cand = ""
+            for cs, next_cs, clabel in cand_intervals:
+                if cs <= ss < next_cs:
+                    owner_cand = clabel
+                    break
+            if not owner_cand and len(cand_intervals) == len(col_bounds) - 1:
+                owner_cand = cand_intervals[col_idx - 1][2]
+            if not owner_cand:
+                continue
+            is_choice_tot = s_low in _CLARITY_CHOICE_TOTAL_TOKENS
+            cand_cols[owner_cand].append(
+                (col_idx, _normalize_clarity_vote_type(slabel), is_choice_tot)
+            )
+
+        active_cols: list[tuple[int, str, str]] = []
+        for cname_raw, col_list in cand_cols.items():
+            non_tot = [(ci, vt) for ci, vt, is_t in col_list if not is_t]
+            chosen = non_tot if non_tot else [(ci, vt) for ci, vt, _ in col_list[:1]]
+            for ci, vt in chosen:
+                active_cols.append((ci, cname_raw, vt))
+
+        if not active_cols:
+            i += 1
+            continue
+
+        j = i + 1
+        while j < n_lines:
+            dln = lines[j]
+            if not dln.strip():
+                break
+            if re.match(r"^\s*totals?\s*:?", dln, re.IGNORECASE):
+                j += 1
+                break
+            if _CLARITY_TXT_UNIT_HDR_RE.match(dln.lstrip()):
+                break
+
+            u0_start, u0_end, _ = col_bounds[0]
+            unit_name = re.sub(r"\s+", " ", dln[u0_start : min(len(dln), u0_end)]).strip()
+            if not unit_name or re.match(r"^[-=]{3,}$", unit_name):
+                j += 1
+                continue
+
+            row_vals: list[str] = []
+            for cs, ns, _ in col_bounds:
+                row_vals.append(dln[cs : min(len(dln), ns)].strip() if cs < len(dln) else "")
+            if sum(1 for v in row_vals[1:] if _opt_int(v) is not None) == 0:
+                ms_parts = [tok for _, _, tok in _split_fixed_or_multispace_spans(dln)]
+                if len(ms_parts) >= len(col_bounds):
+                    unit_name = ms_parts[0]
+                    row_vals = ms_parts[: len(col_bounds)]
+
+            for col_idx, cname_raw, vtype in active_cols:
+                if col_idx >= len(row_vals):
+                    continue
+                votes_val = _opt_int(row_vals[col_idx])
+                if votes_val is None:
+                    continue
+                cand_clean, party = _split_trailing_party(cname_raw)
+                records.append(
+                    {
+                        "source_r2_key": source_r2_key,
+                        "source_sha256": source_sha256,
+                        "vendor": "clarity_detail_txt",
+                        "state_abbr": state_abbr.upper(),
+                        "election_date": election_date,
+                        "election_name": "",
+                        "jurisdiction_level": jur_level,
+                        "jurisdiction_name": unit_name,
+                        "contest_name": contest_name,
+                        "candidate_name": cand_clean or cname_raw,
+                        "party": party,
+                        "vote_type": vtype,
+                        "votes": int(votes_val),
+                        "precincts_reporting": None,
+                        "precincts_total": None,
+                        "source_trust": source_trust,
+                    }
+                )
+            j += 1
+        i = j
+
+    if not records:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+
+
+def _parse_spreadsheetml_xml_sheets(
+    raw_bytes: bytes, *, source_r2_key: str
+) -> dict[str, list[list[str]]]:
+    """Parse Excel 2003 SpreadsheetML XML (``<Workbook><Worksheet>``) with DTD/XXE guard."""
+    text = _decode_and_guard_xml_bytes(raw_bytes, source_r2_key=source_r2_key)
+    if not text:
+        return {}
+    root = ET.fromstring(text)
+    sheets: dict[str, list[list[str]]] = {}
+    for ws in root.iter():
+        if ws.tag.rsplit("}", 1)[-1] != "Worksheet":
+            continue
+        sname = ""
+        for ak, av in ws.attrib.items():
+            if ak.rsplit("}", 1)[-1] == "Name":
+                sname = av
+                break
+        sname = sname or f"sheet_{len(sheets) + 1}"
+        rows_out: list[list[str]] = []
+        for row_el in ws.iter():
+            if row_el.tag.rsplit("}", 1)[-1] != "Row":
+                continue
+            row_cells: list[str] = []
+            col_cursor = 0
+            for cell_el in row_el:
+                if cell_el.tag.rsplit("}", 1)[-1] != "Cell":
+                    continue
+                idx_attr = None
+                for ak, av in cell_el.attrib.items():
+                    if ak.rsplit("}", 1)[-1] == "Index":
+                        idx_attr = _opt_int(av)
+                        break
+                if idx_attr is not None and idx_attr - 1 > col_cursor:
+                    row_cells.extend([""] * (idx_attr - 1 - col_cursor))
+                    col_cursor = idx_attr - 1
+                data_txt = ""
+                for ch in cell_el:
+                    if ch.tag.rsplit("}", 1)[-1] == "Data":
+                        data_txt = (ch.text or "").strip()
+                        break
+                row_cells.append(data_txt)
+                col_cursor += 1
+            if any(c for c in row_cells):
+                rows_out.append(row_cells)
+        if rows_out:
+            sheets[sname] = rows_out
+    return sheets
+
+
+def parse_clarity_detail_xls(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    state_abbr: str = "",
+    election_date: str = "",
+    source_trust: str = "official_or_primary",
+    source_sha256: str = "",
+) -> pd.DataFrame:
+    """Parse Clarity ``detail.xls`` (SpreadsheetML XML or OLE2/OOXML via calamine)."""
+    if not raw_bytes:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+    payload = raw_bytes
+    if payload[:4] in (b"PK\x03\x04", b"PK00") and b"xl/workbook.xml" not in payload[:8192]:
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload), "r") as zf:
+                xls_name = next(
+                    (n for n in zf.namelist() if n.lower().endswith((".xls", ".xlsx"))),
+                    None,
+                )
+                if xls_name is None:
+                    return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                payload = zf.read(xls_name)
+        except zipfile.BadZipFile:
+            return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+
+    head = payload[:512].lstrip(b"\xef\xbb\xbf \t\r\n")
+    sheets: dict[str, list[list[str]]] = {}
+    if head.startswith((b"<?xml", b"<Workbook", b"<s:Workbook", b"<ss:Workbook")):
+        sheets = _parse_spreadsheetml_xml_sheets(payload, source_r2_key=source_r2_key)
+    else:
+        with tempfile.TemporaryDirectory(prefix="clarity_xls_") as td:
+            ext = ".xlsx" if payload[:4] in (b"PK\x03\x04", b"PK00") else ".xls"
+            tmp_xls = Path(td) / f"detail{ext}"
+            tmp_xls.write_bytes(payload)
+            from r2_silver_intake.excel_helpers import (
+                list_excel_sheets_calamine,
+                read_excel_calamine,
+            )
+
+            for sname in list_excel_sheets_calamine(tmp_xls):
+                sdf = read_excel_calamine(tmp_xls, sheet_name=sname, header=None, dtype=str)
+                if sdf.empty:
+                    continue
+                sheets[str(sname)] = [
+                    ["" if pd.isna(v) else str(v).strip() for v in row]
+                    for row in sdf.values.tolist()
+                ]
+
+    records: list[dict[str, Any]] = []
+    for sname, srows in sheets.items():
+        sn_low = sname.strip().lower()
+        if sn_low in ("registered voters", "table of contents", "toc", "summary"):
+            continue
+        if len(srows) < 4:
+            continue
+        hdr_idx = next(
+            (
+                idx
+                for idx, r in enumerate(srows[:6])
+                if r and _CLARITY_TXT_UNIT_HDR_RE.match(r[0].strip())
+            ),
+            None,
+        )
+        if hdr_idx is None or hdr_idx < 1:
+            continue
+        sub_row = srows[hdr_idx]
+        cand_row = srows[hdr_idx - 1]
+        contest_name = next((c for c in srows[0] if c), sname)
+        jur_level = _infer_jurisdiction_level(sub_row[0])
+
+        width = max(len(sub_row), len(cand_row))
+        ff_cand: list[str] = []
+        last_c = ""
+        for ci in range(width):
+            cell = cand_row[ci].strip() if ci < len(cand_row) else ""
+            if cell:
+                last_c = cell
+            ff_cand.append(last_c)
+
+        cand_cols: dict[str, list[tuple[int, str, bool]]] = defaultdict(list)
+        for ci in range(1, len(sub_row)):
+            slabel = sub_row[ci].strip()
+            s_low = slabel.lower()
+            cname = ff_cand[ci] if ci < len(ff_cand) else ""
+            if not cname or cname.lower() in _CLARITY_SUMMARY_COL_TOKENS:
+                continue
+            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+                continue
+            is_tot = s_low in _CLARITY_CHOICE_TOTAL_TOKENS
+            cand_cols[cname].append((ci, _normalize_clarity_vote_type(slabel), is_tot))
+
+        active_cols: list[tuple[int, str, str]] = []
+        for cname_raw, col_list in cand_cols.items():
+            non_tot = [(ci, vt) for ci, vt, is_t in col_list if not is_t]
+            chosen = non_tot if non_tot else [(ci, vt) for ci, vt, _ in col_list[:1]]
+            for ci, vt in chosen:
+                active_cols.append((ci, cname_raw, vt))
+        if not active_cols:
+            continue
+
+        for drow in srows[hdr_idx + 1 :]:
+            if not drow or not drow[0].strip():
+                continue
+            unit_name = drow[0].strip()
+            if re.match(r"^totals?\s*:?$", unit_name, re.IGNORECASE):
+                continue
+            for ci, cname_raw, vtype in active_cols:
+                if ci >= len(drow):
+                    continue
+                votes_val = _opt_int(drow[ci])
+                if votes_val is None:
+                    continue
+                cand_clean, party = _split_trailing_party(cname_raw)
+                records.append(
+                    {
+                        "source_r2_key": source_r2_key,
+                        "source_sha256": source_sha256,
+                        "vendor": "clarity_detail_xls",
+                        "state_abbr": state_abbr.upper(),
+                        "election_date": election_date,
+                        "election_name": "",
+                        "jurisdiction_level": jur_level,
+                        "jurisdiction_name": unit_name,
+                        "contest_name": contest_name,
+                        "candidate_name": cand_clean or cname_raw,
+                        "party": party,
+                        "vote_type": vtype,
+                        "votes": int(votes_val),
+                        "precincts_reporting": None,
+                        "precincts_total": None,
+                        "source_trust": source_trust,
+                    }
+                )
+
+    if not records:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+
+
+def parse_clarity_summary_json(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    state_abbr: str = "",
+    election_date: str = "",
+    source_trust: str = "official_or_primary",
+    source_sha256: str = "",
+) -> pd.DataFrame:
+    """Parse Clarity ``_summary.json`` / ``summary.json`` into canonical ENR rows."""
+    if not raw_bytes:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+    try:
+        obj = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
+    except json.JSONDecodeError:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+
+    contests_list: list[dict[str, Any]] = []
+    if isinstance(obj, list):
+        contests_list = [x for x in obj if isinstance(x, dict)]
+    elif isinstance(obj, dict):
+        for k in ("Contests", "contests", "Results", "results"):
+            if isinstance(obj.get(k), list):
+                contests_list = [x for x in obj[k] if isinstance(x, dict)]
+                break
+
+    records: list[dict[str, Any]] = []
+    for item in contests_list:
+        cname = str(item.get("C") or item.get("Name") or item.get("contest") or "").strip()
+        if not cname:
+            continue
+        choices = item.get("CH") or item.get("Choices") or item.get("candidates") or []
+        votes = item.get("V") or item.get("Votes") or []
+        parties = item.get("P") or item.get("Parties") or []
+        prec_rep = _opt_int(item.get("PR") or item.get("PrecinctsReporting"))
+        prec_tot = _opt_int(item.get("TP") or item.get("TotalPrecincts"))
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            for ch in choices:
+                cand = str(ch.get("Name") or ch.get("name") or ch.get("candidate") or "").strip()
+                v_int = _opt_int(ch.get("Votes") or ch.get("votes") or ch.get("TotalVotes"))
+                if not cand or v_int is None:
+                    continue
+                cand_clean, p_trail = _split_trailing_party(cand)
+                party = str(ch.get("Party") or ch.get("party") or p_trail or "").strip()
+                records.append(
+                    {
+                        "source_r2_key": source_r2_key,
+                        "source_sha256": source_sha256,
+                        "vendor": "clarity_summary_json",
+                        "state_abbr": state_abbr.upper(),
+                        "election_date": election_date,
+                        "election_name": "",
+                        "jurisdiction_level": "state",
+                        "jurisdiction_name": state_abbr.upper() or "Statewide",
+                        "contest_name": cname,
+                        "candidate_name": cand_clean or cand,
+                        "party": party,
+                        "vote_type": "total",
+                        "votes": int(v_int),
+                        "precincts_reporting": prec_rep,
+                        "precincts_total": prec_tot,
+                        "source_trust": source_trust,
+                    }
+                )
+        elif isinstance(choices, list) and isinstance(votes, list):
+            for idx_ch, cand_raw in enumerate(choices):
+                cand = str(cand_raw or "").strip()
+                v_int = _opt_int(votes[idx_ch]) if idx_ch < len(votes) else None
+                if not cand or v_int is None:
+                    continue
+                cand_clean, p_trail = _split_trailing_party(cand)
+                p_val = (
+                    str(parties[idx_ch]).strip()
+                    if isinstance(parties, list) and idx_ch < len(parties) and parties[idx_ch]
+                    else p_trail
+                )
+                records.append(
+                    {
+                        "source_r2_key": source_r2_key,
+                        "source_sha256": source_sha256,
+                        "vendor": "clarity_summary_json",
+                        "state_abbr": state_abbr.upper(),
+                        "election_date": election_date,
+                        "election_name": "",
+                        "jurisdiction_level": "state",
+                        "jurisdiction_name": state_abbr.upper() or "Statewide",
+                        "contest_name": cname,
+                        "candidate_name": cand_clean or cand,
+                        "party": p_val,
+                        "vote_type": "total",
+                        "votes": int(v_int),
+                        "precincts_reporting": prec_rep,
+                        "precincts_total": prec_tot,
+                        "source_trust": source_trust,
+                    }
+                )
+
+    if not records:
+        return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+
+
+def unpack_clarity_tar_bundle(
+    tar_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    election_date: str = "",
+    source_trust: str = "official_or_primary",
+) -> dict[str, Any]:
+    """Unpack Clarity tar/tar.gz bundles with nested ``<eid>`` ZIPs and ``_summary.json``.
+
+    Deduplicates per ``<eid>`` directory by selecting the highest-fidelity format
+    (``detailxml > detailtxt > detailxls > summary_csv > summary_json``), skips
+    ``current_ver.txt`` / ``manifest.json`` / ``*_electionsettings.json``, and validates
+    archive paths fail-closed.
+    """
+    p = Path(tar_path)
+    skipped_members: list[dict[str, str]] = []
+    conservation_mismatches: list[dict[str, Any]] = []
+    frames: list[pd.DataFrame] = []
+    elections_ingested = 0
+
+    if not p.is_file() or p.stat().st_size == 0:
+        return {
+            "enr_df": pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS)),
+            "elections_ingested": 0,
+            "skipped_members": [],
+            "conservation_mismatches": [],
+        }
+
+    _PRIORITY = {
+        "detailxml": 1,
+        "detailtxt": 2,
+        "detailxls": 3,
+        "summary_csv": 4,
+        "summary_json": 5,
+    }
+
+    def _classify_clarity_member(member_name: str) -> str | None:
+        base = member_name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if (
+            base in _CLARITY_SKIP_BASENAMES
+            or base.endswith("_electionsettings.json")
+            or base.endswith((".md", ".html", ".htm", ".png", ".jpg"))
+        ):
+            return None
+        if base in ("detailxml.zip", "detail.xml") or base.endswith("_detailxml.zip"):
+            return "detailxml"
+        if base in ("detailtxt.zip", "detail.txt") or base.endswith("_detailtxt.zip"):
+            return "detailtxt"
+        if base in ("detailxls.zip", "detail.xls", "detail.xlsx") or base.endswith(
+            "_detailxls.zip"
+        ):
+            return "detailxls"
+        if base in ("summary.zip", "summary.csv") or base.endswith("_summary.zip"):
+            return "summary_csv"
+        if base.endswith("_summary.json") or base == "summary.json":
+            return "summary_json"
+        return None
+
+    with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="clarity_tar_") as td:
+        td_root = Path(td)
+        by_eid: dict[str, list[tuple[int, str, str, tarfile.TarInfo]]] = defaultdict(list)
+        for member in tf.getmembers():
+            if not member.isfile() or is_macos_junk_member(member.name):
+                continue
+            _validate_archive_member_path(td_root, member.name)
+            kind_tok = _classify_clarity_member(member.name)
+            if kind_tok is None:
+                skipped_members.append({"member": member.name, "reason": "clarity_metadata_skip"})
+                continue
+            if member.size > MAX_TAR_MEMBER_BYTES:
+                skipped_members.append({"member": member.name, "reason": "member_exceeds_limit"})
+                continue
+            norm = member.name.replace("\\", "/").strip("/")
+            parent_dir = norm.rsplit("/", 1)[0] if "/" in norm else "__root__"
+            by_eid[parent_dir].append((_PRIORITY[kind_tok], kind_tok, member.name, member))
+
+        for eid_dir, candidates in sorted(by_eid.items()):
+            candidates.sort(key=lambda t: (t[0], t[2]))
+            ingested_this_eid = False
+            for _prio, kind_tok, mname, minfo in candidates:
+                if ingested_this_eid:
+                    skipped_members.append(
+                        {"member": mname, "reason": f"dedup_lower_priority_in_{eid_dir}"}
+                    )
+                    continue
+                fh = tf.extractfile(minfo)
+                if fh is None:
+                    continue
+                raw_m = fh.read()
+                mem_key = f"{source_r2_key}::{mname}"
+                try:
+                    if kind_tok == "detailxml":
+                        part = parse_clarity_detail_xml(
+                            raw_m,
+                            source_r2_key=mem_key,
+                            state_abbr=state_abbr,
+                            election_date=election_date,
+                            source_trust=source_trust,
+                            source_sha256=source_sha256,
+                        )
+                    elif kind_tok == "detailtxt":
+                        part = parse_clarity_detail_txt(
+                            raw_m,
+                            source_r2_key=mem_key,
+                            state_abbr=state_abbr,
+                            election_date=election_date,
+                            source_trust=source_trust,
+                            source_sha256=source_sha256,
+                        )
+                    elif kind_tok == "detailxls":
+                        part = parse_clarity_detail_xls(
+                            raw_m,
+                            source_r2_key=mem_key,
+                            state_abbr=state_abbr,
+                            election_date=election_date,
+                            source_trust=source_trust,
+                            source_sha256=source_sha256,
+                        )
+                    elif kind_tok == "summary_csv":
+                        part = parse_clarity_summary_csv(
+                            raw_m,
+                            source_r2_key=mem_key,
+                            state_abbr=state_abbr,
+                            election_date=election_date,
+                            source_trust=source_trust,
+                            source_sha256=source_sha256,
+                        )
+                    else:
+                        part = parse_clarity_summary_json(
+                            raw_m,
+                            source_r2_key=mem_key,
+                            state_abbr=state_abbr,
+                            election_date=election_date,
+                            source_trust=source_trust,
+                            source_sha256=source_sha256,
+                        )
+                except ValueError as exc:
+                    if "unsafe_xml" in str(exc):
+                        raise
+                    skipped_members.append(
+                        {"member": mname, "reason": sanitize_preview_text(str(exc))[:100]}
+                    )
+                    continue
+                except Exception as exc:
+                    skipped_members.append(
+                        {"member": mname, "reason": sanitize_preview_text(str(exc))[:100]}
+                    )
+                    continue
+
+                if part is not None and not part.empty:
+                    mm = reconcile_vote_type_totals(part)
+                    if mm:
+                        conservation_mismatches.append({"member": mname, "mismatch_count": len(mm)})
+                    frames.append(part)
+                    elections_ingested += 1
+                    ingested_this_eid = True
+                else:
+                    skipped_members.append({"member": mname, "reason": "empty_clarity_member"})
+
+    if not frames:
+        return {
+            "enr_df": pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS)),
+            "elections_ingested": 0,
+            "skipped_members": skipped_members,
+            "conservation_mismatches": conservation_mismatches,
+        }
+    combined = finalize_enr_frame(pd.concat(frames, ignore_index=True))
+    return {
+        "enr_df": combined,
+        "elections_ingested": elections_ingested,
+        "skipped_members": skipped_members,
+        "conservation_mismatches": conservation_mismatches,
+    }
+
+
+# ---- Compact OpenElections CSV tar bundles (oe_sources_* gated) -----------
+
+_OE_GATED_MEGA_TAR_RE = re.compile(
+    r"(?:^|/)(?:oe_sources_|openelections[-_]sources[-_])",
+    re.IGNORECASE,
+)
+_OE_SUMMARY_ROW_RE = re.compile(
+    r"^(?:ballots?\s+cast|registered\s+voters?|over\s*votes?|under\s*votes?|"
+    r"total\s+ballots?(?:\s+cast)?|blank\s+ballots?|spoiled\s+ballots?)$",
+    re.IGNORECASE,
+)
+
+
+def is_gated_oe_sources_tar(r2_key: str) -> bool:
+    """Return True for ``oe_sources_*`` mega-tars gated per A2."""
+    norm = (r2_key or "").replace("\\", "/")
+    return _OE_GATED_MEGA_TAR_RE.search(norm) is not None
+
+
+def tag_openelections_summary_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Tag OpenElections summary rows with ``is_summary_row`` to prevent double-counting."""
+    out = df.copy()
+    mask = pd.Series(False, index=out.index, dtype=bool)
+    for col in out.columns:
+        low_c = normalize_col_name(str(col))
+        if low_c in ("office", "contest", "contest_name", "candidate", "candidate_name", "choice"):
+            vals = out[col].fillna("").astype(str).str.strip()
+            mask = mask | vals.str.match(_OE_SUMMARY_ROW_RE)
+    out["is_summary_row"] = mask
+    return out
+
+
+def unpack_openelections_tar_bundle(
+    tar_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "open_academic_civic",
+) -> dict[str, Any]:
+    """Unpack compact OpenElections CSV tar bundles (skipping ``.md``, gating ``oe_sources_*``).
+
+    Explicitly tags summary rows (``Ballots Cast``, ``Registered Voters``, ``Over Votes``,
+    ``Under Votes``) with ``is_summary_row=True`` and enforces PII column gating fail-closed.
+    """
+    if is_gated_oe_sources_tar(source_r2_key):
+        raise ValueError(f"oe_sources_mega_tar_gated: refusing {source_r2_key!r}")
+
+    p = Path(tar_path)
+    frames: list[pd.DataFrame] = []
+    pii_blocked: list[str] = []
+    skipped_members: list[dict[str, str]] = []
+    members_ingested = 0
+
+    with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="oe_tar_") as td:
+        td_root = Path(td)
+        for member in tf.getmembers():
+            if not member.isfile() or is_macos_junk_member(member.name):
+                continue
+            _validate_archive_member_path(td_root, member.name)
+            base = member.name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if base.endswith((".md", ".rst", ".txt", ".json", ".yml", ".yaml", ".py", ".sh")) or (
+                base in ("readme", "license", "notice") or base.startswith(".")
+            ):
+                skipped_members.append({"member": member.name, "reason": "oe_non_csv_doc"})
+                continue
+            if not base.endswith((".csv", ".csv.gz")):
+                skipped_members.append({"member": member.name, "reason": "oe_unsupported_ext"})
+                continue
+            if member.size > MAX_TAR_MEMBER_BYTES:
+                skipped_members.append({"member": member.name, "reason": "member_exceeds_limit"})
+                continue
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            raw_b = _decompress_member_bytes(fh.read())
+            text = decode_text_bytes(raw_b)
+            if not text.strip():
+                skipped_members.append({"member": member.name, "reason": "empty_csv"})
+                continue
+            try:
+                raw_df = pd.read_csv(
+                    io.StringIO(text),
+                    dtype=str,
+                    keep_default_na=False,
+                )
+            except Exception as exc:
+                skipped_members.append(
+                    {"member": member.name, "reason": sanitize_preview_text(str(exc))[:100]}
+                )
+                continue
+            if raw_df.empty:
+                skipped_members.append({"member": member.name, "reason": "empty_csv"})
+                continue
+            raw_df.columns = [
+                normalize_col_name(str(c)) or f"col_{i}" for i, c in enumerate(raw_df.columns)
+            ]
+            pii_dec = classify_pii_columns(
+                list(raw_df.columns),
+                r2_key=source_r2_key,
+                allowlist_key=member.name,
+                enforce_license_gate=False,
+            )
+            indiv_pii = has_individual_pii(
+                list(raw_df.columns),
+                r2_key=source_r2_key,
+                allowlist_key=member.name,
+                enforce_license_gate=False,
+            )
+            if not pii_dec.get("admissible") or indiv_pii.get("has_pii"):
+                blocked_c = list(pii_dec.get("real_pii_cols") or indiv_pii.get("pii_columns") or [])
+                pii_blocked.append(member.name)
+                skipped_members.append(
+                    {
+                        "member": member.name,
+                        "reason": f"pii_col_gate:{','.join(blocked_c[:3])}",
+                    }
+                )
+                continue
+            raw_df, _ = sanitize_dataframe_for_silver(
+                raw_df, pii_dec, context=f"{source_r2_key}::{member.name}"
+            )
+            raw_df = tag_openelections_summary_rows(raw_df)
+            raw_df = normalize_empty_strings_to_null(raw_df, exclude_cols=["is_summary_row"])
+            raw_df["_source_r2_key"] = source_r2_key
+            raw_df["_source_sha256"] = source_sha256
+            raw_df["_source_member"] = member.name
+            raw_df["_source_trust"] = source_trust
+            frames.append(raw_df)
+            members_ingested += 1
+
+    combined = pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
+    return {
+        "tabular_df": combined,
+        "members_ingested": members_ingested,
+        "pii_blocked_members": pii_blocked,
+        "skipped_members": skipped_members,
+    }
+
+
+# ---- Read-only SQLite3 (.sqlite3.gz / .sqlite) extractor ------------------
+
+
+def _quote_sqlite_ident(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def unpack_sqlite_gz_to_frames(
+    sqlite_path: Path,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "official_or_primary",
+    max_decompressed_bytes: int = MAX_SQLITE_DECOMPRESSED_BYTES,
+    max_rows_per_table: int = 2_000_000,
+) -> dict[str, Any]:
+    """Decompress ``.sqlite3.gz``/``.sqlite`` boundedly, open read-only, and PII-gate each table.
+
+    Uses ``sqlite3.connect(f"file:{path}?mode=ro", uri=True)`` with ``PRAGMA query_only = ON``.
+    Inspects every user table's columns via ``pii_policy`` (``has_individual_pii`` and
+    ``classify_pii_columns``); fails closed by skipping any PII-tainted table while emitting
+    clean tables.
+    """
+    p = Path(sqlite_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"SQLite source not found: {p.name}")
+    for seg in Path(p.name).parts:
+        if seg in ("..", "") or "/" in seg or "\\" in seg:
+            raise ValueError(f"Unsafe SQLite filename: {p.name!r}")
+
+    tables: dict[str, pd.DataFrame] = {}
+    pii_blocked_tables: list[dict[str, Any]] = []
+    skipped_tables: list[dict[str, str]] = []
+
+    with tempfile.TemporaryDirectory(prefix="sqlite_ro_") as td:
+        td_root = Path(td).resolve()
+        with p.open("rb") as fh:
+            magic = fh.read(16)
+        if magic[:2] == b"\x1f\x8b":
+            db_path = (td_root / "payload.sqlite3").resolve()
+            if db_path.parent != td_root:
+                raise ValueError("Unsafe SQLite temp extraction path")
+            written = 0
+            with gzip.open(p, "rb") as gzf, db_path.open("wb") as out_fh:
+                while True:
+                    chunk = gzf.read(1 << 20)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_decompressed_bytes:
+                        raise ValueError(
+                            f"sqlite_decompression_limit_exceeded({source_r2_key}): "
+                            f"{written} > {max_decompressed_bytes}"
+                        )
+                    out_fh.write(chunk)
+        else:
+            if p.stat().st_size > max_decompressed_bytes:
+                raise ValueError(
+                    f"sqlite_size_limit_exceeded({source_r2_key}): "
+                    f"{p.stat().st_size} > {max_decompressed_bytes}"
+                )
+            db_path = p.resolve()
+
+        with db_path.open("rb") as check_fh:
+            db_magic = check_fh.read(16)
+        if db_magic != b"SQLite format 3\x00":
+            raise ValueError(f"invalid_sqlite_magic({source_r2_key})")
+
+        uri = f"file:{_url_quote(str(db_path), safe='/')}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            conn.execute("PRAGMA query_only = ON")
+            cur = conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+            table_names = [str(r[0]) for r in cur.fetchall() if r and r[0]]
+            for tname in table_names:
+                q_tname = _quote_sqlite_ident(tname)
+                col_rows = conn.execute(f"PRAGMA table_info({q_tname})").fetchall()
+                cols = [str(r[1]) for r in col_rows if len(r) >= 2]
+                if not cols:
+                    skipped_tables.append({"table": tname, "reason": "no_columns"})
+                    continue
+
+                table_key = f"{source_r2_key}::{tname}"
+                pii_dec = classify_pii_columns(
+                    cols,
+                    r2_key=source_r2_key,
+                    allowlist_key=tname,
+                    enforce_license_gate=False,
+                )
+                indiv_pii = has_individual_pii(
+                    cols,
+                    r2_key=source_r2_key,
+                    allowlist_key=tname,
+                    enforce_license_gate=False,
+                )
+                if not pii_dec.get("admissible") or indiv_pii.get("has_pii"):
+                    blocked_c = list(
+                        pii_dec.get("real_pii_cols") or indiv_pii.get("pii_columns") or []
+                    )
+                    pii_blocked_tables.append(
+                        {
+                            "table": tname,
+                            "reason": str(pii_dec.get("reason") or "pii_col_gate"),
+                            "blocked_columns": blocked_c,
+                        }
+                    )
+                    continue
+
+                cnt_row = conn.execute(f"SELECT COUNT(*) FROM {q_tname}").fetchone()
+                row_cnt = int(cnt_row[0]) if cnt_row else 0
+                if row_cnt == 0:
+                    skipped_tables.append({"table": tname, "reason": "empty_table"})
+                    continue
+                if row_cnt > max_rows_per_table:
+                    skipped_tables.append({"table": tname, "reason": f"exceeds_max_rows:{row_cnt}"})
+                    continue
+
+                data_cur = conn.execute(f"SELECT * FROM {q_tname}")
+                raw_rows = data_cur.fetchall()
+                df = pd.DataFrame(raw_rows, columns=cols)
+                df.columns = [
+                    normalize_col_name(str(c)) or f"col_{i}" for i, c in enumerate(df.columns)
+                ]
+                df, _ = sanitize_dataframe_for_silver(df, pii_dec, context=table_key)
+                df = normalize_empty_strings_to_null(df)
+                df["_source_r2_key"] = source_r2_key
+                df["_source_sha256"] = source_sha256
+                df["_source_table"] = tname
+                df["_source_trust"] = source_trust
+                tables[tname] = df
+        finally:
+            conn.close()
+
+    return {
+        "tables": tables,
+        "pii_blocked_tables": pii_blocked_tables,
+        "skipped_tables": skipped_tables,
     }

@@ -30,7 +30,7 @@ from r2_silver_intake.intake.schema_probe import (
     CsvDialectProbe,
     probe_csv_dialect_and_header,
 )
-from r2_silver_intake.io_utils import decode_text_bytes
+from r2_silver_intake.io_utils import decode_text_bytes, detect_bomless_utf16
 
 _SUBTOTAL_EXACT: tuple[str, ...] = (
     "total",
@@ -3814,4 +3814,334 @@ def parse_fvap_evag_xml_bytes(
     df["_source_sha256"] = source_sha256
     df["_source_group"] = source_group
     df["_source_trust"] = source_trust
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Generic .NET DataSet XML (<NewDataSet><Table> / <Table1>) flattener (W2A)
+# ---------------------------------------------------------------------------
+
+MAX_STATA_DTA_BYTES: int = 128 * 1024 * 1024  # 128 MiB cap for pandas.read_stata
+
+_SUPERSEDED_STATA_DTA_TOKENS: tuple[str, ...] = (
+    "hall_vbm/analysis.dta",
+    "hall_vbm_analysis.dta",
+)
+
+ACS_20191_SEQ0178_23_HEADERS: tuple[str, ...] = (
+    "fileid",
+    "filetype",
+    "stusab",
+    "chariter",
+    "sequence",
+    "logrecno",
+    "b29001_001",
+    "b29001_002",
+    "b29001_003",
+    "b29001_004",
+    "b29001_005",
+    "b29002_001",
+    "b29002_002",
+    "b29002_003",
+    "b29002_004",
+    "b29002_005",
+    "b29002_006",
+    "b29002_007",
+    "b29002_008",
+    "b29003_001",
+    "b29003_002",
+    "b29003_003",
+    "b29004_001",
+)
+
+_ACS_20191_SEQ0178_RE = re.compile(r"(?:^|/)[em]20191([a-z]{2})0178000\.txt$", re.IGNORECASE)
+_ACS_20191_GEO_RE = re.compile(r"(?:^|/)g20191([a-z]{2})\.csv$", re.IGNORECASE)
+
+
+def _decode_and_guard_xml_bytes(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_XML_BYTES,
+) -> str:
+    """Decompress optional gzip, reject UTF-8/UTF-16 DTD/XXE bombs, and decode XML text."""
+    if not raw_bytes:
+        return ""
+    data = _decompress_gzip_bounded(
+        raw_bytes, max_bytes=max_decompressed_bytes, context=source_r2_key
+    )
+    if _UNSAFE_XML_DTD_RE.search(data):
+        raise ValueError(
+            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
+        )
+
+    # Handle UTF-16LE/BE with OR without BOM explicitly before running text-level DTD guard.
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16", errors="replace").lstrip("\ufeff")
+    else:
+        utf16_enc = detect_bomless_utf16(data)
+        if utf16_enc is not None:
+            text = data.decode(utf16_enc, errors="replace").lstrip("\ufeff")
+        else:
+            text = decode_text_bytes(data)
+
+    if _UNSAFE_XML_DTD_TEXT_RE.search(text) or _UNSAFE_XML_DTD_TEXT_RE.search(
+        text.replace("\x00", "")
+    ):
+        raise ValueError(
+            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
+        )
+    return text.strip()
+
+
+def parse_dotnet_dataset_xml_bytes(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_group: str = "",
+    source_trust: str = "official_or_primary",
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_XML_BYTES,
+) -> pd.DataFrame:
+    """Parse ``.NET`` DataSet XML (``<NewDataSet><Table>`` / ``<Table1>``) fail-closed.
+
+    Reuses the DTD/XXE guard (blocking UTF-8 and UTF-16LE/BE ``<!DOCTYPE`` / ``<!ENTITY``
+    declarations before ``ElementTree.fromstring``), bounds ``.gz`` decompression, flattens
+    every structured child table element into clean ``snake_case`` columns (preserving an
+    ``xml_table`` discriminator when multiple distinct table tags appear, e.g., Nebraska
+    TotalVote ``<Table>`` race metadata + ``<Table1>`` candidate rows), and enforces the
+    central PII column gate.
+    """
+    text = _decode_and_guard_xml_bytes(
+        raw_bytes,
+        source_r2_key=source_r2_key,
+        max_decompressed_bytes=max_decompressed_bytes,
+    )
+    if not text:
+        return pd.DataFrame()
+
+    # Strip UTF-16 XML encoding declaration after decoding to Python str so ET.fromstring parses.
+    parse_text = re.sub(
+        r'^(<\?xml\b[^>]*?encoding=["\'])utf-16(?:le|be)?(["\'][^>]*?\?>)',
+        r"\1utf-8\2",
+        text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    try:
+        root = ET.fromstring(parse_text)
+    except ET.ParseError as exc:
+        raise ValueError(f"dotnet_dataset_xml_parse_error({source_r2_key}): {exc}") from exc
+
+    children = [ch for ch in list(root) if list(ch) or ch.attrib]
+    if not children:
+        flat_root = _flatten_xml_element(root)
+        if not flat_root:
+            return pd.DataFrame()
+        rows: list[dict[str, Any]] = [flat_root]
+    else:
+        distinct_tags = {_to_snake_case(_xml_strip_ns(ch.tag)) for ch in children}
+        include_table_col = len(distinct_tags) > 1
+        rows = []
+        for ch in children:
+            flat = _flatten_xml_element(ch)
+            if not flat:
+                continue
+            row: dict[str, Any] = {}
+            if include_table_col:
+                row["xml_table"] = _to_snake_case(_xml_strip_ns(ch.tag))
+            row.update(flat)
+            rows.append(row)
+
+    if not rows:
+        return pd.DataFrame()
+
+    cols = list(dict.fromkeys(k for r in rows for k in r))
+    df = pd.DataFrame([{c: r.get(c) for c in cols} for r in rows], columns=cols)
+    df.columns = _make_unique_col_names([_to_snake_case(c) for c in df.columns])
+    df = normalize_empty_strings_to_null(df)
+
+    pii_dec = classify_pii_columns(
+        list(df.columns), r2_key=source_r2_key, enforce_license_gate=False
+    )
+    if not pii_dec.get("admissible"):
+        raise ValueError(
+            f"pii_col_gate_blocked({source_r2_key}): {pii_dec.get('reason')} "
+            f"blocked={list(pii_dec.get('real_pii_cols') or [])}"
+        )
+    df, _ = sanitize_dataframe_for_silver(df, pii_dec, context=source_r2_key)
+
+    df["_source_r2_key"] = source_r2_key
+    df["_source_sha256"] = source_sha256
+    df["_source_group"] = source_group
+    df["_source_trust"] = source_trust
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Safe Stata .dta reader (non-superseded small files only, PII-gated)
+# ---------------------------------------------------------------------------
+
+
+def is_superseded_stata_dta(r2_key: str) -> bool:
+    """Return True for Stata ``.dta`` files already superseded/normalized in silver."""
+    low = (r2_key or "").replace("\\", "/").lower()
+    return any(tok in low for tok in _SUPERSEDED_STATA_DTA_TOKENS)
+
+
+def read_stata_dta_safe(
+    path_or_bytes: Path | bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_group: str = "",
+    source_trust: str = "academic_or_research",
+    max_bytes: int = MAX_STATA_DTA_BYTES,
+) -> pd.DataFrame:
+    """Safely load a non-superseded Stata ``.dta`` file with size cap and PII gate.
+
+    Skips superseded files (e.g. ``hall_vbm/analysis.dta``) by returning an empty frame,
+    handles optional ``.dta.gz`` decompression bounded by ``max_bytes``, normalizes columns
+    to ``snake_case``, enforces ``classify_pii_columns`` fail-closed, and stamps provenance.
+    """
+    if is_superseded_stata_dta(source_r2_key):
+        return pd.DataFrame()
+
+    if isinstance(path_or_bytes, (bytes, bytearray)):
+        raw = bytes(path_or_bytes)
+        if not raw:
+            return pd.DataFrame()
+        if raw[:2] == b"\x1f\x8b":
+            raw = _decompress_gzip_bounded(raw, max_bytes=max_bytes, context=source_r2_key)
+        elif len(raw) > max_bytes:
+            raise ValueError(f"stata_dta_size_exceeded({source_r2_key}): {len(raw)} > {max_bytes}")
+        source_io: Any = io.BytesIO(raw)
+    else:
+        p = Path(path_or_bytes)
+        sz = p.stat().st_size
+        if sz == 0:
+            return pd.DataFrame()
+        if p.name.lower().endswith(".gz"):
+            raw = _decompress_gzip_bounded(
+                p.read_bytes(), max_bytes=max_bytes, context=source_r2_key
+            )
+            source_io = io.BytesIO(raw)
+        else:
+            if sz > max_bytes:
+                raise ValueError(f"stata_dta_size_exceeded({source_r2_key}): {sz} > {max_bytes}")
+            source_io = p
+
+    try:
+        df = pd.read_stata(source_io, convert_categoricals=False)
+    except Exception as exc:
+        raise ValueError(f"stata_dta_read_error({source_r2_key}): {exc}") from exc
+
+    if df.empty:
+        return pd.DataFrame()
+
+    df.columns = _make_unique_col_names([_to_snake_case(str(c)) for c in df.columns])
+    pii_dec = classify_pii_columns(
+        list(df.columns), r2_key=source_r2_key, enforce_license_gate=False
+    )
+    if not pii_dec.get("admissible"):
+        raise ValueError(
+            f"pii_col_gate_blocked({source_r2_key}): {pii_dec.get('reason')} "
+            f"blocked={list(pii_dec.get('real_pii_cols') or [])}"
+        )
+    df, _ = sanitize_dataframe_for_silver(df, pii_dec, context=source_r2_key)
+    df = normalize_empty_strings_to_null(df)
+
+    df["_source_r2_key"] = source_r2_key
+    df["_source_sha256"] = source_sha256
+    df["_source_group"] = source_group
+    df["_source_trust"] = source_trust
+    return df
+
+
+# ---------------------------------------------------------------------------
+# ACS 2019 1-year Summary File seq 0178 (23-col comma header + g20191<st> join)
+# ---------------------------------------------------------------------------
+
+
+def is_acs_20191_seq0178_member(member_name: str) -> bool:
+    """Return True for headerless Census ACS 2019 1-year seq 0178 estimate/MOE text files."""
+    norm = (member_name or "").replace("\\", "/")
+    return _ACS_20191_SEQ0178_RE.search(norm) is not None
+
+
+def _parse_acs_20191_geo_csv(geo_text: str) -> pd.DataFrame:
+    """Extract key geographic metadata columns keyed by ``logrecno`` from ``g20191<st>.csv``."""
+    rows: list[dict[str, str]] = []
+    for row in csv.reader(io.StringIO(geo_text)):
+        if len(row) < 50:
+            continue
+        logrecno = row[4].strip()
+        if not logrecno:
+            continue
+        rows.append(
+            {
+                "logrecno": logrecno,
+                "sumlevel": row[2].strip(),
+                "component": row[3].strip(),
+                "state_fips": row[9].strip(),
+                "geoid": row[48].strip(),
+                "geo_name": row[49].strip(),
+            }
+        )
+    if not rows:
+        return pd.DataFrame(
+            columns=["logrecno", "sumlevel", "component", "state_fips", "geoid", "geo_name"]
+        )
+    return pd.DataFrame(rows).drop_duplicates(subset=["logrecno"], keep="first")
+
+
+def parse_acs_20191_seq0178_csv(
+    raw_bytes: bytes,
+    *,
+    member_name: str,
+    geo_csv_bytes: bytes | None = None,
+    source_r2_key: str = "",
+    source_sha256: str = "",
+    source_group: str = "census_cvap",
+    source_trust: str = "official_or_primary",
+) -> pd.DataFrame:
+    """Parse headerless Census ACS 2019 1-year seq 0178 (``e20191<st>0178000.txt`` / ``m...``).
+
+    Applies the explicit 23-column comma header (``FILEID``..``LOGRECNO`` + CVAP tables
+    ``B29001``..``B29004``), tags ``measure_type`` (``estimate`` vs ``margin_of_error``),
+    and left-joins optional sibling ``g20191<st>.csv`` geographic identifiers on ``LOGRECNO``.
+    """
+    text = decode_text_bytes(raw_bytes)
+    if not text.strip():
+        return pd.DataFrame()
+
+    parsed_rows: list[list[str]] = []
+    for row in csv.reader(io.StringIO(text)):
+        if not any(cell.strip() for cell in row):
+            continue
+        if len(row) != len(ACS_20191_SEQ0178_23_HEADERS):
+            raise ValueError(
+                f"acs_20191_seq0178_col_count_mismatch({member_name}): "
+                f"expected {len(ACS_20191_SEQ0178_23_HEADERS)}, got {len(row)}"
+            )
+        parsed_rows.append([cell.strip() for cell in row])
+
+    if not parsed_rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(parsed_rows, columns=list(ACS_20191_SEQ0178_23_HEADERS))
+    base = (member_name or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    df["measure_type"] = "margin_of_error" if base.startswith("m20191") else "estimate"
+
+    if geo_csv_bytes:
+        geo_df = _parse_acs_20191_geo_csv(decode_text_bytes(geo_csv_bytes))
+        if not geo_df.empty:
+            df = df.merge(geo_df, on="logrecno", how="left")
+
+    df = normalize_empty_strings_to_null(df)
+    if source_r2_key:
+        df["_source_r2_key"] = source_r2_key
+        df["_source_sha256"] = source_sha256
+        df["_source_group"] = source_group
+        df["_source_trust"] = source_trust
     return df

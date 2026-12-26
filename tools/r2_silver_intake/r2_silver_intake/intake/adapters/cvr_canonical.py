@@ -2855,6 +2855,14 @@ def aggregate_ess_flat_csv(
     for i, raw_col in enumerate(header):
         cleaned = raw_col.strip()
         if not cleaned or _is_continuation_header(cleaned):
+            # Ignore a trailing blank '' header column after a single-seat (Vote For 1)
+            # contest (e.g., Milwaukee 'Marked Sheet' trailing blank column), while preserving
+            # multi-seat continuation columns (e.g., Wood WV / SD Column1..6).
+            is_trailing_blank = not cleaned and i == len(header) - 1
+            if is_trailing_blank and re.search(
+                r"\bvote\s+for\s*=\s*1\b|\bvote\s+for\s+1\b", last_contest, re.IGNORECASE
+            ):
+                continue
             if last_contest:
                 contest_cols.append((i, last_contest))
             continue
@@ -3524,7 +3532,7 @@ def accumulate_dominion_json_cvr_into(
         if sess.get("IsCurrent") is False:
             continue
         cg_id = str(sess.get("CountingGroupId") or sess.get("SessionType") or "")
-        btype = cg_map.get(cg_id, cg_id)
+        btype = strip_windows_image_mask_paths(cg_map.get(cg_id, cg_id))
         ballot_state = sess.get("Modified") or sess.get("Original") or sess
         cards = ballot_state.get("Cards") if isinstance(ballot_state, dict) else None
         if not isinstance(cards, list):
@@ -3538,15 +3546,17 @@ def accumulate_dominion_json_cvr_into(
                 or sess.get("PrecinctPortionId")
                 or ""
             )
-            prec = p_map.get(prec_id, prec_id)
+            prec = strip_windows_image_mask_paths(p_map.get(prec_id, prec_id))
             if not btype:
                 bt_id = str(card.get("BallotTypeId") or ballot_state.get("BallotTypeId") or "")
-                btype = cg_map.get(bt_id, bt_id)
+                btype = strip_windows_image_mask_paths(cg_map.get(bt_id, bt_id))
             for contest in card.get("Contests") or ():
                 if not isinstance(contest, dict):
                     continue
                 cid = str(contest.get("Id") or contest.get("ContestId") or "")
-                cname = c_map.get(cid, str(contest.get("Description") or cid))
+                cname = strip_windows_image_mask_paths(
+                    c_map.get(cid, str(contest.get("Description") or cid))
+                )
                 overvotes = _parse_nonneg_int(contest.get("Overvotes"))
                 undervotes = _parse_nonneg_int(contest.get("Undervotes"))
                 if overvotes > 0:
@@ -3563,7 +3573,9 @@ def accumulate_dominion_json_cvr_into(
                     if mark.get("IsVote") is False:
                         continue
                     cand_id = str(mark.get("CandidateId") or mark.get("SelectionId") or "")
-                    sel_name = cand_map.get(cand_id, str(mark.get("Description") or cand_id))
+                    sel_name = strip_windows_image_mask_paths(
+                        cand_map.get(cand_id, str(mark.get("Description") or cand_id))
+                    )
                     # Guard against unresolved Dominion numeric CandidateId="0"/"1" tripping
                     # cvr_binary_selection_collapse when a split FOIA attachment lacks manifests.
                     if cand_id in ("0", "1") and sel_name == cand_id:
@@ -3587,7 +3599,10 @@ def accumulate_dominion_json_cvr_into(
                         (prec, btype, cname, sel_name, "", False, False, is_wi, rank_val)
                     ] += 1
 
-    return election_hint, jurisdiction_hint
+    return (
+        strip_windows_image_mask_paths(election_hint),
+        strip_windows_image_mask_paths(jurisdiction_hint),
+    )
 
 
 def finalize_dominion_json_counts(
@@ -4132,12 +4147,74 @@ def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
     return False
 
 
-def _sheet_is_non_cvr_summary(csv_lines: Sequence[str]) -> bool:
+_WINDOWS_IMAGE_MASK_PATH_RE = re.compile(
+    r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*[^\\/:*?\"<>|\r\n]*"
+)
+
+
+def strip_windows_image_mask_paths(text: str) -> str:
+    """Strip Windows NAS / drive paths (e.g. ``C:\\NAS\\...``) from CVR text fields."""
+    if not text or ":\\" not in text:
+        return text
+    return re.sub(r"\s+", " ", _WINDOWS_IMAGE_MASK_PATH_RE.sub("", text)).strip()
+
+
+def strip_dominion_image_mask_fields(obj: Any) -> Any:
+    """Recursively strip ``ImageMask`` keys and Windows NAS paths from Dominion JSON objects."""
+    if isinstance(obj, dict):
+        return {
+            k: strip_dominion_image_mask_fields(v)
+            for k, v in obj.items()
+            if str(k).lower() != "imagemask"
+        }
+    if isinstance(obj, list):
+        return [strip_dominion_image_mask_fields(v) for v in obj]
+    if isinstance(obj, str):
+        return strip_windows_image_mask_paths(obj)
+    return obj
+
+
+_NON_CVR_SHEET_NAME_SUBSTRS: tuple[str, ...] = (
+    "redacted for privacy",
+    "ballots redacted",
+    "redacted ballots",
+)
+_NON_CVR_SHEET_NAME_EXACT: frozenset[str] = frozenset(
+    {"readme", "instructions", "notes", "manifest", "summary", "totals"}
+)
+
+
+def _sheet_is_non_cvr_summary(csv_lines: Sequence[str], *, sheet_name: str = "") -> bool:
     """Return True for non-CVR summary/redaction/tabulator/RLA Excel sheets."""
+    sn_low = (sheet_name or "").strip().lower()
+    if sn_low in _NON_CVR_SHEET_NAME_EXACT or any(
+        tok in sn_low for tok in _NON_CVR_SHEET_NAME_SUBSTRS
+    ):
+        return True
     if not csv_lines:
         return True
     rows = list(itertools.islice(_iter_logical_csv_rows(csv_lines[:20], ","), 12))
-    return is_non_cvr_summary_or_log_rows(rows)
+    if is_non_cvr_summary_or_log_rows(rows):
+        return True
+    if rows and not _sheet_looks_dominion_4row(csv_lines):
+        hdr = next((r for r in rows[:3] if sum(1 for c in r if c.strip()) >= 2), None)
+        if hdr and not is_tidy_long_cvr_header(hdr) and not is_dominion_long_header(hdr):
+            non_empty = [c.strip() for c in hdr if c.strip()]
+            if non_empty and all(is_cvr_meta_column(c) for c in non_empty):
+                return True
+    return False
+
+
+def _trim_trailing_blank_xlsx_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop trailing columns whose header AND values are completely blank (e.g. Milwaukee)."""
+    out = df
+    while out.shape[1] > 1:
+        col_vals = out.iloc[:, -1].fillna("").astype(str).str.strip()
+        if col_vals.eq("").all():
+            out = out.iloc[:, :-1]
+        else:
+            break
+    return out
 
 
 def aggregate_ess_xlsx_cvr(
@@ -4154,7 +4231,10 @@ def aggregate_ess_xlsx_cvr(
 
     When ANY sheet in a workbook is ``dominion_xlsx_4row``, non-4row auxiliary analyst
     sheets (e.g., Monroe MI ``Worksheet``) are skipped. Non-CVR summary/redaction sheets
-    (e.g., San Bernardino ``PrecinctsRedactedFromNov2020CVRReports.xlsx``) are also skipped.
+    (e.g., San Bernardino ``PrecinctsRedactedFromNov2020CVRReports.xlsx``, Adams CO
+    ``ballots redacted for privacy``) are also skipped. Trailing completely blank columns
+    (e.g., Milwaukee ``Marked Sheet``) are trimmed while FL Jackson ``Marked Sheet`` files
+    lacking ``Precinct``/``Ballot Style`` columns emit canonical rows with ``precinct_name=""``.
     """
     loaded_sheets: list[tuple[str, list[str], str]] = []
     has_dominion_4row_sheet = False
@@ -4163,12 +4243,13 @@ def aggregate_ess_xlsx_cvr(
         df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
         if df.empty:
             continue
+        df = _trim_trailing_blank_xlsx_columns(df)
         buf = io.StringIO()
         df.fillna("").replace(r"[\r\n]+", " ", regex=True).to_csv(buf, index=False, header=False)
         csv_lines = buf.getvalue().splitlines(keepends=True)
         if not csv_lines:
             continue
-        if _sheet_is_non_cvr_summary(csv_lines):
+        if _sheet_is_non_cvr_summary(csv_lines, sheet_name=sname):
             continue
         if _sheet_looks_dominion_4row(csv_lines):
             has_dominion_4row_sheet = True

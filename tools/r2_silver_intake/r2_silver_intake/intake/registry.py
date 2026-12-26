@@ -31,6 +31,7 @@ AdapterRoute = Literal[
     "cvr_canonical",
     "geojson",
     "tar_bundle",
+    "sqlite",
     "pdf_report",
     "pdf_needs_ocr",
     "unmapped",
@@ -133,7 +134,16 @@ def _is_cvr_excluded_sidecar(r2_key_low: str) -> bool:
     if "faulkner" in r2_key_low and "manifest" in r2_key_low:
         return True
     return any(
-        skip_tok in base for skip_tok in ("manifest", "guide", "readme", "codebook", "summary")
+        skip_tok in base
+        for skip_tok in (
+            "manifest",
+            "guide",
+            "readme",
+            "codebook",
+            "summary",
+            "sovc",
+            "statement_of_votes",
+        )
     )
 
 
@@ -321,9 +331,13 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                                 "/cvr_202",
                                 "_cvr_export",
                                 "_cvr_report",
+                                "_cvr_redacted",
                                 "_cvr.csv",
                                 "_cvr.xlsx",
                                 "_cvr.xls",
+                                "cast_vote_record",
+                                "cast-vote-record",
+                                "castvoterecord",
                                 "public_cvr",
                                 "controlled_cvr",
                             )
@@ -349,12 +363,13 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             route="geojson",
             priority=80,
             description=(
-                "GeoJSON FeatureCollection and GeoPackage (.gpkg/.gpkg.gz) layers "
-                "(TIGERweb, drop boxes, precincts)."
+                "GeoJSON FeatureCollection, KML (.kml/.kml.gz), and GeoPackage "
+                "(.gpkg/.gpkg.gz) layers (TIGERweb, drop boxes, precincts)."
             ),
             match_fn=lambda r: (
-                _str_field(r, "detected_format") in ("geojson", "gpkg")
-                or _str_field(r, "vendor_hint") in ("geojson", "geopackage")
+                _str_field(r, "detected_format") in ("geojson", "gpkg", "kml")
+                or _str_field(r, "vendor_hint") in ("geojson", "geopackage", "kml")
+                or _str_field(r, "r2_key").endswith((".kml", ".kml.gz"))
                 or (
                     _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
                     and _str_field(r, "detected_format") in ("", "sqlite", "gpkg")
@@ -406,14 +421,30 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             match_fn=lambda r: _str_field(r, "detected_format") in ("tar", "tar.gz"),
         ),
         AdapterSpec(
+            route="sqlite",
+            priority=115,
+            description=(
+                "Structured SQLite3 databases (.sqlite/.sqlite3/.db, optional .gz) "
+                "excluding GeoPackage layers."
+            ),
+            match_fn=lambda r: (
+                not _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
+                and (
+                    _str_field(r, "detected_format") == "sqlite"
+                    or _str_field(r, "vendor_hint") == "sqlite_structured"
+                )
+            ),
+        ),
+        AdapterSpec(
             route="tabular",
             priority=120,
             description=(
-                "Delimited CSV/TSV/DAT/TAB/TXT tables and FVAP EVAG XMLs "
-                "(via DuckDB v2.0.0 sniff_csv)."
+                "Delimited CSV/TSV/DAT/TAB/TXT tables, FVAP EVAG XMLs, .NET DataSet XMLs, "
+                "and Stata .dta files (via DuckDB v2.0.0 sniff_csv)."
             ),
             match_fn=lambda r: (
-                _str_field(r, "detected_format") in ("csv", "tsv", "txt_tabular")
+                _str_field(r, "detected_format") in ("csv", "tsv", "txt_tabular", "stata_dta")
+                or _str_field(r, "vendor_hint") in ("dotnet_dataset_xml", "stata_dta")
                 or (
                     _str_field(r, "detected_format") == "xml"
                     and (

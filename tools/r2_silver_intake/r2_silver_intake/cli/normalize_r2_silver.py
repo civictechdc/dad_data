@@ -27,6 +27,7 @@ import tempfile
 import threading
 from typing import Any
 import zipfile
+import zlib
 
 import pandas as pd
 import pyarrow as pa
@@ -64,6 +65,12 @@ from r2_silver_intake.common import (
     assert_disk_headroom,
     assert_entity_grain_pii_clean,
     verify_parquet_receipt,
+)
+from r2_silver_intake.intake.adapters.archive_unpacker import (
+    convert_gis_to_geojson_silver,
+    parse_clarity_detail_txt,
+    parse_clarity_detail_xls,
+    unpack_sqlite_gz_to_frames,
 )
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
@@ -116,11 +123,14 @@ from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
     is_crystal_reports_precinct_workbook,
     is_rla_audit_report,
+    is_superseded_stata_dta,
     normalize_empty_strings_to_null,
     parse_crystal_reports_precinct_workbook,
+    parse_dotnet_dataset_xml_bytes,
     parse_fvap_evag_xml_bytes,
     read_csv_bytes_strict,
     read_excel_workbook_calamine,
+    read_stata_dta_safe,
     stream_tar_csv_bundle,
     strip_rla_ballot_serial_cols,
     unwrap_dataframe_formula_literals,
@@ -157,9 +167,11 @@ ALL_FAMILIES: tuple[str, ...] = (
     "tabular",
     "excel",
     "tar_bundle",
+    "sqlite",
     "cvr_canonical",
     "pdf_report",
 )
+LARGE_EXCEL_CVR_SEQUENTIAL_BYTES: int = 50 * 1024 * 1024  # 50 MiB RAM guard
 
 TABULAR_INDEX_COLUMNS: tuple[str, ...] = (
     "silver_r2_key",
@@ -1218,6 +1230,32 @@ def run_enr_family(
                         state_abbr=st,
                         source_trust=trust,
                     )
+                elif vhint == "clarity_detail_zip":
+                    rk_low = rk.lower()
+                    if "detailxls" in rk_low or rk_low.endswith((".xls", ".xlsx")):
+                        df = parse_clarity_detail_xls(
+                            raw,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            state_abbr=st,
+                            source_trust=trust,
+                        )
+                    else:
+                        df = parse_clarity_detail_txt(
+                            raw,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            state_abbr=st,
+                            source_trust=trust,
+                        )
+                        if df.empty:
+                            df = parse_clarity_detail_xls(
+                                raw,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                state_abbr=st,
+                                source_trust=trust,
+                            )
                 elif vhint == "enhancedvoting_json":
                     df = parse_enhancedvoting_json(
                         _gunzip_if_needed(raw),
@@ -1425,10 +1463,19 @@ def run_geojson_family(
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "superseded_skip")
                     continue
                 is_gpkg_meta = _is_geopackage_row(row)
+                is_kml_meta = _is_kml_row(row)
                 raw_suffix = (
                     ".gpkg.gz"
                     if rk.lower().endswith(".gpkg.gz")
-                    else (".gpkg" if is_gpkg_meta else ".bin")
+                    else (
+                        ".gpkg"
+                        if is_gpkg_meta
+                        else (
+                            ".kml.gz"
+                            if rk.lower().endswith(".kml.gz")
+                            else (".kml" if is_kml_meta else ".bin")
+                        )
+                    )
                 )
                 raw_path = tmp_root / f"geo{raw_suffix}"
                 try:
@@ -1441,17 +1488,23 @@ def run_geojson_family(
                         corpora_root=corpora_root,
                     )
                     raw_disk_bytes = raw_path.read_bytes()
-                except Exception as exc:
-                    reason = f"download_err:{str(exc)[:80]}"
-                    skipped.append({"r2_key": rk, "reason": reason})
-                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
-                    continue
-                finally:
-                    raw_path.unlink(missing_ok=True)
-                if not sha:
-                    sha = hashlib.sha256(raw_disk_bytes).hexdigest()
-                try:
-                    if is_gpkg_meta:
+                    if not sha:
+                        sha = hashlib.sha256(raw_disk_bytes).hexdigest()
+                    if is_kml_meta or _is_kml_row(row, raw_disk_bytes[:2048]):
+                        kml_path = raw_path
+                        if not kml_path.name.lower().endswith((".kml", ".kml.gz")):
+                            kml_path = tmp_root / (
+                                "geo.kml.gz" if raw_disk_bytes[:2] == b"\x1f\x8b" else "geo.kml"
+                            )
+                            kml_path.write_bytes(raw_disk_bytes)
+                        df = convert_gis_to_geojson_silver(
+                            kml_path,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                            source_group=str(row.get("source_group") or ""),
+                            source_trust=str(row.get("source_trust") or "official_or_primary"),
+                        )
+                    elif is_gpkg_meta:
                         df = parse_geopackage_features(
                             raw_disk_bytes,
                             source_r2_key=rk,
@@ -1465,6 +1518,16 @@ def run_geojson_family(
                                 source_r2_key=rk,
                                 source_sha256=sha,
                             )
+                        elif _is_kml_row(row, raw[:2048]):
+                            kml_p = tmp_root / "geo_unpacked.kml"
+                            kml_p.write_bytes(raw)
+                            df = convert_gis_to_geojson_silver(
+                                kml_p,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_group=str(row.get("source_group") or ""),
+                                source_trust=str(row.get("source_trust") or "official_or_primary"),
+                            )
                         else:
                             df = parse_geojson_features(
                                 raw,
@@ -1476,6 +1539,8 @@ def run_geojson_family(
                     skipped.append({"r2_key": rk, "reason": reason})
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
                     continue
+                finally:
+                    raw_path.unlink(missing_ok=True)
                 if df.empty:
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "empty_geojson")
@@ -1851,6 +1916,42 @@ def run_tabular_cluster_family(
                                     if c in df.columns
                                 ]
                             )
+                        elif _is_dotnet_dataset_xml_row(row, raw_tab[:4096]):
+                            df = parse_dotnet_dataset_xml_bytes(
+                                raw_tab,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_group=str(row.get("source_group") or ""),
+                                source_trust=str(row.get("source_trust") or "official_or_primary"),
+                            )
+                            df = df.drop(
+                                columns=[
+                                    c
+                                    for c in ("_source_r2_key", "_source_sha256")
+                                    if c in df.columns
+                                ]
+                            )
+                        elif _is_stata_dta_row(row, raw_tab[:64]):
+                            if is_superseded_stata_dta(rk):
+                                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                                _record_excluded_input(
+                                    c_excl_shas, c_excl_reasons, row, "superseded_skip"
+                                )
+                                continue
+                            df = read_stata_dta_safe(
+                                raw_tab,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                source_group=str(row.get("source_group") or ""),
+                                source_trust=str(row.get("source_trust") or "academic_or_research"),
+                            )
+                            df = df.drop(
+                                columns=[
+                                    c
+                                    for c in ("_source_r2_key", "_source_sha256")
+                                    if c in df.columns
+                                ]
+                            )
                         else:
                             df, read_stats = _read_delimited_bytes(
                                 raw_tab,
@@ -2183,10 +2284,92 @@ _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _gunzip_prefix_safe(head_bytes: bytes, *, max_out: int = 4096) -> bytes:
+    """Safely decompress a truncated gzip prefix without raising EOFError."""
+    if head_bytes[:2] != b"\x1f\x8b":
+        return head_bytes[:max_out]
+    try:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(head_bytes, max_out)
+    except zlib.error:
+        return b""
+
+
+def _is_kml_row(row: Mapping[str, Any], head_bytes: bytes = b"") -> bool:
+    rk = str(row.get("r2_key") or "").lower()
+    fmt = str(row.get("detected_format") or "").lower()
+    vhint = str(row.get("vendor_hint") or "").lower()
+    if fmt == "kml" or vhint == "kml" or rk.endswith((".kml", ".kml.gz")):
+        return True
+    if head_bytes:
+        head = _gunzip_prefix_safe(head_bytes, max_out=2048)
+        return bool(re.search(rb"<(?:[A-Za-z0-9_.-]+:)?kml\b", head[:2048], re.IGNORECASE))
+    return False
+
+
+def _is_dotnet_dataset_xml_row(row: Mapping[str, Any], head_bytes: bytes = b"") -> bool:
+    rk = str(row.get("r2_key") or "").lower()
+    vhint = str(row.get("vendor_hint") or "").lower()
+    if vhint == "dotnet_dataset_xml" or "ne_totalvote_results" in rk:
+        return True
+    if head_bytes:
+        head = _gunzip_prefix_safe(head_bytes, max_out=2048)
+        return b"<NewDataSet" in head[:2048]
+    return False
+
+
+def _is_stata_dta_row(row: Mapping[str, Any], head_bytes: bytes = b"") -> bool:
+    rk = str(row.get("r2_key") or "").lower()
+    fmt = str(row.get("detected_format") or "").lower()
+    vhint = str(row.get("vendor_hint") or "").lower()
+    if fmt == "stata_dta" or vhint == "stata_dta" or rk.endswith((".dta", ".dta.gz")):
+        return True
+    if head_bytes:
+        head = _gunzip_prefix_safe(head_bytes, max_out=128)
+        if head.lstrip()[:11] == b"<stata_dta>":
+            return True
+        if (
+            len(head) >= 4
+            and head[0] in (105, 108, 110, 111, 113, 114, 115)
+            and head[1] in (1, 2)
+            and head[2] == 1
+            and head[3] == 0
+        ):
+            return True
+    return False
+
+
+def _is_sqlite_structured_row(row: Mapping[str, Any]) -> bool:
+    rk = str(row.get("r2_key") or "").lower()
+    if rk.endswith((".gpkg", ".gpkg.gz")):
+        return False
+    fmt = str(row.get("detected_format") or "").lower()
+    vhint = str(row.get("vendor_hint") or "").lower()
+    return (
+        fmt == "sqlite"
+        or vhint == "sqlite_structured"
+        or rk.endswith((".sqlite", ".sqlite3", ".sqlite.gz", ".sqlite3.gz"))
+    )
+
+
+def _select_cvr_worker_count(grp_rows: Sequence[Mapping[str, Any]]) -> int:
+    """Enforce sequential ``max_workers=1`` RAM guard whenever a group has a >= 50 MiB Excel CVR."""
+    for row in grp_rows:
+        rk = str(row.get("r2_key") or "").lower()
+        fmt = str(row.get("detected_format") or "").lower()
+        stored = int(row.get("stored_bytes") or 0)
+        if stored >= LARGE_EXCEL_CVR_SEQUENTIAL_BYTES and (
+            fmt in ("xlsx", "xls") or rk.endswith((".xlsx", ".xls"))
+        ):
+            return 1
+    return min(4, max(1, len(grp_rows)))
+
+
 def _effective_silver_route(row: dict[str, Any]) -> str:
-    """Reroute S1 remaps, ClearBallot sidecars, non-CVR summaries, and standalone CVR JSONs."""
+    """Reroute S1 remaps, ClearBallot sidecars, non-CVR summaries, W2A formats, and CVR JSONs."""
     route = str(row.get("route") or "")
     rk = str(row.get("r2_key") or "")
+    rk_low = rk.lower()
+    rk_base = rk_low.rsplit("/", 1)[-1]
     q_reason_low = str(row.get("quarantine_reason") or "").lower()
     q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
     if (
@@ -2212,6 +2395,41 @@ def _effective_silver_route(row: dict[str, Any]) -> str:
             return "tabular"
         if rk in _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS:
             return "excel"
+    if not route.startswith(("skip_", "quarantine_")) and route != "pdf_needs_ocr":
+        if _is_kml_row(row):
+            return "geojson"
+        if _is_sqlite_structured_row(row):
+            return "sqlite"
+        if _is_dotnet_dataset_xml_row(row):
+            return "tabular"
+        if _is_stata_dta_row(row) and not is_superseded_stata_dta(rk):
+            return "tabular"
+        if (
+            route == "excel"
+            and rk_low.endswith((".xlsx", ".xls"))
+            and any(
+                tok in rk_low
+                for tok in (
+                    "_cvr_redacted",
+                    "cast_vote_record",
+                    "cast-vote-record",
+                    "castvoterecord",
+                )
+            )
+            and not any(
+                skip_tok in rk_base
+                for skip_tok in (
+                    "manifest",
+                    "guide",
+                    "readme",
+                    "codebook",
+                    "summary",
+                    "sovc",
+                    "statement_of_votes",
+                )
+            )
+        ):
+            return "cvr_canonical"
     if (
         rk.startswith("raw/fetched-tier-bc/votedatabase_cvr_mirror/")
         and "cvrexport" in rk.rsplit("/", 1)[-1].lower()
@@ -2935,9 +3153,9 @@ def run_cvr_family(
                         df["election_label"] = remap_cycle
                 return rk, sha, df, "", remap_dir, used_cb_sidecars
 
-            cvr_workers = min(4, max(1, len(grp_rows)))
-            if cvr_workers == 1:
-                results_iter = [_process_one_cvr((0, grp_rows[0]))]
+            cvr_workers = _select_cvr_worker_count(grp_rows)
+            if cvr_workers <= 1:
+                results_iter = [_process_one_cvr((fi, r)) for fi, r in enumerate(grp_rows)]
             else:
                 results_iter = []
                 with ThreadPoolExecutor(max_workers=cvr_workers) as pool:
@@ -3293,6 +3511,135 @@ def run_pdf_family(
     }
 
 
+def run_sqlite_family(
+    rows: list[dict[str, Any]],
+    *,
+    client: R2Client,
+    stage_dir: Path,
+    max_bytes: int,
+    upload: bool,
+    keep_local: bool,
+    extra_quarantine: dict[str, str],
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
+    only_stale: bool = False,
+    enforce_license_gate: bool = True,
+) -> dict[str, Any]:
+    """Normalize read-only SQLite3 databases (``.sqlite3.gz``/``.sqlite``) with PII gating."""
+    _ = only_stale
+    artifacts: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    processed = 0
+    pii_blocked_tables_total = 0
+
+    out_dir = stage_dir / "silver" / "v1" / "tabular"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="silver_sqlite_") as td:
+        tmp_root = Path(td)
+        for idx, row in enumerate(rows):
+            rk = str(row.get("r2_key") or "")
+            sha = str(row.get("sha256") or "")
+            admissible, skip_reason = _is_row_admissible(
+                row,
+                extra_quarantine,
+                enforce_license_gate=enforce_license_gate,
+            )
+            if not admissible:
+                skipped.append({"r2_key": rk, "reason": skip_reason})
+                continue
+            if int(row.get("stored_bytes") or 0) > max_bytes:
+                skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+            if _is_superseded_skip(rk):
+                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                continue
+
+            suffix = ".sqlite3.gz" if rk.lower().endswith(".gz") else ".sqlite3"
+            raw_path = tmp_root / f"db_{idx}{suffix}"
+            try:
+                _fetch_or_reuse_raw(
+                    client,
+                    rk,
+                    raw_path,
+                    expected_size=int(row.get("stored_bytes") or 0),
+                    eavs_data_dir=eavs_data_dir,
+                    corpora_root=corpora_root,
+                )
+                if not sha:
+                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+                res = unpack_sqlite_gz_to_frames(
+                    raw_path,
+                    source_r2_key=rk,
+                    source_sha256=sha,
+                    source_trust=str(row.get("source_trust") or "official_or_primary"),
+                )
+            except Exception as exc:
+                skipped.append({"r2_key": rk, "reason": f"parse_err:{str(exc)[:90]}"})
+                continue
+            finally:
+                raw_path.unlink(missing_ok=True)
+
+            pii_blocked_tables_total += len(res["pii_blocked_tables"])
+            tables = res["tables"]
+            if not tables:
+                skipped.append(
+                    {
+                        "r2_key": rk,
+                        "reason": "pii_col_gate" if res["pii_blocked_tables"] else "empty_sqlite",
+                    }
+                )
+                continue
+
+            grp_slug = _slug(str(row.get("source_group") or "sqlite"), max_len=28)
+            key_h8 = hashlib.sha256(rk.encode("utf-8")).hexdigest()[:8]
+            for tname, tdf in sorted(tables.items()):
+                t_slug = _slug(tname, max_len=24)
+                fname = f"sqlite_{grp_slug}_{key_h8}__{t_slug}.parquet"
+                out_pq = out_dir / fname
+                silver_key = f"silver/v1/tabular/{fname}"
+                pq_path, rec_path = write_silver_parquet(
+                    tdf,
+                    out_pq,
+                    source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{rk}"],
+                    entity_grain="voter_aggregate",
+                    raw_sha256={rk: sha} if sha else None,
+                    visibility="public",
+                    parser_version=adapter_parser_version("tabular"),
+                    adapter_id="sqlite",
+                    silver_r2_key=silver_key,
+                    conservation={"raw_rows": len(tdf), "silver_rows": len(tdf), "bad_rows": 0},
+                    extra_meta={
+                        "family": "sqlite",
+                        "source_group": str(row.get("source_group") or ""),
+                        "sqlite_table": tname,
+                        "source_file_count": 1,
+                        "pii_blocked_tables_count": len(res["pii_blocked_tables"]),
+                    },
+                )
+                artifacts.append(
+                    _upload_silver_pair(
+                        client,
+                        pq_path,
+                        rec_path,
+                        silver_key,
+                        upload=upload,
+                        keep_local=keep_local,
+                    )
+                )
+            processed += 1
+
+    return {
+        "family": "sqlite",
+        "candidates": len(rows),
+        "processed_files": processed,
+        "skipped_files": len(skipped),
+        "pii_blocked_tables": pii_blocked_tables_total,
+        "artifacts": artifacts,
+        "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--schema-catalog", type=Path, required=True)
@@ -3382,6 +3729,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     or hashlib.sha256(rk_c.encode("utf-8")).hexdigest()[:12]
                 )
                 cluster_groups[f"{eff_route}:{grp_c}__{sig_c}"].append(rk_c)
+            elif eff_route == "sqlite" and "sqlite" in selected:
+                cluster_groups[f"sqlite:{rk_c}"].append(rk_c)
             elif eff_route == "cvr_canonical" and "cvr_canonical" in selected:
                 bs = _slug(sg_c or "cvr", max_len=40)
                 raw_cvr_counts[bs] += 1
@@ -3511,6 +3860,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             family_reports[fam] = run_tabular_cluster_family(
                 _slice_for((fam,)),
                 family=fam,
+                client=client,
+                stage_dir=args.stage_dir,
+                max_bytes=max_bytes,
+                upload=args.upload,
+                keep_local=args.keep_local,
+                extra_quarantine=extra_quarantine,
+                eavs_data_dir=args.eavs_data_dir,
+                corpora_root=args.corpora_root,
+                only_stale=bool(args.only_stale),
+                enforce_license_gate=enforce_license_gate,
+            )
+        elif fam == "sqlite":
+            family_reports[fam] = run_sqlite_family(
+                _slice_for(("sqlite",)),
                 client=client,
                 stage_dir=args.stage_dir,
                 max_bytes=max_bytes,
