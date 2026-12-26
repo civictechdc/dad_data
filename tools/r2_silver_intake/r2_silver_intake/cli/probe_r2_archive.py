@@ -218,9 +218,7 @@ def recompute_catalog_routes(
                 quarantine = cur_q
             elif extra_quarantine_keys and rk in extra_quarantine_keys:
                 ext_q = str(extra_quarantine_keys[rk])
-                quarantine = (
-                    ext_q if any(tok in ext_q.lower() for tok in preserve_q_tokens) else ""
-                )
+                quarantine = ext_q if any(tok in ext_q.lower() for tok in preserve_q_tokens) else ""
             else:
                 quarantine = ""
         elif q_entry is not None:

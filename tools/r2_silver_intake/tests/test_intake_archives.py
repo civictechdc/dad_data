@@ -1975,7 +1975,8 @@ def test_read_delimited_trailing_comma_with_leading_blanks() -> None:
     assert list(df_auto.columns) == ["county", "precinct", "votes"]
     assert len(df_auto) == 2
     assert df_auto["county"].tolist() == ["Adams", "Baker"]
-    assert stats_auto["banner_rows"] == 4
+    assert stats_auto["banner_rows"] == 1
+    assert stats_auto["blank_rows"] == 3
     assert stats_auto["bad_rows"] == 0
 
     df_exp, stats_exp = read_delimited_text_checked(
@@ -1983,7 +1984,8 @@ def test_read_delimited_trailing_comma_with_leading_blanks() -> None:
     )
     assert list(df_exp.columns) == ["county", "precinct", "votes"]
     assert df_exp["votes"].tolist() == ["10", "20"]
-    assert stats_exp["banner_rows"] == 4
+    assert stats_exp["banner_rows"] == 1
+    assert stats_exp["blank_rows"] == 3
 
 
 def test_archives_only_stale_guards_corrupt_and_stale_receipt(tmp_path: Path) -> None:

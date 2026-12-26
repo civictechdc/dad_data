@@ -816,7 +816,8 @@ def test_nc_absentee_zip_deep_cp1252_streaming_past_256k_and_2m(tmp_path: Path) 
         assert "O\u2019Brien" in last_names
         assert "Peña" in set(df["voter_first_name"].astype(str))
         assert "José" in set(df["voter_first_name"].astype(str))
-        assert "Ctrl\ufffdName" in last_names
+        # Undefined-cp1252 0x81 now decodes cleanly via targeted CP850 handler ('CtrlüName')
+        assert "CtrlüName" in last_names
 
         rec = verify_parquet_receipt(pq_path)
         assert rec["receipt_version"] == "silver_receipt.v2"
