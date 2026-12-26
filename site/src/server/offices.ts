@@ -145,18 +145,24 @@ export interface Office extends OfficeCounts {
   replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
+  /** Where the file has a 0 that can't be an answer. The count itself is null. */
+  zeros: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
 }
 
+/** No office has zero voters or zero ballots. */
+const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
+
 /** Reads an office's counts from a survey row. No office has zero voters or zero ballots: those were left blank. */
-export function readCounts(row: Record<string, unknown>): OfficeCounts {
+export function readCounts(row: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros'> {
   const counts: OfficeCounts = {};
   for (const [name, column] of Object.entries(OFFICE_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
+  const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;
   counts.ballots ||= null;
-  return counts;
+  return { ...counts, zeros: new Set(zeros) };
 }
 
 /** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
@@ -189,7 +195,7 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
+    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? (o.zeros.has(count) ? 0 : []));
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;

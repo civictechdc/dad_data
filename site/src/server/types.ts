@@ -525,7 +525,20 @@ export interface InconsistentNumber {
   label: string;
   filed: string;
   /** Numbers to hold it against: another source's, or the same place's in other years. */
-  others: Array<{ label: string; value: string }>;
+  others: Array<{ label: string; value: string; /** The page that has this number. */ path?: string }>;
+  /** The same office's number in each of its other surveys. */
+  years?: Array<{ year: number; value: string; path: string }>;
+}
+
+/** A file that a box's numbers come from. */
+export interface ComparedFile {
+  name: string;
+  /** The publisher's address. Null where the list of errors gives only a name. */
+  url: string | null;
+  /** The same data in our library. */
+  copy: { name: string; path: string } | null;
+  /** The office's row in the file. Empty for a total of many offices. */
+  rows: string[];
 }
 
 /** What a place's page says about its inconsistent numbers. */
@@ -535,6 +548,12 @@ export interface InconsistentNumbers {
   numbers: InconsistentNumber[];
   /** What each conflicts with, from the public list of known errors. */
   reasons: string[];
+  /** The office's answers to related questions in the same survey. */
+  answers?: string | null;
+  /** The cities and towns whose inconsistent numbers are in this total. */
+  towns?: Array<{ name: string; path: string }>;
+  /** Where to look the numbers up. */
+  files: ComparedFile[];
 }
 
 /** What a place's page says about the numbers that our tables changed. */
@@ -555,6 +574,8 @@ export interface UnusualNumbers {
   reasons: string[];
   /** The offices behind a county or a state, with the numbers' names. */
   places: Array<{ name: string; path: string | null; numbers: string }>;
+  /** Where to look the numbers up. */
+  files: ComparedFile[];
 }
 
 export type ChangeList = 'survey-changed-values' | 'survey-unanswered-numbers';

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { ChangedNumbers, ChangeList, InconsistentNumbers, UnusualNumbers } from '../../server/types';
+import type { ChangedNumbers, ChangeList, ComparedFile, InconsistentNumbers, UnusualNumbers } from '../../server/types';
 import { INCONSISTENT, splitMark, UNUSUAL } from '../../inconsistent';
 import { townPath } from '../../places';
 
@@ -30,6 +30,47 @@ export function Count({ children, unusual }: { children: string | undefined; unu
   );
 }
 
+const LINK = 'text-[var(--blue)] underline';
+
+/** The files that a box's numbers come from, each with a link to the data and the office's row in it. */
+function Files({ files, list }: { files: ComparedFile[]; list?: { name: string; path: string } }) {
+  if (!files.length) return null;
+  return (
+    <>
+      <h2 className="text-[15px] font-semibold m-0 mt-4 mb-1">Where to look it up</h2>
+      <ul className="m-0 pl-5 space-y-1 max-w-[80ch] text-[var(--ink-soft)] break-words">
+        {files.map((f) => (
+          <li key={f.name}>
+            {f.url ? (
+              <a className={LINK} href={f.url}>
+                {f.name}
+              </a>
+            ) : (
+              f.name
+            )}
+            {f.copy && (
+              <>
+                {'. Our copy, to download: '}
+                <Link className={LINK} to={f.copy.path}>
+                  {f.copy.name}
+                </Link>
+              </>
+            )}
+            {f.rows.length > 0 && `. ${f.rows.length === 1 ? 'Row' : 'Rows'}: ${f.rows.join('; ')}`}
+          </li>
+        ))}
+        {list && (
+          <li>
+            <Link className={LINK} to={list.path}>
+              {list.name}
+            </Link>
+          </li>
+        )}
+      </ul>
+    </>
+  );
+}
+
 /** Each number as the file has it, next to others, and the reasons under them. */
 function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'numbers'> & { reasons?: string[] }; why?: string; line: string }) {
   return (
@@ -46,9 +87,31 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
               {n.others.map((o) => (
                 <dd key={o.label} className="m-0 flex justify-between gap-4 text-[var(--ink-soft)]">
                   <span>{o.label}</span>
-                  <span className="font-mono-data">{o.value}</span>
+                  <span className="font-mono-data">
+                    {o.path ? (
+                      <Link className={LINK} to={o.path}>
+                        {o.value}
+                      </Link>
+                    ) : (
+                      o.value
+                    )}
+                  </span>
                 </dd>
               ))}
+              {n.years && n.years.length > 0 && (
+                <dd className="m-0 mt-1 text-[13px] text-[var(--ink-soft)]">
+                  One by one:{' '}
+                  {n.years.map((y, i) => (
+                    <span key={y.year}>
+                      {i > 0 && ', '}
+                      <Link className={LINK} to={y.path}>
+                        {y.value}
+                      </Link>{' '}
+                      in {y.year}
+                    </span>
+                  ))}
+                </dd>
+              )}
             </div>
           ))}
         </dl>
@@ -68,7 +131,7 @@ function FiledNumbers({ data, why, line }: { data: Pick<InconsistentNumbers, 'nu
 }
 
 /** The numbers that conflict with other records: what the file has, what it conflicts with, and why. */
-export function InconsistentBox({ data }: { data: InconsistentNumbers }) {
+export function InconsistentBox({ data, year }: { data: InconsistentNumbers; year: number }) {
   return (
     <section
       aria-label="Inconsistent numbers"
@@ -76,6 +139,25 @@ export function InconsistentBox({ data }: { data: InconsistentNumbers }) {
     >
       <p className="m-0 max-w-[80ch]">{data.note}</p>
       <FiledNumbers data={data} why="What they conflict with" line="border-[var(--orange)]" />
+      {data.answers && <p className="m-0 mt-3 max-w-[80ch] text-[var(--ink-soft)]">{data.answers}</p>}
+      {data.towns && (
+        <details className="mt-3 text-[var(--ink-soft)]">
+          <summary className="cursor-pointer">
+            {data.towns.length === 1 ? 'The place whose numbers are' : `The ${data.towns.length} places whose numbers are`} inconsistent, with the reason on each page
+          </summary>
+          <p className="m-0 mt-2 max-w-[80ch]">
+            {data.towns.map((t, i) => (
+              <span key={t.path}>
+                {i > 0 && ', '}
+                <Link className={LINK} to={`${t.path}?year=${year}`}>
+                  {t.name}
+                </Link>
+              </span>
+            ))}
+          </p>
+        </details>
+      )}
+      <Files files={data.files} list={{ name: 'Every inconsistent number, with the reason', path: '/data/survey-inconsistent-numbers' }} />
     </section>
   );
 }
@@ -91,13 +173,14 @@ export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; st
     <details className="mt-5 border border-[var(--line)] p-4 rounded-[6px] text-[15px] text-[var(--ink)]">
       <summary className="cursor-pointer max-w-[80ch]">{data.note}</summary>
       <FiledNumbers data={data} why="Why we changed them" line="border-[var(--line)]" />
+      <Files files={data.files} />
       {data.places.length > 0 && (
         <p className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
           Each place's page has its own numbers and the reason:{' '}
           {data.places.map((p, i) => (
             <span key={p.id}>
               {i > 0 && ', '}
-              <Link className="text-[var(--blue)] underline" to={`${townPath(stateAbbr, p.id)}?year=${year}`}>
+              <Link className={LINK} to={`${townPath(stateAbbr, p.id)}?year=${year}`}>
                 {p.name}
               </Link>
             </span>
@@ -107,7 +190,7 @@ export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; st
       )}
       {data.tables.map((table) => (
         <p key={table} className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
-          <Link className="text-[var(--blue)] underline" to={`/data/${table}`}>
+          <Link className={LINK} to={`/data/${table}`}>
             {LIST_LINKS[table]}
           </Link>
         </p>
@@ -120,11 +203,11 @@ export function ChangedBox({ data, stateAbbr, year }: { data: ChangedNumbers; st
 export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number }) {
   const links = (
     <p className="m-0 mt-4 max-w-[80ch] text-[var(--ink-soft)]">
-      <Link className="text-[var(--blue)] underline" to="/how-we-know#mistake-or-unusual">
+      <Link className={LINK} to="/how-we-know#mistake-or-unusual">
         How we tell a mistake from an unusual number
       </Link>
       {' · '}
-      <Link className="text-[var(--blue)] underline" to="/data/survey-unusual-numbers">
+      <Link className={LINK} to="/data/survey-unusual-numbers">
         Every number with this label
       </Link>
     </p>
@@ -135,6 +218,7 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
       <section aria-label={UNUSUAL} className={box}>
         <p className="m-0 max-w-[80ch]">{data.note}</p>
         <FiledNumbers data={data} why="What we could compare" line="border-[var(--line)]" />
+        <Files files={data.files} />
         {links}
       </section>
     );
@@ -146,7 +230,7 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
         {data.places.map((p, i) => (
           <li key={`${p.name}${i}`}>
             {p.path ? (
-              <Link className="text-[var(--blue)] underline" to={`${p.path}?year=${year}`}>
+              <Link className={LINK} to={`${p.path}?year=${year}`}>
                 {p.name}
               </Link>
             ) : (
@@ -156,6 +240,7 @@ export function UnusualBox({ data, year }: { data: UnusualNumbers; year: number 
           </li>
         ))}
       </ul>
+      <Files files={data.files} />
       {links}
     </details>
   );
