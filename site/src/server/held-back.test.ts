@@ -6,6 +6,7 @@ import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
+import { filesNamed } from './compared.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
@@ -404,9 +405,30 @@ test('In a box with a range for one number, a number without one points to its r
   assert.deepEqual(describe([read], 'Pettis County')!.numbers[0]!.others, []);
 });
 
+test('Each box names the file behind its numbers, with an address and the office\'s row', async () => {
+  const ellis = (await getCountyDetail('20051', 2004))!.inconsistent!;
+  assert.match(ellis.files[0]!.url!, /^https:.*EAVS_Time_Series/);
+  assert.deepEqual(ellis.files[0]!.rows, ['2004, KS, 2005100000, ELLIS COUNTY']);
+  assert.ok(ellis.files.some((f) => /votes for president/.test(f.name) && f.url));
+  assert.match(ellis.answers!, /registered voters 17,895/);
+  const suffolk = (await getCountyDetail('36103', 2018))!.unusual!;
+  assert.ok(suffolk.files.length && suffolk.numbers.every((n) => n.years!.length >= 5));
+});
+
+test('A state\'s inconsistent totals come with a reason and a file', async () => {
+  const state = (await getStateDetail('MO', 2022))!.inconsistent!;
+  assert.ok(state.reasons.length && state.files.length);
+});
+
+test('A source that the list of errors names keeps its name and address, and our own files are left out', () => {
+  assert.deepEqual(filesNamed('EAVS_Time_Series_2004_2024.xlsx (v2.0); Vermont Secretary of State, Turnout, https://example.org/a%20b(2).pdf; answers/assets/corrections.csv'), [
+    { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
+  ]);
+});
+
 test('A summary never rests on an unusual number, and the measure says so', async () => {
   const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
-  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [] };
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [], files: [] };
   const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
