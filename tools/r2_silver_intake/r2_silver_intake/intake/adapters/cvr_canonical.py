@@ -435,6 +435,19 @@ def _detect_delimiter(sample_lines: Sequence[str]) -> str:
     return best_delim
 
 
+_KNOWN_MANUAL_REVIEW_GATES_LOWER: dict[str, tuple[str, str, str]] = {
+    k.lower(): v for k, v in KNOWN_MANUAL_REVIEW_GATES.items()
+}
+_REMAPPABLE_MISLABEL_VERDICTS: frozenset[str] = frozenset({"mislabeled_state", "mislabeled_cycle"})
+_HARD_CVR_QUARANTINE_TOKENS: tuple[str, ...] = (
+    "empty_or_corrupt",
+    "pii",
+    "ocr",
+    "probe_error",
+    "manual",
+)
+
+
 def assert_cvr_source_allowed(
     source_r2_key: str,
     *,
@@ -454,7 +467,9 @@ def assert_cvr_source_allowed(
     """
     if allow_quarantined:
         return
-    gate = lookup_known_mirror_entry(source_r2_key, KNOWN_MANUAL_REVIEW_GATES)
+    gate = lookup_known_mirror_entry(
+        source_r2_key, KNOWN_MANUAL_REVIEW_GATES
+    ) or lookup_known_mirror_entry(source_r2_key.lower(), _KNOWN_MANUAL_REVIEW_GATES_LOWER)
     if gate is not None:
         raise ValueError(f"Refusing manual-review gated key {source_r2_key!r}: {gate[0]}")
     q_entry, remap_dir = lookup_mirror_quarantine_or_remap(source_r2_key)
@@ -468,13 +483,25 @@ def assert_cvr_source_allowed(
             f"Refusing quarantined mirror key {source_r2_key!r}: "
             f"remapped to non-CVR route {remap_dir.remap_route!r}"
         )
+    is_cvr_remapped = remap_dir is not None and (
+        not remap_dir.remap_route or remap_dir.remap_route == "cvr_canonical"
+    )
     if extra_quarantine_keys:
         base_key = strip_part_suffix(source_r2_key)
         extra_reason = extra_quarantine_keys.get(source_r2_key) or extra_quarantine_keys.get(
             base_key
         )
         if extra_reason is not None:
-            raise ValueError(f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}")
+            extra_low = str(extra_reason).strip().lower()
+            is_remappable_extra = (
+                is_cvr_remapped
+                and extra_low in _REMAPPABLE_MISLABEL_VERDICTS
+                and not any(tok in extra_low for tok in _HARD_CVR_QUARANTINE_TOKENS)
+            )
+            if not is_remappable_extra:
+                raise ValueError(
+                    f"Refusing audit-quarantined key {source_r2_key!r}: {extra_reason}"
+                )
     if enforce_license_gate and is_license_restricted(license_class):
         raise ValueError(f"Refusing PII-restricted CVR input {source_r2_key!r}")
     path_block = is_path_hard_blocked(source_r2_key, source_group)
@@ -482,8 +509,10 @@ def assert_cvr_source_allowed(
         raise ValueError(
             f"Refusing hard-blocked PII path CVR input {source_r2_key!r}: {path_block}"
         )
-    ql = (quarantine_reason or "").lower()
-    if "mislabeled_" in ql or "pii_" in ql or "empty_or_corrupt" in ql:
+    ql = (quarantine_reason or "").strip().lower()
+    if any(tok in ql for tok in _HARD_CVR_QUARANTINE_TOKENS):
+        raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")
+    if "mislabeled_" in ql and not (is_cvr_remapped and ql.startswith("mislabeled_")):
         raise ValueError(f"Refusing quarantined CVR input {source_r2_key!r}: {quarantine_reason}")
 
 

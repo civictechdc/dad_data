@@ -113,6 +113,7 @@ from r2_silver_intake.intake.oracle import (
     detect_pii_zip_members,
     extract_election_years,
     lookup_mirror_quarantine_or_remap,
+    strip_part_suffix,
 )
 from r2_silver_intake.intake.pii_policy import (
     check_catalog_record_pii_gate,
@@ -127,7 +128,14 @@ KY_RECAP_TAR_R2_KEY: str = "raw/fetched-tier-bc/tier2_ky/ky_recap_pdfs_2022G_h2b
 ALL_ARCHIVE_KINDS: tuple[str, ...] = ("zip", "xz", "gpkg", "bz2", "ky_tar")
 UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".xz", ".gpkg.gz", ".bz2"})
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
-_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "ocr", "empty_or_corrupt", "probe_error")
+_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = (
+    "pii",
+    "ocr",
+    "empty_or_corrupt",
+    "probe_error",
+    "manual",
+)
+_REMAPPABLE_EXTRA_MISLABELS: frozenset[str] = frozenset({"mislabeled_state", "mislabeled_cycle"})
 _REMAPPABLE_QUARANTINE_ROUTES: frozenset[str] = frozenset(
     {
         "quarantine_mislabel",
@@ -514,12 +522,6 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
 
     route = _clean_str(row.get("route"))
     _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
-    is_remapped_archive = remap_dir is not None and low_rk.endswith(
-        (".zip", ".tar.xz", ".xz", ".gpkg.gz", ".bz2")
-    )
-    if route != "unmapped" and not is_remapped_archive:
-        return None
-
     ext = _clean_str(row.get("declared_ext")).lower()
     if ext not in UNMAPPED_TARGET_EXTS:
         if low_rk.endswith(".gpkg.gz"):
@@ -533,6 +535,13 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
         else:
             return None
 
+    is_remapped_archive = remap_dir is not None and low_rk.endswith(
+        (".zip", ".tar.xz", ".xz", ".gpkg.gz", ".bz2")
+    )
+    is_tabular_xz = route == "tabular" and ext == ".xz"
+    if route != "unmapped" and not is_remapped_archive and not is_tabular_xz:
+        return None
+
     if ext == ".zip":
         return "zip"
     if ext == ".xz":
@@ -542,6 +551,40 @@ def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
     if ext == ".bz2":
         return "bz2"
     return None
+
+
+def _effective_cvr_quarantine_args(
+    rk: str,
+    row: dict[str, Any],
+    extra_quarantine: dict[str, str],
+    remap_dir: RemapDirective | None,
+) -> tuple[str, dict[str, str]]:
+    """Preserve hard-block quarantine reasons while clearing remapped CVR mislabel annotations."""
+    raw_q = _clean_str(row.get("quarantine_reason"))
+    is_cvr_remapped = remap_dir is not None and (
+        not remap_dir.remap_route or remap_dir.remap_route == "cvr_canonical"
+    )
+    if not is_cvr_remapped:
+        return raw_q, extra_quarantine
+    raw_low = raw_q.lower()
+    is_remappable_raw_q = raw_low.startswith("mislabeled_") and not any(
+        tok in raw_low for tok in _HARD_REMAP_BLOCK_TOKENS
+    )
+    eff_q = "" if is_remappable_raw_q else raw_q
+    if not extra_quarantine:
+        return eff_q, extra_quarantine
+    base_key = strip_part_suffix(rk)
+    if rk not in extra_quarantine and base_key not in extra_quarantine:
+        return eff_q, extra_quarantine
+    filtered_extra = dict(extra_quarantine)
+    for key in (rk, base_key):
+        if key in filtered_extra:
+            val_low = str(filtered_extra[key]).strip().lower()
+            if val_low in _REMAPPABLE_EXTRA_MISLABELS and not any(
+                tok in val_low for tok in _HARD_REMAP_BLOCK_TOKENS
+            ):
+                filtered_extra.pop(key, None)
+    return eff_q, filtered_extra
 
 
 def is_archive_row_admissible(
@@ -1251,11 +1294,14 @@ def _process_one_archive(
 
         try:
             if kind == "xz":
+                eff_q_reason, eff_extra_q = _effective_cvr_quarantine_args(
+                    rk, row, extra_quarantine, remap_dir
+                )
                 assert_cvr_source_allowed(
                     rk,
                     license_class=_clean_str(row.get("license_class")) or "open_academic_civic",
-                    quarantine_reason=_clean_str(row.get("quarantine_reason")),
-                    extra_quarantine_keys=extra_quarantine,
+                    quarantine_reason=eff_q_reason,
+                    extra_quarantine_keys=eff_extra_q,
                     enforce_license_gate=enforce_license_gate,
                     source_group=source_group,
                 )
@@ -1284,7 +1330,7 @@ def _process_one_archive(
                         county_or_jurisdiction=remap_county,
                         cycle=cycle,
                         source_trust=source_trust,
-                        extra_quarantine_keys=extra_quarantine,
+                        extra_quarantine_keys=eff_extra_q,
                     )
                     if not other_cvr_df.empty:
                         xz_frames.append(other_cvr_df)
@@ -1455,6 +1501,9 @@ def _process_one_archive(
                     }
 
                 if zip_class == "cvr_zip":
+                    _, eff_extra_q = _effective_cvr_quarantine_args(
+                        rk, row, extra_quarantine, remap_dir
+                    )
                     sib_lookups, sib_ev_meta, sib_manifest_keys = _load_sibling_dominion_manifests(
                         rk,
                         client=client,
@@ -1470,7 +1519,7 @@ def _process_one_archive(
                         county_or_jurisdiction=remap_county,
                         cycle=cycle,
                         source_trust=source_trust,
-                        extra_quarantine_keys=extra_quarantine,
+                        extra_quarantine_keys=eff_extra_q,
                         external_dominion_lookups=sib_lookups,
                         external_election_meta=sib_ev_meta,
                     )

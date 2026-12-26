@@ -787,11 +787,105 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
     assert audit["p0_failure_count"] == 0, audit["p0_failures"]
     assert audit["verdict"] == "PASS"
 
+    # Extra quarantine: Sauk MISLABELED_STATE succeeds; Oakland EMPTY_OR_CORRUPT fails closed.
+    stage_eq = tmp_path / "stage_sauk_eq"
+    cat_eq = run_archive_normalization(
+        [
+            {
+                "r2_key": sauk_key,
+                "sha256": _sha(sauk_zip_bytes),
+                "source_group": "votedatabase_cvr_mirror",
+                "source_trust": "unverified_third_party_mirror",
+                "route": "quarantine_remap_state",
+                "declared_ext": ".zip",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "MISLABELED_STATE",
+                "stored_bytes": len(sauk_zip_bytes),
+            },
+            {
+                "r2_key": oakland_key,
+                "sha256": _sha(oak_zip_bytes),
+                "source_group": "votedatabase_cvr_mirror",
+                "source_trust": "unverified_third_party_mirror",
+                "route": "quarantine_remap_cycle",
+                "declared_ext": ".zip",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": len(oak_zip_bytes),
+            },
+        ],
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_eq,
+        kinds=("zip",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+        extra_quarantine={
+            sauk_key: "MISLABELED_STATE",
+            oakland_key: "EMPTY_OR_CORRUPT",
+        },
+    )
+    assert cat_eq["summary"]["archives_processed"] == 1
+    assert cat_eq["summary"]["archives_skipped"] == 1
+    eq_pqs = list((stage_eq / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
+    assert len(eq_pqs) == 1
+    assert set(pd.read_parquet(eq_pqs[0])["source_r2_key"]) == {sauk_key}
+
 
 def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
     tmp_path: Path,
 ) -> None:
     """WY Dem .tar.xz routes 04/ballots.json -> real parse_wy_dem_ballots_json & skips ._*."""
+    wy_live_key = (
+        "raw/fetched-tier-bc/tier21c_cvr_in_counties/wy/cvr_rcv_mirror/"
+        "rcv_report_WY_dem_2020_04.tar.xz"
+    )
+    assert (
+        classify_catalog_row_kind(
+            {
+                "r2_key": wy_live_key,
+                "route": "tabular",
+                "declared_ext": ".xz",
+                "detected_format": "csv",
+            }
+        )
+        == "xz"
+    )
+    assert (
+        classify_catalog_row_kind(
+            {
+                "r2_key": "raw/fetched-tier-bc/other/results.csv",
+                "route": "tabular",
+                "declared_ext": ".csv",
+                "detected_format": "csv",
+            }
+        )
+        is None
+    )
+    assert (
+        classify_catalog_row_kind(
+            {
+                "r2_key": wy_live_key,
+                "route": "quarantine_pii_restricted",
+                "declared_ext": ".xz",
+                "detected_format": "csv",
+            }
+        )
+        is None
+    )
+    assert (
+        classify_catalog_row_kind(
+            {
+                "r2_key": wy_live_key,
+                "route": "skip_empty",
+                "declared_ext": ".xz",
+                "detected_format": "csv",
+            }
+        )
+        is None
+    )
+
     wy_key = "raw/fetched-tier-bc/wy/cvr_rcv_mirror/rcv_report_WY_dem_2020_04.tar.xz"
     ballots_payload = json.dumps(
         {
@@ -825,8 +919,9 @@ def test_archives_wy_dem_tar_xz_ballots_json_and_appledouble_skip(
                 "sha256": _sha(tar_bytes),
                 "source_group": "cvr_rcv_mirror",
                 "source_trust": "unverified_third_party_mirror",
-                "route": "unmapped",
+                "route": "tabular",
                 "declared_ext": ".xz",
+                "detected_format": "csv",
                 "license_class": "open_academic_civic",
                 "quarantine_reason": "",
                 "stored_bytes": len(tar_bytes),
@@ -1271,3 +1366,95 @@ def test_json_rescues_main_admits_quarantine_remap_routes_and_joins_multi_remaps
     assert joined["remapped_from_r2_key"] == "raw/a/file1.json; raw/b/file2.json"
     assert joined["remap_reason"] == "raw/a/file1.json: remap one; raw/b/file2.json: remap two"
     assert len(joined["remapped_inputs"]) == 2
+
+
+def test_archives_tar_xz_s1_remap_mislabel_admitted_and_corrupt_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S1-remapped .tar.xz admits MISLABELED_STATE and blocks EMPTY_OR_CORRUPT."""
+    import r2_silver_intake.cli.normalize_r2_archives as nra
+    import r2_silver_intake.intake.adapters.cvr_canonical as cvr_mod
+
+    tar_key = "raw/fetched-tier-bc/me/rcv_report_ME_2022_remap.tar.xz"
+    rd = RemapDirective(
+        r2_key=tar_key,
+        remap_state="AK",
+        remap_county="Statewide",
+        remap_cycle="2022G",
+        remap_route="cvr_canonical",
+        reason="synthetic S1 remap test for tar.xz",
+        remapped_from_r2_key=tar_key,
+    )
+    orig_nra_lookup = nra.lookup_mirror_quarantine_or_remap
+    orig_cvr_lookup = cvr_mod.lookup_mirror_quarantine_or_remap
+
+    def _patched_nra(k: str) -> Any:
+        if k == tar_key:
+            return (None, rd)
+        return orig_nra_lookup(k)
+
+    def _patched_cvr(k: str) -> Any:
+        if k == tar_key:
+            return (None, rd)
+        return orig_cvr_lookup(k)
+
+    monkeypatch.setattr(nra, "lookup_mirror_quarantine_or_remap", _patched_nra)
+    monkeypatch.setattr(cvr_mod, "lookup_mirror_quarantine_or_remap", _patched_cvr)
+
+    toi_bytes = (
+        "# TITLE: Senate Race\n# ALTERNATIVE NAME 1: Alice\n# ALTERNATIVE NAME 2: Bob\n3: 1, 2\n"
+    ).encode("utf-8")
+    tar_path = tmp_path / "rcv_report_ME_2022_remap.tar.xz"
+    with tarfile.open(tar_path, "w:xz") as tf:
+        ti = tarfile.TarInfo(name="race.toi")
+        ti.size = len(toi_bytes)
+        tf.addfile(ti, io.BytesIO(toi_bytes))
+    tar_bytes = tar_path.read_bytes()
+
+    row_mislabel = {
+        "r2_key": tar_key,
+        "sha256": _sha(tar_bytes),
+        "source_group": "cvr_rcv_mirror",
+        "source_trust": "unverified_third_party_mirror",
+        "route": "quarantine_remap_state",
+        "declared_ext": ".xz",
+        "license_class": "open_academic_civic",
+        "quarantine_reason": "MISLABELED_STATE",
+        "stored_bytes": len(tar_bytes),
+    }
+
+    stage_ok = tmp_path / "stage_tar_ok"
+    cat_ok = run_archive_normalization(
+        [row_mislabel],
+        client=_MemR2Client({tar_key: tar_bytes}),  # type: ignore[arg-type]
+        stage_dir=stage_ok,
+        kinds=("xz",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+        extra_quarantine={tar_key: "MISLABELED_STATE"},
+    )
+    assert cat_ok["summary"]["archives_processed"] == 1
+    pqs = list((stage_ok / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
+    assert len(pqs) == 1
+    df_tar = pd.read_parquet(pqs[0])
+    assert set(df_tar["jurisdiction_name"]) == {"Statewide, AK"}
+    assert set(df_tar["election_label"]) == {"2022G"}
+
+    stage_bad = tmp_path / "stage_tar_bad"
+    cat_bad = run_archive_normalization(
+        [row_mislabel],
+        client=_MemR2Client({tar_key: tar_bytes}),  # type: ignore[arg-type]
+        stage_dir=stage_bad,
+        kinds=("xz",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+        extra_quarantine={tar_key: "EMPTY_OR_CORRUPT"},
+    )
+    assert cat_bad["summary"]["archives_processed"] == 0
+    assert cat_bad["summary"]["archives_skipped"] == 1
+    assert list((stage_bad / "silver" / "v1" / "cvr_canonical").glob("*.parquet")) == []
