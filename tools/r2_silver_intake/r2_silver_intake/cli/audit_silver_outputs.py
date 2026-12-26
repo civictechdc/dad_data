@@ -52,9 +52,15 @@ from r2_silver_intake.intake.adapters.tabular import (
     subtotal_row_mask,
 )
 from r2_silver_intake.intake.oracle import (
+    KNOWN_DUPLICATE_MIRROR_KEYS,
+    KNOWN_ENCRYPTED_ARCHIVE_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
+    RemapDirective,
     check_geo_state_consistency,
+    lookup_known_encrypted_archive_entry,
+    lookup_known_mirror_entry,
+    lookup_mirror_quarantine_or_remap,
 )
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
@@ -111,6 +117,9 @@ INVARIANT_SPECS: tuple[tuple[str, str, str], ...] = (
 
 _PRIVATE_HARD_BLOCK_VERDICTS: frozenset[str] = frozenset(
     {"MISLABELED_STATE", "MISLABELED_CYCLE", "EMPTY_OR_CORRUPT"}
+)
+_EXTRA_QUARANTINE_HARD_BLOCK_VERDICTS_PUBLIC: frozenset[str] = frozenset(
+    {"EMPTY_OR_CORRUPT", "PII_FOUND", "PII_REVIEW_REQUIRED", "OCR_REQUIRED"}
 )
 _US_STATE_TERR_ABBRS = frozenset(
     {
@@ -305,6 +314,7 @@ class ParquetInspectContext:
     allow_null_geom: bool
     allow_json_blob: bool
     rng: random.Random
+    strict_receipt_context: bool = False
     p0_failures: list[dict[str, Any]] = field(default_factory=list)
     p1_warnings: list[dict[str, Any]] = field(default_factory=list)
     slices: dict[str, list[dict[str, Any]]] = field(
@@ -510,6 +520,111 @@ def _load_receipt_payload(
         )
         return None, emitted_private_leak
     return receipt, emitted_private_leak
+
+
+def _has_nonempty_str_map(val: Any) -> bool:
+    """Return True iff ``val`` is a Mapping with >=1 non-empty string key AND value."""
+    return isinstance(val, Mapping) and any(
+        isinstance(k, str) and bool(k.strip()) and isinstance(v, str) and bool(v.strip())
+        for k, v in val.items()
+    )
+
+
+def _has_nonempty_derived_from(val: Any) -> bool:
+    """Return True iff ``val`` carries >=1 non-empty string lineage reference."""
+    if isinstance(val, str):
+        return bool(val.strip())
+    if isinstance(val, (list, tuple)):
+        return any(isinstance(item, str) and bool(item.strip()) for item in val)
+    if isinstance(val, Mapping):
+        return _has_nonempty_str_map(val)
+    return False
+
+
+_CONTROL_PLANE_INDEX_FILENAMES: frozenset[str] = frozenset(
+    {
+        "_derived_index.parquet",
+        "_path_index.parquet",
+    }
+)
+
+
+def _is_cluster_index_filename(rel: str) -> bool:
+    rel_name = Path(rel).name
+    return rel_name.startswith("_") and rel_name.endswith("_cluster_index.parquet")
+
+
+def _requires_documented_provenance_for_rel(rel: str) -> bool:
+    """Enforce Gate 2 on all Parquets (including cluster indexes & arbitrary ``_*.parquet``).
+
+    Only explicit control-plane index filenames (``_derived_index.parquet``,
+    ``_path_index.parquet``) are exempted.
+    """
+    return Path(rel).name not in _CONTROL_PLANE_INDEX_FILENAMES
+
+
+def _verified_s1_remap_directive(
+    r2_key: str,
+    receipt: Mapping[str, Any] | None,
+    overrides: Sequence[IntakeOverride],
+) -> RemapDirective | None:
+    """Return an audited S1 ``RemapDirective`` ONLY when sibling receipt documents remap lineage."""
+    if not r2_key or not isinstance(receipt, Mapping):
+        return None
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(r2_key, overrides=overrides)
+    if q_entry is not None or remap_dir is None:
+        return None
+
+    em = receipt.get("extra_meta") if isinstance(receipt.get("extra_meta"), Mapping) else {}
+    target_keys = {k for k in (r2_key, remap_dir.remapped_from_r2_key) if k}
+
+    remapped_from = str(
+        em.get("remapped_from_r2_key") or receipt.get("remapped_from_r2_key") or ""
+    ).strip()
+    remap_reason = str(receipt.get("remap_reason") or em.get("remap_reason") or "").strip()
+    if remapped_from and remap_reason:
+        from_tokens = {tok.strip() for tok in remapped_from.split(";") if tok.strip()}
+        if remapped_from in target_keys or bool(from_tokens & target_keys):
+            return remap_dir
+
+    remapped_inputs = em.get("remapped_inputs")
+    if isinstance(remapped_inputs, Sequence) and not isinstance(remapped_inputs, (str, bytes)):
+        for item in remapped_inputs:
+            if not isinstance(item, Mapping):
+                continue
+            item_from = str(item.get("remapped_from_r2_key") or "").strip()
+            item_rk = str(item.get("r2_key") or "").strip()
+            item_reason = str(item.get("remap_reason") or "").strip()
+            if item_reason and (item_from in target_keys or item_rk in target_keys):
+                return remap_dir
+
+    return None
+
+
+def _is_verified_la_vsap_codebook_receipt(
+    r2_key: str,
+    receipt: Mapping[str, Any] | None,
+) -> bool:
+    """Return True iff LA VSAP ``la.csv.gz`` carries verified CandidateCodes codebook provenance."""
+    if not r2_key or not isinstance(receipt, Mapping):
+        return False
+    if lookup_known_mirror_entry(r2_key, KNOWN_MANUAL_REVIEW_GATES) is not None:
+        return False
+    known = lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+    if known is None or known[0] != "UNMAPPED_VSAP_CODEBOOK":
+        return False
+
+    em = receipt.get("extra_meta")
+    raw_shas = receipt.get("raw_sha256")
+    if not isinstance(em, Mapping) or not isinstance(raw_shas, Mapping):
+        return False
+    cb_key = str(em.get("la_vsap_codebook_r2_key") or "").strip()
+    cb_sha = str(em.get("la_vsap_codebook_sha256") or "").strip()
+    if not cb_key or "candidatecodes" not in cb_key.lower():
+        return False
+    if not _SHA256_LOWER_HEX_RE.match(cb_sha):
+        return False
+    return str(raw_shas.get(cb_key) or "").strip() == cb_sha
 
 
 def _validate_receipt_payload(
@@ -719,9 +834,9 @@ def _validate_receipt_payload(
             )
 
     # Gate 2 fail-closed documented provenance completeness (public, private, derived & indexes).
-    rel_name = Path(rel).name
-    is_cluster_index = rel_name.endswith("_cluster_index.parquet")
-    if not rel_name.startswith("_") or is_cluster_index:
+    # Never exempt arbitrary `_*.parquet` filenames (e.g., `tabular/_helper.parquet`).
+    is_cluster_index = _is_cluster_index_filename(rel)
+    if _requires_documented_provenance_for_rel(rel):
         missing_prov: list[str] = []
         if require_documented_provenance:
             raw_source_urls = receipt.get("source_urls")
@@ -737,17 +852,9 @@ def _validate_receipt_payload(
             raw_sha_val = receipt.get("raw_sha256")
             raw_in_sha_val = receipt.get("raw_input_sha256")
             em_keys = em.get("source_r2_keys")
+            em_single_key = em.get("source_r2_key")
             has_derived_from = any(
-                (isinstance(v, str) and bool(v.strip()))
-                or (isinstance(v, Mapping) and bool(v))
-                or (
-                    isinstance(v, (list, tuple))
-                    and any(
-                        (isinstance(item, str) and bool(item.strip()))
-                        or (not isinstance(item, str) and bool(item))
-                        for item in v
-                    )
-                )
+                _has_nonempty_derived_from(v)
                 for v in (receipt.get("derived_from"), em.get("derived_from"))
             )
             has_cluster_catalog_ref = is_cluster_index and any(
@@ -756,19 +863,18 @@ def _validate_receipt_payload(
                 for u in clean_source_urls
             )
             has_raw_lineage = (
-                (isinstance(raw_sha_val, Mapping) and bool(raw_sha_val))
+                _has_nonempty_str_map(raw_sha_val)
                 or (isinstance(raw_sha_val, str) and bool(raw_sha_val.strip()))
-                or (isinstance(raw_in_sha_val, Mapping) and bool(raw_in_sha_val))
+                or _has_nonempty_str_map(raw_in_sha_val)
                 or (isinstance(raw_in_sha_val, str) and bool(raw_in_sha_val.strip()))
-                or bool(str(em.get("source_r2_key") or "").strip())
+                or (isinstance(em_single_key, str) and bool(em_single_key.strip()))
                 or (
                     isinstance(em_keys, (list, tuple))
                     and any(isinstance(k, str) and bool(k.strip()) for k in em_keys)
                 )
                 or has_derived_from
                 or has_cluster_catalog_ref
-                or bool(str(receipt.get("promoted_from_enclave_sha256") or "").strip())
-                or bool(str(em.get("promoted_from_enclave_sha256") or "").strip())
+                or _has_valid_promoted_enclave_sha256(receipt)
             )
             if not has_raw_lineage:
                 missing_prov.append("raw_lineage")
@@ -831,9 +937,15 @@ def _audit_parquet_receipt(
     parquet_source_keys: set[str],
     overrides: Sequence[IntakeOverride],
     p0_failures: list[dict[str, Any]],
-    require_documented_provenance: bool = True,
+    require_documented_provenance: bool | None = None,
 ) -> None:
     """Compatibility wrapper for direct receipt audit callers."""
+    check_prov_fields = (
+        True if require_documented_provenance is None else bool(require_documented_provenance)
+    )
+    require_receipt_for_prov = (require_documented_provenance is True) or (
+        require_receipts and check_prov_fields
+    )
     receipt, emitted_private_leak = _load_receipt_payload(
         rel=rel,
         pq_path=pq_path,
@@ -854,7 +966,15 @@ def _audit_parquet_receipt(
             family=_resolve_family(rel),
             p0_failures=p0_failures,
             p1_warnings=dummy_p1,
-            require_documented_provenance=require_documented_provenance,
+            require_documented_provenance=check_prov_fields,
+        )
+    elif require_receipt_for_prov and _requires_documented_provenance_for_rel(rel):
+        p0_failures.append(
+            {
+                "gate": "receipt_missing_documented_provenance",
+                "file": rel,
+                "missing": ["receipt_file"],
+            }
         )
 
 
@@ -1117,8 +1237,14 @@ def _check_cvr_family(ctx: ParquetInspectContext) -> None:
                 if (j_up, rk_s) in seen_state_pairs:
                     continue
                 seen_state_pairs.add((j_up, rk_s))
+                remap_dir = _verified_s1_remap_directive(rk_s, ctx.receipt, ctx.overrides)
+                remapped_state = (remap_dir.remap_state or "") if remap_dir is not None else ""
                 mismatch = check_geo_state_consistency(
-                    rk_s, j_up, valid_states=_US_STATE_TERR_ABBRS
+                    rk_s,
+                    j_up,
+                    valid_states=_US_STATE_TERR_ABBRS,
+                    remapped_state=remapped_state,
+                    overrides=ctx.overrides if remap_dir is not None else (),
                 )
                 if mismatch is not None:
                     cross_state_hits.append(mismatch)
@@ -1306,7 +1432,13 @@ def _check_geojson_family(ctx: ParquetInspectContext) -> None:
         if bbox_src_col is not None:
             for rk_val, sub_df in bbox_df.groupby(bbox_src_col, dropna=False):
                 rk_s = "" if pd.isna(rk_val) else str(rk_val)
-                bb_res = validate_state_bbox(sub_df, state_abbr=_infer_state_abbr(rk_s))
+                remap_dir = _verified_s1_remap_directive(rk_s, ctx.receipt, ctx.overrides)
+                state_abbr = (
+                    remap_dir.remap_state.strip().upper()
+                    if (remap_dir is not None and remap_dir.remap_state)
+                    else _infer_state_abbr(rk_s)
+                )
+                bb_res = validate_state_bbox(sub_df, state_abbr=state_abbr)
                 _record_bbox_result(ctx, rk_s, bb_res)
         else:
             bb_res = validate_state_bbox(bbox_df, state_abbr="")
@@ -1417,11 +1549,25 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
     )
 
     row0_source_group = str(row0.get("_source_group") or "").strip().lower()
+    receipt_legiscan = any(
+        k.lower().startswith("raw/fetched-tier-bc/legiscan") or "/legiscan/" in k.lower()
+        for k in ctx.receipt_keys
+    )
+    key_legiscan = (
+        ctx.pii_r2_key.lower().startswith("raw/fetched-tier-bc/legiscan")
+        or "/legiscan/" in ctx.pii_r2_key.lower()
+    )
     is_legiscan = (
-        "legiscan" in ctx.pii_r2_key.lower()
-        or ctx.source_group.lower() == "legiscan"
-        or row0_source_group == "legiscan"
-        or "arch_tab_legiscan" in ctx.rel.lower()
+        ctx.source_group.lower() == "legiscan"
+        or receipt_legiscan
+        or "legiscan" in ctx.rel.lower()
+        or (ctx.receipt is None and key_legiscan)
+        or (
+            not ctx.strict_receipt_context
+            and ctx.receipt is None
+            and not ctx.keys_present
+            and row0_source_group == "legiscan"
+        )
     )
     if not ctx.allow_json_blob and not is_legiscan:
         if ctx.num_rows == 1:
@@ -1824,11 +1970,12 @@ def _inspect_one_parquet(
     visibility: AuditVisibility,
     require_receipts: bool,
     blocked_keys: set[str],
+    hard_blocked_extra_keys: set[str],
     restricted_keys: set[str],
     ext_mismatch_keys: set[str],
     overrides: Sequence[IntakeOverride],
     seed: int,
-    require_documented_provenance: bool = True,
+    require_documented_provenance: bool | None = None,
 ) -> dict[str, Any]:
     """Run all file-level rules on one Parquet using O(1) metadata + 5-row peek."""
     rel = pq_path.relative_to(silver_root).as_posix()
@@ -1840,6 +1987,12 @@ def _inspect_one_parquet(
     data_cols = [c for c in col_names if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
     p0_failures: list[dict[str, Any]] = []
     p1_warnings: list[dict[str, Any]] = []
+    check_prov_fields = (
+        True if require_documented_provenance is None else bool(require_documented_provenance)
+    )
+    require_receipt_for_prov = (require_documented_provenance is True) or (
+        require_receipts and check_prov_fields
+    )
 
     src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
     keys_present: set[str] = set()
@@ -1869,7 +2022,7 @@ def _inspect_one_parquet(
             family=family,
             p0_failures=p0_failures,
             p1_warnings=p1_warnings,
-            require_documented_provenance=require_documented_provenance,
+            require_documented_provenance=check_prov_fields,
         )
         receipt_keys = _collect_receipt_source_keys(receipt, keys_present)
         em = receipt.get("extra_meta") if isinstance(receipt.get("extra_meta"), Mapping) else {}
@@ -1878,6 +2031,14 @@ def _inspect_one_parquet(
         if isinstance(raw_shas, Mapping) and raw_shas:
             digest_src = "|".join(sorted(f"{k}:{v}" for k, v in raw_shas.items() if v))
             raw_sha_digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
+    elif require_receipt_for_prov and _requires_documented_provenance_for_rel(rel):
+        p0_failures.append(
+            {
+                "gate": "receipt_missing_documented_provenance",
+                "file": rel,
+                "missing": ["receipt_file"],
+            }
+        )
 
     pii_r2_key = (
         sorted(keys_present)[0] if keys_present else (receipt_keys[0] if receipt_keys else "")
@@ -1908,12 +2069,17 @@ def _inspect_one_parquet(
         allow_null_geom=allow_null_geom,
         allow_json_blob=allow_json_blob,
         rng=file_rng,
+        strict_receipt_context=bool(
+            receipt is not None or require_receipts or require_receipt_for_prov
+        ),
         p0_failures=p0_failures,
         p1_warnings=p1_warnings,
     )
 
     schema_hash = canonical_header_sig(data_cols)
-    is_meta_index = pq_path.name.startswith("_")
+    is_meta_index = (
+        _is_cluster_index_filename(rel) or pq_path.name in _CONTROL_PLANE_INDEX_FILENAMES
+    )
     is_shard = bool(_SHARD_NAME_RE.match(pq_path.name))
 
     if num_rows == 0:
@@ -1971,7 +2137,23 @@ def _inspect_one_parquet(
 
     all_key_set = set(all_keys)
     if all_key_set:
-        leaked_q = sorted(all_key_set & blocked_keys)
+        blocked_candidates = sorted(
+            (all_key_set & blocked_keys)
+            | {rk for rk in all_key_set if lookup_known_encrypted_archive_entry(rk) is not None}
+        )
+        leaked_q = [
+            rk
+            for rk in blocked_candidates
+            if not (
+                rk not in hard_blocked_extra_keys
+                and lookup_known_mirror_entry(rk, KNOWN_DUPLICATE_MIRROR_KEYS) is None
+                and lookup_known_encrypted_archive_entry(rk) is None
+                and (
+                    _verified_s1_remap_directive(rk, receipt, overrides) is not None
+                    or _is_verified_la_vsap_codebook_receipt(rk, receipt)
+                )
+            )
+        ]
         if leaked_q:
             ctx.p0_failures.append(
                 {
@@ -2119,7 +2301,7 @@ def audit_silver_directory(
     seed: int = 42,
     visibility: AuditVisibility = "public",
     require_receipts: bool = False,
-    require_documented_provenance: bool = True,
+    require_documented_provenance: bool | None = None,
     workers: int = 8,
 ) -> dict[str, Any]:
     """Run all 8 fail-closed invariant rules + stratified blind sample in parallel."""
@@ -2131,14 +2313,30 @@ def audit_silver_directory(
     if visibility == "public":
         blocked_keys = (
             set(KNOWN_MISLABELED_MIRROR_KEYS)
+            | set(KNOWN_DUPLICATE_MIRROR_KEYS)
+            | set(KNOWN_ENCRYPTED_ARCHIVE_KEYS)
             | set(KNOWN_MANUAL_REVIEW_GATES)
             | set(extra_quarantine_map.keys())
         )
-    else:
-        blocked_keys = set(KNOWN_MISLABELED_MIRROR_KEYS) | {
+        hard_blocked_extra_keys = {
             rk
             for rk, verdict in extra_quarantine_map.items()
-            if verdict in _PRIVATE_HARD_BLOCK_VERDICTS
+            if verdict in _EXTRA_QUARANTINE_HARD_BLOCK_VERDICTS_PUBLIC
+            or verdict not in ("MISLABELED_STATE", "MISLABELED_CYCLE")
+        }
+    else:
+        blocked_keys = (
+            set(KNOWN_MISLABELED_MIRROR_KEYS)
+            | set(KNOWN_DUPLICATE_MIRROR_KEYS)
+            | set(KNOWN_ENCRYPTED_ARCHIVE_KEYS)
+            | {
+                rk
+                for rk, verdict in extra_quarantine_map.items()
+                if verdict in _PRIVATE_HARD_BLOCK_VERDICTS
+            }
+        )
+        hard_blocked_extra_keys = {
+            rk for rk, verdict in extra_quarantine_map.items() if verdict == "EMPTY_OR_CORRUPT"
         }
 
     p0_failures: list[dict[str, Any]] = []
@@ -2178,6 +2376,7 @@ def audit_silver_directory(
             visibility=visibility,
             require_receipts=require_receipts,
             blocked_keys=blocked_keys,
+            hard_blocked_extra_keys=hard_blocked_extra_keys,
             restricted_keys=restricted_keys,
             ext_mismatch_keys=ext_mismatch_keys,
             overrides=overrides,

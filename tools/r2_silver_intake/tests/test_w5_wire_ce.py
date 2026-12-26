@@ -220,10 +220,8 @@ def test_miami_dade_corrupt_member1_zeroed_prefix_rescue_and_fail_closed_control
         require_receipts=True,
         require_documented_provenance=True,
     )
-    non_quarantine_p0 = [
-        f for f in audit["p0_failures"] if f.get("gate") != "mislabel_or_manual_quarantine_leak"
-    ]
-    assert non_quarantine_p0 == []
+    assert audit["p0_failure_count"] == 0, audit["p0_failures"]
+    assert audit["verdict"] == "PASS"
 
     # Negative control 1: ALL members corrupt (0 intact members) -> MUST fail closed!
     all_bad_buf = io.BytesIO()
@@ -411,12 +409,8 @@ def test_la_vsap_codebook_download_join_and_sibling_provenance(tmp_path: Path) -
         require_receipts=True,
         require_documented_provenance=True,
     )
-    # Zero provenance, receipt, schema, or CVR hygiene failures (audit_silver_outputs
-    # quarantine gate exemption for LA VSAP / S1 remaps lands on sibling branch).
-    non_quarantine_p0 = [
-        f for f in audit["p0_failures"] if f.get("gate") != "mislabel_or_manual_quarantine_leak"
-    ]
-    assert non_quarantine_p0 == []
+    assert audit["p0_failure_count"] == 0, audit["p0_failures"]
+    assert audit["verdict"] == "PASS"
 
     # Test 2: single-file (non-.partNNN) LA VSAP row passed with --r2-keys-file allowlist!
     single_row = {
@@ -517,10 +511,8 @@ def test_s1_remap_directive_admitted_and_unremapped_controls_blocked(tmp_path: P
         require_receipts=True,
         require_documented_provenance=True,
     )
-    non_quarantine_p0 = [
-        f for f in audit["p0_failures"] if f.get("gate") != "mislabel_or_manual_quarantine_leak"
-    ]
-    assert non_quarantine_p0 == []
+    assert audit["p0_failure_count"] == 0, audit["p0_failures"]
+    assert audit["verdict"] == "PASS"
 
 
 def _make_nc_provisional_tsv_text(n_rows: int = 40) -> str:

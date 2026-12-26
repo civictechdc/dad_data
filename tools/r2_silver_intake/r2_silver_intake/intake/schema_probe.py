@@ -1148,7 +1148,7 @@ def probe_manifest_entries(
             except json.JSONDecodeError:
                 continue
             ck = (str(obj.get("r2_key") or ""), str(obj.get("sha256") or ""))
-            if ck[0] and obj.get("detected_format") != "probe_error":
+            if ck[0] and obj.get("detected_format") not in ("probe_error", "skipped"):
                 cached_by_key_sha[ck] = obj
 
     to_fetch: list[tuple[int, str, str, str, str, str, int, int]] = []

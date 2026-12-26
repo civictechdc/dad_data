@@ -234,14 +234,17 @@ def test_registry_odcs_gpkg_fvap_json_split_and_clearballot_sidecars() -> None:
         == "quarantine_pii_restricted"
     )
 
-    # Priority 80: GeoPackage (.gpkg / .gpkg.gz) -> geojson
+    # Priority 80: GeoPackage (.gpkg / .gpkg.gz) -> geojson (never corrupt binary/gzip!)
     assert (
         route_probe_record({"r2_key": "raw/wi/WI_precincts.gpkg.gz", "detected_format": "gpkg"})
         == "geojson"
     )
     assert (
-        route_probe_record({"r2_key": "raw/ak/aleutians.gpkg", "detected_format": "binary"})
+        route_probe_record({"r2_key": "raw/ak/aleutians.gpkg", "detected_format": "sqlite"})
         == "geojson"
+    )
+    assert (
+        route_probe_record({"r2_key": "raw/ak/aleutians.gpkg", "detected_format": ""}) == "geojson"
     )
 
     # Priority 90 (json_enr) vs Priority 95 (json_tabular)
@@ -1097,10 +1100,14 @@ def test_review_finding4_gpkg_magic_and_route_guards() -> None:
     assert sniff_magic_format(b"<html><body>WAF</body></html>", "raw/wi/waf.gpkg") == "html"
     assert sniff_magic_format(b"\x1f\x8b\x08\x00truncated", "raw/wi/broken.gpkg.gz") == "gzip"
 
-    # Non-GIS detected_format with .gpkg extension MUST NOT route to geojson
-    for bad_fmt in ("html", "probe_error", "control"):
+    # Corrupt/truncated/non-GIS detected_format with .gpkg(.gz) MUST NOT route to geojson
+    for bad_fmt in ("binary", "gzip", "html", "probe_error", "control"):
         assert (
             route_probe_record({"r2_key": "raw/wi/layer.gpkg", "detected_format": bad_fmt})
+            == "unmapped"
+        ), bad_fmt
+        assert (
+            route_probe_record({"r2_key": "raw/wi/layer.gpkg.gz", "detected_format": bad_fmt})
             == "unmapped"
         ), bad_fmt
 
@@ -1201,3 +1208,614 @@ def test_review_finding5_recompute_reprobes_skipped_s1_remap_rows(tmp_path: Path
     assert json.loads(df_out.loc[erie_key, "columns_json"]) != []
     assert df_out.loc[dup_key, "route"] == "quarantine_mislabel"
     assert df_out.loc[probed_key, "route"] == "tabular"
+
+
+# ---------------------------------------------------------------------------
+# 6. Fix-Forward Router, PII Policy, Checkpoint & Audit Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_ff_middle_dot_part_archives_and_parties_sidecar() -> None:
+    # Middle-dot multi-part archives route to skip_ballot_image_parts at Priority 50.
+    for part_key in (
+        "raw/tier21/tigerweb_sldl_2026_national.part01.geojson.gz",
+        "raw/tier21/tx_bexar_2026_official_results_and_audits.part00.tar.gz",
+        "raw/tier4/ballot_images.zip.part000",
+        "raw/tier4/ballot_images.zip.parts.json",
+    ):
+        assert (
+            route_probe_record({"r2_key": part_key, "detected_format": "geojson"})
+            == "skip_ballot_image_parts"
+        ), part_key
+
+    # ClearBallot *.parties.csv.gz MUST NOT match skip_ballot_image_parts!
+    assert (
+        route_probe_record(
+            {
+                "r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/Wasco.parties.csv.gz",
+                "detected_format": "csv",
+            }
+        )
+        == "tabular"
+    )
+
+
+def test_ff_residual_mobile_num_and_candidate_suffix_fail_closed() -> None:
+    # e_mobile_num / f_mobile_num / m_mobile_num MUST fail closed!
+    for bad_mobile in ("e_mobile_num", "f_mobile_num", "m_mobile_num", "ep_mobile_num"):
+        pol = classify_pii_columns(["FIPS", bad_mobile], r2_key="raw/cdc/SVI_2022_US_county.csv")
+        assert pol["admissible"] is False, f"expected blocked for {bad_mobile}: {pol}"
+
+    # mobile_home_num / mobile_homes_num MUST still be admitted as benign!
+    for ok_mh in ("mobile_home_num", "mobile_homes_num", "num_mobile_homes"):
+        pol_ok = classify_pii_columns(["FIPS", ok_mh], r2_key="raw/census/housing.csv")
+        assert pol_ok["admissible"] is True, f"expected benign for {ok_mh}: {pol_ok}"
+        sanitize_dataframe_for_silver(pd.DataFrame({"FIPS": ["01001"], ok_mh: [12]}), pol_ok)
+
+    # candidate_first_name_{addr,street,signature,mail,res,home} MUST fail closed in BOTH
+    # detect_pii_columns (registry.py) and classify_pii_columns (pii_policy.py)!
+    for bad_cand in (
+        "candidate_first_name_addr",
+        "candidate_first_name_address",
+        "candidate_first_name_street",
+        "candidate_first_name_signature",
+        "candidate_first_name_mail",
+        "candidate_first_name_mailing",
+        "candidate_first_name_res",
+        "candidate_first_name_home",
+    ):
+        assert detect_pii_columns([bad_cand]) == [bad_cand], bad_cand
+        pol_c = classify_pii_columns(["office", bad_cand], r2_key="raw/generic/ballot.csv")
+        assert pol_c["admissible"] is False, f"expected blocked for {bad_cand}: {pol_c}"
+
+    # Legitimate candidate name columns remain allowed.
+    assert detect_pii_columns(["Candidate First Name", "Full Name On Ballot"]) == []
+    pol_good = classify_pii_columns(
+        ["Candidate First Name", "Full Name On Ballot"], r2_key="raw/generic/ballot.csv"
+    )
+    assert pol_good["admissible"] is True
+
+
+def test_ff_schema_catalog_v2_three_false_positive_unlocks_and_negative_controls() -> None:
+    # 1. driver_license_compact on Correlates of State Policy (cspp / correlates_state_policy)
+    cspp_key = "raw/acad/acad_cspp_correlates_state_policy/cspp_june_2021.csv"
+    pol_cspp = classify_pii_columns(["state", "year", "driver_license_compact"], r2_key=cspp_key)
+    assert pol_cspp["admissible"] is True, pol_cspp
+    clean_cspp, _ = sanitize_dataframe_for_silver(
+        pd.DataFrame({"state": ["VA"], "year": [2020], "driver_license_compact": [1]}), pol_cspp
+    )
+    assert len(clean_cspp) == 1
+    # Negative controls: blocked on non-policy dataset, blocked with real PII, dl_num stays blocked
+    assert (
+        classify_pii_columns(["state", "driver_license_compact"], r2_key="raw/generic/people.csv")[
+            "admissible"
+        ]
+        is False
+    )
+    assert (
+        classify_pii_columns(["state", "driver_license_compact", "ssn"], r2_key=cspp_key)[
+            "admissible"
+        ]
+        is False
+    )
+    assert (
+        classify_pii_columns(["state", "driver_license_num"], r2_key=cspp_key)["admissible"]
+        is False
+    )
+
+    # 2. voter_reg (exact) on aggregate precinct election results (dzkgsj / hidden_election_colls)
+    dz_key = "raw/fetched-tier-bc/acad_dataverse_hidden_election_colls/dzkgsj/full_2024.tab"
+    dz_cols = ["GEOID", "county", "PREC_ID1", "G16votes", "voter_reg"]
+    pol_dz = classify_pii_columns(dz_cols, r2_key=dz_key)
+    assert pol_dz["admissible"] is True, pol_dz
+    clean_dz, rename_dz = sanitize_dataframe_for_silver(
+        pd.DataFrame({c: ["1"] for c in dz_cols}), pol_dz
+    )
+    assert rename_dz.get("voter_reg") == "registered_voters_total"
+    assert "registered_voters_total" in clean_dz.columns
+    # Negative controls: voter_reg_num / voter_reg_id / missing vote totals / generic dataset / PII
+    for bad_col in ("voter_reg_num", "voter_reg_id", "voter_reg_date", "ssn", "first_name"):
+        assert classify_pii_columns([*dz_cols, bad_col], r2_key=dz_key)["admissible"] is False, (
+            bad_col
+        )
+    assert classify_pii_columns(["county", "voter_reg"], r2_key=dz_key)["admissible"] is False
+    assert (
+        classify_pii_columns(dz_cols, r2_key="raw/generic/voter_table.csv")["admissible"] is False
+    )
+
+    # 3. cdc_wonder_provisional_county aggregate mortality table
+    cdc_key = (
+        "raw/fetched-tier-bc/local_browser_harvest/cdc_wonder/"
+        "cdc_wonder_provisional_county_2024.csv"
+    )
+    pol_cdc = classify_pii_columns(["County Code", "Year", "Deaths"], r2_key=cdc_key)
+    assert pol_cdc["admissible"] is True, pol_cdc
+    assert (
+        route_probe_record(
+            {
+                "r2_key": cdc_key,
+                "detected_format": "csv",
+                "columns_json": json.dumps(["County Code", "Year", "Deaths"]),
+            }
+        )
+        == "tabular"
+    )
+    # Negative controls: voter provisional files & cdc_wonder with PII stay strictly blocked!
+    for blocked_prov in (
+        "raw/fetched-tier-bc/tier1_nc/nc_provisional/provisional_20241105.txt",
+        "raw/nv/washoe_2026_general_provisional_report.csv",
+        "raw/ne/ne_provisional_data.json",
+        "raw/fl/provisional_ballots_2024.txt",
+    ):
+        assert (
+            classify_pii_columns(["county", "count"], r2_key=blocked_prov)["admissible"] is False
+        ), blocked_prov
+    assert classify_pii_columns(["County", "first_name"], r2_key=cdc_key)["admissible"] is False
+    assert (
+        classify_pii_columns(
+            ["County", "Deaths"],
+            r2_key="raw/local_browser_harvest/cdc_wonder/cdc_wonder_provisional_voter_roll.csv",
+        )["admissible"]
+        is False
+    )
+
+
+def test_ff_checkpoint_excludes_skipped_s1_remap_entries(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.schema_probe import probe_manifest_entries
+
+    erie_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__erie__cvr.csv.gz"
+    sha = "a" * 64
+    ckpt = tmp_path / "prior_checkpoint.jsonl"
+    # Seed prior checkpoint with a stale detected_format="skipped" row for erie_key.
+    ckpt.write_text(
+        json.dumps(
+            _catalog_row(
+                r2_key=erie_key,
+                sha256=sha,
+                declared_ext=".csv.gz",
+                detected_format="skipped",
+                quarantine_reason="MISLABELED_CYCLE",
+                route="quarantine_mislabel",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    fetched: list[str] = []
+    sample_gz = gzip.compress(
+        (
+            "Erie General Election 2020,5.5.12.1,,,,\n"
+            ",President (Vote For=1),President (Vote For=1),,\n"
+            ",Alice,Bob,,\n"
+            ",DEM,REP,,\n"
+            "Cast Vote Record,Tabulator,Batch,Precinct,Ballot Type\n"
+            "1,10,1,P1,Mail\n"
+        ).encode("utf-8")
+    )
+
+    def _fetch(key: str, _nbytes: int) -> bytes:
+        fetched.append(key)
+        return sample_gz
+
+    df, _ = probe_manifest_entries(
+        [{"r2_key": erie_key, "sha256": sha, "bytes": len(sample_gz)}],
+        fetch_sample_fn=_fetch,
+        out_parquet=tmp_path / "catalog.parquet",
+        checkpoint_jsonl=ckpt,
+        min_free_gib=0.1,
+    )
+    assert fetched == [erie_key]
+    assert df.loc[0, "detected_format"] == "csv"
+    assert df.loc[0, "route"] == "cvr_canonical"
+    assert df.loc[0, "vendor_hint"] == "dominion_csv_4row"
+
+
+def test_ff_audit_gate2_provenance_legiscan_and_s1_remap_guards(tmp_path: Path) -> None:
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+
+    # 1. Missing receipt when require_documented_provenance=True -> P0 receipt_file!
+    no_rcp_root = tmp_path / "no_rcp"
+    (no_rcp_root / "tabular").mkdir(parents=True)
+    pd.DataFrame({"county": ["Wake"], "votes": [10]}).to_parquet(
+        no_rcp_root / "tabular" / "t.parquet", index=False
+    )
+    rep_no_rcp = audit_silver_directory(
+        no_rcp_root, require_receipts=False, require_documented_provenance=True
+    )
+    assert rep_no_rcp["verdict"] == "FAIL"
+    assert any(
+        f["gate"] == "receipt_missing_documented_provenance"
+        and f.get("missing") == ["receipt_file"]
+        for f in rep_no_rcp["p0_failures"]
+    ), rep_no_rcp["p0_failures"]
+
+    # 2. Empty/placeholder lineage, source_urls & non-64-hex promoted_from_enclave_sha256 -> P0!
+    bad_lineage_cases = [
+        {"source_urls": [""], "raw_sha256": {"raw/a.csv": "a" * 64}},
+        {"source_urls": ["https://example.gov/a.csv"], "raw_sha256": {"": ""}},
+        {"source_urls": ["https://example.gov/a.csv"], "raw_sha256": {"raw/a.csv": None}},
+        {"source_urls": ["https://example.gov/a.csv"], "raw_input_sha256": {"": ""}},
+        {"source_urls": ["https://example.gov/a.csv"], "raw_input_sha256": {"raw/a.csv": "  "}},
+        {"source_urls": ["https://example.gov/a.csv"], "derived_from": [""]},
+        {
+            "source_urls": ["https://example.gov/a.csv"],
+            "promoted_from_enclave_sha256": "TODO",
+        },
+    ]
+    for idx, rec_payload in enumerate(bad_lineage_cases):
+        case_root = tmp_path / f"bad_lin_{idx}"
+        (case_root / "tabular").mkdir(parents=True)
+        pq_p = case_root / "tabular" / "x.parquet"
+        pd.DataFrame({"county": ["Wake"], "votes": [10]}).to_parquet(pq_p, index=False)
+        Path(f"{pq_p}.sha256.json").write_text(json.dumps(rec_payload), encoding="utf-8")
+        rep = audit_silver_directory(case_root, require_receipts=True)
+        assert any(
+            f["gate"] == "receipt_missing_documented_provenance" for f in rep["p0_failures"]
+        ), (idx, rec_payload, rep["p0_failures"])
+
+    # 3. Hardened is_legiscan: spoofed in-Parquet _source_group="legiscan" with non-LegiScan
+    # receipt MUST fail P0 tabular_oversized_json_blob_row!
+    big_json = json.dumps({"bill": 1, "payload": ["x" * 200 for _ in range(80)]})
+    spoof_root = tmp_path / "spoof_legiscan"
+    (spoof_root / "tabular").mkdir(parents=True)
+    spoof_pq = spoof_root / "tabular" / "spoofed_1row.parquet"
+    pd.DataFrame({"blob": [big_json], "_source_group": ["legiscan"]}).to_parquet(
+        spoof_pq, index=False
+    )
+    Path(f"{spoof_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": ["r2://dad-spicygov-raw/raw/other/spoof.json"],
+                "raw_sha256": {"raw/other/spoof.json": "a" * 64},
+                "extra_meta": {"source_group": "other_source"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_spoof = audit_silver_directory(spoof_root, require_receipts=True)
+    assert any(f["gate"] == "tabular_oversized_json_blob_row" for f in rep_spoof["p0_failures"]), (
+        rep_spoof["p0_failures"]
+    )
+
+    # Verified LegiScan receipt (raw/fetched-tier-bc/legiscan/...) PASSES!
+    leg_root = tmp_path / "verified_legiscan"
+    (leg_root / "tabular").mkdir(parents=True)
+    leg_pq = leg_root / "tabular" / "bills_1row.parquet"
+    pd.DataFrame({"blob": [big_json]}).to_parquet(leg_pq, index=False)
+    Path(f"{leg_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": ["r2://dad-spicygov-raw/raw/fetched-tier-bc/legiscan/2024.json"],
+                "raw_sha256": {"raw/fetched-tier-bc/legiscan/2024.json": "a" * 64},
+                "extra_meta": {"source_group": "legiscan"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_leg = audit_silver_directory(leg_root, require_receipts=True)
+    assert rep_leg["verdict"] == "PASS", rep_leg["p0_failures"]
+
+    # 4. S1 Remap audit pass (with verified remap receipt) vs unreceipted negative control fail!
+    dc_xyz = "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz"
+    s1_ok_root = tmp_path / "s1_ok"
+    (s1_ok_root / "tabular").mkdir(parents=True)
+    s1_pq = s1_ok_root / "tabular" / "mo_gasconade.parquet"
+    pd.DataFrame({"county": ["Gasconade"], "votes": [5], "source_r2_key": [dc_xyz]}).to_parquet(
+        s1_pq, index=False
+    )
+    Path(f"{s1_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": [f"r2://dad-spicygov-raw/{dc_xyz}"],
+                "raw_sha256": {dc_xyz: "a" * 64},
+                "extra_meta": {
+                    "remapped_from_r2_key": dc_xyz,
+                    "remap_reason": "S1 unique-signal remap to MO Gasconade 2024P",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_s1_ok = audit_silver_directory(s1_ok_root, require_receipts=True)
+    assert rep_s1_ok["verdict"] == "PASS", rep_s1_ok["p0_failures"]
+
+    # Unreceipted negative control for dc/xyz.csv.gz MUST fail mislabel_or_manual_quarantine_leak!
+    s1_unrec_root = tmp_path / "s1_unreceipted"
+    (s1_unrec_root / "tabular").mkdir(parents=True)
+    pd.DataFrame({"county": ["Gasconade"], "votes": [5], "source_r2_key": [dc_xyz]}).to_parquet(
+        s1_unrec_root / "tabular" / "planted_bad.parquet", index=False
+    )
+    rep_s1_unrec = audit_silver_directory(s1_unrec_root, require_receipts=False)
+    assert any(
+        f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep_s1_unrec["p0_failures"]
+    ), rep_s1_unrec["p0_failures"]
+
+    # Unremapped duplicate (dc/xyz_csv.csv.gz) even WITH fake remap receipt MUST STILL FAIL!
+    dc_dup = "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz_csv.csv.gz"
+    dup_root = tmp_path / "s1_dup_bad"
+    (dup_root / "tabular").mkdir(parents=True)
+    dup_pq = dup_root / "tabular" / "dup_bad.parquet"
+    pd.DataFrame({"county": ["Gasconade"], "votes": [5], "source_r2_key": [dc_dup]}).to_parquet(
+        dup_pq, index=False
+    )
+    Path(f"{dup_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": [f"r2://dad-spicygov-raw/{dc_dup}"],
+                "raw_sha256": {dc_dup: "a" * 64},
+                "extra_meta": {"remapped_from_r2_key": dc_dup, "remap_reason": "forged"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_dup = audit_silver_directory(dup_root, require_receipts=True)
+    assert any(f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep_dup["p0_failures"]), (
+        rep_dup["p0_failures"]
+    )
+
+    # 5. Rule 6 CVR geo_state_consistency: Sauk->TX passes with remap receipt, fails unreceipted!
+    from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
+
+    sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
+    cvr_row = {
+        "vendor_format": "ess_csv",
+        "source_r2_key": sauk_key,
+        "source_sha256": "b" * 64,
+        "source_trust": "unverified_third_party_mirror",
+        "reconciled_vs_official": False,
+        "jurisdiction_name": "TX",
+        "election_label": "2020G",
+        "precinct_name": "P1",
+        "ballot_type": "Mail",
+        "contest_name": "President",
+        "selection_name": "Alice",
+        "party": "DEM",
+        "is_overvote": False,
+        "is_undervote": False,
+        "is_writein": False,
+        "votes": 50,
+    }
+    cvr_ok_root = tmp_path / "cvr_s1_ok"
+    (cvr_ok_root / "cvr_canonical").mkdir(parents=True)
+    cvr_ok_pq = cvr_ok_root / "cvr_canonical" / "sauk_tx.parquet"
+    pd.DataFrame([cvr_row], columns=list(CVR_CANONICAL_COLUMNS)).to_parquet(cvr_ok_pq, index=False)
+    Path(f"{cvr_ok_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "cvr_canonical",
+                "parser_version": "1.0",
+                "source_urls": [f"r2://dad-spicygov-raw/{sauk_key}"],
+                "raw_sha256": {sauk_key: "b" * 64},
+                "extra_meta": {
+                    "remapped_from_r2_key": sauk_key,
+                    "remap_reason": "S1 remap WI Sauk -> TX Taylor",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_cvr_ok = audit_silver_directory(cvr_ok_root, require_receipts=True)
+    assert rep_cvr_ok["verdict"] == "PASS", rep_cvr_ok["p0_failures"]
+
+    cvr_bad_root = tmp_path / "cvr_s1_unrec"
+    (cvr_bad_root / "cvr_canonical").mkdir(parents=True)
+    pd.DataFrame([cvr_row], columns=list(CVR_CANONICAL_COLUMNS)).to_parquet(
+        cvr_bad_root / "cvr_canonical" / "sauk_unrec.parquet", index=False
+    )
+    rep_cvr_bad = audit_silver_directory(cvr_bad_root, require_receipts=False)
+    bad_gates = {f["gate"] for f in rep_cvr_bad["p0_failures"]}
+    assert {"mislabel_or_manual_quarantine_leak", "cvr_cross_state_misattribution"}.issubset(
+        bad_gates
+    ), rep_cvr_bad["p0_failures"]
+
+    # 6. LA VSAP without verified CandidateCodes codebook receipt MUST still fail P0!
+    la_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/pre2024__los_angeles__la.csv.gz"
+    la_bad_root = tmp_path / "la_unverified"
+    (la_bad_root / "tabular").mkdir(parents=True)
+    la_bad_pq = la_bad_root / "tabular" / "la_bad.parquet"
+    pd.DataFrame({"county": ["LA"], "votes": [5], "source_r2_key": [la_key]}).to_parquet(
+        la_bad_pq, index=False
+    )
+    Path(f"{la_bad_pq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": [f"r2://dad-spicygov-raw/{la_key}"],
+                "raw_sha256": {la_key: "c" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_la_bad = audit_silver_directory(la_bad_root, require_receipts=True)
+    assert any(
+        f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep_la_bad["p0_failures"]
+    ), rep_la_bad["p0_failures"]
+
+    # 7. Arbitrary underscore data files (tabular/_helper.parquet) MUST NOT bypass Gate 2!
+    helper_root = tmp_path / "underscore_helper"
+    (helper_root / "tabular").mkdir(parents=True)
+    helper_pq = helper_root / "tabular" / "_helper.parquet"
+    pd.DataFrame({"county": ["Wake"], "votes": [10]}).to_parquet(helper_pq, index=False)
+    # 7a. Missing receipt -> P0 receipt_missing_documented_provenance!
+    rep_helper_no_rcp = audit_silver_directory(
+        helper_root, require_receipts=False, require_documented_provenance=True
+    )
+    assert any(
+        f["gate"] == "receipt_missing_documented_provenance"
+        and f.get("file") == "tabular/_helper.parquet"
+        and f.get("missing") == ["receipt_file"]
+        for f in rep_helper_no_rcp["p0_failures"]
+    ), rep_helper_no_rcp["p0_failures"]
+    # 7b. Receipt with empty source_urls & empty raw_sha256 -> P0!
+    Path(f"{helper_pq}.sha256.json").write_text(
+        json.dumps({"source_urls": [], "raw_sha256": {"": ""}}), encoding="utf-8"
+    )
+    rep_helper_bad = audit_silver_directory(helper_root, require_receipts=True)
+    assert any(
+        f["gate"] == "receipt_missing_documented_provenance"
+        and f.get("file") == "tabular/_helper.parquet"
+        and {"source_urls", "raw_lineage"}.issubset(set(f.get("missing") or ()))
+        for f in rep_helper_bad["p0_failures"]
+    ), rep_helper_bad["p0_failures"]
+
+
+def test_ff_timeseries_marker_scoped_to_eac_eavs_only() -> None:
+    # Unrelated datasets containing bare "timeseries/" MUST NOT get EAVS/NVRA PII allowance!
+    pol_residents = classify_pii_columns(
+        ["state", "email", "phone"],
+        r2_key="raw/state/timeseries/county_residents.csv",
+    )
+    assert pol_residents["admissible"] is False, pol_residents
+
+    # Even when path has "clerk" (office directory), EAVS-only columns like b1_email_tot and
+    # provisional_ballots_no_dl_number MUST NOT be unlocked by bare "timeseries/"!
+    pol_clerks_eavs = classify_pii_columns(
+        ["state", "b1_email_tot", "provisional_ballots_no_dl_number"],
+        r2_key="raw/state/timeseries/county_clerks.csv",
+    )
+    assert pol_clerks_eavs["admissible"] is False, pol_clerks_eavs
+
+    # Real EAC/EAVS & Policy Survey timeseries paths still work cleanly!
+    for valid_key in (
+        "raw/eac/timeseries/EAVS_Time_Series_2004_2024.xlsx",
+        "raw/eavs/timeseries/panel_2024.csv",
+        "raw/eac/policy_survey/policy_survey_time_series_2024.xlsx",
+    ):
+        pol_ok = classify_pii_columns(
+            ["state", "email", "phone", "b1_email_tot"],
+            r2_key=valid_key,
+        )
+        assert pol_ok["admissible"] is True, (valid_key, pol_ok)
+
+
+def test_ff_audit_blocks_or_duplicates_encrypted_zips_and_hard_extra_quarantine(
+    tmp_path: Path,
+) -> None:
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+
+    # 1. KNOWN_DUPLICATE_MIRROR_KEYS (OR 7 dup) & KNOWN_ENCRYPTED_ARCHIVE_KEYS MUST FAIL!
+    or_dup_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__clatsop__Nov2020CVR_1.xlsx"
+    )
+    enc_zip_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__contracosta__CVR_Export_20220829091808.zip"
+    )
+    for label, rk, col_val in (
+        ("or_dup", or_dup_key, "OR"),
+        ("enc_zip", enc_zip_key, "CA"),
+    ):
+        for vis in ("public", "private"):
+            root = tmp_path / f"{label}_{vis}"
+            fam_dir = root / ("silver_private" if False else "tabular")
+            fam_dir.mkdir(parents=True)
+            pq_p = fam_dir / f"{label}.parquet"
+            pd.DataFrame({"state": [col_val], "votes": [10], "source_r2_key": [rk]}).to_parquet(
+                pq_p, index=False
+            )
+            Path(f"{pq_p}.sha256.json").write_text(
+                json.dumps(
+                    {
+                        "receipt_version": "silver_receipt.v2",
+                        "adapter_id": "tabular",
+                        "parser_version": "1.0",
+                        "visibility": vis,
+                        "enclave_classification": ("private" if vis == "private" else "public"),
+                        "source_urls": [f"r2://dad-spicygov-raw/{rk}"],
+                        "raw_sha256": {rk: "d" * 64},
+                        "extra_meta": {"remapped_from_r2_key": rk, "remap_reason": "forged"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rep = audit_silver_directory(root, visibility=vis, require_receipts=True)
+            assert any(
+                f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep["p0_failures"]
+            ), (label, vis, rep["p0_failures"])
+
+    # 2. S1-remapped key carrying a PII/EMPTY_OR_CORRUPT verdict in extra_quarantine MUST FAIL!
+    s1_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz"
+    for bad_verdict in ("PII_FOUND", "EMPTY_OR_CORRUPT", "OCR_REQUIRED"):
+        audit_json = tmp_path / f"audit_{bad_verdict}.json"
+        audit_json.write_text(
+            json.dumps(
+                {
+                    "adjudicated_critical_findings": [
+                        {"r2_key": s1_key, "adjudicated_verdict": bad_verdict}
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        root = tmp_path / f"s1_hard_extra_{bad_verdict}"
+        (root / "tabular").mkdir(parents=True)
+        pq_p = root / "tabular" / "mo_gasconade.parquet"
+        pd.DataFrame({"county": ["Gasconade"], "votes": [5], "source_r2_key": [s1_key]}).to_parquet(
+            pq_p, index=False
+        )
+        Path(f"{pq_p}.sha256.json").write_text(
+            json.dumps(
+                {
+                    "receipt_version": "silver_receipt.v2",
+                    "adapter_id": "tabular",
+                    "parser_version": "1.0",
+                    "source_urls": [f"r2://dad-spicygov-raw/{s1_key}"],
+                    "raw_sha256": {s1_key: "e" * 64},
+                    "extra_meta": {
+                        "remapped_from_r2_key": s1_key,
+                        "remap_reason": "S1 remap MO Gasconade",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        rep = audit_silver_directory(root, audit_json_path=audit_json, require_receipts=True)
+        assert any(f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep["p0_failures"]), (
+            bad_verdict,
+            rep["p0_failures"],
+        )
+
+    # 3. Arbitrary `_helper.parquet` with tabular CVR ballot column MUST NOT bypass rule!
+    helper_ballot_root = tmp_path / "helper_ballot"
+    (helper_ballot_root / "tabular").mkdir(parents=True)
+    helper_bpq = helper_ballot_root / "tabular" / "_helper.parquet"
+    pd.DataFrame(
+        {
+            "ballot_id": ["b1"],
+            "precinct_id": ["P1"],
+            "cvr_number": [1],
+            "source_r2_key": ["raw/a/b.csv"],
+        }
+    ).to_parquet(helper_bpq, index=False)
+    Path(f"{helper_bpq}.sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "adapter_id": "tabular",
+                "parser_version": "1.0",
+                "source_urls": ["r2://dad-spicygov-raw/raw/a/b.csv"],
+                "raw_sha256": {"raw/a/b.csv": "f" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_hb = audit_silver_directory(helper_ballot_root, require_receipts=True)
+    assert any(f["gate"] == "tabular_ballot_level_cvr_leak" for f in rep_hb["p0_failures"]), rep_hb[
+        "p0_failures"
+    ]
