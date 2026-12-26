@@ -60,12 +60,20 @@
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "split_cities", "survey_answers"]}}]
         },
         {
-          "id": "marked_ballots_miss_votes",
-          "description": "Ballots that corrections.csv marks as wrong don't fit the county's certified votes for president. Ballots within 3% of those votes are most likely right. A correction that gives the official count is left out.",
+          "id": "ballots_match_midterm",
+          "description": "In a midterm year, a county's ballots are at least 95% of its votes for governor or U.S. Senate, and at most a tenth above what the state's usual share of voters who skip that race suggests. Leaves out Wisconsin counties that share a large city with a neighbor.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.place_id, place.office_name, place.ballots, president.votes AS votes_for_president FROM ${object} place JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'marked_ballots_miss_votes' AND answer.place_id = place.place_id AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND EXISTS (SELECT 1 FROM survey_corrections mark WHERE mark.\"Year\" = place.\"Year\" AND mark.place_id = place.place_id AND mark.ballots_wrong) AND place.ballots BETWEEN 0.99 * president.votes AND 1.03 * president.votes) AS wrong_rows",
-          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "survey_answers", "survey_corrections"]}}]
+          "query": "SELECT COUNT(*) FROM (WITH counties AS (SELECT place.\"Year\", place.\"State_Abbr\", midterm.county_fips_2022, sum(place.ballots) AS ballots, max(midterm.votes) AS votes FROM ${object} place LEFT JOIN split_cities city ON city.place_id = place.place_id AND city.is_main JOIN midterm_votes midterm ON midterm.\"Year\" = place.\"Year\" AND midterm.county_fips_2022 = coalesce(place.county_fips_2022, city.county_fips_2022) WHERE midterm.county_fips_2022 NOT IN (SELECT county_fips_2022 FROM split_cities WHERE total_is_off) GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered)), usual AS (SELECT \"Year\", \"State_Abbr\", greatest(median(1.0 * ballots / votes), 1.0) AS ballots_per_vote FROM counties GROUP BY 1, 2) SELECT county.*, round(county.votes * usual.ballots_per_vote) AS would_fit FROM counties county JOIN usual ON usual.\"Year\" = county.\"Year\" AND usual.\"State_Abbr\" = county.\"State_Abbr\" LEFT JOIN survey_answers answer ON answer.rule = 'ballots_match_midterm' AND answer.place_id = county.county_fips_2022 AND answer.years = CAST(county.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND (county.ballots < 0.95 * county.votes OR county.ballots > 1.1 * usual.ballots_per_vote * county.votes)) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["midterm_votes", "split_cities", "survey_answers"]}}]
+        },
+        {
+          "id": "marked_ballots_miss_votes",
+          "description": "Ballots that corrections.csv marks as wrong don't fit the county's votes for president, or for governor or U.S. Senate in a midterm year. Ballots within 3% of those votes are most likely right. A correction that gives the official count is left out.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.place_id, place.office_name, place.ballots, race.votes AS votes FROM ${object} place JOIN (SELECT \"Year\", county_fips_2022, votes FROM presidential_votes UNION ALL SELECT \"Year\", county_fips_2022, votes FROM midterm_votes) race ON race.\"Year\" = place.\"Year\" AND race.county_fips_2022 = place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'marked_ballots_miss_votes' AND answer.place_id = place.place_id AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND EXISTS (SELECT 1 FROM survey_corrections mark WHERE mark.\"Year\" = place.\"Year\" AND mark.place_id = place.place_id AND mark.ballots_wrong) AND place.ballots BETWEEN 0.99 * race.votes AND 1.03 * race.votes) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "midterm_votes", "survey_answers", "survey_corrections"]}}]
         },
         {
           "id": "every_row_placed",

@@ -1,5 +1,8 @@
 """Mistakes planted in a made-up state: each check of odd survey numbers finds its own, and nothing else."""
 
+import csv
+import json
+
 import duckdb
 import pytest
 from test_survey_rules import HERE, wrong_rows
@@ -71,6 +74,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
           "State_Abbr" VARCHAR DEFAULT 'AL', "Year" BIGINT DEFAULT 2016);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
+        CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
         CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
         {change};
         {mark};
@@ -136,7 +140,7 @@ def other_office(where: str, other: str) -> str:
         (f"UPDATE survey_numbers SET number = number * 6 WHERE {OFFICE} = 'mail_rej_tot'", 0, ("above_its_limit", "mail_rej_tot")),
         (
             f"""INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej', eavs_row_id, 5 FROM filed WHERE {OFFICE} = 'mail_ret';
-              INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_notreg', eavs_row_id, 60 FROM filed WHERE {OFFICE} = 'mail_ret'""",
+              INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_notreginstate', eavs_row_id, 60 FROM filed WHERE {OFFICE} = 'mail_ret'""",
             0,
             ("total_below_a_part", "prov_rej"),
         ),
@@ -253,6 +257,36 @@ def test_a_mark_may_not_name_the_number_that_is_proven_right(mistake, right, mis
     marks = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$')"
     assert found(state(mistake, marks.format(right)), "survey_proven_totals") == {(question,)}
     assert found(state(mistake, marks.format(mistaken)), "survey_proven_totals") == set()
+
+
+def test_a_mark_may_not_name_a_total_that_one_full_list_proves():
+    # The forms by kind give exactly the total, and the forms by source are too many.
+    mistake = f"""DELETE FROM survey_numbers WHERE question LIKE 'reg\\_%' ESCAPE '\\' OR question LIKE 'regtot%';
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['reg_tot', 'reg_valid', 'reg_dup', 'reg_injurischng', 'regtot_mail', 'regtot_dmv']), eavs_row_id,
+        unnest([600, 300, 100, 200, 500, 450]) FROM filed WHERE {OFFICE} = 'regist_tot'"""
+    marks = """INSERT INTO survey_corrections (level, survey_row, wrong_columns, erratum_id)
+      VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$', 'AL_2016_SOURCES_DO_NOT_FIT_ALL_FORMS')"""
+    marked = marks.format("reg_tot|regtot_mail")
+    assert found(state(mistake, marked), "survey_proven_totals") == {("reg_tot",)}
+    assert found(state(mistake, marks.format("regtot_mail")), "survey_proven_totals") == set()
+    # Without changes of address, the total can leave those out. A list that is marked as a whole proves nothing.
+    no_changes = mistake.replace("reg_injurischng", "reg_rej")
+    assert found(state(no_changes, marked), "survey_proven_totals") == set()
+    all_kinds = marks.format("reg_tot|reg_valid|reg_dup|reg_injurischng")
+    assert found(state(mistake, all_kinds), "survey_proven_totals") == set()
+
+
+def test_a_mark_on_a_zero_may_not_name_a_number_with_its_own_list():
+    # No ballot was rejected, but two came late, and both are given by kind of voter too.
+    mistake = f"""INSERT INTO survey_numbers SELECT place, "Year", unnest(['rej_tot', 'rej_late_tot', 'rej_late_us', 'rej_late_oc']), eavs_row_id,
+        unnest([0, 2, 1, 1]) FROM filed WHERE {OFFICE} = 'regist_tot'"""
+    marks = """INSERT INTO survey_corrections (level, survey_row, wrong_columns, erratum_id)
+      VALUES ('row', '2016|AL|00030|OFFICE 30', '^({})$', 'AL_2016_ZEROS_IN_A_LIST')"""
+    both = marks.format("rej_tot|rej_late_tot")
+    assert found(state(mistake, both), "survey_proven_totals") == {("rej_late_tot",)}
+    assert found(state(mistake, marks.format("rej_tot")), "survey_proven_totals") == set()
+    no_split = mistake.replace("[0, 2, 1, 1]", "[0, 2, 0, 1]")
+    assert found(state(no_split, both), "survey_proven_totals") == set()
 
 
 @pytest.mark.parametrize(("year", "states_like_it"), [("2016", 0), ("all", 3)])
@@ -456,16 +490,54 @@ def test_parts_that_make_a_wrong_total_are_wrong_too(marked, wrong):
         # Each part alone still fits its total.
         ("number * 0.7", "remov_tot"),
         ("number * 1.01", None),
-        # States count different kinds of forms in this total.
         ("number * 0.45", "reg_tot"),
     ],
 )
-def test_reasons_may_not_add_up_to_more_than_all_removals(mistake, total):
+def test_parts_may_not_add_up_to_more_than_their_total(mistake, total):
     con = state(
         f"UPDATE survey_numbers SET number = round({mistake}) WHERE {OFFICE} = '{total or 'remov_tot'}'"
     )
     lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
-    assert lines == ({("parts_above_total", total)} if total == "remov_tot" else set())
+    assert lines == ({("parts_above_total", total)} if total else set())
+
+
+def test_sources_of_new_registrations_may_hold_pre_registrations():
+    more = f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} LIKE 'regnew_%'"
+    young = """INSERT INTO survey_numbers SELECT place, "Year", 'reg_prereg', eavs_row_id, number FROM filed WHERE question = 'reg_valid'"""
+    wrong = ("parts_above_total", "reg_valid")
+    assert wrong in found(state(more), "survey_broken_lists")
+    assert wrong not in found(state(more, young), "survey_broken_lists")
+
+
+# Questions about something else than the parts of the total that they are named after.
+# Answers named like a part that belong to no total.
+NOT_PARTS = {
+    "regist_oth",
+    "trans_spoiled",
+    "trans_unknown",
+    "trans_other",
+    "fpca_rej_late",
+    "pworker_new",
+}
+# Totals that are no sum. One place can be open both early and on Election Day, and the survey asks for no parts of the others.
+NO_LIST = {
+    *("pollplace_tot", "dropbox_tot", "dropbox_ed_tot", "dropbox_ev_tot"),
+    *("mail_trans_tot", "mail_ret_dropbox_tot", "mail_cure_tot", "precinct_tot", "regmerged_tot"),
+}
+
+
+def test_every_part_is_on_the_list_of_its_total():
+    contract = json.loads((HERE / "survey_numbers.json").read_text())
+    asked = set(contract["servers"][0]["customProperties"][0]["value"]["columns"])
+    with (HERE / "survey_lists.csv").open(newline="") as file:
+        lines = list(csv.DictReader(file))
+    totals, parts = {line["total"] for line in lines}, {line["question"] for line in lines}
+    assert totals | parts <= asked
+    names = tuple(total.removesuffix("_tot") + "_" for total in totals)
+    assert {q for q in asked if q.startswith(names)} - totals - parts == NOT_PARTS | {
+        q for q in NO_LIST if q.startswith(names)
+    }
+    assert {q for q in asked if q.endswith("_tot")} - totals == NO_LIST
 
 
 @pytest.mark.parametrize(

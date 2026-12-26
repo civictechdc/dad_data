@@ -2,44 +2,22 @@
 -- the parts of a total that is marked as wrong, but they have no mark and add up to exactly that total;
 -- parts that add up to more than their total;
 -- and zeros for every part, or for the ballots counted, where another answer shows that there were some.
-WITH lists AS (
-  SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig|post)'),
-    ('prov_(rej|rej_tot)', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('prov_tot', '^prov_(countfull|countpart|rej|oth)$'),
-    ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$'),
-    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
-    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
-    ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$'),
-    ('reg_tot', '^regtot_'),
-    ('reg_valid', '^regnew_'),
-    ('reg_dup', '^regdup_'),
-    ('reg_rej', '^regrej_'),
-    ('pworker_tot', '^pworker_(under18|[0-9]+to[0-9]+|over70)$'),
-    ('sdr_tot', '^sdr_(ed|noed)$'),
-    ('pollplace_(ed|ev)_tot', '^pollplace_\1_(eo|noneo|oth)$'),
-    ('uocv_regist_tot', '^uocv_regist_(us|oc|oth)$'),
-    ('fwab_rec_tot', '^fwab_(count|rej)_tot$'),
-    ('(trans|retrn|count|rej)_tot', '^\1_(us|oc)$'),
-    ('(trans|retrn|count)_(tot|us|oc)', '^\1_(mail|email|fax|oth)_\2$'),
-    ('rej_(tot|us|oc)', '^rej_(late|sign|postmark|oth)_\1$')
-  ) AS list (total, parts)
-),
-asked AS (
+WITH asked AS (
   SELECT split_part(eavs_row_id, '|', 1) AS survey_year, question, count(*) AS offices FROM survey_numbers GROUP BY split_part(eavs_row_id, '|', 1), question
 ),
 offices AS (
   SELECT split_part(eavs_row_id, '|', 1) AS survey_year, count(DISTINCT eavs_row_id) AS offices FROM survey_place_codes GROUP BY split_part(eavs_row_id, '|', 1)
 ),
-totals AS (
-  SELECT DISTINCT asked.question, regexp_replace(asked.question, concat('^', lists.total, '$'), lists.parts) AS parts
-  FROM asked JOIN lists ON regexp_like(asked.question, concat('^', lists.total, '$'))
-),
 -- What the survey asked in each year. A fifth of the offices is enough, since many states leave whole lists blank.
 questions AS (
-  SELECT asked.survey_year, totals.question AS total, totals.parts, asked.question, asked.question = totals.question AS is_total,
-    asked.question <> totals.question AND 5 * asked.offices >= offices.offices AS is_common
-  FROM asked JOIN totals ON asked.question = totals.question OR regexp_like(asked.question, totals.parts) JOIN offices ON offices.survey_year = asked.survey_year
+  SELECT asked.survey_year, lists.total, lists.list AS parts, asked.question, FALSE AS is_total, 5 * asked.offices >= offices.offices AS is_common
+  FROM survey_lists lists JOIN asked ON asked.question = lists.question JOIN offices ON offices.survey_year = asked.survey_year
+  -- Voters in all-mail elections can also stand under the voters by mail, and in 2016 most offices gave the
+  -- third kind of voter on top of the ballots counted. Active and inactive voters have their own check.
+  WHERE lists.adds_up AND lists.total <> 'regist_tot' AND lists.question NOT IN ('turnout_allmail', 'count_oth')
+  UNION ALL
+  SELECT DISTINCT asked.survey_year, lists.total, lists.list, asked.question, TRUE, FALSE
+  FROM survey_lists lists JOIN asked ON asked.question = lists.total WHERE lists.adds_up AND lists.total <> 'regist_tot'
 ),
 wanted AS (
   SELECT survey_year, total, parts, question, is_total, is_common, count(CASE WHEN is_common THEN 1 END) OVER (PARTITION BY survey_year, total, parts) AS common FROM questions
@@ -65,20 +43,23 @@ ballots AS (
   FROM survey_unmarked_numbers
   WHERE question IN ('count_tot', 'retrn_tot', 'rej_tot', 'turnout_uocava', 'mail_count', 'mail_trans_tot', 'mail_ret', 'turnout_mail', 'turnout_allmail') GROUP BY eavs_row_id
 ),
+young AS (
+  SELECT eavs_row_id, number AS pre_registrations FROM survey_numbers WHERE question = 'reg_prereg'
+),
 readings AS (
-  SELECT eavs_row_id, total AS question, parts, number, CASE WHEN is_marked OR parts_added = 0 THEN parts_added ELSE unmarked_added END AS parts_added,
+  SELECT added.eavs_row_id, total AS question, parts, number, CASE WHEN is_marked OR parts_added = 0 THEN parts_added ELSE unmarked_added END AS parts_added,
     CASE WHEN is_marked THEN CASE WHEN number >= 20 AND parts_added = number AND above_zero >= 2 AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
-      -- Many states count only some kinds of registration forms in the total, all offices alike.
-      WHEN total NOT LIKE 'reg%' AND 10 * unmarked_added >= 11 * number + 200 THEN 'parts_above_total'
+      -- Some states count pre-registrations among the sources of new registrations.
+      WHEN 10 * unmarked_added >= 11 * (number + coalesce(pre_registrations, 0)) + 200 THEN 'parts_above_total'
       -- Where a part is blank, it can hold them all.
       WHEN number >= 20 AND parts_added = 0 AND given >= 2 AND unmarked > 0 AND common_given = common THEN 'zeros_for_parts' END AS reading
-  FROM added
+  FROM added LEFT JOIN young ON young.eavs_row_id = added.eavs_row_id AND added.total = 'reg_valid'
   UNION ALL
-  SELECT eavs_row_id, 'count_tot', '^(retrn_tot|turnout_uocava)$', counted, greatest(returned - rejected, voters),
+  SELECT eavs_row_id, 'count_tot', 'ballots that came back or voters', counted, greatest(returned - rejected, voters),
     CASE WHEN greatest(returned - rejected, voters) >= 20 THEN 'zero_counted' END
   FROM ballots WHERE counted = 0
   UNION ALL
-  SELECT eavs_row_id, 'mail_count', '^(mail_trans_tot|mail_ret|turnout_mail|turnout_allmail)$', mail_counted, mail_shown,
+  SELECT eavs_row_id, 'mail_count', 'ballots sent or returned, or voters', mail_counted, mail_shown,
     CASE WHEN mail_shown >= 20 THEN 'zero_counted' END
   FROM ballots WHERE mail_counted = 0
 )

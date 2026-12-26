@@ -32,6 +32,8 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
           left(eavs_row_id, 5) AS county_fips_2022 FROM survey_counts;
         CREATE TABLE presidential_votes AS SELECT year AS "Year", county_fips_2022, State_Abbr,
           6900 AS votes FROM counties, (VALUES (2020), (2024)) years(year);
+        CREATE TABLE midterm_votes AS SELECT year AS "Year", county_fips_2022, State_Abbr,
+          4900 AS votes FROM counties, (VALUES (2018), (2022)) years(year);
         CREATE TABLE survey_corrections (erratum_id VARCHAR, "Year" INTEGER, place_id VARCHAR,
           State_Abbr VARCHAR, registered_voters_wrong BOOLEAN, ballots_wrong BOOLEAN,
           survey_row VARCHAR, official_ballots INTEGER, level VARCHAR DEFAULT 'row');
@@ -47,20 +49,27 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     con.execute(change)
     con.execute(f"CREATE TABLE survey_places AS {(HERE / 'survey_places.sql').read_text()}")
     datasets, files = [], {}
-    needed = ("survey_places", "presidential_votes", "census_places", "counties", "survey_answers")
+    needed = (
+        "survey_places",
+        "presidential_votes",
+        "midterm_votes",
+        "census_places",
+        "counties",
+        "survey_answers",
+    )
     needed += ("survey_counts", "survey_place_codes", "split_cities", "survey_corrections")
     for name in needed:
         files[name] = folder / f"{name}.parquet"
         con.execute(f"COPY {name} TO '{files[name]}' (FORMAT parquet)")
         rules = []
-        if name in needed[:2]:
+        if name in needed[:3]:
             contract = json.loads((HERE / f"{name}.json").read_text())
             rules = contract["schema"][0]["quality"]
         datasets.append({"name": name, "alias": name, "properties": [], "quality": rules})
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == 11 and not report["unmapped_count"]
+    assert report["rules_checked"] == 13 and not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
@@ -81,6 +90,14 @@ ONE = "WHERE eavs_row_id = '010032014'"
         (
             "UPDATE survey_counts SET ballots = 5900 WHERE eavs_row_id = '010032024'",
             "ballots_match_president",
+        ),
+        (
+            "UPDATE survey_counts SET ballots = 4600 WHERE eavs_row_id = '010032022'",
+            "ballots_match_midterm",
+        ),
+        (
+            "UPDATE survey_counts SET ballots = 5700 WHERE eavs_row_id = '010032022'",
+            "ballots_match_midterm",
         ),
         (
             "UPDATE survey_counts SET ballots = 10000 WHERE eavs_row_id = '010032016'",
@@ -121,17 +138,24 @@ def test_a_mistake_is_found(tmp_path, change, rule):
     assert broken_rules(tmp_path, change) == {f"survey_places.{rule}": 1}
 
 
-def test_a_mark_on_ballots_that_fit_the_votes_is_found(tmp_path):
-    change = """INSERT INTO survey_corrections (erratum_id, "Year", place_id, State_Abbr,
-      registered_voters_wrong, ballots_wrong) VALUES ('AL_MARK', 2024, '01003', 'AL', false, true)"""
+@pytest.mark.parametrize("year", ["2022", "2024"])
+def test_a_mark_on_ballots_that_fit_the_votes_is_found(tmp_path, year):
+    change = f"""INSERT INTO survey_corrections (erratum_id, "Year", place_id, State_Abbr,
+      registered_voters_wrong, ballots_wrong) VALUES ('AL_MARK', {year}, '01003', 'AL', false, true)"""
     assert broken_rules(tmp_path, change) == {"survey_places.marked_ballots_miss_votes": 1}
-    known = ("marked_ballots_miss_votes", "01003", "2024")
+    known = ("marked_ballots_miss_votes", "01003", year)
     assert broken_rules(tmp_path, change, known) == {}
 
 
-def test_a_county_missing_from_the_vote_file_is_found(tmp_path):
-    change = "DELETE FROM presidential_votes WHERE county_fips_2022 = '01005' AND \"Year\" = 2024"
-    assert broken_rules(tmp_path, change) == {"presidential_votes.every_county": 1}
+@pytest.mark.parametrize(("race", "year"), [("presidential", 2024), ("midterm", 2022)])
+def test_a_county_missing_from_the_vote_file_is_found(tmp_path, race, year):
+    change = f"""DELETE FROM {race}_votes WHERE county_fips_2022 = '01005' AND "Year" = {year}"""
+    assert broken_rules(tmp_path, change) == {f"{race}_votes.every_county": 1}
+
+
+def test_a_state_where_many_skip_the_race_is_left_alone(tmp_path):
+    # Every county has a fifth more ballots than votes, as where nobody ran against the senator.
+    assert broken_rules(tmp_path, "UPDATE midterm_votes SET votes = 4200") == {}
 
 
 def test_a_change_that_the_whole_state_shares_is_left_alone(tmp_path):
@@ -717,6 +741,7 @@ def test_totals_that_miss_their_parts_and_cancel_out_are_found(change, found):
           ('B', 'regist_tot', 900), ('B', 'regist_actv', 800), ('B', 'regist_inctv', 100)) AS n (office, question, number);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         {change};
+        CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
         CREATE TABLE survey_sums AS {(HERE / "survey_sums.sql").read_text()}""")
     assert sorted(row[2] for row in wrong_rows(con, "survey_sums")) == found
 
@@ -746,3 +771,29 @@ def test_two_questions_that_traded_numbers_are_found():
     con.execute(f"CREATE TABLE survey_traded_questions AS {query}")
     [found] = wrong_rows(con, "survey_traded_questions")
     assert found[:5] == (2014, "SC", "remov_death", "remov_novote", 20)
+
+
+@pytest.mark.parametrize(
+    ("told", "found"),
+    [
+        ("9,483 by source", 0),
+        ("9,483 by source, and 3,699 without the numbers that another error marks", 0),
+        ("3,699 by source", 1),
+    ],
+)
+def test_a_sum_in_the_evidence_leaves_no_filed_number_out(told, found):
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    con.execute(f"CREATE TABLE survey_lists AS FROM read_csv('{HERE / 'survey_lists.csv'}')")
+    con.execute("""CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
+        ('2006|IL|1702700000|CLINTON COUNTY|1', 'regtot_mail', 3699),
+        ('2006|IL|1702700000|CLINTON COUNTY|1', 'regtot_dmv', 5784)) filed (eavs_row_id, question, number)""")
+    con.execute(
+        "CREATE TABLE survey_errata AS SELECT 'IL_2006' AS erratum_id, $1 AS evidence_summary",
+        [
+            f"Too many. Clinton County (2006|IL|1702700000: registration forms: 3,000 in all, {told})."
+        ],
+    )
+    [rule] = json.loads((HERE / "survey_errata.json").read_text())["schema"][0]["quality"]
+    query = rule["query"].replace("${object}", "survey_errata")
+    assert con.execute(query).fetchone() == (found,)

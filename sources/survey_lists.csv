@@ -1,0 +1,309 @@
+total,list,question,adds_up
+regist_tot,status,regist_actv,true
+regist_tot,status,regist_inctv,true
+reg_tot,kind,reg_valid,true
+reg_tot,kind,reg_prereg,true
+reg_tot,kind,reg_dup,true
+reg_tot,kind,reg_updt,true
+reg_tot,kind,reg_rej,true
+reg_tot,kind,reg_injurischng,true
+reg_tot,kind,reg_outjurischng,true
+reg_tot,kind,reg_oth1,true
+reg_tot,kind,reg_oth2,true
+reg_tot,kind,reg_oth3,true
+reg_tot,source,regtot_mail,true
+reg_tot,source,regtot_inpers,true
+reg_tot,source,regtot_automatic,true
+reg_tot,source,regtot_online,true
+reg_tot,source,regtot_dmv,true
+reg_tot,source,regtot_nvra,true
+reg_tot,source,regtot_stagncy,true
+reg_tot,source,regtot_recruit,true
+reg_tot,source,regtot_nonnvra,true
+reg_tot,source,regtot_drives,true
+reg_tot,source,regtot_polls,true
+reg_tot,source,regtot_oth1,true
+reg_tot,source,regtot_oth2,true
+reg_tot,source,regtot_oth3,true
+reg_valid,source,regnew_mail,true
+reg_valid,source,regnew_inpers,true
+reg_valid,source,regnew_online,true
+reg_valid,source,regnew_automatic,true
+reg_valid,source,regnew_dmv,true
+reg_valid,source,regnew_nvra,true
+reg_valid,source,regnew_stagncy,true
+reg_valid,source,regnew_recruit,true
+reg_valid,source,regnew_nonnvra,true
+reg_valid,source,regnew_drives,true
+reg_valid,source,regnew_polls,true
+reg_valid,source,regnew_oth1,true
+reg_valid,source,regnew_oth2,true
+reg_valid,source,regnew_oth3,true
+reg_dup,source,regdup_mail,true
+reg_dup,source,regdup_inpers,true
+reg_dup,source,regdup_online,true
+reg_dup,source,regdup_automatic,true
+reg_dup,source,regdup_dmv,true
+reg_dup,source,regdup_nvra,true
+reg_dup,source,regdup_stagncy,true
+reg_dup,source,regdup_recruit,true
+reg_dup,source,regdup_nonnvra,true
+reg_dup,source,regdup_drives,true
+reg_dup,source,regdup_polls,true
+reg_dup,source,regdup_oth1,true
+reg_dup,source,regdup_oth2,true
+reg_dup,source,regdup_oth3,true
+reg_rej,source,regrej_mail,true
+reg_rej,source,regrej_inpers,true
+reg_rej,source,regrej_online,true
+reg_rej,source,regrej_automatic,true
+reg_rej,source,regrej_dmv,true
+reg_rej,source,regrej_nvra,true
+reg_rej,source,regrej_stagncy,true
+reg_rej,source,regrej_recruit,true
+reg_rej,source,regrej_nonnvra,true
+reg_rej,source,regrej_drives,true
+reg_rej,source,regrej_polls,true
+reg_rej,source,regrej_oth1,true
+reg_rej,source,regrej_oth2,true
+reg_rej,source,regrej_oth3,true
+sdr_tot,day,sdr_ed,true
+sdr_tot,day,sdr_noed,true
+confnotc_tot,answer,confnotc_nochange,true
+confnotc_tot,answer,confnotc_update,true
+confnotc_tot,answer,confnotc_invalid,true
+confnotc_tot,answer,confnotc_udeliv,true
+confnotc_tot,answer,confnotc_unret,true
+confnotc_tot,answer,confnotc_oth1,true
+confnotc_tot,answer,confnotc_oth2,true
+confnotc_tot,answer,confnotc_oth3,true
+remov_tot,reason,remov_moved,true
+remov_tot,reason,remov_death,true
+remov_tot,reason,remov_convic,true
+remov_tot,reason,remov_novote,true
+remov_tot,reason,remov_incomp,true
+remov_tot,reason,remov_voterreq,true
+remov_tot,reason,remov_duplicate,true
+remov_tot,reason,remov_oth1,true
+remov_tot,reason,remov_oth2,true
+remov_tot,reason,remov_oth3,true
+turnout_tot,way of voting,turnout_ed,true
+turnout_tot,way of voting,turnout_uocava,true
+turnout_tot,way of voting,turnout_mail,true
+turnout_tot,way of voting,turnout_prov,true
+turnout_tot,way of voting,turnout_ev,true
+turnout_tot,way of voting,turnout_allmail,true
+turnout_tot,way of voting,turnout_oth,true
+mail_rej_tot,reason,mail_rej_late,true
+mail_rej_tot,reason,mail_rej_novotersign,true
+mail_rej_tot,reason,mail_rej_nowitnsign,true
+mail_rej_tot,reason,mail_rej_nomatchsign,true
+mail_rej_tot,reason,mail_rej_unofenvel,true
+mail_rej_tot,reason,mail_rej_missballot,true
+mail_rej_tot,reason,mail_rej_nosecrenvel,true
+mail_rej_tot,reason,mail_rej_multballot,true
+mail_rej_tot,reason,mail_rej_unsealenvel,true
+mail_rej_tot,reason,mail_rej_postmark,true
+mail_rej_tot,reason,mail_rej_noaddress,true
+mail_rej_tot,reason,mail_rej_death,true
+mail_rej_tot,reason,mail_rej_othcounted,true
+mail_rej_tot,reason,mail_rej_noreqdoc,true
+mail_rej_tot,reason,mail_rej_ineligible,true
+mail_rej_tot,reason,mail_rej_noapp,true
+mail_rej_tot,reason,mail_rej_noeosign,true
+mail_rej_tot,reason,mail_rej_oth1,true
+mail_rej_tot,reason,mail_rej_oth2,true
+mail_rej_tot,reason,mail_rej_oth3,true
+mail_rej_tot,reason,mail_rej_oth4,true
+prov_tot,outcome,prov_countfull,true
+prov_tot,outcome,prov_countpart,true
+prov_tot,outcome,prov_rej,true
+prov_tot,outcome,prov_oth,true
+prov_tot,rejected,prov_rej_tot,false
+prov_rej,reason,prov_rej_notreginstate,true
+prov_rej,reason,prov_rej_wrongjuris,true
+prov_rej,reason,prov_rej_wrongprecinct,true
+prov_rej,reason,prov_rej_id,true
+prov_rej,reason,prov_rej_incomplete,true
+prov_rej,reason,prov_rej_missballot,true
+prov_rej,reason,prov_rej_nosign,true
+prov_rej,reason,prov_rej_nomatchsign,true
+prov_rej,reason,prov_rej_alreadyvoted,true
+prov_rej,reason,prov_rej_oth1,true
+prov_rej,reason,prov_rej_oth2,true
+prov_rej,reason,prov_rej_oth3,true
+prov_rej,reason,prov_rej_oth4,true
+prov_rej_tot,reason,prov_rej_notreginstate,true
+prov_rej_tot,reason,prov_rej_wrongjuris,true
+prov_rej_tot,reason,prov_rej_wrongprecinct,true
+prov_rej_tot,reason,prov_rej_id,true
+prov_rej_tot,reason,prov_rej_incomplete,true
+prov_rej_tot,reason,prov_rej_missballot,true
+prov_rej_tot,reason,prov_rej_nosign,true
+prov_rej_tot,reason,prov_rej_nomatchsign,true
+prov_rej_tot,reason,prov_rej_alreadyvoted,true
+prov_rej_tot,reason,prov_rej_oth1,true
+prov_rej_tot,reason,prov_rej_oth2,true
+prov_rej_tot,reason,prov_rej_oth3,true
+prov_rej_tot,reason,prov_rej_oth4,true
+pworker_tot,age,pworker_under18,true
+pworker_tot,age,pworker_18to25,true
+pworker_tot,age,pworker_26to40,true
+pworker_tot,age,pworker_41to60,true
+pworker_tot,age,pworker_61to70,true
+pworker_tot,age,pworker_over70,true
+pworker_tot,day,pworker_ed,false
+pworker_tot,day,pworker_ev,false
+pollplace_ed_tot,kind,pollplace_ed_noneo,true
+pollplace_ed_tot,kind,pollplace_ed_eo,true
+pollplace_ed_tot,kind,pollplace_ed_oth,true
+pollplace_ev_tot,kind,pollplace_ev_noneo,true
+pollplace_ev_tot,kind,pollplace_ev_eo,true
+pollplace_ev_tot,kind,pollplace_ev_oth,true
+uocv_regist_tot,voter,uocv_regist_us,true
+uocv_regist_tot,voter,uocv_regist_oc,true
+uocv_regist_tot,voter,uocv_regist_oth,true
+trans_tot,voter,trans_us,true
+trans_tot,voter,trans_oc,true
+trans_tot,voter,trans_oth,true
+retrn_tot,voter,retrn_us,true
+retrn_tot,voter,retrn_oc,true
+retrn_tot,voter,retrn_oth,true
+count_tot,voter,count_us,true
+count_tot,voter,count_oc,true
+count_tot,voter,count_oth,true
+rej_tot,voter,rej_us,true
+rej_tot,voter,rej_oc,true
+rej_tot,voter,rej_oth,true
+fpca_tot,voter,fpca_us,true
+fpca_tot,voter,fpca_oc,true
+fpca_tot,voter,fpca_oth,true
+fpca_rej_tot,voter,fpca_rej_us,true
+fpca_rej_tot,voter,fpca_rej_oc,true
+fpca_rej_tot,voter,fpca_rej_oth,true
+trans_mail_tot,voter,trans_mail_us,true
+trans_mail_tot,voter,trans_mail_oc,true
+trans_email_tot,voter,trans_email_us,true
+trans_email_tot,voter,trans_email_oc,true
+trans_fax_tot,voter,trans_fax_us,true
+trans_fax_tot,voter,trans_fax_oc,true
+trans_online_tot,voter,trans_online_us,true
+trans_online_tot,voter,trans_online_oc,true
+trans_oth_tot,voter,trans_oth_us,true
+trans_oth_tot,voter,trans_oth_oc,true
+retrn_mail_tot,voter,retrn_mail_us,true
+retrn_mail_tot,voter,retrn_mail_oc,true
+retrn_email_tot,voter,retrn_email_us,true
+retrn_email_tot,voter,retrn_email_oc,true
+retrn_fax_tot,voter,retrn_fax_us,true
+retrn_fax_tot,voter,retrn_fax_oc,true
+retrn_online_tot,voter,retrn_online_us,true
+retrn_online_tot,voter,retrn_online_oc,true
+retrn_oth_tot,voter,retrn_oth_us,true
+retrn_oth_tot,voter,retrn_oth_oc,true
+count_mail_tot,voter,count_mail_us,true
+count_mail_tot,voter,count_mail_oc,true
+count_email_tot,voter,count_email_us,true
+count_email_tot,voter,count_email_oc,true
+count_fax_tot,voter,count_fax_us,true
+count_fax_tot,voter,count_fax_oc,true
+count_online_tot,voter,count_online_us,true
+count_online_tot,voter,count_online_oc,true
+count_oth_tot,voter,count_oth_us,true
+count_oth_tot,voter,count_oth_oc,true
+rej_late_tot,voter,rej_late_us,true
+rej_late_tot,voter,rej_late_oc,true
+rej_sign_tot,voter,rej_sign_us,true
+rej_sign_tot,voter,rej_sign_oc,true
+rej_postmark_tot,voter,rej_postmark_us,true
+rej_postmark_tot,voter,rej_postmark_oc,true
+rej_oth_tot,voter,rej_oth_us,true
+rej_oth_tot,voter,rej_oth_oc,true
+fwab_rej_late_tot,voter,fwab_rej_late_us,true
+fwab_rej_late_tot,voter,fwab_rej_late_oc,true
+fwab_rej_abscnt_tot,voter,fwab_rej_abscnt_us,true
+fwab_rej_abscnt_tot,voter,fwab_rej_abscnt_oc,true
+fwab_rej_oth_tot,voter,fwab_rej_oth_us,true
+fwab_rej_oth_tot,voter,fwab_rej_oth_oc,true
+retrn_undel_tot,way of sending,retrn_undel_mail,true
+retrn_undel_tot,way of sending,retrn_undel_email,true
+retrn_undel_tot,way of sending,retrn_undel_fax,true
+retrn_undel_tot,way of sending,retrn_undel_tot_online,true
+retrn_undel_tot,way of sending,retrn_undel_oth,true
+fwab_rej_tot,reason,fwab_rej_late_tot,true
+fwab_rej_tot,reason,fwab_rej_abscnt_tot,true
+fwab_rej_tot,reason,fwab_rej_oth_tot,true
+fwab_rej_tot_us,reason,fwab_rej_late_us,true
+fwab_rej_tot_us,reason,fwab_rej_abscnt_us,true
+fwab_rej_tot_us,reason,fwab_rej_oth_us,true
+fwab_rej_tot_oc,reason,fwab_rej_late_oc,true
+fwab_rej_tot_oc,reason,fwab_rej_abscnt_oc,true
+fwab_rej_tot_oc,reason,fwab_rej_oth_oc,true
+trans_tot,way of sending,trans_mail_tot,true
+trans_tot,way of sending,trans_email_tot,true
+trans_tot,way of sending,trans_fax_tot,true
+trans_tot,way of sending,trans_online_tot,true
+trans_tot,way of sending,trans_oth_tot,true
+trans_us,way of sending,trans_mail_us,true
+trans_us,way of sending,trans_email_us,true
+trans_us,way of sending,trans_fax_us,true
+trans_us,way of sending,trans_online_us,true
+trans_us,way of sending,trans_oth_us,true
+trans_oc,way of sending,trans_mail_oc,true
+trans_oc,way of sending,trans_email_oc,true
+trans_oc,way of sending,trans_fax_oc,true
+trans_oc,way of sending,trans_online_oc,true
+trans_oc,way of sending,trans_oth_oc,true
+retrn_tot,way of sending,retrn_mail_tot,true
+retrn_tot,way of sending,retrn_email_tot,true
+retrn_tot,way of sending,retrn_fax_tot,true
+retrn_tot,way of sending,retrn_online_tot,true
+retrn_tot,way of sending,retrn_oth_tot,true
+retrn_us,way of sending,retrn_mail_us,true
+retrn_us,way of sending,retrn_email_us,true
+retrn_us,way of sending,retrn_fax_us,true
+retrn_us,way of sending,retrn_online_us,true
+retrn_us,way of sending,retrn_oth_us,true
+retrn_oc,way of sending,retrn_mail_oc,true
+retrn_oc,way of sending,retrn_email_oc,true
+retrn_oc,way of sending,retrn_fax_oc,true
+retrn_oc,way of sending,retrn_online_oc,true
+retrn_oc,way of sending,retrn_oth_oc,true
+count_tot,way of sending,count_mail_tot,true
+count_tot,way of sending,count_email_tot,true
+count_tot,way of sending,count_fax_tot,true
+count_tot,way of sending,count_online_tot,true
+count_tot,way of sending,count_oth_tot,true
+count_us,way of sending,count_mail_us,true
+count_us,way of sending,count_email_us,true
+count_us,way of sending,count_fax_us,true
+count_us,way of sending,count_online_us,true
+count_us,way of sending,count_oth_us,true
+count_oc,way of sending,count_mail_oc,true
+count_oc,way of sending,count_email_oc,true
+count_oc,way of sending,count_fax_oc,true
+count_oc,way of sending,count_online_oc,true
+count_oc,way of sending,count_oth_oc,true
+rej_tot,reason,rej_late_tot,true
+rej_tot,reason,rej_sign_tot,true
+rej_tot,reason,rej_postmark_tot,true
+rej_tot,reason,rej_oth_tot,true
+rej_us,reason,rej_late_us,true
+rej_us,reason,rej_sign_us,true
+rej_us,reason,rej_postmark_us,true
+rej_us,reason,rej_oth_us,true
+rej_oc,reason,rej_late_oc,true
+rej_oc,reason,rej_sign_oc,true
+rej_oc,reason,rej_postmark_oc,true
+rej_oc,reason,rej_oth_oc,true
+fwab_rec_tot,outcome,fwab_count_tot,false
+fwab_rec_tot,outcome,fwab_rej_tot,false
+fwab_rec_tot,voter,fwab_rec_us,true
+fwab_rec_tot,voter,fwab_rec_oc,true
+fwab_rec_tot,voter,fwab_rec_oth,true
+fwab_count_tot,voter,fwab_count_us,true
+fwab_count_tot,voter,fwab_count_oc,true
+fwab_count_tot,voter,fwab_count_oth,true
+fwab_rej_tot,voter,fwab_rej_tot_us,true
+fwab_rej_tot,voter,fwab_rej_tot_oc,true
+fwab_rej_tot,voter,fwab_rej_tot_oth,true

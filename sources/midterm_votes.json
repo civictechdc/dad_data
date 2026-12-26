@@ -1,0 +1,41 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:midterm_votes",
+  "version": "1.0.0",
+  "name": "Votes for governor or U.S. Senate by county, 2006 to 2022",
+  "status": "active",
+  "description": {
+    "purpose": "What ballots in a county can be checked against in years without a vote for president. Every vote needs a ballot, so a county can't have fewer ballots than votes.",
+    "limitations": "Read from the tables by county on Wikipedia's pages about each election, which quote the states' official results. A page is used only if its counties add up to the statewide votes that it gives, to within half a percent, or if nearly every county's row adds up from its own candidates (governor of Texas and of Wyoming in 2006, U.S. Senate in Montana and Nebraska in 2006 and in Indiana in 2018). Counties whose row doesn't add up are left out of those five, so their sum falls short of the statewide votes. Also left out: Mississippi's special election of 2018, whose table lists a runoff three weeks later, U.S. Senate in Armstrong County, Pennsylvania, 2018 (the page repeats another year's number) and governor in Aitkin County, Minnesota, 2018 (more votes than registered voters). Where a state elected both a governor and a senator, the race with more votes in the county counts. States that elected neither, Alaska, and pages without a full table are missing."
+  },
+  "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://github.com/civictechdc/dad_data/blob/main/sources/midterm_votes.csv"}],
+  "servers": [{"server": "list", "type": "local", "path": "sources/midterm_votes.csv", "format": "csv", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"format": "csv"}}]}],
+  "schema": [
+    {
+      "id": "midterm_votes",
+      "name": "midterm_votes",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {}}],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "A state that has votes in a year has them for at least nine of ten counties, not counting those without a count of their own.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH have AS (SELECT \"Year\", \"State_Abbr\", count(*) AS counties FROM ${object} GROUP BY 1, 2), needed AS (SELECT county.\"State_Abbr\", count(*) AS counties FROM counties county LEFT JOIN survey_answers answer ON answer.rule = 'every_county_has_votes' AND answer.years = 'all' AND answer.place_id = county.county_fips_2022 WHERE answer.rule IS NULL GROUP BY 1) SELECT have.\"Year\", have.\"State_Abbr\", have.counties, needed.counties AS all_counties FROM have JOIN needed ON needed.\"State_Abbr\" = have.\"State_Abbr\" WHERE 10 * have.counties < 9 * needed.counties) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
+        }
+      ],
+      "properties": [
+        {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/Year.json"}], "transformLogic": "raw.year", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
+        {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "transformLogic": "raw.state_abbr", "required": true},
+        {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/county_fips_2022.json"}], "transformLogic": "raw.county_fips_2022", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
+        {"name": "votes", "logicalType": "integer", "physicalType": "Int64", "description": "Votes for all candidates in the race.", "required": true, "logicalTypeOptions": {"minimum": 1}},
+        {"name": "race", "logicalType": "string", "physicalType": "Utf8", "description": "The race with the most votes in the county.", "required": true, "logicalTypeOptions": {"pattern": "^(governor|U[.]S[.] Senate|special election for U[.]S[.] Senate)$"}},
+        {"name": "page", "logicalType": "string", "physicalType": "Utf8", "description": "The title of the page on https://en.wikipedia.org that lists the votes.", "required": true, "logicalTypeOptions": {"pattern": "^20[0-9]{2} .+ election"}}
+      ]
+    }
+  ]
+}

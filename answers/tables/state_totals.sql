@@ -1,6 +1,7 @@
 -- One row per state and year: survey totals, how many jurisdictions reported, and published rates.
 -- A total is empty when offices with more than a tenth of the state's voters gave no answer.
 -- `state_rates` says which rates enough offices back. Their values come from the totals here.
+-- A state's own count of its ballots, where `corrections` has one, goes before the sum of its offices.
 WITH totals AS (
   SELECT "Year", "State_Abbr",
          count(*) AS jurisdictions,
@@ -22,6 +23,16 @@ WITH totals AS (
   GROUP BY "Year", "State_Abbr"
 ), rates AS (
   SELECT count(*) AS published FROM state_rates
+), official AS (
+  -- The state's own count of all ballots, to use in place of the sum of its offices.
+  SELECT "Year", "State_Abbr", correct_value AS turnout_tot
+  FROM corrections WHERE action = 'set' AND level = 'state_total' AND columns = 'turnout_tot'
+), counted AS (
+  SELECT t.* REPLACE (coalesce(o.turnout_tot, t.turnout_tot) AS turnout_tot,
+                      -- Only when all offices gave their voters do the state's ballots belong to them.
+                      CASE WHEN t.regist_coverage = 1 AND t.turnout_coverage = 1 THEN coalesce(o.turnout_tot, t.rate_ballots) ELSE t.rate_ballots END AS rate_ballots)
+  FROM totals t
+  LEFT JOIN official o ON o."Year" = t."Year" AND o."State_Abbr" = t."State_Abbr"
 )
 SELECT t.* EXCEPT (rate_ballots, rate_voters), r."Year" IS NOT NULL AS has_state_rates, r.cvap_est,
        unless(r.registration_rate IS NULL, share(t.regist_tot, r.cvap_est)) AS registration_rate,
@@ -30,6 +41,6 @@ SELECT t.* EXCEPT (rate_ballots, rate_voters), r."Year" IS NOT NULL AS has_state
        unless(r.turnout_rate_cvap IS NULL, share(t.turnout_tot, r.cvap_est)) AS turnout_rate_cvap,
        r.turnout_rate_cvap_coverage_share,
        unless(r.active_registration_rate IS NULL, share(t.regist_actv, r.cvap_est)) AS active_registration_rate
-FROM totals t
+FROM counted t
 CROSS JOIN rates n
 LEFT JOIN state_rates r ON r."Year" = t."Year" AND r."State_Abbr" = t."State_Abbr"
