@@ -1,5 +1,8 @@
 """Mistakes planted in a made-up state: each check of odd survey numbers finds its own, and nothing else."""
 
+import csv
+import json
+
 import duckdb
 import pytest
 from test_survey_rules import HERE, wrong_rows
@@ -71,6 +74,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
           "State_Abbr" VARCHAR DEFAULT 'AL', "Year" BIGINT DEFAULT 2016);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
+        CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
         CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
         {change};
         {mark};
@@ -136,7 +140,7 @@ def other_office(where: str, other: str) -> str:
         (f"UPDATE survey_numbers SET number = number * 6 WHERE {OFFICE} = 'mail_rej_tot'", 0, ("above_its_limit", "mail_rej_tot")),
         (
             f"""INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej', eavs_row_id, 5 FROM filed WHERE {OFFICE} = 'mail_ret';
-              INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_notreg', eavs_row_id, 60 FROM filed WHERE {OFFICE} = 'mail_ret'""",
+              INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_notreginstate', eavs_row_id, 60 FROM filed WHERE {OFFICE} = 'mail_ret'""",
             0,
             ("total_below_a_part", "prov_rej"),
         ),
@@ -456,16 +460,54 @@ def test_parts_that_make_a_wrong_total_are_wrong_too(marked, wrong):
         # Each part alone still fits its total.
         ("number * 0.7", "remov_tot"),
         ("number * 1.01", None),
-        # States count different kinds of forms in this total.
         ("number * 0.45", "reg_tot"),
     ],
 )
-def test_reasons_may_not_add_up_to_more_than_all_removals(mistake, total):
+def test_parts_may_not_add_up_to_more_than_their_total(mistake, total):
     con = state(
         f"UPDATE survey_numbers SET number = round({mistake}) WHERE {OFFICE} = '{total or 'remov_tot'}'"
     )
     lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
-    assert lines == ({("parts_above_total", total)} if total == "remov_tot" else set())
+    assert lines == ({("parts_above_total", total)} if total else set())
+
+
+def test_sources_of_new_registrations_may_hold_pre_registrations():
+    more = f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} LIKE 'regnew_%'"
+    young = """INSERT INTO survey_numbers SELECT place, "Year", 'reg_prereg', eavs_row_id, number FROM filed WHERE question = 'reg_valid'"""
+    wrong = ("parts_above_total", "reg_valid")
+    assert wrong in found(state(more), "survey_broken_lists")
+    assert wrong not in found(state(more, young), "survey_broken_lists")
+
+
+# Questions about something else than the parts of the total that they are named after.
+# Answers named like a part that belong to no total.
+NOT_PARTS = {
+    "regist_oth",
+    "trans_spoiled",
+    "trans_unknown",
+    "trans_other",
+    "fpca_rej_late",
+    "pworker_new",
+}
+# Totals that are no sum. One place can be open both early and on Election Day, and the survey asks for no parts of the others.
+NO_LIST = {
+    *("pollplace_tot", "dropbox_tot", "dropbox_ed_tot", "dropbox_ev_tot"),
+    *("mail_trans_tot", "mail_ret_dropbox_tot", "mail_cure_tot", "precinct_tot", "regmerged_tot"),
+}
+
+
+def test_every_part_is_on_the_list_of_its_total():
+    contract = json.loads((HERE / "survey_numbers.json").read_text())
+    asked = set(contract["servers"][0]["customProperties"][0]["value"]["columns"])
+    with (HERE / "survey_lists.csv").open(newline="") as file:
+        lines = list(csv.DictReader(file))
+    totals, parts = {line["total"] for line in lines}, {line["question"] for line in lines}
+    assert totals | parts <= asked
+    names = tuple(total.removesuffix("_tot") + "_" for total in totals)
+    assert {q for q in asked if q.startswith(names)} - totals - parts == NOT_PARTS | {
+        q for q in NO_LIST if q.startswith(names)
+    }
+    assert {q for q in asked if q.endswith("_tot")} - totals == NO_LIST
 
 
 @pytest.mark.parametrize(

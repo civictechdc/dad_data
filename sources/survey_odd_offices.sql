@@ -25,28 +25,6 @@ silent AS (
   GROUP BY numbers."State_Abbr", numbers."Year", numbers.question
   HAVING 4 * count(CASE WHEN 50 * numbers.number <= usual.number THEN 1 END) >= count(*)
 ),
-totals AS (
-  SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
-    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
-    ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('prov_rej', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('prov_tot', '^prov_(rej_tot|countfull|countpart)$'),
-    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
-    ('reg_tot', '^reg_(valid|dup|updt|rej)$'),
-    ('reg_tot', '^regtot_'),
-    ('reg_valid', '^regnew_'),
-    ('reg_dup', '^regdup_'),
-    ('reg_rej', '^regrej_'),
-    ('turnout_tot', '^turnout_(ed|ev|mail|allmail)$'),
-    ('pollplace_ev_tot', '^pollplace_ev_(eo|noneo)$'),
-    ('pollplace_ed_tot', '^pollplace_ed_(eo|noneo)$'),
-    ('pworker_tot', '^pworker_(ed|ev|[0-9]+to[0-9]+)$'),
-    ('trans_tot', '^trans_(us|oc)$'),
-    ('retrn_tot', '^retrn_(us|oc)$'),
-    ('count_tot', '^count_(us|oc)$')
-  ) AS list (total, parts)
-),
 voters AS (
   SELECT eavs_row_id, max(CASE WHEN question = 'regist_tot' THEN number END) AS registered, max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots,
     max(CASE WHEN question = 'mail_count' THEN number END) AS mail_counted, max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_returned,
@@ -157,9 +135,10 @@ readings AS (
   WHERE 50 * numbers.number <= steady.number AND numbers."Year" >= 2008 AND silent.question IS NULL
   UNION ALL
   SELECT total.eavs_row_id, 'total_below_a_part', total.question, max(total.number), max(part.number)
-  FROM totals JOIN numbers total ON total.question = totals.total
-  JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
-  WHERE part.number > 0 AND part.number > total.number
+  FROM survey_lists lists JOIN numbers part ON part.question = lists.question
+  JOIN numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
+  -- Many states count only active voters in the total, so inactive ones can be more.
+  WHERE part.number > 0 AND part.number > total.number AND lists.question <> 'regist_inctv'
   GROUP BY total.eavs_row_id, total.question
   UNION ALL
   -- More than another answer allows, such as more ballots counted than came back.
@@ -223,14 +202,15 @@ readings AS (
   -- The total filed as one of its parts, next to other parts.
   SELECT whole.eavs_row_id, 'part_is_the_total', part.question, part.number, whole.parts
   FROM (
-    SELECT total.eavs_row_id, totals.parts AS names, total.number, sum(part.number) AS parts, max(part.number) AS largest
-    FROM totals JOIN numbers total ON total.question = totals.total
-    JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
-      -- All-mail states file one voter under two ways of voting.
-      AND part.question <> 'turnout_allmail'
-    WHERE total.number >= 20 AND part.number > 0 AND totals.total NOT IN ('prov_rej', 'pollplace_ev_tot', 'pollplace_ed_tot', 'pworker_tot', 'prov_tot') AND totals.parts <> '^reg_(valid|dup|updt|rej)$'
-    GROUP BY total.eavs_row_id, totals.parts, total.number
-  ) AS whole JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, whole.names) AND part.number = whole.number AND part.number >= 20
+    SELECT total.eavs_row_id, lists.total, lists.list, total.number, sum(part.number) AS parts, max(part.number) AS largest
+    FROM survey_lists lists JOIN numbers part ON part.question = lists.question
+    JOIN numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
+    -- All-mail states file one voter under two ways of voting.
+    WHERE lists.adds_up AND lists.question NOT IN ('turnout_allmail', 'count_oth') AND total.number >= 20 AND part.number > 0
+      AND lists.total NOT IN ('prov_rej', 'prov_tot', 'regist_tot') AND NOT (lists.total = 'reg_tot' AND lists.list = 'kind')
+    GROUP BY total.eavs_row_id, lists.total, lists.list, total.number
+  ) AS whole JOIN survey_lists lists ON lists.total = whole.total AND lists.list = whole.list
+  JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND part.question = lists.question AND part.number = whole.number AND part.number >= 20
   WHERE whole.largest = whole.number AND whole.parts - whole.number >= 20 AND 10 * whole.parts >= 11 * whole.number
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",

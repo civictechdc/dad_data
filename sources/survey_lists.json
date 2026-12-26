@@ -1,0 +1,86 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_lists",
+  "version": "1.0.0",
+  "name": "Survey answers that add up to another answer",
+  "status": "active",
+  "description": {
+    "purpose": "Which answers of an election office make up which total, such as the reasons under all rejected mail ballots. Every check that compares a total with its parts reads this one list.",
+    "limitations": "Tells what the survey asks for, not what a state files: some states leave a part blank, or count a kind of ballot in none of the parts. In all-mail elections one voter can stand under two ways of voting."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_lists.csv"
+    }
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "sources/survey_lists.csv",
+      "format": "csv",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_lists",
+      "name": "survey_lists",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {}
+        }
+      ],
+      "properties": [
+        {
+          "name": "total",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question that asks for the total.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "list",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What tells the parts apart, such as `reason` or `way of sending`. A total can have several lists.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question that asks for one part.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "adds_up",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the parts should add up to the total. If not, each part alone still can't be larger than the total.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

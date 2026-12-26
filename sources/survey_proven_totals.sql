@@ -14,33 +14,17 @@ WITH answers AS (
   WHERE question IN ('mail_ret', 'mail_count', 'prov_tot', 'prov_countfull', 'prov_countpart', 'count_tot', 'rej_tot')
   GROUP BY eavs_row_id
 ),
-lists AS (
-  SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
-    ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
-    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
-    ('reg_tot', '^reg_(valid|prereg|dup|updt|rej|injurischng|outjurischng|oth[123])$'),
-    ('retrn_tot', '^retrn_(us|oc)$'),
-    ('trans_tot', '^trans_(us|oc|oth)$'),
-    ('count_tot', '^count_(us|oc|oth)$'),
-    ('reg_tot', '^regtot_'),
-    ('reg_valid', '^regnew_'),
-    ('reg_dup', '^regdup_'),
-    ('reg_rej', '^regrej_'),
-    ('turnout_tot', '^turnout_(ed|uocava|mail|prov|ev|allmail|oth)$')
-  ) AS list (total, parts)
-),
 questions AS (
-  SELECT lists.total, lists.parts, asked.question
-  FROM (SELECT DISTINCT question FROM survey_numbers) AS asked JOIN lists ON regexp_like(asked.question, lists.parts)
+  SELECT total, list AS parts, question FROM survey_lists
+  WHERE adds_up AND total IN ('mail_rej_tot', 'prov_rej_tot', 'confnotc_tot', 'remov_tot', 'reg_tot', 'reg_valid', 'reg_dup', 'reg_rej', 'turnout_tot', 'trans_tot', 'retrn_tot', 'count_tot')
+    AND list <> 'way of sending' AND question <> 'retrn_oth'
 ),
 parts AS (
   SELECT total.eavs_row_id, total.question, total.number, max(part.number) AS largest_part, sum(part.number) - max(part.number) AS other_parts
   FROM questions JOIN survey_numbers part ON part.question = questions.question
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = questions.total
   -- The sources of the forms are a second list for one total. They only confirm it further down.
-  WHERE questions.parts <> '^regtot_'
+  WHERE NOT (questions.total = 'reg_tot' AND questions.parts = 'source')
   GROUP BY total.eavs_row_id, total.question, total.number
 ),
 sums AS (

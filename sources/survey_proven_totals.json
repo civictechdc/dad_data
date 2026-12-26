@@ -32,7 +32,8 @@
               "survey_unmarked_numbers",
               "survey_corrections",
               "survey_place_codes",
-              "survey_answers"
+              "survey_answers",
+              "survey_lists"
             ]
           }
         }

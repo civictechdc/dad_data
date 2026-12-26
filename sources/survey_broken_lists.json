@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each list of parts that can't go with its total: parts without a mark that make up exactly a total that is marked as wrong, parts that add up to more than their total, and zeros where another answer of the office shows that there were some. In 2008 Pima County, Arizona, filed 0 military and overseas ballots counted, but 2,506 that came back.",
-    "limitations": "Counts below 20 are left out, and so are differences of less than a tenth. Registration forms by kind or source are not compared with a smaller total, since many states count only some of them in it. Zeros for the parts are only listed where the office left no common question of the list blank, since a blank part can hold them all."
+    "limitations": "Counts below 20 are left out, and so are differences of less than a tenth. Zeros for the parts are only listed where the office left no common question of the list blank, since a blank part can hold them all."
   },
   "authoritativeDefinitions": [
     {
@@ -31,7 +31,8 @@
               "survey_numbers",
               "survey_unmarked_numbers",
               "survey_place_codes",
-              "survey_answers"
+              "survey_answers",
+              "survey_lists"
             ]
           }
         }
@@ -86,7 +87,7 @@
           "name": "parts",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The questions that make up the total, as a pattern. For `zero_counted`, the answers that show ballots.",
+          "description": "The list in `survey_lists` that makes up the total, such as `reason`. For `zero_counted`, the answers that show ballots.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 4

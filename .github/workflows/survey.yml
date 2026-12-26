@@ -12,6 +12,7 @@ on:
       - answers/assets/corrections.csv
       - sources/census_places.json
       - sources/presidential_votes.json
+      - sources/midterm_votes.*
       - .github/workflows/survey.yml
       - .github/actions/docspec/action.yml
 permissions:

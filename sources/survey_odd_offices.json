@@ -32,7 +32,8 @@
               "survey_numbers",
               "survey_place_codes",
               "survey_answers",
-              "survey_limits"
+              "survey_limits",
+              "survey_lists"
             ]
           }
         }
