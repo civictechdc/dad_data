@@ -44,6 +44,7 @@ CHECKS = (
     "survey_proven_totals",
     "survey_own_sums",
     "survey_filed_again",
+    "survey_repeated_answers",
     "survey_traded_answers",
     "survey_broken_lists",
     "survey_missing_rejections",
@@ -87,6 +88,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_odd_offices": slice(3, 5),
         "survey_odd_states": slice(2, 4),
         "survey_filed_again": slice(0, 1),
+        "survey_repeated_answers": slice(2, 4),
         "survey_traded_answers": slice(0, 2),
         "survey_broken_lists": slice(2, 4),
         "survey_missing_rejections": slice(1, 4),
@@ -531,3 +533,27 @@ def test_too_many_ballots_dont_make_a_zero_wrong(larger, wrong):
         f"UPDATE survey_numbers SET number = 20 * number WHERE {IN_2016} IN {larger} AND place = 0"
     )
     assert found(state(f"{none}; {many}"), "survey_missing_rejections") == wrong
+
+
+AGAIN = """UPDATE survey_numbers SET number = filed.number FROM filed
+  WHERE filed.place = survey_numbers.place AND filed.question = survey_numbers.question AND filed."Year" = 2014
+    AND survey_numbers."Year" = 2016 AND survey_numbers.question LIKE 'mail_%' AND survey_numbers.place"""
+
+
+@pytest.mark.parametrize(
+    ("offices", "less", "wrong"),
+    [
+        ("= 30", 1, {"OFFICE 30"}),
+        # In one small office the same numbers can come back by chance, but not in two that repeat the same year.
+        ("= 0", 50, set()),
+        ("IN (0, 6)", 50, {"OFFICE 0", "OFFICE 6"}),
+    ],
+)
+def test_a_section_is_not_from_an_earlier_survey(offices, less, wrong):
+    smaller = "; ".join(
+        f"UPDATE {table} SET number = round(number / {less})"
+        for table in ("filed", "survey_numbers")
+    )
+    con = state(f"{smaller}; {AGAIN} {offices}")
+    rows = wrong_rows(con, "survey_repeated_answers")
+    assert {row[3] for row in rows if row[2] == "mail"} == wrong
