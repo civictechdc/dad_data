@@ -145,6 +145,7 @@
     "survey-counts": {"kind": "dataset", "path": "sources/survey_counts.json", "object": "survey_counts", "catalogId": "urn:dad-data:dataset:survey_counts", "role": "source_record", "origin": "publisher"},
     "survey-place-codes": {"kind": "dataset", "path": "sources/survey_place_codes.json", "object": "survey_place_codes", "catalogId": "urn:dad-data:dataset:survey_place_codes", "role": "source_record", "origin": "publisher"},
     "survey-corrections": {"kind": "dataset", "path": "sources/survey_corrections.json", "object": "survey_corrections", "catalogId": "urn:dad-data:dataset:survey_corrections", "role": "source_record", "origin": "publisher"},
+    "survey-errata": {"kind": "dataset", "path": "sources/survey_errata.json", "object": "survey_errata", "catalogId": "urn:dad-data:dataset:survey_errata", "role": "source_record", "origin": "publisher"},
     "survey-answers": {"kind": "dataset", "path": "sources/survey_answers.json", "object": "survey_answers", "catalogId": "urn:dad-data:dataset:survey_answers", "role": "source_record", "origin": "publisher"},
     "survey-limits": {"kind": "dataset", "path": "sources/survey_limits.json", "object": "survey_limits", "catalogId": "urn:dad-data:dataset:survey_limits", "role": "source_record", "origin": "publisher"},
     "survey-lists": {"kind": "dataset", "path": "sources/survey_lists.json", "object": "survey_lists", "catalogId": "urn:dad-data:dataset:survey_lists", "role": "source_record", "origin": "publisher"},

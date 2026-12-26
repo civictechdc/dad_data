@@ -771,3 +771,29 @@ def test_two_questions_that_traded_numbers_are_found():
     con.execute(f"CREATE TABLE survey_traded_questions AS {query}")
     [found] = wrong_rows(con, "survey_traded_questions")
     assert found[:5] == (2014, "SC", "remov_death", "remov_novote", 20)
+
+
+@pytest.mark.parametrize(
+    ("told", "found"),
+    [
+        ("9,483 by source", 0),
+        ("9,483 by source, and 3,699 without the numbers that another error marks", 0),
+        ("3,699 by source", 1),
+    ],
+)
+def test_a_sum_in_the_evidence_leaves_no_filed_number_out(told, found):
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    con.execute(f"CREATE TABLE survey_lists AS FROM read_csv('{HERE / 'survey_lists.csv'}')")
+    con.execute("""CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
+        ('2006|IL|1702700000|CLINTON COUNTY|1', 'regtot_mail', 3699),
+        ('2006|IL|1702700000|CLINTON COUNTY|1', 'regtot_dmv', 5784)) filed (eavs_row_id, question, number)""")
+    con.execute(
+        "CREATE TABLE survey_errata AS SELECT 'IL_2006' AS erratum_id, $1 AS evidence_summary",
+        [
+            f"Too many. Clinton County (2006|IL|1702700000: registration forms: 3,000 in all, {told})."
+        ],
+    )
+    [rule] = json.loads((HERE / "survey_errata.json").read_text())["schema"][0]["quality"]
+    query = rule["query"].replace("${object}", "survey_errata")
+    assert con.execute(query).fetchone() == (found,)
