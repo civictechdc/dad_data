@@ -84,6 +84,7 @@ import {
   TOWN_RATES,
 } from './core-store.js';
 import { plainErratum, withBasis } from './errata-text.js';
+import { evidenceInBrief } from './erratum-parts.js';
 import { buildFindings, isListed, FINDING_RULES, PLACE_LIMITS } from './findings.js';
 import { countOf, capitalize, fractionWords, joinWithLimit, joinWords, perHundredShort, shareOf, yearSpan } from './narrative.js';
 import { buildQuestionDetail, buildQuestionOverviews } from './question-pages.js';
@@ -2115,7 +2116,7 @@ export async function getStateDetail(
     errata: stateErrata.map((e) => ({
       year: e.years || 'All',
       item: e.affected_columns || e.erratum_id || 'Survey item',
-      issue: withBasis(plainErratum(e.evidence_summary || e.pipeline_handling || 'A known problem in the federal survey data'), e),
+      issue: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || 'A known problem in the federal survey data'), e),
       source: e.source_reference || 'Our list of known reporting errors',
     })),
   };
@@ -3141,7 +3142,7 @@ export async function getMethodPayload() {
       columnCount: d.columns.length,
     })),
     checkTest: loadCheckTests().at(-1) ?? null,
-    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(e.evidence_summary || e.pipeline_handling || ''), e) })),
+    errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),
     yearSpan: yearSpan(store.availableYears),

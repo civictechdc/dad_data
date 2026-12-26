@@ -68,3 +68,12 @@ export function evidenceFor(evidence: string, year: number, stateAbbr: string, p
     })
     .join(' ');
 }
+
+/** Longer than this, a list of places hides what the error is. */
+const LONG = 600;
+
+/** An error's evidence for a list of errors: whole when it is short, and else without its places. The table has the whole text. */
+export function evidenceInBrief(evidence: string): string {
+  const general = evidence.length > LONG ? evidenceFor(evidence, 0, '', []) : evidence;
+  return general.length < evidence.length ? `${general} The table of inconsistent numbers names each place, with its numbers.` : evidence;
+}

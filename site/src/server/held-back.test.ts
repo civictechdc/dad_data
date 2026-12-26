@@ -7,7 +7,7 @@ import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.j
 import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
-import { evidenceFor } from './erratum-parts.js';
+import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
 import { loadErrata } from './sources.js';
@@ -424,6 +424,12 @@ test('A source that the list of errors names keeps its name and address, and our
   assert.deepEqual(filesNamed('EAVS_Time_Series_2004_2024.xlsx (v2.0); Vermont Secretary of State, Turnout, https://example.org/a%20b(2).pdf; answers/assets/corrections.csv'), [
     { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
   ]);
+});
+
+test('A list of errors leaves out a long list of places, and says where their numbers are', () => {
+  const places = Array.from({ length: 40 }, (_, i) => `Place ${String.fromCharCode(65 + (i % 26))} County (1,${100 + i} ballots, 900 votes)`).join('; ');
+  assert.equal(evidenceInBrief(`Too many ballots. ${places}.`), "Too many ballots. The table of inconsistent numbers names each place, with its numbers.");
+  assert.equal(evidenceInBrief('Too many ballots. Ellis County (14,029 ballots).'), 'Too many ballots. Ellis County (14,029 ballots).');
 });
 
 test('A summary never rests on an unusual number, and the measure says so', async () => {
