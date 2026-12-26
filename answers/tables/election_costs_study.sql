@@ -1,5 +1,7 @@
 -- What elections cost each county, from a study by Mohr and others. A cost per voter is given only
--- when the study covers at least 80% of the county's voters.
+-- when the study covers at least 80% of the county's voters. Where the study has the
+-- same number of ballots as a wrong one in the survey, its cost per ballot is wrong too, and the number says
+-- nothing about how much of the county the study covers.
 WITH general AS (
   SELECT "Year", county_fips_2022, sum(total_expenditure) AS total, nullif(count(total_expenditure), 0) AS offices,
          share(sum(total_expenditure) FILTER (WHERE ballots_cast > 0),
@@ -17,16 +19,23 @@ WITH general AS (
   SELECT "Year", county_fips_2022, sum(operating_total) AS operating, sum(capital_total) AS capital
   FROM mohr_mit_opcap
   GROUP BY "Year", county_fips_2022
+), wrong_ballots AS (
+  SELECT j."Year", j.county_fips_2022, sum(t.turnout_tot) AS filed
+  FROM jurisdictions j
+  JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+  GROUP BY j."Year", j.county_fips_2022
+  HAVING bool_or(j.turnout_tot <> t.turnout_tot OR regexp_like('turnout_tot', j.wrong_county))
 ), joined AS (
   SELECT c."Year", c."State_Abbr", c.county_fips_2022, g.total, g.offices, p.operating, p.capital,
          CASE WHEN l.no_ballots THEN CASE WHEN g.offices = 1 THEN g.listed_per_ballot END ELSE g.per_ballot END AS per_ballot,
          CASE WHEN l.no_voters THEN CASE WHEN g.offices = 1 THEN g.listed_per_voter END ELSE g.per_voter END AS per_voter,
-         share(g.ballots, c.eavs_turnout_tot) AS ballot_cover, share(g.voters, c.eavs_regist_tot) AS voter_cover,
-         e.turnout_error IS TRUE OR s.turnout_error IS TRUE AS turnout_error
+         unless((g.ballots = w.filed) IS TRUE, share(g.ballots, c.eavs_turnout_tot)) AS ballot_cover, share(g.voters, c.eavs_regist_tot) AS voter_cover,
+         e.turnout_error IS TRUE OR s.turnout_error IS TRUE OR (g.ballots = w.filed) IS TRUE AS turnout_error
   FROM county_totals c
   CROSS JOIN listed l
   LEFT JOIN general g ON g."Year" = c."Year" AND g.county_fips_2022 = c.county_fips_2022
   LEFT JOIN parts p ON p."Year" = c."Year" AND p.county_fips_2022 = c.county_fips_2022
+  LEFT JOIN wrong_ballots w ON w."Year" = c."Year" AND w.county_fips_2022 = c.county_fips_2022
   LEFT JOIN county_errors e ON e."Year" = c."Year" AND e."State_Abbr" = c."State_Abbr" AND e.county_fips_2022 = c.county_fips_2022
   LEFT JOIN state_errors s ON s."Year" = c."Year" AND s."State_Abbr" = c."State_Abbr"
 ), tested AS (

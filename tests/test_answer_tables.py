@@ -592,3 +592,35 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
             f"SELECT {columns} FROM ({sql(f'transparency_scorecard_{table}')})"
         ).fetchone()
         assert counts == (1, len(questions) - 1), table
+
+
+def test_a_cost_per_ballot_is_empty_where_the_study_took_a_wrong_number_of_ballots() -> None:
+    con = answer_tables(
+        [
+            {"place": place, "regist_tot": 1000, "turnout_tot": 400}
+            for place in ("01001", "01003", "01005", "01007")
+        ]
+    )
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id,
+        level, action, columns, correct_value) VALUES
+      (2022, 'AL', '01003', '01003', 'row', 'set', 'turnout_tot', 700),
+      (2022, 'AL', '01005', '01005', 'row', 'blank', 'turnout_tot', NULL)""")
+    con.execute(f"CREATE OR REPLACE TABLE jurisdictions AS {answer_sql('jurisdictions')}")
+    con.execute("""
+      CREATE TABLE county_totals AS SELECT "Year", "State_Abbr", county_fips_2022, regist_tot AS eavs_regist_tot,
+        unless(regexp_like('turnout_tot', wrong_county), turnout_tot) AS eavs_turnout_tot FROM jurisdictions;
+      CREATE TABLE county_errors AS SELECT "Year", "State_Abbr", county_fips_2022, false AS turnout_error FROM jurisdictions;
+      CREATE TABLE state_errors AS SELECT DISTINCT "Year", "State_Abbr", false AS turnout_error FROM jurisdictions;
+      CREATE TABLE mohr_mit_opcap ("Year" INTEGER, county_fips_2022 VARCHAR, operating_total DOUBLE, capital_total DOUBLE);
+      -- The study covers a quarter of the last county.
+      CREATE TABLE mohr_general_finance AS SELECT 2022 AS "Year", place AS county_fips_2022, 8000.0 AS total_expenditure,
+        ballots AS ballots_cast, voters AS registered_voters, NULL AS cost_per_ballot, NULL AS cost_per_registered_voter
+      FROM (VALUES ('01001', 400, 1000), ('01003', 400, 1000), ('01005', 400, 1000), ('01007', 100, 250)) s(place, ballots, voters)""")
+    costs = con.sql(f"""SELECT county_fips_2022, mohr_is_partial_county, mohr_cost_per_ballot, mohr_cost_per_registered_voter
+      FROM ({answer_sql("election_costs_study")}) ORDER BY 1""")
+    assert costs.fetchall() == [
+        ("01001", False, 20, 8),
+        ("01003", False, None, 8),
+        ("01005", False, None, 8),
+        ("01007", True, None, None),
+    ]
