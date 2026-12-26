@@ -1049,6 +1049,7 @@ def _check_tabular_formula_literals(
     ]
     if not str_cols:
         return
+    str_cols = str_cols[:512]
 
     chunks: list[dict[str, list[Any]]] = []
     rg0 = pf.read_row_group(0, columns=str_cols)
@@ -1503,6 +1504,14 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
         )
 
     data_cols = ctx.data_cols
+    if ctx.num_rows == 1 and len(data_cols) >= 500:
+        ctx.p0_failures.append(
+            {
+                "gate": "tabular_extreme_wide_singleton",
+                "file": ctx.rel,
+                "col_count": len(data_cols),
+            }
+        )
     head_rows = ctx.head_rows
     row0 = head_rows[0] if head_rows else {}
     row1 = [row0.get(c) for c in data_cols] if head_rows else None
