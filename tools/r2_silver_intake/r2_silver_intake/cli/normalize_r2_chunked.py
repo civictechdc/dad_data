@@ -33,6 +33,7 @@ import tarfile
 import tempfile
 from typing import Any
 import zipfile
+import zlib
 
 import pandas as pd
 import pyarrow as pa
@@ -111,6 +112,8 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     is_non_cvr_summary_or_log_csv,
     is_unlabeled_binary_cvr_rows,
     is_votekit_non_cvr_member,
+    load_la_vsap_candidate_codes,
+    parse_la_vsap_cvr_bytes,
 )
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
@@ -139,8 +142,9 @@ from r2_silver_intake.intake.adapters.tabular import (
 )
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
+    RemapDirective,
     detect_pii_zip_members,
+    lookup_mirror_quarantine_or_remap,
 )
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
@@ -193,6 +197,7 @@ RIND_EXCLUDED_ARCHIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _SKIP_REASON_PREFIXES: tuple[str, ...] = (
+    "corrupt_zip_member",
     "csv_err",
     "xls_err",
     "cvr_err",
@@ -202,6 +207,58 @@ _SKIP_REASON_PREFIXES: tuple[str, ...] = (
     "pii_col_gate",
     "quarantine_reason",
 )
+
+_LA_VSAP_CVR_SUFFIX: str = "ca/pre2024__los_angeles__la.csv.gz"
+_LA_VSAP_CODEBOOK_LEAF: str = "pre2024__los_angeles__CandidateCodes.csv.gz"
+
+
+def _la_vsap_codebook_key_for(r2_key: str) -> str | None:
+    """Return the sibling ``CandidateCodes.csv.gz`` R2 key for LA VSAP ``la.csv.gz``."""
+    base = PART_KEY_RE.sub(r"\g<base>", str(r2_key or "").strip())
+    if not base.lower().endswith(_LA_VSAP_CVR_SUFFIX):
+        return None
+    parent = base.rsplit("/", 1)[0] if "/" in base else ""
+    return f"{parent}/{_LA_VSAP_CODEBOOK_LEAF}" if parent else _LA_VSAP_CODEBOOK_LEAF
+
+
+def _is_zip_archive_path(path: Path, declared_name: str, head: bytes) -> bool:
+    """Return True for PK-magic ZIPs and zeroed-prefix `.zip` files with intact Central Dir."""
+    if head[:4] in (b"PK\x03\x04", b"PK00"):
+        return True
+    return declared_name.lower().endswith(".zip") and zipfile.is_zipfile(path)
+
+
+def _build_corrupt_zip_member_source_gaps(
+    *,
+    source_r2_key: str,
+    corrupt_members: Sequence[Mapping[str, Any]],
+    total_members: int,
+    processed_members: int,
+) -> list[dict[str, Any]]:
+    """Build ``ddk.source_gaps``-compatible entries for skipped corrupt ZIP members."""
+    if not corrupt_members:
+        return []
+    gaps: list[dict[str, Any]] = []
+    for item in corrupt_members:
+        mname = str(item.get("member") or "")
+        err_detail = str(item.get("error") or item.get("reason") or "corrupt_zip_member")
+        gaps.append(
+            {
+                "source_r2_key": source_r2_key,
+                "member": mname,
+                "gap_reason": "corrupt_member_skipped",
+                "observed_status": "corrupt_member_skipped",
+                "expected_count": int(total_members) if total_members > 0 else None,
+                "observed_count": int(processed_members),
+                "detail": (
+                    f"Skipped corrupt ZIP member {mname!r} after opening intact Central "
+                    f"Directory ({processed_members}/{total_members} intact members extracted): "
+                    f"{err_detail}"
+                ),
+            }
+        )
+    return gaps
+
 
 _SHARED_CANVASS_PDF_KEYS: frozenset[str] = frozenset(
     {
@@ -516,6 +573,29 @@ class ChunkedArchive:
     source_trust: str
     parts: tuple[ChunkPart, ...]
     total_bytes: int
+    remap_directive: RemapDirective | None = None
+
+
+def _remap_extra_meta(archive: ChunkedArchive) -> dict[str, Any]:
+    """Return S1 remap provenance metadata when ``archive`` is covered by a ``RemapDirective``."""
+    rd = archive.remap_directive
+    if rd is None:
+        _, rd = lookup_mirror_quarantine_or_remap(archive.base_key)
+    if rd is None:
+        return {}
+    out: dict[str, Any] = {
+        "remapped_from_r2_key": rd.remapped_from_r2_key or archive.base_key,
+        "remap_reason": rd.reason or "S1 audited metadata remap",
+    }
+    if rd.remap_state:
+        out["remap_state"] = rd.remap_state
+    if rd.remap_county:
+        out["remap_county"] = rd.remap_county
+    if rd.remap_cycle:
+        out["remap_cycle"] = rd.remap_cycle
+    if rd.remap_route:
+        out["remap_route"] = rd.remap_route
+    return out
 
 
 def _utc_now() -> str:
@@ -696,6 +776,7 @@ def group_and_filter_chunked_archives(
     max_archive_bytes = int(float(max_archive_gib) * (1024**3))
 
     grouped: dict[str, list[ChunkPart]] = defaultdict(list)
+    single_la_vsap_rows: dict[str, ChunkPart] = {}
     seen_keys: set[str] = set()
 
     for row in records:
@@ -708,6 +789,29 @@ def group_and_filter_chunked_archives(
             continue
         match = PART_KEY_RE.match(rk)
         if not match:
+            if _la_vsap_codebook_key_for(rk) is not None and rk not in seen_keys:
+                seen_keys.add(rk)
+                single_la_vsap_rows[rk] = ChunkPart(
+                    r2_key=rk,
+                    part_index=0,
+                    sha256=_clean_str(row.get("sha256")).lower(),
+                    stored_bytes=_clean_int(row.get("stored_bytes") or row.get("bytes")),
+                    license_class=_clean_str(row.get("license_class")),
+                    quarantine_reason=_clean_str(row.get("quarantine_reason")),
+                    route=_clean_str(row.get("route")),
+                    source_group=_clean_str(row.get("source_group")),
+                    source_trust=_clean_str(row.get("source_trust")),
+                    vendor_hint=_clean_str(row.get("vendor_hint")),
+                    has_pii_columns=(
+                        False
+                        if (raw_pii := row.get("has_pii_columns")) is None
+                        or (isinstance(raw_pii, float) and pd.isna(raw_pii))
+                        or raw_pii is pd.NA
+                        else bool(raw_pii)
+                    ),
+                    columns_json=_clean_str(row.get("columns_json")),
+                    pii_columns_json=_clean_str(row.get("pii_columns_json")),
+                )
             continue
         if rk in seen_keys:
             continue
@@ -737,6 +841,10 @@ def group_and_filter_chunked_archives(
                 pii_columns_json=_clean_str(row.get("pii_columns_json")),
             )
         )
+
+    for la_key, la_part in single_la_vsap_rows.items():
+        if la_key not in grouped:
+            grouped[la_key].append(la_part)
 
     admitted: list[ChunkedArchive] = []
     excluded: list[dict[str, Any]] = []
@@ -773,13 +881,18 @@ def group_and_filter_chunked_archives(
             )
             continue
 
-        # Fail-closed gate 2: License class, quarantine_reason, oracle & audit quarantine.
+        # Fail-closed gate 2: License class, quarantine_reason, oracle/S1 remap & audit quarantine.
         block_reason = ""
-        if base_key in KNOWN_MISLABELED_MIRROR_KEYS:
-            block_reason = KNOWN_MISLABELED_MIRROR_KEYS[base_key][0]
-        elif base_key in KNOWN_MANUAL_REVIEW_GATES:
+        is_la_vsap = _la_vsap_codebook_key_for(base_key) is not None
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(base_key)
+        la_vsap_override = (
+            is_la_vsap and q_entry is not None and q_entry[0] == "UNMAPPED_VSAP_CODEBOOK"
+        )
+        if base_key in KNOWN_MANUAL_REVIEW_GATES:
             block_reason = KNOWN_MANUAL_REVIEW_GATES[base_key][0]
-        elif base_key in extra_q:
+        elif q_entry is not None and not la_vsap_override:
+            block_reason = q_entry[0]
+        elif base_key in extra_q and remap_dir is None and not is_la_vsap:
             block_reason = str(extra_q[base_key])
         elif enforce_license_gate and any(
             is_license_restricted(p.license_class) for p in parts_sorted
@@ -789,12 +902,25 @@ def group_and_filter_chunked_archives(
             block_reason = base_hard
         else:
             for part in parts_sorted:
+                part_q_reason = part.quarantine_reason
+                part_q_low = part_q_reason.lower()
+                is_remapped_mislabel_reason = remap_dir is not None and (
+                    "mislabeled" in part_q_low or "quarantine_remap" in part_q_low
+                )
+                is_vsap_deferred_reason = is_la_vsap and (
+                    "vsap" in part_q_low or "unmapped_vsap_codebook" in part_q_low
+                )
+                effective_q_reason = (
+                    ""
+                    if (is_remapped_mislabel_reason or is_vsap_deferred_reason)
+                    else part_q_reason
+                )
                 pii_ok, pii_reason = check_catalog_record_pii_gate(
                     {
                         "r2_key": part.r2_key,
                         "source_group": part.source_group or s_group,
                         "license_class": part.license_class,
-                        "quarantine_reason": part.quarantine_reason,
+                        "quarantine_reason": effective_q_reason,
                         "has_pii_columns": part.has_pii_columns,
                         "columns_json": part.columns_json,
                         "pii_columns_json": part.pii_columns_json,
@@ -804,23 +930,43 @@ def group_and_filter_chunked_archives(
                 if not pii_ok:
                     block_reason = pii_reason
                     break
-                if part.quarantine_reason:
-                    block_reason = f"quarantine_reason:{part.quarantine_reason}"
+                if effective_q_reason:
+                    block_reason = f"quarantine_reason:{effective_q_reason}"
                     break
-                if part.route.startswith("quarantine_") and (
-                    enforce_license_gate
-                    or part.route != "quarantine_pii_restricted"
-                    or not is_license_restricted(part.license_class)
-                ):
-                    block_reason = part.route
-                    break
-                if part.r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
-                    block_reason = KNOWN_MISLABELED_MIRROR_KEYS[part.r2_key][0]
-                    break
+                if part.route.startswith("quarantine_"):
+                    is_allowed_remap_route = remap_dir is not None and part.route in (
+                        "quarantine_mislabel",
+                        "quarantine_remap_state",
+                        "quarantine_remap_county",
+                        "quarantine_remap_cycle",
+                    )
+                    is_allowed_vsap_route = is_la_vsap and part.route in (
+                        "quarantine_mislabel",
+                        "quarantine_defer_vsap_parser",
+                    )
+                    is_allowed_license_bypass = (
+                        not enforce_license_gate
+                        and part.route == "quarantine_pii_restricted"
+                        and is_license_restricted(part.license_class)
+                    )
+                    if not (
+                        is_allowed_remap_route or is_allowed_vsap_route or is_allowed_license_bypass
+                    ):
+                        block_reason = part.route
+                        break
                 if part.r2_key in KNOWN_MANUAL_REVIEW_GATES:
                     block_reason = KNOWN_MANUAL_REVIEW_GATES[part.r2_key][0]
                     break
-                if part.r2_key in extra_q:
+                part_q_entry, part_remap = lookup_mirror_quarantine_or_remap(part.r2_key)
+                if (
+                    part_q_entry is not None
+                    and part_remap is None
+                    and remap_dir is None
+                    and not (is_la_vsap and part_q_entry[0] == "UNMAPPED_VSAP_CODEBOOK")
+                ):
+                    block_reason = part_q_entry[0]
+                    break
+                if part.r2_key in extra_q and remap_dir is None and not is_la_vsap:
                     block_reason = str(extra_q[part.r2_key])
                     break
         if block_reason:
@@ -884,6 +1030,7 @@ def group_and_filter_chunked_archives(
                 source_trust=s_trust,
                 parts=tuple(parts_sorted),
                 total_bytes=total_bytes,
+                remap_directive=remap_dir,
             )
         )
 
@@ -1211,8 +1358,16 @@ def _stream_cvr_zip_path(
     | None = None,
     depth: int = 0,
     max_depth: int = 3,
+    skipped_members: list[dict[str, Any]] | None = None,
+    member_stats: dict[str, int] | None = None,
 ) -> pd.DataFrame:
-    """Stream one CVR ZIP archive from disk (including nested ZIPs) with bounded RAM & disk."""
+    """Stream one CVR ZIP archive from disk (including nested ZIPs) with bounded RAM & disk.
+
+    If the ZIP's Central Directory is intact, per-member opening/decompression errors
+    (``BadZipFile``, ``zlib.error``, ``EOFError``) are recorded as ``corrupt_zip_member`` skips
+    so intact sibling members still extract cleanly. Fails closed if the Central Directory
+    itself is corrupt OR if corrupt members exist and 0 members succeed.
+    """
     frames: list[pd.DataFrame] = []
     xml_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
     dom_raw_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool, int | None]] = (
@@ -1221,12 +1376,23 @@ def _stream_cvr_zip_path(
     dom_ranks_by_contest: dict[str, set[int]] = defaultdict(set)
     dom_election_hint = ""
     dom_jur_hint = ""
-    try:
-        zf_ctx = zipfile.ZipFile(zip_path, "r")
-    except zipfile.BadZipFile:
-        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    corrupt_members: list[dict[str, Any]] = []
+    eligible_members = 0
+    succeeded_members = 0
 
-    with zf_ctx as zf:
+    def _record_corrupt(mname: str, exc: BaseException) -> None:
+        detail = redact_error(exc, max_len=80)
+        entry = {
+            "member": mname,
+            "reason": f"corrupt_zip_member:{detail}",
+            "error": f"{type(exc).__name__}:{detail}",
+        }
+        corrupt_members.append(entry)
+        if skipped_members is not None:
+            skipped_members.append(entry)
+
+    # Do NOT swallow BadZipFile here: a corrupt Central Directory must fail closed.
+    with zipfile.ZipFile(zip_path, "r") as zf:
         c_map, cand_map, p_map, cg_map = _load_dominion_zip_lookups(zf)
         if outer_lookups is not None:
             oc, ocand, op, ocg = outer_lookups
@@ -1251,6 +1417,18 @@ def _stream_cvr_zip_path(
             if is_votekit_non_cvr_member(name):
                 continue
 
+            is_supported_ext = (
+                (nl.endswith(".zip") and depth < max_depth)
+                or nl.endswith((".xlsx", ".xls"))
+                or nl.endswith((".xml", ".xml.gz", ".xml.bz2"))
+                or nl.endswith((".jsonl", ".jsonl.gz"))
+                or nl.endswith((".json", ".json.gz", ".json.bz2"))
+                or nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz"))
+            )
+            if not is_supported_ext:
+                continue
+            eligible_members += 1
+
             part_df: pd.DataFrame | None = None
             try:
                 if nl.endswith(".zip") and depth < max_depth:
@@ -1268,9 +1446,12 @@ def _stream_cvr_zip_path(
                             outer_lookups=merged_lookups,
                             depth=depth + 1,
                             max_depth=max_depth,
+                            skipped_members=skipped_members,
+                            member_stats=member_stats,
                         )
                     finally:
                         nested_path.unlink(missing_ok=True)
+                    succeeded_members += 1
                 elif nl.endswith((".xlsx", ".xls")):
                     ext = ".xlsx" if nl.endswith(".xlsx") else ".xls"
                     xls_path = tmp_root / f"cvr_member_{depth}_{idx}{ext}"
@@ -1287,6 +1468,7 @@ def _stream_cvr_zip_path(
                         )
                     finally:
                         xls_path.unlink(missing_ok=True)
+                    succeeded_members += 1
                 elif nl.endswith((".xml", ".xml.gz", ".xml.bz2")):
                     raw_xml = zf.read(info)
                     if raw_xml[:2] == b"\x1f\x8b":
@@ -1294,6 +1476,7 @@ def _stream_cvr_zip_path(
                     elif raw_xml[:3] == b"BZh":
                         raw_xml = bz2.decompress(raw_xml)
                     accumulate_nist_or_hart_xml_into(raw_xml, xml_counts)
+                    succeeded_members += 1
                     continue
                 elif nl.endswith((".jsonl", ".jsonl.gz")):
                     with zf.open(info, "r") as member_fh:
@@ -1304,6 +1487,7 @@ def _stream_cvr_zip_path(
                             source_trust=source_trust,
                             jurisdiction_name=jurisdiction_name,
                         )
+                    succeeded_members += 1
                 elif nl.endswith((".json", ".json.gz", ".json.bz2")):
                     raw_json = zf.read(info)
                     if raw_json[:2] == b"\x1f\x8b":
@@ -1322,6 +1506,7 @@ def _stream_cvr_zip_path(
                             jurisdiction_name=jurisdiction_name,
                             reconciled_vs_official=False,
                         )
+                        succeeded_members += 1
                     else:
                         hint_label, hint_jur = accumulate_dominion_json_cvr_into(
                             raw_json,
@@ -1336,6 +1521,7 @@ def _stream_cvr_zip_path(
                             dom_election_hint = hint_label
                         if not dom_jur_hint and hint_jur:
                             dom_jur_hint = hint_jur
+                        succeeded_members += 1
                         continue
                 elif nl.endswith((".csv", ".tsv", ".txt", ".csv.gz", ".tsv.gz")):
                     with zf.open(info, "r") as member_fh:
@@ -1346,13 +1532,35 @@ def _stream_cvr_zip_path(
                             source_trust=source_trust,
                             jurisdiction_name=jurisdiction_name,
                         )
-            except Exception:
+                    succeeded_members += 1
+            except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                _record_corrupt(name, exc)
+                continue
+            except Exception as exc:
+                if skipped_members is not None:
+                    skipped_members.append(
+                        {"member": name, "reason": f"cvr_err:{redact_error(exc, max_len=80)}"}
+                    )
                 continue
 
             if part_df is not None and not part_df.empty:
                 frames.append(part_df)
                 if len(frames) >= 64:
                     frames = [_collapse_cvr_frames(frames)]
+
+    if corrupt_members and succeeded_members == 0:
+        raise zipfile.BadZipFile(
+            f"all_zip_members_corrupt:{len(corrupt_members)}/{eligible_members}"
+        )
+
+    if member_stats is not None:
+        member_stats["processed_members"] = (
+            int(member_stats.get("processed_members", 0)) + succeeded_members
+        )
+        member_stats["total_members"] = int(member_stats.get("total_members", 0)) + eligible_members
+        member_stats["corrupt_members_count"] = int(
+            member_stats.get("corrupt_members_count", 0)
+        ) + len(corrupt_members)
 
     if xml_counts:
         xml_df = finalize_nist_or_hart_xml_counts(
@@ -1570,20 +1778,22 @@ def _parse_cvr_file_path(
     source_trust: str,
     tmp_root: Path,
     jurisdiction_name: str = "",
+    skipped_members: list[dict[str, Any]] | None = None,
+    member_stats: dict[str, int] | None = None,
 ) -> pd.DataFrame:
     """Dispatch a single reassembled CVR file on disk by magic bytes + filename."""
     with path.open("rb") as fh:
         head = fh.read(512)
     nl = declared_name.lower()
 
-    if head[:4] in (b"PK\x03\x04", b"PK00"):
+    if head[:4] in (b"PK\x03\x04", b"PK00") or nl.endswith(".zip"):
         is_xlsx = nl.endswith((".xlsx", ".xlsm"))
         if not is_xlsx:
-            try:
-                with zipfile.ZipFile(path, "r") as zf:
-                    is_xlsx = "xl/workbook.xml" in set(zf.namelist())
-            except zipfile.BadZipFile:
-                is_xlsx = False
+            # Opens Central Directory directly (succeeds even on zeroed-prefix ZIPs like
+            # Miami-Dade `.part000` where bytes 0..1.1MB are 0x00, and fails closed with
+            # BadZipFile if the Central Directory itself is corrupt!).
+            with zipfile.ZipFile(path, "r") as zf:
+                is_xlsx = "xl/workbook.xml" in set(zf.namelist())
         if is_xlsx:
             return _collapse_cvr_frames(
                 [
@@ -1604,6 +1814,8 @@ def _parse_cvr_file_path(
             source_trust=source_trust,
             tmp_root=tmp_root,
             jurisdiction_name=jurisdiction_name,
+            skipped_members=skipped_members,
+            member_stats=member_stats,
         )
 
     if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
@@ -1704,6 +1916,8 @@ def extract_cvr_archive(
     keep_local: bool,
     extra_quarantine: Mapping[str, str],
     enforce_license_gate: bool = True,
+    eavs_data_dir: Path | None = None,
+    corpora_root: Path | None = None,
 ) -> dict[str, Any]:
     """Category 1 (`cvr`): stream-aggregate chunked CVR archives to `CVR_CANONICAL_COLUMNS`."""
     part_license = (
@@ -1714,13 +1928,40 @@ def extract_cvr_archive(
             "open_academic_civic",
         )
     )
-    assert_cvr_source_allowed(
-        archive.base_key,
-        license_class=part_license,
-        extra_quarantine_keys=dict(extra_quarantine),
-        enforce_license_gate=enforce_license_gate,
-        source_group=archive.source_group,
-    )
+    remap_dir = archive.remap_directive
+    if remap_dir is None:
+        _, remap_dir = lookup_mirror_quarantine_or_remap(archive.base_key)
+    remap_meta = _remap_extra_meta(archive)
+    codebook_key = _la_vsap_codebook_key_for(archive.base_key)
+
+    if remap_dir is not None or codebook_key is not None:
+        # Non-bypassable gates still fail closed even under S1 remap or LA VSAP handler.
+        if archive.base_key in KNOWN_MANUAL_REVIEW_GATES:
+            raise ValueError(
+                f"Refusing manual-review gated key {archive.base_key!r}: "
+                f"{KNOWN_MANUAL_REVIEW_GATES[archive.base_key][0]}"
+            )
+        if enforce_license_gate and is_license_restricted(part_license):
+            raise ValueError(f"Refusing PII-restricted CVR input {archive.base_key!r}")
+        if (hard_hit := is_path_hard_blocked(archive.base_key, archive.source_group)) is not None:
+            raise ValueError(
+                f"Refusing hard-blocked PII path CVR input {archive.base_key!r}: {hard_hit}"
+            )
+        assert_cvr_source_allowed(
+            archive.base_key,
+            license_class=part_license,
+            allow_quarantined=True,
+            enforce_license_gate=enforce_license_gate,
+            source_group=archive.source_group,
+        )
+    else:
+        assert_cvr_source_allowed(
+            archive.base_key,
+            license_class=part_license,
+            extra_quarantine_keys=dict(extra_quarantine),
+            enforce_license_gate=enforce_license_gate,
+            source_group=archive.source_group,
+        )
     with raw_path.open("rb") as fh:
         magic4 = fh.read(4)
 
@@ -1788,7 +2029,11 @@ def extract_cvr_archive(
             adapter_id="pdf_report",
             silver_r2_key=sum_key,
             conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
-            extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
+            extra_meta={
+                "chunked_base_key": archive.base_key,
+                "part_count": len(archive.parts),
+                **remap_meta,
+            },
         )
         artifacts.append(
             _upload_silver_pair(client, pq_s, rec_s, sum_key, upload=upload, keep_local=keep_local)
@@ -1809,7 +2054,11 @@ def extract_cvr_archive(
                 adapter_id="pdf_report",
                 silver_r2_key=tbl_key,
                 conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
-                extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
+                extra_meta={
+                    "chunked_base_key": archive.base_key,
+                    "part_count": len(archive.parts),
+                    **remap_meta,
+                },
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -1827,24 +2076,113 @@ def extract_cvr_archive(
             "artifacts": artifacts,
         }
 
-    jurisdiction = _infer_state_abbr(archive.base_key)
-    df = _parse_cvr_file_path(
-        raw_path,
-        declared_name=archive.base_key,
+    src_urls = _source_urls_for(archive, bucket)
+    raw_shas = _part_raw_sha_map(archive, raw_sha256)
+    skipped_members: list[dict[str, Any]] = []
+    member_stats: dict[str, int] = {}
+    vsap_meta: dict[str, Any] = {}
+
+    if codebook_key is not None:
+        # LA VSAP handler: fetch sibling CandidateCodes.csv.gz, decode CVR, attach provenance.
+        local_cb = resolve_local_asset_path(
+            codebook_key,
+            eavs_data_dir=eavs_data_dir,
+            corpora_root=corpora_root,
+        )
+        cb_tmp: Path | None = None
+        try:
+            if local_cb is not None and local_cb.is_file():
+                cb_path = local_cb
+            else:
+                if client is None:
+                    raise RuntimeError(
+                        f"Missing R2Client to fetch LA VSAP sibling codebook {codebook_key!r}"
+                    )
+                cb_tmp = tmp_root / "la_vsap_CandidateCodes.csv.gz"
+                client.download_to_file(codebook_key, cb_tmp)
+                cb_path = cb_tmp
+            cb_bytes = cb_path.read_bytes()
+        finally:
+            if cb_tmp is not None:
+                cb_tmp.unlink(missing_ok=True)
+
+        cb_sha256 = hashlib.sha256(cb_bytes).hexdigest()
+        candidate_codes = load_la_vsap_candidate_codes(cb_bytes)
+        if not candidate_codes:
+            raise ValueError("la_vsap_empty_candidate_codes")
+        df = _collapse_cvr_frames(
+            [
+                parse_la_vsap_cvr_bytes(
+                    raw_path.read_bytes(),
+                    candidate_codes,
+                    source_r2_key=archive.base_key,
+                    source_sha256=raw_sha256,
+                    source_trust=archive.source_trust,
+                    jurisdiction_name="Los Angeles County, CA",
+                    reconciled_vs_official=False,
+                )
+            ]
+        )
+        raw_shas[codebook_key] = cb_sha256
+        cb_url = f"r2://{bucket}/{codebook_key}"
+        if cb_url not in src_urls:
+            src_urls.append(cb_url)
+        vsap_meta = {
+            "la_vsap_codebook_r2_key": codebook_key,
+            "la_vsap_codebook_sha256": cb_sha256,
+            "la_vsap_codebook_entries": len(candidate_codes),
+        }
+    else:
+        if remap_dir is not None and remap_dir.remap_state:
+            if remap_dir.remap_county and remap_dir.remap_county.lower() != "statewide":
+                jurisdiction = f"{remap_dir.remap_county} County, {remap_dir.remap_state}"
+            else:
+                jurisdiction = remap_dir.remap_state
+        else:
+            jurisdiction = _infer_state_abbr(archive.base_key)
+        df = _parse_cvr_file_path(
+            raw_path,
+            declared_name=archive.base_key,
+            source_r2_key=archive.base_key,
+            source_sha256=raw_sha256,
+            source_trust=archive.source_trust,
+            tmp_root=tmp_root,
+            jurisdiction_name=jurisdiction,
+            skipped_members=skipped_members,
+            member_stats=member_stats,
+        )
+        if remap_dir is not None and remap_dir.remap_cycle and not df.empty:
+            empty_lbl = df["election_label"].isna() | (
+                df["election_label"].astype(str).str.strip() == ""
+            )
+            if empty_lbl.any():
+                df = df.copy()
+                df.loc[empty_lbl, "election_label"] = remap_dir.remap_cycle
+                df = _collapse_cvr_frames([df])
+
+    skipped_summary = _summarize_skipped_members(skipped_members)
+    corrupt_skips = [
+        item
+        for item in skipped_members
+        if _normalize_skip_reason(item.get("reason")) == "corrupt_zip_member"
+    ]
+    source_gaps = _build_corrupt_zip_member_source_gaps(
         source_r2_key=archive.base_key,
-        source_sha256=raw_sha256,
-        source_trust=archive.source_trust,
-        tmp_root=tmp_root,
-        jurisdiction_name=jurisdiction,
+        corrupt_members=corrupt_skips,
+        total_members=int(member_stats.get("total_members", 0)),
+        processed_members=int(member_stats.get("processed_members", 0)),
     )
+
     if df.empty:
         return {
             "base_key": archive.base_key,
             "category": "cvr",
             "status": "skipped",
             "reason": "empty_cvr",
-            "skipped_members": 0,
-            "skipped_members_by_reason": {},
+            "processed_members": int(member_stats.get("processed_members", 0)),
+            "skipped_members": len(skipped_members),
+            "skipped_members_by_reason": skipped_summary,
+            **({"source_gaps": source_gaps} if source_gaps else {}),
             "artifacts": [],
         }
 
@@ -1852,25 +2190,34 @@ def extract_cvr_archive(
     out_dir.mkdir(parents=True, exist_ok=True)
     fname = f"chunk_cvr_{archive.slug}.parquet"
     silver_key = f"silver/v1/cvr_canonical/{fname}"
+    cvr_extra_meta: dict[str, Any] = {
+        "chunked_base_key": archive.base_key,
+        "part_count": len(archive.parts),
+        "total_votes_aggregated": int(df["votes"].sum()),
+        "vendor_formats": sorted(set(df["vendor_format"].astype(str))),
+        **vsap_meta,
+        **remap_meta,
+    }
+    if skipped_members:
+        cvr_extra_meta["skipped_members"] = len(skipped_members)
+        cvr_extra_meta["skipped_members_by_reason"] = skipped_summary
+    if source_gaps:
+        cvr_extra_meta["source_gaps"] = source_gaps
+
     pq_path, rec_path = write_silver_parquet(
         df,
         out_dir / fname,
         expected_columns=CVR_CANONICAL_COLUMNS,
         arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
-        source_urls=_source_urls_for(archive, bucket),
+        source_urls=src_urls,
         entity_grain="voter_aggregate",
-        raw_sha256=_part_raw_sha_map(archive, raw_sha256),
+        raw_sha256=raw_shas,
         visibility="public",
         parser_version=adapter_parser_version("cvr_canonical"),
         adapter_id="cvr_canonical",
         silver_r2_key=silver_key,
         conservation={"raw_rows": len(df), "silver_rows": len(df), "bad_rows": 0},
-        extra_meta={
-            "chunked_base_key": archive.base_key,
-            "part_count": len(archive.parts),
-            "total_votes_aggregated": int(df["votes"].sum()),
-            "vendor_formats": sorted(set(df["vendor_format"].astype(str))),
-        },
+        extra_meta=cvr_extra_meta,
     )
     art = _upload_silver_pair(
         client, pq_path, rec_path, silver_key, upload=upload, keep_local=keep_local
@@ -1880,8 +2227,10 @@ def extract_cvr_archive(
         "category": "cvr",
         "status": "processed",
         "total_votes_aggregated": int(df["votes"].sum()),
-        "skipped_members": 0,
-        "skipped_members_by_reason": {},
+        "processed_members": int(member_stats.get("processed_members", 0)),
+        "skipped_members": len(skipped_members),
+        "skipped_members_by_reason": skipped_summary,
+        **({"source_gaps": source_gaps} if source_gaps else {}),
         "artifacts": [art],
     }
 
@@ -2467,7 +2816,7 @@ def extract_gis_archive(
         }
 
     # 3b. ZIP GIS archive (Shapefile ZIPs like SBE_PRECINCTS/tigerweb, or DRA2020 VTD ZIP)
-    if head4 in (b"PK\x03\x04", b"PK00"):
+    if _is_zip_archive_path(raw_path, archive.base_key, head4):
         geo_out_dir = stage_dir / "silver" / "v1" / "geojson"
         tab_out_dir = stage_dir / "silver" / "v1" / "tabular"
         geo_out_dir.mkdir(parents=True, exist_ok=True)
@@ -2615,6 +2964,7 @@ def extract_gis_archive(
                     "part_count": len(archive.parts),
                     "skipped_members": len(skipped_members),
                     "skipped_members_by_reason": skipped_summary,
+                    **_remap_extra_meta(archive),
                 },
             )
             artifacts.append(
@@ -2655,6 +3005,7 @@ def extract_gis_archive(
                     "part_count": len(archive.parts),
                     "skipped_members": len(skipped_members),
                     "skipped_members_by_reason": skipped_summary,
+                    **_remap_extra_meta(archive),
                 },
             )
             artifacts.append(
@@ -2713,6 +3064,7 @@ def extract_gis_archive(
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
                     "extractor": "duckdb_st_read",
+                    **_remap_extra_meta(archive),
                 },
             )
             artifacts.append(
@@ -2769,12 +3121,23 @@ def _iter_archive_members(
     *,
     tmp_root: Path,
     prefix: str = "mem",
+    skipped_members: list[dict[str, Any]] | None = None,
+    declared_name: str = "",
 ) -> Iterator[tuple[str, Path]]:
-    """Yield ``(member_name, extracted_temp_path)`` one member at a time, cleaning up each."""
+    """Yield ``(member_name, extracted_temp_path)`` one member at a time, cleaning up each.
+
+    After opening an intact ZIP Central Directory, per-member opening/decompression errors
+    (``BadZipFile``, ``zlib.error``, ``EOFError``) are recorded as ``corrupt_zip_member`` and
+    skipped so intact sibling members still extract cleanly. Fails closed if the Central
+    Directory itself is corrupt OR if corrupt members exist and 0 members succeed.
+    """
     with archive_path.open("rb") as fh:
         head = fh.read(512)
 
-    if head[:4] in (b"PK\x03\x04", b"PK00"):
+    eff_name = declared_name or archive_path.name
+    if _is_zip_archive_path(archive_path, eff_name, head) or eff_name.lower().endswith(".zip"):
+        corrupt_count = 0
+        yielded_count = 0
         with zipfile.ZipFile(archive_path, "r") as zf:
             for idx, info in enumerate(zf.infolist()):
                 if info.is_dir():
@@ -2794,11 +3157,27 @@ def _iter_archive_members(
                     continue
                 dest = tmp_root / f"{prefix}_z_{idx}{ext or '.bin'}"
                 try:
-                    with zf.open(info, "r") as src_fh, dest.open("wb") as dst_fh:
-                        shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
+                    try:
+                        with zf.open(info, "r") as src_fh, dest.open("wb") as dst_fh:
+                            shutil.copyfileobj(src_fh, dst_fh, length=4 * 1024 * 1024)
+                    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                        corrupt_count += 1
+                        detail = redact_error(exc, max_len=80)
+                        if skipped_members is not None:
+                            skipped_members.append(
+                                {
+                                    "member": mname,
+                                    "reason": f"corrupt_zip_member:{detail}",
+                                    "error": f"{type(exc).__name__}:{detail}",
+                                }
+                            )
+                        continue
+                    yielded_count += 1
                     yield mname, dest
                 finally:
                     dest.unlink(missing_ok=True)
+        if corrupt_count > 0 and yielded_count == 0:
+            raise zipfile.BadZipFile(f"all_zip_members_corrupt:{corrupt_count}")
         return
 
     with tarfile.open(archive_path, "r:*") as tf:
@@ -2870,9 +3249,13 @@ def _process_mixed_archive_members(
             mhead = mf.read(16)
 
         # Nested ZIP (up to depth 2)
-        if mhead[:4] in (b"PK\x03\x04", b"PK00") and ml.endswith(".zip") and depth < 2:
+        if _is_zip_archive_path(mpath, mname, mhead) and ml.endswith(".zip") and depth < 2:
             for sub_name, sub_path in _iter_archive_members(
-                mpath, tmp_root=tmp_root, prefix=f"nest_{depth}"
+                mpath,
+                tmp_root=tmp_root,
+                prefix=f"nest_{depth}",
+                skipped_members=skipped_members,
+                declared_name=mname,
             ):
                 _handle_one_member(f"{mname}::{sub_name}", sub_path, depth=depth + 1)
             return
@@ -3147,6 +3530,7 @@ def _process_mixed_archive_members(
                             extra_meta={
                                 "chunked_base_key": archive.base_key,
                                 "source_member": mname,
+                                **_remap_extra_meta(archive),
                             },
                         )
                         large_tab_artifacts.append(
@@ -3220,8 +3604,40 @@ def _process_mixed_archive_members(
                     {"member": mname, "reason": f"csv_err:{redact_error(exc, max_len=80)}"}
                 )
 
-    for mname, mpath in _iter_archive_members(raw_path, tmp_root=tmp_root, prefix="arch"):
+    for mname, mpath in _iter_archive_members(
+        raw_path,
+        tmp_root=tmp_root,
+        prefix="arch",
+        skipped_members=skipped_members,
+        declared_name=archive.base_key,
+    ):
         _handle_one_member(mname, mpath)
+
+    remap_meta = _remap_extra_meta(archive)
+    skipped_summary = _summarize_skipped_members(skipped_members)
+    corrupt_skips = [
+        item
+        for item in skipped_members
+        if _normalize_skip_reason(item.get("reason")) == "corrupt_zip_member"
+    ]
+    source_gaps = _build_corrupt_zip_member_source_gaps(
+        source_r2_key=archive.base_key,
+        corrupt_members=corrupt_skips,
+        total_members=processed_members + len(skipped_members),
+        processed_members=processed_members,
+    )
+    shared_gap_meta: dict[str, Any] = {
+        **remap_meta,
+        **(
+            {
+                "skipped_members": len(skipped_members),
+                "skipped_members_by_reason": skipped_summary,
+            }
+            if skipped_members
+            else {}
+        ),
+        **({"source_gaps": source_gaps} if source_gaps else {}),
+    }
 
     artifacts: list[dict[str, Any]] = list(large_tab_artifacts)
 
@@ -3269,6 +3685,7 @@ def _process_mixed_archive_members(
                     "chunked_base_key": archive.base_key,
                     "part_count": len(archive.parts),
                     "header_sig": sig,
+                    **shared_gap_meta,
                 },
             )
             artifacts.append(
@@ -3310,6 +3727,7 @@ def _process_mixed_archive_members(
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
                 "total_votes_aggregated": int(collapsed_cvr["votes"].sum()),
+                **shared_gap_meta,
             },
         )
         artifacts.append(
@@ -3342,7 +3760,11 @@ def _process_mixed_archive_members(
             raw_sha256=raw_shas,
             silver_r2_key=gis_key,
             adapter_id="chunked_gis",
-            extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
+            extra_meta={
+                "chunked_base_key": archive.base_key,
+                "part_count": len(archive.parts),
+                **shared_gap_meta,
+            },
         )
         artifacts.append(
             _upload_silver_pair(
@@ -3376,7 +3798,7 @@ def _process_mixed_archive_members(
                 adapter_id="pdf_report",
                 silver_r2_key=s_key,
                 conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
-                extra_meta={"chunked_base_key": archive.base_key},
+                extra_meta={"chunked_base_key": archive.base_key, **shared_gap_meta},
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -3404,7 +3826,7 @@ def _process_mixed_archive_members(
                 adapter_id="pdf_report",
                 silver_r2_key=t_key,
                 conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
-                extra_meta={"chunked_base_key": archive.base_key},
+                extra_meta={"chunked_base_key": archive.base_key, **shared_gap_meta},
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -3424,6 +3846,7 @@ def _process_mixed_archive_members(
         "processed_members": processed_members,
         "skipped_members": len(skipped_members),
         "skipped_members_by_reason": _summarize_skipped_members(skipped_members),
+        **({"source_gaps": source_gaps} if source_gaps else {}),
         "artifacts": artifacts,
     }
 
@@ -3657,6 +4080,7 @@ def extract_parquet_archive(
             "chunked_base_key": archive.base_key,
             "part_count": len(archive.parts),
             "recompressed_zstd": True,
+            **_remap_extra_meta(archive),
         },
     )
     art = _upload_silver_pair(
@@ -3775,6 +4199,7 @@ def extract_other_archive(
                 "chunked_base_key": archive.base_key,
                 "part_count": len(archive.parts),
                 "unpacked_csv_bytes": written,
+                **_remap_extra_meta(archive),
             },
         )
         art = _upload_silver_pair(
@@ -3844,7 +4269,11 @@ def extract_other_archive(
         silver_r2_key=tab_key,
         adapter_id="chunked_tabular",
         conservation=csv_res.to_conservation_dict(),
-        extra_meta={"chunked_base_key": archive.base_key, "part_count": len(archive.parts)},
+        extra_meta={
+            "chunked_base_key": archive.base_key,
+            "part_count": len(archive.parts),
+            **_remap_extra_meta(archive),
+        },
     )
     art = _upload_silver_pair(
         client,
@@ -4258,12 +4687,20 @@ def _write_chunked_completion_manifest(
     skipped_members: int,
     skipped_members_by_reason: Mapping[str, int],
     reassembled_sha256: str = "",
+    source_gaps: Sequence[Mapping[str, Any]] | None = None,
 ) -> Path | None:
     """Atomically write the verified per-archive completion manifest after all flushes."""
     if not part_shas:
         return None
     manifest_path = archive_completion_manifest_path(stage_dir, archive.slug)
-    extra_meta = {"reassembled_sha256": reassembled_sha256} if reassembled_sha256 else None
+    extra_meta: dict[str, Any] = {}
+    if reassembled_sha256:
+        extra_meta["reassembled_sha256"] = reassembled_sha256
+    if source_gaps:
+        extra_meta["source_gaps"] = [dict(g) for g in source_gaps]
+    remap_meta = _remap_extra_meta(archive)
+    if remap_meta:
+        extra_meta.update(remap_meta)
     return write_archive_completion_manifest(
         manifest_path,
         base_key=archive.base_key,
@@ -4276,7 +4713,7 @@ def _write_chunked_completion_manifest(
         skipped_members_by_reason=skipped_members_by_reason,
         processed_members=processed_members,
         skipped_members=skipped_members,
-        extra_meta=extra_meta,
+        extra_meta=extra_meta or None,
     )
 
 
@@ -4430,6 +4867,8 @@ def run_chunked_normalization(
                         keep_local=keep_local,
                         extra_quarantine=extra_q,
                         enforce_license_gate=enforce_license_gate,
+                        eavs_data_dir=eavs_data_dir,
+                        corpora_root=corpora_root,
                     )
                 elif archive.category == "sqlite":
                     rep = extract_sqlite_archive(
@@ -4519,6 +4958,7 @@ def run_chunked_normalization(
                                     rep.get("skipped_members_by_reason") or {}
                                 ),
                                 reassembled_sha256=raw_sha256,
+                                source_gaps=rep.get("source_gaps"),
                             )
                 else:
                     skipped_runtime += 1
@@ -4579,6 +5019,7 @@ def run_chunked_normalization(
                 skipped_members=int(rep.get("skipped_members") or 0),
                 skipped_members_by_reason=dict(rep.get("skipped_members_by_reason") or {}),
                 reassembled_sha256=raw_sha256,
+                source_gaps=rep.get("source_gaps"),
             )
             if written_mp is not None:
                 handled_manifest_paths.add(written_mp.resolve())

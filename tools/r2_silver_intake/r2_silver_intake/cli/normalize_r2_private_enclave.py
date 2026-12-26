@@ -137,7 +137,6 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     apply_candidacy_id_lookup,
-    decode_text_bytes,
     finalize_dominion_json_counts,
     finalize_nist_or_hart_xml_counts,
     is_cvr_lookup_member,
@@ -186,6 +185,8 @@ from r2_silver_intake.intake.writers import write_silver_parquet
 from r2_silver_intake.io_utils import (
     apply_arrow_schema,
     apply_default_file_mode,
+    decode_text_bytes,
+    detect_bomless_utf16,
     file_sha256,
     write_parquet_atomic,
     write_text_atomic,
@@ -1219,13 +1220,101 @@ def _run_duckdb_json(sql: str, *, timeout: float = 600.0) -> list[dict[str, Any]
     return parsed if isinstance(parsed, list) else []
 
 
+def _decode_mixed_line_utf8_cp1252(raw_line: bytes) -> str:
+    """Decode one raw byte line preserving UTF-8 first, then cp1252, then utf-8 replace."""
+    try:
+        return raw_line.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw_line.decode("cp1252")
+    except UnicodeDecodeError:
+        return raw_line.decode("utf-8", errors="replace")
+
+
+def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
+    """Decode private text via ``io_utils.decode_text_bytes`` (UTF-16 NUL + cp1252 support).
+
+    Handles:
+    - GZIP / BZIP2 unwrapping and fail-closed binary container rejection.
+    - UTF-16 (BOM, explicit hint, or BOM-less alternating-NUL) with SQL Server isolated
+      ``\\t\\x00\\t`` NULLs (such as NC ``provisional_*.txt(.gz)`` exports).
+    - Mixed UTF-8 / cp1252 line-preserving decoding (``utf-8 -> cp1252 -> utf-8(errors="replace")``)
+      without mojibake on valid UTF-8 lines or silent row drops.
+    """
+    payload = raw
+    if payload[:2] == b"\x1f\x8b":
+        payload = gzip.decompress(payload)
+    elif payload[:3] == b"BZh":
+        payload = bz2.decompress(payload)
+    if not payload:
+        return ""
+    if payload[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
+        raise ValueError("binary_container_not_text")
+    if payload[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("ole2_xls_not_text")
+
+    hint_low = hint_encoding.lower().strip()
+    utf16_enc: str | None = None
+    if payload[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        utf16_enc = "utf-16"
+    elif hint_low.startswith(("utf-16", "utf_16")):
+        if "le" in hint_low:
+            utf16_enc = "utf-16-le"
+        elif "be" in hint_low:
+            utf16_enc = "utf-16-be"
+        else:
+            utf16_enc = detect_bomless_utf16(payload) or "utf-16"
+    elif (bomless_enc := detect_bomless_utf16(payload)) is not None:
+        utf16_enc = bomless_enc
+
+    if utf16_enc is not None:
+        try:
+            return decode_text_bytes(payload, hint_encoding=hint_encoding or utf16_enc)
+        except ValueError as exc:
+            if "binary_null_bytes_in_text" not in str(exc):
+                raise
+            # SQL Server UTF-16 exports (e.g. NC provisional_*.txt) emit isolated \t\x00\t NULLs
+            # across every row (>1% NUL density). Strip isolated NULs while still failing closed
+            # on dense binary NUL runs or >2% non-NUL control/replacement characters.
+            text = payload.decode(utf16_enc, errors="replace").lstrip("\ufeff")
+            if text.endswith("\x1a"):
+                text = text.rstrip("\x1a")
+            probe = text[:8192]
+            if "\x00\x00\x00\x00" in probe:
+                raise
+            text = text.replace("\x00", "")
+            probe_clean = text[:8192]
+            if probe_clean:
+                ctrl = sum(
+                    1
+                    for ch in probe_clean
+                    if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch == "\ufffd"
+                )
+                if (ctrl / len(probe_clean)) > 0.02:
+                    raise ValueError("binary_control_bytes_in_text") from exc
+            return text.replace("\x1a", "")
+
+    # Non-UTF-16: fast-path pure UTF-8 directly into io_utils.decode_text_bytes;
+    # for mixed UTF-8 + cp1252 streams, transcode line-by-line preserving UTF-8 rows cleanly.
+    try:
+        payload.decode("utf-8")
+        return decode_text_bytes(payload, hint_encoding=hint_encoding)
+    except UnicodeDecodeError:
+        decoded_lines = [
+            _decode_mixed_line_utf8_cp1252(ln) for ln in payload.splitlines(keepends=True)
+        ]
+        joined = "".join(decoded_lines).lstrip("\ufeff")
+        return decode_text_bytes(joined.encode("utf-8"), hint_encoding="utf-8")
+
+
 def _probe_text_stream_encoding(
     path: Path,
     *,
     hint_encoding: str = "",
     scan_bytes: int = 2 * 1024 * 1024,
 ) -> tuple[str, bool, bool, bool]:
-    """Inspect a delimited file for compression, UTF-16 BOM, stray NULs, and UTF-8 vs latin-1.
+    """Inspect a delimited file for compression, UTF-16 BOM, stray NULs, and UTF-8 vs cp1252.
 
     Returns ``(encoding, needs_utf8_transcode, is_gz, is_bz2)``.
     """
@@ -1247,40 +1336,73 @@ def _probe_text_stream_encoding(
     if not sample:
         return "utf-8", False, is_gz, is_bz2
 
-    if sample[:2] in (b"\xff\xfe", b"\xfe\xff") or hint_encoding.lower().startswith("utf-16"):
+    if sample[:2] in (b"\xff\xfe", b"\xfe\xff") or hint_encoding.lower().startswith(
+        ("utf-16", "utf_16")
+    ):
         return "utf-16", True, is_gz, is_bz2
+
+    if (bomless_enc := detect_bomless_utf16(sample)) is not None:
+        return bomless_enc, True, is_gz, is_bz2
 
     if b"\x00" in sample:
         null_ratio = sample.count(b"\x00") / max(len(sample), 1)
         if null_ratio >= 0.15:
-            # UTF-16 without BOM or binary stream; check alternating nulls before failing closed.
-            even_nulls = sum(1 for i in range(0, min(len(sample), 4096), 2) if sample[i] == 0)
-            odd_nulls = sum(1 for i in range(1, min(len(sample), 4096), 2) if sample[i] == 0)
-            half = max(min(len(sample), 4096) // 2, 1)
-            if (even_nulls / half) > 0.7 or (odd_nulls / half) > 0.7:
-                enc = "utf-16-be" if even_nulls > odd_nulls else "utf-16-le"
-                return enc, True, is_gz, is_bz2
             raise ValueError("binary_null_bytes_in_text")
         # Rare stray NUL bytes inside valid text -> strip via streaming transcode.
         try:
             sample.replace(b"\x00", b"").decode("utf-8")
             return "utf-8", True, is_gz, is_bz2
         except UnicodeDecodeError:
-            return "cp1252", True, is_gz, is_bz2
+            return "mixed_utf8_cp1252", True, is_gz, is_bz2
 
     if hint_encoding.lower() in ("latin-1", "latin1", "iso-8859-1", "cp1252", "windows-1252"):
-        # Verify whether the file is actually non-UTF-8; if pure ASCII/UTF-8, UTF-8 is safe too.
         try:
             codecs.getincrementaldecoder("utf-8")().decode(sample, final=False)
         except UnicodeDecodeError:
-            return "latin-1", False, is_gz, is_bz2
+            return "mixed_utf8_cp1252", True, is_gz, is_bz2
 
     try:
         dec = codecs.getincrementaldecoder("utf-8")()
         dec.decode(sample, final=(len(sample) < scan_bytes))
         return "utf-8", False, is_gz, is_bz2
     except UnicodeDecodeError:
-        return "latin-1", False, is_gz, is_bz2
+        return "mixed_utf8_cp1252", True, is_gz, is_bz2
+
+
+def _transcode_mixed_utf8_cp1252_to_utf8_file(
+    src_path: Path,
+    dest_path: Path,
+    *,
+    is_gz: bool,
+    is_bz2: bool,
+) -> Path:
+    """Stream-transcode mixed UTF-8 / cp1252 files line-by-line into clean UTF-8 on disk.
+
+    Preserves 100% of rows under bounded O(line) RAM by decoding each line with
+    ``utf-8 -> cp1252 -> utf-8(errors="replace")`` and stripping BOM/NUL/DOS-EOF artifacts.
+    """
+
+    def _open_bin() -> Any:
+        if is_gz:
+            return gzip.open(src_path, "rb")
+        if is_bz2:
+            return bz2.open(src_path, "rb")
+        return src_path.open("rb")
+
+    with (
+        _open_bin() as bfh,
+        dest_path.open("w", encoding="utf-8", newline="") as out_fh,
+    ):
+        for idx, raw_line in enumerate(bfh):
+            line = _decode_mixed_line_utf8_cp1252(raw_line)
+            if idx == 0:
+                line = line.lstrip("\ufeff")
+            if "\x00" in line:
+                line = line.replace("\x00", "")
+            if "\x1a" in line:
+                line = line.replace("\x1a", "")
+            out_fh.write(line)
+    return dest_path
 
 
 def _transcode_stream_to_utf8_file(
@@ -1291,7 +1413,11 @@ def _transcode_stream_to_utf8_file(
     is_gz: bool,
     is_bz2: bool,
 ) -> Path:
-    """Stream-transcode UTF-16 or stray-NUL text file to clean UTF-8 on disk under bounded RAM."""
+    """Stream-transcode UTF-16, mixed cp1252, or stray-NUL text files to clean UTF-8 on disk."""
+    if encoding == "mixed_utf8_cp1252":
+        return _transcode_mixed_utf8_cp1252_to_utf8_file(
+            src_path, dest_path, is_gz=is_gz, is_bz2=is_bz2
+        )
 
     def _open_bin() -> Any:
         if is_gz:
@@ -1316,10 +1442,67 @@ def _transcode_stream_to_utf8_file(
                     first = False
                 if "\x00" in chunk:
                     chunk = chunk.replace("\x00", "")
+                if "\x1a" in chunk:
+                    chunk = chunk.replace("\x1a", "")
                 out_fh.write(chunk)
         finally:
             wrapper.detach()
     return dest_path
+
+
+def _transcode_delimited_strict_to_rfc4180_csv(
+    src_utf8_path: Path,
+    dest_csv_path: Path,
+    *,
+    delimiter: str,
+    has_header: bool | None,
+    skip_rows: int = 0,
+    bad_rows_allowed: int = 0,
+) -> tuple[bool, int, int]:
+    """Stream-normalize clean UTF-8 delimited text via strict ``csv.reader`` to RFC-4180 CSV.
+
+    Enforces exact column count parity across every non-empty row (never silently drops rows).
+    Returns ``(effective_has_header, written_data_rows, bad_rows)``.
+    """
+    with src_utf8_path.open("r", encoding="utf-8", newline="") as peek_fh:
+        head_sample = peek_fh.read(32_768)
+    eff_delim = delimiter or ","
+    eff_has_hdr = True if has_header is None else bool(has_header)
+    use_quote_none = eff_delim == "\t" and not _sample_has_quoted_fields(head_sample, eff_delim)
+    quoting_mode = csv.QUOTE_NONE if use_quote_none else csv.QUOTE_MINIMAL
+
+    width: int | None = None
+    bad_rows = 0
+    data_rows = 0
+    skipped = 0
+
+    with (
+        src_utf8_path.open("r", encoding="utf-8", newline="") as in_fh,
+        dest_csv_path.open("w", encoding="utf-8", newline="") as out_fh,
+    ):
+        reader = csv.reader(in_fh, delimiter=eff_delim, quoting=quoting_mode)
+        writer = csv.writer(out_fh, delimiter=",", quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
+        for row in reader:
+            if skipped < skip_rows:
+                skipped += 1
+                continue
+            if not row or not any(cell.strip() for cell in row):
+                continue
+            if width is None:
+                width = len(row)
+                writer.writerow(row)
+                if not eff_has_hdr:
+                    data_rows += 1
+                continue
+            if len(row) != width:
+                bad_rows += 1
+                if bad_rows > bad_rows_allowed:
+                    raise ValueError(f"csv_rejects_exceeded:{bad_rows}>{bad_rows_allowed}")
+                continue
+            writer.writerow(row)
+            data_rows += 1
+
+    return eff_has_hdr, data_rows, bad_rows
 
 
 def _duckdb_private_csv_to_parquet(
@@ -1343,33 +1526,36 @@ def _duckdb_private_csv_to_parquet(
 
     Preserves 100% of enclave columns (zero PII blocking), attaches ``_source_r2_key`` and
     ``_source_sha256`` directly inside the DuckDB ``SELECT`` clause, handles UTF-16/stray-NUL
-    streaming transcoding and ``latin-1`` fallback, and never loads full files into pandas RAM.
+    streaming transcoding, deep ``cp1252`` line-preserving ``utf-8 -> cp1252 -> utf-8(replace)``
+    fallback, and strict Python ``csv.reader`` -> RFC-4180 fallback with ``bad_rows == 0`` and
+    zero silent row drops.
     """
     enc, needs_transcode, is_gz, is_bz2 = _probe_text_stream_encoding(
         csv_path, hint_encoding=hint_encoding
     )
 
     work_dir = tmp_root if tmp_root is not None else out_parquet.parent
+    key_h10 = hashlib.sha256(csv_path.name.encode()).hexdigest()[:10]
     ephemeral_inputs: list[Path] = []
     effective_src = csv_path
+    is_utf16_src = enc.startswith("utf-16")
+    already_mixed_transcoded = False
+    ov = resolve_override(source_r2_key)
+    bad_rows_allowed = int(ov.bad_rows_allowed) if ov is not None else 0
 
     try:
         if needs_transcode:
-            transcoded = (
-                work_dir
-                / f".transcode_{hashlib.sha256(csv_path.name.encode()).hexdigest()[:10]}.csv"
-            )
+            transcoded = work_dir / f".transcode_{key_h10}.csv"
             _transcode_stream_to_utf8_file(
                 csv_path, transcoded, encoding=enc, is_gz=is_gz, is_bz2=is_bz2
             )
             ephemeral_inputs.append(transcoded)
             effective_src = transcoded
+            already_mixed_transcoded = enc == "mixed_utf8_cp1252"
             enc = "utf-8"
         elif is_bz2:
             # DuckDB read_csv handles .gz natively, but unpack .bz2 cleanly in bounded chunks.
-            unpacked = (
-                work_dir / f".unbz2_{hashlib.sha256(csv_path.name.encode()).hexdigest()[:10]}.csv"
-            )
+            unpacked = work_dir / f".unbz2_{key_h10}.csv"
             written = 0
             with bz2.open(csv_path, "rb") as bz_in, unpacked.open("wb") as out_fh:
                 while True:
@@ -1383,23 +1569,100 @@ def _duckdb_private_csv_to_parquet(
             ephemeral_inputs.append(unpacked)
             effective_src = unpacked
 
-        return duckdb_stream_csv_to_parquet(
-            effective_src,
-            out_parquet,
-            source_r2_key=source_r2_key,
-            source_sha256=source_sha256,
-            source_member=source_member,
-            delimiter=delimiter,
-            has_header=has_header,
-            header_override=header_override,
-            skip_rows=skip_rows,
-            encoding=enc,
-            visibility="private",
-            filter_subtotals=False,
-            memory_limit=memory_limit,
-            threads=threads,
-            timeout=timeout,
-        )
+        try:
+            return duckdb_stream_csv_to_parquet(
+                effective_src,
+                out_parquet,
+                source_r2_key=source_r2_key,
+                source_sha256=source_sha256,
+                source_member=source_member,
+                delimiter=delimiter,
+                has_header=has_header,
+                header_override=header_override,
+                skip_rows=skip_rows,
+                encoding=enc,
+                visibility="private",
+                filter_subtotals=False,
+                memory_limit=memory_limit,
+                threads=threads,
+                timeout=timeout,
+            )
+        except (RuntimeError, ValueError) as first_exc:
+            last_exc: Exception = first_exc
+            # Fallback 1: deep cp1252 / non-UTF-8 bytes past the 2 MiB probe window
+            # (tripping either DuckDB 'File is not latin-1 encoded' / 'Invalid unicode'
+            # or store_rejects csv_rejects_exceeded on valid cp1252 rows).
+            if not already_mixed_transcoded and not is_utf16_src:
+                mixed_utf8 = work_dir / f".transcode_mixed_{key_h10}.csv"
+                _transcode_mixed_utf8_cp1252_to_utf8_file(
+                    csv_path, mixed_utf8, is_gz=is_gz, is_bz2=is_bz2
+                )
+                ephemeral_inputs.append(mixed_utf8)
+                effective_src = mixed_utf8
+                already_mixed_transcoded = True
+                enc = "utf-8"
+                try:
+                    return duckdb_stream_csv_to_parquet(
+                        effective_src,
+                        out_parquet,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_member=source_member,
+                        delimiter=delimiter,
+                        has_header=has_header,
+                        header_override=header_override,
+                        skip_rows=skip_rows,
+                        encoding="utf-8",
+                        visibility="private",
+                        filter_subtotals=False,
+                        memory_limit=memory_limit,
+                        threads=threads,
+                        timeout=timeout,
+                    )
+                except (RuntimeError, ValueError) as second_exc:
+                    last_exc = second_exc
+
+            # Fallback 2: strict Python csv.reader -> canonical RFC-4180 UTF-8 CSV -> DuckDB.
+            # Never drops rows silently; fails closed if bad_rows > bad_rows_allowed.
+            utf8_plain = effective_src
+            if utf8_plain == csv_path and is_gz:
+                unpacked_gz = work_dir / f".ungz_{key_h10}.csv"
+                _transcode_mixed_utf8_cp1252_to_utf8_file(
+                    csv_path, unpacked_gz, is_gz=True, is_bz2=False
+                )
+                ephemeral_inputs.append(unpacked_gz)
+                utf8_plain = unpacked_gz
+
+            rfc_csv = work_dir / f".strict_rfc4180_{key_h10}.csv"
+            ephemeral_inputs.append(rfc_csv)
+            try:
+                eff_has_hdr, _n_rows, _n_bad = _transcode_delimited_strict_to_rfc4180_csv(
+                    utf8_plain,
+                    rfc_csv,
+                    delimiter=delimiter,
+                    has_header=has_header,
+                    skip_rows=skip_rows,
+                    bad_rows_allowed=bad_rows_allowed,
+                )
+                return duckdb_stream_csv_to_parquet(
+                    rfc_csv,
+                    out_parquet,
+                    source_r2_key=source_r2_key,
+                    source_sha256=source_sha256,
+                    source_member=source_member,
+                    delimiter=",",
+                    has_header=eff_has_hdr,
+                    header_override=header_override,
+                    skip_rows=0,
+                    encoding="utf-8",
+                    visibility="private",
+                    filter_subtotals=False,
+                    memory_limit=memory_limit,
+                    threads=threads,
+                    timeout=timeout,
+                )
+            except Exception:
+                raise last_exc from None
     finally:
         for ep in ephemeral_inputs:
             ep.unlink(missing_ok=True)
@@ -1783,7 +2046,7 @@ def _zip_looks_like_voter_roll_or_non_cvr(zip_path: Path) -> bool:
                     elif sample[:3] == b"BZh":
                         with zf.open(mname, "r") as zfh2, bz2.open(zfh2, "rb") as bzf:
                             sample = bzf.read(32_768)
-                    head_txt = decode_text_bytes(sample)
+                    head_txt = _decode_private_text_bytes(sample)
                     if _columns_indicate_non_cvr_table(_peek_delimited_columns(head_txt)):
                         return True
                     inspected += 1
@@ -2061,7 +2324,7 @@ def _parse_private_cvr_zip(
                         or '"_record_type"' in head_txt
                     ):
                         part = aggregate_macomb_jsonl_cvr(
-                            decode_text_bytes(raw_j).splitlines(),
+                            _decode_private_text_bytes(raw_j).splitlines(),
                             source_r2_key=source_r2_key,
                             source_sha256=source_sha256,
                             source_trust=source_trust,
@@ -2257,17 +2520,76 @@ def _read_small_delimited_private(
     r2_key: str = "",
     return_stats: bool = False,
 ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
-    """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file strictly via shared helper."""
-    if raw[:3] == b"BZh":
-        raw = bz2.decompress(raw)
-    return read_delimited_text_checked(
-        raw,
-        delimiter=delimiter,
-        header_row_index=header_row_index,
-        encoding=encoding,
-        r2_key=r2_key,
-        return_stats=return_stats,
-    )
+    """Parse a small (<= 15 MiB) private CSV/TSV/TXT/DAT file strictly via shared helper.
+
+    Decodes via ``io_utils.decode_text_bytes`` (with UTF-16 SQL Server isolated NUL &
+    line-preserving ``utf-8 -> cp1252 -> utf-8(replace)`` support) before strict parsing.
+    """
+    clean_text = _decode_private_text_bytes(raw, hint_encoding=encoding)
+    if not clean_text.strip():
+        empty = pd.DataFrame()
+        stats = {"bad_rows": 0, "header_rows": 0, "banner_rows": 0, "raw_rows": 0}
+        return (empty, stats) if return_stats else empty
+
+    clean_utf8 = clean_text.encode("utf-8")
+    try:
+        return read_delimited_text_checked(
+            clean_utf8,
+            delimiter=delimiter,
+            header_row_index=header_row_index,
+            encoding="utf-8",
+            r2_key=r2_key,
+            return_stats=return_stats,
+        )
+    except ValueError as exc:
+        # Strict Python csv.reader fallback for tab-delimited text with sporadic unescaped quotes;
+        # enforces exact column count on every row (zero silent row drops).
+        eff_delim, eff_skip, is_headerless = _detect_delim_and_header_state(
+            clean_text[:32_768],
+            delimiter=delimiter,
+            header_row_index=header_row_index,
+            r2_key=r2_key,
+        )
+        if eff_delim != "\t":
+            raise
+        ov = resolve_override(r2_key)
+        bad_allowed = int(ov.bad_rows_allowed) if ov is not None else 0
+        reader = csv.reader(io.StringIO(clean_text), delimiter="\t", quoting=csv.QUOTE_NONE)
+        non_empty_rows = [
+            row
+            for idx, row in enumerate(reader)
+            if idx >= eff_skip and row and any(c.strip() for c in row)
+        ]
+        if not non_empty_rows:
+            raise exc from None
+        if is_headerless:
+            width = len(non_empty_rows[0])
+            cols = [f"col_{i}" for i in range(width)]
+            body = non_empty_rows
+            hdr_rows = 0
+        else:
+            cols = [c.strip() or f"col_{i}" for i, c in enumerate(non_empty_rows[0])]
+            width = len(cols)
+            body = non_empty_rows[1:]
+            hdr_rows = 1
+        good_rows: list[list[str]] = []
+        bad_rows = 0
+        for row in body:
+            if len(row) != width:
+                bad_rows += 1
+                continue
+            good_rows.append(row)
+        if bad_rows > bad_allowed:
+            raise exc from None
+        df = pd.DataFrame(good_rows, columns=cols, dtype=str).reset_index(drop=True)
+        stats = {
+            "bad_rows": bad_rows,
+            "bad_rows_allowed": bad_allowed,
+            "header_rows": hdr_rows,
+            "banner_rows": eff_skip,
+            "raw_rows": len(df) + bad_rows,
+        }
+        return (df, stats) if return_stats else df
 
 
 def _read_private_excel_df(
@@ -2962,7 +3284,7 @@ def _process_private_archive(
             elif head_raw[:3] == b"BZh":
                 with bz2.open(mpath, "rb") as bzf:
                     head_raw = bzf.read(32_768)
-            head_txt = decode_text_bytes(head_raw)
+            head_txt = _decode_private_text_bytes(head_raw)
         except Exception as exc:
             skipped_members.append(
                 {"member": mname, "reason": f"decode_err:{_redact_error(exc, max_len=80)}"}
@@ -3919,7 +4241,7 @@ def _process_single_private_file(
     elif head_raw[:3] == b"BZh":
         with bz2.open(raw_path, "rb") as bzf:
             head_raw = bzf.read(32_768)
-    head_txt = decode_text_bytes(head_raw, hint_encoding=enc_hint)
+    head_txt = _decode_private_text_bytes(head_raw, hint_encoding=enc_hint)
 
     is_voter_path = _is_voter_or_absentee_path(rk, source_group)
     head_cols = _peek_delimited_columns(head_txt, delimiter=delim_hint)
