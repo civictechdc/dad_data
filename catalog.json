@@ -44,7 +44,7 @@
     {
       "table": "usps_3d_base_service_standards_202611", "column": "dest_zip3",
       "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
-      "meaning": "The ZIP codes that start with the three digits that the mail is sent to, with the postal facilities for each. The 14 codes for military mail overseas (090 to 098 and 962 to 966) have no match."
+      "meaning": "The ZIP codes that start with the three digits that the mail is sent to, with the postal facilities for each."
     }
   ],
   "retired": {
