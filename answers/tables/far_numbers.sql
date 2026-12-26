@@ -1,5 +1,5 @@
 -- Numbers of one office that are far from its other surveys, for survey_unusual_numbers, which reads them more than once.
--- A 0 next to larger numbers is in `lone_zeros`.
+-- A 0 is compared with the surveys right before and after it in `lone_zeros`, and with other offices in `rare_zeros`.
 WITH typical AS (
   -- The state's typical office that year, so that a year with more of everything stays comparable.
   SELECT question, "State_Abbr", "Year", median(ln(number + 0.5)) AS size
@@ -57,3 +57,9 @@ SELECT z.eavs_row_id, z.question, z."Year", z."State_Abbr", z.place_id, z.place_
 FROM lone_zeros z
 LEFT JOIN far_from_all f ON f.eavs_row_id = z.eavs_row_id AND f.question = z.question
 WHERE f.question IS NULL
+UNION ALL
+SELECT z.eavs_row_id, z.question, z."Year", z."State_Abbr", z.place_id, z.place_name, 0, NULL, NULL, NULL, NULL, 'zero_unlike_similar_offices', z.evidence
+FROM rare_zeros z
+LEFT JOIN far_from_all f ON f.eavs_row_id = z.eavs_row_id AND f.question = z.question
+LEFT JOIN lone_zeros l ON l.eavs_row_id = z.eavs_row_id AND l.question = z.question
+WHERE f.question IS NULL AND l.question IS NULL

@@ -1,0 +1,77 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_zero_pairs",
+  "version": "1.0.0",
+  "name": "Survey answers that rule out a 0",
+  "status": "active",
+  "description": {
+    "purpose": "Pairs of questions where a number above 0 for the one shows that a 0 for the other can't be a count. Nobody votes on Election Day without a precinct, for example.",
+    "limitations": "Small numbers don't count, because an office can file one or two ballots under another question. A total of 0 above its own parts is found with `survey_lists` instead."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/civictechdc/dad_data/blob/main/sources/survey_zero_pairs.csv"
+    }
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "sources/survey_zero_pairs.csv",
+      "format": "csv",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_zero_pairs",
+      "name": "survey_zero_pairs",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {}
+        }
+      ],
+      "properties": [
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the question with the 0.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question whose number rules the 0 out.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "at_least",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "The smallest number for the other question that rules the 0 out.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

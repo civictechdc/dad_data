@@ -488,19 +488,50 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
     )
 
 
+def duck_sql(name: str) -> str:
+    sql = answer_sql(name).replace("make_array(", "list_value(")
+    sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
+    return re.sub(
+        r"named_struct\(([^()]*)\)",
+        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
+        sql,
+    )
+
+
+def test_a_rare_zero_is_one_that_hardly_any_office_of_its_size_gave():
+    con = duckdb.connect()
+    for macro in (
+        "regexp_like(a, b) AS regexp_matches(a, b)",
+        "with_commas(n) AS format('{:,}', n)",
+    ):
+        con.execute(f"CREATE MACRO {macro}")
+    # Offices 0 to 2 gave 0. Office 1 is much smaller, office 2 votes by mail, and all of Ohio gave 0.
+    con.execute("""
+        CREATE TABLE usable_numbers AS
+          SELECT o AS eavs_row_id, question, 2020 AS "Year", CASE WHEN o >= 400 THEN 'OH' ELSE 'AL' END AS "State_Abbr",
+            o AS place_id, 'place' AS place_name, CASE WHEN o < 3 OR o >= 400 THEN 0 ELSE 9 END AS number
+          FROM range(402) a(o), (VALUES ('turnout_ed'), ('precinct_tot')) b(question);
+        CREATE TABLE jurisdictions AS
+          SELECT o AS eavs_row_id, CASE WHEN o = 1 THEN 100 ELSE 9000 END AS voters, 5000 AS turnout_tot,
+            CASE WHEN o = 2 THEN 0 ELSE 4000 END AS turnout_ed, 0 AS turnout_ev FROM range(402) a(o)""")
+    rare = con.sql(
+        f"SELECT eavs_row_id, question, evidence FROM ({duck_sql('rare_zeros')}) ORDER BY 1, 2"
+    ).fetchall()
+    assert [row[:2] for row in rare] == [
+        (0, "precinct_tot"),
+        (0, "turnout_ed"),
+        (2, "precinct_tot"),
+    ]
+    assert rare[0][2] == (
+        "The office gave 0. Offices with 8,192 to 16,383 registered voters gave 401 answers to this question in all surveys, "
+        "and only 4 are 0. The 0 can be a real count or stand for no answer."
+    )
+
+
 def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     con = duckdb.connect()
     con.execute("SET integer_division = true")  # as in DocSpec
     add_functions(con, "with_commas")
-
-    def duck_sql(name: str) -> str:
-        sql = answer_sql(name).replace("make_array(", "list_value(")
-        sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
-        return re.sub(
-            r"named_struct\(([^()]*)\)",
-            lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
-            sql,
-        )
 
     questions = sorted(
         set(re.findall(r"'question': '(\w+)', 'number': \w\.", duck_sql("usable_numbers")))
@@ -573,7 +604,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
-        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id,
+        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id, regist_tot AS voters,
           CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
           county_fips_2020 AS county_fips_2022 FROM timeseries;
         CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
@@ -594,7 +625,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
-    for table in ("usable_numbers", "lone_zeros", "far_numbers", "unusual_states"):
+    for table in ("usable_numbers", "lone_zeros", "rare_zeros", "far_numbers", "unusual_states"):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
     listed = con.sql(f"""
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
