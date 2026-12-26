@@ -74,6 +74,22 @@ def test_each_correction_belongs_to_a_known_error():
         assert row["Year"] in error["years"].split(";"), row
 
 
+def test_each_error_lists_the_places_that_it_corrects():
+    """Otherwise a place would show the reason of another one."""
+    errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
+    corrected = defaultdict(set)
+    for row in read("corrections.csv"):
+        if row["level"] == "row":
+            corrected[row["erratum_id"]].add((row["FIPSCode"], row["Jurisdiction_Name"]))
+    for erratum_id, places in corrected.items():
+        error = errors[erratum_id]
+        assert error["scope"] != "jurisdiction" or len(places) == 1, erratum_id
+        if error["scope"] != "statewide":
+            # Some towns have a short code of their own, which the list has no room for.
+            codes = {code for code, _ in places if len(code) == 10}
+            assert codes <= set(error["places"].split(";")), erratum_id
+
+
 def test_each_place_that_the_evidence_names_is_listed():
     for row in read("upstream_errata.csv"):
         named = re.findall(r"\b\d{4}\|[A-Z]{2}\|(\d{10})\b", row["evidence_summary"])

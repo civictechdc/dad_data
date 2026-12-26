@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Election offices that report 0 rejected mail ballots where at least 5 would be usual, and states whose total lacks such offices. In 2010, 99 of Virginia's 134 offices reported 0, and the other 35 rejected 1.1 percent of their mail ballots.",
-    "limitations": "This is a judgment from each office's other years and its state's share that year. Offices with fewer than three other years are left out, and so are states where the numbers of fewer than 50 ballots are missing."
+    "limitations": "This is a judgment from each office's other years and its state's share that year. Where far more ballots came back than usual, the usual number counts, because the ballots may be the mistake. Offices with fewer than three other years are left out, and so are states where the numbers of fewer than 50 ballots are missing."
   },
   "authoritativeDefinitions": [
     {

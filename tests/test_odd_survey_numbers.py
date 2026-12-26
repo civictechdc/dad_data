@@ -483,3 +483,11 @@ def test_rejected_ballots_may_not_be_missing(offices, wrong):
     assert found(state(change, mark), "survey_missing_rejections") == {
         line for line in wrong if line[0] == "office"
     }
+
+
+def test_too_many_ballots_dont_make_a_zero_wrong():
+    none = f"{FEW_REJECTED}; {NONE_REJECTED} (0)"
+    many = (
+        f"UPDATE survey_numbers SET number = 20 * number WHERE {IN_2016} = 'mail_ret' AND place = 0"
+    )
+    assert found(state(f"{none}; {many}"), "survey_missing_rejections") == set()
