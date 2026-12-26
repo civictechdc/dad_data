@@ -1957,6 +1957,15 @@
   "file": "8e7b4f9e048dd345eed3a7ecff601622d55ceab50f2c941efe32808727296730",
   "accept": [
    {
+    "rule": "IMPACT-DATA-SHIFT",
+    "column": "is_partial_county_reporting",
+    "group": {
+     "State_Abbr": "IL",
+     "Year": 2006
+    },
+    "reason": "2006: McLean County's numbers come from two offices, Bloomington and the rest of the county. Only Bloomington gave the voters on Election Day and the early voters. The mark on the other office covered these empty answers too, so they did not count as missing. An empty answer is not marked anymore, so the county is flagged as partly reported now."
+   },
+   {
     "rule": "IMPACT-DATA-FILLED",
     "column": "eavs_turnout_ed",
     "group": {
@@ -2405,6 +2414,24 @@
      "Year": 2016
     },
     "reason": "2016: 17 cells were empty because the number, or one that it is worked out from, was marked as inconsistent. It is not marked anymore. We looked at our marks once more. In 23 counties the numbers of these answers fit each other, so they stay without a mark. (Known error: SD_2016_MAIL_VOTERS_TOO_LOW)"
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "is_partial_county_reporting",
+    "group": {
+     "State_Abbr": "IL",
+     "Year": 2006
+    },
+    "reason": "2006: McLean County's numbers come from two offices, Bloomington and the rest of the county. Only Bloomington gave the voters on Election Day and the early voters. The mark on the other office covered these empty answers too, so they did not count as missing. An empty answer is not marked anymore, so the county is flagged as partly reported now."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "county_rollup_completeness_tier",
+    "group": {
+     "State_Abbr": "IL",
+     "Year": 2006
+    },
+    "reason": "2006: McLean County's numbers come from two offices, Bloomington and the rest of the county. Only Bloomington gave the voters on Election Day and the early voters. The mark on the other office covered these empty answers too, so they did not count as missing. An empty answer is not marked anymore, so the county is flagged as partly reported now."
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
