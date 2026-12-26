@@ -1249,15 +1249,13 @@ def _run_duckdb_json(sql: str, *, timeout: float = 600.0) -> list[dict[str, Any]
 
 
 def _decode_mixed_line_utf8_cp1252(raw_line: bytes) -> str:
-    """Decode one raw byte line preserving UTF-8 first, then cp1252, then utf-8 replace."""
-    try:
-        return raw_line.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return raw_line.decode("cp1252")
-    except UnicodeDecodeError:
-        return raw_line.decode("utf-8", errors="replace")
+    """Decode one raw byte line: UTF-8, then cp1252, then cp850, then UTF-8 replace."""
+    for enc in ("utf-8", "cp1252", "cp850"):
+        try:
+            return raw_line.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_line.decode("utf-8", errors="replace")
 
 
 def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
@@ -1267,7 +1265,8 @@ def _decode_private_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     - GZIP / BZIP2 unwrapping and fail-closed binary container rejection.
     - UTF-16 (BOM, explicit hint, or BOM-less alternating-NUL) with SQL Server isolated
       ``\\t\\x00\\t`` NULLs (such as NC ``provisional_*.txt(.gz)`` exports).
-    - Mixed UTF-8 / cp1252 line-preserving decoding (``utf-8 -> cp1252 -> utf-8(errors="replace")``)
+    - Mixed UTF-8 / cp1252 line-preserving decoding
+      (``utf-8 -> cp1252 -> cp850 -> utf-8(errors="replace")``)
       without mojibake on valid UTF-8 lines or silent row drops.
     """
     payload = raw
@@ -1668,8 +1667,8 @@ def _duckdb_private_csv_to_parquet(
     Preserves 100% of enclave columns (zero PII blocking), attaches ``_source_r2_key`` and
     ``_source_sha256`` directly inside the DuckDB ``SELECT`` clause, handles UTF-16/stray-NUL
     streaming transcoding, deep ``cp1252`` line-preserving ``utf-8 -> cp1252 -> utf-8(replace)``
-    fallback, and strict Python ``csv.reader`` -> RFC-4180 fallback with ``bad_rows == 0`` and
-    zero silent row drops.
+    fallback, strict Python ``csv.reader`` -> RFC-4180 fallback, and DuckDB ``strict_mode=false``
+    fallback (still ``store_rejects=true`` fail-closed) with zero silent row drops.
     """
     enc, needs_transcode, is_gz, is_bz2 = _probe_text_stream_encoding(
         csv_path, hint_encoding=hint_encoding
@@ -1828,9 +1827,49 @@ def _duckdb_private_csv_to_parquet(
                     bad_rows_allowed=bad_rows_allowed,
                 )
             except ValueError as fb2_val_exc:
+                if str(fb2_val_exc).startswith("csv_rejects_exceeded:"):
+                    # Fallback 3: unescaped interior quotes can trip strict RFC-4180 transcoding
+                    # or strict DuckDB CSV parsing; retry raw UTF-8 with strict_mode=false while
+                    # keeping store_rejects=true fail-closed on genuine bad rows.
+                    out_parquet.unlink(missing_ok=True)
+                    try:
+                        return duckdb_stream_csv_to_parquet(
+                            utf8_plain,
+                            out_parquet,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_member=source_member,
+                            delimiter=delimiter,
+                            has_header=has_header,
+                            header_override=header_override,
+                            skip_rows=skip_rows,
+                            encoding="utf-8",
+                            visibility="private",
+                            filter_subtotals=False,
+                            strict_mode=False,
+                            memory_limit=memory_limit,
+                            threads=threads,
+                            timeout=timeout,
+                        )
+                    except ValueError as fb3_val_exc:
+                        out_parquet.unlink(missing_ok=True)
+                        if str(fb3_val_exc).startswith(
+                            (
+                                "csv_rejects_exceeded:",
+                                "binary_null_bytes_in_text",
+                                "binary_control_bytes_in_text",
+                            )
+                        ):
+                            raise
+                        raise fb2_val_exc from None
+                    except RuntimeError:
+                        out_parquet.unlink(missing_ok=True)
+                        raise fb2_val_exc from None
+                    except BaseException:
+                        out_parquet.unlink(missing_ok=True)
+                        raise
                 if str(fb2_val_exc).startswith(
                     (
-                        "csv_rejects_exceeded:",
                         "binary_null_bytes_in_text",
                         "binary_control_bytes_in_text",
                     )
