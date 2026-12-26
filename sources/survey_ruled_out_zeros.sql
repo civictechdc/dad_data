@@ -48,8 +48,8 @@ WITH lists AS (
   SELECT one.eavs_row_id, one.voters, min(other.by_mail / other.voters) AS lowest
   FROM mail_ballots one
   JOIN mail_ballots other ON other."State_Abbr" = one."State_Abbr" AND other.office_code = one.office_code AND other."Year" <> one."Year"
-  WHERE one.by_mail = 0 AND other.voters >= 100 AND other.by_mail IS NOT NULL
-  GROUP BY one.eavs_row_id, one.voters HAVING count(*) >= 3
+  WHERE one.by_mail = 0 AND other.voters > 0 AND other.by_mail IS NOT NULL
+  GROUP BY one.eavs_row_id, one.voters HAVING count(CASE WHEN other.voters >= 100 THEN 1 END) >= 3
 ), found AS (
   SELECT zero.eavs_row_id, zero.question, zero."Year", zero."State_Abbr", 'other_answer' AS reading, pairs.other_question, other.number AS other_number, other.number >= pairs.at_least AS is_ruled_out
   FROM survey_unmarked_numbers zero

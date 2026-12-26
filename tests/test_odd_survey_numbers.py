@@ -685,23 +685,31 @@ def test_a_zero_is_marked_where_its_total_leaves_room_for_the_usual_number(chang
 
 
 @pytest.mark.parametrize(
-    ("ballots", "wrong"),
+    ("ballots", "fewer", "wrong"),
     [
         (
             200,
+            "",
             {
                 ("mail_ret", "usual_share", "turnout_tot"),
                 ("mail_count", "usual_share", "turnout_tot"),
             },
         ),
         # At the office's usual share, fewer than 20 of 90 ballots would come by mail.
-        (90, set()),
+        (90, "", set()),
+        # A survey with few voters counts too: here the office had 2 mail ballots among 50.
+        (
+            200,
+            """; UPDATE survey_numbers SET number = CASE question WHEN 'turnout_tot' THEN 50 ELSE 2 END
+            WHERE place = 30 AND "Year" = 2010 AND question IN ('turnout_tot', 'turnout_mail', 'mail_ret', 'mail_count')""",
+            set(),
+        ),
     ],
 )
-def test_no_mail_ballots_where_the_office_always_has_many_is_no_answer(ballots, wrong):
+def test_no_mail_ballots_where_the_office_always_has_many_is_no_answer(ballots, fewer, wrong):
     mistake = f"""UPDATE survey_numbers SET number = {ballots} WHERE {OFFICE} = 'turnout_tot';
         DELETE FROM survey_numbers WHERE {OFFICE} IN ('turnout_mail', 'mail_trans_tot');
-        UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('mail_ret', 'mail_count')"""
+        UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('mail_ret', 'mail_count'){fewer}"""
     assert found(state(mistake), "survey_ruled_out_zeros") == wrong
 
 
