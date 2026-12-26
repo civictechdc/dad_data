@@ -44,6 +44,7 @@ from r2_silver_intake.intake.adapters.enr import reconcile_vote_type_totals
 from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
 from r2_silver_intake.intake.adapters.tabular import (
     _NO_DATA_HEADER_RE,
+    detect_early_voting_multigrain,
     detect_row0_header_inversion,
     is_headerless_first_row,
     is_placeholder_header,
@@ -1148,6 +1149,25 @@ def _check_enr_family(ctx: ParquetInspectContext) -> None:
         )
 
 
+_CVR_HEADER_PREC_TOKENS: frozenset[str] = frozenset(
+    {"precinct", "precinct name", "precinctname", "precinctportion", "precinct portion"}
+)
+_CVR_HEADER_BTYPE_TOKENS: frozenset[str] = frozenset(
+    {
+        "ballot style",
+        "ballot type",
+        "ballotstyle",
+        "ballottype",
+        "counting group",
+        "countinggroup",
+    }
+)
+_CVR_HEADER_CONTEST_TOKENS: frozenset[str] = frozenset(
+    {"contest", "contest name", "contest title", "contestname"}
+)
+_INVALID_RAW_KEY_SEG_RE = re.compile(r"(?:^|/)invalid_[^/]+", re.IGNORECASE)
+
+
 def _check_cvr_family(ctx: ParquetInspectContext) -> None:
     """Rule 3 / Rule 6 checks for canonical CVR Parquets."""
     if ctx.family != "cvr_canonical":
@@ -1170,6 +1190,8 @@ def _check_cvr_family(ctx: ParquetInspectContext) -> None:
             "is_overvote",
             "source_trust",
             "reconciled_vs_official",
+            "precinct_name",
+            "ballot_type",
             "contest_name",
             "selection_name",
             "jurisdiction_name",
@@ -1187,6 +1209,8 @@ def _check_cvr_family(ctx: ParquetInspectContext) -> None:
     newline_contest_rows = 0
     numeric_id_rows = 0
     numeric_sel_rows = 0
+    repeated_header_rows = 0
+    repeated_header_votes = 0
     meta_contests: set[str] = set()
     cross_state_hits: list[dict[str, str]] = []
     seen_state_pairs: set[tuple[str, str]] = set()
@@ -1286,6 +1310,21 @@ def _check_cvr_family(ctx: ParquetInspectContext) -> None:
             c_num_mask = s_num_mask if c_num_mask is None else (c_num_mask | s_num_mask)
         if c_num_mask is not None:
             numeric_id_rows += int(c_num_mask.sum())
+        hdr_mask = pd.Series(False, index=bdf.index)
+        if {"precinct_name", "ballot_type"}.issubset(bdf.columns):
+            p_low = bdf["precinct_name"].fillna("").astype(str).str.strip().str.lower()
+            bt_low = bdf["ballot_type"].fillna("").astype(str).str.strip().str.lower()
+            hdr_mask = hdr_mask | (
+                p_low.isin(_CVR_HEADER_PREC_TOKENS) & bt_low.isin(_CVR_HEADER_BTYPE_TOKENS)
+            )
+        if "contest_name" in bdf.columns:
+            cn_low = bdf["contest_name"].fillna("").astype(str).str.strip().str.lower()
+            hdr_mask = hdr_mask | cn_low.isin(_CVR_HEADER_CONTEST_TOKENS)
+        if bool(hdr_mask.any()):
+            repeated_header_rows += int(hdr_mask.sum())
+            if "votes" in bdf.columns:
+                v_ser = pd.to_numeric(bdf["votes"], errors="coerce").fillna(0).astype("int64")
+                repeated_header_votes += int(v_ser.loc[hdr_mask].sum())
 
     if neg_votes > 0:
         ctx.p0_failures.append({"gate": "cvr_negative_votes", "file": ctx.rel, "count": neg_votes})
@@ -1320,6 +1359,15 @@ def _check_cvr_family(ctx: ParquetInspectContext) -> None:
                 "gate": "cvr_meta_contest_leak",
                 "file": ctx.rel,
                 "contests": sorted(meta_contests)[:10],
+            }
+        )
+    if repeated_header_rows > 0:
+        ctx.p0_failures.append(
+            {
+                "gate": "cvr_repeated_header_row_leak",
+                "file": ctx.rel,
+                "rows": repeated_header_rows,
+                "votes": repeated_header_votes,
             }
         )
     if newline_contest_rows > 0:
@@ -1642,23 +1690,78 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
                     }
                 )
 
-    # Rule 8: Empty-string "" null masking on sampled head rows.
-    if head_rows and data_cols:
-        masked_cols = [
-            col_k for col_k in data_cols if any(hrow.get(col_k) == "" for hrow in head_rows)
+    # Rule 8: Empty-string "" null masking across bounded row-group sample (rg0 + up to 8 RGs).
+    if data_cols and ctx.num_rows > 0 and ctx.pf.num_row_groups > 0:
+        str_data_cols = [
+            col_k
+            for col_k in data_cols
+            if _is_string_like_arrow_type(ctx.pf.schema_arrow.field(col_k).type)
         ]
-        if masked_cols:
-            ctx.p1_warnings.append(
-                {
-                    "gate": "tabular_empty_string_null_masking",
-                    "file": ctx.rel,
-                    "masked_cols_count": len(masked_cols),
-                    "sample_cols": masked_cols[:5],
-                }
-            )
+        if str_data_cols:
+            sample_cols_subset = str_data_cols[:512]
+            masked_cols_set: set[str] = set()
+            masked_row_count = 0
+            rg0 = ctx.pf.read_row_group(0, columns=sample_cols_subset)
+            sample_tbls = [rg0.slice(0, min(256, rg0.num_rows))]
+            if ctx.pf.num_row_groups > 1:
+                extra_rgs = list(range(1, ctx.pf.num_row_groups))
+                step = max(len(extra_rgs) // 8, 1)
+                for rg_idx in extra_rgs[::step][:8]:
+                    tbl = ctx.pf.read_row_group(rg_idx, columns=sample_cols_subset)
+                    if tbl.num_rows > 0:
+                        sample_tbls.append(tbl.slice(0, min(32, tbl.num_rows)))
+            for tbl in sample_tbls:
+                tdict = tbl.to_pydict()
+                n_t = tbl.num_rows
+                row_has_empty = [False] * n_t
+                for col_k, vals in tdict.items():
+                    for r_i, v in enumerate(vals):
+                        if v == "":
+                            masked_cols_set.add(col_k)
+                            row_has_empty[r_i] = True
+                masked_row_count += sum(1 for flag in row_has_empty if flag)
+            if masked_cols_set:
+                masked_cols = [c for c in sample_cols_subset if c in masked_cols_set]
+                ctx.p1_warnings.append(
+                    {
+                        "gate": "tabular_empty_string_null_masking",
+                        "file": ctx.rel,
+                        "masked_cols_count": len(masked_cols),
+                        "masked_row_count": masked_row_count,
+                        "sample_cols": masked_cols[:5],
+                    }
+                )
 
     if data_cols:
         _check_tabular_subtotals(ctx)
+        if "row_grain" not in data_cols and ctx.num_rows >= 2 and ctx.num_rows <= 50_000:
+            ev_probe_cols = [
+                c
+                for c in data_cols
+                if normalize_col_name(c)
+                in (
+                    "jurisdiction",
+                    "county",
+                    "county_name",
+                    "poll_place",
+                    "polling_place",
+                    "polling_location",
+                    "early_voting_site",
+                    "site_name",
+                    "ev_site",
+                )
+            ]
+            if len(ev_probe_cols) >= 2:
+                ev_df = pd.read_parquet(ctx.pq_path, columns=ev_probe_cols)
+                if detect_early_voting_multigrain(ev_df):
+                    ctx.p0_failures.append(
+                        {
+                            "gate": "tabular_multigrain_missing_row_grain",
+                            "file": ctx.rel,
+                            "cols": ev_probe_cols[:6],
+                            "row_count": ctx.num_rows,
+                        }
+                    )
 
 
 def _check_tabular_subtotals(ctx: ParquetInspectContext) -> None:
@@ -2171,11 +2274,23 @@ def _inspect_one_parquet(
         for col_k in agg_ssn_cols:
             ctx.p0_failures.append({"gate": "ssn_pattern_in_values", "file": rel, "col": col_k})
 
+    # For sharded Parquets carrying their own source_r2_key values, evaluate quarantined /
+    # invalid_* raw-key leakage strictly per-part so sibling shards never cross-taint clean parts.
+    part_key_set = set(keys_present) if (is_shard and keys_present) else set(all_keys)
     all_key_set = set(all_keys)
-    if all_key_set:
+    if part_key_set:
+        invalid_prefix_keys = sorted(k for k in part_key_set if _INVALID_RAW_KEY_SEG_RE.search(k))
+        if invalid_prefix_keys:
+            ctx.p0_failures.append(
+                {
+                    "gate": "invalid_raw_key_leak",
+                    "file": rel,
+                    "keys": invalid_prefix_keys[:10],
+                }
+            )
         blocked_candidates = sorted(
-            (all_key_set & blocked_keys)
-            | {rk for rk in all_key_set if lookup_known_encrypted_archive_entry(rk) is not None}
+            (part_key_set & blocked_keys)
+            | {rk for rk in part_key_set if lookup_known_encrypted_archive_entry(rk) is not None}
         )
         leaked_q = [
             rk

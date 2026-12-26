@@ -41,7 +41,7 @@ from r2_silver_intake.intake.adapters.geojson import (
     detect_arcgis_truncation,
     extract_geojson_crs,
     normalize_crs_string,
-    reproject_geojson_geometries_duckdb,
+    validate_and_repair_geojson_geometries_duckdb,
 )
 from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
@@ -1591,27 +1591,40 @@ def parse_esri_json_to_geojson_df(
             empty_df.attrs["exceeded_transfer_limit"] = True
         return empty_df
 
-    # Convert Esri/GeoJSON geometries to raw GeoJSON dicts and group non-WGS84 ones by CRS
-    # for vectorized DuckDB Spatial reprojection (supports EPSG:3857, 6428, 2264, 2868, 3424, etc.).
+    # Convert Esri/GeoJSON geometries to raw GeoJSON dicts and validate/repair/reproject via
+    # vectorized DuckDB Spatial (supports EPSG:3857, 26915, 26986, 6428, 2264, 2868, 3424, etc.).
     raw_geoms: list[dict[str, Any]] = []
     crs_buckets: dict[str, list[int]] = {}
+    had_non_empty_geom: list[bool] = []
     for idx, (_, _, raw_geom) in enumerate(features):
         gj, geom_crs = _esri_geom_to_geojson_raw(raw_geom)
         raw_geoms.append(gj)
-        eff_crs = geom_crs or top_crs
-        if eff_crs and gj:
+        non_empty = bool(isinstance(gj, dict) and gj.get("type") and _iter_geom_coords(gj))
+        had_non_empty_geom.append(non_empty)
+        if non_empty:
+            eff_crs = geom_crs or top_crs
             crs_buckets.setdefault(eff_crs, []).append(idx)
 
+    total_repaired = 0
+    total_unrepairable = 0
     for src_crs, indices in crs_buckets.items():
         subset = [raw_geoms[i] for i in indices]
-        reprojected = reproject_geojson_geometries_duckdb(subset, src_crs)
-        for i, new_g in zip(indices, reprojected, strict=True):
+        repaired_sub, rstats = validate_and_repair_geojson_geometries_duckdb(
+            subset,
+            source_crs=src_crs,
+            repair_invalid=True,
+        )
+        total_repaired += rstats["repaired_count"]
+        total_unrepairable += rstats["unrepairable_count"]
+        for i, new_g in zip(indices, repaired_sub, strict=True):
             raw_geoms[i] = new_g
 
     rows: list[dict[str, Any]] = []
-    for idx, ((raw_feat, raw_props, _), geojson_geom) in enumerate(
-        zip(features, raw_geoms, strict=True)
+    for idx, ((raw_feat, raw_props, _), geojson_geom, was_non_empty) in enumerate(
+        zip(features, raw_geoms, had_non_empty_geom, strict=True)
     ):
+        if was_non_empty and not geojson_geom:
+            continue
         clean_props = _scrub_nested_drop_keys(raw_props, drop_norm)
         gtype = str(geojson_geom.get("type") or "")
         coords = _iter_geom_coords(geojson_geom) if geojson_geom else []
@@ -1651,6 +1664,10 @@ def parse_esri_json_to_geojson_df(
         )
 
     out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
+    if total_repaired > 0:
+        out_df.attrs["repaired_invalid_geometries"] = total_repaired
+    if total_unrepairable > 0:
+        out_df.attrs["dropped_unrepairable_geometries"] = total_unrepairable
     if truncation_gap is not None:
         out_df.attrs["source_gaps"] = [truncation_gap]
         out_df.attrs["exceeded_transfer_limit"] = True
