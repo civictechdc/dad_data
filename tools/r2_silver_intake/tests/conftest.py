@@ -22,7 +22,7 @@ def _ensure_test_disk_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
         if usage.free >= _MIN_TEST_FREE_BYTES:
             return usage
         return _DiskUsage(
-            total=max(usage.total, _MIN_TEST_FREE_BYTES * 2),
+            total=max(usage.total, usage.used + _MIN_TEST_FREE_BYTES),
             used=usage.used,
             free=_MIN_TEST_FREE_BYTES,
         )

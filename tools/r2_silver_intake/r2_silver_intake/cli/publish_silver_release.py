@@ -1069,7 +1069,12 @@ def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
         keys = df["silver_r2_key"].astype(str).tolist()
         if any(not k.strip() for k in keys) or len(keys) != len(set(keys)):
             raise ValueError(f"Merged cluster index for {family} contains blank or duplicate keys.")
-    assert_no_private_leaks(df.to_dict(orient="records"), label=f"_{family}_cluster_index.parquet")
+    records = df.to_dict(orient="records")
+    assert_no_private_leaks(records, label=f"_{family}_cluster_index.parquet")
+    if _contains_silver_private(records):
+        raise ValueError(
+            f"Merged cluster index for {family} contains restricted silver_private reference."
+        )
 
 
 def _pick_family_readback_artifact(
@@ -1103,7 +1108,14 @@ def _merge_live_cluster_indexes(
             continue
         idx_pq = fdir / f"_{family}_cluster_index.parquet"
         idx_key = f"silver/v1/{family}/_{family}_cluster_index.parquet"
-        if not idx_pq.is_file() or idx_key not in existing_objects:
+        if idx_key not in existing_objects:
+            continue
+        if not idx_pq.is_file():
+            if any(p.name != idx_pq.name for p in fdir.glob("*.parquet")):
+                raise ValueError(
+                    f"Cannot merge live cluster index for {family}: staged Parquets exist "
+                    f"and {idx_key} is live, but local {idx_pq.name} is missing."
+                )
             continue
         with tempfile.TemporaryDirectory() as td:
             live_idx_path = Path(td) / idx_pq.name

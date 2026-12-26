@@ -18,6 +18,7 @@ Run all commands from `tools/r2_silver_intake/`:
 ```sh
 uv sync
 uv run python -m r2_silver_intake.cli.probe_r2_archive --help
+uv run python -m r2_silver_intake.cli.mirror_intake_oracle --help
 uv run python -m r2_silver_intake.cli.normalize_r2_silver --help
 uv run python -m r2_silver_intake.cli.normalize_r2_json_and_rescues --help
 uv run python -m r2_silver_intake.cli.normalize_r2_archives --help

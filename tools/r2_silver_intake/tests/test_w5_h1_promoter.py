@@ -3321,3 +3321,59 @@ def test_merge_live_merges_cluster_indexes_when_auto_rebuild_false(tmp_path: Pat
     merged_idx_path.write_bytes(client.objects[idx_rel])
     merged_df = pd.read_parquet(merged_idx_path)
     assert merged_df["silver_r2_key"].tolist() == [live_key, staged_key]
+
+    # 3. Missing local cluster index with staged family Parquets and a live index must fail closed.
+    missing_idx_stage = tmp_path / "stage_missing_idx"
+    _write_tab_with_receipt(
+        missing_idx_stage,
+        "new_grp__sig2.parquet",
+        pd.DataFrame({"county": ["Ada"], "votes": [40], "source_r2_key": ["raw/id/new2.csv"]}),
+        "raw/id/new2.csv",
+    )
+    sc_missing = _write_schema_catalog(
+        tmp_path / "sc_missing_idx.parquet",
+        [{"r2_key": "raw/id/new2.csv", "route": "tabular"}],
+    )
+    with pytest.raises(ValueError, match="Cannot merge live cluster index for tabular"):
+        publish_silver_release(
+            silver_v1_root=missing_idx_stage,
+            schema_catalog_path=sc_missing,
+            out_catalog_path=tmp_path / "out_missing_idx.json",
+            client=client,
+            merge_live=True,
+            auto_shard=False,
+            auto_rebuild_indexes=False,
+            run_odcs_gate=False,
+        )
+
+
+def test_verify_cluster_index_parquet_rejects_silver_private_token(tmp_path: Path) -> None:
+    """Merged cluster index verification must reject restricted silver_private references."""
+    from r2_silver_intake.cli.normalize_r2_silver import TABULAR_INDEX_ARROW_SCHEMA
+    from r2_silver_intake.cli.publish_silver_release import _verify_cluster_index_parquet
+
+    priv_idx = tmp_path / "_tabular_cluster_index.parquet"
+    df = pd.DataFrame(
+        [
+            {
+                "silver_r2_key": "silver/v1/tabular/ok.parquet",
+                "family": "tabular",
+                "source_group": "id_tab",
+                "header_sig": "sig1",
+                "source_file_count": 1,
+                "row_count": 1,
+                "col_count": 2,
+                "subtotals_dropped": 0,
+                "parquet_bytes": 100,
+                "parquet_sha256": "a" * 64,
+                "columns_json": '["county","votes"]',
+                "source_r2_keys_json": '["silver_private/v1/tabular/secret.parquet"]',
+            }
+        ]
+    )
+    pq.write_table(
+        pa.Table.from_pandas(df, schema=TABULAR_INDEX_ARROW_SCHEMA, preserve_index=False),
+        priv_idx,
+    )
+    with pytest.raises(ValueError, match="restricted silver_private reference"):
+        _verify_cluster_index_parquet(priv_idx, family="tabular")

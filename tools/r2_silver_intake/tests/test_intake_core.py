@@ -1056,6 +1056,10 @@ def test_assert_disk_headroom_enforces_floor(
     disk_usage_nt = namedtuple("usage", ("total", "used", "free"))
     gib = 1024**3
 
+    autouse_usage = shutil.disk_usage(tmp_path)
+    assert autouse_usage.free >= 64 * gib
+    assert autouse_usage.total >= autouse_usage.used + autouse_usage.free
+
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _p: disk_usage_nt(200 * gib, 160 * gib, 40 * gib)
     )
