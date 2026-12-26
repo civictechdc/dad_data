@@ -1,10 +1,13 @@
 -- Offices that report 0 rejected mail ballots where many would be usual, so that the 0 most likely means no answer. One office
 -- can have a good year. So each is held against its own other years and against its state that year, whichever expects fewer.
 -- The ballots that came back can be wrong too. Where they are more than the office's usual number, grown or shrunk as usual in
--- the state that year, only that number counts.
+-- the state that year, only that number counts. Where far fewer ballots were counted than came back, by more than a tenth and
+-- 20, all that came back count: the ballots that weren't counted speak against the 0 themselves.
 WITH ballots AS (
-  SELECT rejected.eavs_row_id, rejected."State_Abbr", rejected."Year", rejected.office_code, rejected.number AS rejected, returned.number AS returned
+  SELECT rejected.eavs_row_id, rejected."State_Abbr", rejected."Year", rejected.office_code, rejected.number AS rejected, returned.number AS returned,
+    coalesce(returned.number - counted.number > greatest(20, 0.1 * returned.number), false) AS far_fewer_counted
   FROM survey_unmarked_numbers rejected JOIN survey_unmarked_numbers returned ON returned.eavs_row_id = rejected.eavs_row_id AND returned.question = 'mail_ret'
+  LEFT JOIN survey_numbers counted ON counted.eavs_row_id = rejected.eavs_row_id AND counted.question = 'mail_count'
   WHERE rejected.question = 'mail_rej_tot' AND returned.number > 0
 ),
 states AS (
@@ -20,7 +23,8 @@ growth AS (
   FROM ballots JOIN usual ON usual.eavs_row_id = ballots.eavs_row_id GROUP BY ballots."State_Abbr", ballots."Year"
 ),
 expected AS (
-  SELECT ballots.*, least(ballots.returned, usual.returned * growth.growth) * least(usual.share, states.share) AS expected
+  SELECT ballots.*, CASE WHEN ballots.far_fewer_counted THEN ballots.returned ELSE least(ballots.returned, usual.returned * growth.growth) END
+    * least(usual.share, states.share) AS expected
   FROM ballots JOIN usual ON usual.eavs_row_id = ballots.eavs_row_id JOIN states ON states."State_Abbr" = ballots."State_Abbr" AND states."Year" = ballots."Year"
   JOIN growth ON growth."State_Abbr" = ballots."State_Abbr" AND growth."Year" = ballots."Year"
 ),

@@ -485,9 +485,18 @@ def test_rejected_ballots_may_not_be_missing(offices, wrong):
     }
 
 
-def test_too_many_ballots_dont_make_a_zero_wrong():
+@pytest.mark.parametrize(
+    ("larger", "wrong"),
+    [
+        # All mail ballots are too many, so they may be the mistake.
+        ("('mail_ret', 'mail_count')", set()),
+        # Far more came back than were counted, so many must have been rejected.
+        ("('mail_ret')", {("office", "OFFICE 0", 1)}),
+    ],
+)
+def test_too_many_ballots_dont_make_a_zero_wrong(larger, wrong):
     none = f"{FEW_REJECTED}; {NONE_REJECTED} (0)"
     many = (
-        f"UPDATE survey_numbers SET number = 20 * number WHERE {IN_2016} = 'mail_ret' AND place = 0"
+        f"UPDATE survey_numbers SET number = 20 * number WHERE {IN_2016} IN {larger} AND place = 0"
     )
-    assert found(state(f"{none}; {many}"), "survey_missing_rejections") == set()
+    assert found(state(f"{none}; {many}"), "survey_missing_rejections") == wrong
