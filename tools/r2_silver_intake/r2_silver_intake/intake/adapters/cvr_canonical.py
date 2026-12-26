@@ -44,9 +44,11 @@ import pyarrow as pa
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
 from r2_silver_intake.intake.oracle import (
+    KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
+    lookup_known_encrypted_archive_entry,
     lookup_known_mirror_entry,
     strip_part_suffix,
 )
@@ -448,7 +450,11 @@ def assert_cvr_source_allowed(
     """Fail closed on known mislabeled mirrors or PII-restricted CVR inputs."""
     if allow_quarantined:
         return
-    known = lookup_known_mirror_entry(source_r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+    known = (
+        lookup_known_mirror_entry(source_r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+        or lookup_known_mirror_entry(source_r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+        or lookup_known_encrypted_archive_entry(source_r2_key)
+    )
     if known is not None:
         raise ValueError(f"Refusing quarantined mirror key {source_r2_key!r}: {known[0]}")
     gate = lookup_known_mirror_entry(source_r2_key, KNOWN_MANUAL_REVIEW_GATES)
@@ -4864,3 +4870,69 @@ def apply_clearballot_precinct_crosswalk(
         if all(c in out.columns for c in CVR_CANONICAL_COLUMNS):
             out = out.loc[:, list(CVR_CANONICAL_COLUMNS)]
     return out
+
+
+_WY_RCV_CONTEST_PREFIX = "2020 Wyoming Democratic Caucus"
+_WY_RCV_UNDERVOTE_TOKENS: frozenset[str] = _UNDERVOTE_TOKENS | frozenset({"under"})
+_WY_RCV_OVERVOTE_TOKENS: frozenset[str] = _OVERVOTE_TOKENS | frozenset({"over"})
+
+
+def parse_wy_dem_ballots_json(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    source_trust: str = "unverified_third_party_mirror",
+    jurisdiction_name: str = "WY",
+    election_label: str = "2020_dem_primary",
+) -> pd.DataFrame:
+    """Aggregate WY 2020 Democratic Caucus RCV ``ballots.json`` into canonical CVR rows.
+
+    Expects ``{"ballots": [{"id": "...", "votes": ["Candidate", "under", "over", ...]}]}``
+    (e.g. ``rcv_report_WY_dem_2020_04.tar.xz`` -> ``04/ballots.json``). Emits one aggregated
+    row per ``(precinct, ballot_type, contest_name, selection_name)`` with zero individual
+    ballot IDs, naming each rank ``"2020 Wyoming Democratic Caucus | rcv_rank_1"`` .. ``_N``
+    and mapping ``"under"``/``""`` to ``UNDERVOTE`` and ``"over"`` to ``OVERVOTE``.
+    """
+    if not raw_bytes:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+
+    text = decode_text_bytes(raw_bytes)
+    payload = json.loads(text)
+    if not isinstance(payload, Mapping) or not isinstance(payload.get("ballots"), list):
+        raise ValueError(
+            f"wy_dem_ballots_json_missing_ballots_list: expected JSON object with 'ballots' list "
+            f"in {source_r2_key!r}"
+        )
+
+    counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
+    for ballot in payload["ballots"]:
+        if not isinstance(ballot, Mapping):
+            continue
+        votes = ballot.get("votes")
+        if not isinstance(votes, list):
+            continue
+        prec = _normalize_cell_ws(str(ballot.get("precinct") or ballot.get("precinct_name") or ""))
+        btype = _normalize_cell_ws(str(ballot.get("ballot_type") or ""))
+        for rank_idx, raw_choice in enumerate(votes, start=1):
+            contest_name = f"{_WY_RCV_CONTEST_PREFIX} | rcv_rank_{rank_idx}"
+            choice = _normalize_cell_ws("" if raw_choice is None else str(raw_choice))
+            low = choice.lower()
+            if not choice or low in _WY_RCV_UNDERVOTE_TOKENS:
+                counts[(prec, btype, contest_name, "UNDERVOTE", "", False, True, False)] += 1
+            elif low in _WY_RCV_OVERVOTE_TOKENS:
+                counts[(prec, btype, contest_name, "OVERVOTE", "", True, False, False)] += 1
+            else:
+                is_wi = bool(_WRITEIN_RE.search(choice))
+                counts[(prec, btype, contest_name, choice, "", False, False, is_wi)] += 1
+
+    return _rows_from_counter(
+        counts,
+        vendor_format="wy_rcv_ballots_json",
+        source_r2_key=source_r2_key,
+        source_sha256=source_sha256,
+        source_trust=source_trust,
+        jurisdiction_name=jurisdiction_name,
+        election_label=election_label,
+        reconciled_vs_official=False,
+    )

@@ -268,7 +268,19 @@ _PUBLIC_EAVS_NVRA_STATS_MARKERS: tuple[str, ...] = (
     "5_a_covr_agency",
     "2024_gen_stats_report",
     "/nvra/",
+    "timeseries/",
+    "policy_survey/",
+    "eavs_time_series",
+    "policy_survey_time_series",
 )
+
+# Statutory EAC Policy Survey markers where onlineregdoc_ssn is a state-law boolean policy flag
+# (NEVER an individual SSN; strictly blocked outside Policy Survey or alongside any real PII).
+_POLICY_SURVEY_MARKERS: tuple[str, ...] = (
+    "policy_survey/",
+    "policy_survey_time_series",
+)
+_POLICY_SURVEY_SSN_FLAG_RE = re.compile(r"^onlineregdoc_ssn$", re.IGNORECASE)
 
 # Census 2020 statistical name frequency prior tables (single name column only, never paired).
 _CENSUS_NAME_PRIORS_MARKERS: tuple[str, ...] = (
@@ -282,6 +294,9 @@ _EAVS_NVRA_BENIGN_COL_RE = re.compile(
     r"^(?:email|telephone|phone|office_?email|office_?phone|"
     r"(?:question_removed_|formula_)?b\d+_?email(?:_[a-z0-9]+)?|"
     r".*_exchange_email|.*_agency_email|"
+    r"(?:trans|retrn|count)_email_(?:tot|us|oc)|"
+    r"retrn_undel_email|"
+    r"(?:curenotif|adaremoteacc|eballotretmode|uocavatrans|uocavaret)_(?:email|phone)|"
     r"provisional_ballots_no_dl_number|"
     r".*_renewals_.*driver_?s?_?lic(?:ense)?.*)$",
     re.IGNORECASE,
@@ -623,6 +638,7 @@ def classify_pii_columns(
     is_clerk_office_dir = _has_any_marker(hay, _CLERK_OFFICE_DIR_MARKERS)
     is_public_candidate = _has_any_marker(hay, _PUBLIC_CANDIDATE_MARKERS)
     is_eavs_nvra_stats = _has_any_marker(hay, _PUBLIC_EAVS_NVRA_STATS_MARKERS)
+    is_policy_survey = _has_any_marker(hay, _POLICY_SURVEY_MARKERS)
     is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
 
     real_pii_cols: list[str] = []
@@ -634,13 +650,23 @@ def classify_pii_columns(
         n in ("last_name", "lastname") for n in norm_set
     )
     has_hard_voter_pii = any(
-        _HARD_REAL_PII_COL_RE.search(n) and not _EAVS_NVRA_DL_AGG_RE.match(n) for n in norm_set
+        _HARD_REAL_PII_COL_RE.search(n)
+        and not _EAVS_NVRA_DL_AGG_RE.match(n)
+        and not (is_policy_survey and _POLICY_SURVEY_SSN_FLAG_RE.match(n))
+        for n in norm_set
     ) or (not is_law_dataset and any(n == "voter_id" or n == "voterid" for n in norm_set))
     # Fail-closed guard for EAVS/NVRA aggregate stats: disable allowance if ANY real personal
-    # identifier column (other than aggregate DL renewal/provisional count metrics) is present.
+    # identifier column (other than aggregate DL renewal/provisional count metrics or Policy
+    # Survey's statutory onlineregdoc_ssn flag) is present.
     has_disqualifying_real_pii = (
-        any(_HARD_REAL_PII_COL_RE.search(n) and not _EAVS_NVRA_DL_AGG_RE.match(n) for n in norm_set)
+        any(
+            _HARD_REAL_PII_COL_RE.search(n)
+            and not _EAVS_NVRA_DL_AGG_RE.match(n)
+            and not (is_policy_survey and _POLICY_SURVEY_SSN_FLAG_RE.match(n))
+            for n in norm_set
+        )
         or ("voter_id" in norm_set)
+        or (not is_law_dataset and "voterid" in norm_set)
         or has_first_and_last
     )
 
@@ -653,6 +679,15 @@ def classify_pii_columns(
             is_eavs_nvra_stats
             and not has_disqualifying_real_pii
             and _EAVS_NVRA_DL_AGG_RE.match(norm)
+        ):
+            benign_cols.append(raw)
+            continue
+
+        # 3a-bis. Policy Survey statutory SSN-requirement flag (strictly gated to policy_survey).
+        if (
+            is_policy_survey
+            and not has_disqualifying_real_pii
+            and _POLICY_SURVEY_SSN_FLAG_RE.match(norm)
         ):
             benign_cols.append(raw)
             continue
@@ -823,6 +858,7 @@ def _safe_silver_alias(col_norm: str, idx: int) -> str:
     out = col_norm
     replacements: tuple[tuple[str, str], ...] = (
         (r"voter_?id(?=$|_)", "voter_ident_policy"),
+        (r"(^|_)ssn(\d*)(?=$|_)", r"\1ident_policy\2"),
         (r"full_?name\b", "label_name"),
         (r"first_?name\b", "given_name"),
         (r"last_?name\b", "surname"),

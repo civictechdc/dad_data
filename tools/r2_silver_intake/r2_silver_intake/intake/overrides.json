@@ -230,5 +230,50 @@
     "match_r2_key": "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/turnout-seed.json",
     "format": "superseded_skip",
     "reason": "Nested JSON wrappers 100% superseded by flat CSVs nv_2026_general_daily_turnout_by_county.csv & nv_2026_general_mail_cure_by_county.csv."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__clatsop__Nov2020CVR_1.xlsx",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__clatsop__cvr.csv.gz."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__columbia__Cast-Vote-Record_11-2020ColumbiaOR.xlsx",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__columbia__Columbia_OR.csv.gz."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__coos__cvr.csv.gz",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__coos__November32020GeneralElectionCVR.csv.gz."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__deschutes__cvr.csv.gz",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__deschutes__OR_Deschutes_2020_Nov_General_Official_Election.cvr.csv.gz (cvr.csv.gz has Excel-corrupted '1-Dec')."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__douglas__cvr.csv.gz",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__douglas__November_2020_Douglas_County_General.cvr.csv.gz."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__lincoln__LincolnORCast_Vote_Records_11032020.xlsx",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__lincoln__cvr.csv.gz."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__polk__CVR__Export.xlsx",
+    "format": "superseded_skip",
+    "reason": "Exact duplicate of or/pre2024__polk__cvr.csv.gz."
+  },
+  {
+    "match_glob": "*san_diego__Vote_Cast_2022_GP_San_Diego.zip*",
+    "format": "encrypted_archive_skip",
+    "reason": "Password-protected encrypted ZIP archive (San Diego 2022 GP); quarantined without decryption key."
+  },
+  {
+    "match_glob": "*pre2024__contracosta__CVR_Export_20220829091808.zip*",
+    "format": "encrypted_archive_skip",
+    "reason": "Password-protected encrypted ZIP archive (Contra Costa CVR_Export_20220829091808); quarantined without decryption key."
   }
 ]
