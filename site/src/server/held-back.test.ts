@@ -5,7 +5,7 @@ import { getAllStatesSummary, getCoreStore, getCountyDetail, getDistrictDetail, 
 import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
-import { loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
+import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { evidenceFor } from './erratum-parts.js';
 import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
@@ -395,6 +395,13 @@ test('An unusual number that nothing contradicts is told and still used', async 
   }
   // The list is empty until the first release that has it.
   if (store.catalog.datasets.some((d) => d.alias === 'survey-unusual-numbers')) assert.ok(told > 300, `${told} numbers`);
+});
+
+test('In a box with a range for one number, a number without one points to its reason', () => {
+  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, why: null };
+  const read = { count: 'mailReturned' as const, number: 19, others: null, why: 'The office reported 19.' };
+  assert.match(describe([ranged, read], 'Pettis County')!.numbers[1]!.others[0]!.value, /What we could compare/);
+  assert.deepEqual(describe([read], 'Pettis County')!.numbers[0]!.others, []);
 });
 
 test('A summary never rests on an unusual number, and the measure says so', async () => {

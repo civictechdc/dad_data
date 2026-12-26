@@ -69,9 +69,11 @@ const say = (n: number) => n.toLocaleString('en-US');
 export const ofOffice = (all: Map<string, Unusual[]>, office: Office) =>
   (all.get(office.surveyRow) ?? []).filter((u) => office[u.count] === u.number && !office.held.has(kindOf(u.count)));
 
-function describe(found: Unusual[], name: string): UnusualNumbers | null {
+export function describe(found: Unusual[], name: string): UnusualNumbers | null {
   if (!found.length) return null;
   const one = found.length === 1;
+  // Next to a number with a range, one without would look as if we had nothing to compare it with.
+  const mixed = found.some((u) => u.others) && found.some((u) => u.why && !u.others);
   return {
     note: `${one ? 'One number' : `${found.length} numbers`} that ${name} reported ${one ? 'is' : 'are'} ${QUIET}. ${found.every((u) => u.others) ? `${one ? 'It is' : 'They are'} far from its other surveys` : `${one ? 'It looks' : 'They look'} odd next to other surveys`}, but nothing we found proves ${one ? 'it' : 'them'} wrong. So we keep ${one ? 'it' : 'them'} as reported.`,
     counts: found.map((u) => u.count),
@@ -80,7 +82,9 @@ function describe(found: Unusual[], name: string): UnusualNumbers | null {
       filed: say(u.number),
       others: u.others
         ? [{ label: `In its ${u.others.surveys} other surveys`, value: u.others.lowest === u.others.highest ? say(u.others.lowest) : `${say(u.others.lowest)} to ${say(u.others.highest)}` }]
-        : [],
+        : mixed
+          ? [{ label: 'In its other surveys', value: 'See “What we could compare” below' }]
+          : [],
     })),
     reasons: found.flatMap((u) => (u.why ? [`${label(u.count)}: ${u.why}`] : [])),
     places: [],
