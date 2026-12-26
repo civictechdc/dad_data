@@ -8,6 +8,7 @@ import types
 
 import duckdb
 import pandas as pd
+import pytest
 
 import answers
 
@@ -343,7 +344,39 @@ def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch)
         }
     )
     state = pd.DataFrame({"Year": [2020], "State_Abbr": ["AZ"], "in_person_turnout": [30.0]})
-    assert run["without_partial_counts"](state, survey)["in_person_turnout"].isna().all()
+    counts = {"in_person_turnout": "in_person_turnout"}
+    assert (
+        run["without_partial_counts"](state, survey, counts, 0.9)["in_person_turnout"].isna().all()
+    )
+
+
+@pytest.mark.parametrize(
+    ("offices", "kept"),
+    [
+        # Registered voters, voters and rejected ballots of each office.
+        # One of two is too few, unless it answers for the whole state.
+        ([(100.0, None, 649.0), (900.0, None, None)], False),
+        ([(600.0, None, 649.0), (400.0, None, None)], True),
+        ([(None, None, 649.0), (900.0, None, None), (100.0, None, 1.0)], True),
+        ([(None, None, 1.0), (900.0, None, None), (100.0, None, 649.0)], False),
+        # Maine's office files the ballots from overseas as its turnout too.
+        ([(None, 700.0, 649.0), (90000.0, 60000.0, None)], True),
+        # North Dakota has no registered voters at all.
+        ([(None, 100.0, 649.0), (None, 900.0, None)], False),
+    ],
+)
+def test_a_state_count_of_overseas_ballots_needs_half_of_the_voters(monkeypatch, offices, kept):
+    library = types.SimpleNamespace(table_function=lambda function: function)
+    monkeypatch.setitem(sys.modules, "docspec_function", library)
+    run = runpy.run_path(str(answers.ROOT / "functions" / "state_survey_ratios" / "run.py"))
+    survey = pd.DataFrame(offices, columns=["regist_tot", "turnout_tot", "rej_tot"]).assign(
+        Year=2024, State_Abbr="AL"
+    )
+    state = pd.DataFrame({"Year": [2024], "State_Abbr": ["AL"], "rej_tot_clean": [650.0]})
+    result = run["without_partial_counts"](
+        state, survey, run["OVERSEAS_COUNTS"], run["MIN_ANSWERED_OVERSEAS"]
+    )
+    assert result["rej_tot_clean"].notna().all() == kept
 
 
 def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
@@ -463,18 +496,26 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
     pair = r"named_struct\('question', ('\w+'), 'number', (\w\.\w+)\)"
     questions = sorted({name.strip("'") for name, _ in re.findall(pair, sql)})
-    sql = re.sub(pair, r"{'question': \1, 'number': \2}", sql)
+    sql = re.sub(
+        r"named_struct\(([^()]*)\)",
+        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
+        sql,
+    )
     columns = ", ".join(
         f"NULL::DOUBLE AS {name}"
         for name in questions
         if name
         not in (
+            "regist_tot",
             "turnout_tot",
+            "turnout_ed",
             "turnout_mail",
             "turnout_allmail",
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "prov_tot",
+            "remov_novote",
             "remov_death",
         )
     )
@@ -489,6 +530,11 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # Offices 1 to 3 are the only ones of their counties, where about 100 people die in a year. In
     # 2010, for which there is no count, office 1 removed 500 dead voters and office 2 removed 390.
     # In 2012 office 3 removed 5.
+    # In 2012 every office gave six times as many polling places, so only the whole state stands out.
+    # Five offices did the same with provisional ballots, too few to stand for the state, and seven with voters who didn't vote.
+    # The state has twice the returned mail ballots of office 1 in 2014 and nearly the same in 2018.
+    # In 2014 its count of office 3 is higher too, but there the voters by mail and in person make
+    # up all ballots, so the state's file is off.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -501,8 +547,11 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN o = 6 AND y = 2020 THEN 800 END AS turnout_allmail,
           CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
                WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
-          CASE WHEN o = 8 AND y = 2018 THEN 300 WHEN o = 9 AND y = 2020 THEN 9 END AS mail_count,
-          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot,
+          CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
+          1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
+          CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
+          CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
+          CASE WHEN o <= 7 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS remov_novote,
           CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
           {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
@@ -512,6 +561,10 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           county_fips_2020 AS county_fips_2022 FROM timeseries;
         CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
           FROM range(1, 4) a(o), (VALUES (2008), (2012)) b(y);
+        CREATE TABLE state_mail_ballots AS SELECT *, NULL::DOUBLE AS state_admin_mail_sent,
+          NULL::DOUBLE AS state_admin_mail_rejected, 'wa_sos' AS state_admin_mail_source
+        FROM (VALUES (2014, 'office 1', 1202, NULL), (2018, 'office 1', 610, NULL), (2014, 'office 3', NULL, 900))
+          AS s("Year", county_fips_2022, state_admin_mail_returned, state_admin_mail_accepted);
         CREATE TABLE survey_inconsistent_numbers AS
           SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level,
             2014 AS "Year", '01001' AS place_id
@@ -529,6 +582,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         FROM ({sql}) ORDER BY 1""").fetchall()
     evidence = "The office's 6 other surveys with a usable number have 1,001."
     died = "voters off its list because they died. In the two years before, about"
+    washington = "mail ballots that came back. Washington's own ballot reconciliation report has"
     bureau = "people died there, by the Census Bureau's estimates."
     assert listed == [
         (
@@ -540,6 +594,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             f"The office took 500 {died} 200 {bureau}",
         ),
         ("office|1-2012|turnout_tot", 50000, 1001, 6, "far_from_other_surveys", evidence),
+        (
+            "office|1-2014|mail_ret",
+            601,
+            None,
+            None,
+            "far_from_state_count",
+            f"The office reported 601 {washington} 1,202 for the county.",
+        ),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
         (
             "office|3-2012|remov_death",
@@ -551,6 +613,29 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         ),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
+        (
+            "state|2012|AL|pollplace_ed_tot",
+            14868,
+            None,
+            None,
+            "state_far_from_other_surveys",
+            (
+                "The state's offices together gave 14,868, which is 124 for every 100,000 registered voters. In its 6 other surveys "
+                "with a usable number it was 19 to 21. A new law or a new way to count can explain that, and so can a mistake in the whole state."
+            ),
+        ),
+        (
+            "state|2012|AL|remov_novote",
+            8400,
+            None,
+            None,
+            "state_far_from_other_surveys",
+            (
+                "The offices with a usable number, which have 58 percent of the state's registered voters, together gave 8,400, "
+                "which is 120 for every 100,000 of their registered voters. In its 6 other surveys "
+                "with a usable number it was 20. A new law or a new way to count can explain that, and so can a mistake in the whole state."
+            ),
+        ),
     ]
 
 
@@ -615,7 +700,12 @@ def test_a_cost_per_ballot_is_empty_where_the_study_took_a_wrong_number_of_ballo
       -- The study covers a quarter of the last county.
       CREATE TABLE mohr_general_finance AS SELECT 2022 AS "Year", place AS county_fips_2022, 8000.0 AS total_expenditure,
         ballots AS ballots_cast, voters AS registered_voters, NULL AS cost_per_ballot, NULL AS cost_per_registered_voter
-      FROM (VALUES ('01001', 400, 1000), ('01003', 400, 1000), ('01005', 400, 1000), ('01007', 100, 250)) s(place, ballots, voters)""")
+      FROM (VALUES ('01001', 400, 1000), ('01003', 410, 1000), ('01005', 400, 1000), ('01007', 100, 250)) s(place, ballots, voters)""")
+    # A second office of a county, whose number is right. The study has the wrong one of the first office.
+    for table in ("jurisdictions", "timeseries"):
+        con.execute(f"""INSERT INTO {table} BY NAME SELECT * REPLACE ('second' AS eavs_row_id, 90 AS turnout_tot) FROM {table}
+          WHERE eavs_row_id = (SELECT eavs_row_id FROM jurisdictions WHERE "Year" = 2022 AND county_fips_2022 = '01005' AND eavs_row_id <> 'second')""")
+    con.execute("UPDATE jurisdictions SET wrong_county = NULL WHERE eavs_row_id = 'second'")
     costs = con.sql(f"""SELECT county_fips_2022, mohr_is_partial_county, mohr_cost_per_ballot, mohr_cost_per_registered_voter
       FROM ({answer_sql("election_costs_study")}) ORDER BY 1""")
     assert costs.fetchall() == [
@@ -624,3 +714,27 @@ def test_a_cost_per_ballot_is_empty_where_the_study_took_a_wrong_number_of_ballo
         ("01005", False, None, 8),
         ("01007", True, None, None),
     ]
+
+
+def test_the_reasons_for_notices_have_no_sum_where_one_of_them_is_wrong() -> None:
+    con = answer_tables([{"place": "01001", "regist_tot": 1000, "turnout_tot": 400}])
+    con.execute("""CREATE TABLE notice_reason_shares AS SELECT 2022 AS "Year", 'AL' AS "State_Abbr", reason_key,
+        CAST(share AS DOUBLE) AS share_of_notices, true AS meets_coverage_threshold
+      FROM (VALUES ('confrsn_novote', 0.5), ('confrsn_death', 0.25), ('confrsn_moved', NULL)) r(reason_key, share)""")
+    reasons = answer_sql("notice_reasons").replace("first_value(", "first(")  # DuckDB's spelling
+    assert con.execute(reasons).fetchall() == [(2022, "AL", 0.75, "confrsn_novote", 0.5)]
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", canonical_geo_id, level, action, columns)
+      VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'confrsn_moved;confnotc_unret')""")
+    con.execute(f"CREATE OR REPLACE TABLE jurisdictions AS {answer_sql('jurisdictions')}")
+    assert con.execute(reasons).fetchall() == [(2022, "AL", None, "confrsn_novote", 0.5)]
+
+
+def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
+    con = answer_tables([{"place": "01001", "regist_tot": 1000, "trans_tot": 30, "rej_tot": 2}])
+    wrong = "SELECT is_overseas_wrong FROM state_totals"
+    assert con.execute(wrong).fetchall() == [(False,)]
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", canonical_geo_id, level, action, columns)
+      VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'mail_trans_tot;rej_tot')""")
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    assert con.execute(wrong).fetchall() == [(True,)]

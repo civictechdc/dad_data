@@ -87,6 +87,14 @@ limits AS (
     regexp_replace(asked.question, concat('^', list.question, '$'), list.with_question) AS with_question
   FROM survey_limits list JOIN (SELECT DISTINCT question FROM survey_unmarked_numbers) AS asked ON regexp_like(asked.question, concat('^', list.question, '$'))
 ),
+-- Each question over the whole country, for every registered voter of the offices that answered it.
+country AS (
+  SELECT numbers.question, numbers."Year", sum(numbers.number) AS number, sum(voters.number) AS voters, sum(numbers.number) / sum(voters.number) AS share
+  FROM numbers JOIN numbers voters ON voters.eavs_row_id = numbers.eavs_row_id AND voters.question = 'regist_tot'
+  WHERE voters.number > 0 AND numbers.question NOT LIKE '%_oth%' GROUP BY numbers.question, numbers."Year"
+  -- A question that is answered with yes or no holds only 1 and 0.
+  HAVING max(numbers.number) > 5
+),
 readings AS (
   SELECT 'zeros_left_out' AS reading, 'all' AS list, one."State_Abbr", one."Year", one.zeros AS found,
     CAST(median(CAST(other.zeros AS DOUBLE) / other.numbers) * one.numbers AS BIGINT) AS compared_with
@@ -151,6 +159,12 @@ readings AS (
   GROUP BY "State_Abbr", "Year"
   HAVING count(CASE WHEN rejected >= 5 AND rejected <> not_counted AND rejected IN (sent_not_counted, not_counted + never_votes) THEN 1 END) >= 5
     AND 10 * count(CASE WHEN rejected >= 5 AND rejected <> not_counted AND rejected IN (sent_not_counted, not_counted + never_votes) THEN 1 END) >= 3 * count(*)
+  UNION ALL
+  -- A question whose numbers jump in the whole country at once was filed, or put together, under another question's name.
+  SELECT 'country_far_from_other_years', one.question, 'US', one."Year", CAST(one.number AS BIGINT), CAST(median(other.share) * one.voters AS BIGINT)
+  FROM country one JOIN country other ON other.question = one.question AND other."Year" <> one."Year"
+  WHERE one.number >= 1000 GROUP BY one.question, one."Year", one.number, one.voters, one.share
+  HAVING count(*) >= 4 AND one.share > 20 * median(other.share)
   UNION ALL
   -- Nearly every office has the same number of poll workers for each precinct.
   SELECT 'poll_workers_worked_out', 'pworker_tot', "State_Abbr", "Year", max(offices), sum(offices)

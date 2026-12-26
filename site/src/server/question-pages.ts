@@ -198,11 +198,7 @@ export function nationalTotals(store: CoreStore) {
     notVoting: sumPairedRatio(usable('purge_rate'), (c) => c.removA12e, (c) => c.removTot),
     provisional: national('provisional_rejection_per_1k'),
     provisionalShare: national('provisional_share_rejected'),
-    abroadReturned: sumPairedRatio(
-      abroad,
-      (r) => cleanNumeric(r.eavs_uocava_retrn_tot),
-      (r) => cleanNumeric(r.eavs_uocava_trans_tot),
-    ),
+    abroadReturned: national('uocava_return_rate'),
     abroadRejected: national('uocava_rejection_rate'),
     abroadLate: late && late.count >= MIN_PEERS ? late : null,
     dre: buildDreAuditSummary(store),
@@ -397,7 +393,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
         label: 'Ballots sent out',
         value: formatCompactNumber(t.abroadReturned.denominator),
         detail: `To military and overseas voters, ${t.yr}`,
-        technical: `${n(t.abroadReturned.denominator)} sent, ${t.abroadReturned.matchedCount} of 51 states and D.C. reported (EAVS ${SURVEY_ITEM_YEAR} B5a)`,
+        technical: `${n(t.abroadReturned.denominator)} sent, in ${n(t.abroadReturned.matchedCount)} counties with usable numbers (EAVS ${SURVEY_ITEM_YEAR} B5a)`,
       },
       {
         label: 'Ballots sent back',
@@ -473,7 +469,7 @@ function buildKpis(slug: string, t: Totals, store: CoreStore): Kpis {
     },
     {
       label: 'Known reporting errors',
-      value: String(store.errataRows.length),
+      value: n(store.errataRows.length),
       detail: 'Problems we found in the survey, all years',
       technical: 'answers/assets/upstream_errata.csv',
     },

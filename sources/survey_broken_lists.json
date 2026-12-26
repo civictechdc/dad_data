@@ -30,6 +30,7 @@
             "from": [
               "survey_numbers",
               "survey_unmarked_numbers",
+              "survey_usual_numbers",
               "survey_place_codes",
               "survey_answers",
               "survey_lists"

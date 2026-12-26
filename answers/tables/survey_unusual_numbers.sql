@@ -4,6 +4,9 @@
 -- were read one by one, where we can't tell which of two answers is wrong.
 -- Voters taken off the list because they died are compared with the people who died in the county. That is no proof
 -- either: an office can catch up on several years at once, or file these voters under another reason.
+-- A whole state is compared with its own other surveys, for every registered voter.
+-- Mail ballots are compared with the state's own count for the county, where we have its file. The two agree within
+-- about one percent in most counties. Where they don't, the state's file can be the one that is wrong.
 WITH cells AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id, j.turnout_allmail,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
@@ -69,19 +72,52 @@ WITH cells AS (
   UNION ALL
   SELECT county_fips, 2010, sum(deaths) FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
 ), counties AS (
-  -- The office must be the only one of its county.
-  SELECT "Year", county_fips_2022, max(eavs_row_id) AS eavs_row_id, max(CASE WHEN "Year" >= 2022 THEN county_fips_2022 ELSE county_fips_2020 END) AS county_fips
-  FROM jurisdictions GROUP BY "Year", county_fips_2022 HAVING count(*) = 1
+  -- One of several offices of a county can have few deaths, but none has more than the whole county.
+  SELECT eavs_row_id, county_fips_2022, CASE WHEN "Year" >= 2022 THEN county_fips_2022 ELSE county_fips_2020 END AS county_fips,
+         count(*) OVER (PARTITION BY "Year", county_fips_2022) = 1 AS is_only_office
+  FROM jurisdictions
 ), deaths AS (
   -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
   SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, j.remov_death AS number,
          'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
-           || with_commas(CAST(died.people AS BIGINT)) || ' people died there, by the Census Bureau''s estimates.' AS evidence
+           || with_commas(CAST(died.people AS BIGINT)) || ' people died '
+           || CASE WHEN counties.is_only_office THEN 'there' ELSE 'in the whole county' END || ', by the Census Bureau''s estimates.' AS evidence
   FROM jurisdictions j
   JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
   JOIN counties ON counties.eavs_row_id = j.eavs_row_id
   JOIN died ON died.county_fips = counties.county_fips AND died."Year" = j."Year"
-  WHERE (j.remov_death > 2 * died.people + 20 OR (died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
+  WHERE (j.remov_death > 2 * died.people + 20 OR (counties.is_only_office AND died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
+), mail AS (
+  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, s.state_admin_mail_source AS source,
+         -- The office's voters by mail and in person make up all its ballots, and the state has another number of mail ballots. Then the state's file is off.
+         coalesce(abs(j.mail_count - s.state_admin_mail_accepted) > 0.1 * s.state_admin_mail_accepted
+           AND abs(coalesce(j.turnout_mail, 0) + coalesce(j.turnout_allmail, 0) - j.mail_count) <= 0.1 * j.mail_count
+           AND abs(j.turnout_tot - coalesce(j.turnout_ed, 0) - coalesce(j.turnout_ev, 0) - coalesce(j.turnout_mail, 0) - coalesce(j.turnout_allmail, 0)) <= 0.03 * j.turnout_tot, false) AS state_is_off,
+         unnest(make_array(
+           named_struct('question', 'mail_trans_tot', 'words', 'sent', 'number', j.mail_trans_tot, 'official', s.state_admin_mail_sent),
+           named_struct('question', 'mail_ret', 'words', 'that came back', 'number', j.mail_ret, 'official', s.state_admin_mail_returned),
+           named_struct('question', 'mail_count', 'words', 'counted', 'number', j.mail_count, 'official', s.state_admin_mail_accepted),
+           named_struct('question', 'mail_rej_tot', 'words', 'rejected', 'number', j.mail_rej_tot, 'official', s.state_admin_mail_rejected))) AS ballots
+  FROM jurisdictions j
+  JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+  JOIN counties ON counties.eavs_row_id = j.eavs_row_id AND counties.is_only_office
+  JOIN state_mail_ballots s ON s."Year" = j."Year" AND s.county_fips_2022 = counties.county_fips_2022
+), state_counts AS (
+  SELECT eavs_row_id, ballots['question'] AS question, "Year", "State_Abbr", place_id, place_name, ballots['number'] AS number,
+         'The office reported ' || with_commas(CAST(ballots['number'] AS BIGINT)) || ' mail ballots ' || ballots['words'] || '. '
+           || CASE source
+                WHEN 'ca_votecal' THEN 'California''s own vote-by-mail statistics have '
+                WHEN 'nc_absentee' THEN 'North Carolina''s own file of absentee ballots has '
+                WHEN 'nj_vote_by_mail' THEN 'New Jersey''s own chart of votes by mail has '
+                WHEN 'pa_dos_mail' THEN 'Pennsylvania''s own mail ballot file has '
+                WHEN 'ut_master' THEN 'Utah''s own ballot report has '
+                WHEN 'wa_sos' THEN 'Washington''s own ballot reconciliation report has '
+                ELSE 'The state''s own file has ' END
+           || with_commas(CAST(ballots['official'] AS BIGINT)) || ' for the county.' AS evidence
+  FROM mail
+  WHERE NOT state_is_off AND ballots['number'] >= 0 AND ballots['official'] > 0 AND abs(ballots['number'] - ballots['official']) > 50
+    -- Few ballots are rejected, so there a small difference is a large share.
+    AND abs(ln(greatest(ballots['number'], 1) / ballots['official'])) > CASE WHEN ballots['question'] = 'mail_rej_tot' THEN ln(1.6) ELSE ln(1.1) END
 ), totals AS (
   -- `apart`: the parts don't overlap, so their sum can't be above the total either.
   SELECT * FROM (VALUES
@@ -177,13 +213,74 @@ WITH cells AS (
     SELECT 1 FROM contradicted c
     WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
   )
+), outside AS (
+  SELECT *, 'far_from_deaths' AS reason FROM deaths
+  UNION ALL
+  SELECT *, 'far_from_state_count' FROM state_counts
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,
          coalesce(d.number, f.number) AS number, f.usual_number, f.lowest_other, f.highest_other, f.other_surveys,
-         CASE WHEN d.question IS NULL THEN 'far_from_other_surveys' ELSE 'far_from_deaths' END AS reason, concat_ws(' ', d.evidence, f.evidence) AS evidence
+         coalesce(d.reason, 'far_from_other_surveys') AS reason, concat_ws(' ', d.evidence, f.evidence) AS evidence
   FROM found f
-  FULL JOIN deaths d ON d.eavs_row_id = f.eavs_row_id AND d.question = f.question
+  FULL JOIN outside d ON d.eavs_row_id = f.eavs_row_id AND d.question = f.question
+), state_cells AS (
+  -- Every question, next to the registered voters of the offices that answered it.
+  SELECT eavs_row_id, "Year", "State_Abbr", regist_tot AS voters, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', $c)})) AS cell
+  FROM timeseries WHERE regist_tot > 0
+  UNION ALL
+  SELECT t.eavs_row_id, t."Year", t."State_Abbr", t.regist_tot, unnest(make_array({each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)}))
+  FROM timeseries t JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id WHERE t.regist_tot > 0
+), state_sums AS (
+  SELECT cell['question'] AS question, c."State_Abbr", c."Year", sum(cell['number']) AS number, max(cell['number']) AS largest,
+         sum(cell['number']) / sum(c.voters) AS share, sum(c.voters) AS voters, max(whole.voters) AS state_voters
+  FROM state_cells c
+  JOIN (SELECT "State_Abbr", "Year", sum(regist_tot) AS voters FROM timeseries WHERE regist_tot > 0 GROUP BY "State_Abbr", "Year") whole
+    ON whole."State_Abbr" = c."State_Abbr" AND whole."Year" = c."Year"
+  LEFT JOIN (SELECT DISTINCT eavs_row_id, question FROM survey_inconsistent_numbers WHERE level = 'office') marked
+    ON marked.eavs_row_id = c.eavs_row_id AND marked.question = cell['question']
+  WHERE cell['number'] >= 0 AND marked.question IS NULL
+    -- What "other" kinds and the models of a machine stand for changes from one survey to the next. How people vote changes with the law.
+    AND NOT regexp_like(cell['question'], '_oth[0-9]*(_|$)|_count[123]$|^vrs_|^turnout_(ed|ev|mail|allmail)$')
+  GROUP BY cell['question'], c."State_Abbr", c."Year"
+  -- The rest says nothing about the state where the offices with a usable number have fewer than half of its voters.
+  HAVING sum(cell['number']) > 0 AND 2 * sum(c.voters) >= max(whole.voters)
+), state_compared AS (
+  SELECT one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, one.state_voters, count(*) AS other_surveys, min(other.share) AS lowest,
+         max(other.share) AS highest, median(other.share) AS usual, min(other."Year") AS first_year
+  FROM state_sums one
+  JOIN state_sums other ON other.question = one.question AND other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
+  WHERE one.question IN (SELECT question FROM state_sums GROUP BY question HAVING max(largest) > 5)
+  GROUP BY one.question, one."State_Abbr", one."Year", one.number, one.share, one.voters, one.state_voters HAVING count(*) >= 3
+), mail_voters AS (
+  SELECT one."State_Abbr", one."Year", one.share, median(other.share) AS usual
+  FROM (SELECT "State_Abbr", "Year", sum(coalesce(turnout_mail, 0) + coalesce(turnout_allmail, 0)) / sum(turnout_tot) AS share FROM timeseries WHERE turnout_tot > 0 GROUP BY "State_Abbr", "Year") one
+  JOIN (SELECT "State_Abbr", "Year", sum(coalesce(turnout_mail, 0) + coalesce(turnout_allmail, 0)) / sum(turnout_tot) AS share FROM timeseries WHERE turnout_tot > 0 GROUP BY "State_Abbr", "Year") other
+    ON other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
+  GROUP BY one."State_Abbr", one."Year", one.share
+), state_rates AS (
+  -- For every 100,000 voters, or for every million where a rate would come out near 0.
+  SELECT s.*, CASE WHEN least(share, lowest) < 0.00005 THEN 1000000 ELSE 100000 END AS per FROM state_compared s
+), whole_states AS (
+  -- The rule for one office trusts what a whole state does at once. Most mistakes in the survey are a whole state's, so this one looks at the states.
+  SELECT s.question, s."Year", s."State_Abbr", s.number,
+         CASE WHEN s.voters < s.state_voters THEN 'The offices with a usable number, which have ' || CAST(floor(100 * s.voters / s.state_voters) AS INT) || ' percent of the state''s registered voters, together gave '
+              ELSE 'The state''s offices together gave ' END || with_commas(CAST(s.number AS BIGINT)) || ', which is '
+           || CASE WHEN s.per * s.share < 1 THEN 'fewer than 1' ELSE with_commas(CAST(round(s.per * s.share) AS BIGINT)) END
+           || ' for every ' || with_commas(s.per) || CASE WHEN s.voters < s.state_voters THEN ' of their' ELSE '' END || ' registered voters. In its ' || CAST(s.other_surveys AS VARCHAR) || ' other surveys with a usable number it was '
+           || CASE WHEN s.per * s.lowest < 1 THEN 'fewer than 1' ELSE with_commas(CAST(round(s.per * s.lowest) AS BIGINT)) END
+           || CASE WHEN round(s.per * s.lowest) = ceil(s.per * s.highest) THEN '' ELSE ' to ' || with_commas(CAST(ceil(s.per * s.highest) AS BIGINT)) END
+           || '. A new law or a new way to count can explain that, and so can a mistake in the whole state.' AS evidence
+  FROM state_rates s
+  LEFT JOIN doubtful_numbers known ON known.eavs_row_id IS NULL AND known.question = s.question AND known."State_Abbr" = s."State_Abbr" AND CAST(known."Year" AS BIGINT) = s."Year"
+  WHERE known.question IS NULL AND greatest(s.usual * s.voters, s.number) >= 200
+    -- A question that a state had just begun to answer starts low.
+    AND (s.share > 5 * s.highest OR (5 * s.share < s.lowest AND 1000000 * s.lowest >= 1 AND s."Year" > s.first_year))
+    -- In 2020 far more people voted by mail nearly everywhere.
+    AND NOT (s."Year" = 2020 AND s.question LIKE 'mail_%')
+    -- Voters by mail are counted a second time in another section. Where that went up as well, more people did vote by mail.
+    AND NOT (s.share > s.highest AND s.question IN ('mail_trans_tot', 'mail_ret', 'mail_count', 'mail_unret') AND EXISTS (
+      SELECT 1 FROM mail_voters v WHERE v."State_Abbr" = s."State_Abbr" AND v."Year" = s."Year" AND v.share > 3 * v.usual))
 ), checked AS (
   -- Numbers that a person or an AI model read one by one, and couldn't settle. A line without an office is a state's total.
   SELECT CASE WHEN d.eavs_row_id IS NULL THEN 'state' ELSE 'office' END AS level, d.eavs_row_id, d.question,
@@ -202,6 +299,9 @@ WITH cells AS (
          coalesce(c.unusual, f.evidence) AS evidence
   FROM by_rule f
   FULL JOIN checked c ON c.eavs_row_id = f.eavs_row_id AND c.question = f.question
+  UNION ALL
+  SELECT 'state', NULL, question, "Year", "State_Abbr", "State_Abbr" AS place_id, NULL AS place_name, number, NULL AS usual_number, NULL AS lowest_other, NULL AS highest_other, NULL AS other_surveys,
+         'state_far_from_other_surveys', evidence FROM whole_states
 )
 SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", l.place_id)), l.question) AS number_id, l.*
 FROM listed l

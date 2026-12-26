@@ -17,22 +17,35 @@ KEYS = ["Year", "State_Abbr"]
 # They need nine tenths of the voters behind them, as every other total does (functions/few_answered).
 MIN_ANSWERED = 0.9
 COUNTS = ("pworker_tot", "pworker_new", "sdr_tot", "in_person_turnout")
+# Many small counties have no overseas voters and leave these blank, so half of the state's voters is enough.
+MIN_ANSWERED_OVERSEAS = 0.5
+OVERSEAS_COUNTS = {
+    f"{name}_clean": name for name in ("trans_tot", "retrn_tot", "count_tot", "rej_tot")
+}
 RATES = ("uocava_return_rate", "uocava_count_rate", "uocava_rejection_rate")
 
 
-def without_partial_counts(result, survey):
+def without_partial_counts(result, survey, counts, enough):
     """Leaves out a state's count when the offices that gave it hold too few of its voters."""
-    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1)
-    for name in COUNTS:
-        if name not in survey:
+    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1).fillna(0)
+    states = [survey[key] for key in KEYS]
+    # North Dakota has no registration, so there this says nothing about an office.
+    registered = survey["regist_tot"].astype("float64").fillna(0)
+    for_others = (registered == 0) & (registered.groupby(states).transform("sum") > 0)
+    for name, question in counts.items():
+        if question not in survey:
             continue
-        answered = voters.where(survey[name].notna(), 0).groupby([survey[key] for key in KEYS])
-        share = answered.sum() / voters.groupby([survey[key] for key in KEYS]).sum()
-        # A state without any count of voters can't be judged.
+        answered = survey[question].notna()
+        share = voters.where(answered, 0).groupby(states).sum() / voters.groupby(states).sum()
+        # A state without any count of voters can't be judged, and neither can one where an office without
+        # registered voters of its own gives most of the count, as Maine's does for voters overseas.
+        # In some years it files their ballots as its turnout, so the turnout doesn't tell it apart.
+        given = survey[question].astype("float64").fillna(0)
+        for_all = given.where(for_others, 0).groupby(states).sum() * 2 > given.groupby(states).sum()
         behind = pd.Series(
-            pd.MultiIndex.from_frame(result[KEYS]).map(share), index=result.index
+            pd.MultiIndex.from_frame(result[KEYS]).map(share.where(~for_all)), index=result.index
         ).fillna(1)
-        result[name] = result[name].where(behind >= MIN_ANSWERED)
+        result[name] = result[name].where(behind >= enough)
     return result
 
 
@@ -67,7 +80,9 @@ def state_survey_ratios(tables, parameters):
         result = result.merge(part[[*KEYS, *new]], on=KEYS, how="left")
     # An office counts here when it gave both its Election Day and its early voters, or doesn't have the one.
     in_person = _compute_in_person_turnout(survey, sentinels=options["sentinels"])[0]
-    result = without_partial_counts(result, survey.assign(in_person_turnout=in_person))
+    survey = survey.assign(in_person_turnout=in_person)
+    result = without_partial_counts(result, survey, {name: name for name in COUNTS}, MIN_ANSWERED)
+    result = without_partial_counts(result, survey, OVERSEAS_COUNTS, MIN_ANSWERED_OVERSEAS)
     # More ballots can't come back than went out. One of the two counts is wrong.
     for name in RATES:
         result[name] = result[name].where(result[name] <= 1)

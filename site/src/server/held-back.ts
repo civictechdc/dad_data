@@ -28,7 +28,12 @@ export type HeldCount =
   | 'polling_places'
   | 'poll_workers'
   | 'drop_boxes'
-  | 'provisional';
+  | 'provisional'
+  | StateOnly;
+
+/** Ballots from military and overseas voters. Only states and the country have a rate of them, so no county's or town's page shows these. */
+const STATE_ONLY = ['abroad_sent', 'abroad_returned', 'abroad_rejected'] as const;
+type StateOnly = (typeof STATE_ONLY)[number];
 
 export interface HeldBack {
   /** The lines in the known-error list that hold the evidence. */
@@ -52,6 +57,8 @@ interface HeldBackRule {
   /** "rows": the row holds another place's numbers. "size": the number itself is wrong. */
   cause: 'rows' | 'size';
   counts: HeldCount[];
+  /** Wrong counts that no place's page has to mark. The rates still leave them out. */
+  stateOnly: HeldCount[];
   /** Towns, and counties that report as one place, by id. */
   places: string[];
   /** The same places by the survey's own code, or by name where the survey gives no code. */
@@ -84,7 +91,12 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   poll_workers: ['pworker_tot'],
   drop_boxes: ['dropbox_tot'],
   provisional: ['prov_rej'],
+  abroad_sent: ['trans_tot'],
+  abroad_returned: ['retrn_tot'],
+  abroad_rejected: ['rej_tot'],
 };
+
+const isStateOnly = (count: HeldCount) => (STATE_ONLY as readonly HeldCount[]).includes(count);
 
 /** A pattern is one column, or the start of several with a star after it. */
 const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
@@ -102,12 +114,14 @@ function readRules(): HeldBackRule[] {
     const key = `${line.erratum_id}:${line.columns}:${line.action}`;
     let rule = rules.get(key);
     if (!rule) {
+      const counts = countsIn(line.columns!.split(';'));
       rule = {
         erratumId: line.erratum_id!,
         stateAbbr: line.State_Abbr!,
         year: Number(line.Year),
         cause: line.cause as HeldBackRule['cause'],
-        counts: countsIn(line.columns!.split(';')),
+        counts: counts.filter((count) => !isStateOnly(count)),
+        stateOnly: counts.filter(isStateOnly),
         places: [],
         offices: [],
         names: [],
@@ -176,6 +190,9 @@ export const COUNT_WORDS: Record<HeldCount, string> = {
   mail_rejected: 'rejected mail ballots',
   polling_places: 'polling places',
   poll_workers: 'poll workers',
+  abroad_sent: 'ballots sent out to military and overseas voters',
+  abroad_returned: 'ballots sent back by military and overseas voters',
+  abroad_rejected: 'rejected ballots from military and overseas voters',
 };
 
 export function listOf(words: string[]): string {
@@ -220,6 +237,7 @@ function rulesFor(year: number, stateAbbr: string): HeldBackRule[] {
 }
 
 const NONE: ReadonlySet<HeldCount> = new Set();
+const allCounts = (rule: HeldBackRule) => [...rule.counts, ...rule.stateOnly];
 
 const officialFor = (id: string, rules: HeldBackRule[]): OfficialCounts =>
   Object.fromEntries(rules.filter((r) => r.official.has(id)).map((r) => [r.counts[0], r.official.get(id)]));
@@ -236,7 +254,7 @@ export function heldBackForOffice(
   const rules = HELD_BY_OFFICE.get(`${year}:${stateAbbr}:${code}`);
   if (!rules) return { held: NONE, heldInState: NONE, official: {} };
   const official = officialFor(code, rules);
-  const countsOf = (list: HeldBackRule[]) => new Set(list.flatMap((r) => r.counts).filter((count) => !(count in official)));
+  const countsOf = (list: HeldBackRule[]) => new Set(list.flatMap(allCounts).filter((count) => !(count in official)));
   return { held: countsOf(rules), heldInState: countsOf(rules.filter((r) => r.cause === 'size' || r.stateTotalWrong)), official };
 }
 
@@ -249,8 +267,8 @@ export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet
   const rules = rulesFor(year, stateAbbr);
   // One error's line for the state can name fewer counts than its lines for the offices.
   const traced = (id: string, count: HeldCount) =>
-    rules.some((r) => r.erratumId === id && r.offices.length + r.countyTotals.length > 0 && r.counts.includes(count));
-  return new Set(rules.filter((r) => r.stateTotalWrong).flatMap((r) => r.counts.filter((count) => !traced(r.erratumId, count))));
+    rules.some((r) => r.erratumId === id && r.offices.length + r.countyTotals.length > 0 && allCounts(r).includes(count));
+  return new Set(rules.filter((r) => r.stateTotalWrong).flatMap((r) => allCounts(r).filter((count) => !traced(r.erratumId, count))));
 }
 
 const officialCount = (counts: HeldCount[]) => `We use the state's own count of ${listOf(counts.map((c) => COUNT_WORDS[c]))} instead.`;
