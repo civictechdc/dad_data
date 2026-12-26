@@ -6,8 +6,8 @@
   "name": "Survey totals that are right although a part is larger",
   "status": "active",
   "description": {
-    "purpose": "Each total that the office's other answers prove right, or whose parts they prove right, and whether a correction marks the right one as wrong. The proofs: ballots that came back less those counted, or the other parts together, give exactly the total although one part is larger; all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts, so the parts are right; where registered and active voters are the same number although there are inactive ones, the surveys before and after show which of the two that number is.",
-    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out. A sum can fit by chance, most of all where the numbers are small. Looks only at corrections that say a total doesn't fit its parts, or that an office counts other voters than the state's other offices."
+    "purpose": "Each total that the office's other answers prove right, or whose parts they prove right, and whether a correction marks the right one as wrong. The proofs: ballots that came back less those counted, or the other parts together, give exactly the total although one part is larger; all parts but one give exactly the total, so that part is too many; the total is exactly twice its parts, so the parts are right; where registered and active voters are the same number although there are inactive ones, the surveys before and after show which of the two that number is; one full list of parts gives exactly the total and a second list doesn't, so the second list is wrong; and a number next to a total of 0 is given by kind of voter too, so the zero is wrong.",
+    "limitations": "Knows only totals with a list of parts and, for rejected and returned ballots, a second way to work them out. A sum can fit by chance, most of all where the numbers are small. Doesn't prove a total by a list whose parts are all marked, nor by kinds of registration forms without changes of address, which the total can leave out. Lists the last two proofs only for numbers that a correction names or that stand next to a zero that one names. Looks only at corrections that say a total doesn't fit its parts, that a zero stands where there were some, or that an office counts other voters than the state's other offices."
   },
   "authoritativeDefinitions": [
     {
@@ -41,7 +41,7 @@
       "quality": [
         {
           "id": "proven_total_stays",
-          "description": "No correction that says a total doesn't fit its parts marks the number that the office's other answers prove right, unless its other years speak against it.",
+          "description": "No correction that says a total doesn't fit its parts, or that a zero is wrong, marks the number that the office's other answers prove right, unless its other years speak against it.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, question, proof, number, largest_part, other_parts, sum_of_answers, usual_number FROM ${object} WHERE is_marked AND NOT other_years_disagree AND NOT answered) AS wrong_rows",
@@ -79,7 +79,7 @@
           "name": "proof",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Why the number is right: `other_answers`, `parts_without_one`, `twice_its_parts` (the parts are right, not the total) or `surveys_before_and_after`.",
+          "description": "Why the number is right: `other_answers`, `parts_without_one`, `twice_its_parts` (the parts are right, not the total), `one_full_list`, `own_list_next_to_zero` or `surveys_before_and_after`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3

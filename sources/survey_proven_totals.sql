@@ -5,6 +5,8 @@
 -- so the total is wrong and the parts are right; and where registered and active voters are the same number although there are
 -- inactive ones, the surveys before and after show which of the two that number is. The first needs a second sign, since a total can also leave a real part out: the part
 -- repeats another part or the total, another list of parts gives the total too, or the office's other years fit it.
+-- Two proofs for totals that have two lists: one full list gives exactly the total and the other doesn't, so the other list is wrong;
+-- and a number above 0 next to a total of 0 is right where its own list by kind of voter gives exactly that number.
 WITH answers AS (
   SELECT eavs_row_id, max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_returned, max(CASE WHEN question = 'mail_count' THEN number END) AS mail_counted,
     max(CASE WHEN question = 'prov_tot' THEN number END) AS provisional, max(CASE WHEN question = 'prov_countfull' THEN number END) AS provisional_counted,
@@ -45,9 +47,36 @@ usual AS (
 ),
 -- Numbers marked because a total and its parts don't fit, or because registered voters leave out or include the inactive ones. A total that is right in this sum can be marked for another reason.
 marked AS (
-  SELECT DISTINCT numbers.eavs_row_id, numbers.question
+  SELECT numbers.eavs_row_id, numbers.question,
+    max(CASE WHEN regexp_like(correction.erratum_id, '(ITS_PARTS?|COUNTS_OTHER_VOTERS)$') THEN 1 ELSE 0 END) = 1 AS by_parts,
+    max(CASE WHEN regexp_like(correction.erratum_id, '(ITS_PARTS?|ITS_SOURCE|REPEATS_THE_TOTAL|DO_NOT_FIT_ALL_FORMS|ADD_UP_TO_MORE)$') THEN 1 ELSE 0 END) = 1 AS by_lists,
+    max(CASE WHEN regexp_like(correction.erratum_id, 'ZEROS_IN_A_LIST$') THEN 1 ELSE 0 END) = 1 AS by_zeros
   FROM survey_corrections correction JOIN survey_numbers numbers ON regexp_replace(numbers.eavs_row_id, '[|][0-9]+$', '') = correction.survey_row
-  WHERE correction.level = 'row' AND regexp_like(correction.erratum_id, '(ITS_PARTS?|COUNTS_OTHER_VOTERS)$') AND regexp_like(numbers.question, correction.wrong_columns)
+  WHERE correction.level = 'row' AND regexp_like(correction.erratum_id, '(ITS_PARTS?|COUNTS_OTHER_VOTERS|ITS_SOURCE|REPEATS_THE_TOTAL|DO_NOT_FIT_ALL_FORMS|ADD_UP_TO_MORE|ZEROS_IN_A_LIST)$')
+    AND regexp_like(numbers.question, correction.wrong_columns)
+  GROUP BY numbers.eavs_row_id, numbers.question
+),
+-- Every total that one of these corrections names, next to each of its lists. A list whose parts are all marked proves nothing, and neither do kinds of forms without changes of address: the total can leave those out.
+full_lists AS (
+  SELECT total.eavs_row_id, total.question, list.list, total.number, sum(part.number) AS parts_added, max(part.number) AS largest_part,
+    sum(part.number) = total.number AND count(CASE WHEN part.number > 0 THEN 1 END) >= 2 AND count(CASE WHEN part.number > 0 THEN unmarked.eavs_row_id END) > 0
+      AND (total.question <> 'reg_tot' OR list.list <> 'kind' OR max(CASE WHEN part.question IN ('reg_updt', 'reg_injurischng', 'reg_outjurischng') THEN part.number ELSE 0 END) > 0) AS proves
+  FROM marked JOIN survey_numbers total ON total.eavs_row_id = marked.eavs_row_id AND total.question = marked.question
+  JOIN survey_lists list ON list.total = total.question
+  JOIN survey_numbers part ON part.eavs_row_id = total.eavs_row_id AND part.question = list.question
+  LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = part.eavs_row_id AND unmarked.question = part.question
+  WHERE marked.by_lists AND list.adds_up AND total.number >= 20
+  GROUP BY total.eavs_row_id, total.question, list.list, total.number
+),
+split_numbers AS (
+  SELECT number.eavs_row_id, number.question, number.number, max(part.number) AS largest_part
+  FROM marked JOIN survey_numbers zero ON zero.eavs_row_id = marked.eavs_row_id AND zero.question = marked.question AND zero.number = 0
+  JOIN survey_lists parent ON parent.total = zero.question
+  JOIN survey_numbers number ON number.eavs_row_id = zero.eavs_row_id AND number.question = parent.question AND number.number > 0
+  JOIN survey_lists list ON list.total = number.question AND list.list = 'voter'
+  JOIN survey_numbers part ON part.eavs_row_id = number.eavs_row_id AND part.question = list.question
+  WHERE marked.by_zeros AND parent.list <> 'voter'
+  GROUP BY number.eavs_row_id, number.question, parent.total, number.number HAVING sum(part.number) = number.number
 ),
 -- Numbers below 20 can fit by chance.
 listed AS (
@@ -56,7 +85,7 @@ listed AS (
     marked.eavs_row_id IS NOT NULL AS part_is_marked
   FROM questions JOIN survey_numbers part ON part.question = questions.question
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = questions.total
-  LEFT JOIN marked ON marked.eavs_row_id = part.eavs_row_id AND marked.question = part.question
+  LEFT JOIN marked ON marked.eavs_row_id = part.eavs_row_id AND marked.question = part.question AND marked.by_parts
   WHERE total.number >= 20
 ),
 left_over AS (
@@ -126,6 +155,13 @@ proven AS (
   SELECT eavs_row_id, question, 'twice_its_parts', number, largest_part, parts_added - largest_part, CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), FALSE
   FROM by_parts WHERE is_double
   UNION ALL
+  SELECT eavs_row_id, question, 'one_full_list', number, max(largest_part), number - max(largest_part), CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), FALSE
+  FROM full_lists GROUP BY eavs_row_id, question, number
+  HAVING max(CASE WHEN proves THEN 1 ELSE 0 END) = 1 AND max(CASE WHEN parts_added > 0 AND parts_added <> number THEN 1 ELSE 0 END) = 1
+  UNION ALL
+  SELECT DISTINCT eavs_row_id, question, 'own_list_next_to_zero', number, largest_part, number - largest_part, CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), FALSE
+  FROM split_numbers
+  UNION ALL
   SELECT eavs_row_id, CASE WHEN off_as_all < off_as_active THEN 'regist_tot' ELSE 'regist_actv' END, 'surveys_before_and_after', number,
     CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), CAST(NULL AS DOUBLE), CASE WHEN off_as_all < off_as_active THEN registered ELSE active END, FALSE
   FROM voters WHERE 2 * least(off_as_all, off_as_active) <= greatest(off_as_all, off_as_active)
@@ -133,7 +169,8 @@ proven AS (
 SELECT proven.eavs_row_id, proven.question, proven.proof, CAST(split_part(proven.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(proven.eavs_row_id, '|', 2) AS "State_Abbr", split_part(proven.eavs_row_id, '|', 4) AS office_name,
   proven.number, proven.largest_part, proven.other_parts, proven.sum_of_answers, proven.usual_number, proven.other_years_disagree,
-  CASE WHEN proven.proof = 'twice_its_parts' THEN by_parts.part_is_marked ELSE marked.eavs_row_id IS NOT NULL END AS is_marked,
+  coalesce(CASE proven.proof WHEN 'twice_its_parts' THEN by_parts.part_is_marked WHEN 'one_full_list' THEN marked.by_lists
+    WHEN 'own_list_next_to_zero' THEN marked.by_zeros ELSE marked.by_parts END, FALSE) AS is_marked,
   EXISTS (
     SELECT 1 FROM survey_answers answer
     WHERE answer.rule = concat('proven_total_stays.', proven.question) AND answer."State_Abbr" = split_part(proven.eavs_row_id, '|', 2)
