@@ -458,6 +458,7 @@ _EXACT_DATASET_BENIGN_COLS: dict[str, frozenset[str]] = {
     ),
 }
 _FVAP_EVAG_XML_PREFIX = "raw/tier-bc-harvests/w1_and_w2a/raw/companions/federal/fvap_evag/"
+_FVAP_EVAG_OFFICE_XML_REL_RE = re.compile(r"^[a-z]{2}_election_offices\.xml(?:\.gz)?$")
 _FVAP_EVAG_XML_BENIGN_COLS: frozenset[str] = frozenset(
     {
         "address_street_address",
@@ -476,6 +477,51 @@ _FVAP_EVAG_XML_BENIGN_COLS: frozenset[str] = frozenset(
 _EXACT_AGG_PROVISIONAL_KEYS: frozenset[str] = frozenset(
     {"raw/fetched-tier-bc/tier1_ne/ne_provisional_data.json"}
 )
+_NE_PROVISIONAL_EXPECTED_TYPE = "ProvisionalData:#NEResultsWebService"
+_NE_PROVISIONAL_ALLOWED_COLS: frozenset[str] = frozenset(
+    {
+        "county_id",
+        "county_name",
+        "precincts_partial",
+        "precincts_reporting",
+        "total_precincts",
+        "type",
+        "calc_provisional_ballots",
+        "calc_provisional_counted",
+    }
+)
+_NE_PROVISIONAL_PROVENANCE_COLS: frozenset[str] = frozenset(
+    {
+        "source_r2_key",
+        "source_sha256",
+        "source_group",
+        "source_trust",
+        "source_member",
+        "source_bundle_key",
+        "source_sheet",
+        "source_cols_json",
+        "source_url",
+    }
+)
+
+
+def _is_ne_provisional_schema_clean(columns: Sequence[str]) -> bool:
+    """Return True iff non-empty ``columns`` stay strictly within verified NE county aggregates."""
+    normed = [normalize_policy_col_name(c) for c in columns if str(c).strip()]
+    if not normed:
+        return False
+    has_data_col = False
+    for n in normed:
+        if not n:
+            return False
+        if n in _NE_PROVISIONAL_ALLOWED_COLS:
+            has_data_col = True
+            continue
+        if n in _NE_PROVISIONAL_PROVENANCE_COLS or n.startswith("source_"):
+            continue
+        return False
+    return has_data_col
+
 
 # Forbidden tabular CVR column names checked by scripts/provenance/audit_silver_outputs.py.
 _FORBIDDEN_AUDIT_TABULAR_COLS: frozenset[str] = frozenset(
@@ -542,13 +588,19 @@ def _is_agg_provisional_exempt(
     r2_key: str,
     allowlist_key: str | None,
     has_pii_candidates: bool,
+    columns: Sequence[str] = (),
 ) -> bool:
     if list(matched_hard_blocks) != ["provisional_"] or has_pii_candidates:
         return False
     r2_low = r2_key.lower()
     base_low = r2_low.rsplit("/", 1)[-1]
-    if allowlist_key is not None:
-        al_low = allowlist_key.lower()
+    al_low = allowlist_key.lower() if allowlist_key is not None else None
+    is_ne_exact = (r2_low in _EXACT_AGG_PROVISIONAL_KEYS) or (
+        al_low is not None and al_low in _EXACT_AGG_PROVISIONAL_KEYS
+    )
+    if is_ne_exact and not _is_ne_provisional_schema_clean(columns):
+        return False
+    if al_low is not None:
         al_base = al_low.rsplit("/", 1)[-1]
         if "provisional_" in al_low and not (
             "ri/provisional/" in al_low
@@ -592,6 +644,7 @@ def is_path_hard_blocked(
         r2_key=r2_key,
         allowlist_key=allowlist_key,
         has_pii_candidates=has_pii_candidates,
+        columns=columns,
     ):
         return None
     return f"blocked_path:{','.join(matched)}"
@@ -746,9 +799,9 @@ def classify_pii_columns(
     is_census_name_priors = _has_any_marker(hay, _CENSUS_NAME_PRIORS_MARKERS)
     eff_key_low = eff_key.lower()
     exact_benign_cols = _EXACT_DATASET_BENIGN_COLS.get(eff_key_low, frozenset())
-    is_fvap_evag_office_xml = eff_key_low.startswith(
-        _FVAP_EVAG_XML_PREFIX
-    ) and eff_key_low.endswith(("_election_offices.xml", "_election_offices.xml.gz"))
+    is_fvap_evag_office_xml = eff_key_low.startswith(_FVAP_EVAG_XML_PREFIX) and bool(
+        _FVAP_EVAG_OFFICE_XML_REL_RE.fullmatch(eff_key_low[len(_FVAP_EVAG_XML_PREFIX) :])
+    )
 
     real_pii_cols: list[str] = []
     benign_cols: list[str] = []

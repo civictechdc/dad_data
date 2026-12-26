@@ -59,7 +59,17 @@ from r2_silver_intake.cli.audit_silver_outputs import (
     audit_silver_directory,
 )
 from r2_silver_intake.cli.normalize_r2_silver import _PROVENANCE_COLS
+from r2_silver_intake.cli.probe_r2_archive import resolve_local_asset_path
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION, _emit_receipt_v2, receipt_path_for
+from r2_silver_intake.intake.adapters.geojson import (
+    extract_geojson_crs,
+    parse_geojson_features,
+    reproject_geojson_geometries_duckdb,
+)
+from r2_silver_intake.intake.adapters.json_structured import (
+    classify_json_payload,
+    parse_esri_json_to_geojson_df,
+)
 from r2_silver_intake.intake.adapters.tabular import (
     _DIM_COL_NAME_RE,
     _SYNTH_HEADER_RE,
@@ -546,6 +556,130 @@ def _is_harvest_summary_scraper_log(
     return False
 
 
+def _default_cvr_reparse_fn(
+    tmp_pq: Path,
+    *,
+    silver_r2_key: str,
+    raw_r2_keys: Sequence[str],
+    source_group: str,
+    local_corpora_root: Path | None,
+    client: R2Client | None,
+) -> bool:
+    """Lazily clean ``Unnamed:*`` columns/sentinel labels on CVRs without loading clean files."""
+    pf = pq.ParquetFile(tmp_pq)
+    schema_cols = list(pf.schema_arrow.names)
+    unnamed_cols = [c for c in schema_cols if re.match(r"^unnamed:\s*\d+$", str(c).strip(), re.I)]
+    cvr_label_cols = [
+        c for c in ("contest_name", "selection_name", "precinct_name") if c in schema_cols
+    ]
+    has_unnamed_vals = False
+    if cvr_label_cols and not unnamed_cols:
+        for batch in pf.iter_batches(columns=cvr_label_cols, batch_size=65_536):
+            for c_idx in range(len(cvr_label_cols)):
+                arr = batch.column(c_idx)
+                if not _is_string_like_arrow_type(arr.type):
+                    continue
+                if bool(
+                    _arrow_str_array_to_pandas(arr)
+                    .astype(str)
+                    .str.match(r"^Unnamed:\s*\d+$", na=False)
+                    .any()
+                ):
+                    has_unnamed_vals = True
+                    break
+            if has_unnamed_vals:
+                break
+    if not unnamed_cols and not has_unnamed_vals:
+        return False
+    repaired_df = pd.read_parquet(tmp_pq)
+    if unnamed_cols:
+        repaired_df = repaired_df.drop(columns=unnamed_cols)
+    for c in cvr_label_cols:
+        mask = repaired_df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False)
+        if bool(mask.any()):
+            repaired_df.loc[mask, c] = None
+    write_parquet_atomic(repaired_df, tmp_pq)
+    return True
+
+
+def _default_geojson_reparse_fn(
+    tmp_pq: Path,
+    *,
+    silver_r2_key: str,
+    raw_r2_keys: Sequence[str],
+    source_group: str,
+    local_corpora_root: Path | None,
+    client: R2Client | None,
+) -> bool:
+    """Reproject invalid/non-WGS84 GeoJSON enclave artifacts from verified raw source if needed."""
+    pf = pq.ParquetFile(tmp_pq)
+    schema_cols = set(pf.schema_arrow.names)
+    if not {"coords_valid", "lon_min", "lat_min", "geometry_json"}.issubset(schema_cols):
+        return False
+    needs_crs_fix = False
+    for batch in pf.iter_batches(columns=["coords_valid", "lon_min", "lat_min"], batch_size=65_536):
+        bdf = batch.to_pandas()
+        if (~bdf["coords_valid"].fillna(False).astype(bool)).any():
+            needs_crs_fix = True
+            break
+        lon_vals = pd.to_numeric(bdf["lon_min"], errors="coerce").dropna()
+        lat_vals = pd.to_numeric(bdf["lat_min"], errors="coerce").dropna()
+        if ((lon_vals.abs() > 180.0).any()) or ((lat_vals.abs() > 90.0).any()):
+            needs_crs_fix = True
+            break
+    if not needs_crs_fix or not raw_r2_keys:
+        return False
+    rk = str(raw_r2_keys[0])
+    local_raw = resolve_local_asset_path(rk, eavs_data_dir=None, corpora_root=local_corpora_root)
+    with tempfile.TemporaryDirectory(prefix="h1_geo_fix_") as td:
+        if local_raw is not None:
+            raw_bytes = local_raw.read_bytes()
+        elif client is not None:
+            raw_dest = Path(td) / (Path(rk).name or "raw.geojson")
+            client.download_to_file(rk, raw_dest)
+            raw_bytes = raw_dest.read_bytes()
+        else:
+            return False
+    if raw_bytes[:2] == b"\x1f\x8b":
+        import gzip
+
+        raw_bytes = gzip.decompress(raw_bytes)
+    try:
+        kind = classify_json_payload(raw_bytes, r2_key=rk)
+        if kind == "esri_gis":
+            repaired_df = parse_esri_json_to_geojson_df(
+                raw_bytes,
+                source_r2_key=rk,
+                source_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+                source_group=source_group,
+            )
+        else:
+            obj = json.loads(raw_bytes.decode("utf-8"))
+            src_crs = extract_geojson_crs(obj)
+            if src_crs and isinstance(obj.get("features"), list):
+                geoms = [
+                    (f.get("geometry") if isinstance(f, dict) else {}) or {}
+                    for f in obj["features"]
+                ]
+                reproj = reproject_geojson_geometries_duckdb(geoms, src_crs)
+                for f, g in zip(obj["features"], reproj, strict=True):
+                    if isinstance(f, dict):
+                        f["geometry"] = g
+                obj.pop("crs", None)
+                raw_bytes = json.dumps(obj).encode("utf-8")
+            repaired_df = parse_geojson_features(
+                raw_bytes,
+                source_r2_key=rk,
+                source_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+            )
+    except Exception:
+        return False
+    if repaired_df.empty or not bool(repaired_df["coords_valid"].fillna(False).all()):
+        return False
+    write_parquet_atomic(repaired_df, tmp_pq)
+    return True
+
+
 def _attempt_reparse_repair(
     tmp_pq: Path,
     *,
@@ -555,24 +689,33 @@ def _attempt_reparse_repair(
     source_group: str,
     local_corpora_root: Path | None,
     client: R2Client | None,
+    prior_conservation: Mapping[str, Any] | None = None,
     cvr_reparse_fn: Any | None = None,
     geojson_reparse_fn: Any | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Apply deterministic ``--repair-reparse`` fixes onto ``tmp_pq`` before public P0 gating.
 
     Handles:
-    - FL DOS 19-col & NYC EDLevel 22-col synthetic headerless column renames
-    - Tabular subtotal row stripping (``nv_vr_2026``, ``az_vr``, ``w7c_finance``, etc.)
-    - CVR ``Unnamed:*`` repair hook (custom callback or forward-fill cleanup)
+    - FL DOS 19-col & NYC EDLevel 22-col synthetic headerless column renames (falling through
+      to subtotal stripping so both defects are fixed in one pass)
+    - Tabular subtotal row stripping across all detected subtotal columns (``key_col=sub_col``)
+    - CVR ``Unnamed:*`` repair hook (custom callback or lazy schema/batch cleanup)
     - GeoJSON CRS re-projection repair hook (custom callback or DuckDB Spatial on raw source)
     """
     pf = pq.ParquetFile(tmp_pq)
     cols = list(pf.schema_arrow.names)
     orig_rows = int(pf.metadata.num_rows)
+    base_cons: dict[str, Any] = {
+        "banner_rows": int((prior_conservation or {}).get("banner_rows") or 0),
+        "header_rows": int((prior_conservation or {}).get("header_rows") or 0),
+        "blank_rows": int((prior_conservation or {}).get("blank_rows") or 0),
+    }
 
     if family in ("tabular", "excel", "tar_bundle"):
         data_cols = [c for c in cols if not c.startswith("_source_") and c not in _PROVENANCE_COLS]
         synth_all = bool(data_cols) and all(_SYNTH_HEADER_RE.match(c.strip()) for c in data_cols)
+        tags: list[str] = []
+        df: pd.DataFrame | None = None
         if synth_all:
             for rk in raw_r2_keys:
                 hdr_ov = resolve_canonical_header_override(rk, col_count=len(data_cols))
@@ -586,79 +729,75 @@ def _attempt_reparse_repair(
                         for c in df.columns
                     ]
                     write_parquet_atomic(df, tmp_pq)
-                    label = "fl_dos_19_headers" if len(hdr_ov) == 19 else "nyc_edlevel_22_headers"
-                    return (
-                        True,
-                        label,
-                        {
-                            "raw_rows": orig_rows,
-                            "silver_rows": int(len(df)),
-                            "footer_rows": 0,
-                            "bad_rows": 0,
-                        },
+                    pf = pq.ParquetFile(tmp_pq)
+                    data_cols = [
+                        c
+                        for c in pf.schema_arrow.names
+                        if not c.startswith("_source_") and c not in _PROVENANCE_COLS
+                    ]
+                    tags.append(
+                        "fl_dos_19_headers" if len(hdr_ov) == 19 else "nyc_edlevel_22_headers"
                     )
-        sub_col, sub_hits = _scan_tabular_subtotals(pf, data_cols)
-        if sub_hits > 0 and sub_col is not None:
-            df = pd.read_parquet(tmp_pq)
-            cleaned, dropped_n = drop_subtotal_rows(df)
-            if dropped_n > 0 and not cleaned.empty:
-                write_parquet_atomic(cleaned, tmp_pq)
-                return (
-                    True,
-                    f"strip_subtotal_rows:{sub_col}:{dropped_n}",
-                    {
-                        "raw_rows": orig_rows,
-                        "silver_rows": int(len(cleaned)),
-                        "footer_rows": int(dropped_n),
-                        "bad_rows": 0,
-                    },
-                )
-        return False, "", None
+                    break
+
+        dropped_total = 0
+        stripped_cols: list[str] = []
+        for _ in range(len(data_cols) + 2):
+            sub_col, sub_hits = _scan_tabular_subtotals(pf, data_cols)
+            if sub_hits <= 0 or sub_col is None:
+                break
+            if df is None:
+                df = pd.read_parquet(tmp_pq)
+            cleaned, dropped_n = drop_subtotal_rows(df, key_col=sub_col)
+            if dropped_n <= 0 or cleaned.empty:
+                break
+            df = cleaned
+            dropped_total += int(dropped_n)
+            if sub_col not in stripped_cols:
+                stripped_cols.append(sub_col)
+            write_parquet_atomic(df, tmp_pq)
+            pf = pq.ParquetFile(tmp_pq)
+        if dropped_total > 0:
+            tags.append(f"strip_subtotal_rows:{','.join(stripped_cols)}:{dropped_total}")
+
+        if not tags:
+            return False, "", None
+        final_rows = int(pf.metadata.num_rows)
+        return (
+            True,
+            "+".join(tags),
+            {
+                **base_cons,
+                "raw_rows": orig_rows,
+                "silver_rows": final_rows,
+                "footer_rows": dropped_total,
+                "bad_rows": 0,
+            },
+        )
 
     if family == "cvr_canonical":
-        if cvr_reparse_fn is not None:
-            repaired = cvr_reparse_fn(
-                tmp_pq,
-                silver_r2_key=silver_r2_key,
-                raw_r2_keys=raw_r2_keys,
-                source_group=source_group,
-                local_corpora_root=local_corpora_root,
-                client=client,
+        hook = cvr_reparse_fn if cvr_reparse_fn is not None else _default_cvr_reparse_fn
+        repaired = hook(
+            tmp_pq,
+            silver_r2_key=silver_r2_key,
+            raw_r2_keys=raw_r2_keys,
+            source_group=source_group,
+            local_corpora_root=local_corpora_root,
+            client=client,
+        )
+        if repaired:
+            new_rows = int(pq.read_metadata(tmp_pq).num_rows)
+            tag = (
+                "cvr_unnamed_reparse_hook" if cvr_reparse_fn is not None else "cvr_unnamed_cleanup"
             )
-            if repaired:
-                new_rows = int(pq.read_metadata(tmp_pq).num_rows)
-                return (
-                    True,
-                    "cvr_unnamed_reparse_hook",
-                    {
-                        "raw_rows": orig_rows,
-                        "silver_rows": new_rows,
-                        "bad_rows": 0,
-                    },
-                )
-        df = pd.read_parquet(tmp_pq)
-        unnamed_cols = [
-            c for c in df.columns if re.match(r"^unnamed:\s*\d+$", str(c).strip(), re.I)
-        ]
-        cvr_label_cols = tuple(
-            c for c in ("contest_name", "selection_name", "precinct_name") if c in df.columns
-        )
-        has_unnamed_vals = any(
-            df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False).any() for c in cvr_label_cols
-        )
-        if unnamed_cols or has_unnamed_vals:
-            repaired_df = df.drop(columns=unnamed_cols) if unnamed_cols else df.copy()
-            for c in cvr_label_cols:
-                mask = repaired_df[c].astype(str).str.match(r"^Unnamed:\s*\d+$", na=False)
-                if bool(mask.any()):
-                    repaired_df.loc[mask, c] = None
-            write_parquet_atomic(repaired_df, tmp_pq)
             return (
                 True,
-                "cvr_unnamed_cleanup",
+                tag,
                 {
+                    **base_cons,
                     "raw_rows": orig_rows,
-                    "silver_rows": int(len(repaired_df)),
+                    "silver_rows": new_rows,
+                    "footer_rows": 0,
                     "bad_rows": 0,
                 },
             )
@@ -679,8 +818,10 @@ def _attempt_reparse_repair(
                 True,
                 "geojson_crs_reparse_hook",
                 {
+                    **base_cons,
                     "raw_rows": orig_rows,
                     "silver_rows": new_rows,
+                    "footer_rows": 0,
                     "bad_rows": 0,
                 },
             )
@@ -1722,6 +1863,11 @@ def _evaluate_one_enclave_artifact(
                 source_group=source_group,
                 local_corpora_root=local_corpora_root,
                 client=client,
+                prior_conservation=(
+                    enclave_receipt.get("conservation")
+                    if isinstance(enclave_receipt, Mapping)
+                    else None
+                ),
                 cvr_reparse_fn=cvr_reparse_fn,
                 geojson_reparse_fn=geojson_reparse_fn,
             )
@@ -3088,6 +3234,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             limit=args.limit,
             repair_reparse=bool(args.repair_reparse),
+            cvr_reparse_fn=_default_cvr_reparse_fn if args.repair_reparse else None,
+            geojson_reparse_fn=_default_geojson_reparse_fn if args.repair_reparse else None,
         )
         print(json.dumps(report["summary"], indent=2, sort_keys=True))
         return 0

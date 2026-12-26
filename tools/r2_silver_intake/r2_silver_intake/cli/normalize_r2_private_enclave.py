@@ -3819,8 +3819,10 @@ def _process_private_archive(
                             for cname in unified_cols:
                                 if cname in tbl.schema.names:
                                     arrays.append(tbl.column(cname).cast(pa.string()))
-                                else:
+                                elif cname.startswith("_source_"):
                                     arrays.append(pa.array([""] * n_rows, type=pa.string()))
+                                else:
+                                    arrays.append(pa.nulls(n_rows, type=pa.string()))
                             padded = pa.Table.from_arrays(arrays, names=list(unified_cols))
                             pad_pq = tmp_root / f"priv_pad_{pad_idx}.parquet"
                             pq.write_table(padded, pad_pq, compression="zstd")
@@ -3834,37 +3836,36 @@ def _process_private_archive(
                     if merged_cons_b:
                         schema_conservation[unified_cols] = merged_cons_b
 
-            # Post-merge canonical rename for known headerless FL DOS 19-col / NYC EDLevel 22-col
-            # archives when no official named-header sibling was present to align against.
-            if apply_canonical_headers and len(schema_pq_groups) == 1:
-                only_cols = next(iter(schema_pq_groups))
-                only_data = [c for c in only_cols if not c.startswith("_source_")]
-                if only_data and all(
-                    re.match(r"^(?:col_\d+|unnamed:\s*\d+)$", str(c).strip(), re.I)
-                    for c in only_data
-                ):
-                    canon_ov = resolve_canonical_header_override(
-                        source_r2_key, col_count=len(only_data)
+        # Post-merge canonical rename for known headerless FL DOS 19-col / NYC EDLevel 22-col
+        # archives (applies to both multi-schema unified and uniform single-schema archives).
+        if apply_canonical_headers and len(schema_pq_groups) == 1:
+            only_cols = next(iter(schema_pq_groups))
+            only_data = [c for c in only_cols if not c.startswith("_source_")]
+            if only_data and all(
+                re.match(r"^(?:col_\d+|unnamed:\s*\d+)$", str(c).strip(), re.I) for c in only_data
+            ):
+                canon_ov = resolve_canonical_header_override(
+                    source_r2_key, col_count=len(only_data)
+                )
+                if canon_ov is not None:
+                    data_iter = iter(canon_ov)
+                    new_cols = tuple(
+                        c if c.startswith("_source_") else next(data_iter) for c in only_cols
                     )
-                    if canon_ov is not None:
-                        data_iter = iter(canon_ov)
-                        new_cols = tuple(
-                            c if c.startswith("_source_") else next(data_iter) for c in only_cols
-                        )
-                        renamed_pqs: list[Path] = []
-                        for r_idx, sp in enumerate(schema_pq_groups[only_cols]):
-                            tbl = pq.read_table(sp).rename_columns(list(new_cols))
-                            rpq = tmp_root / f"priv_canon_{r_idx}.parquet"
-                            pq.write_table(tbl, rpq, compression="zstd")
-                            sp.unlink(missing_ok=True)
-                            renamed_pqs.append(rpq)
-                        m_cnt = schema_member_counts.pop(only_cols)
-                        m_cons = schema_conservation.pop(only_cols, None)
-                        schema_pq_groups.pop(only_cols)
-                        schema_pq_groups[new_cols] = renamed_pqs
-                        schema_member_counts[new_cols] = m_cnt
-                        if m_cons is not None:
-                            schema_conservation[new_cols] = m_cons
+                    renamed_pqs: list[Path] = []
+                    for r_idx, sp in enumerate(schema_pq_groups[only_cols]):
+                        tbl = pq.read_table(sp).rename_columns(list(new_cols))
+                        rpq = tmp_root / f"priv_canon_{r_idx}.parquet"
+                        pq.write_table(tbl, rpq, compression="zstd")
+                        sp.unlink(missing_ok=True)
+                        renamed_pqs.append(rpq)
+                    m_cnt = schema_member_counts.pop(only_cols)
+                    m_cons = schema_conservation.pop(only_cols, None)
+                    schema_pq_groups.pop(only_cols)
+                    schema_pq_groups[new_cols] = renamed_pqs
+                    schema_member_counts[new_cols] = m_cnt
+                    if m_cons is not None:
+                        schema_conservation[new_cols] = m_cons
 
         artifacts: list[dict[str, Any]] = []
 
@@ -5648,9 +5649,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         enforce_license_gate=enforce_license_gate,
     )
     if allowed_r2_keys is not None:
+        closure_chunked, _, _ = select_private_enclave_targets(
+            records,
+            extra_quarantine=extra_quarantine,
+            skip_keys=skip_keys,
+            max_archive_gib=float(args.max_archive_gib),
+            only="chunked",
+            limit=0,
+            enforce_license_gate=enforce_license_gate,
+        )
         assert_r2_keys_group_closure(
             allowed_r2_keys,
-            part_groups={arch.base_key: [p.r2_key for p in arch.parts] for arch in chunked_preview},
+            part_groups={arch.base_key: [p.r2_key for p in arch.parts] for arch in closure_chunked},
         )
 
     needs_remote_r2 = bool(args.upload)

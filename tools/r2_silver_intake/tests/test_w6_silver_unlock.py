@@ -21,14 +21,21 @@ from r2_silver_intake.cli._runner_common import (
     duckdb_stream_csv_to_parquet,
     resolve_canonical_header_override,
 )
-from r2_silver_intake.cli.normalize_r2_private_enclave import _coerce_private_tabular_frame
+from r2_silver_intake.cli.normalize_r2_json_and_rescues import _validate_ne_provisional_payload
+from r2_silver_intake.cli.normalize_r2_private_enclave import (
+    _coerce_private_tabular_frame,
+    _process_private_archive,
+)
 from r2_silver_intake.cli.normalize_r2_silver import (
     _aggregate_cvr_tar_bundle,
     _is_row_admissible,
     _isolate_cross_state_remap_slug,
     run_enr_family,
+    run_geojson_family,
 )
 from r2_silver_intake.cli.promote_h1_ring0 import (
+    _default_cvr_reparse_fn,
+    _default_geojson_reparse_fn,
     _is_harvest_summary_scraper_log,
     promote_enclave,
 )
@@ -158,7 +165,10 @@ def test_duckdb_stream_csv_nulls_empty_and_whitespace_preserving_provenance(
         "county,note,source_r2_key,value\n"
         'Adams,"","raw/a.csv",10\n'
         'Boone,"   ","",20\n'
-        'Cass," keep me ","",30\n',
+        'Cass,"\t","",30\n'
+        'Dane,"\r\n","",40\n'
+        'Erie,"\v\f","",50\n'
+        'Fulton," keep me ","",60\n',
         encoding="utf-8",
     )
     out_pq = tmp_path / "out.parquet"
@@ -170,10 +180,10 @@ def test_duckdb_stream_csv_nulls_empty_and_whitespace_preserving_provenance(
         visibility="public",
         rfc4180_quoting=rfc4180_quoting,
     )
-    assert res.silver_rows == 3
+    assert res.silver_rows == 6
     tbl = pq.read_table(out_pq)
     notes = tbl.column("note").to_pylist()
-    assert notes == [None, None, " keep me "]
+    assert notes == [None, None, None, None, None, " keep me "]
     # Provenance column excluded from empty-string nulling (non-empty string preserved verbatim).
     src_keys = tbl.column("source_r2_key").to_pylist()
     assert src_keys[0] == "raw/a.csv"
@@ -688,7 +698,12 @@ def test_ne_provisional_exact_aggregate_exception_and_negative_control() -> None
     assert is_path_hard_blocked(ne_key, columns=ne_cols) is None
     assert not has_individual_pii(ne_cols, r2_key=ne_key)["has_pii"]
 
-    # Negative controls: unrelated provisional path OR planted PII column fails closed.
+    # Negative controls: empty cols, ["d"], unexpected person/ballot cols, or wrong path block!
+    assert is_path_hard_blocked(ne_key) is not None
+    assert is_path_hard_blocked(ne_key, columns=["d"]) is not None
+    assert has_individual_pii(["name", "address", "ballot_id", "zip"], r2_key=ne_key)["has_pii"]
+    assert has_individual_pii([*ne_cols, "voter_status"], r2_key=ne_key)["has_pii"]
+    assert has_individual_pii([*ne_cols, "signature_status"], r2_key=ne_key)["has_pii"]
     assert (
         is_path_hard_blocked("raw/fetched-tier-bc/tier1_ne/ne_provisional_voters.json") is not None
     )
@@ -697,8 +712,397 @@ def test_ne_provisional_exact_aggregate_exception_and_negative_control() -> None
     assert has_individual_pii([*ne_cols, "dob"], r2_key=ne_key)["has_pii"]
     assert has_individual_pii([*ne_cols, "ssn"], r2_key=ne_key)["has_pii"]
 
+    # Runtime payload validator accepts exact NE county-aggregate JSON and rejects mutations.
+    valid_payload = json.dumps(
+        {
+            "d": [
+                {
+                    "__type": "ProvisionalData:#NEResultsWebService",
+                    "CountyID": "14",
+                    "CountyName": "Adams",
+                    "PrecinctsPartial": 0,
+                    "PrecinctsReporting": 22,
+                    "TotalPrecincts": 22,
+                    "calcProvisionalBallots": 0,
+                    "calcProvisionalCounted": 0,
+                }
+            ]
+        }
+    ).encode("utf-8")
+    assert "CountyID" in _validate_ne_provisional_payload(valid_payload)
+    for bad_obj in (
+        {"d": [], "extra": 1},
+        {"d": [{"__type": "Other", "CountyID": "1"}]},
+        {"d": [{"__type": "ProvisionalData:#NEResultsWebService", "CountyID": "1", "name": "Jo"}]},
+        {"d": [{"__type": "ProvisionalData:#NEResultsWebService", "CountyID": {"nested": 1}}]},
+    ):
+        with pytest.raises(PermissionError):
+            _validate_ne_provisional_payload(json.dumps(bad_obj).encode("utf-8"))
+
 
 def test_allowlist_does_not_leak_to_other_datasets() -> None:
     other = "raw/unknown/random_table.parquet"
     for col in ("facility_street_address", "office_street_address", "transmitted by email"):
         assert has_individual_pii([col], r2_key=other)["has_pii"]
+
+
+def test_fvap_evag_xml_subpath_bypass_rejected() -> None:
+    base = "raw/tier-bc-harvests/w1_and_w2a/raw/companions/federal/fvap_evag/"
+    for bad_key in (
+        f"{base}evil_subdir/ak_election_offices.xml",
+        f"{base}anything_election_offices.xml",
+        f"{base}sub/dir/ca_election_offices.xml.gz",
+    ):
+        res = has_individual_pii(["email_email_address"], r2_key=bad_key)
+        assert res["has_pii"], f"Expected subpath bypass blocked: {bad_key}"
+
+
+def test_cvr_tar_bundle_blocks_pii_members_headers_and_tar_bombs(tmp_path: Path) -> None:
+    # 1. PII filename + SSN/VoterName headers blocked BEFORE CVR aggregation.
+    bad_name_tar = tmp_path / "bad_name.tar.gz"
+    csv_pii = b"Cast Vote Record,Precinct,VoterName,SSN\n1,P1,Jane Doe,123-45-6789\n"
+    with tarfile.open(bad_name_tar, "w:gz") as tf:
+        ti = tarfile.TarInfo(name="voter_file.csv")
+        ti.size = len(csv_pii)
+        tf.addfile(ti, io.BytesIO(csv_pii))
+    df_bn, reason_bn = _aggregate_cvr_tar_bundle(
+        bad_name_tar,
+        source_r2_key="raw/cvr/bundle.tar.gz",
+        source_sha256="e" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert df_bn is None
+    assert reason_bn == "pii_member_blocked"
+
+    # 2. Benign filename with VoterName/SSN header still blocked fail-closed.
+    bad_hdr_tar = tmp_path / "bad_hdr.tar.gz"
+    with tarfile.open(bad_hdr_tar, "w:gz") as tf:
+        ti = tarfile.TarInfo(name="batch1.csv")
+        ti.size = len(csv_pii)
+        tf.addfile(ti, io.BytesIO(csv_pii))
+    df_bh, reason_bh = _aggregate_cvr_tar_bundle(
+        bad_hdr_tar,
+        source_r2_key="raw/cvr/bundle.tar.gz",
+        source_sha256="f" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert df_bh is None
+    assert reason_bh == "pii_member_blocked"
+
+    # 3. Cumulative extracted-bytes bomb cap enforced.
+    clean_csv = b"Cast Vote Record,Precinct,Ballot Style,President\n1,P1,S1,Alice\n"
+    bomb_tar = tmp_path / "bomb.tar.gz"
+    with tarfile.open(bomb_tar, "w:gz") as tf:
+        ti = tarfile.TarInfo(name="part1.csv")
+        ti.size = len(clean_csv)
+        tf.addfile(ti, io.BytesIO(clean_csv))
+    df_bomb, reason_bomb = _aggregate_cvr_tar_bundle(
+        bomb_tar,
+        source_r2_key="raw/cvr/bomb.tar.gz",
+        source_sha256="1" * 64,
+        source_trust="unverified_third_party_mirror",
+        max_tar_extracted_bytes=10,
+    )
+    assert df_bomb is None
+    assert reason_bomb == "tar_extracted_size_exceeded"
+
+
+def test_private_archive_uniform_fl19_canonical_headers_and_null_padding(tmp_path: Path) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "fl_uniform.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for code, cname in (("ALA", "Alachua"), ("BAY", "Bay")):
+            line = "\t".join(
+                [
+                    code,
+                    cname,
+                    "10282",
+                    "11/05/2024",
+                    "2024 General",
+                    "001",
+                    "Pct 1",
+                    "100",
+                    "40",
+                    "40",
+                    "20",
+                    "President",
+                    " ",
+                    "100001",
+                    "Alice",
+                    "DEM",
+                    "0",
+                    "90001",
+                    "55",
+                ]
+            )
+            zf.writestr(f"{code}_PctResults20241105.txt", line + "\n")
+    rk = (
+        "raw/fetched-tier-bc/p2/st_fl_precinct_results_zips/"
+        "fl_precinct_results_2020_2026/fl_uniform.zip"
+    )
+    (tmp_path / "tmp").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "stage").mkdir(parents=True, exist_ok=True)
+    arts, _, _ = _process_private_archive(
+        zip_path,
+        source_r2_key=rk,
+        source_sha256=_sha256_bytes(zip_path.read_bytes()),
+        slug="fl_uniform",
+        source_group="st_fl_precinct_results_zips",
+        source_trust="official_or_primary",
+        source_urls=[f"r2://dad-spicygov-raw/{rk}"],
+        raw_sha256={rk: _sha256_bytes(zip_path.read_bytes())},
+        is_chunked=False,
+        tmp_root=tmp_path / "tmp",
+        stage_dir=tmp_path / "stage",
+        client=None,
+        upload=False,
+        keep_local=True,
+        max_pdf_pages=10,
+        min_free_gib=0.1,
+        duckdb_csv_threshold_bytes=0,
+        apply_canonical_headers=True,
+    )
+    assert len(arts) == 1
+    out_pq = (
+        tmp_path
+        / "stage"
+        / "silver_private"
+        / "v1"
+        / "tabular"
+        / Path(arts[0]["silver_r2_key"]).name
+    )
+    assert pq.read_schema(out_pq).names[:19] == list(FL_DOS_PRECINCT_19_HEADERS)
+
+
+def test_geojson_family_single_skip_count_and_col1_subtotal_repair_plus_default_hooks(
+    tmp_path: Path,
+) -> None:
+    # 1. Single inadmissible GeoJSON must report skipped_files == 1 (not 2).
+    bad_geo_row = {
+        "r2_key": (
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Erath__CVR_November_2020.zip.part000"
+        ),
+        "sha256": "0" * 64,
+        "stored_bytes": 100,
+        "source_group": "bad_geo",
+        "route": "geojson",
+    }
+    (tmp_path / "geo_stage").mkdir(parents=True, exist_ok=True)
+    geo_rep = run_geojson_family(
+        [bad_geo_row],
+        client=_FakeR2Client({}),  # type: ignore[arg-type]
+        stage_dir=tmp_path / "geo_stage",
+        max_bytes=1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert geo_rep["skipped_files"] == 1
+
+    # 2. promote_h1_ring0 strips subtotals in col 1 (key_col=sub_col), chains FL-19 rename +
+    #    subtotal stripping, preserves banner/header/blank conservation, and runs default hooks.
+    objects: dict[str, bytes] = {}
+    src = tmp_path / "src"
+    src.mkdir()
+    fl_rk = (
+        "raw/fetched-tier-bc/p2/st_fl_precinct_results_zips/"
+        "fl_precinct_results_2020_2026/2025-fl-sub.zip"
+    )
+    row_data = {f"col_{i}": [f"v{i}", "Total"] for i in range(19)} | {"_source_r2_key": [fl_rk] * 2}
+    fl_art = _stage_fake_enclave(
+        objects,
+        src,
+        family="tabular",
+        filename="priv_tab_fl_sub.parquet",
+        df=pd.DataFrame(row_data),
+        raw_r2_keys=[fl_rk],
+        source_group="st_fl_precinct_results_zips",
+    )
+    rec_obj = json.loads(objects[fl_art["receipt_r2_key"]].decode("utf-8"))
+    rec_obj["conservation"]["banner_rows"] = 2
+    rec_obj["conservation"]["header_rows"] = 1
+    objects[fl_art["receipt_r2_key"]] = json.dumps(rec_obj).encode("utf-8")
+
+    col1_rk = "raw/az/az_vr.csv"
+    col1_art = _stage_fake_enclave(
+        objects,
+        src,
+        family="tabular",
+        filename="priv_tab_az_vr_col1.parquet",
+        df=pd.DataFrame(
+            {
+                "state": ["AZ", "AZ", "AZ"],
+                "county": ["Maricopa", "Pima", "Grand Total"],
+                "registered": ["10", "20", "30"],
+                "_source_r2_key": [col1_rk] * 3,
+            }
+        ),
+        raw_r2_keys=[col1_rk],
+        source_group="az_vr",
+    )
+    # 3. Default GeoJSON CRS repair reprojects EPSG:3857 raw GeoJSON.
+    geo_rk = "raw/mn/wards_3857.geojson"
+    raw_3857 = json.dumps(
+        {
+            "type": "FeatureCollection",
+            "crs": {"type": "name", "properties": {"name": "EPSG:3857"}},
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"ward": "1"},
+                    "geometry": {"type": "Point", "coordinates": [-10383882.0, 5617665.0]},
+                }
+            ],
+        }
+    ).encode("utf-8")
+    objects[geo_rk] = raw_3857
+    geo_art = _stage_fake_enclave(
+        objects,
+        src,
+        family="geojson",
+        filename="priv_gis_mn_3857.parquet",
+        df=pd.DataFrame(
+            {
+                "source_r2_key": [geo_rk],
+                "source_sha256": [_sha256_bytes(raw_3857)],
+                "feature_index": [0],
+                "feature_id": ["1"],
+                "geometry_type": ["Point"],
+                "lon_min": [-10383882.0],
+                "lat_min": [5617665.0],
+                "lon_max": [-10383882.0],
+                "lat_max": [5617665.0],
+                "centroid_lon": [-10383882.0],
+                "centroid_lat": [5617665.0],
+                "coords_valid": [False],
+                "properties_json": ['{"ward": "1"}'],
+                "geometry_json": ['{"type":"Point","coordinates":[-10383882.0,5617665.0]}'],
+            }
+        ),
+        raw_r2_keys=[geo_rk],
+        source_group="mn_wards",
+    )
+    client = _FakeR2Client(objects)
+    out_stage = tmp_path / "prom_out"
+    rep = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {
+                "tabular": {"artifacts": [fl_art, col1_art]},
+                "geojson": {"artifacts": [geo_art]},
+            },
+        },
+        out_stage=out_stage,
+        report_out=tmp_path / "rep.json",
+        needs_reparse_out=tmp_path / "nr.json",
+        promoted_private_keys_out=tmp_path / "pk.txt",
+        client=client,  # type: ignore[arg-type]
+        workers=1,
+        repair_reparse=True,
+        cvr_reparse_fn=_default_cvr_reparse_fn,
+        geojson_reparse_fn=_default_geojson_reparse_fn,
+    )
+    prom_map = {p["enclave_r2_key"]: p for p in rep["promoted"]}
+    assert fl_art["silver_r2_key"] in prom_map
+    assert col1_art["silver_r2_key"] in prom_map
+    assert geo_art["silver_r2_key"] in prom_map
+    fl_out = out_stage / prom_map[fl_art["silver_r2_key"]]["ring0_r2_key"]
+    assert pq.read_schema(fl_out).names[:19] == list(FL_DOS_PRECINCT_19_HEADERS)
+    assert pq.read_metadata(fl_out).num_rows == 1
+    fl_rec = json.loads(receipt_path_for(fl_out).read_text(encoding="utf-8"))
+    assert fl_rec["conservation"]["banner_rows"] == 2
+    assert fl_rec["conservation"]["header_rows"] == 1
+    assert fl_rec["conservation"]["footer_rows"] == 1
+    col1_out = out_stage / prom_map[col1_art["silver_r2_key"]]["ring0_r2_key"]
+    assert pq.read_metadata(col1_out).num_rows == 2
+    geo_out = out_stage / prom_map[geo_art["silver_r2_key"]]["ring0_r2_key"]
+    gdf = pd.read_parquet(geo_out)
+    assert bool(gdf["coords_valid"].all())
+    assert -94.0 < float(gdf["lon_min"].iloc[0]) < -92.5
+
+
+def test_normalize_r2_silver_and_enclave_main_group_closure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from r2_silver_intake.cli import normalize_r2_private_enclave as npe
+    from r2_silver_intake.cli import normalize_r2_silver as nrs
+
+    # 1. Partial cluster key in normalize_r2_silver.main fails closed.
+    cat_pq = tmp_path / "sc.parquet"
+    pd.DataFrame(
+        [
+            {
+                "r2_key": "raw/grp/a.csv",
+                "sha256": "a" * 64,
+                "stored_bytes": 10,
+                "source_group": "grp",
+                "header_sig": "sig1",
+                "route": "tabular",
+                "vendor_hint": "",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+            },
+            {
+                "r2_key": "raw/grp/b.csv",
+                "sha256": "b" * 64,
+                "stored_bytes": 10,
+                "source_group": "grp",
+                "header_sig": "sig1",
+                "route": "tabular",
+                "vendor_hint": "",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+            },
+        ]
+    ).to_parquet(cat_pq, index=False)
+    kf = tmp_path / "keys.txt"
+    kf.write_text("raw/grp/a.csv\n", encoding="utf-8")
+    monkeypatch.setattr(nrs, "load_r2_token", lambda env_file=None: "tok")
+    with pytest.raises(ValueError, match="r2_keys_file_incomplete_cluster_group"):
+        nrs.main(
+            [
+                "--schema-catalog",
+                str(cat_pq),
+                "--stage-dir",
+                str(tmp_path / "st_s"),
+                "--families",
+                "tabular",
+                "--r2-keys-file",
+                str(kf),
+            ]
+        )
+
+    # 2. --limit 1 in normalize_r2_private_enclave.main must NOT clip part closure check!
+    enc_pq = tmp_path / "enc_sc.parquet"
+    enc_rows = []
+    for base, sg in (("raw/priv/arch1.zip", "p1"), ("raw/priv/arch2.zip", "p2")):
+        for idx in range(2):
+            enc_rows.append(
+                {
+                    "r2_key": f"{base}.part{idx:03d}",
+                    "sha256": f"{idx}" * 64,
+                    "stored_bytes": 1024,
+                    "source_group": sg,
+                    "route": "quarantine_pii_restricted",
+                    "detected_format": "zip",
+                    "license_class": "private_browser_or_terms_restricted",
+                    "quarantine_reason": "",
+                }
+            )
+    pd.DataFrame(enc_rows).to_parquet(enc_pq, index=False)
+    ekf = tmp_path / "ekeys.txt"
+    ekf.write_text("raw/priv/arch2.zip.part000\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="r2_keys_file_incomplete_part_group"):
+        npe.main(
+            [
+                "--schema-catalog",
+                str(enc_pq),
+                "--stage-dir",
+                str(tmp_path / "st_e"),
+                "--limit",
+                "1",
+                "--r2-keys-file",
+                str(ekf),
+            ]
+        )

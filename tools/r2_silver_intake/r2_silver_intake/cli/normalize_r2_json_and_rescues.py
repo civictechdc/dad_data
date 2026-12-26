@@ -45,6 +45,7 @@ from r2_silver_intake.cli import (
 from r2_silver_intake.cli._runner_common import (
     adapter_parser_version,
     add_selective_replay_args,
+    assert_r2_keys_group_closure,
     extract_df_gap_meta,
     is_output_fresh,
     load_r2_keys_file,
@@ -102,10 +103,14 @@ from r2_silver_intake.intake.oracle import (
 )
 from r2_silver_intake.intake.overrides import IntakeOverride
 from r2_silver_intake.intake.pii_policy import (
+    _EXACT_AGG_PROVISIONAL_KEYS,
+    _NE_PROVISIONAL_ALLOWED_COLS,
+    _NE_PROVISIONAL_EXPECTED_TYPE,
     PRIVATE_RESTRICTED_LICENSE,
     check_catalog_record_pii_gate,
     classify_pii_columns,
     is_license_restricted,
+    normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
 from r2_silver_intake.intake.registry import canonical_header_sig
@@ -497,6 +502,33 @@ def _emit_tabular_parquet(
         upload=upload,
         keep_local=keep_local,
     )
+
+
+def _validate_ne_provisional_payload(raw: bytes) -> list[str]:
+    """Strictly verify ``ne_provisional_data.json`` holds only county-level aggregate rows."""
+    try:
+        obj = json.loads(_gunzip_if_needed(raw).decode("utf-8"))
+    except Exception as exc:
+        raise PermissionError(f"ne_provisional_invalid_json:{exc}") from exc
+    if not isinstance(obj, dict) or set(obj.keys()) != {"d"}:
+        raise PermissionError("ne_provisional_unexpected_top_level_keys")
+    rows = obj.get("d")
+    if not isinstance(rows, list) or not rows:
+        raise PermissionError("ne_provisional_empty_or_non_list_d")
+    observed_keys: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise PermissionError("ne_provisional_non_dict_row")
+        if str(row.get("__type") or "") != _NE_PROVISIONAL_EXPECTED_TYPE:
+            raise PermissionError("ne_provisional_unexpected_row_type")
+        for k, v in row.items():
+            kn = normalize_policy_col_name(k)
+            if kn not in _NE_PROVISIONAL_ALLOWED_COLS:
+                raise PermissionError(f"ne_provisional_disallowed_key:{k}")
+            if v is not None and not isinstance(v, (str, int, float, bool)):
+                raise PermissionError(f"ne_provisional_non_scalar_value:{k}")
+            observed_keys.add(str(k))
+    return sorted(observed_keys)
 
 
 def _parse_catalog_columns(row: dict[str, Any]) -> list[str]:
@@ -1117,6 +1149,8 @@ def _read_rescued_tabular_file(
     if fmt == "json" or low_key.endswith(
         (".json", ".json.gz", ".jsonl", ".jsonl.gz", ".ndjson", ".ndjson.gz")
     ):
+        if low_key in _EXACT_AGG_PROVISIONAL_KEYS:
+            _validate_ne_provisional_payload(raw)
         kind = classify_json_payload(raw, r2_key=r2_key)
         if kind == "esri_gis":
             return ("gis", raw, None)
@@ -1318,6 +1352,7 @@ def run_phase_b_pii_rescues(
                 )
                 continue
 
+            is_ne_exact_prov = rk.lower() in _EXACT_AGG_PROVISIONAL_KEYS
             pre_policy = classify_pii_columns(
                 catalog_cols,
                 r2_key=rk,
@@ -1325,7 +1360,7 @@ def run_phase_b_pii_rescues(
                 source_group=s_group,
                 enforce_license_gate=enforce_license_gate,
             )
-            if not pre_policy["admissible"]:
+            if not pre_policy["admissible"] and not (is_ne_exact_prov and catalog_cols == ["d"]):
                 still_quarantined_pii.append(
                     {
                         "r2_key": rk,
@@ -1729,7 +1764,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     allowed_clusters = parse_clusters_arg(args.clusters)
 
     cat_df = pd.read_parquet(args.schema_catalog)
-    records = cat_df.to_dict(orient="records")
+    all_records = cat_df.to_dict(orient="records")
+    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
+    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
+    if allowed_r2_keys is not None and "a" in selected_phases:
+        cluster_groups: dict[str, list[str]] = defaultdict(list)
+        for r in all_records:
+            if not _is_phase_a_candidate_row(r):
+                continue
+            rk_c = str(r.get("r2_key") or "")
+            vh_c = str(r.get("vendor_hint") or "")
+            if not rk_c or vh_c in _EXCLUDED_PHASE_A_VENDORS or is_control_metadata_json(rk_c):
+                continue
+            if _superseded_skip_override(rk_c) is not None:
+                continue
+            ok_c, _, _ = _check_phase_a_admissible(
+                r, extra_quarantine, enforce_license_gate=enforce_license_gate
+            )
+            if not ok_c:
+                continue
+            if str(r.get("route") or "") == "json_enr":
+                cluster_groups["phase_a_enr"].append(rk_c)
+            elif int(r.get("stored_bytes") or 0) < _LARGE_JSON_TAB_SPLIT_BYTES:
+                grp_c = _slug(str(r.get("source_group") or "misc"), max_len=30)
+                sig_c = (
+                    str(r.get("header_sig") or "")
+                    or hashlib.sha256(rk_c.encode("utf-8")).hexdigest()[:12]
+                )
+                cluster_groups[f"phase_a_tab:{grp_c}__{sig_c}"].append(rk_c)
+        assert_r2_keys_group_closure(allowed_r2_keys, cluster_groups=cluster_groups)
+    records = list(all_records)
     if allowed_r2_keys is not None or allowed_clusters:
         records = [
             r
@@ -1743,7 +1807,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allowed_clusters=allowed_clusters,
             )
         ]
-    extra_quarantine = load_extra_quarantine_keys(args.audit_json)
     token = load_r2_token(env_file=args.env_file)
     client = R2Client(
         account_id=args.account_id,
@@ -1753,7 +1816,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     max_bytes = int(args.max_file_mib) * 1024 * 1024
 
-    enforce_license_gate = not bool(args.allow_license_restricted_zero_pii)
     phase_reports: dict[str, Any] = {}
 
     if "a" in selected_phases:

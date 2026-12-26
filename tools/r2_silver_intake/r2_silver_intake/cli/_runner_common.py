@@ -1565,10 +1565,12 @@ def duckdb_stream_csv_to_parquet(
         if norm.startswith("_source_") or norm in _PROVENANCE_NULL_EXCLUDE_COLS:
             select_parts.append(f"{ident_orig} AS {ident_norm}")
         else:
-            # Stream-normalize empty & whitespace-only strings to SQL NULL (matches
-            # tabular.normalize_empty_strings_to_null without trimming non-empty values).
+            # Stream-normalize empty & ASCII whitespace-only strings (space, tab, LF, VT, FF, CR)
+            # to SQL NULL (matches tabular.normalize_empty_strings_to_null without trimming values).
             select_parts.append(
-                f"CASE WHEN trim({ident_orig}) = '' THEN NULL ELSE {ident_orig} END AS {ident_norm}"
+                f"CASE WHEN trim({ident_orig}, "
+                "concat(' ', chr(9), chr(10), chr(11), chr(12), chr(13))) = '' "
+                f"THEN NULL ELSE {ident_orig} END AS {ident_norm}"
             )
     if "_source_r2_key" not in col_set:
         select_parts.append(f"CAST({sql_literal(source_r2_key)} AS VARCHAR) AS _source_r2_key")
