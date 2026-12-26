@@ -1,4 +1,4 @@
-"""Regression tests for CA SWDB ``_shp.zip``, CP850 fallback, and DuckDB Fallback 3."""
+"""Regression tests for CA SWDB ``_shp.zip``, 5-byte CP850 repair, and RFC-4180 Fallback 2."""
 
 from __future__ import annotations
 
@@ -45,32 +45,34 @@ def test_classify_chunked_archive_ca_swdb_underscore_shp_zip(key: str) -> None:
         (b"\x8fsa\n", "Åsa\n"),
         (b"\x90lodie\n", "Élodie\n"),
         (b"\x9dresund\n", "Øresund\n"),
+        (b"\x81\x8d\x8f\x90\x9d\n", "üìÅÉØ\n"),
+        (b"O\x92Brien,Pe\xf1a,Ctrl\x81Name\n", "O\u2019Brien,Peña,CtrlüName\n"),
         ("García,Peña,José\n".encode("utf-8"), "García,Peña,José\n"),
         (b"O\x92Brien,Pe\xf1a,Jos\xe9\n", "O\u2019Brien,Peña,José\n"),
     ],
 )
-def test_decode_mixed_line_utf8_cp1252_recovers_cp850_without_fffd(
+def test_decode_mixed_line_utf8_cp1252_recovers_cp850_undef5_without_mojibake(
     raw_line: bytes, expected: str
 ) -> None:
-    """Mixed line decoder preserves UTF-8 and CP1252 and recovers undefined CP1252 via CP850."""
+    """Mixed decoder preserves UTF-8/CP1252 and repairs only the 5 undefined CP1252 bytes."""
     decoded = _decode_mixed_line_utf8_cp1252(raw_line)
     assert decoded == expected
     assert "\ufffd" not in decoded
 
 
-def test_duckdb_private_csv_fallback3_dispatch_and_cleanup(
+def test_duckdb_private_csv_fallback2_passes_rfc4180_quoting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fallback 3 calls ``duckdb_stream_csv_to_parquet(..., strict_mode=False)`` and cleans up."""
+    """Fallback 2 calls ``duckdb_stream_csv_to_parquet(rfc_csv, ..., rfc4180_quoting=True)``."""
     monkeypatch.setattr(npe, "resolve_override", lambda _rk: None)
     monkeypatch.setattr(_runner_common, "resolve_override", lambda _rk: None)
 
-    ragged_csv = tmp_path / "ragged_fb3.csv"
-    ragged_csv.write_text(
-        "county,site,note\nWake,Central Hall,ok\nBAD_ROW_ONLY_TWO,oops\n",
+    sample_csv = tmp_path / "fb2_rfc4180.csv"
+    sample_csv.write_text(
+        'county,site,note\nWake,Central Hall,ok\nCumberland,"JOHN DOVE ""J.D."" PONE, REC",ok\n',
         encoding="utf-8",
     )
-    out_pq = tmp_path / "ragged_fb3.parquet"
+    out_pq = tmp_path / "fb2_rfc4180.parquet"
     calls: list[tuple[str, dict[str, object]]] = []
     expected_result = CsvStreamResult(
         silver_rows=2,
@@ -82,17 +84,17 @@ def test_duckdb_private_csv_fallback3_dispatch_and_cleanup(
         bad_rows_allowed=0,
     )
 
-    def _succeed_on_strict_false(src: Path, out: Path, **kwargs: object) -> CsvStreamResult:
+    def _succeed_on_rfc_csv(src: Path, _out: Path, **kwargs: object) -> CsvStreamResult:
         calls.append((src.name, dict(kwargs)))
-        if kwargs.get("strict_mode") is False:
+        if ".strict_rfc4180_" in src.name:
             return expected_result
-        raise RuntimeError("simulated_strict_parse_failure")
+        raise RuntimeError("simulated_duckdb_sniffer_failure")
 
-    with patch.object(npe, "duckdb_stream_csv_to_parquet", side_effect=_succeed_on_strict_false):
+    with patch.object(npe, "duckdb_stream_csv_to_parquet", side_effect=_succeed_on_rfc_csv):
         result = _duckdb_private_csv_to_parquet(
-            ragged_csv,
+            sample_csv,
             out_pq,
-            source_r2_key="raw/private/test_fb3_dispatch.csv",
+            source_r2_key="raw/private/test_fb2_rfc4180.csv",
             source_sha256="a" * 64,
             delimiter=",",
             has_header=True,
@@ -101,99 +103,56 @@ def test_duckdb_private_csv_fallback3_dispatch_and_cleanup(
 
     assert result == expected_result
     assert len(calls) >= 2
-    fb3_src_name, fb3_kwargs = calls[-1]
-    assert ".strict_rfc4180_" not in fb3_src_name
-    assert fb3_src_name.startswith(".transcode_mixed_")
-    assert fb3_kwargs["strict_mode"] is False
-    assert fb3_kwargs["encoding"] == "utf-8"
-    assert fb3_kwargs["visibility"] == "private"
-    assert fb3_kwargs["filter_subtotals"] is False
+    fb2_src_name, fb2_kwargs = calls[-1]
+    assert ".strict_rfc4180_" in fb2_src_name
+    assert fb2_kwargs["rfc4180_quoting"] is True
+    assert fb2_kwargs["encoding"] == "utf-8"
+    assert fb2_kwargs["visibility"] == "private"
+    assert fb2_kwargs["filter_subtotals"] is False
 
-    # Failure with csv_rejects_exceeded in Fallback 3 cleans up out_parquet and re-raises it.
-    out_pq.write_bytes(b"stale-partial-parquet")
+    # When W1's rfc4180_quoting parameter is present, run real unmocked DuckDB end-to-end checks.
+    if "rfc4180_quoting" in inspect.signature(duckdb_stream_csv_to_parquet).parameters:
+        rows = [b"county,site,note\n"]
+        rows.extend([f"WAKE,SITE_{i},ok\n".encode("utf-8") for i in range(2500)])
+        rows.append(b'Cumberland,"JOHN DOVE ""J.D."" PONE, SR. RECREATION CENTER",ok\n')
+        rows.append(b'Harnett,"JOHN DOVE "J.D." PONE SR. RECREATION CENTER",ok\n')
+        rows.append(b"Durham,O\x92Brien M\x81ller Center,ok\n")
+        mixed_csv = tmp_path / "quote_free_2500_plus_rfc4180_cp850.csv"
+        mixed_csv.write_bytes(b"".join(rows))
 
-    def _fail_fb3_rejects(_src: Path, out: Path, **kwargs: object) -> CsvStreamResult:
-        if kwargs.get("strict_mode") is False:
-            out.write_bytes(b"partial-fb3-output")
-            raise ValueError("csv_rejects_exceeded:2>0")
-        raise RuntimeError("simulated_strict_parse_failure")
-
-    with (
-        patch.object(npe, "duckdb_stream_csv_to_parquet", side_effect=_fail_fb3_rejects),
-        pytest.raises(ValueError, match=r"csv_rejects_exceeded:2>0"),
-    ):
-        _duckdb_private_csv_to_parquet(
-            ragged_csv,
-            out_pq,
-            source_r2_key="raw/private/test_fb3_rejects.csv",
+        real_out_pq = tmp_path / "quote_free_2500_plus_rfc4180_cp850.parquet"
+        real_res = _duckdb_private_csv_to_parquet(
+            mixed_csv,
+            real_out_pq,
+            source_r2_key="raw/private/test_fb2_real_rfc4180.csv",
             source_sha256="b" * 64,
             delimiter=",",
             has_header=True,
             tmp_root=tmp_path,
         )
-    assert not out_pq.exists()
-
-    # RuntimeError in Fallback 3 cleans up out_parquet and preserves csv_rejects_exceeded.
-    out_pq.write_bytes(b"stale-partial-parquet")
-
-    def _fail_fb3_runtime(_src: Path, out: Path, **kwargs: object) -> CsvStreamResult:
-        if kwargs.get("strict_mode") is False:
-            out.write_bytes(b"partial-fb3-output")
-            raise RuntimeError("simulated_fb3_runtime_error")
-        raise RuntimeError("simulated_strict_parse_failure")
-
-    with (
-        patch.object(npe, "duckdb_stream_csv_to_parquet", side_effect=_fail_fb3_runtime),
-        pytest.raises(ValueError, match=r"csv_rejects_exceeded:1>0"),
-    ):
-        _duckdb_private_csv_to_parquet(
-            ragged_csv,
-            out_pq,
-            source_r2_key="raw/private/test_fb3_runtime.csv",
-            source_sha256="c" * 64,
-            delimiter=",",
-            has_header=True,
-            tmp_root=tmp_path,
-        )
-    assert not out_pq.exists()
-
-    # When W1's strict_mode parameter is present, also run real unmocked DuckDB end-to-end checks.
-    if "strict_mode" in inspect.signature(duckdb_stream_csv_to_parquet).parameters:
-        mixed_csv = tmp_path / "mixed_cp850_unescaped_quote.csv"
-        mixed_csv.write_bytes(
-            b"county,site,note\n"
-            + "Wake,García Hall,ok\n".encode("utf-8")
-            + b'Cumberland,"JOHN DOVE "J.D." PONE, SR. RECREATION CENTER",ok\n'
-            + b"Durham,M\x81ller Center,ok\n"
-        )
-        real_out_pq = tmp_path / "mixed_cp850_unescaped_quote.parquet"
-        real_res = _duckdb_private_csv_to_parquet(
-            mixed_csv,
-            real_out_pq,
-            source_r2_key="raw/private/test_fb3_real_mixed.csv",
-            source_sha256="d" * 64,
-            delimiter=",",
-            has_header=True,
-            tmp_root=tmp_path,
-        )
-        assert real_res.silver_rows == 3
+        expected_rows = 2503
+        assert real_res.silver_rows == expected_rows
         assert real_res.bad_rows == 0
         df = pd.read_parquet(real_out_pq)
-        assert len(df) == 3
+        assert len(df) == expected_rows
         sites = set(df["site"].astype(str))
-        assert "García Hall" in sites
         assert 'JOHN DOVE "J.D." PONE, SR. RECREATION CENTER' in sites
-        assert "Müller Center" in sites
+        assert "O\u2019Brien Müller Center" in sites
         assert all("\ufffd" not in s for s in sites)
 
-        # Negative control: genuinely ragged row must still fail closed with no output parquet.
+        # Negative control: genuinely ragged row must still fail closed with csv_rejects_exceeded.
+        ragged_csv = tmp_path / "ragged_real_neg.csv"
+        ragged_csv.write_text(
+            "county,site,note\nWake,Central Hall,ok\nBAD_ROW_ONLY_TWO,oops\n",
+            encoding="utf-8",
+        )
         neg_out_pq = tmp_path / "ragged_real_neg.parquet"
-        with pytest.raises(ValueError, match=r"csv_rejects_exceeded:"):
+        with pytest.raises(ValueError, match=r"csv_rejects_exceeded:1>0"):
             _duckdb_private_csv_to_parquet(
                 ragged_csv,
                 neg_out_pq,
-                source_r2_key="raw/private/test_fb3_real_neg.csv",
-                source_sha256="e" * 64,
+                source_r2_key="raw/private/test_fb2_real_neg.csv",
+                source_sha256="c" * 64,
                 delimiter=",",
                 has_header=True,
                 tmp_root=tmp_path,
