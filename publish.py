@@ -15,8 +15,8 @@ live file it was written for and its `file` the new one, so a reason never cover
 later build. A reason about one state names it in `group`, so that it can't hide a change in another.
 
 `catalog.json` says where the catalog lives, which tables are retired, and where a new table belongs:
-which table it is like, its topics, its links and what it was made from. `wording.json` holds the plain
-text of each table, and `publishers.json` the publishers and licenses that it names. `columns.json`
+which table it is like, its topics, its links and what it was made from. `linked` there lists the links
+to add between tables that are already published. `wording.json` holds the plain text of each table, and `publishers.json` the publishers and licenses that it names. `columns.json`
 describes the columns whose own contract doesn't. `--publish` and `--restore` need the storage keys in
 R2_ENDPOINT, R2_BUCKET_NAME, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 """
@@ -441,6 +441,31 @@ def add_tables(descriptor: dict, concepts: list[dict], added: dict[str, dict]) -
             ]
 
 
+def add_links(descriptor: dict, links: Iterable[dict[str, str]]) -> None:
+    """Link tables that the catalog already has. The next release carries each link over as it is."""
+    aliases = {table["contract_object"]: table["table_name"] for table in descriptor["tables"]}
+    prefix = f"{descriptor['project_id'].removesuffix(':project')}:relationship:"
+    known = {link["id"] for link in descriptor["relationships"]}
+    for link in links:
+        source, target = aliases[link["table"]], aliases[link["to"]]
+        name = f"{prefix}{source}-to-{target}-{link['column'].replace('_', '-').lower()}"
+        if name in known:
+            continue
+        descriptor["relationships"].append(
+            {
+                "id": name,
+                "cardinality": link["cardinality"],
+                "match": "equal",
+                "meaning": link["meaning"],
+                "nulls": "skip",
+                "resolution": "unresolved_allowed",
+                "scope": "version_pair",
+                "source": {"dataset": source, "paths": [[{"field": link["column"]}]]},
+                "target": {"dataset": target, "paths": [[{"field": link["to_column"]}]]},
+            }
+        )
+
+
 def retire_tables(descriptor: dict, names: Iterable[str]) -> None:
     """Leave out tables that we stopped publishing, and links to a table or column that is gone.
 
@@ -703,6 +728,7 @@ def publish_copies(
         sys.exit(
             "\n".join(["Nothing was published. These changes have no reason:", *found, advice])
         )
+    add_links(descriptor, SETTINGS["linked"])
     retire_tables(descriptor, SETTINGS["retired"])
     with_concepts(descriptor["tables"], catalog["concepts"])
     wording = json.loads((ROOT / "wording.json").read_text())
