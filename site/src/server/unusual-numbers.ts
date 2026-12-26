@@ -14,9 +14,9 @@ import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumb
 interface Unusual {
   count: Count;
   number: number;
-  /** The office's other surveys. Missing for a number that is here only because we read it one by one. */
+  /** The office's other surveys. Missing for a number that is here only for another reason. */
   others: { lowest: number; highest: number; surveys: number } | null;
-  /** What we found when we read it next to the office's other answers. */
+  /** What we found when we compared it with something else, such as the office's other answers. */
   why: string | null;
 }
 
@@ -31,7 +31,7 @@ export async function loadUnusual(year: number): Promise<Map<string, Unusual[]>>
       count: COUNT_OF.get(String(r.question))!,
       number: Number(r.number),
       others: r.other_surveys == null ? null : { lowest: Number(r.lowest_other), highest: Number(r.highest_other), surveys: Number(r.other_surveys) },
-      why: r.reason === 'checked_one_by_one' ? String(r.evidence) : null,
+      why: r.reason === 'far_from_other_surveys' ? null : String(r.evidence),
     };
     const row = r.level === 'state' ? stateRow(String(r.State_Abbr)) : officeRow(r);
     byOffice.set(row, [...(byOffice.get(row) ?? []), found]);

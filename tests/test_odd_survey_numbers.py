@@ -176,6 +176,14 @@ def other_office(where: str, other: str) -> str:
             1,
             ("rejected_include_others", "mail_rej_tot"),
         ),
+        # The voters by mail are filed a second time as voters in an election by mail alone.
+        (
+            f"""UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'turnout_tot') - 2 * (SELECT number FROM filed WHERE {OFFICE} = 'turnout_mail') WHERE {OFFICE} = 'turnout_ed';
+              UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'turnout_mail') WHERE {OFFICE} = 'turnout_ev';
+              INSERT INTO survey_numbers SELECT place, "Year", 'turnout_allmail', eavs_row_id, number FROM filed WHERE {OFFICE} = 'turnout_mail'""",
+            0,
+            ("voters_twice", "turnout_allmail"),
+        ),
         ("""DELETE FROM survey_numbers WHERE "Year" = 2016 AND number = 0""", 1, ("zeros_left_out", "all")),
         (
             """UPDATE survey_numbers SET number = filed.number FROM filed
@@ -198,6 +206,42 @@ def other_office(where: str, other: str) -> str:
 )  # fmt: skip
 def test_each_planted_mistake_is_found(mistake, check, wrong):
     assert wrong in found(state(mistake), CHECKS[check])
+
+
+def fixed_shares(con: duckdb.DuckDBPyConnection) -> set[tuple]:
+    """The pairs of answers that are the same share of each other in nearly every office."""
+    con.execute(
+        f"CREATE TABLE survey_fixed_shares AS {(HERE / 'survey_fixed_shares.sql').read_text()}"
+    )
+    return {row[:2] for row in wrong_rows(con, "survey_fixed_shares")}
+
+
+@pytest.mark.parametrize(
+    ("offices", "reason", "wrong"),
+    [
+        ("place >= 0", None, {("reg_valid", "reg_tot")}),
+        # A few offices counted.
+        ("place > 2", None, {("reg_valid", "reg_tot")}),
+        ("place > 20", None, set()),
+        ("place >= 0", "fixed_share.reg_valid.reg_tot", set()),
+    ],
+)
+def test_an_answer_that_is_a_fixed_share_of_another_was_not_counted(offices, reason, wrong):
+    # The made-up state has the same shares everywhere, so each number first gets its own chance.
+    con = state(f"""UPDATE survey_numbers SET number = round(number * (1 + hash(eavs_row_id || question) % 1000 / 2000));
+        UPDATE survey_numbers SET number = round(0.34 * forms.number) FROM (SELECT * FROM survey_numbers WHERE question = 'reg_tot') AS forms
+          WHERE forms.eavs_row_id = survey_numbers.eavs_row_id AND survey_numbers.question = 'reg_valid' AND survey_numbers.{IN_2016.split(" AND")[0]} AND survey_numbers.{offices}""")
+    if reason:
+        con.execute(f"INSERT INTO survey_answers VALUES ('{reason}', 'AL', 'all', '2016')")
+    assert fixed_shares(con) == wrong
+
+
+def test_two_parts_of_a_list_may_not_be_the_same_everywhere():
+    # In 2016 each emailed ballot is filed a second time as sent in another way.
+    con = state("""UPDATE survey_numbers SET number = round(number * (1 + hash(eavs_row_id || question) % 1000 / 2000));
+        INSERT INTO survey_numbers SELECT place, "Year", unnest(['trans_email_tot', 'trans_oth_tot']), eavs_row_id,
+          unnest([number, CASE "Year" WHEN 2016 THEN number ELSE number + 1 + place % 3 END]) FROM filed WHERE question = 'reg_dup'""")
+    assert fixed_shares(con) == {("trans_email_tot", "trans_oth_tot")}
 
 
 def test_a_number_marked_as_wrong_is_not_found_again():

@@ -475,6 +475,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "remov_death",
         )
     )
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
@@ -485,6 +486,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # places.
     # In 2020 offices 6 and 7 gave no mail voters, but office 6 has them under the question for
     # elections by mail.
+    # Offices 1 to 3 are the only ones of their counties, where about 100 people die in a year. In
+    # 2010, for which there is no count, office 1 removed 500 dead voters and office 2 removed 390.
+    # In 2012 office 3 removed 5.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -498,10 +502,16 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
                WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
           CASE WHEN o = 8 AND y = 2018 THEN 300 WHEN o = 9 AND y = 2020 THEN 9 END AS mail_count,
-          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot, {columns}
+          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot,
+          CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
+          {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
-        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id FROM timeseries;
+        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id,
+          CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
+          county_fips_2020 AS county_fips_2022 FROM timeseries;
+        CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
+          FROM range(1, 4) a(o), (VALUES (2008), (2012)) b(y);
         CREATE TABLE survey_inconsistent_numbers AS
           SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level,
             2014 AS "Year", '01001' AS place_id
@@ -518,9 +528,27 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
         FROM ({sql}) ORDER BY 1""").fetchall()
     evidence = "The office's 6 other surveys with a usable number have 1,001."
+    died = "voters off its list because they died. In the two years before, about"
+    bureau = "people died there, by the Census Bureau's estimates."
     assert listed == [
+        (
+            "office|1-2010|remov_death",
+            500,
+            None,
+            None,
+            "far_from_deaths",
+            f"The office took 500 {died} 200 {bureau}",
+        ),
         ("office|1-2012|turnout_tot", 50000, 1001, 6, "far_from_other_surveys", evidence),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
+        (
+            "office|3-2012|remov_death",
+            5,
+            None,
+            None,
+            "far_from_deaths",
+            f"The office took 5 {died} 210 {bureau}",
+        ),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
     ]

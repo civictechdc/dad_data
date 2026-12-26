@@ -6,7 +6,7 @@
   "name": "Survey numbers that are unusual but not proven wrong",
   "status": "active",
   "description": {
-    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys, where nothing we found proves them wrong. We didn't take them out of any other table."
+    "purpose": "Numbers in the federal election survey that look odd, most of them far from what the same office reported in its other surveys or from the deaths in its county, where nothing we found proves them wrong. We didn't take them out of any other table."
   },
   "schema": [
     {
@@ -92,7 +92,7 @@
           "name": "usual_number",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The middle one of the office's numbers in its other surveys. Empty for a number that is here only because we read it one by one.",
+          "description": "The middle one of the office's numbers in its other surveys. Empty for a number that is here only for another reason.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -101,7 +101,7 @@
           "name": "lowest_other",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The lowest number in the office's other surveys. Empty for a number that is here only because we read it one by one.",
+          "description": "The lowest number in the office's other surveys. Empty for a number that is here only for another reason.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -110,7 +110,7 @@
           "name": "highest_other",
           "logicalType": "number",
           "physicalType": "Float64",
-          "description": "The highest number in the office's other surveys. Empty for a number that is here only because we read it one by one.",
+          "description": "The highest number in the office's other surveys. Empty for a number that is here only for another reason.",
           "logicalTypeOptions": {
             "minimum": 0
           }
@@ -119,7 +119,7 @@
           "name": "other_surveys",
           "logicalType": "integer",
           "physicalType": "Int64",
-          "description": "How many other surveys have a usable number of this office. Empty for a number that is here only because we read it one by one.",
+          "description": "How many other surveys have a usable number of this office. Empty for a number that is here only for another reason.",
           "logicalTypeOptions": {
             "minimum": 5
           }
@@ -128,7 +128,7 @@
           "name": "reason",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Why it is here: `far_from_other_surveys` if a rule found it, or `checked_one_by_one` if we read it next to the office's other answers and couldn't settle it.",
+          "description": "Why it is here: `far_from_other_surveys` if it is far from what the office usually reports, `far_from_deaths` if the voters taken off the list because they died are more than twice the people who died in the county, or less than a tenth of them, or `checked_one_by_one` if we read it next to the office's other answers and couldn't settle it.",
           "required": true
         },
         {
@@ -157,7 +157,7 @@
         {
           "id": "known_words",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE level NOT IN ('office', 'state') OR reason NOT IN ('far_from_other_surveys', 'far_from_deaths', 'checked_one_by_one') OR (level = 'office') <> (eavs_row_id IS NOT NULL) OR (reason = 'far_from_other_surveys' AND usual_number IS NULL)",
           "mustBe": 0,
           "description": "The level and the reason are known words, and only an office has a survey row."
         }

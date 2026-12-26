@@ -1,0 +1,137 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_fixed_shares",
+  "version": "1.0.0",
+  "name": "Survey answers that are a fixed share of another",
+  "status": "active",
+  "description": {
+    "purpose": "Pairs of answers where nearly every election office of a state filed the same share, such as 34 percent of all registration forms for each source, or the same number for two parts of one list. Offices that count don't agree like that, so one of the two answers was worked out or filed twice.",
+    "limitations": "Compares answers of the same section, in states where at least six offices gave both. It doesn't say which of the two was worked out. A pair with a tenth fewer exact offices can still be a fixed share that some offices replaced by their count."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_fixed_shares",
+      "name": "survey_fixed_shares",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_fixed_shares.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers",
+              "survey_lists"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "no_fixed_shares",
+          "description": "In no state is one answer the same share of another in nine of ten offices. Mark the one that was worked out, or say in survey_answers.csv why both can be counts.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT question, other_question, \"State_Abbr\", \"Year\", share, exact_offices, offices FROM ${object} WHERE is_fixed AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question with the smaller number, by the name that the survey file uses.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question with the larger number, or the other part where both are the same.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The smaller number divided by the larger one, over the offices near the middle.",
+          "required": true
+        },
+        {
+          "name": "exact_offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices that have this share to the last unit, or within a five-hundredth of a large number.",
+          "required": true
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices with at least 30 in both answers.",
+          "required": true
+        },
+        {
+          "name": "is_fixed",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the share is the same in nine of ten offices.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why both can be counts.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

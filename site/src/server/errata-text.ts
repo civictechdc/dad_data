@@ -57,6 +57,7 @@ const COLUMN_WORDS: Record<string, string> = {
   turnout_ed: 'voters on Election Day',
   turnout_ev: 'early voters in person',
   turnout_mail: 'voters by mail',
+  turnout_oth: 'voters who voted in another way',
   turnout_prov: 'voters with a provisional ballot',
   turnout_tot: 'ballots cast',
   turnout_uocava: 'military and overseas voters',
