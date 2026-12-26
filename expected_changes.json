@@ -44,7 +44,7 @@
  },
  "mart_2_mail_rejection_lost_votes": {
   "base": "42d183f605d4769f178902d57faa1ef1593a198cea8a43b4b00b34a8dfb1d3e2",
-  "file": "270d43a1096679c6bec731d3c015e30e61e854d2b583f20088ccb7be42819b7d",
+  "file": "c6c9a8c8410449420895487abd964b73b3057418d1f68198723eda8a573f9322",
   "accept": [
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -216,6 +216,15 @@
      "Year": 2016
     },
     "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 76 offices in the state report 0, where about 500 rejected ballots would be usual. The state's total of 3,148 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: VA_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
    },
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -437,6 +446,15 @@
     "rule": "IMPACT-DATA-BLANK",
     "column": "eavs_mail_rej_late",
     "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_late",
+    "group": {
      "State_Abbr": "AR",
      "Year": 2020
     },
@@ -599,6 +617,15 @@
     "rule": "IMPACT-DATA-BLANK",
     "column": "eavs_mail_rej_novotersign",
     "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_novotersign",
+    "group": {
      "State_Abbr": "WV",
      "Year": 2020
     },
@@ -693,6 +720,15 @@
      "Year": 2016
     },
     "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 54 offices in the state report 0, where about 130 rejected ballots would be usual. The state's total of 593 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: TN_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_nomatchsign",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
    },
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -867,6 +903,15 @@
    },
    {
     "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rejection_rate",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
     "column": "eavs_unreturned_mail_count",
     "group": {
      "State_Abbr": "SD",
@@ -1083,6 +1128,15 @@
    },
    {
     "rule": "IMPACT-DATA-BLANK",
+    "column": "estimated_unreturned_plus_rejected_mail",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
     "column": "lost_votes_understate_caveat_flag",
     "group": {
      "State_Abbr": "CA",
@@ -1224,6 +1278,15 @@
      "Year": 2016
     },
     "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 76 offices in the state report 0, where about 500 rejected ballots would be usual. The state's total of 3,148 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: VA_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "lost_votes_understate_caveat_flag",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -8651,7 +8714,7 @@
  },
  "mart_6_governance_finance_shocks": {
   "base": "d790ca94373a26e646445446bd170733ed4e075b68c2fcfccb16271a812e82a6",
-  "file": "c04efa35166232956a8c57bb7fd1eed2eed394ad78033ea4206c93c302aace4a",
+  "file": "2142a01f271f054668672cb591f8e3754488d37832721410aa4a3b97f00a86cb",
   "accept": [
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -8796,6 +8859,15 @@
      "Year": 2016
     },
     "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 76 offices in the state report 0, where about 500 rejected ballots would be usual. The state's total of 3,148 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: VA_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
    },
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -9873,7 +9945,7 @@
  },
  "mart_7_equity_disability_tribal_litigation": {
   "base": "aca23d0abe36c2a7c2bcb71b4f666c6ff45522d8fe7f65e80a75616e08c80d27",
-  "file": "22bfe53eb2ca411a8ffce560b71f6cd4f4b669508b54268968d3c1cba995a2ea",
+  "file": "ca23c3e6aa8854159262a79c9702073076bd7c8b330a27ce13d7b2ecb4afea50",
   "accept": [
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -10018,6 +10090,15 @@
      "Year": 2016
     },
     "reason": "2016: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 76 offices in the state report 0, where about 500 rejected ballots would be usual. The state's total of 3,148 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: VA_2016_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "eavs_mail_rej_tot",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The number, or one that it is worked out from, is marked as inconsistent now, so the cell is empty. The table survey_inconsistent_numbers shows it as filed. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
    },
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -11041,7 +11122,7 @@
  },
  "mart_8_cd_rollups_cvr_forensics": {
   "base": "6e46a6c32ca8655ff4f3d005594e4d80caf186de55d84f05a4e08b6a816691b7",
-  "file": "f0ea85c7a7802276158d2449c58579e4d3720762e2150264d99424607fedd89d",
+  "file": "853e6b42340c3c5e854e9919ec1785c9d270a30738662217be10b6107797d6ea",
   "accept": [
    {
     "rule": "IMPACT-DATA-SHIFT",
@@ -11422,6 +11503,15 @@
     "reason": "2010: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. 98 of Virginia's 134 localities give the ballots they sent out as the ballots counted, although fewer came back, and 0 as rejected. The 35 localities that rejected any turned away 1.1 percent of the ballots that came back. So these zeros most likely mean that the locality did not answer. The state's total of 542 lacks them, so it is marked too. (Known errors: VA_2010_REJECTED_LEFT_AT_ZERO)"
    },
    {
+    "rule": "IMPACT-DATA-BLANK",
+    "column": "cd_metric_weighted_est",
+    "group": {
+     "State_Abbr": "MS",
+     "Year": 2018
+    },
+    "reason": "2018: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. In all, 27 offices in the state report 0, where about 110 rejected ballots would be usual. The state's total of 482 lacks them, so it is marked too. The state's rate leaves out all mail ballots of the offices named here. The other offices with 0 stay in. (Known errors: MS_2018_NO_MAIL_BALLOT_REJECTED)"
+   },
+   {
     "rule": "IMPACT-DATA-SHIFT",
     "column": "cd_metric_upper",
     "group": {
@@ -12373,7 +12463,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -14245,7 +14335,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -15307,7 +15397,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -16360,7 +16450,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -17404,7 +17494,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -18475,7 +18565,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -19546,7 +19636,7 @@
      "State_Abbr": "WI",
      "Year": 2012
     },
-    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other:. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
+    "reason": "2012: The estimate for a congressional district is worked out from its places' numbers, and some of them are marked as inconsistent now, so they don't count. The mail numbers contradict each other. The office's total of rejected mail ballots is 0. At the share it rejects in its other years and at the state's share that year, there would have been at least 10. So the 0 most likely means no answer. The office sent mail ballots or had voters by mail, but it reports 0 mail ballots for a later step. So the 0 means no answer, or the ballots stand under another question. (Known errors: WI_2012_MAIL_REJECTED_IMPOSSIBLE, WI_2012_NO_MAIL_BALLOT_REJECTED, WI_2012_ZERO_MAIL_BALLOTS)"
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
@@ -20929,7 +21019,7 @@
  },
  "mart_9_vcu_jurisdictions": {
   "base": "3fac157f89d22c674a80ff20197b00e80382200e3912c442a5f96091575d5956",
-  "file": "0d131a6422464e038dbdd13c1c8d1c8fc6a471b497c0ab0e5c17e3a7b47bd914",
+  "file": "4114a2d7b0260cb2d7459f7e60b1fc84a8d8edcb9895a764576ab9cca81a0b46",
   "accept": [
    {
     "rule": "IMPACT-DATA-BLANK",
@@ -21746,7 +21836,7 @@
  },
  "survey_inconsistent_numbers": {
   "base": "bb6be44c3ac36c0f89ec9d20d4432bb6ab56bee112e11888a1e8d21485deb851",
-  "file": "9423f35abc1cbd734ad6d7c33a60f41f55e9ed8aeeedc7f4696e911f3c81257f",
+  "file": "cc7a7a01363799076d66e4a753d2b62f9b6e3c301c72c1aa7483d23e1b3b0497",
   "accept": [
    {
     "rule": "IMPACT-DATA-KEY-LOST",
@@ -21866,7 +21956,7 @@
      "State_Abbr": "TX",
      "Year": 2018
     },
-    "reason": "2018: These numbers are not marked anymore. We compared them with the office's other answers again. Only the numbers named here as left out keep a mark. Falls County: The total is marked because it leaves out changes of address. The other kinds make it up exactly, and by source as well, so nothing speaks against them.; Harris County (registration forms: 869,898 in all, 1,035,096 by kind; the duplicate forms by source add up exactly, so that number stays); Kent County (registration forms: 81 in all, 81 by mail and 47 from other sources; the kinds of forms make up the total, so the number by mail is left out; new registrations: 53 in all, 53 by mail and 53 from other sources; the other sources make up the total, so the part is left out); Live Oak County: The total is marked because it leaves out changes of address. The other kinds make it up exactly, and by source as well, so nothing speaks against them."
+    "reason": "2018: These numbers are not marked anymore. We compared them with the office's other answers again. Only the numbers named here as left out keep a mark. Falls County (places to vote on Election Day: 2,494, ballots cast: 4,680; places to vote for early voting: 2,186, ballots cast: 4,680); Falls County (duplicate forms: 2,551, changes of address: 2,162; usually 37 duplicates); Harris County (registration forms: 869,898 in all, 1,035,096 by kind; the duplicate forms by source add up exactly, so that number stays); Kent County (registration forms: 81 in all, 81 by mail and 47 from other sources; the kinds of forms make up the total, so the number by mail is left out; new registrations: 53 in all, 53 by mail and 53 from other sources; the other sources make up the total, so the part is left out)."
    },
    {
     "rule": "IMPACT-DATA-KEY-LOST",
@@ -21874,7 +21964,7 @@
      "State_Abbr": "CA",
      "Year": 2020
     },
-    "reason": "2020: These numbers are not marked anymore. We compared them with the office's other answers again. Only the numbers named here as left out keep a mark. Sonoma County: The total is marked because it leaves out changes of address. The other kinds make it up exactly, and by source as well, so nothing speaks against them."
+    "reason": "2020: These numbers are not marked anymore. We compared them with the office's other answers again. Only the numbers named here as left out keep a mark. Sonoma County (rejected forms: 120,076, changes of address: 109,425; usually 1,879 rejected)."
    },
    {
     "rule": "IMPACT-DATA-KEY-LOST",
@@ -22867,6 +22957,33 @@
      "Year": 2014
     },
     "reason": "2014: The text says more about what shows which number is wrong, or names more places. The numbers themselves are as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "erratum_ids",
+    "group": {
+     "State_Abbr": "TX",
+     "Year": 2018
+    },
+    "reason": "2018: The text says more about what shows which number is wrong, or names more places. The numbers themselves are as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "erratum_ids",
+    "group": {
+     "State_Abbr": "CA",
+     "Year": 2020
+    },
+    "reason": "2020: The text says more about what shows which number is wrong, or names more places. The numbers themselves are as before."
+   },
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "erratum_ids",
+    "group": {
+     "State_Abbr": "NC",
+     "Year": 2024
+    },
+    "reason": "2024: The text says more about what shows which number is wrong, or names more places. The numbers themselves are as before."
    },
    {
     "rule": "IMPACT-DATA-CHANGED",
