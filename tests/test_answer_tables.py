@@ -727,3 +727,14 @@ def test_the_reasons_for_notices_have_no_sum_where_one_of_them_is_wrong() -> Non
       VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'confrsn_moved;confnotc_unret')""")
     con.execute(f"CREATE OR REPLACE TABLE jurisdictions AS {answer_sql('jurisdictions')}")
     assert con.execute(reasons).fetchall() == [(2022, "AL", None, "confrsn_novote", 0.5)]
+
+
+def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
+    con = answer_tables([{"place": "01001", "regist_tot": 1000, "trans_tot": 30, "rej_tot": 2}])
+    wrong = "SELECT is_overseas_wrong FROM state_totals"
+    assert con.execute(wrong).fetchall() == [(False,)]
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", canonical_geo_id, level, action, columns)
+      VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'mail_trans_tot;rej_tot')""")
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    assert con.execute(wrong).fetchall() == [(True,)]
