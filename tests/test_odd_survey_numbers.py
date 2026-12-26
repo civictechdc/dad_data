@@ -468,6 +468,20 @@ def test_reasons_may_not_add_up_to_more_than_all_removals(mistake, total):
     assert lines == ({("parts_above_total", total)} if total == "remov_tot" else set())
 
 
+@pytest.mark.parametrize(
+    ("total", "part"), [("mail_rej_tot", "mail_rej_postmark"), ("sdr_tot", "sdr_noed")]
+)
+def test_the_newest_questions_are_on_their_lists(total, part):
+    con = state(
+        f"""DELETE FROM survey_numbers WHERE question LIKE 'mail_rej_%';
+        INSERT INTO survey_numbers SELECT place, "Year", list.question, eavs_row_id, number
+          FROM filed, (VALUES ('{total}'), ('{part}')) AS list (question) WHERE filed.question = 'mail_ret';
+        UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = '{part}'"""
+    )
+    lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
+    assert lines == {("parts_above_total", total)}
+
+
 # The survey asks for the rejected provisional ballots twice.
 PROVISIONAL = """INSERT INTO survey_numbers SELECT place, "Year", asked, eavs_row_id, number
   FROM filed, unnest(['prov_rej', 'prov_rej_tot']) AS list (asked) WHERE question = 'mail_rej_tot'"""

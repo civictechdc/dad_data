@@ -4,7 +4,7 @@
 -- and zeros for every part, or for the ballots counted, where another answer shows that there were some.
 WITH lists AS (
   SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
+    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig|post)'),
     ('prov_(rej|rej_tot)', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
     ('prov_tot', '^prov_(countfull|countpart|rej|oth)$'),
     ('turnout_tot', '^turnout_(ed|ev|mail|uocava|prov|oth)$'),
@@ -16,7 +16,7 @@ WITH lists AS (
     ('reg_dup', '^regdup_'),
     ('reg_rej', '^regrej_'),
     ('pworker_tot', '^pworker_(under18|[0-9]+to[0-9]+|over70)$'),
-    ('sdr_tot', '^sdr_(ed|ev|oth)$'),
+    ('sdr_tot', '^sdr_(ed|noed)$'),
     ('pollplace_(ed|ev)_tot', '^pollplace_\1_(eo|noneo|oth)$'),
     ('uocv_regist_tot', '^uocv_regist_(us|oc|oth)$'),
     ('fwab_rec_tot', '^fwab_(count|rej)_tot$'),

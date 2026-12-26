@@ -285,6 +285,7 @@ number_can_be_right.turnout_ev,2024,VT,5002752900,NORWICH,"The town lists all it
 every_office,2024,WI,WI_31550,VILLAGE OF GREENVILLE,"The survey gives the village another code in 2024, 31525 instead of 31550. Its row is there under that code."
 parts_can_be_right.reg_tot,2008,IL,17101,LAWRENCE COUNTY,"The total is marked because it leaves out changes of address. The forms by source make it up exactly, so nothing speaks against them."
 parts_can_be_right.pworker_tot,2024,NC,37119,MECKLENBURG COUNTY,"The total and the poll workers on Election Day seem to have traded places. In 2018 and 2022 the ages made up the poll workers on Election Day. They add up to 3,116, which would be that number, so they can be right."
+parts_can_be_right.pworker_tot,2024,NC,37107,LENOIR COUNTY,"The total of 119 and the 211 on Election Day don't fit each other, and either can be the wrong one. The ages add up to 119. That is the total itself, or the poll workers on Election Day if the two traded places, so the ages can be right."
 parts_can_be_right.prov_tot,2020,MO,all,MISSOURI,The counties seem to give provisional ballots of another kind on top of the total: they stand beyond it in 45 of 45 counties that have some.
 parts_can_be_right.turnout_tot,2018,MS,all,MISSISSIPPI,People who voted absentee in person stand under early voting and under mail ballots in nearly every county.
 parts_can_be_right.turnout_tot,2020,VT,all,VERMONT,"The voters on Election Day are blank. The total leaves them out, but the other ways of voting can be right."
