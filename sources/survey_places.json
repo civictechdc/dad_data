@@ -60,6 +60,14 @@
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "split_cities", "survey_answers"]}}]
         },
         {
+          "id": "marked_ballots_miss_votes",
+          "description": "Ballots that corrections.csv marks as wrong don't fit the county's certified votes for president. Ballots within 3% of those votes are most likely right. A correction that gives the official count is left out.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.place_id, place.office_name, place.ballots, president.votes AS votes_for_president FROM ${object} place JOIN presidential_votes president ON president.\"Year\" = place.\"Year\" AND president.county_fips_2022 = place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'marked_ballots_miss_votes' AND answer.place_id = place.place_id AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND EXISTS (SELECT 1 FROM survey_corrections mark WHERE mark.\"Year\" = place.\"Year\" AND mark.place_id = place.place_id AND mark.ballots_wrong) AND place.ballots BETWEEN 0.99 * president.votes AND 1.03 * president.votes) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "survey_answers", "survey_corrections"]}}]
+        },
+        {
           "id": "every_row_placed",
           "description": "Every survey row has the code of its place. The other rules can't compare a row without one.",
           "type": "sql",
