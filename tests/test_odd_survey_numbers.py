@@ -421,7 +421,7 @@ OVERSEAS = """INSERT INTO survey_numbers SELECT place, "Year", replace(question,
         (f"UPDATE survey_numbers SET number = number * 1.6 WHERE {OFFICE} = 'count_oc'", "survey_odd_offices", {("above_its_limit", "count_oc")}),
         (f"UPDATE survey_numbers SET number = number * 2 WHERE {OFFICE} = 'trans_mail_tot'", "survey_odd_offices", {("above_its_limit", "trans_mail_tot")}),
         # Each way alone fits, but together they are too many.
-        (f"UPDATE survey_numbers SET number = number * 3 WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", {("ways_above_all", "trans_tot")}),
+        (f"UPDATE survey_numbers SET number = number * 3 WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", {("parts_above_total", "trans_tot")}),
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('trans_mail_tot', 'trans_email_tot')", "survey_broken_lists", {("zeros_for_parts", "trans_tot")}),
         # The part left blank can hold them all.
         (f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'trans_mail_tot'; DELETE FROM survey_numbers WHERE {OFFICE} = 'trans_email_tot'", "survey_broken_lists", set()),
@@ -432,7 +432,7 @@ OVERSEAS = """INSERT INTO survey_numbers SELECT place, "Year", replace(question,
 def test_military_and_overseas_ballots_fit_by_voter_and_by_way(mistake, check, wrong):
     # Large enough offices for the parts to be compared.
     con = state(f"{OVERSEAS}; {mistake}")
-    kinds = {"above_its_limit", "ways_above_all", "zeros_for_parts", "zero_counted"}
+    kinds = {"above_its_limit", "parts_above_total", "zeros_for_parts", "zero_counted"}
     assert {line for line in found(con, check) if line[0] in kinds} == wrong
 
 
@@ -446,6 +446,37 @@ def test_military_and_overseas_ballots_fit_by_voter_and_by_way(mistake, check, w
 def test_parts_that_make_a_wrong_total_are_wrong_too(marked, wrong):
     mark = f"INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
     assert found(state(OVERSEAS, mark), "survey_broken_lists") == wrong
+
+
+@pytest.mark.parametrize(
+    ("mistake", "total"),
+    [
+        # Each part alone still fits its total.
+        ("number * 0.7", "remov_tot"),
+        ("number * 1.01", None),
+        # States count different kinds of forms in this total.
+        ("number * 0.45", "reg_tot"),
+    ],
+)
+def test_reasons_may_not_add_up_to_more_than_all_removals(mistake, total):
+    con = state(
+        f"UPDATE survey_numbers SET number = round({mistake}) WHERE {OFFICE} = '{total or 'remov_tot'}'"
+    )
+    lines = {line for line in found(con, "survey_broken_lists") if line[0] == "parts_above_total"}
+    assert lines == ({("parts_above_total", total)} if total == "remov_tot" else set())
+
+
+# The survey asks for the rejected provisional ballots twice.
+PROVISIONAL = """INSERT INTO survey_numbers SELECT place, "Year", asked, eavs_row_id, number
+  FROM filed, unnest(['prov_rej', 'prov_rej_tot']) AS list (asked) WHERE question = 'mail_rej_tot'"""
+
+
+@pytest.mark.parametrize("asked", ["prov_rej", "prov_rej_tot"])
+def test_two_answers_to_one_question_agree(asked):
+    assert found(state(PROVISIONAL), "survey_odd_offices") == set()
+    con = state(f"{PROVISIONAL}; UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = '{asked}'")
+    [other] = {"prov_rej", "prov_rej_tot"} - {asked}
+    assert found(con, "survey_odd_offices") == {("above_its_limit", other)}
 
 
 def test_a_reason_covers_only_the_list_it_names():

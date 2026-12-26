@@ -22,3 +22,5 @@ rej_(us|oc),rej_tot,,The rejected ballots of military voters or of voters abroad
 rej_(late|sign|postmark|oth)_(tot|us|oc),rej_\2,,The ballots rejected for one reason are some of all rejected ones.
 (trans|retrn|count)_(mail|email|fax|oth)_(tot|us|oc),\1_\3,,"The ballots sent, returned or counted by one way of sending are some of all."
 (trans|retrn|count)_(mail|email|fax|oth)_(us|oc),\1_\2_tot,,One kind of voter has only some of the ballots by one way of sending.
+prov_rej,prov_rej_tot,,The survey asks for all rejected provisional ballots twice.
+prov_rej_tot,prov_rej,,The survey asks for all rejected provisional ballots twice.
