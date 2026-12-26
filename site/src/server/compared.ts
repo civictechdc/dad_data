@@ -31,7 +31,8 @@ export function filesNamed(reference: string): ComparedFile[] {
     .filter((part) => part && !OURS.test(part))
     .map((part) => {
       const url = ADDRESS.exec(part)?.[0] ?? null;
-      const name = part.replace(ADDRESS, '').replace(/( as listed at|,)?\s*$/, '');
+      // Official results can come from someone else's page. The link says whose.
+      const name = part.replace(ADDRESS, '').replace(/ as listed at\s*$/, () => `, as listed on ${new URL(url!).hostname}`).replace(/,?\s*$/, '');
       return { name: name || new URL(url!).hostname, url, copy: null, rows: [] };
     });
 }
