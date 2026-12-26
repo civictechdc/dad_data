@@ -18,12 +18,13 @@ import json
 import math
 from pathlib import Path
 import re
-import shutil
 import tempfile
 from typing import Any
 
 import pandas as pd
 import pyarrow as pa
+
+from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
 
 GEOJSON_FEATURES_COLUMNS: tuple[str, ...] = (
     "source_r2_key",
@@ -291,10 +292,11 @@ def reproject_geojson_geometries_duckdb(
         }
     )
     con = duckdb.connect(":memory:")
+    eff_threads = max(1, int(threads))
     try:
         con.execute(
             f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-            f"SET threads = {int(threads)};\n"
+            f"SET threads = {eff_threads};\n"
             "LOAD spatial;\n"
             "SET geometry_always_xy = true;\n"
         )
@@ -804,23 +806,58 @@ def _build_geojson_feature_row(
     }
 
 
+MAX_DECOMPRESSED_GPKG_BYTES: int = 2 * 1024 * 1024 * 1024
+
+
+def _copy_gzip_stream_bounded(
+    gzf: Any,
+    out_fh: Any,
+    *,
+    max_bytes: int,
+    context: str = "",
+) -> int:
+    """Copy a gzip stream to ``out_fh`` with a hard byte ceiling (fail-closed on zip bombs)."""
+    total = 0
+    chunk_size = 1 << 20
+    while True:
+        remaining = max_bytes - total
+        to_read = min(chunk_size, remaining + 1)
+        buf = gzf.read(to_read)
+        if not buf:
+            break
+        total += len(buf)
+        if total > max_bytes:
+            raise ValueError(
+                f"decompressed_gpkg_size_exceeded: exceeded {max_bytes} bytes"
+                + (f" in {context!r}" if context else "")
+            )
+        out_fh.write(buf)
+    return total
+
+
 def parse_geopackage_features(
     path_or_bytes: Path | str | bytes | bytearray,
     *,
     source_r2_key: str,
     source_sha256: str = "",
     layer_name: str = "",
+    drop_cols: Sequence[str] = (),
     memory_limit: str = "1GB",
     threads: int = 2,
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_GPKG_BYTES,
 ) -> pd.DataFrame:
     """Parse ``.gpkg`` or ``.gpkg.gz`` vector layers via DuckDB Spatial into canonical Silver GIS.
 
-    Streams ``.gpkg.gz`` decompression into a bounded ``TemporaryDirectory`` (cleaned up on exit),
+    Streams ``.gpkg.gz`` decompression into a bounded ``TemporaryDirectory`` (cleaned up on exit)
+    with a hard size ceiling, filters ``drop_cols`` BEFORE reading/serializing ``properties_json``,
     enumerates spatial layers via ``ST_Read_Meta``, reprojects non-WGS84 layers using
     ``SET geometry_always_xy = true`` + ``ST_Transform(..., 'EPSG:4326', true)``, and emits exact
     ``GEOJSON_FEATURES_COLUMNS`` with ``_gpkg_layer`` provenance inside ``properties_json``.
     """
     import duckdb
+
+    drop_norm = frozenset(normalize_policy_col_name(c) for c in drop_cols if str(c).strip())
+    eff_threads = max(1, int(threads))
 
     with tempfile.TemporaryDirectory(prefix="gpkg_parse_") as td:
         td_root = Path(td)
@@ -831,7 +868,12 @@ def parse_geopackage_features(
             gpkg_path = td_root / "data.gpkg"
             if raw[:2] == b"\x1f\x8b":
                 with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gzf, gpkg_path.open("wb") as out_fh:
-                    shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+                    _copy_gzip_stream_bounded(
+                        gzf,
+                        out_fh,
+                        max_bytes=max_decompressed_bytes,
+                        context=source_r2_key,
+                    )
             else:
                 gpkg_path.write_bytes(raw)
         else:
@@ -845,7 +887,12 @@ def parse_geopackage_features(
             if is_gz:
                 gpkg_path = td_root / "data.gpkg"
                 with gzip.open(src_path, "rb") as gzf, gpkg_path.open("wb") as out_fh:
-                    shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+                    _copy_gzip_stream_bounded(
+                        gzf,
+                        out_fh,
+                        max_bytes=max_decompressed_bytes,
+                        context=source_r2_key,
+                    )
             else:
                 gpkg_path = src_path
 
@@ -855,7 +902,7 @@ def parse_geopackage_features(
         try:
             con.execute(
                 f"SET memory_limit = {_sql_quote(memory_limit)};\n"
-                f"SET threads = {int(threads)};\n"
+                f"SET threads = {eff_threads};\n"
                 "LOAD spatial;\n"
                 "SET geometry_always_xy = true;\n"
             )
@@ -899,6 +946,8 @@ def parse_geopackage_features(
                         geom_col = cname
                     elif ctype.startswith("GEOMETRY") or ctype in ("BLOB", "WKB_BLOB"):
                         continue
+                    elif drop_norm and normalize_policy_col_name(cname) in drop_norm:
+                        continue
                     else:
                         attr_cols.append(cname)
                 if not geom_col:
@@ -918,13 +967,25 @@ def parse_geopackage_features(
                         f"ELSE ST_Force2D({g_ident}) END"
                     )
 
+                existing_lower = {c.lower() for c in attr_cols}
+                geom_alias = "__silver_internal_gpkg_geom"
+                while geom_alias.lower() in existing_lower:
+                    geom_alias += "_"
+                geom_json_alias = "__silver_internal_gpkg_geom_json"
+                while geom_json_alias.lower() in existing_lower or geom_json_alias == geom_alias:
+                    geom_json_alias += "_"
+                geom_alias_ident = _sql_ident(geom_alias)
+                geom_json_alias_ident = _sql_ident(geom_json_alias)
+
                 select_attrs = ", ".join(_sql_ident(c) for c in attr_cols)
                 select_prefix = f"{select_attrs}, " if select_attrs else ""
                 query = (
                     f"SELECT {select_prefix}"
-                    f"CASE WHEN __g IS NULL OR ST_IsEmpty(__g) THEN '{{}}' "
-                    f"ELSE CAST(ST_AsGeoJSON(__g) AS VARCHAR) END AS __geom_json "
-                    f"FROM (SELECT *, {g_expr} AS __g FROM {read_expr})"
+                    f"CASE WHEN {geom_alias_ident} IS NULL OR ST_IsEmpty({geom_alias_ident}) "
+                    f"THEN '{{}}' "
+                    f"ELSE CAST(ST_AsGeoJSON({geom_alias_ident}) AS VARCHAR) END "
+                    f"AS {geom_json_alias_ident} "
+                    f"FROM (SELECT {select_prefix}{g_expr} AS {geom_alias_ident} FROM {read_expr})"
                 )
                 lower_attr_map = {c.lower(): idx for idx, c in enumerate(attr_cols)}
                 fid_pos = next(

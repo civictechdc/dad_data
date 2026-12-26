@@ -884,6 +884,38 @@ def reconcile_vote_type_totals(df: pd.DataFrame) -> list[dict[str, Any]]:
 _VT_SUMMARY_JUR_TOKENS: frozenset[str] = frozenset(
     {"total", "totals", "statewide", "all towns", "all counties", "state total", "summary"}
 )
+MAX_DECOMPRESSED_ENR_JSON_BYTES: int = 256 * 1024 * 1024
+
+
+def _decompress_gzip_bounded(
+    raw: bytes,
+    *,
+    max_bytes: int,
+    context: str = "",
+) -> bytes:
+    """Decompress gzip bytes with a hard streaming byte cap (fail-closed on zip bombs)."""
+    if raw[:2] != b"\x1f\x8b":
+        return bytes(raw)
+    import gzip
+
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1 << 20
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gzf:
+        while True:
+            remaining = max_bytes - total
+            to_read = min(chunk_size, remaining + 1)
+            buf = gzf.read(to_read)
+            if not buf:
+                break
+            total += len(buf)
+            if total > max_bytes:
+                raise ValueError(
+                    f"decompressed_gzip_size_exceeded: exceeded {max_bytes} bytes"
+                    + (f" in {context!r}" if context else "")
+                )
+            chunks.append(buf)
+    return b"".join(chunks)
 
 
 def _vt_ci_get(d: dict[str, Any], *keys: str) -> Any:
@@ -906,6 +938,7 @@ def parse_vt_electionresults_json(
     election_name: str = "",
     election_date: str = "",
     source_trust: str = "official_or_primary",
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_ENR_JSON_BYTES,
 ) -> pd.DataFrame:
     """Normalize Vermont SOS ``electionresults.vermont.gov`` JSON into canonical 24-col ENR.
 
@@ -915,9 +948,9 @@ def parse_vt_electionresults_json(
     ``is_summary=True`` when subordinate town/county rows exist for zero double-counting.
     """
     if isinstance(payload, (bytes, bytearray)):
-        import gzip
-
-        raw = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
+        raw = _decompress_gzip_bounded(
+            bytes(payload), max_bytes=max_decompressed_bytes, context=source_r2_key
+        )
         obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
     elif isinstance(payload, str):
         obj = json.loads(payload)
@@ -1122,13 +1155,15 @@ def parse_vt_electionresults_json(
             ):
                 _consume_flat_records(offices_iter)
             else:
-                for o_idx, office in enumerate(offices_iter):
+                for office in offices_iter:
                     if not isinstance(office, dict):
                         continue
-                    c_id = str(
-                        _vt_ci_get(office, "office_id", "officeId", "contest_id", "contestId", "id")
-                        or o_idx
-                    ).strip()
+                    raw_cid = _vt_ci_get(
+                        office, "office_id", "officeId", "contest_id", "contestId", "id"
+                    )
+                    c_id = (
+                        str(raw_cid).strip() if raw_cid is not None and str(raw_cid).strip() else ""
+                    )
                     base_name = str(
                         _vt_ci_get(
                             office,
@@ -1218,17 +1253,23 @@ def parse_vt_electionresults_json(
                                     p_rep=p_rep,
                                 )
 
-                    # 2. Nested town / county / municipality / results breakdowns
-                    for sub_key, is_town_bucket in (
-                        ("towns", True),
-                        ("townResults", True),
-                        ("town_results", True),
-                        ("municipalities", True),
-                        ("counties", False),
-                        ("countyResults", False),
-                        ("county_results", False),
-                        ("results", True),
+                    # 2. Nested town / county / municipality / results breakdowns.
+                    # Read generic "results" ONLY if no more-specific town/county bucket yielded
+                    # rows for this office (prevents 2x double-counting), and check explicit
+                    # county_name/county before generic "name" so county rows stay county grain.
+                    specific_sub_rows_added = 0
+                    for sub_key, bucket_kind in (
+                        ("towns", "town"),
+                        ("townResults", "town"),
+                        ("town_results", "town"),
+                        ("municipalities", "town"),
+                        ("counties", "county"),
+                        ("countyResults", "county"),
+                        ("county_results", "county"),
+                        ("results", "generic"),
                     ):
+                        if bucket_kind == "generic" and specific_sub_rows_added > 0:
+                            continue
                         sub_raw = _vt_ci_get(office, sub_key)
                         if isinstance(sub_raw, dict):
                             sub_list = list(sub_raw.values())
@@ -1236,33 +1277,67 @@ def parse_vt_electionresults_json(
                             sub_list = sub_raw
                         else:
                             continue
+                        rows_before = len(rows)
                         for sub in sub_list:
                             if not isinstance(sub, dict):
                                 continue
-                            s_town = str(
-                                _vt_ci_get(sub, "town_name", "townName", "town", "municipality")
-                                or (
-                                    _vt_ci_get(sub, "name", "jurisdiction_name")
-                                    if is_town_bucket
-                                    else ""
+                            explicit_town = str(
+                                _vt_ci_get(
+                                    sub,
+                                    "town_name",
+                                    "townName",
+                                    "town",
+                                    "municipality",
+                                    "city_town",
                                 )
-                                or o_town
+                                or ""
                             ).strip()
-                            s_county = str(
-                                _vt_ci_get(sub, "county_name", "countyName", "county")
-                                or (
-                                    _vt_ci_get(sub, "name", "jurisdiction_name")
-                                    if not is_town_bucket
-                                    else ""
-                                )
-                                or o_county
+                            explicit_county = str(
+                                _vt_ci_get(sub, "county_name", "countyName", "county") or ""
+                            ).strip()
+                            generic_name = str(
+                                _vt_ci_get(sub, "name", "jurisdiction_name") or ""
                             ).strip()
                             sub_cands = _vt_ci_get(
                                 sub, "candidates", "choices", "options", "results"
                             )
                             if isinstance(sub_cands, dict):
                                 sub_cands = list(sub_cands.values())
-                            if isinstance(sub_cands, list) and sub_cands:
+                            has_sub_cands = isinstance(sub_cands, list) and bool(sub_cands)
+
+                            if bucket_kind == "town":
+                                s_town = (
+                                    explicit_town
+                                    or (generic_name if has_sub_cands else "")
+                                    or o_town
+                                )
+                                s_county = explicit_county or o_county
+                            elif bucket_kind == "county":
+                                s_town = explicit_town or o_town
+                                s_county = (
+                                    explicit_county
+                                    or (generic_name if has_sub_cands else "")
+                                    or o_county
+                                )
+                            else:
+                                if explicit_town:
+                                    s_town = explicit_town
+                                    s_county = explicit_county or o_county
+                                elif explicit_county:
+                                    s_town = o_town
+                                    s_county = explicit_county
+                                elif has_sub_cands and generic_name:
+                                    if "county" in generic_name.lower():
+                                        s_town = o_town
+                                        s_county = generic_name
+                                    else:
+                                        s_town = generic_name
+                                        s_county = o_county
+                                else:
+                                    s_town = o_town
+                                    s_county = o_county
+
+                            if has_sub_cands:
                                 for cand in sub_cands:
                                     if not isinstance(cand, dict):
                                         continue
@@ -1357,6 +1432,8 @@ def parse_vt_electionresults_json(
                                         town_name=s_town,
                                         county_name=s_county,
                                     )
+                        if bucket_kind != "generic":
+                            specific_sub_rows_added += len(rows) - rows_before
         else:
             flat_cand = _vt_ci_get(obj, "results", "data", "rows", "items")
             if isinstance(flat_cand, list) and flat_cand:
@@ -1366,13 +1443,24 @@ def parse_vt_electionresults_json(
         return _empty_results_df()
 
     # Mark higher-level rollups is_summary=True when subordinate rows exist in the same contest.
-    levels_by_contest: dict[tuple[str, str], set[str]] = {}
+    levels_by_cid_name: dict[tuple[str, str], set[str]] = {}
+    levels_by_name: dict[str, set[str]] = {}
+    has_empty_cid_for_name: set[str] = set()
     for r in rows:
-        ck = (str(r["contest_id"]), str(r["contest_name"]))
-        levels_by_contest.setdefault(ck, set()).add(str(r["jurisdiction_level"]))
+        cid = str(r["contest_id"] or "").strip()
+        cname_norm = re.sub(r"\s+", " ", str(r["contest_name"] or "").strip()).lower()
+        lvl = str(r["jurisdiction_level"])
+        levels_by_cid_name.setdefault((cid, cname_norm), set()).add(lvl)
+        levels_by_name.setdefault(cname_norm, set()).add(lvl)
+        if not cid:
+            has_empty_cid_for_name.add(cname_norm)
     for r in rows:
-        ck = (str(r["contest_id"]), str(r["contest_name"]))
-        lvls = levels_by_contest[ck]
+        cid = str(r["contest_id"] or "").strip()
+        cname_norm = re.sub(r"\s+", " ", str(r["contest_name"] or "").strip()).lower()
+        if not cid or cname_norm in has_empty_cid_for_name:
+            lvls = levels_by_name[cname_norm]
+        else:
+            lvls = levels_by_cid_name[(cid, cname_norm)]
         lvl = str(r["jurisdiction_level"])
         if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
             r["is_summary"] = True

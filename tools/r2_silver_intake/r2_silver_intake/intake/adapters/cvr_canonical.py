@@ -44,12 +44,10 @@ import pyarrow as pa
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
 from r2_silver_intake.intake.oracle import (
-    KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
-    lookup_known_encrypted_archive_entry,
     lookup_known_mirror_entry,
+    lookup_mirror_quarantine_or_remap,
     strip_part_suffix,
 )
 from r2_silver_intake.intake.pii_policy import is_license_restricted, is_path_hard_blocked
@@ -443,23 +441,33 @@ def assert_cvr_source_allowed(
     license_class: str = "open_academic_civic",
     quarantine_reason: str = "",
     allow_quarantined: bool = False,
+    allow_la_vsap_codebook: bool = False,
     extra_quarantine_keys: dict[str, str] | None = None,
     enforce_license_gate: bool = True,
     source_group: str = "",
 ) -> None:
-    """Fail closed on known mislabeled mirrors or PII-restricted CVR inputs."""
+    """Fail closed on known mislabeled/duplicate/encrypted mirrors or PII-restricted CVR inputs.
+
+    Consults :func:`lookup_mirror_quarantine_or_remap` so audited S1 CVR remaps
+    (``remap_route == "cvr_canonical"``) are admitted cleanly while unremapped duplicates, OR
+    duplicates, encrypted ZIPs, non-CVR remaps, and manual review gates remain fail-closed.
+    """
     if allow_quarantined:
         return
-    known = (
-        lookup_known_mirror_entry(source_r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
-        or lookup_known_mirror_entry(source_r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
-        or lookup_known_encrypted_archive_entry(source_r2_key)
-    )
-    if known is not None:
-        raise ValueError(f"Refusing quarantined mirror key {source_r2_key!r}: {known[0]}")
     gate = lookup_known_mirror_entry(source_r2_key, KNOWN_MANUAL_REVIEW_GATES)
     if gate is not None:
         raise ValueError(f"Refusing manual-review gated key {source_r2_key!r}: {gate[0]}")
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(source_r2_key)
+    if q_entry is not None:
+        if not (allow_la_vsap_codebook and q_entry[0] == "UNMAPPED_VSAP_CODEBOOK"):
+            raise ValueError(f"Refusing quarantined mirror key {source_r2_key!r}: {q_entry[0]}")
+    elif (
+        remap_dir is not None and remap_dir.remap_route and remap_dir.remap_route != "cvr_canonical"
+    ):
+        raise ValueError(
+            f"Refusing quarantined mirror key {source_r2_key!r}: "
+            f"remapped to non-CVR route {remap_dir.remap_route!r}"
+        )
     if extra_quarantine_keys:
         base_key = strip_part_suffix(source_r2_key)
         extra_reason = extra_quarantine_keys.get(source_r2_key) or extra_quarantine_keys.get(
@@ -4382,6 +4390,14 @@ def load_la_vsap_candidate_codes(raw_bytes: bytes) -> dict[str, tuple[str, str, 
     return lookup
 
 
+_LA_VSAP_NUMERIC_CODE_RE = re.compile(r"^\d+(?:\.0+)?$")
+
+
+def _is_la_vsap_numeric_code(tok: str) -> bool:
+    """Return True for integer or float-formatted numeric VSAP codes (e.g. ``9999.0``)."""
+    return bool(_LA_VSAP_NUMERIC_CODE_RE.match((tok or "").strip()))
+
+
 def _split_la_vsap_tokens(
     cell_val: str, norm_codes: Mapping[str, tuple[str, str, str]]
 ) -> list[str]:
@@ -4405,10 +4421,21 @@ def _split_la_vsap_tokens(
         ]
     if ";" in s or "|" in s:
         return [t.strip() for t in re.split(r"[;|]+", s) if t.strip()]
+    # Bracketless comma-separated numeric/code tokens (e.g. "1001,1002" or "1001, 1002.0")
+    if "," in s:
+        parts = [p.strip().strip("'\"") for p in s.split(",") if p.strip().strip("'\"")]
+        if len(parts) >= 2 and all(
+            _is_la_vsap_numeric_code(p)
+            or _normalize_lookup_id(p) in norm_codes
+            or p.lower() in _UNDERVOTE_TOKENS
+            or p.lower() in _OVERVOTE_TOKENS
+            for p in parts
+        ):
+            return parts
     # Space-separated numeric codes (e.g. "1001 1002 1005")
     if " " in s:
         parts = [p.strip() for p in s.split() if p.strip()]
-        if parts and all(p.isdigit() or p in norm_codes for p in parts):
+        if parts and all(_is_la_vsap_numeric_code(p) or p in norm_codes for p in parts):
             return parts
     return [s]
 
@@ -4429,7 +4456,8 @@ def parse_la_vsap_cvr_bytes(
 
     Ignores ``BoxNumber`` and other scanner/ballot metadata columns, decodes wide contest cells,
     binary-marked code headers, or encoded tally-array tokens via ``candidate_codes``, and raises
-    ``ValueError`` if ``candidate_codes`` is empty or if non-undervote/overvote numeric-only
+    ``ValueError`` if ``candidate_codes`` is empty, if a generic selections column resolves a
+    code lacking ``contest_name``, or if non-undervote/overvote numeric-only / unmapped
     ``selection_name`` votes exceed ``max_numeric_selection_ratio`` (default 5%).
     """
     if not candidate_codes:
@@ -4449,6 +4477,8 @@ def parse_la_vsap_cvr_bytes(
 
     if not norm_codes:
         raise ValueError("la_vsap_empty_candidate_codes")
+
+    assert_cvr_source_allowed(source_r2_key, allow_la_vsap_codebook=True)
 
     text = decode_text_bytes(raw_bytes)
     lines = text.splitlines(keepends=True)
@@ -4562,7 +4592,7 @@ def parse_la_vsap_cvr_bytes(
                     ] += 1
                     if not is_over and not is_under:
                         non_special_votes += 1
-                        if eff_sel.strip().isdigit():
+                        if _is_la_vsap_numeric_code(eff_sel):
                             numeric_only_votes += 1
                     continue
 
@@ -4580,7 +4610,13 @@ def parse_la_vsap_cvr_bytes(
                 resolved = _lookup_code(tok, col_hint=col_clean if not is_generic else "")
                 if resolved is not None:
                     c_name, s_name, party = resolved
-                    eff_contest = c_name or ("" if is_generic else col_clean)
+                    if is_generic and not c_name:
+                        raise ValueError(
+                            f"la_vsap_missing_contest_name_for_generic_column: "
+                            f"code={tok!r} in column={col_clean!r} resolved to {s_name!r} "
+                            f"without contest_name in {source_r2_key!r}"
+                        )
+                    eff_contest = c_name or col_clean
                     if not eff_contest or is_cvr_meta_column(eff_contest):
                         continue
                     s_low = s_name.lower()
@@ -4593,7 +4629,7 @@ def parse_la_vsap_cvr_bytes(
                     ] += 1
                     if not is_over and not is_under:
                         non_special_votes += 1
-                        if eff_sel.strip().isdigit():
+                        if _is_la_vsap_numeric_code(eff_sel):
                             numeric_only_votes += 1
                 else:
                     eff_contest = col_clean if not is_generic else "UNMAPPED_VSAP_CONTEST"
@@ -4602,7 +4638,7 @@ def parse_la_vsap_cvr_bytes(
                     is_wi = bool(_WRITEIN_RE.search(tok))
                     counts[(prec, btype, eff_contest, tok, "", False, False, is_wi)] += 1
                     non_special_votes += 1
-                    if tok.strip().isdigit():
+                    if eff_contest == "UNMAPPED_VSAP_CONTEST" or _is_la_vsap_numeric_code(tok):
                         numeric_only_votes += 1
 
     if non_special_votes > 0:
