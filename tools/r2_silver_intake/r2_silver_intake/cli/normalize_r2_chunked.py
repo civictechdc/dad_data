@@ -768,6 +768,9 @@ _HARD_QUARANTINE_TOKENS: tuple[str, ...] = (
     "pii",
     "ocr",
     "empty_or_corrupt",
+    "encrypted_archive",
+    "duplicate_",
+    "non_cvr_",
     "probe_error",
     "manual",
     "pii_found",
@@ -794,6 +797,21 @@ def _is_hard_quarantine_reason(reason: str | None) -> bool:
     if not low:
         return False
     return any(tok in low for tok in _HARD_QUARANTINE_TOKENS)
+
+
+def _is_extra_quarantine_bypassable(
+    reason: str,
+    *,
+    effective_remap_dir: RemapDirective | None,
+    is_la_vsap: bool,
+) -> bool:
+    """Return True only for exact extra_quarantine verdicts cleared by S1 or LA VSAP."""
+    q_low = (reason or "").strip().lower()
+    if not q_low or _is_hard_quarantine_reason(q_low):
+        return False
+    if effective_remap_dir is not None and q_low in {"mislabeled_state", "mislabeled_cycle"}:
+        return True
+    return is_la_vsap and q_low == "unmapped_vsap_codebook"
 
 
 def group_and_filter_chunked_archives(
@@ -935,9 +953,10 @@ def group_and_filter_chunked_archives(
             block_reason = q_entry[0]
         elif is_non_cvr_remap and remap_dir is not None:
             block_reason = f"remapped_non_cvr_route:{remap_dir.remap_route}"
-        elif base_key in extra_q and (
-            (effective_remap_dir is None and not is_la_vsap)
-            or _is_hard_quarantine_reason(str(extra_q[base_key]))
+        elif base_key in extra_q and not _is_extra_quarantine_bypassable(
+            str(extra_q[base_key]),
+            effective_remap_dir=effective_remap_dir,
+            is_la_vsap=is_la_vsap,
         ):
             block_reason = str(extra_q[base_key])
         elif enforce_license_gate and any(
@@ -1017,9 +1036,10 @@ def group_and_filter_chunked_archives(
                 ):
                     block_reason = part_q_entry[0]
                     break
-                if part.r2_key in extra_q and (
-                    (effective_remap_dir is None and not is_la_vsap)
-                    or _is_hard_quarantine_reason(str(extra_q[part.r2_key]))
+                if part.r2_key in extra_q and not _is_extra_quarantine_bypassable(
+                    str(extra_q[part.r2_key]),
+                    effective_remap_dir=effective_remap_dir,
+                    is_la_vsap=is_la_vsap,
                 ):
                     block_reason = str(extra_q[part.r2_key])
                     break
@@ -2014,17 +2034,22 @@ def extract_cvr_archive(
             "open_academic_civic",
         )
     )
-    remap_dir = archive.remap_directive
-    if remap_dir is None:
-        _, remap_dir = lookup_mirror_quarantine_or_remap(archive.base_key)
+    caller_remap_dir = archive.remap_directive
+    _, auth_remap_dir = lookup_mirror_quarantine_or_remap(archive.base_key)
+    remap_dir = caller_remap_dir if caller_remap_dir is not None else auth_remap_dir
     remap_meta = _remap_extra_meta(archive)
     codebook_key = _la_vsap_codebook_key_for(archive.base_key)
 
-    if remap_dir is not None and remap_dir.remap_route and remap_dir.remap_route != "cvr_canonical":
-        raise ValueError(
-            f"Refusing non-CVR remapped CVR input {archive.base_key!r}: "
-            f"remap_route={remap_dir.remap_route!r}"
-        )
+    for candidate_dir in (caller_remap_dir, auth_remap_dir):
+        if (
+            candidate_dir is not None
+            and candidate_dir.remap_route
+            and candidate_dir.remap_route != "cvr_canonical"
+        ):
+            raise ValueError(
+                f"Refusing non-CVR remapped CVR input {archive.base_key!r}: "
+                f"remap_route={candidate_dir.remap_route!r}"
+            )
     if (manual_gate := _lookup_manual_review_gate(archive.base_key)) is not None:
         raise ValueError(f"Refusing manual-review gated key {archive.base_key!r}: {manual_gate[0]}")
     for part in archive.parts:
@@ -2042,21 +2067,24 @@ def extract_cvr_archive(
                 f"Refusing hard-blocked audit-quarantined CVR input {archive.base_key!r}: "
                 f"{extra_quarantine[q_key]}"
             )
-    eff_extra_q: dict[str, str] = dict(extra_quarantine)
-    if remap_dir is not None:
-        for q_key in (archive.base_key, *(p.r2_key for p in archive.parts)):
-            if q_key in eff_extra_q:
-                q_val = str(eff_extra_q[q_key]).strip().lower()
-                if not _is_hard_quarantine_reason(q_val) and q_val.startswith("mislabeled_"):
-                    eff_extra_q.pop(q_key, None)
     assert_cvr_source_allowed(
         archive.base_key,
         license_class=part_license,
-        extra_quarantine_keys=eff_extra_q,
         allow_la_vsap_codebook=(codebook_key is not None),
+        extra_quarantine_keys=extra_quarantine,
         enforce_license_gate=enforce_license_gate,
         source_group=archive.source_group,
     )
+    for part in archive.parts:
+        assert_cvr_source_allowed(
+            part.r2_key,
+            license_class=part.license_class or part_license,
+            quarantine_reason=part.quarantine_reason,
+            allow_la_vsap_codebook=(codebook_key is not None),
+            extra_quarantine_keys=extra_quarantine,
+            enforce_license_gate=enforce_license_gate,
+            source_group=part.source_group or archive.source_group,
+        )
     with raw_path.open("rb") as fh:
         magic4 = fh.read(4)
 

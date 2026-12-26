@@ -906,7 +906,8 @@ def _known_quarantine_reason(
         if extra_quarantine_keys and r2_key in extra_quarantine_keys:
             ext_q = str(extra_quarantine_keys[r2_key])
             if any(
-                tok in ext_q.lower() for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt")
+                tok in ext_q.lower()
+                for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt", "encrypted_archive")
             ):
                 return ext_q
         return ""
