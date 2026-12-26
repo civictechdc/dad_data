@@ -68,6 +68,14 @@
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["midterm_votes", "split_cities", "survey_answers"]}}]
         },
         {
+          "id": "state_ballots_match_votes",
+          "description": "In the middle county of a state, ballots are 98 to 105 percent of the votes for president, or for governor or U.S. Senate in a midterm year. Each county alone may be further off, but a whole state is only where it counted something else than ballots.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", count(*) AS counties, round(median(1.0 * place.ballots / race.votes), 3) AS ballots_per_vote FROM (SELECT \"Year\", \"State_Abbr\", county_fips_2022, sum(ballots) AS ballots FROM ${object} GROUP BY 1, 2, 3 HAVING NOT bool_or(ballots IS NULL OR ballots_answered)) place JOIN (SELECT \"Year\", county_fips_2022, votes FROM presidential_votes UNION ALL SELECT \"Year\", county_fips_2022, votes FROM midterm_votes) race ON race.\"Year\" = place.\"Year\" AND race.county_fips_2022 = place.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'state_ballots_match_votes' AND answer.\"State_Abbr\" = place.\"State_Abbr\" AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL GROUP BY 1, 2 HAVING count(*) >= 3 AND median(1.0 * place.ballots / race.votes) NOT BETWEEN 0.98 AND 1.05) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "midterm_votes", "survey_answers"]}}]
+        },
+        {
           "id": "marked_ballots_miss_votes",
           "description": "Ballots that corrections.csv marks as wrong don't fit the county's votes for president, or for governor or U.S. Senate in a midterm year. Ballots within 3% of those votes are most likely right. A correction that gives the official count is left out.",
           "type": "sql",

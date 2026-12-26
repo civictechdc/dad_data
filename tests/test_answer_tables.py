@@ -475,6 +475,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "remov_death",
         )
     )
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
@@ -485,6 +486,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # places.
     # In 2020 offices 6 and 7 gave no mail voters, but office 6 has them under the question for
     # elections by mail.
+    # Offices 1 to 3 are the only ones of their counties, where about 100 people die in a year. In
+    # 2010, for which there is no count, office 1 removed 500 dead voters and office 2 removed 390.
+    # In 2012 office 3 removed 5.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -498,10 +502,16 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
                WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
           CASE WHEN o = 8 AND y = 2018 THEN 300 WHEN o = 9 AND y = 2020 THEN 9 END AS mail_count,
-          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot, {columns}
+          CASE WHEN o = 10 AND y = 2020 THEN 0 ELSE 200 + o END AS pollplace_ed_tot,
+          CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
+          {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
-        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id FROM timeseries;
+        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id,
+          CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
+          county_fips_2020 AS county_fips_2022 FROM timeseries;
+        CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
+          FROM range(1, 4) a(o), (VALUES (2008), (2012)) b(y);
         CREATE TABLE survey_inconsistent_numbers AS
           SELECT '2-2014' AS eavs_row_id, 'turnout_tot' AS question, 'office' AS level,
             2014 AS "Year", '01001' AS place_id
@@ -518,9 +528,27 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
         FROM ({sql}) ORDER BY 1""").fetchall()
     evidence = "The office's 6 other surveys with a usable number have 1,001."
+    died = "voters off its list because they died. In the two years before, about"
+    bureau = "people died there, by the Census Bureau's estimates."
     assert listed == [
+        (
+            "office|1-2010|remov_death",
+            500,
+            None,
+            None,
+            "far_from_deaths",
+            f"The office took 500 {died} 200 {bureau}",
+        ),
         ("office|1-2012|turnout_tot", 50000, 1001, 6, "far_from_other_surveys", evidence),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
+        (
+            "office|3-2012|remov_death",
+            5,
+            None,
+            None,
+            "far_from_deaths",
+            f"The office took 5 {died} 210 {bureau}",
+        ),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
     ]
@@ -564,3 +592,35 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
             f"SELECT {columns} FROM ({sql(f'transparency_scorecard_{table}')})"
         ).fetchone()
         assert counts == (1, len(questions) - 1), table
+
+
+def test_a_cost_per_ballot_is_empty_where_the_study_took_a_wrong_number_of_ballots() -> None:
+    con = answer_tables(
+        [
+            {"place": place, "regist_tot": 1000, "turnout_tot": 400}
+            for place in ("01001", "01003", "01005", "01007")
+        ]
+    )
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", canonical_geo_id,
+        level, action, columns, correct_value) VALUES
+      (2022, 'AL', '01003', '01003', 'row', 'set', 'turnout_tot', 700),
+      (2022, 'AL', '01005', '01005', 'row', 'blank', 'turnout_tot', NULL)""")
+    con.execute(f"CREATE OR REPLACE TABLE jurisdictions AS {answer_sql('jurisdictions')}")
+    con.execute("""
+      CREATE TABLE county_totals AS SELECT "Year", "State_Abbr", county_fips_2022, regist_tot AS eavs_regist_tot,
+        unless(regexp_like('turnout_tot', wrong_county), turnout_tot) AS eavs_turnout_tot FROM jurisdictions;
+      CREATE TABLE county_errors AS SELECT "Year", "State_Abbr", county_fips_2022, false AS turnout_error FROM jurisdictions;
+      CREATE TABLE state_errors AS SELECT DISTINCT "Year", "State_Abbr", false AS turnout_error FROM jurisdictions;
+      CREATE TABLE mohr_mit_opcap ("Year" INTEGER, county_fips_2022 VARCHAR, operating_total DOUBLE, capital_total DOUBLE);
+      -- The study covers a quarter of the last county.
+      CREATE TABLE mohr_general_finance AS SELECT 2022 AS "Year", place AS county_fips_2022, 8000.0 AS total_expenditure,
+        ballots AS ballots_cast, voters AS registered_voters, NULL AS cost_per_ballot, NULL AS cost_per_registered_voter
+      FROM (VALUES ('01001', 400, 1000), ('01003', 400, 1000), ('01005', 400, 1000), ('01007', 100, 250)) s(place, ballots, voters)""")
+    costs = con.sql(f"""SELECT county_fips_2022, mohr_is_partial_county, mohr_cost_per_ballot, mohr_cost_per_registered_voter
+      FROM ({answer_sql("election_costs_study")}) ORDER BY 1""")
+    assert costs.fetchall() == [
+        ("01001", False, 20, 8),
+        ("01003", False, None, 8),
+        ("01005", False, None, 8),
+        ("01007", True, None, None),
+    ]

@@ -68,6 +68,19 @@ def test_each_known_error_is_filled_in():
         assert set(row["marks"].split(";")) - {""} <= MARKS, row["erratum_id"]
 
 
+def test_each_marked_question_is_listed_as_inconsistent():
+    """`survey_inconsistent_numbers` promises every marked number. It reads the questions that sources.json names."""
+    sources = json.loads((ROOT / "answers" / "sources.json").read_text())
+    listed = {*sources["timeseries"]["columns"], *sources["timeseries_details"]["columns"]}
+    marked = {
+        name
+        for row in read("corrections.csv")
+        for name in row["columns"].split(";")
+        if "*" not in name
+    }
+    assert not marked - listed
+
+
 def test_each_correction_belongs_to_a_known_error():
     errors = {row["erratum_id"]: row for row in read("upstream_errata.csv")}
     for row in read("corrections.csv"):

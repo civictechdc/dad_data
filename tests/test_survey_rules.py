@@ -69,7 +69,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == 13 and not report["unmapped_count"]
+    assert report["rules_checked"] == 14 and not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
@@ -98,6 +98,11 @@ ONE = "WHERE eavs_row_id = '010032014'"
         (
             "UPDATE survey_counts SET ballots = 5700 WHERE eavs_row_id = '010032022'",
             "ballots_match_midterm",
+        ),
+        # Every county a little too high, so that none stands out alone.
+        (
+            'UPDATE survey_counts SET ballots = 7400 WHERE "Year" = 2020',
+            "state_ballots_match_votes",
         ),
         (
             "UPDATE survey_counts SET ballots = 10000 WHERE eavs_row_id = '010032016'",
@@ -155,7 +160,9 @@ def test_a_county_missing_from_the_vote_file_is_found(tmp_path, race, year):
 
 def test_a_state_where_many_skip_the_race_is_left_alone(tmp_path):
     # Every county has a fifth more ballots than votes, as where nobody ran against the senator.
-    assert broken_rules(tmp_path, "UPDATE midterm_votes SET votes = 4200") == {}
+    # The state as a whole needs a reason, and no county does.
+    found = broken_rules(tmp_path, "UPDATE midterm_votes SET votes = 4200")
+    assert list(found) == ["survey_places.state_ballots_match_votes"]
 
 
 def test_a_change_that_the_whole_state_shares_is_left_alone(tmp_path):

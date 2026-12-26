@@ -197,6 +197,11 @@ readings AS (
   WHERE (3 * who_counts.only_active >= 2 * who_counts.offices AND registered.number = registered.all_voters)
     OR (3 * who_counts.with_inactive >= 2 * who_counts.offices AND registered.number = registered.active)
   UNION ALL
+  -- Voters by mail filed a second time under elections by mail alone: with both, the ways of voting are more than all voters, and with one they fit.
+  SELECT eavs_row_id, 'voters_twice', 'turnout_allmail', all_mail, by_mail
+  FROM ways WHERE all_mail >= 20 AND by_mail >= 20 AND added - ballots >= 20 AND 20 * added >= 21 * ballots
+    AND 20 * abs(ballots - (added - least(all_mail, by_mail))) <= ballots + 400
+  UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL
   -- The total filed as one of its parts, next to other parts.

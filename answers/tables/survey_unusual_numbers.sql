@@ -2,6 +2,8 @@
 -- A number that is marked as inconsistent or read as no answer isn't here, and neither is one that another answer
 -- of the same office contradicts, even if the lists of errors don't have it yet. `doubtful_numbers` adds those that
 -- were read one by one, where we can't tell which of two answers is wrong.
+-- Voters taken off the list because they died are compared with the people who died in the county. That is no proof
+-- either: an office can catch up on several years at once, or file these voters under another reason.
 WITH cells AS (
   SELECT j.eavs_row_id, j."Year", j."State_Abbr", t."FIPSCode" AS office_code, t."Jurisdiction_Name" AS place_name, j.canonical_geo_id AS place_id, j.turnout_allmail,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
@@ -61,6 +63,25 @@ WITH cells AS (
     AND (j.number >= 5 * j.usual_number OR 5 * j.number <= j.usual_number)
   -- An office that filed its voters under the question for elections by mail has few left for the other two.
     AND NOT (j.below = 1 AND j.question IN ('turnout_mail', 'turnout_ed') AND coalesce(j.turnout_allmail, 0) > 0)
+), died AS (
+  -- The two years before the election stand for the time since the last survey. The Bureau has no count by county for 2010, so the years around it do.
+  SELECT county_fips, "Year", 2 * deaths AS people FROM county_deaths
+  UNION ALL
+  SELECT county_fips, 2010, sum(deaths) FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
+), counties AS (
+  -- The office must be the only one of its county.
+  SELECT "Year", county_fips_2022, max(eavs_row_id) AS eavs_row_id, max(CASE WHEN "Year" >= 2022 THEN county_fips_2022 ELSE county_fips_2020 END) AS county_fips
+  FROM jurisdictions GROUP BY "Year", county_fips_2022 HAVING count(*) = 1
+), deaths AS (
+  -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
+  SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, j.remov_death AS number,
+         'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
+           || with_commas(CAST(died.people AS BIGINT)) || ' people died there, by the Census Bureau''s estimates.' AS evidence
+  FROM jurisdictions j
+  JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+  JOIN counties ON counties.eavs_row_id = j.eavs_row_id
+  JOIN died ON died.county_fips = counties.county_fips AND died."Year" = j."Year"
+  WHERE (j.remov_death > 2 * died.people + 20 OR (died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
 ), totals AS (
   -- `apart`: the parts don't overlap, so their sum can't be above the total either.
   SELECT * FROM (VALUES
@@ -156,6 +177,13 @@ WITH cells AS (
     SELECT 1 FROM contradicted c
     WHERE c.eavs_row_id = j.eavs_row_id AND (c.total = j.question OR regexp_like(j.question, c.parts))
   )
+), by_rule AS (
+  SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
+         coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,
+         coalesce(d.number, f.number) AS number, f.usual_number, f.lowest_other, f.highest_other, f.other_surveys,
+         CASE WHEN d.question IS NULL THEN 'far_from_other_surveys' ELSE 'far_from_deaths' END AS reason, concat_ws(' ', d.evidence, f.evidence) AS evidence
+  FROM found f
+  FULL JOIN deaths d ON d.eavs_row_id = f.eavs_row_id AND d.question = f.question
 ), checked AS (
   -- Numbers that a person or an AI model read one by one, and couldn't settle. A line without an office is a state's total.
   SELECT CASE WHEN d.eavs_row_id IS NULL THEN 'state' ELSE 'office' END AS level, d.eavs_row_id, d.question,
@@ -170,9 +198,9 @@ WITH cells AS (
          coalesce(c."Year", f."Year") AS "Year", coalesce(c."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(c.place_id, f.place_id) AS place_id,
          coalesce(c.place_name, f.place_name) AS place_name, coalesce(c.number, f.number) AS number,
          f.usual_number, f.lowest_other, f.highest_other, f.other_surveys,
-         CASE WHEN c.question IS NULL THEN 'far_from_other_surveys' ELSE 'checked_one_by_one' END AS reason,
+         CASE WHEN c.question IS NULL THEN f.reason ELSE 'checked_one_by_one' END AS reason,
          coalesce(c.unusual, f.evidence) AS evidence
-  FROM found f
+  FROM by_rule f
   FULL JOIN checked c ON c.eavs_row_id = f.eavs_row_id AND c.question = f.question
 )
 SELECT concat_ws('|', l.level, coalesce(l.eavs_row_id, concat_ws('|', l."Year", l.place_id)), l.question) AS number_id, l.*
