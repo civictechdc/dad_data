@@ -4,11 +4,12 @@
 import { countyPath, townPath } from '../places.js';
 import { UNUSUAL } from '../inconsistent.js';
 import { COUNT_OF, label, officeRow, SITE_QUESTIONS, type Row } from './changed-numbers.js';
+import { comparedFiles } from './compared.js';
 import type { CoreStore, CountyYearRecord } from './core-store.js';
-import { isRateKey, kindOf, RATES, type Count, type Office } from './offices.js';
+import { isRateKey, kindOf, RATES, surveyNumber, type Count, type Office } from './offices.js';
 import { listOf, wrongInState } from './held-back.js';
 import { loadOptionalParquetTable } from './sources.js';
-import type { StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
+import type { ComparedFile, InconsistentNumber, StateMeasureCompare, UnusualNumbers, VcuJurisdictionRow } from './types.js';
 
 interface Unusual {
   count: Count;
@@ -69,7 +70,19 @@ const say = (n: number) => n.toLocaleString('en-US');
 export const ofOffice = (all: Map<string, Unusual[]>, office: Office) =>
   (all.get(office.surveyRow) ?? []).filter((u) => office[u.count] === u.number && !office.held.has(kindOf(u.count)));
 
-export function describe(found: Unusual[], name: string): UnusualNumbers | null {
+/** The office's number in each of its other surveys, leaving out those that are marked as inconsistent. */
+function otherYears(store: CoreStore, office: Office, count: Count, path: string): NonNullable<InconsistentNumber['years']> {
+  return [...store.availableYears]
+    .sort((a, b) => a - b)
+    .filter((year) => year !== office.year)
+    .flatMap((year) => {
+      const then = store.officesByStateYear.get(`${year}:${office.stateAbbr}`)?.find((o) => o.code === office.code && (o.code !== o.countyFips || o.name === office.name));
+      const number = then && !then.held.has(kindOf(count)) ? surveyNumber(then, count) : null;
+      return number === null ? [] : [{ year, value: say(number), path: `${path}?year=${year}` }];
+    });
+}
+
+export function describe(found: Unusual[], name: string, files: ComparedFile[] = [], yearsOf?: (count: Count) => InconsistentNumber['years']): UnusualNumbers | null {
   if (!found.length) return null;
   const one = found.length === 1;
   // Next to a number with a range, one without would look as if we had nothing to compare it with.
@@ -80,6 +93,7 @@ export function describe(found: Unusual[], name: string): UnusualNumbers | null 
     numbers: found.map((u) => ({
       label: label(u.count),
       filed: say(u.number),
+      ...(yearsOf && { years: yearsOf(u.count) }),
       others: u.others
         ? [{ label: `In its ${u.others.surveys} other surveys`, value: u.others.lowest === u.others.highest ? say(u.others.lowest) : `${say(u.others.lowest)} to ${say(u.others.highest)}` }]
         : mixed
@@ -88,10 +102,11 @@ export function describe(found: Unusual[], name: string): UnusualNumbers | null 
     })),
     reasons: found.flatMap((u) => (u.why ? [`${label(u.count)}: ${u.why}`] : [])),
     places: [],
+    files,
   };
 }
 
-function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[], name: string, pathOf: (o: Office) => string | null): UnusualNumbers | null {
+function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[], name: string, files: ComparedFile[], pathOf: (o: Office) => string | null): UnusualNumbers | null {
   const places = offices.flatMap((o) => {
     const found = ofOffice(all, o);
     return found.length ? [{ name: o.name, path: pathOf(o), numbers: found.map((u) => label(u.count)).join(', ') }] : [];
@@ -104,6 +119,7 @@ function describeOffices(all: Map<string, Unusual[]>, offices: readonly Office[]
     numbers: [],
     reasons: [],
     places: places.sort((a, b) => a.name.localeCompare(b.name)),
+    files,
   };
 }
 
@@ -112,15 +128,17 @@ const townsOf = (store: CoreStore, year: number, stateAbbr: string) =>
 
 export async function unusualInTown(store: CoreStore, town: VcuJurisdictionRow): Promise<UnusualNumbers | null> {
   const office = store.officeOfTown.get(town);
-  return office ? describe(ofOffice(await loadUnusual(town.year), office), town.jurisdictionName) : null;
+  return office ? describe(ofOffice(await loadUnusual(town.year), office), town.jurisdictionName, comparedFiles(store.catalog, town.year, [], '', [office]), (count) =>
+    otherYears(store, office, count, townPath(town.stateAbbr, town.canonicalGeoId))) : null;
 }
 
 export async function unusualInCounty(store: CoreStore, county: CountyYearRecord): Promise<UnusualNumbers | null> {
   const offices = (store.officesByStateYear.get(`${county.year}:${county.stateAbbr}`) ?? []).filter((o) => o.countyFips === county.fips);
   const all = await loadUnusual(county.year);
-  if (offices.length === 1) return describe(ofOffice(all, offices[0]!), county.countyName);
+  const files = comparedFiles(store.catalog, county.year, [], '', offices);
+  if (offices.length === 1) return describe(ofOffice(all, offices[0]!), county.countyName, files, (count) => otherYears(store, offices[0]!, count, countyPath(county.stateAbbr, county.fips)));
   const towns = townsOf(store, county.year, county.stateAbbr);
-  return describeOffices(all, offices, county.countyName, (o) => (towns.has(o) ? townPath(o.stateAbbr, towns.get(o)!.canonicalGeoId) : null));
+  return describeOffices(all, offices, county.countyName, files, (o) => (towns.has(o) ? townPath(o.stateAbbr, towns.get(o)!.canonicalGeoId) : null));
 }
 
 export async function unusualInState(store: CoreStore, stateAbbr: string, stateName: string, year: number): Promise<{ offices: UnusualNumbers | null; total: UnusualNumbers | null }> {
@@ -128,9 +146,11 @@ export async function unusualInState(store: CoreStore, stateAbbr: string, stateN
   const pathOf = (o: Office) => (towns.has(o) ? townPath(stateAbbr, towns.get(o)!.canonicalGeoId) : o.countyFips && store.countyYearMap.has(`${year}:${o.countyFips}`) ? countyPath(stateAbbr, o.countyFips) : null);
   const all = await loadUnusual(year);
   const wrong = wrongInState(year, stateAbbr);
+  const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
+  const files = comparedFiles(store.catalog, year, [], '', offices);
   const own = (all.get(stateRow(stateAbbr)) ?? []).filter((u) => !wrong.has(kindOf(u.count)));
   return {
-    offices: describeOffices(all, store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], stateName, pathOf),
-    total: describe(own, `the offices in ${stateName} together`),
+    offices: describeOffices(all, offices, stateName, files, pathOf),
+    total: describe(own, `the offices in ${stateName} together`, files),
   };
 }

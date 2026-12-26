@@ -342,7 +342,7 @@ export function heldBackForState(
   /** Totals where nothing shows which offices sent the wrong numbers. */
   unknown: ReadonlySet<HeldCount>,
   lookUp: FiledLookup,
-): Omit<HeldBack, 'erratumIds'> | null {
+): HeldBack | null {
   const rules = rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong);
   const wrong = new Set(rules.flatMap((r) => r.counts));
   const all = (['registered', 'removed', 'ballots'] as const).filter((count) => wrong.has(count));
@@ -356,6 +356,7 @@ export function heldBackForState(
   const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
   const filed = lookUp(all);
   return {
+    erratumIds: [...new Set(rules.filter((r) => r.counts.some((c) => (all as readonly HeldCount[]).includes(c))).map((r) => r.erratumId))],
     counts: all,
     filed,
     ...(replaced.length && { official }),

@@ -6,6 +6,7 @@ import checkTestsCsv from '../../../answers/assets/check_tests.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
 import certifiedCsv from '../data/fec_president.csv?raw';
+import surveyFilesCsv from '../data/survey_files.csv?raw';
 import errataCsv from '../../../answers/assets/upstream_errata.csv?raw';
 import feeds from '../data/feeds.json';
 import { parseCsv } from '../csv-parse';
@@ -27,6 +28,7 @@ export const loadZipPlaces = async (): Promise<Array<Record<string, string>>> =>
 };
 export const loadCountyDistricts = () => parseCsv(countyDistrictsCsv);
 export const loadCertifiedResults = () => parseCsv(certifiedCsv);
+export const loadSurveyFiles = () => parseCsv(surveyFilesCsv);
 export const loadCheckTests = () => parseCsv(checkTestsCsv);
 export const loadEricTimeline = () => parseCsv(ericCsv);
 
