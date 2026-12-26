@@ -5,10 +5,21 @@ from __future__ import annotations
 import gzip
 import inspect
 import json
+from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
 
+from r2_silver_intake.cli import _runner_common
+from r2_silver_intake.cli.normalize_r2_private_enclave import (
+    _decode_private_text_bytes,
+    _duckdb_private_csv_to_parquet,
+    _probe_text_stream_encoding,
+    _read_small_delimited_private,
+    _transcode_delimited_strict_to_rfc4180_csv,
+    _transcode_stream_to_utf8_file,
+)
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     assert_cvr_source_allowed,
@@ -85,6 +96,11 @@ def test_decode_text_bytes_utf16_isolated_bcp_nulls_and_negative_controls() -> N
     assert (packed_block_text[:8192].count("\x00") / len(packed_block_text[:8192])) < 0.01
     with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
         decode_text_bytes(packed_block_text.encode("utf-16"))
+
+    # Negative control 2b: UTF-16 with isolated NUL in probe AND late "\x00\x00\x00\x00" past 8192!
+    late_packed_block = "A\t\x00\tB\n" + ("X" * 9000) + "\x00\x00\x00\x00"
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        decode_text_bytes(late_packed_block.encode("utf-16"))
 
     # Negative control 3: Non-UTF-16 (UTF-8 / cp1252) with >=1% NULs MUST stay strictly fail-closed!
     with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
@@ -456,3 +472,194 @@ def test_parse_wy_dem_ballots_json_signature_aggregation_and_conservation() -> N
     # Malformed / missing ballots list fails closed
     with pytest.raises(ValueError, match="wy_dem_ballots_json_missing_ballots_list"):
         parse_wy_dem_ballots_json(b'{"records": []}', source_r2_key=r2_key)
+
+
+# ---------------------------------------------------------------------------
+# 5. normalize_r2_private_enclave: UTF-16 NUL guards, Fallback 2 & TSV hardening
+# ---------------------------------------------------------------------------
+
+
+def test_private_enclave_utf16_null_guards_probe_and_stream_transcode(tmp_path: Path) -> None:
+    """Enclave text decoding & streaming transcode enforce <=5% NUL cap and full-stream blocks."""
+    # 1. _decode_private_text_bytes rejects 25% UTF-16 NUL density (same cap as io_utils).
+    dense_utf16 = ("A\t\x00\tB\t\x00\tC\t\x00\n" * 50).encode("utf-16")
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _decode_private_text_bytes(dense_utf16)
+
+    # 2. _decode_private_text_bytes rejects late "\x00\x00\x00\x00" past char 8192.
+    late_packed = ("A\t\x00\tB\n" + ("X" * 9000) + "\x00\x00\x00\x00").encode("utf-16")
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _decode_private_text_bytes(late_packed)
+
+    # 3. _probe_text_stream_encoding preserves utf-16-le/be and detects BOM-less UTF-16 under hint.
+    valid_text = "county\tprecinct\tstatus\n" + ("WAKE\t\x00\t" + ("A" * 60) + "\n") * 40
+    bomless_le = tmp_path / "bomless_le.txt"
+    bomless_le.write_bytes(valid_text.encode("utf-16-le"))
+    bomless_be = tmp_path / "bomless_be.txt"
+    bomless_be.write_bytes(valid_text.encode("utf-16-be"))
+
+    assert _probe_text_stream_encoding(bomless_le, hint_encoding="utf-16") == (
+        "utf-16-le",
+        True,
+        False,
+        False,
+    )
+    assert _probe_text_stream_encoding(bomless_le, hint_encoding="utf-16-le") == (
+        "utf-16-le",
+        True,
+        False,
+        False,
+    )
+    assert _probe_text_stream_encoding(bomless_be, hint_encoding="utf-16") == (
+        "utf-16-be",
+        True,
+        False,
+        False,
+    )
+    assert _probe_text_stream_encoding(bomless_be, hint_encoding="utf-16-be") == (
+        "utf-16-be",
+        True,
+        False,
+        False,
+    )
+
+    # Valid BOM-less UTF-16 with ~1.5% isolated NULs transcodes cleanly to UTF-8 without NULs.
+    out_ok = tmp_path / "ok.utf8.txt"
+    _transcode_stream_to_utf8_file(
+        bomless_le, out_ok, encoding="utf-16-le", is_gz=False, is_bz2=False
+    )
+    transcoded_txt = out_ok.read_text(encoding="utf-8")
+    assert "\x00" not in transcoded_txt
+    assert transcoded_txt.startswith("county\tprecinct\tstatus\n")
+
+    # 4. _transcode_stream_to_utf8_file rejects 25% UTF-16 NUL density and cleans output file.
+    dense_path = tmp_path / "dense_u16.txt"
+    dense_path.write_bytes(dense_utf16)
+    out_dense = tmp_path / "dense_out.txt"
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            dense_path, out_dense, encoding="utf-16", is_gz=False, is_bz2=False
+        )
+    assert not out_dense.exists()
+
+    # 5. _transcode_stream_to_utf8_file rejects cross-chunk "\x00\x00\x00\x00" (spanning 1 MiB)!
+    boundary_text = ("A" * ((1 << 20) - 2)) + "\x00\x00\x00\x00" + ("B" * 100)
+    boundary_path = tmp_path / "cross_chunk_u16.txt"
+    boundary_path.write_bytes(boundary_text.encode("utf-16"))
+    out_boundary = tmp_path / "boundary_out.txt"
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            boundary_path, out_boundary, encoding="utf-16", is_gz=False, is_bz2=False
+        )
+    assert not out_boundary.exists()
+
+
+def test_private_enclave_fallback2_bad_rows_accounting_and_tsv_sentinel_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback 2 preserves _n_bad & honors delimiter/has_header; TSV hardens sentinels/dups."""
+    # 1. _transcode_delimited_strict_to_rfc4180_csv honors delimiter + has_header=False + bad_rows.
+    pipe_path = tmp_path / "headerless.psv"
+    pipe_path.write_text(
+        "AL|100|200\nAK|150|250\nBAD_SHORT_ROW|999\nAZ|300|400\n",
+        encoding="utf-8",
+    )
+    rfc_out = tmp_path / "headerless_rfc.csv"
+    eff_hdr, data_rows, bad_rows = _transcode_delimited_strict_to_rfc4180_csv(
+        pipe_path,
+        rfc_out,
+        delimiter="|",
+        has_header=False,
+        skip_rows=0,
+        bad_rows_allowed=1,
+    )
+    assert eff_hdr is False
+    assert data_rows == 3
+    assert bad_rows == 1
+
+    # 2. _duckdb_private_csv_to_parquet Fallback 2 adds _n_bad back into CsvStreamResult.
+    import r2_silver_intake.cli.normalize_r2_private_enclave as npe
+    from r2_silver_intake.intake.overrides import IntakeOverride
+
+    test_key = "raw/private/test_fb2_bad_row.tsv"
+    tsv_path = tmp_path / "fb2_input.tsv"
+    tsv_path.write_text(
+        'county\tname\tvotes\nWake\tO"Brien\t10\nBAD_RAGGED\tONLY_TWO\nDurham\tSmith\t20\n',
+        encoding="utf-8",
+    )
+    ov = IntakeOverride(
+        match_r2_key=test_key,
+        delimiter="\t",
+        has_header=True,
+        bad_rows_allowed=1,
+        reason="test fallback2 conservation",
+    )
+    monkeypatch.setattr(npe, "resolve_override", lambda rk: ov if rk == test_key else None)
+    monkeypatch.setattr(
+        _runner_common, "resolve_override", lambda rk: ov if rk == test_key else None
+    )
+
+    real_duckdb_stream = npe.duckdb_stream_csv_to_parquet
+    call_count = 0
+
+    def _fail_until_rfc(
+        src: Path, *args: object, **kwargs: object
+    ) -> _runner_common.CsvStreamResult:
+        nonlocal call_count
+        call_count += 1
+        if ".strict_rfc4180_" not in src.name:
+            raise RuntimeError("simulated_duckdb_quote_error")
+        return real_duckdb_stream(src, *args, **kwargs)  # type: ignore[arg-type]
+
+    out_pq = tmp_path / "fb2_out.parquet"
+    with patch.object(npe, "duckdb_stream_csv_to_parquet", side_effect=_fail_until_rfc):
+        res = _duckdb_private_csv_to_parquet(
+            tsv_path,
+            out_pq,
+            source_r2_key=test_key,
+            source_sha256="c" * 64,
+            delimiter="\t",
+            has_header=True,
+            tmp_root=tmp_path,
+        )
+    assert call_count >= 2
+    assert res.silver_rows == 2
+    assert res.bad_rows == 1
+    assert res.raw_rows == 3
+    assert res.bad_rows_allowed == 1
+
+    # 3. _read_small_delimited_private re-raises sentinel errors BEFORE TSV fallback.
+    html_with_tabs = b"<!DOCTYPE html>\n<html>\t<body>\tnot tabular\t</body></html>\n"
+    with pytest.raises(ValueError, match="non_tabular_prose_or_html"):
+        _read_small_delimited_private(html_with_tabs, delimiter="\t")
+
+    with (
+        patch.object(
+            npe,
+            "read_delimited_text_checked",
+            side_effect=ValueError("multirow_or_cvr_header"),
+        ),
+        pytest.raises(ValueError, match="multirow_or_cvr_header"),
+    ):
+        _read_small_delimited_private(b"a\tb\tc\n1\t2\t3\n", delimiter="\t")
+
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _read_small_delimited_private(b"a\t\x00\x00\x00\x00\tb\n1\t2\t3\n", delimiter="\t")
+
+    # 4. _read_small_delimited_private TSV fallback deduplicates duplicate/blank headers.
+    dup_hdr_tsv = (
+        'county\tvotes\tvotes\t\t\nWake\t10\t"20\t30\t40\nDurham\t11\t21\t31\t41\n'
+    ).encode("utf-8")
+    with patch.object(
+        npe,
+        "read_delimited_text_checked",
+        side_effect=ValueError("simulated_quote_failure"),
+    ):
+        df_dup, stats_dup = _read_small_delimited_private(
+            dup_hdr_tsv, delimiter="\t", return_stats=True
+        )
+    assert len(df_dup) == 2
+    assert len(df_dup.columns) == len(set(df_dup.columns)) == 5
+    assert stats_dup["bad_rows"] == 0
+    assert stats_dup["raw_rows"] == 2

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -115,6 +115,26 @@ MIN_WAVE4C_FREE_DISK_GIB: float = 25.0
 _LARGE_JSON_TAB_SPLIT_BYTES: int = 32 * 1024 * 1024
 _EXCLUDED_PHASE_A_VENDORS: frozenset[str] = frozenset({"enhancedvoting_json", "az_cdn_json"})
 _PHASE_A_ELIGIBLE_ROUTES: frozenset[str] = frozenset({"json_enr", "json_tabular"})
+_REMAPPABLE_QUARANTINE_ROUTES: frozenset[str] = frozenset(
+    {
+        "quarantine_mislabel",
+        "quarantine_remap_state",
+        "quarantine_remap_county",
+        "quarantine_remap_cycle",
+    }
+)
+_JSON_REMAP_ROUTES: frozenset[str] = frozenset({"json_enr", "json_tabular", "geojson"})
+_JSON_CANDIDATE_EXTS: tuple[str, ...] = (
+    ".json",
+    ".json.gz",
+    ".geojson",
+    ".geojson.gz",
+    ".jsonl",
+    ".jsonl.gz",
+    ".ndjson",
+    ".ndjson.gz",
+)
+_JSON_CANDIDATE_FORMATS: frozenset[str] = frozenset({"json", "geojson", "jsonl", "ndjson"})
 _HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "ocr", "empty_or_corrupt", "probe_error")
 _STRIP_EXT_RE = re.compile(
     r"\.(?:tar\.gz|geojson\.gz|esri\.json\.gz|jsonl\.gz|ndjson\.gz|json\.gz|csv\.gz|"
@@ -161,8 +181,9 @@ def _remap_extra_meta(remap_dir: RemapDirective | None) -> dict[str, Any]:
     if remap_dir is None:
         return {}
     meta: dict[str, Any] = {
+        "r2_key": remap_dir.r2_key,
         "remapped_from_r2_key": remap_dir.remapped_from_r2_key or remap_dir.r2_key,
-        "remap_reason": remap_dir.reason or "s1_override_remap",
+        "remap_reason": (remap_dir.reason or "").strip() or "s1_override_remap",
     }
     if remap_dir.remap_state:
         meta["remap_state"] = remap_dir.remap_state
@@ -170,7 +191,80 @@ def _remap_extra_meta(remap_dir: RemapDirective | None) -> dict[str, Any]:
         meta["remap_county"] = remap_dir.remap_county
     if remap_dir.remap_cycle:
         meta["remap_cycle"] = remap_dir.remap_cycle
+    if remap_dir.remap_route:
+        meta["remap_route"] = remap_dir.remap_route
     return meta
+
+
+def _collect_remap_extra_meta(
+    remaps: Sequence[RemapDirective | Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Build Gate-2-compliant ``remapped_from_r2_key`` / ``remap_reason`` / ``remapped_inputs``."""
+    deduped: dict[str, dict[str, Any]] = {}
+    for item in remaps:
+        entry = (
+            _remap_extra_meta(item)
+            if isinstance(item, RemapDirective)
+            else {k: v for k, v in item.items() if v is not None and v != ""}
+        )
+        src_key = str(entry.get("remapped_from_r2_key") or entry.get("r2_key") or "").strip()
+        if not src_key:
+            continue
+        reason = str(entry.get("remap_reason") or "").strip() or f"S1 override remap for {src_key}"
+        norm_entry: dict[str, Any] = {
+            "r2_key": str(entry.get("r2_key") or src_key),
+            "remapped_from_r2_key": src_key,
+            "remap_reason": reason,
+        }
+        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
+            if entry.get(k):
+                norm_entry[k] = entry[k]
+        deduped[src_key] = norm_entry
+    if not deduped:
+        return {}
+    entries = [deduped[k] for k in sorted(deduped)]
+    if len(entries) == 1:
+        only = entries[0]
+        meta: dict[str, Any] = {
+            "remapped_from_r2_key": only["remapped_from_r2_key"],
+            "remap_reason": only["remap_reason"],
+            "remapped_inputs": entries,
+        }
+        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
+            if k in only:
+                meta[k] = only[k]
+        return meta
+    return {
+        "remapped_from_r2_key": "; ".join(e["remapped_from_r2_key"] for e in entries),
+        "remap_reason": "; ".join(
+            f"{e['remapped_from_r2_key']}: {e['remap_reason']}" for e in entries
+        ),
+        "remapped_inputs": entries,
+    }
+
+
+def _is_phase_a_candidate_row(row: Mapping[str, Any]) -> bool:
+    """Select Phase A catalog rows, including S1-remapped JSON/GeoJSON quarantine routes."""
+    if str(row.get("vendor_hint") or "") in _EXCLUDED_PHASE_A_VENDORS:
+        return False
+    route = str(row.get("route") or "")
+    if route in _PHASE_A_ELIGIBLE_ROUTES:
+        return True
+    if route not in _REMAPPABLE_QUARANTINE_ROUTES:
+        return False
+    rk = str(row.get("r2_key") or "")
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    if q_entry is not None or remap_dir is None:
+        return False
+    if remap_dir.remap_route and remap_dir.remap_route not in _JSON_REMAP_ROUTES:
+        return False
+    rk_low = rk.lower()
+    fmt = str(row.get("detected_format") or "").strip().lower()
+    return (
+        remap_dir.remap_route in _JSON_REMAP_ROUTES
+        or rk_low.endswith(_JSON_CANDIDATE_EXTS)
+        or fmt in _JSON_CANDIDATE_FORMATS
+    )
 
 
 def _check_phase_a_admissible(
@@ -197,7 +291,7 @@ def _check_phase_a_admissible(
     if not pii_ok:
         return False, pii_reason, None
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
-        if not (remap_dir is not None and route == "quarantine_mislabel"):
+        if not (remap_dir is not None and route in _REMAPPABLE_QUARANTINE_ROUTES):
             return False, route, None
     if q_reason:
         if remap_dir is None or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
@@ -865,9 +959,7 @@ def run_phase_a_json_structured(
                 "vendors": sorted(set(combined_enr["vendor"].astype(str))),
             }
             if enr_remaps:
-                enr_extra_meta.update(_remap_extra_meta(enr_remaps[0]))
-                if len(enr_remaps) > 1:
-                    enr_extra_meta["remapped_inputs"] = [_remap_extra_meta(rd) for rd in enr_remaps]
+                enr_extra_meta.update(_collect_remap_extra_meta(enr_remaps))
             out_enr.parent.mkdir(parents=True, exist_ok=True)
             pq_path, rec_path = write_silver_parquet(
                 combined_enr,
@@ -932,9 +1024,7 @@ def run_phase_a_json_structured(
             "pii_safe_column_renames": c_renames,
         }
         if c_remaps:
-            c_extra_meta.update(c_remaps[0])
-            if len(c_remaps) > 1:
-                c_extra_meta["remapped_inputs"] = c_remaps
+            c_extra_meta.update(_collect_remap_extra_meta(c_remaps))
         if c_exceeded:
             c_extra_meta["exceeded_transfer_limit"] = True
         if c_gaps:
@@ -1667,12 +1757,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     phase_reports: dict[str, Any] = {}
 
     if "a" in selected_phases:
-        phase_a_rows = [
-            r
-            for r in records
-            if str(r.get("route") or "") in _PHASE_A_ELIGIBLE_ROUTES
-            and str(r.get("vendor_hint") or "") not in _EXCLUDED_PHASE_A_VENDORS
-        ]
+        phase_a_rows = [r for r in records if _is_phase_a_candidate_row(r)]
         if args.limit > 0:
             phase_a_rows = phase_a_rows[: args.limit]
         phase_reports["phase_a_json_structured"] = run_phase_a_json_structured(

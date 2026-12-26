@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import inspect
+import io
 import json
 from pathlib import Path
 import re
@@ -113,7 +114,11 @@ from r2_silver_intake.intake.oracle import (
     extract_election_years,
     lookup_mirror_quarantine_or_remap,
 )
-from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
+from r2_silver_intake.intake.pii_policy import (
+    check_catalog_record_pii_gate,
+    classify_pii_columns,
+    sanitize_dataframe_for_silver,
+)
 from r2_silver_intake.intake.registry import canonical_header_sig
 from r2_silver_intake.intake.schema_probe import sanitize_preview_text
 from r2_silver_intake.intake.writers import write_silver_parquet
@@ -123,6 +128,18 @@ ALL_ARCHIVE_KINDS: tuple[str, ...] = ("zip", "xz", "gpkg", "bz2", "ky_tar")
 UNMAPPED_TARGET_EXTS: frozenset[str] = frozenset({".zip", ".xz", ".gpkg.gz", ".bz2"})
 MIN_ARCHIVE_FREE_DISK_GIB: float = 25.0
 _HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "ocr", "empty_or_corrupt", "probe_error")
+_REMAPPABLE_QUARANTINE_ROUTES: frozenset[str] = frozenset(
+    {
+        "quarantine_mislabel",
+        "quarantine_remap_state",
+        "quarantine_remap_county",
+        "quarantine_remap_cycle",
+    }
+)
+_WY_ARCHIVE_KEY_RE = re.compile(
+    r"(?:^|/)(?:wy|wyoming)(?:/|$)|(?:^|[/_-])wy(?:[_-]|$)|wyoming",
+    re.IGNORECASE,
+)
 _REMAP_YEAR_RE = re.compile(r"(20(?:0\d|1\d|2\d|30))")
 
 _VALID_TABULAR_ARCHIVE_KINDS: frozenset[str] = frozenset(
@@ -244,11 +261,7 @@ def _looks_like_wy_dem_ballots_json(raw_bytes: bytes) -> bool:
     if not isinstance(ballots, list) or not ballots:
         return False
     first = ballots[0]
-    return (
-        isinstance(first, dict)
-        and "votes" in first
-        and isinstance(first.get("votes"), list)
-    )
+    return isinstance(first, dict) and "votes" in first and isinstance(first.get("votes"), list)
 
 
 def _call_wy_dem_ballots_parser(
@@ -274,76 +287,127 @@ def _call_wy_dem_ballots_parser(
     return parser_fn(raw_bytes, **kwargs)
 
 
+def _is_wy_dem_archive_key(r2_key: str) -> bool:
+    """Return True only when ``r2_key`` explicitly identifies a Wyoming RCV archive."""
+    return bool(_WY_ARCHIVE_KEY_RE.search(r2_key))
+
+
+def _reaggregate_cvr_frames(frames: Sequence[pd.DataFrame]) -> pd.DataFrame:
+    """Concatenate canonical CVR frames and groupby-sum ``votes`` across non-vote keys."""
+    non_empty = [f for f in frames if f is not None and not f.empty]
+    if not non_empty:
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+    combined = pd.concat(non_empty, ignore_index=True).loc[:, list(CVR_CANONICAL_COLUMNS)]
+    key_cols = list(CVR_CANONICAL_COLUMNS[:-1])
+    if len(non_empty) == 1 and not combined.duplicated(subset=key_cols).any():
+        return combined
+    out = combined.copy()
+    out["votes"] = pd.to_numeric(out["votes"], errors="coerce").fillna(0).astype("int64")
+    grouped = out.groupby(key_cols, dropna=False, as_index=False, sort=True)["votes"].sum()
+    return grouped.loc[:, list(CVR_CANONICAL_COLUMNS)]
+
+
 def _extract_wy_dem_ballots_from_tar(
     archive_path: Path,
     *,
     source_r2_key: str,
     source_sha256: str,
     source_trust: str,
+    other_members_tar_path: Path | None = None,
 ) -> tuple[pd.DataFrame, int, bool]:
-    """Scan a ``.tar.xz``/``.tar.*`` for WY Dem ``ballots.json`` while skipping AppleDouble forks.
+    """Scan a WY ``.tar.xz``/``.tar.*`` for WY Dem ``ballots.json`` in one streaming pass.
+
+    Strictly gated on BOTH Wyoming archive identity (``_is_wy_dem_archive_key(source_r2_key)``)
+    and structural payload verification (``_looks_like_wy_dem_ballots_json``) so non-WY
+    archives are never mislabeled and fall back to ``parse_rcv_tar_xz`` with zero duplicate
+    decompression. When ``other_members_tar_path`` is supplied and non-WY members are present,
+    writes those members to an uncompressed sibling ``.tar`` during the same single pass.
 
     Returns ``(cvr_df, appledouble_skipped_count, has_other_cvr_members)``.
     """
+    if not _is_wy_dem_archive_key(source_r2_key):
+        return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS)), 0, True
+
     frames: list[pd.DataFrame] = []
     appledouble_skipped = 0
     has_other_cvr_members = False
+    other_tf: tarfile.TarFile | None = None
+
+    def _stash_other_member(member_name: str, data: bytes) -> None:
+        nonlocal other_tf
+        if other_members_tar_path is None:
+            return
+        if other_tf is None:
+            other_members_tar_path.parent.mkdir(parents=True, exist_ok=True)
+            other_tf = tarfile.open(other_members_tar_path, "w")
+        ti = tarfile.TarInfo(name=member_name)
+        ti.size = len(data)
+        other_tf.addfile(ti, io.BytesIO(data))
 
     open_mode = "r:xz" if str(archive_path).lower().endswith(".xz") else "r:*"
-    with tarfile.open(archive_path, open_mode) as tf:
-        for member in tf:
-            if not member.isfile():
-                continue
-            if _is_appledouble_or_macos_member(member.name):
-                appledouble_skipped += 1
-                continue
-            if detect_pii_zip_members([member.name]):
-                raise ValueError(f"pii_tar_member_blocked:{member.name}")
-            base = Path(member.name.replace("\\", "/")).name.lower()
-            base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-            if not base_no_comp.endswith(".json"):
-                if base_no_comp.endswith(
-                    (
-                        ".toi",
-                        ".toc",
-                        ".soi",
-                        ".soc",
-                        ".csv",
-                        ".tsv",
-                        ".xlsx",
-                        ".xls",
-                        ".xml",
-                        ".cvr",
-                        ".jsonl",
-                        ".ndjson",
+    try:
+        with tarfile.open(archive_path, open_mode) as tf:
+            for member in tf:
+                if not member.isfile():
+                    continue
+                if _is_appledouble_or_macos_member(member.name):
+                    appledouble_skipped += 1
+                    continue
+                if detect_pii_zip_members([member.name]):
+                    raise ValueError(f"pii_tar_member_blocked:{member.name}")
+                base = Path(member.name.replace("\\", "/")).name.lower()
+                base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+                if not base_no_comp.endswith(".json"):
+                    if base_no_comp.endswith(
+                        (
+                            ".toi",
+                            ".toc",
+                            ".soi",
+                            ".soc",
+                            ".csv",
+                            ".tsv",
+                            ".txt",
+                            ".xlsx",
+                            ".xls",
+                            ".xml",
+                            ".cvr",
+                            ".jsonl",
+                            ".ndjson",
+                        )
+                    ):
+                        has_other_cvr_members = True
+                        if other_members_tar_path is not None:
+                            fh_other = tf.extractfile(member)
+                            if fh_other is not None:
+                                _stash_other_member(member.name, fh_other.read())
+                    continue
+                fh = tf.extractfile(member)
+                if fh is None:
+                    continue
+                orig_b = fh.read()
+                if "manifest" in base_no_comp:
+                    _stash_other_member(member.name, orig_b)
+                    continue
+                raw_b = orig_b
+                if raw_b[:2] == b"\x1f\x8b":
+                    raw_b = gzip.decompress(raw_b)
+                elif raw_b[:3] == b"BZh":
+                    raw_b = bz2.decompress(raw_b)
+                if _looks_like_wy_dem_ballots_json(raw_b):
+                    part = _call_wy_dem_ballots_parser(
+                        raw_b,
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
                     )
-                ):
+                    if part is not None and not part.empty:
+                        frames.append(part)
+                else:
                     has_other_cvr_members = True
-                continue
-            if "manifest" in base_no_comp:
-                continue
-            fh = tf.extractfile(member)
-            if fh is None:
-                continue
-            raw_b = fh.read()
-            if raw_b[:2] == b"\x1f\x8b":
-                raw_b = gzip.decompress(raw_b)
-            elif raw_b[:3] == b"BZh":
-                raw_b = bz2.decompress(raw_b)
-            is_ballots_member = base_no_comp == "ballots.json" or _looks_like_wy_dem_ballots_json(
-                raw_b
-            )
-            if is_ballots_member:
-                part = _call_wy_dem_ballots_parser(
-                    raw_b,
-                    source_r2_key=source_r2_key,
-                    source_sha256=source_sha256,
-                    source_trust=source_trust,
-                )
-                if part is not None and not part.empty:
-                    frames.append(part)
-            else:
-                has_other_cvr_members = True
+                    _stash_other_member(member.name, orig_b)
+    finally:
+        if other_tf is not None:
+            other_tf.close()
 
     if not frames:
         return (
@@ -351,7 +415,7 @@ def _extract_wy_dem_ballots_from_tar(
             appledouble_skipped,
             has_other_cvr_members,
         )
-    return pd.concat(frames, ignore_index=True), appledouble_skipped, has_other_cvr_members
+    return _reaggregate_cvr_frames(frames), appledouble_skipped, has_other_cvr_members
 
 
 def _looks_like_big_local_df(df: pd.DataFrame) -> bool:
@@ -383,10 +447,15 @@ def _maybe_explode_big_local_df(
     source_sha256: str,
     source_group: str,
     source_trust: str,
-) -> tuple[pd.DataFrame, bool]:
-    """Explode Big Local News snapshot DataFrames inside archive extraction."""
+    license_class: str = "",
+    enforce_license_gate: bool = True,
+) -> tuple[pd.DataFrame, bool, bool]:
+    """Explode Big Local News snapshot DataFrames and enforce Ring-0 PII classification.
+
+    Returns ``(result_df, was_exploded, was_pii_blocked)``.
+    """
     if not _looks_like_big_local_df(df):
-        return df, False
+        return df, False, False
     exploded = explode_big_local_election_results(
         df,
         source_r2_key=source_r2_key,
@@ -395,8 +464,39 @@ def _maybe_explode_big_local_df(
         source_trust=source_trust,
     )
     if exploded.empty:
-        return df, False
-    return exploded, True
+        return df, False, False
+
+    data_cols = [c for c in exploded.columns if not str(c).startswith("_source_")]
+    policy = classify_pii_columns(
+        data_cols,
+        r2_key=source_r2_key,
+        license_class=license_class,
+        source_group=source_group or "big_local_election_results",
+        enforce_license_gate=enforce_license_gate,
+    )
+    if not policy["admissible"]:
+        return pd.DataFrame(), True, True
+
+    if policy["drop_cols"]:
+        exploded = explode_big_local_election_results(
+            df,
+            source_r2_key=source_r2_key,
+            source_sha256=source_sha256,
+            source_group=source_group or "big_local_election_results",
+            source_trust=source_trust,
+            drop_cols=policy["drop_cols"],
+        )
+        if exploded.empty:
+            return pd.DataFrame(), True, False
+
+    try:
+        exploded_clean, _rename_map = sanitize_dataframe_for_silver(
+            exploded, policy, entity_grain="voter_aggregate", context=source_r2_key
+        )
+    except ValueError:
+        return pd.DataFrame(), True, True
+
+    return exploded_clean, True, False
 
 
 def classify_catalog_row_kind(row: dict[str, Any]) -> str | None:
@@ -473,7 +573,7 @@ def is_archive_row_admissible(
     if not pii_ok:
         return False, pii_reason
     if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
-        if not (remap_dir is not None and route == "quarantine_mislabel"):
+        if not (remap_dir is not None and route in _REMAPPABLE_QUARANTINE_ROUTES):
             return False, route
     if q_reason:
         if remap_dir is None or any(tok in q_reason.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
@@ -1047,10 +1147,9 @@ def _process_one_archive(
         remap_dir.remap_state if remap_dir is not None and remap_dir.remap_state else ""
     ) or _infer_state_abbr(rk)
     remap_county = (remap_dir.remap_county or "") if remap_dir is not None else ""
-    cycle = (
-        _parse_remap_cycle_year(remap_dir.remap_cycle if remap_dir is not None else None)
-        or _infer_cycle_from_key(rk)
-    )
+    cycle = _parse_remap_cycle_year(
+        remap_dir.remap_cycle if remap_dir is not None else None
+    ) or _infer_cycle_from_key(rk)
 
     ok, reason = is_archive_row_admissible(
         row,
@@ -1160,11 +1259,13 @@ def _process_one_archive(
                     enforce_license_gate=enforce_license_gate,
                     source_group=source_group,
                 )
+                other_tar_path = td_root / "other_rcv_members.tar"
                 wy_cvr_df, ad_count, has_other_members = _extract_wy_dem_ballots_from_tar(
                     archive_path,
                     source_r2_key=rk,
                     source_sha256=sha,
                     source_trust=source_trust,
+                    other_members_tar_path=other_tar_path,
                 )
                 appledouble_skipped += ad_count
                 if appledouble_skipped > 0:
@@ -1173,9 +1274,10 @@ def _process_one_archive(
                 xz_frames: list[pd.DataFrame] = []
                 if not wy_cvr_df.empty:
                     xz_frames.append(wy_cvr_df)
-                if has_other_members or wy_cvr_df.empty:
+                if has_other_members:
+                    rcv_src_path = other_tar_path if other_tar_path.is_file() else archive_path
                     other_cvr_df = parse_rcv_tar_xz(
-                        archive_path,
+                        rcv_src_path,
                         source_r2_key=rk,
                         source_sha256=sha,
                         state_abbr=state_abbr,
@@ -1186,12 +1288,10 @@ def _process_one_archive(
                     )
                     if not other_cvr_df.empty:
                         xz_frames.append(other_cvr_df)
-                cvr_df = (
-                    pd.concat(xz_frames, ignore_index=True)
-                    if xz_frames
-                    else pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-                )
+                cvr_df = _reaggregate_cvr_frames(xz_frames)
                 cvr_df = _apply_remap_to_cvr_df(cvr_df, remap_dir)
+                if remap_dir is not None and not cvr_df.empty:
+                    cvr_df = _reaggregate_cvr_frames([cvr_df])
                 if cvr_df.empty:
                     return {
                         "r2_key": rk,
@@ -1266,13 +1366,30 @@ def _process_one_archive(
                     )
                     outputs.append(("cvr_canonical", art))
                 elif target_fam == "tabular" and not df.empty:
-                    df, bl_exploded = _maybe_explode_big_local_df(
+                    df, bl_exploded, bl_pii_blocked = _maybe_explode_big_local_df(
                         df,
                         source_r2_key=rk,
                         source_sha256=sha,
                         source_group=source_group,
                         source_trust=source_trust,
+                        license_class=_clean_str(row.get("license_class")),
+                        enforce_license_gate=enforce_license_gate,
                     )
+                    if bl_pii_blocked:
+                        return {
+                            "r2_key": rk,
+                            "kind": kind,
+                            "status": "skipped",
+                            "reason": "pii_col_gate",
+                            "pii_blocked_count": 1,
+                        }
+                    if df.empty:
+                        return {
+                            "r2_key": rk,
+                            "kind": kind,
+                            "status": "skipped",
+                            "reason": "empty_bz2",
+                        }
                     tab_meta = dict(common_extra_meta)
                     if bl_exploded:
                         tab_meta["big_local_exploded"] = True
@@ -1513,32 +1630,37 @@ def _process_one_archive(
                         )
                         outputs.append(("cvr_canonical", art_cvr))
                     if not tab_df.empty:
-                        tab_df, bl_exploded = _maybe_explode_big_local_df(
+                        tab_df, bl_exploded, bl_pii_blocked = _maybe_explode_big_local_df(
                             tab_df,
                             source_r2_key=rk,
                             source_sha256=sha,
                             source_group=source_group,
                             source_trust=source_trust,
+                            license_class=_clean_str(row.get("license_class")),
+                            enforce_license_gate=enforce_license_gate,
                         )
-                        tab_meta = dict(common_extra_meta)
-                        if bl_exploded:
-                            tab_meta["big_local_exploded"] = True
-                        art_tab = _emit_tabular_parquet(
-                            tab_df,
-                            stage_dir=stage_dir,
-                            slug=slug,
-                            r2_key=rk,
-                            sha256=sha,
-                            source_group=source_group,
-                            subtotals_dropped=int(res["subtotals_dropped"]),
-                            archive_kind=zip_class,
-                            client=client,
-                            upload=upload,
-                            keep_local=keep_local,
-                            bucket=bucket,
-                            extra_meta_updates=tab_meta or None,
-                        )
-                        outputs.append(("tabular", art_tab))
+                        if bl_pii_blocked:
+                            pii_blocked_members.append(f"{rk}::big_local_exploded")
+                        elif not tab_df.empty:
+                            tab_meta = dict(common_extra_meta)
+                            if bl_exploded:
+                                tab_meta["big_local_exploded"] = True
+                            art_tab = _emit_tabular_parquet(
+                                tab_df,
+                                stage_dir=stage_dir,
+                                slug=slug,
+                                r2_key=rk,
+                                sha256=sha,
+                                source_group=source_group,
+                                subtotals_dropped=int(res["subtotals_dropped"]),
+                                archive_kind=zip_class,
+                                client=client,
+                                upload=upload,
+                                keep_local=keep_local,
+                                bucket=bucket,
+                                extra_meta_updates=tab_meta or None,
+                            )
+                            outputs.append(("tabular", art_tab))
                     if not outputs:
                         skip_r = "pii_col_gate" if pii_blocked_members else f"empty_{zip_class}"
                         return {
@@ -1604,13 +1726,20 @@ def _process_one_archive(
                         for part_name, part_df in sorted(part_tables.items()):
                             if part_df is None or part_df.empty:
                                 continue
-                            part_df, bl_exploded = _maybe_explode_big_local_df(
+                            part_df, bl_exploded, bl_pii_blocked = _maybe_explode_big_local_df(
                                 part_df,
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=source_group,
                                 source_trust=source_trust,
+                                license_class=_clean_str(row.get("license_class")),
+                                enforce_license_gate=enforce_license_gate,
                             )
+                            if bl_pii_blocked:
+                                pii_blocked_members.append(f"{rk}::{part_name}")
+                                continue
+                            if part_df.empty:
+                                continue
                             part_meta = dict(common_extra_meta)
                             if bl_exploded:
                                 part_meta["big_local_exploded"] = True
@@ -1632,33 +1761,38 @@ def _process_one_archive(
                             )
                             outputs.append(("tabular", art_p))
                             emitted_part = True
-                        if not emitted_part and not tdf.empty:
-                            tdf, bl_exploded = _maybe_explode_big_local_df(
+                        if not emitted_part and not pii_blocked_members and not tdf.empty:
+                            tdf, bl_exploded, bl_pii_blocked = _maybe_explode_big_local_df(
                                 tdf,
                                 source_r2_key=rk,
                                 source_sha256=sha,
                                 source_group=source_group,
                                 source_trust=source_trust,
+                                license_class=_clean_str(row.get("license_class")),
+                                enforce_license_gate=enforce_license_gate,
                             )
-                            tdf_meta = dict(common_extra_meta)
-                            if bl_exploded:
-                                tdf_meta["big_local_exploded"] = True
-                            art_t = _emit_tabular_parquet(
-                                tdf,
-                                stage_dir=stage_dir,
-                                slug=slug,
-                                r2_key=rk,
-                                sha256=sha,
-                                source_group=source_group,
-                                subtotals_dropped=0,
-                                archive_kind="json_zip",
-                                client=client,
-                                upload=upload,
-                                keep_local=keep_local,
-                                bucket=bucket,
-                                extra_meta_updates=tdf_meta or None,
-                            )
-                            outputs.append(("tabular", art_t))
+                            if bl_pii_blocked:
+                                pii_blocked_members.append(f"{rk}::big_local_exploded")
+                            elif not tdf.empty:
+                                tdf_meta = dict(common_extra_meta)
+                                if bl_exploded:
+                                    tdf_meta["big_local_exploded"] = True
+                                art_t = _emit_tabular_parquet(
+                                    tdf,
+                                    stage_dir=stage_dir,
+                                    slug=slug,
+                                    r2_key=rk,
+                                    sha256=sha,
+                                    source_group=source_group,
+                                    subtotals_dropped=0,
+                                    archive_kind="json_zip",
+                                    client=client,
+                                    upload=upload,
+                                    keep_local=keep_local,
+                                    bucket=bucket,
+                                    extra_meta_updates=tdf_meta or None,
+                                )
+                                outputs.append(("tabular", art_t))
                     if not outputs:
                         return {
                             "r2_key": rk,

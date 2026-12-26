@@ -18,22 +18,22 @@ import pytest
 from r2_silver_intake.cli import DEFAULT_RAW_BUCKET
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_archives import (
+    _extract_wy_dem_ballots_from_tar,
     classify_catalog_row_kind,
     is_archive_row_admissible,
     run_archive_normalization,
 )
 from r2_silver_intake.cli.normalize_r2_json_and_rescues import (
-    main as json_rescues_main,
-)
-from r2_silver_intake.cli.normalize_r2_json_and_rescues import (
+    _collect_remap_extra_meta,
     run_phase_a_json_structured,
     run_phase_b_pii_rescues,
 )
-from r2_silver_intake.intake.adapters import archive_unpacker, cvr_canonical
+from r2_silver_intake.cli.normalize_r2_json_and_rescues import main as json_rescues_main
 from r2_silver_intake.intake.adapters.cvr_canonical import CVR_CANONICAL_COLUMNS
 from r2_silver_intake.intake.oracle import (
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
+    RemapDirective,
     lookup_mirror_quarantine_or_remap,
 )
 
@@ -571,9 +571,8 @@ def test_phase_a_big_local_explosion_and_s1_remap_stamping(
 
 def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """S1 remaps (Sauk->TX/Taylor/2020G, Oakland->CA/Statewide/2021) admit & stamp receipts."""
+    """S1 remaps (Sauk->TX/Taylor/2020G, Oakland->CA/Statewide/2021) admit unmocked & stamp."""
     sauk_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip"
     oakland_key = (
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/mi/"
@@ -587,30 +586,66 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
     )
     manual_key = next(iter(KNOWN_MANUAL_REVIEW_GATES))
 
-    # Admission checks: remapped keys pass even under cvr_canonical/quarantine_mislabel routes.
-    assert (
-        classify_catalog_row_kind(
-            {"r2_key": sauk_key, "route": "cvr_canonical", "declared_ext": ".zip"}
+    # Admission checks: remapped keys pass under cvr_canonical and all quarantine_remap_* routes.
+    for qroute in (
+        "cvr_canonical",
+        "quarantine_mislabel",
+        "quarantine_remap_state",
+        "quarantine_remap_county",
+        "quarantine_remap_cycle",
+    ):
+        assert (
+            classify_catalog_row_kind({"r2_key": sauk_key, "route": qroute, "declared_ext": ".zip"})
+            == "zip"
         )
-        == "zip"
+        assert is_archive_row_admissible(
+            {
+                "r2_key": sauk_key,
+                "route": qroute,
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000_000,
+        ) == (True, "")
+
+    # empty_or_corrupt MUST stay hard-blocked even when a remap directive exists!
+    assert (
+        is_archive_row_admissible(
+            {
+                "r2_key": sauk_key,
+                "route": "quarantine_remap_state",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "EMPTY_OR_CORRUPT",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000_000,
+        )[0]
+        is False
     )
+    assert (
+        is_archive_row_admissible(
+            {
+                "r2_key": sauk_key,
+                "route": "quarantine_empty_or_corrupt",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": 1024,
+            },
+            extra_quarantine={},
+            max_bytes=10_000_000,
+        )[0]
+        is False
+    )
+
     assert (
         classify_catalog_row_kind(
             {"r2_key": oakland_key, "route": "cvr_canonical", "declared_ext": ".zip"}
         )
         == "zip"
     )
-    assert is_archive_row_admissible(
-        {
-            "r2_key": sauk_key,
-            "route": "cvr_canonical",
-            "license_class": "open_academic_civic",
-            "quarantine_reason": "",
-            "stored_bytes": 1024,
-        },
-        extra_quarantine={},
-        max_bytes=10_000_000,
-    ) == (True, "")
     assert is_archive_row_admissible(
         {
             "r2_key": wy_geo_key,
@@ -651,33 +686,33 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
         is False
     )
 
-    # Build a synthetic ES&S CVR ZIP for Sauk + macOS AppleDouble junk members.
-    zip_buf = io.BytesIO()
-    ess_csv = (
+    # Build synthetic ES&S CVR ZIPs for BOTH Sauk & Oakland + macOS AppleDouble junk members.
+    sauk_buf = io.BytesIO()
+    ess_sauk = (
         "Cast Vote Record,Precinct,Ballot Style,President\n"
         "1,Pct 1,Style A,Donald J. Trump\n"
         "2,Pct 1,Style A,Donald J. Trump\n"
         "3,Pct 2,Style B,Joseph R. Biden\n"
     ).encode("utf-8")
-    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(sauk_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("._Taylor_2020_CVR.csv", b"\x00\x05\x16\x07AppleDoubleGarbage")
         zf.writestr("__MACOSX/._Taylor_2020_CVR.csv", b"\x00\x05\x16\x07AppleDoubleGarbage")
-        zf.writestr("Taylor_2020_CVR.csv", ess_csv)
-    sauk_zip_bytes = zip_buf.getvalue()
+        zf.writestr("Taylor_2020_CVR.csv", ess_sauk)
+    sauk_zip_bytes = sauk_buf.getvalue()
 
-    # Cross-branch shim matching W5-Wire-Core's lookup_mirror_quarantine_or_remap CVR gate.
-    orig_assert = cvr_canonical.assert_cvr_source_allowed
+    oak_buf = io.BytesIO()
+    ess_oak = (
+        "Cast Vote Record,Precinct,Ballot Style,Governor Recall\n"
+        "10,Pct 10,Style R,No\n"
+        "11,Pct 10,Style R,Yes\n"
+    ).encode("utf-8")
+    with zipfile.ZipFile(oak_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("CA_2021_Recall_CVR.csv", ess_oak)
+    oak_zip_bytes = oak_buf.getvalue()
 
-    def _remap_aware_assert(source_r2_key: str, **kwargs: Any) -> None:
-        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(source_r2_key)
-        if q_entry is None and remap_dir is not None:
-            return
-        orig_assert(source_r2_key, **kwargs)
-
-    monkeypatch.setattr(archive_unpacker, "assert_cvr_source_allowed", _remap_aware_assert)
-
-    stage_dir = tmp_path / "stage_sauk"
-    client = _MemR2Client({sauk_key: sauk_zip_bytes})
+    # End-to-end UNMOCKED run: real cvr_canonical.assert_cvr_source_allowed admits Sauk & Oakland!
+    stage_dir = tmp_path / "stage_sauk_oakland"
+    client = _MemR2Client({sauk_key: sauk_zip_bytes, oakland_key: oak_zip_bytes})
     cat = run_archive_normalization(
         [
             {
@@ -685,12 +720,23 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
                 "sha256": _sha(sauk_zip_bytes),
                 "source_group": "votedatabase_cvr_mirror",
                 "source_trust": "unverified_third_party_mirror",
-                "route": "cvr_canonical",
+                "route": "quarantine_remap_state",
                 "declared_ext": ".zip",
                 "license_class": "open_academic_civic",
                 "quarantine_reason": "",
                 "stored_bytes": len(sauk_zip_bytes),
-            }
+            },
+            {
+                "r2_key": oakland_key,
+                "sha256": _sha(oak_zip_bytes),
+                "source_group": "votedatabase_cvr_mirror",
+                "source_trust": "unverified_third_party_mirror",
+                "route": "quarantine_remap_cycle",
+                "declared_ext": ".zip",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": len(oak_zip_bytes),
+            },
         ],
         client=client,  # type: ignore[arg-type]
         stage_dir=stage_dir,
@@ -701,24 +747,37 @@ def test_archives_s1_remap_sauk_oakland_and_quarantine_gates(
         min_free_gib=0.01,
     )
 
-    assert cat["summary"]["archives_processed"] == 1
+    assert cat["summary"]["archives_processed"] == 2
     assert cat["summary"]["appledouble_members_skipped"] == 2
-    cvr_pqs = list((stage_dir / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
-    assert len(cvr_pqs) == 1
+    cvr_pqs = sorted((stage_dir / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
+    assert len(cvr_pqs) == 2
 
-    df_cvr = pd.read_parquet(cvr_pqs[0])
-    assert int(df_cvr["votes"].sum()) == 3
-    assert set(df_cvr["jurisdiction_name"]) == {"Taylor, TX"}
-    assert set(df_cvr["election_label"]) == {"2020G"}
+    by_src: dict[str, tuple[pd.DataFrame, dict[str, Any]]] = {}
+    for pq_p in cvr_pqs:
+        df_c = pd.read_parquet(pq_p)
+        rec_c = json.loads(Path(f"{pq_p}.sha256.json").read_text(encoding="utf-8"))
+        by_src[str(df_c["source_r2_key"].iloc[0])] = (df_c, rec_c)
 
-    rec = json.loads(Path(f"{cvr_pqs[0]}.sha256.json").read_text(encoding="utf-8"))
-    _assert_receipt_provenance(rec, expect_remap=True)
-    assert rec["extra_meta"]["remapped_from_r2_key"] == sauk_key
-    assert rec["extra_meta"]["remap_state"] == "TX"
-    assert rec["extra_meta"]["remap_county"] == "Taylor"
-    assert rec["extra_meta"]["remap_cycle"] == "2020G"
-    assert rec["extra_meta"]["appledouble_members_skipped"] == 2
-    assert rec["source_urls"] == [f"r2://{DEFAULT_RAW_BUCKET}/{sauk_key}"]
+    df_sauk, rec_sauk = by_src[sauk_key]
+    assert int(df_sauk["votes"].sum()) == 3
+    assert set(df_sauk["jurisdiction_name"]) == {"Taylor, TX"}
+    assert set(df_sauk["election_label"]) == {"2020G"}
+    _assert_receipt_provenance(rec_sauk, expect_remap=True)
+    assert rec_sauk["extra_meta"]["remapped_from_r2_key"] == sauk_key
+    assert rec_sauk["extra_meta"]["remap_state"] == "TX"
+    assert rec_sauk["extra_meta"]["remap_county"] == "Taylor"
+    assert rec_sauk["extra_meta"]["remap_cycle"] == "2020G"
+    assert rec_sauk["extra_meta"]["appledouble_members_skipped"] == 2
+    assert rec_sauk["source_urls"] == [f"r2://{DEFAULT_RAW_BUCKET}/{sauk_key}"]
+
+    df_oak, rec_oak = by_src[oakland_key]
+    assert int(df_oak["votes"].sum()) == 2
+    assert set(df_oak["jurisdiction_name"]) == {"Statewide, CA"}
+    assert set(df_oak["election_label"]) == {"2021"}
+    _assert_receipt_provenance(rec_oak, expect_remap=True)
+    assert rec_oak["extra_meta"]["remapped_from_r2_key"] == oakland_key
+    assert rec_oak["extra_meta"]["remap_state"] == "CA"
+    assert rec_oak["extra_meta"]["remap_cycle"] == "2021"
 
     audit = audit_silver_directory(
         stage_dir / "silver" / "v1",
@@ -899,3 +958,316 @@ def test_archives_big_local_zip_explodes_snapshots_and_nulls_blanks(
     )
     assert audit["verdict"] == "PASS", audit
     assert not any(w["gate"] == "tabular_empty_string_null_masking" for w in audit["p1_warnings"])
+
+
+def test_archives_wy_multi_member_reagg_and_non_wy_ballots_json_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-member WY .tar.xz re-aggregates votes; non-WY ballots.json never gets WY labels."""
+    # 1. Multi-member WY .tar.xz (04/ballots.json + 05/ballots.json + .toi) opens .tar.xz ONCE
+    #    and groupby-sums overlapping (contest_name, selection_name) rows cleanly!
+    wy_key = "raw/fetched-tier-bc/wy/cvr_rcv_mirror/rcv_report_WY_dem_2020_multi.tar.xz"
+    b04 = json.dumps(
+        {
+            "ballots": [
+                {"id": "b1", "votes": ["Joe Biden", "Bernie Sanders"]},
+                {"id": "b2", "votes": ["Joe Biden", "under"]},
+            ]
+        }
+    ).encode("utf-8")
+    b05 = json.dumps(
+        {
+            "ballots": [
+                {"id": "b3", "votes": ["Joe Biden", "Bernie Sanders"]},
+                {"id": "b4", "votes": ["Elizabeth Warren", "under"]},
+            ]
+        }
+    ).encode("utf-8")
+    toi_bytes = (
+        "# TITLE: Supplemental Rank Race\n"
+        "# ALTERNATIVE NAME 1: Alice\n"
+        "# ALTERNATIVE NAME 2: Bob\n"
+        "2: 1, 2\n"
+    ).encode("utf-8")
+
+    wy_tar = tmp_path / "rcv_report_WY_dem_2020_multi.tar.xz"
+    with tarfile.open(wy_tar, "w:xz") as tf:
+        for mname, data in (
+            ("04/ballots.json", b04),
+            ("05/ballots.json", b05),
+            ("extra/race.toi", toi_bytes),
+        ):
+            ti = tarfile.TarInfo(name=mname)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    wy_bytes = wy_tar.read_bytes()
+
+    xz_open_count = 0
+    orig_tar_open = tarfile.open
+
+    def _counting_tar_open(name: Any = None, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        nonlocal xz_open_count
+        if name is not None and str(name).endswith(".xz") and "r" in mode:
+            xz_open_count += 1
+        return orig_tar_open(name, mode, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile, "open", _counting_tar_open)
+
+    stage_wy = tmp_path / "stage_wy_multi"
+    cat_wy = run_archive_normalization(
+        [
+            {
+                "r2_key": wy_key,
+                "sha256": _sha(wy_bytes),
+                "source_group": "cvr_rcv_mirror",
+                "source_trust": "unverified_third_party_mirror",
+                "route": "unmapped",
+                "declared_ext": ".xz",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": len(wy_bytes),
+            }
+        ],
+        client=_MemR2Client({wy_key: wy_bytes}),  # type: ignore[arg-type]
+        stage_dir=stage_wy,
+        kinds=("xz",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+    )
+    assert cat_wy["summary"]["archives_processed"] == 1
+    assert xz_open_count == 1, f"Expected single .tar.xz decompression pass, got {xz_open_count}"
+
+    wy_pqs = list((stage_wy / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
+    assert len(wy_pqs) == 1
+    df_wy = pd.read_parquet(wy_pqs[0])
+    # Joe Biden rank 1 appeared in BOTH 04/ballots.json (2) and 05/ballots.json (1) -> 1 summed row!
+    biden_r1 = df_wy.loc[
+        (df_wy["contest_name"] == "2020 Wyoming Democratic Caucus | rcv_rank_1")
+        & (df_wy["selection_name"] == "Joe Biden")
+    ]
+    assert len(biden_r1) == 1
+    assert int(biden_r1["votes"].iloc[0]) == 3
+    # No duplicate non-vote canonical keys anywhere.
+    assert not df_wy.duplicated(subset=list(CVR_CANONICAL_COLUMNS[:-1])).any()
+    # Both WY JSON ballots (8 ranked marks) and PrefLib .toi member (2 votes) are preserved!
+    assert "wy_rcv_ballots_json" in set(df_wy["vendor_format"])
+    assert "preflib_rcv" in set(df_wy["vendor_format"])
+
+    # 2. Negative control: non-WY archive me/rcv_report_ME_2022.tar.xz containing ballots.json
+    #    MUST NEVER be mislabeled as "2020 Wyoming Democratic Caucus" / "WY" / "2020_dem_primary"!
+    me_key = "raw/fetched-tier-bc/me/rcv_report_ME_2022.tar.xz"
+    me_tar = tmp_path / "rcv_report_ME_2022.tar.xz"
+    me_toi = (
+        "# TITLE: Maine CD-2 2022\n"
+        "# ALTERNATIVE NAME 1: Jared Golden\n"
+        "# ALTERNATIVE NAME 2: Bruce Poliquin\n"
+        "5: 1, 2\n"
+        "3: 2, 1\n"
+    ).encode("utf-8")
+    with tarfile.open(me_tar, "w:xz") as tf:
+        for mname, data in (("01/ballots.json", b04), ("me_cd2.toi", me_toi)):
+            ti = tarfile.TarInfo(name=mname)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    me_bytes = me_tar.read_bytes()
+
+    wy_df_neg, ad_neg, has_other_neg = _extract_wy_dem_ballots_from_tar(
+        me_tar,
+        source_r2_key=me_key,
+        source_sha256=_sha(me_bytes),
+        source_trust="unverified_third_party_mirror",
+    )
+    assert wy_df_neg.empty and ad_neg == 0 and has_other_neg is True
+
+    xz_open_count = 0
+    stage_me = tmp_path / "stage_me"
+    cat_me = run_archive_normalization(
+        [
+            {
+                "r2_key": me_key,
+                "sha256": _sha(me_bytes),
+                "source_group": "cvr_rcv_mirror",
+                "source_trust": "unverified_third_party_mirror",
+                "route": "unmapped",
+                "declared_ext": ".xz",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": len(me_bytes),
+            }
+        ],
+        client=_MemR2Client({me_key: me_bytes}),  # type: ignore[arg-type]
+        stage_dir=stage_me,
+        kinds=("xz",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+    )
+    assert cat_me["summary"]["archives_processed"] == 1
+    assert xz_open_count == 1
+    me_pqs = list((stage_me / "silver" / "v1" / "cvr_canonical").glob("arch_cvr_*.parquet"))
+    assert len(me_pqs) == 1
+    df_me = pd.read_parquet(me_pqs[0])
+    assert "wy_rcv_ballots_json" not in set(df_me["vendor_format"])
+    assert not any("Wyoming" in str(c) for c in df_me["contest_name"])
+    assert set(df_me["jurisdiction_name"]) == {"ME"}
+    assert set(df_me["election_label"]) == {"2022"}
+
+
+def test_archives_big_local_post_explosion_pii_blocked(tmp_path: Path) -> None:
+    """Nested PII keys revealed after Big Local explosion MUST be blocked from Ring-0 Public."""
+    bl_pii_key = "raw/fetched-tier-bc/big_local_election_results/nested_pii_snapshot.zip"
+    snap_pii = {
+        "scraped_datetime": "2024-11-06T03:00:00Z",
+        "election": {"state": "CA", "election_date": "2024-11-05", "type": "general"},
+        "races": [
+            {
+                "race_id": "r1",
+                "race_name": "Mayor",
+                "candidates": [
+                    {
+                        "candidate_name": "Alice Smith",
+                        "party": "DEM",
+                        "votes": 1200,
+                        "ssn": "123-45-6789",
+                        "voter_id": "V99999",
+                    }
+                ],
+            }
+        ],
+    }
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("nested_pii/data/ca.json", json.dumps(snap_pii))
+    zip_bytes = zbuf.getvalue()
+
+    stage_dir = tmp_path / "stage_bl_pii"
+    cat = run_archive_normalization(
+        [
+            {
+                "r2_key": bl_pii_key,
+                "sha256": _sha(zip_bytes),
+                "source_group": "big_local_election_results",
+                "source_trust": "civic_or_academic_reference",
+                "route": "unmapped",
+                "declared_ext": ".zip",
+                "license_class": "open_academic_civic",
+                "quarantine_reason": "",
+                "stored_bytes": len(zip_bytes),
+            }
+        ],
+        client=_MemR2Client({bl_pii_key: zip_bytes}),  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        kinds=("zip",),
+        workers=1,
+        upload=False,
+        keep_local=True,
+        min_free_gib=0.01,
+    )
+    assert cat["summary"]["archives_processed"] == 0
+    assert cat["summary"]["archives_skipped"] == 1
+    assert list((stage_dir / "silver" / "v1" / "tabular").glob("*.parquet")) == []
+
+
+def test_json_rescues_main_admits_quarantine_remap_routes_and_joins_multi_remaps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """main() admits quarantine_remap_* routes, blocks empty_or_corrupt, and joins >1 remaps."""
+    import r2_silver_intake.cli.normalize_r2_json_and_rescues as njsr
+
+    monkeypatch.setattr(njsr, "MIN_WAVE4C_FREE_DISK_GIB", 0.01)
+
+    wy_remap_key = "raw/fetched-tier-bc/tier4_serp_wy/wy_rds_precinct_school_districts.geojson.gz"
+    wy_remap_raw = gzip.compress(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"OBJECTID": 1, "DISTRICT": "Braham ISD 314"},
+                        "geometry": {"type": "Point", "coordinates": [-93.17, 45.73]},
+                    }
+                ],
+            }
+        ).encode("utf-8")
+    )
+
+    cat_pq = tmp_path / "schema_catalog.parquet"
+    pd.DataFrame(
+        [
+            {
+                "r2_key": wy_remap_key,
+                "sha256": _sha(wy_remap_raw),
+                "source_group": "tier4_serp_wy",
+                "route": "quarantine_remap_state",
+                "vendor_hint": "",
+                "detected_format": "geojson",
+                "license_class": "open_public_gov",
+                "source_trust": "official_or_primary",
+                "quarantine_reason": "MISLABELED_STATE_IN_FILENAME",
+                "stored_bytes": len(wy_remap_raw),
+            }
+        ]
+    ).to_parquet(cat_pq, index=False)
+
+    mock_client = _MemR2Client({wy_remap_key: wy_remap_raw})
+    monkeypatch.setattr(njsr, "load_r2_token", lambda env_file=None: "test-token")
+    monkeypatch.setattr(njsr, "R2Client", lambda **kwargs: mock_client)
+
+    stage_dir = tmp_path / "stage_qremap"
+    rc = json_rescues_main(
+        [
+            "--schema-catalog",
+            str(cat_pq),
+            "--stage-dir",
+            str(stage_dir),
+            "--phases",
+            "a",
+            "--keep-local",
+        ]
+    )
+    assert rc == 0
+    gis_pqs = list((stage_dir / "silver" / "v1" / "geojson").glob("json_gis_*.parquet"))
+    assert len(gis_pqs) == 1
+    audit = audit_silver_directory(
+        stage_dir / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit["verdict"] == "PASS", audit
+
+    # empty_or_corrupt stays hard-blocked even when a remap directive exists!
+    ok_corrupt, reason_corrupt, _ = njsr._check_phase_a_admissible(
+        {
+            "r2_key": wy_remap_key,
+            "route": "quarantine_remap_state",
+            "license_class": "open_public_gov",
+            "quarantine_reason": "EMPTY_OR_CORRUPT",
+        },
+        extra_quarantine={},
+    )
+    assert ok_corrupt is False
+    assert "empty_or_corrupt" in reason_corrupt.lower()
+
+    # Multi-remap cluster metadata parity: >1 remapped input joins ALL keys & reasons!
+    rd1 = RemapDirective(
+        r2_key="raw/a/file1.json",
+        remap_state="MN",
+        reason="remap one",
+        remapped_from_r2_key="raw/a/file1.json",
+    )
+    rd2 = RemapDirective(
+        r2_key="raw/b/file2.json",
+        remap_state="TX",
+        reason="remap two",
+        remapped_from_r2_key="raw/b/file2.json",
+    )
+    joined = _collect_remap_extra_meta([rd2, rd1])
+    assert joined["remapped_from_r2_key"] == "raw/a/file1.json; raw/b/file2.json"
+    assert joined["remap_reason"] == "raw/a/file1.json: remap one; raw/b/file2.json: remap two"
+    assert len(joined["remapped_inputs"]) == 2

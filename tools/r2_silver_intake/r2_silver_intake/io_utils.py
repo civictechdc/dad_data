@@ -116,18 +116,28 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
         null_count = probe.count("\x00")
         if null_count > 0:
             null_ratio = null_count / len(probe)
-            if decoded_utf16:
-                if null_ratio > 0.05 or "\x00\x00\x00\x00" in probe:
-                    raise ValueError("binary_null_bytes_in_text")
-            elif null_ratio >= 0.01:
-                raise ValueError("binary_null_bytes_in_text")
-            text = text.replace("\x00", "")
-            probe = text[:8192]
-        elif decoded_utf16 and "\x00" in text:
             if "\x00\x00\x00\x00" in text:
                 raise ValueError("binary_null_bytes_in_text")
+            if decoded_utf16:
+                if null_ratio > 0.05 or (text.count("\x00") / len(text)) > 0.05:
+                    raise ValueError("binary_null_bytes_in_text")
+            elif null_ratio >= 0.01 or (text.count("\x00") / len(text)) >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
             text = text.replace("\x00", "")
             probe = text[:8192]
+        elif "\x00" in text:
+            if "\x00\x00\x00\x00" in text:
+                raise ValueError("binary_null_bytes_in_text")
+            if decoded_utf16:
+                if (text.count("\x00") / len(text)) > 0.05:
+                    raise ValueError("binary_null_bytes_in_text")
+                text = text.replace("\x00", "")
+                probe = text[:8192]
+            elif (text.count("\x00") / len(text)) >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+            else:
+                text = text.replace("\x00", "")
+                probe = text[:8192]
         if probe:
             ctrl = sum(
                 1
