@@ -9701,7 +9701,7 @@
  },
  "survey_inconsistent_numbers": {
   "base": "cc7a7a01363799076d66e4a753d2b62f9b6e3c301c72c1aa7483d23e1b3b0497",
-  "file": "fab9abd577a89ba67e1409986a9e04a65deff13333c6e0efbd686966f9dcdcd6",
+  "file": "208a4d842448b983fec92706f33f60a6e65ef9be9eb519181cbce2687a384926",
   "accept": [
    {
     "rule": "IMPACT-DATA-KEY-LOST",
@@ -11999,6 +11999,17 @@
     "rule": "IMPACT-DATA-CHANGED",
     "column": "basis",
     "reason": "The fifteenth review round marked more survey numbers as inconsistent. This table lists them, so it has more rows. Shares and averages of the whole table move with the new rows."
+   }
+  ]
+ },
+ "survey_unanswered_numbers": {
+  "base": "518c77a44b42a2cb93ae790acdd0bf820c8a90ec0d6958f96265ee052c416d8b",
+  "file": "a4f0d7815f9a4b1a8f687182574ff061c51a1495b923822e52a3ebd68f544c60",
+  "accept": [
+   {
+    "rule": "IMPACT-DATA-CHANGED",
+    "column": "evidence",
+    "reason": "The explanation of a removal reason that adds up to more than the total named a sum of only four reasons. It names the sum of all ten now, such as removals that voters asked for and other reasons. The numbers themselves are as before."
    }
   ]
  },
