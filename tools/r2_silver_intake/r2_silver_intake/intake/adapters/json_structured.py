@@ -43,8 +43,11 @@ from r2_silver_intake.intake.adapters.geojson import (
     normalize_crs_string,
     reproject_geojson_geometries_duckdb,
 )
+from r2_silver_intake.intake.oracle import STATE_NAME_TO_ABBR
 from r2_silver_intake.intake.pii_policy import normalize_policy_col_name
 from r2_silver_intake.intake.registry import normalize_col_name
+
+_ABBR_TO_STATE_NAME: dict[str, str] = {abbr: name for name, abbr in STATE_NAME_TO_ABBR.items()}
 
 GEOJSON_CANONICAL_COLUMNS = GEOJSON_FEATURES_COLUMNS
 GEOJSON_CANONICAL_ARROW_SCHEMA = GEOJSON_FEATURES_ARROW_SCHEMA
@@ -242,11 +245,14 @@ def _infer_jurisdiction_level(
         return default_level
     st = (state_abbr or "").strip().upper()
     st_name_low = (state_name or "").strip().lower()
+    st_expected_name = _ABBR_TO_STATE_NAME.get(st, "")
+    is_subordinate_bucket = default_level in ("county", "local", "precinct")
 
     if (
-        j_low in ("statewide", "state")
-        or j_low.startswith("state of ")
-        or (st_name_low and j_low == st_name_low)
+        j_low in ("statewide", "state", "state total", "all counties")
+        or j_low.startswith(("state of ", "commonwealth of "))
+        or (not is_subordinate_bucket and st_name_low and j_low == st_name_low)
+        or (not is_subordinate_bucket and st_expected_name and j_low == st_expected_name)
     ):
         return "statewide"
 
@@ -301,13 +307,26 @@ def _finalize_enr_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
         return _empty_results_df()
     # Mark higher-level rollup rows as is_summary=True when subordinate rows exist in the
     # same contest (statewide > county/local/precinct; county > local/precinct; local > precinct).
-    levels_by_contest: dict[tuple[str, str], set[str]] = {}
+    # Group by (contest_id, norm_contest_name) when all rows for a contest carry explicit IDs,
+    # and fall back cleanly to norm_contest_name whenever ContestId was omitted.
+    levels_by_cid_name: dict[tuple[str, str], set[str]] = {}
+    levels_by_name: dict[str, set[str]] = {}
+    has_empty_cid_for_name: set[str] = set()
     for r in rows:
-        ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
-        levels_by_contest.setdefault(ck, set()).add(str(r.get("jurisdiction_level") or "unknown"))
+        cid = str(r.get("contest_id") or "").strip()
+        cname_norm = re.sub(r"\s+", " ", str(r.get("contest_name") or "").strip()).lower()
+        lvl = str(r.get("jurisdiction_level") or "unknown")
+        levels_by_cid_name.setdefault((cid, cname_norm), set()).add(lvl)
+        levels_by_name.setdefault(cname_norm, set()).add(lvl)
+        if not cid:
+            has_empty_cid_for_name.add(cname_norm)
     for r in rows:
-        ck = (str(r.get("contest_id") or ""), str(r.get("contest_name") or ""))
-        lvls = levels_by_contest[ck]
+        cid = str(r.get("contest_id") or "").strip()
+        cname_norm = re.sub(r"\s+", " ", str(r.get("contest_name") or "").strip()).lower()
+        if not cid or cname_norm in has_empty_cid_for_name:
+            lvls = levels_by_name[cname_norm]
+        else:
+            lvls = levels_by_cid_name[(cid, cname_norm)]
         lvl = str(r.get("jurisdiction_level") or "unknown")
         if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
             r["is_summary"] = True
@@ -859,15 +878,19 @@ def parse_tally_enr_json(
         "LocalContests",
     )
     contests_iter: list[Any] = []
+    root_contests_count = 0
     if isinstance(contests_raw, dict):
-        contests_iter = list(contests_raw.values())
+        contests_iter = [dict(c) if isinstance(c, dict) else c for c in contests_raw.values()]
+        root_contests_count = len(contests_iter)
     elif isinstance(contests_raw, list):
-        contests_iter = list(contests_raw)
+        contests_iter = [dict(c) if isinstance(c, dict) else c for c in contests_raw]
+        root_contests_count = len(contests_iter)
 
     # Also support Tally FullDataFile partitioned by CountyData / CountyResults containing Contests.
     county_blocks = _extract_dict_ci(root, "CountyData", "CountyResults", "Counties")
     if isinstance(county_blocks, dict):
         county_blocks = list(county_blocks.values())
+    has_root_county_contests = False
     if isinstance(county_blocks, list):
         for cblk in county_blocks:
             if not isinstance(cblk, dict):
@@ -888,7 +911,17 @@ def parse_tally_enr_json(
                             tagged, "JurisdictionName", "CountyName", "County"
                         ):
                             tagged["CountyName"] = blk_j
+                        tagged["_default_level"] = "county"
                         contests_iter.append(tagged)
+                        has_root_county_contests = True
+
+    if has_root_county_contests and root_contests_count > 0:
+        for rc in contests_iter[:root_contests_count]:
+            if isinstance(rc, dict) and not rc.get("_default_level"):
+                if not _extract_dict_ci(
+                    rc, "CountyName", "County", "Town", "PrecinctName", "Precinct"
+                ):
+                    rc["_default_level"] = "statewide"
 
     if not contests_iter:
         return _empty_results_df()
@@ -913,12 +946,11 @@ def parse_tally_enr_json(
         )
 
     rows = []
-    for c_idx, contest in enumerate(contests_iter):
+    for contest in contests_iter:
         if not isinstance(contest, dict):
             continue
-        c_id = str(
-            _extract_dict_ci(contest, "ContestId", "Id", "ContestKey", "Key", "RaceId") or c_idx
-        ).strip()
+        raw_cid = _extract_dict_ci(contest, "ContestId", "Id", "ContestKey", "Key", "RaceId")
+        c_id = str(raw_cid).strip() if raw_cid is not None and str(raw_cid).strip() else ""
         c_name = str(
             _extract_dict_ci(
                 contest, "ContestName", "Title", "Name", "ContestTitle", "RaceName", "Text"
@@ -939,6 +971,7 @@ def parse_tally_enr_json(
             or ("STATEWIDE" if contest.get("isStatewide") is True else "")
         ).strip()
         c_precinct = str(_extract_dict_ci(contest, "PrecinctName", "Precinct") or "").strip()
+        contest_default_level = str(contest.get("_default_level") or "").strip()
         p_part = (
             _opt_int(
                 _extract_dict_ci(
@@ -955,24 +988,7 @@ def parse_tally_enr_json(
         # Support BOTH direct Choices/Candidates (statewide summary) AND nested County/Town/
         # Precinct sub-buckets on the same contest; _finalize_enr_df marks higher-level rollups
         # is_summary=True when subordinate levels exist, preventing double-counting.
-        sub_juris_buckets: list[tuple[str, str, list[Any], str]] = []
-        choices_raw = _extract_dict_ci(
-            contest,
-            "Choices",
-            "ChoiceData",
-            "Candidates",
-            "CandidateData",
-            "CandidateResults",
-            "Options",
-            "BallotOptions",
-            "Results",
-            "Selections",
-        )
-        if isinstance(choices_raw, dict):
-            sub_juris_buckets.append((c_juris, c_precinct, list(choices_raw.values()), ""))
-        elif isinstance(choices_raw, list) and choices_raw:
-            sub_juris_buckets.append((c_juris, c_precinct, choices_raw, ""))
-
+        nested_buckets: list[tuple[str, str, list[Any], str]] = []
         for nested_key, bucket_level in (
             ("Counties", "county"),
             ("CountyData", "county"),
@@ -1023,7 +1039,35 @@ def parse_tally_enr_json(
                     else (sc if isinstance(sc, list) else [])
                 )
                 if sc_list:
-                    sub_juris_buckets.append((sj, sp, sc_list, bucket_level))
+                    nested_buckets.append((sj, sp, sc_list, bucket_level))
+
+        sub_juris_buckets: list[tuple[str, str, list[Any], str]] = []
+        choices_raw = _extract_dict_ci(
+            contest,
+            "Choices",
+            "ChoiceData",
+            "Candidates",
+            "CandidateData",
+            "CandidateResults",
+            "Options",
+            "BallotOptions",
+            "Results",
+            "Selections",
+        )
+        direct_default_level = contest_default_level
+        if not direct_default_level and nested_buckets:
+            sub_levels = {bl for _, _, _, bl in nested_buckets if bl}
+            if "county" in sub_levels or "local" in sub_levels:
+                direct_default_level = "statewide"
+            elif "precinct" in sub_levels:
+                direct_default_level = "county"
+        if isinstance(choices_raw, dict):
+            sub_juris_buckets.append(
+                (c_juris, c_precinct, list(choices_raw.values()), direct_default_level)
+            )
+        elif isinstance(choices_raw, list) and choices_raw:
+            sub_juris_buckets.append((c_juris, c_precinct, choices_raw, direct_default_level))
+        sub_juris_buckets.extend(nested_buckets)
 
         for bucket_juris, bucket_prec, choices_iter, bucket_level in sub_juris_buckets:
             for choice in choices_iter:
@@ -1761,7 +1805,11 @@ def _try_unwrap_singleton_row(
     best_rows: list[dict[str, Any]] | None = None
 
     for ord_idx, (k, raw_val) in enumerate(only_row.items()):
-        val = _maybe_parse_json_cell(raw_val) if isinstance(raw_val, str) else raw_val
+        val = (
+            _scrub_nested_drop_keys(_maybe_parse_json_cell(raw_val), drop_norm)
+            if isinstance(raw_val, str)
+            else raw_val
+        )
         cand_rows: list[dict[str, Any]] | None = None
 
         if isinstance(val, list) and val:
@@ -1901,14 +1949,23 @@ def _explode_big_local_records(
                 base_meta[k] = v
 
         # Flatten election metadata scalars with election_ prefix (avoiding election_election_*).
-        el_raw = _maybe_parse_json_cell(low_lookup.get("election"))
+        el_raw = _scrub_nested_drop_keys(
+            _maybe_parse_json_cell(low_lookup.get("election")), drop_norm
+        )
         if isinstance(el_raw, dict):
             for ek, ev in el_raw.items():
                 if isinstance(ev, (dict, list)):
                     continue
                 ek_s = str(ek).strip()
                 dest = ek_s if ek_s.lower().startswith("election_") else f"election_{ek_s}"
-                if normalize_policy_col_name(dest) not in drop_norm:
+                stripped_ek = (
+                    ek_s[len("election_") :] if ek_s.lower().startswith("election_") else ek_s
+                )
+                if (
+                    normalize_policy_col_name(ek_s) not in drop_norm
+                    and normalize_policy_col_name(dest) not in drop_norm
+                    and normalize_policy_col_name(stripped_ek) not in drop_norm
+                ):
                     base_meta.setdefault(dest, ev)
 
         def _extract_cand_fields(cand: dict[str, Any]) -> dict[str, Any]:
@@ -1956,7 +2013,9 @@ def _explode_big_local_records(
             return row_part
 
         # 1. Explode races[].candidates[]
-        races_val = _maybe_parse_json_cell(low_lookup.get("races"))
+        races_val = _scrub_nested_drop_keys(
+            _maybe_parse_json_cell(low_lookup.get("races")), drop_norm
+        )
         if isinstance(races_val, list):
             for race in races_val:
                 if not isinstance(race, dict):
@@ -1973,9 +2032,14 @@ def _explode_big_local_records(
                     if not isinstance(rv, (dict, list)):
                         if str(rk).lower() in ("race_name", "racename"):
                             continue
+                        if normalize_policy_col_name(str(rk)) in drop_norm:
+                            continue
                         race_meta.setdefault(rk, rv)
-                cands_raw = _maybe_parse_json_cell(
-                    _extract_dict_ci(race, "candidates", "choices", "options")
+                cands_raw = _scrub_nested_drop_keys(
+                    _maybe_parse_json_cell(
+                        _extract_dict_ci(race, "candidates", "choices", "options")
+                    ),
+                    drop_norm,
                 )
                 if isinstance(cands_raw, list) and cands_raw:
                     for cand in cands_raw:
@@ -1994,7 +2058,9 @@ def _explode_big_local_records(
                     )
 
         # 2. Explode top-level candidates[]
-        top_cands = _maybe_parse_json_cell(low_lookup.get("candidates"))
+        top_cands = _scrub_nested_drop_keys(
+            _maybe_parse_json_cell(low_lookup.get("candidates")), drop_norm
+        )
         if isinstance(top_cands, list):
             for cand in top_cands:
                 if not isinstance(cand, dict):
@@ -2009,7 +2075,9 @@ def _explode_big_local_records(
                 out_rows.append(row_d)
 
         # 3. Explode ballot_measures[]
-        measures_val = _maybe_parse_json_cell(low_lookup.get("ballot_measures"))
+        measures_val = _scrub_nested_drop_keys(
+            _maybe_parse_json_cell(low_lookup.get("ballot_measures")), drop_norm
+        )
         if isinstance(measures_val, list):
             for meas in measures_val:
                 if not isinstance(meas, dict):
@@ -2037,9 +2105,14 @@ def _explode_big_local_records(
                     ):
                         continue
                     if not isinstance(mv, (dict, list)):
+                        if normalize_policy_col_name(str(mk)) in drop_norm:
+                            continue
                         m_meta.setdefault(mk, mv)
-                m_choices = _maybe_parse_json_cell(
-                    _extract_dict_ci(meas, "choices", "options", "candidates")
+                m_choices = _scrub_nested_drop_keys(
+                    _maybe_parse_json_cell(
+                        _extract_dict_ci(meas, "choices", "options", "candidates")
+                    ),
+                    drop_norm,
                 )
                 if isinstance(m_choices, list) and m_choices:
                     for ch in m_choices:
@@ -2119,7 +2192,13 @@ def explode_big_local_election_results(
     if not records:
         return pd.DataFrame()
 
-    raw_cols = list(dict.fromkeys(k for r in records for k in r))
+    raw_cols = [
+        k
+        for k in dict.fromkeys(k for r in records for k in r)
+        if normalize_policy_col_name(k) not in drop_norm
+    ]
+    if not raw_cols:
+        return pd.DataFrame()
     serialized_rows = [
         {col: _serialize_cell(rec.get(col), drop_norm) for col in raw_cols} for rec in records
     ]
@@ -2446,9 +2525,19 @@ def parse_structured_json_table(
     if _is_big_local_election_results(obj):
         snaps = [obj] if isinstance(obj, dict) else [r for r in obj if isinstance(r, dict)]
         records = _explode_big_local_records(snaps, drop_norm=drop_norm)
-        raw_cols = list(dict.fromkeys(k for r in records for k in r)) if records else []
+        raw_cols = (
+            [
+                k
+                for k in dict.fromkeys(k for r in records for k in r)
+                if normalize_policy_col_name(k) not in drop_norm
+            ]
+            if records
+            else []
+        )
     else:
         raw_cols, records, _ = _extract_tabular_records(obj, drop_norm=drop_norm)
+        if drop_norm and raw_cols:
+            raw_cols = [k for k in raw_cols if normalize_policy_col_name(k) not in drop_norm]
     if not records or not raw_cols:
         return pd.DataFrame()
 

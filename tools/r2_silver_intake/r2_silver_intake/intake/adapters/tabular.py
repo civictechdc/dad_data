@@ -1685,7 +1685,8 @@ def read_csv_text_strict(
 
     is_electionware_text = "report generated with electionware" in text.lower()
     allow_banner_strip = (
-        (eff_has_header is True)
+        (has_header is None)
+        and (eff_has_header is True)
         and (not is_electionware_text)
         and (probe is None or int(info.header_row_index) == 0)
     )
@@ -1702,7 +1703,11 @@ def read_csv_text_strict(
         )
         eff_has_header = info.has_header if has_header is None else has_header
     text = cleaned_text
-    hdr_idx = info.header_row_index if eff_has_header else 0
+    hdr_idx = (
+        0
+        if (has_header is True and probe is None)
+        else (info.header_row_index if eff_has_header else 0)
+    )
 
     if eff_has_header:
         raw_text_lines = text.splitlines(keepends=True)
@@ -1803,6 +1808,13 @@ def read_csv_text_strict(
             raise ValueError(
                 f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
             )
+        if (
+            has_header is None
+            and hdr_idx > 0
+            and len(non_blank_rows[0]) == len(non_blank_rows[hdr_idx])
+            and not _is_banner_above_header_rows(non_blank_rows, hdr_idx)
+        ):
+            hdr_idx = 0
         header_row = non_blank_rows[hdr_idx]
         next_row = non_blank_rows[hdr_idx + 1] if hdr_idx + 1 < len(non_blank_rows) else None
         if (
@@ -2304,6 +2316,97 @@ def stream_tar_csv_bundle(
 parse_tar_bundle_tabular = stream_tar_csv_bundle
 
 
+_BANNER_HEADER_TOKENS: frozenset[str] = _SEMANTIC_HEADER_TOKENS | frozenset(
+    {
+        "id",
+        "code",
+        "fips",
+        "geoid",
+        "date",
+        "year",
+        "votes",
+        "early",
+        "mail",
+        "absentee",
+        "provisional",
+        "election_day",
+        "registered",
+        "turnout",
+        "ballots",
+        "status",
+        "type",
+        "address",
+        "city",
+        "zip",
+        "zipcode",
+        "jurisdiction",
+        "town",
+        "ward",
+        "municipality",
+        "choice",
+        "contest",
+        "race",
+        "percent",
+        "pct",
+        "count",
+        "description",
+        "category",
+    }
+)
+
+
+def _is_banner_above_header_rows(rows: Sequence[Sequence[str]], h: int) -> bool:
+    """Return True when rows ``0..h-1`` are sparse banners above a contrasting header row ``h``."""
+    if h < 1 or h >= len(rows) - 1:
+        return False
+    r0 = rows[0]
+    r_h = rows[h]
+    r_next = rows[h + 1]
+    if len(r0) < 3:
+        return False
+    non_empty_counts = [sum(1 for c in rows[k] if c.strip()) for k in range(h + 2)]
+    ne_h = non_empty_counts[h]
+    if not (1 <= non_empty_counts[0] <= 2) or ne_h < 3 or non_empty_counts[h + 1] < 2:
+        return False
+    r0_non_empty = [c.strip() for c in r0 if c.strip()]
+    r0_looks_like_sparse_header = (
+        len(r0_non_empty) == 2
+        and all(normalize_policy_col_name(c) in _BANNER_HEADER_TOKENS for c in r0_non_empty)
+        and not any(
+            _DATE_CELL_RE.match(c) or _is_pure_number_cell(c) or ":" in c for c in r0_non_empty
+        )
+    )
+    if r0_looks_like_sparse_header:
+        return False
+    text_h = [c.strip() for c in r_h if c.strip() and not _is_pure_number_cell(c)]
+    uniq_h = {c.lower() for c in text_h}
+    if len(text_h) < 3 or len(uniq_h) < 3:
+        return False
+    if not all(1 <= non_empty_counts[k] <= 2 and non_empty_counts[k] * 2 <= ne_h for k in range(h)):
+        return False
+    if is_headerless_first_row(r_h, row1=r_next):
+        return False
+    if any(_DATE_CELL_RE.match(c) for c in text_h):
+        return False
+    m_cmp = min(len(r_h), len(r_next))
+    if any(
+        r_h[j].strip() and r_h[j].strip().lower() == r_next[j].strip().lower() for j in range(m_cmp)
+    ):
+        return False
+    has_type_contrast = any(
+        bool(r_h[j].strip())
+        and not _is_pure_number_cell(r_h[j])
+        and not _DATE_CELL_RE.match(r_h[j].strip())
+        and (_is_pure_number_cell(r_next[j]) or bool(_DATE_CELL_RE.match(r_next[j].strip())))
+        for j in range(m_cmp)
+    )
+    r_h_sem_hits = sum(1 for c in text_h if normalize_policy_col_name(c) in _BANNER_HEADER_TOKENS)
+    r_h_has_non_year_digits = any(
+        any(ch.isdigit() for ch in c) and not _is_year_header_token(c) for c in text_h
+    )
+    return has_type_contrast or (r_h_sem_hits >= 2 and not r_h_has_non_year_digits)
+
+
 def strip_all_blank_csv_rows_and_banner(
     text: str,
     *,
@@ -2315,7 +2418,7 @@ def strip_all_blank_csv_rows_and_banner(
     Quote-aware line pass skips lines consisting solely of whitespace and ``delimiter`` characters
     without allocating intermediate lists for millions of trailing comma rows, and optionally
     trims leading sparse key-value/title banner rows (e.g. ``Election Date,11/03/2026,,,,``)
-    when a wider text header row immediately follows with populated data below it.
+    when a wider text header row immediately follows with structural contrast against data below.
     """
     if not text:
         return "", {"blank_rows_stripped": 0, "banner_rows_stripped": 0}
@@ -2355,34 +2458,14 @@ def strip_all_blank_csv_rows_and_banner(
                 ok_preview = False
                 break
         if ok_preview and len(parsed_preview) >= 3:
-            non_empty_counts = [sum(1 for c in r if c.strip()) for r in parsed_preview]
-            widths = [len(r) for r in parsed_preview]
-            # Only strip when row 0 is sparse (<= 2 non-empty cells) and we find a header row
-            # at index h >= 1 with >= 3 non-empty text cells and >= 2x more filled cells than
-            # every preceding banner row, plus at least one populated data row after h.
-            if widths[0] >= 3 and 1 <= non_empty_counts[0] <= 2:
-                best_h: int | None = None
-                for h in range(1, len(parsed_preview) - 1):
-                    r_h = parsed_preview[h]
-                    ne_h = non_empty_counts[h]
-                    if ne_h < 3:
-                        continue
-                    text_h = [c.strip() for c in r_h if c.strip() and not _is_pure_number_cell(c)]
-                    uniq_h = {c.lower() for c in text_h}
-                    if len(text_h) < 3 or len(uniq_h) < 3:
-                        continue
-                    # Ensure ALL rows 0..h-1 are sparse banners (< half header density, <= 2 cells).
-                    if all(
-                        1 <= non_empty_counts[k] <= 2 and non_empty_counts[k] * 2 <= ne_h
-                        for k in range(h)
-                    ):
-                        # Require row h+1 to have >= 2 non-empty cells (genuine data row).
-                        if non_empty_counts[h + 1] >= 2:
-                            best_h = h
-                            break
-                if best_h is not None:
-                    kept_lines = kept_lines[best_h:]
-                    banner_stripped = best_h
+            best_h: int | None = None
+            for h in range(1, len(parsed_preview) - 1):
+                if _is_banner_above_header_rows(parsed_preview, h):
+                    best_h = h
+                    break
+            if best_h is not None:
+                kept_lines = kept_lines[best_h:]
+                banner_stripped = best_h
 
     return "".join(kept_lines), {
         "blank_rows_stripped": blank_stripped,
@@ -2516,6 +2599,7 @@ def _try_lossless_quote_recovery(
             ),
         ),
     ]
+    _ = max_bad_rows  # Quote recovery is strictly lossless: always enforce bad_rows == 0.
     for strat_name, reader_fn in strategies:
         try:
             cand_rows = reader_fn()
@@ -2527,15 +2611,56 @@ def _try_lossless_quote_recovery(
             has_header=has_header,
             hdr_idx=hdr_idx,
             align_trailing_hint=align_trailing_hint,
-            max_bad_rows=max_bad_rows,
+            max_bad_rows=0,
             pre_blank_rows=pre_blank_rows,
             pre_banner_rows=pre_banner_rows,
         )
         if res is not None:
             df_rec, stats_rec = res
+            if int(stats_rec.get("bad_rows", 0)) != 0:
+                continue
             stats_rec["quote_recovery"] = strat_name
             return df_rec, stats_rec
     return None
+
+
+MAX_DECOMPRESSED_CSV_BYTES: int = 512 * 1024 * 1024
+MAX_DECOMPRESSED_XML_BYTES: int = 256 * 1024 * 1024
+
+
+def _decompress_gzip_bounded(
+    raw: bytes,
+    *,
+    max_bytes: int,
+    context: str = "",
+) -> bytes:
+    """Decompress gzip bytes with a hard streaming byte cap (fail-closed on zip bombs)."""
+    if raw[:2] != b"\x1f\x8b":
+        return bytes(raw)
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1 << 20
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gzf:
+        while True:
+            remaining = max_bytes - total
+            to_read = min(chunk_size, remaining + 1)
+            buf = gzf.read(to_read)
+            if not buf:
+                break
+            total += len(buf)
+            if total > max_bytes:
+                raise ValueError(
+                    f"decompressed_gzip_size_exceeded: exceeded {max_bytes} bytes"
+                    + (f" in {context!r}" if context else "")
+                )
+            chunks.append(buf)
+    out = b"".join(chunks)
+    if out[:2] == b"\x1f\x8b":
+        raise ValueError(
+            "nested_gzip_not_allowed: refusing nested gzip stream"
+            + (f" in {context!r}" if context else "")
+        )
+    return out
 
 
 def normalize_empty_strings_to_null(
@@ -2546,35 +2671,109 @@ def normalize_empty_strings_to_null(
 ) -> pd.DataFrame:
     """Convert empty (or whitespace-only) string cells to real ``None``/``pd.NA`` SQL NULLs.
 
-    Leaves integer, float, boolean, datetime, and non-string values untouched while eliminating
-    empty-string null masking (``tabular_empty_string_null_masking``) in emitted Parquet files.
+    Iterates by positional column index (surviving duplicate column names), avoids
+    ``Series.map`` float64 re-inference on mixed ``object`` columns (preserving >53-bit integer
+    precision), keeps all-blank string columns as nullable string (preventing Arrow ``null``
+    schema downgrade), normalizes ``Categorical`` string categories cleanly, and leaves numeric,
+    boolean, datetime, and non-string values untouched.
     """
     if df.empty:
         return df.copy()
     excluded = set(exclude_cols)
-    out = df.copy()
-    for col in out.columns:
-        if col in excluded:
+    cols_out: list[pd.Series] = []
+    any_changed = False
+
+    def _is_empty_str(val: Any) -> bool:
+        if not isinstance(val, str):
+            return False
+        return (val.strip() == "") if strip_whitespace_only else (val == "")
+
+    for idx in range(df.shape[1]):
+        col_name = df.columns[idx]
+        ser = df.iloc[:, idx]
+        if col_name in excluded:
+            cols_out.append(ser)
             continue
-        ser = out[col]
         dtype = ser.dtype
         if isinstance(dtype, pd.ArrowDtype) and (
             pa.types.is_string(dtype.pyarrow_dtype) or pa.types.is_large_string(dtype.pyarrow_dtype)
         ):
             mask = ser.str.strip().eq("") if strip_whitespace_only else ser.eq("")
             if bool(mask.fillna(False).any()):
-                out[col] = ser.mask(mask.fillna(False), pd.NA)
+                cols_out.append(ser.mask(mask.fillna(False), pd.NA))
+                any_changed = True
+            else:
+                cols_out.append(ser)
         elif isinstance(dtype, pd.StringDtype):
             mask = ser.str.strip().eq("") if strip_whitespace_only else ser.eq("")
             if bool(mask.fillna(False).any()):
-                out[col] = ser.mask(mask.fillna(False), pd.NA)
-        elif pd.api.types.is_object_dtype(dtype):
-            if strip_whitespace_only:
-                out[col] = ser.map(
-                    lambda v: None if (isinstance(v, str) and v.strip() == "") else v
-                )
+                cols_out.append(ser.mask(mask.fillna(False), pd.NA))
+                any_changed = True
             else:
-                out[col] = ser.map(lambda v: None if (isinstance(v, str) and v == "") else v)
+                cols_out.append(ser)
+        elif isinstance(dtype, pd.CategoricalDtype):
+            cats = ser.cat.categories
+            empty_cats = [c for c in cats if _is_empty_str(c)]
+            if empty_cats:
+                cleaned_cat = ser.cat.remove_categories(empty_cats)
+                if len(cleaned_cat.cat.categories) == 0:
+                    cols_out.append(
+                        pd.Series(
+                            [pd.NA] * len(ser),
+                            index=df.index,
+                            dtype=pd.StringDtype(),
+                            name=col_name,
+                        )
+                    )
+                else:
+                    cols_out.append(cleaned_cat)
+                any_changed = True
+            else:
+                cols_out.append(ser)
+        elif pd.api.types.is_object_dtype(dtype):
+            vals = ser.tolist()
+            has_empty_str = False
+            has_non_null_remaining = False
+            all_orig_str_or_null = True
+            new_vals: list[Any] = []
+            for v in vals:
+                if _is_empty_str(v):
+                    has_empty_str = True
+                    new_vals.append(None)
+                else:
+                    if (
+                        v is not None
+                        and not (isinstance(v, float) and pd.isna(v))
+                        and v is not pd.NA
+                    ):
+                        has_non_null_remaining = True
+                        if not isinstance(v, str):
+                            all_orig_str_or_null = False
+                    new_vals.append(v)
+            if has_empty_str:
+                if not has_non_null_remaining and all_orig_str_or_null:
+                    cols_out.append(
+                        pd.Series(
+                            [pd.NA] * len(vals),
+                            index=df.index,
+                            dtype=pd.StringDtype(),
+                            name=col_name,
+                        )
+                    )
+                else:
+                    cols_out.append(
+                        pd.Series(new_vals, index=df.index, dtype=object, name=col_name)
+                    )
+                any_changed = True
+            else:
+                cols_out.append(ser)
+        else:
+            cols_out.append(ser)
+
+    if not any_changed:
+        return df.copy()
+    out = pd.concat(cols_out, axis=1)
+    out.columns = df.columns.copy()
     return out
 
 
@@ -2587,16 +2786,17 @@ def read_csv_bytes_strict(
     has_header: bool | None = None,
     max_bad_rows: int = 0,
     normalize_empty_to_null: bool = False,
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_CSV_BYTES,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Decode raw CSV/TSV/pipe bytes (UTF-16, UTF-8, cp1252/latin-1, gzip) and parse strictly."""
+    """Decode raw CSV/TSV/pipe bytes (UTF-16, UTF-8, cp1252/latin-1, bounded gzip) strictly."""
+    raw_unwrapped = _decompress_gzip_bounded(raw, max_bytes=max_decompressed_bytes, context=r2_key)
     try:
-        text = decode_text_bytes(raw, hint_encoding=encoding)
+        text = decode_text_bytes(raw_unwrapped, hint_encoding=encoding)
     except ValueError as exc:
         # Preserve fail-closed binary rejection; only try latin-1 fallback when cp1252
         # decoding hit high-byte C1 chars (0x81, 0x8D, 0x8F, 0x90, 0x9D) producing U+FFFD.
         if "binary_control_bytes_in_text" not in str(exc):
             raise
-        raw_unwrapped = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
         if raw_unwrapped[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
             raise
         if raw_unwrapped[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
@@ -2901,6 +3101,7 @@ def parse_crystal_reports_precinct_workbook(
 
 
 _UNSAFE_XML_DTD_RE = re.compile(rb"<!\s*(?:ENTITY|DOCTYPE)\b", re.IGNORECASE)
+_UNSAFE_XML_DTD_TEXT_RE = re.compile(r"<!\s*(?:ENTITY|DOCTYPE)\b", re.IGNORECASE)
 _CAMEL_TO_SNAKE_1 = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _CAMEL_TO_SNAKE_2 = re.compile(r"([a-z0-9])([A-Z])")
 _EVAG_STATE_KEY_RE = re.compile(
@@ -3035,16 +3236,20 @@ def parse_fvap_evag_xml_bytes(
     state_abbr: str = "",
     source_group: str = "fvap_evag",
     source_trust: str = "official_or_primary",
+    max_decompressed_bytes: int = MAX_DECOMPRESSED_XML_BYTES,
 ) -> pd.DataFrame:
     """Parse FVAP EVAG XML (``*_ballot_rules.xml``, ``*_election_offices.xml``) fail-closed.
 
-    Rejects any ``<!ENTITY`` or ``<!DOCTYPE`` declaration before parsing to prevent XXE and
-    entity-expansion attacks, flattens XML records into clean ``snake_case`` columns, attaches
-    ``state_abbr`` and provenance columns, and normalizes empty strings to SQL ``NULL``.
+    Rejects any ``<!ENTITY`` or ``<!DOCTYPE`` declaration on BOTH raw bytes and decoded Unicode
+    text (blocking UTF-16LE/BE XXE/DTD bypasses), bounds ``.gz`` decompression to prevent zip
+    bombs, flattens XML records into clean ``snake_case`` columns, attaches ``state_abbr`` and
+    provenance columns, and normalizes empty strings to SQL ``NULL``.
     """
     if not raw_bytes:
         return pd.DataFrame()
-    data = gzip.decompress(raw_bytes) if raw_bytes[:2] == b"\x1f\x8b" else bytes(raw_bytes)
+    data = _decompress_gzip_bounded(
+        raw_bytes, max_bytes=max_decompressed_bytes, context=source_r2_key
+    )
     if _UNSAFE_XML_DTD_RE.search(data):
         raise ValueError(
             f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
@@ -3053,6 +3258,10 @@ def parse_fvap_evag_xml_bytes(
     text = decode_text_bytes(data).strip()
     if not text:
         return pd.DataFrame()
+    if _UNSAFE_XML_DTD_TEXT_RE.search(text):
+        raise ValueError(
+            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
+        )
     root = ET.fromstring(text)
     root_tag = _to_snake_case(_xml_strip_ns(root.tag))
 
