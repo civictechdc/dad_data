@@ -664,3 +664,16 @@ def test_a_cost_per_ballot_is_empty_where_the_study_took_a_wrong_number_of_ballo
         ("01005", False, None, 8),
         ("01007", True, None, None),
     ]
+
+
+def test_the_reasons_for_notices_have_no_sum_where_one_of_them_is_wrong() -> None:
+    con = answer_tables([{"place": "01001", "regist_tot": 1000, "turnout_tot": 400}])
+    con.execute("""CREATE TABLE notice_reason_shares AS SELECT 2022 AS "Year", 'AL' AS "State_Abbr", reason_key,
+        CAST(share AS DOUBLE) AS share_of_notices, true AS meets_coverage_threshold
+      FROM (VALUES ('confrsn_novote', 0.5), ('confrsn_death', 0.25), ('confrsn_moved', NULL)) r(reason_key, share)""")
+    reasons = answer_sql("notice_reasons").replace("first_value(", "first(")  # DuckDB's spelling
+    assert con.execute(reasons).fetchall() == [(2022, "AL", 0.75, "confrsn_novote", 0.5)]
+    con.execute("""INSERT INTO corrections ("Year", "State_Abbr", canonical_geo_id, level, action, columns)
+      VALUES (2022, 'AL', 'AL', 'state_total', 'blank', 'confrsn_moved;confnotc_unret')""")
+    con.execute(f"CREATE OR REPLACE TABLE jurisdictions AS {answer_sql('jurisdictions')}")
+    assert con.execute(reasons).fetchall() == [(2022, "AL", None, "confrsn_novote", 0.5)]
