@@ -18,8 +18,11 @@ from r2_silver_intake.cli.normalize_r2_private_enclave import (
     _probe_text_stream_encoding,
     _read_small_delimited_private,
     _transcode_delimited_strict_to_rfc4180_csv,
+    _transcode_mixed_utf8_cp1252_to_utf8_file,
     _transcode_stream_to_utf8_file,
+    select_private_enclave_targets,
 )
+from r2_silver_intake.cli.probe_r2_archive import recompute_catalog_routes
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_COLUMNS,
     assert_cvr_source_allowed,
@@ -35,11 +38,13 @@ from r2_silver_intake.intake.oracle import (
 )
 from r2_silver_intake.intake.overrides import load_intake_overrides, match_intake_override
 from r2_silver_intake.intake.pii_policy import (
+    PRIVATE_RESTRICTED_LICENSE,
     classify_pii_columns,
     evaluate_ring_routing,
     sanitize_dataframe_for_silver,
 )
-from r2_silver_intake.intake.registry import route_probe_record
+from r2_silver_intake.intake.registry import route_probe_record, should_suppress_remap_route
+from r2_silver_intake.intake.schema_probe import probe_bytes_sample
 from r2_silver_intake.io_utils import decode_text_bytes
 
 # ---------------------------------------------------------------------------
@@ -663,3 +668,343 @@ def test_private_enclave_fallback2_bad_rows_accounting_and_tsv_sentinel_dedup(
     assert len(df_dup.columns) == len(set(df_dup.columns)) == 5
     assert stats_dup["bad_rows"] == 0
     assert stats_dup["raw_rows"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 6. Final-C regressions: EMPTY_OR_CORRUPT remaps, ENCRYPTED_ARCHIVE, .gpkg.gz,
+#    streaming control/NUL transcode guards, and Fallback 2 error clarity
+# ---------------------------------------------------------------------------
+
+
+def test_s1_remapped_key_empty_or_corrupt_stays_quarantine_mislabel() -> None:
+    """S1-remapped keys flagged EMPTY_OR_CORRUPT must ALWAYS route to quarantine_mislabel."""
+    s1_key = "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz"
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(s1_key)
+    assert q_entry is None and remap_dir is not None
+    assert remap_dir.remap_route == "cvr_canonical"
+
+    # 1. route_probe_record + should_suppress_remap_route fail closed even when remap_active=True
+    rec: dict[str, object] = {
+        "r2_key": s1_key,
+        "detected_format": "csv",
+        "quarantine_reason": "EMPTY_OR_CORRUPT",
+        "remap_active": True,
+        "remap_route": "cvr_canonical",
+    }
+    assert should_suppress_remap_route(rec) is True
+    assert route_probe_record(rec) == "quarantine_mislabel"
+
+    rec_override = dict(rec, quarantine_reason="OVERRIDE_REMAP;EMPTY_OR_CORRUPT")
+    assert should_suppress_remap_route(rec_override) is True
+    assert route_probe_record(rec_override) == "quarantine_mislabel"
+
+    # 2. probe_bytes_sample preserves EMPTY_OR_CORRUPT from extra_quarantine_keys on S1 remap
+    probed = probe_bytes_sample(
+        b"Cast Vote Record,Precinct,President\n1,01,Candidate A\n",
+        r2_key=s1_key,
+        sha256="d" * 64,
+        extra_quarantine_keys={s1_key: "EMPTY_OR_CORRUPT"},
+    )
+    assert probed.quarantine_reason == "EMPTY_OR_CORRUPT"
+    assert probed.route == "quarantine_mislabel"
+
+    # 3. recompute_catalog_routes preserves EMPTY_OR_CORRUPT from row OR extra_quarantine_keys
+    recomp_row = recompute_catalog_routes(
+        [
+            {
+                "r2_key": s1_key,
+                "detected_format": "csv",
+                "quarantine_reason": "EMPTY_OR_CORRUPT",
+                "route": "cvr_canonical",
+            }
+        ]
+    )
+    assert recomp_row[0]["quarantine_reason"] == "EMPTY_OR_CORRUPT"
+    assert recomp_row[0]["route"] == "quarantine_mislabel"
+
+    recomp_extra = recompute_catalog_routes(
+        [
+            {
+                "r2_key": s1_key,
+                "detected_format": "csv",
+                "quarantine_reason": "",
+                "route": "cvr_canonical",
+            }
+        ],
+        extra_quarantine_keys={s1_key: "EMPTY_OR_CORRUPT"},
+    )
+    assert recomp_extra[0]["quarantine_reason"] == "EMPTY_OR_CORRUPT"
+    assert recomp_extra[0]["route"] == "quarantine_mislabel"
+
+
+def test_encrypted_archive_routing_and_private_enclave_excludes_encrypted_and_dupes() -> None:
+    """ENCRYPTED_ARCHIVE routes to quarantine_mislabel; enclave excludes encrypted & dup mirrors."""
+    # 1. route_probe_record routes San Diego 2022P & Contra Costa ENCRYPTED_ARCHIVE to
+    #    quarantine_mislabel (even if remap_active=True or restricted license / PII columns).
+    for enc_key in _ENCRYPTED_ZIP_KEYS:
+        rec: dict[str, object] = {
+            "r2_key": enc_key,
+            "detected_format": "zip",
+            "quarantine_reason": "ENCRYPTED_ARCHIVE",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "remap_active": True,
+            "remap_route": "cvr_canonical",
+        }
+        assert should_suppress_remap_route(rec) is True
+        assert route_probe_record(rec) == "quarantine_mislabel"
+
+        recomp = recompute_catalog_routes(
+            [
+                {
+                    "r2_key": enc_key,
+                    "detected_format": "zip",
+                    "license_class": PRIVATE_RESTRICTED_LICENSE,
+                    "quarantine_reason": "",
+                    "route": "unmapped",
+                }
+            ]
+        )
+        assert recomp[0]["quarantine_reason"] == "ENCRYPTED_ARCHIVE"
+        assert recomp[0]["route"] == "quarantine_mislabel"
+
+    # 2. select_private_enclave_targets excludes KNOWN_ENCRYPTED_ARCHIVE_KEYS (single + chunked)
+    #    and KNOWN_DUPLICATE_MIRROR_KEYS even when routed quarantine_pii_restricted!
+    dup_key = _OR_DUP_KEYS[0]
+    enc_sd_key, enc_cc_key = _ENCRYPTED_ZIP_KEYS
+    enc_cc_part0 = f"{enc_cc_key}.part000"
+    enc_cc_part1 = f"{enc_cc_key}.part001"
+    generic_enc_q = "raw/private/custom_encrypted_payload.zip"
+    generic_dup_q = "raw/private/custom_duplicate_cvr.csv.gz"
+    legit_private_key = "raw/private/nc_voter_roll_sample.csv.gz"
+
+    catalog_rows = [
+        {
+            "r2_key": enc_sd_key,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "stored_bytes": 1024,
+        },
+        {
+            "r2_key": enc_cc_part0,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "stored_bytes": 1024,
+        },
+        {
+            "r2_key": enc_cc_part1,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "stored_bytes": 1024,
+        },
+        {
+            "r2_key": dup_key,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "stored_bytes": 2048,
+        },
+        {
+            "r2_key": generic_enc_q,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "ENCRYPTED_ARCHIVE",
+            "stored_bytes": 512,
+        },
+        {
+            "r2_key": generic_dup_q,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "DUPLICATE_MIRROR_CVR",
+            "stored_bytes": 512,
+        },
+        {
+            "r2_key": legit_private_key,
+            "route": "quarantine_pii_restricted",
+            "license_class": PRIVATE_RESTRICTED_LICENSE,
+            "quarantine_reason": "",
+            "stored_bytes": 4096,
+        },
+    ]
+
+    chunked, singles, excluded = select_private_enclave_targets(catalog_rows)
+    assert chunked == []
+    assert [row["r2_key"] for row in singles] == [legit_private_key]
+
+    excl_by_key = {item["r2_key"]: item["reason"] for item in excluded}
+    assert excl_by_key[enc_sd_key] == "known_encrypted:ENCRYPTED_ARCHIVE"
+    assert excl_by_key[enc_cc_key] == "known_encrypted:ENCRYPTED_ARCHIVE"
+    assert excl_by_key[dup_key] == "known_duplicate:DUPLICATE_MIRROR_CVR"
+    assert excl_by_key[generic_enc_q] == "quarantine_reason:ENCRYPTED_ARCHIVE"
+    assert excl_by_key[generic_dup_q] == "quarantine_reason:DUPLICATE_MIRROR_CVR"
+
+
+def test_recompute_catalog_routes_does_not_promote_gzip_or_binary_gpkg_gz() -> None:
+    """Non-SQLite binary/gzip payloads named .gpkg.gz must NOT promote to geopackage/geojson."""
+    rows = [
+        {
+            "r2_key": "raw/gis/corrupt_layer.gpkg.gz",
+            "detected_format": "gzip",
+            "vendor_hint": "",
+            "route": "unmapped",
+        },
+        {
+            "r2_key": "raw/gis/opaque_blob.gpkg.gz",
+            "detected_format": "binary",
+            "vendor_hint": "",
+            "route": "unmapped",
+        },
+        {
+            "r2_key": "raw/gis/valid_sqlite.gpkg.gz",
+            "detected_format": "sqlite",
+            "vendor_hint": "",
+            "route": "unmapped",
+        },
+    ]
+    out = recompute_catalog_routes(rows)
+    by_key = {r["r2_key"]: r for r in out}
+
+    assert by_key["raw/gis/corrupt_layer.gpkg.gz"]["detected_format"] == "gzip"
+    assert by_key["raw/gis/corrupt_layer.gpkg.gz"]["vendor_hint"] == ""
+    assert by_key["raw/gis/corrupt_layer.gpkg.gz"]["route"] == "unmapped"
+
+    assert by_key["raw/gis/opaque_blob.gpkg.gz"]["detected_format"] == "binary"
+    assert by_key["raw/gis/opaque_blob.gpkg.gz"]["vendor_hint"] == ""
+    assert by_key["raw/gis/opaque_blob.gpkg.gz"]["route"] == "unmapped"
+
+    assert by_key["raw/gis/valid_sqlite.gpkg.gz"]["detected_format"] == "gpkg"
+    assert by_key["raw/gis/valid_sqlite.gpkg.gz"]["vendor_hint"] == "geopackage"
+    assert by_key["raw/gis/valid_sqlite.gpkg.gz"]["route"] == "geojson"
+
+
+def test_transcode_stream_utf16_fffd_control_and_mixed_cp1252_null_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transcoders enforce >2% control/DEL/U+FFFD and mixed_utf8_cp1252 NUL guards & cleanup."""
+    # 1. UTF-16 stream with >2% U+FFFD (unpaired UTF-16LE surrogates 0xD800) fails closed & unlinks.
+    header_u16 = "county\tprecinct\tstatus\n".encode("utf-16-le")
+    # Each row: 20 ASCII chars + 2 unpaired surrogate code units -> ~9% U+FFFD > 2%
+    bad_row_u16 = (
+        "WAKE_COUNTY\t01\tOK_".encode("utf-16-le") + b"\x00\xd8\x00\xd8" + "\n".encode("utf-16-le")
+    )
+    u16_fffd_src = tmp_path / "utf16_fffd.txt"
+    u16_fffd_src.write_bytes(b"\xff\xfe" + header_u16 + bad_row_u16 * 30)
+    u16_fffd_dest = tmp_path / "utf16_fffd_out.txt"
+    with pytest.raises(ValueError, match="binary_control_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            u16_fffd_src, u16_fffd_dest, encoding="utf-16", is_gz=False, is_bz2=False
+        )
+    assert not u16_fffd_dest.exists()
+
+    # 2. UTF-16 stream with <=5% NULs + >2% DEL (\x7f)/control chars fails closed & unlinks.
+    ctrl_u16_src = tmp_path / "utf16_ctrl.txt"
+    ctrl_u16_src.write_bytes(
+        (
+            "county\telection\tstatus\n" + ("WAKE_COUNTY\t11/05/2024\t\x00\tOK\x7f\x01\x02\n" * 40)
+        ).encode("utf-16")
+    )
+    ctrl_u16_dest = tmp_path / "utf16_ctrl_out.txt"
+    with pytest.raises(ValueError, match="binary_control_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            ctrl_u16_src, ctrl_u16_dest, encoding="utf-16", is_gz=False, is_bz2=False
+        )
+    assert not ctrl_u16_dest.exists()
+
+    # 3. mixed_utf8_cp1252 carrying "\x00\x00\x00\x00" fails closed & unlinks dest_path.
+    mixed_packed_src = tmp_path / "mixed_packed.csv"
+    mixed_packed_src.write_bytes(b"county,name\nWake,Jos\xe9\nDurham,A\x00\x00\x00\x00B\n")
+    mixed_packed_dest = tmp_path / "mixed_packed_out.csv"
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            mixed_packed_src,
+            mixed_packed_dest,
+            encoding="mixed_utf8_cp1252",
+            is_gz=False,
+            is_bz2=False,
+        )
+    assert not mixed_packed_dest.exists()
+
+    # 4. mixed_utf8_cp1252 carrying >=1% isolated NULs fails closed & unlinks dest_path.
+    mixed_dense_src = tmp_path / "mixed_dense_nul.csv"
+    mixed_dense_src.write_bytes(b"county,name\n" + (b"Wake,Jos\xe9\x00_1234567890\n" * 40))
+    mixed_dense_dest = tmp_path / "mixed_dense_nul_out.csv"
+    with pytest.raises(ValueError, match="binary_null_bytes_in_text"):
+        _transcode_stream_to_utf8_file(
+            mixed_dense_src,
+            mixed_dense_dest,
+            encoding="mixed_utf8_cp1252",
+            is_gz=False,
+            is_bz2=False,
+        )
+    assert not mixed_dense_dest.exists()
+
+    # 5. mixed_utf8_cp1252 with >2% non-NUL control bytes fails closed & unlinks dest_path.
+    mixed_ctrl_src = tmp_path / "mixed_ctrl.csv"
+    mixed_ctrl_src.write_bytes(b"county,name\n" + (b"Wake,Jos\xe9\x01\x02\x7f_ok\n" * 40))
+    mixed_ctrl_dest = tmp_path / "mixed_ctrl_out.csv"
+    with pytest.raises(ValueError, match="binary_control_bytes_in_text"):
+        _transcode_mixed_utf8_cp1252_to_utf8_file(
+            mixed_ctrl_src, mixed_ctrl_dest, is_gz=False, is_bz2=False
+        )
+    assert not mixed_ctrl_dest.exists()
+
+    # 6. Fallback 1 fails closed when a non-UTF-8 payload has packed NULs past initial probe.
+    import r2_silver_intake.cli.normalize_r2_private_enclave as npe
+
+    corrupt_fb1 = tmp_path / "corrupt_fb1.csv"
+    corrupt_fb1.write_bytes(b"county,name,votes\nWake,Smith,10\nDurham,A\x00\x00\x00\x00B,20\n")
+    out_fb1 = tmp_path / "corrupt_fb1.parquet"
+    with (
+        patch.object(
+            npe,
+            "_probe_text_stream_encoding",
+            return_value=("utf-8", False, False, False),
+        ),
+        patch.object(
+            npe,
+            "duckdb_stream_csv_to_parquet",
+            side_effect=RuntimeError("simulated_deep_invalid_utf8"),
+        ),
+        pytest.raises(ValueError, match="binary_null_bytes_in_text"),
+    ):
+        _duckdb_private_csv_to_parquet(
+            corrupt_fb1,
+            out_fb1,
+            source_r2_key="raw/private/corrupt_fb1.csv",
+            source_sha256="f" * 64,
+            delimiter=",",
+            has_header=True,
+            tmp_root=tmp_path,
+        )
+    assert not out_fb1.exists()
+
+    # 7. Fallback 2 preserves csv_rejects_exceeded instead of masking with last_exc!
+    ragged_csv = tmp_path / "ragged_fb2.csv"
+    ragged_csv.write_text(
+        "county,name,votes\nWake,Smith,10\nBAD_ROW_1,ONLY_TWO\nBAD_ROW_2,ONLY_TWO\n",
+        encoding="utf-8",
+    )
+    out_pq = tmp_path / "ragged_fb2.parquet"
+    monkeypatch.setattr(npe, "resolve_override", lambda _rk: None)
+    monkeypatch.setattr(_runner_common, "resolve_override", lambda _rk: None)
+    with (
+        patch.object(
+            npe,
+            "duckdb_stream_csv_to_parquet",
+            side_effect=RuntimeError("simulated_duckdb_parser_failure"),
+        ),
+        pytest.raises(ValueError, match=r"csv_rejects_exceeded:1>0"),
+    ):
+        _duckdb_private_csv_to_parquet(
+            ragged_csv,
+            out_pq,
+            source_r2_key="raw/private/ragged_fb2.csv",
+            source_sha256="e" * 64,
+            delimiter=",",
+            has_header=True,
+            tmp_root=tmp_path,
+        )
+    assert not out_pq.exists()
