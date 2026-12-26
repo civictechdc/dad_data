@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 import csv
 from dataclasses import asdict, dataclass
+import gzip
 import io
 import json
 from pathlib import Path
@@ -13,8 +14,10 @@ import re
 import tarfile
 import tempfile
 from typing import Any, Literal
+import xml.etree.ElementTree as ET
 
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from r2_silver_intake.excel_helpers import list_excel_sheets_calamine, read_excel_calamine
@@ -1660,17 +1663,45 @@ def read_csv_text_strict(
     """Parse one CSV/TSV/pipe section with strict ``bad_rows`` accounting (zero silent skips).
 
     Enforces:
+    - All-blank/all-delimiter trailing row trimming + sparse leading banner skipping.
     - Pure-Python :func:`probe_csv_dialect_and_header` dialect and header detection.
     - Clean synthetic ``col_0, col_1, ...`` names when ``has_header=False`` (never promotes Row 0).
     - Uniform trailing-comma alignment (``N+1`` data rows ending in empty field vs ``N`` headers).
+    - Lossless unescaped-quote recovery (``QUOTE_NONE``, ``escapechar='\\\\'``, interior quote
+      doubling) ONLY when strict RFC 4180 parsing fails AND 100% of rows recover without drops.
     - Exact ``bad_rows`` conservation; raises ``ValueError`` when ``bad_rows > max_bad_rows``.
     """
+    if "\x00" in text:
+        probe_head = text[:8192]
+        if probe_head and (probe_head.count("\x00") / len(probe_head)) < 0.01:
+            text = text.replace("\x00", "")
+
     if probe is not None and (delimiter is None or delimiter == probe.delimiter):
         info = probe
     else:
         info = probe_csv_dialect_and_header(text, r2_key=r2_key, delimiter=delimiter)
     eff_delim = delimiter if delimiter is not None else info.delimiter
     eff_has_header = info.has_header if has_header is None else has_header
+
+    is_electionware_text = "report generated with electionware" in text.lower()
+    allow_banner_strip = (
+        (eff_has_header is True)
+        and (not is_electionware_text)
+        and (probe is None or int(info.header_row_index) == 0)
+    )
+    cleaned_text, trim_stats = strip_all_blank_csv_rows_and_banner(
+        text,
+        delimiter=eff_delim,
+        strip_banner=allow_banner_strip,
+    )
+    pre_blank_rows = trim_stats["blank_rows_stripped"]
+    pre_banner_rows = trim_stats["banner_rows_stripped"]
+    if pre_banner_rows > 0:
+        info = probe_csv_dialect_and_header(
+            cleaned_text[:32_768], r2_key=r2_key, delimiter=eff_delim
+        )
+        eff_has_header = info.has_header if has_header is None else has_header
+    text = cleaned_text
     hdr_idx = info.header_row_index if eff_has_header else 0
 
     if eff_has_header:
@@ -1684,14 +1715,35 @@ def read_csv_text_strict(
                 )
                 text = "".join(raw_text_lines)
 
-    all_rows = list(csv.reader(io.StringIO(text), delimiter=eff_delim))
+    try:
+        all_rows = list(csv.reader(io.StringIO(text), delimiter=eff_delim))
+        parse_exc: csv.Error | None = None
+    except csv.Error as exc:
+        all_rows = []
+        parse_exc = exc
+
+    if parse_exc is not None:
+        recovered = _try_lossless_quote_recovery(
+            text,
+            delimiter=eff_delim,
+            has_header=eff_has_header,
+            hdr_idx=hdr_idx,
+            align_trailing_hint=info.has_trailing_comma,
+            max_bad_rows=max_bad_rows,
+            pre_blank_rows=pre_blank_rows,
+            pre_banner_rows=pre_banner_rows,
+        )
+        if recovered is not None:
+            return recovered
+        raise ValueError(f"csv_parse_error: r2_key={r2_key!r}: {parse_exc}") from parse_exc
+
     if not all_rows:
         return pd.DataFrame(), {
             "raw_rows": 0,
             "silver_rows": 0,
-            "banner_rows": 0,
+            "banner_rows": pre_banner_rows,
             "header_rows": 0,
-            "blank_rows": 0,
+            "blank_rows": pre_blank_rows,
             "bad_rows": 0,
             "delimiter": eff_delim,
             "has_header": eff_has_header,
@@ -1700,12 +1752,12 @@ def read_csv_text_strict(
 
     # Preserve non-blank line mapping consistent with probe_csv_dialect_and_header.
     non_blank_rows = [r for r in all_rows if any(c.strip() for c in r)]
-    blank_rows = len(all_rows) - len(non_blank_rows)
+    blank_rows = pre_blank_rows + (len(all_rows) - len(non_blank_rows))
     if not non_blank_rows:
         return pd.DataFrame(), {
             "raw_rows": 0,
             "silver_rows": 0,
-            "banner_rows": 0,
+            "banner_rows": pre_banner_rows,
             "header_rows": 0,
             "blank_rows": blank_rows,
             "bad_rows": 0,
@@ -1725,7 +1777,7 @@ def read_csv_text_strict(
         return pd.DataFrame(accepted, columns=col_names, dtype=str), {
             "raw_rows": len(non_blank_rows),
             "silver_rows": len(accepted),
-            "banner_rows": 0,
+            "banner_rows": pre_banner_rows,
             "header_rows": 0,
             "blank_rows": blank_rows,
             "bad_rows": 0,
@@ -1766,7 +1818,7 @@ def read_csv_text_strict(
                 f"header_row_index={hdr_idx} out of range for {len(non_blank_rows)} rows ({r2_key})"
             )
         header_row = non_blank_rows[hdr_idx]
-        banner_rows = hdr_idx
+        banner_rows = pre_banner_rows + hdr_idx
         header_rows = 1
         data_rows = non_blank_rows[hdr_idx + 1 :]
         expected_width = len(header_row)
@@ -1803,9 +1855,9 @@ def read_csv_text_strict(
                     data_rows = data_rows[1:]
                     header_rows += 1
     else:
-        banner_rows = hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0
+        banner_rows = pre_banner_rows + (hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0)
         header_rows = 0
-        data_rows = non_blank_rows[banner_rows:]
+        data_rows = non_blank_rows[hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0 :]
         expected_width = len(data_rows[0])
         col_names = [f"col_{i}" for i in range(expected_width)]
 
@@ -1863,6 +1915,18 @@ def read_csv_text_strict(
         "has_trailing_comma": align_trailing,
     }
     if bad_rows > max_bad_rows:
+        recovered = _try_lossless_quote_recovery(
+            text,
+            delimiter=eff_delim,
+            has_header=eff_has_header,
+            hdr_idx=hdr_idx,
+            align_trailing_hint=align_trailing,
+            max_bad_rows=max_bad_rows,
+            pre_blank_rows=pre_blank_rows,
+            pre_banner_rows=pre_banner_rows,
+        )
+        if recovered is not None:
+            return recovered
         sample_str = "; ".join(bad_samples)
         raise ValueError(
             f"csv_bad_rows_exceeded: r2_key={r2_key!r} bad_rows={bad_rows} "
@@ -2238,3 +2302,811 @@ def stream_tar_csv_bundle(
 
 
 parse_tar_bundle_tabular = stream_tar_csv_bundle
+
+
+def strip_all_blank_csv_rows_and_banner(
+    text: str,
+    *,
+    delimiter: str = ",",
+    strip_banner: bool = True,
+) -> tuple[str, dict[str, int]]:
+    """Strip all-blank/all-delimiter CSV rows (e.g. 1M trailing Excel rows) and sparse banners.
+
+    Quote-aware line pass skips lines consisting solely of whitespace and ``delimiter`` characters
+    without allocating intermediate lists for millions of trailing comma rows, and optionally
+    trims leading sparse key-value/title banner rows (e.g. ``Election Date,11/03/2026,,,,``)
+    when a wider text header row immediately follows with populated data below it.
+    """
+    if not text:
+        return "", {"blank_rows_stripped": 0, "banner_rows_stripped": 0}
+
+    delim = delimiter or ","
+    strip_chars = delim + " \t\r\n"
+    kept_lines: list[str] = []
+    blank_stripped = 0
+    in_quote = False
+
+    for line in text.splitlines(keepends=True):
+        if not in_quote and not line.strip(strip_chars):
+            blank_stripped += 1
+            continue
+        kept_lines.append(line)
+        if '"' in line:
+            if line.count('"') % 2 == 1:
+                in_quote = not in_quote
+
+    if not kept_lines:
+        return "", {"blank_rows_stripped": blank_stripped, "banner_rows_stripped": 0}
+
+    banner_stripped = 0
+    if strip_banner and len(kept_lines) >= 3:
+        # Inspect up to the first 10 lines for sparse leading metadata banner rows
+        # (<= 2 populated cells on width >= 3) above a wider real header row.
+        preview_n = min(10, len(kept_lines))
+        parsed_preview: list[list[str]] = []
+        ok_preview = True
+        for ln in kept_lines[:preview_n]:
+            if ln.count('"') % 2 == 1:
+                ok_preview = False
+                break
+            try:
+                parsed_preview.append(next(csv.reader([ln], delimiter=delim), []))
+            except csv.Error:
+                ok_preview = False
+                break
+        if ok_preview and len(parsed_preview) >= 3:
+            non_empty_counts = [sum(1 for c in r if c.strip()) for r in parsed_preview]
+            widths = [len(r) for r in parsed_preview]
+            # Only strip when row 0 is sparse (<= 2 non-empty cells) and we find a header row
+            # at index h >= 1 with >= 3 non-empty text cells and >= 2x more filled cells than
+            # every preceding banner row, plus at least one populated data row after h.
+            if widths[0] >= 3 and 1 <= non_empty_counts[0] <= 2:
+                best_h: int | None = None
+                for h in range(1, len(parsed_preview) - 1):
+                    r_h = parsed_preview[h]
+                    ne_h = non_empty_counts[h]
+                    if ne_h < 3:
+                        continue
+                    text_h = [c.strip() for c in r_h if c.strip() and not _is_pure_number_cell(c)]
+                    uniq_h = {c.lower() for c in text_h}
+                    if len(text_h) < 3 or len(uniq_h) < 3:
+                        continue
+                    # Ensure ALL rows 0..h-1 are sparse banners (< half header density, <= 2 cells).
+                    if all(
+                        1 <= non_empty_counts[k] <= 2 and non_empty_counts[k] * 2 <= ne_h
+                        for k in range(h)
+                    ):
+                        # Require row h+1 to have >= 2 non-empty cells (genuine data row).
+                        if non_empty_counts[h + 1] >= 2:
+                            best_h = h
+                            break
+                if best_h is not None:
+                    kept_lines = kept_lines[best_h:]
+                    banner_stripped = best_h
+
+    return "".join(kept_lines), {
+        "blank_rows_stripped": blank_stripped,
+        "banner_rows_stripped": banner_stripped,
+    }
+
+
+def _evaluate_candidate_csv_rows(
+    all_rows: list[list[str]],
+    *,
+    delimiter: str,
+    has_header: bool,
+    hdr_idx: int,
+    align_trailing_hint: bool,
+    max_bad_rows: int,
+    pre_blank_rows: int,
+    pre_banner_rows: int,
+) -> tuple[pd.DataFrame, dict[str, Any]] | None:
+    non_blank_rows = [r for r in all_rows if any(c.strip() for c in r)]
+    blank_rows = pre_blank_rows + (len(all_rows) - len(non_blank_rows))
+    if not non_blank_rows:
+        return None
+    if has_header:
+        if hdr_idx >= len(non_blank_rows):
+            return None
+        header_row = non_blank_rows[hdr_idx]
+        data_rows = non_blank_rows[hdr_idx + 1 :]
+        expected_width = len(header_row)
+        col_names = _make_unique_col_names(header_row)
+        banner_rows = pre_banner_rows + hdr_idx
+        header_rows = 1
+    else:
+        start = hdr_idx if 0 < hdr_idx < len(non_blank_rows) else 0
+        data_rows = non_blank_rows[start:]
+        if not data_rows:
+            return None
+        expected_width = len(data_rows[0])
+        col_names = [f"col_{i}" for i in range(expected_width)]
+        banner_rows = pre_banner_rows + start
+        header_rows = 0
+
+    if not data_rows or expected_width < 1:
+        return None
+
+    sample_data = data_rows[:20]
+    match_cnt = sum(1 for r in sample_data if len(r) == expected_width + 1 and r[-1].strip() == "")
+    align_trailing = (
+        align_trailing_hint or (bool(sample_data) and match_cnt * 10 >= 9 * len(sample_data))
+    ) and has_header
+
+    accepted: list[list[str]] = []
+    bad_rows = 0
+    for row in data_rows:
+        if align_trailing and len(row) == expected_width + 1 and row[-1].strip() == "":
+            row = row[:-1]
+        if has_header and len(row) > expected_width:
+            repaired = repair_unquoted_interior_commas(row, col_names[:expected_width])
+            if repaired is not None:
+                row = repaired
+        if len(row) != expected_width:
+            bad_rows += 1
+            if bad_rows > max_bad_rows:
+                return None
+            continue
+        accepted.append([unwrap_excel_formula_literal(c) for c in row])
+
+    if not accepted:
+        return None
+    stats: dict[str, Any] = {
+        "raw_rows": len(data_rows),
+        "silver_rows": len(accepted),
+        "banner_rows": banner_rows,
+        "header_rows": header_rows,
+        "blank_rows": blank_rows,
+        "bad_rows": bad_rows,
+        "delimiter": delimiter,
+        "has_header": has_header,
+        "has_trailing_comma": align_trailing,
+    }
+    return pd.DataFrame(accepted, columns=col_names, dtype=str), stats
+
+
+def _escape_interior_unescaped_quotes(text: str, delimiter: str) -> str:
+    """Double unescaped interior quotes inside quoted CSV fields without altering delimiters."""
+    esc_d = re.escape(delimiter)
+    pat = re.compile(rf'(?<=[^{esc_d}\r\n"])"(?=[^{esc_d}\r\n"])')
+    return pat.sub('""', text)
+
+
+def _try_lossless_quote_recovery(
+    text: str,
+    *,
+    delimiter: str,
+    has_header: bool,
+    hdr_idx: int,
+    align_trailing_hint: bool,
+    max_bad_rows: int,
+    pre_blank_rows: int,
+    pre_banner_rows: int,
+) -> tuple[pd.DataFrame, dict[str, Any]] | None:
+    """Attempt strictly lossless quote-quirk recovery without dropping any rows."""
+    strategies: list[tuple[str, Callable[[], list[list[str]]]]] = [
+        (
+            "escapechar_backslash",
+            lambda: list(
+                csv.reader(
+                    io.StringIO(text),
+                    delimiter=delimiter,
+                    escapechar="\\",
+                    doublequote=True,
+                )
+            ),
+        ),
+        (
+            "quote_none",
+            lambda: list(
+                csv.reader(
+                    io.StringIO(text),
+                    delimiter=delimiter,
+                    quoting=csv.QUOTE_NONE,
+                )
+            ),
+        ),
+        (
+            "interior_quote_doubling",
+            lambda: list(
+                csv.reader(
+                    io.StringIO(_escape_interior_unescaped_quotes(text, delimiter)),
+                    delimiter=delimiter,
+                )
+            ),
+        ),
+    ]
+    for strat_name, reader_fn in strategies:
+        try:
+            cand_rows = reader_fn()
+        except csv.Error:
+            continue
+        res = _evaluate_candidate_csv_rows(
+            cand_rows,
+            delimiter=delimiter,
+            has_header=has_header,
+            hdr_idx=hdr_idx,
+            align_trailing_hint=align_trailing_hint,
+            max_bad_rows=max_bad_rows,
+            pre_blank_rows=pre_blank_rows,
+            pre_banner_rows=pre_banner_rows,
+        )
+        if res is not None:
+            df_rec, stats_rec = res
+            stats_rec["quote_recovery"] = strat_name
+            return df_rec, stats_rec
+    return None
+
+
+def normalize_empty_strings_to_null(
+    df: pd.DataFrame,
+    *,
+    strip_whitespace_only: bool = True,
+    exclude_cols: Sequence[str] = (),
+) -> pd.DataFrame:
+    """Convert empty (or whitespace-only) string cells to real ``None``/``pd.NA`` SQL NULLs.
+
+    Leaves integer, float, boolean, datetime, and non-string values untouched while eliminating
+    empty-string null masking (``tabular_empty_string_null_masking``) in emitted Parquet files.
+    """
+    if df.empty:
+        return df.copy()
+    excluded = set(exclude_cols)
+    out = df.copy()
+    for col in out.columns:
+        if col in excluded:
+            continue
+        ser = out[col]
+        dtype = ser.dtype
+        if isinstance(dtype, pd.ArrowDtype) and (
+            pa.types.is_string(dtype.pyarrow_dtype) or pa.types.is_large_string(dtype.pyarrow_dtype)
+        ):
+            mask = ser.str.strip().eq("") if strip_whitespace_only else ser.eq("")
+            if bool(mask.fillna(False).any()):
+                out[col] = ser.mask(mask.fillna(False), pd.NA)
+        elif isinstance(dtype, pd.StringDtype):
+            mask = ser.str.strip().eq("") if strip_whitespace_only else ser.eq("")
+            if bool(mask.fillna(False).any()):
+                out[col] = ser.mask(mask.fillna(False), pd.NA)
+        elif pd.api.types.is_object_dtype(dtype):
+            if strip_whitespace_only:
+                out[col] = ser.map(
+                    lambda v: None if (isinstance(v, str) and v.strip() == "") else v
+                )
+            else:
+                out[col] = ser.map(lambda v: None if (isinstance(v, str) and v == "") else v)
+    return out
+
+
+def read_csv_bytes_strict(
+    raw: bytes,
+    *,
+    r2_key: str = "",
+    encoding: str = "",
+    delimiter: str | None = None,
+    has_header: bool | None = None,
+    max_bad_rows: int = 0,
+    normalize_empty_to_null: bool = False,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Decode raw CSV/TSV/pipe bytes (UTF-16, UTF-8, cp1252/latin-1, gzip) and parse strictly."""
+    try:
+        text = decode_text_bytes(raw, hint_encoding=encoding)
+    except ValueError as exc:
+        # Preserve fail-closed binary rejection; only try latin-1 fallback when cp1252
+        # decoding hit high-byte C1 chars (0x81, 0x8D, 0x8F, 0x90, 0x9D) producing U+FFFD.
+        if "binary_control_bytes_in_text" not in str(exc):
+            raise
+        raw_unwrapped = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+        if raw_unwrapped[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
+            raise
+        if raw_unwrapped[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+            raise
+        text = raw_unwrapped.decode("latin-1").replace("\x00", "").replace("\x1a", "")
+        probe_head = text[:8192]
+        ctrl = sum(1 for ch in probe_head if ord(ch) < 32 and ch not in ("\n", "\r", "\t"))
+        if probe_head and (ctrl / len(probe_head)) > 0.02:
+            raise
+    df, stats = read_csv_text_strict(
+        text,
+        r2_key=r2_key,
+        delimiter=delimiter,
+        has_header=has_header,
+        max_bad_rows=max_bad_rows,
+    )
+    if normalize_empty_to_null:
+        df = normalize_empty_strings_to_null(df)
+    return df, stats
+
+
+CRYSTAL_REPORTS_COLUMNS: tuple[str, ...] = (
+    "page_sheet",
+    "contest_name",
+    "precinct_or_unit",
+    "choice_or_metric",
+    "raw_value",
+    "row_type",
+)
+
+_CRYSTAL_CUE_RE = re.compile(
+    r"(?:registered\s+voters|ballots\s+cast|page\s+\d+(?:\s+of\s+\d+)?|"
+    r"run\s+date|run\s+time|general\s+election|primary\s+election|special\s+election|"
+    r"voter\s+turnout|precincts\s+reporting|official\s+results|unofficial\s+results)",
+    re.IGNORECASE,
+)
+_CRYSTAL_BOILERPLATE_RE = re.compile(
+    r"^(?:page\s+\d+(?:\s+of\s+\d+)?|run\s+date\b.*|run\s+time\b.*|"
+    r"official\s+results\b.*|unofficial\s+results\b.*|"
+    r"(?:general|primary|special|joint)\s+election\b.*|"
+    r"report\s+generated\b.*|vote\s+for\s+\d+.*|summary\s+results\s+report.*|"
+    r"precinct\s+report\b.*|canvass\s+report\b.*)$",
+    re.IGNORECASE,
+)
+_CRYSTAL_PRECINCT_RE = re.compile(
+    r"^(?:precinct|pct\.?|ward)\s*[:#\-]?\s*[A-Za-z0-9]",
+    re.IGNORECASE,
+)
+_CRYSTAL_TURNOUT_RE = re.compile(
+    r"(?:registered\s+voters|ballots?\s+cast|voter\s+turnout|total\s+voters|"
+    r"cards?\s+cast|times\s+counted|blank\s+ballots|turnout\s*%?)",
+    re.IGNORECASE,
+)
+_CRYSTAL_CONTEST_STAT_RE = re.compile(
+    r"^(?:cast\s+votes?|total\s+votes?|under\s*votes?|over\s*votes?|"
+    r"unresolved\s+write[\-\s]?ins?|total\s+ballots?|precincts?\s+reporting|"
+    r"total\s+cast\s+votes?|votes\s+cast)\s*:?$",
+    re.IGNORECASE,
+)
+_CRYSTAL_COL_HEADER_TOKENS: frozenset[str] = frozenset(
+    {
+        "choice",
+        "candidate",
+        "party",
+        "early",
+        "early voting",
+        "absentee",
+        "absentee/mail",
+        "mail",
+        "election day",
+        "provisional",
+        "total",
+        "total votes",
+        "votes",
+        "%",
+        "percent",
+        "percentage",
+        "absentee voting",
+        "ballots cast",
+    }
+)
+_CRYSTAL_NUM_OR_PCT_RE = re.compile(r"^[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)\s*%?$")
+
+
+def _is_crystal_num_or_pct(val: str) -> bool:
+    s = val.strip()
+    return bool(s and _CRYSTAL_NUM_OR_PCT_RE.match(s))
+
+
+def _resolve_excel_path_ctx(
+    raw_or_path: Path | str | bytes | bytearray,
+) -> tuple[Path, tempfile.TemporaryDirectory[str] | None]:
+    if isinstance(raw_or_path, (bytes, bytearray)):
+        raw = bytes(raw_or_path)
+        ext = ".xls" if raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" else ".xlsx"
+        td = tempfile.TemporaryDirectory(prefix="crystal_xlsx_")
+        p = Path(td.name) / f"workbook{ext}"
+        p.write_bytes(raw)
+        return p, td
+    return Path(raw_or_path), None
+
+
+def is_crystal_reports_precinct_workbook(
+    raw_or_path: Path | str | bytes | bytearray,
+) -> bool:
+    """Detect Crystal Reports paginated election workbooks (``Document map`` + ``Sheet1..N``)."""
+    path, td = _resolve_excel_path_ctx(raw_or_path)
+    try:
+        sheets = list_excel_sheets_calamine(path)
+        if not sheets:
+            return False
+        has_doc_map = any(s.strip().lower() == "document map" for s in sheets)
+        page_sheets = [s for s in sheets if s.strip().lower() != "document map"]
+        if not page_sheets:
+            return False
+
+        cue_hits = 0
+        for sname in page_sheets[:3]:
+            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            if raw_df.empty:
+                continue
+            head_txt = " ".join(
+                _cell_str(v)
+                for i in range(min(30, len(raw_df)))
+                for v in raw_df.iloc[i].tolist()
+                if _cell_str(v)
+            )
+            matches = {m.group(0).strip().lower() for m in _CRYSTAL_CUE_RE.finditer(head_txt)}
+            cue_hits = max(cue_hits, len(matches))
+            if (has_doc_map and cue_hits >= 1) or (len(page_sheets) >= 2 and cue_hits >= 2):
+                return True
+        return False
+    finally:
+        if td is not None:
+            td.cleanup()
+
+
+def parse_crystal_reports_precinct_workbook(
+    raw_or_path: Path | str | bytes | bytearray,
+    *,
+    source_r2_key: str = "",
+    source_sha256: str = "",
+) -> pd.DataFrame:
+    """Parse Crystal Reports paginated Excel workbooks (``Document map`` + ``Sheet1..N``).
+
+    Reads sheets strictly via ``python-calamine`` with ``dtype=str``, extracts ``Document map``
+    bookmark labels for unit/precinct recognition, tracks contest/precinct/column-header context
+    across page breaks, and emits a flat relational DataFrame with columns:
+    ``(page_sheet, contest_name, precinct_or_unit, choice_or_metric, raw_value, row_type)``
+    preserving 100% of numeric contest and turnout values.
+    """
+    _ = (source_r2_key, source_sha256)
+    path, td = _resolve_excel_path_ctx(raw_or_path)
+    try:
+        sheets = list_excel_sheets_calamine(path)
+        if not sheets:
+            return pd.DataFrame(columns=list(CRYSTAL_REPORTS_COLUMNS))
+
+        doc_map_sheets = [s for s in sheets if s.strip().lower() == "document map"]
+        page_sheets = [s for s in sheets if s.strip().lower() != "document map"]
+        if not page_sheets:
+            return pd.DataFrame(columns=list(CRYSTAL_REPORTS_COLUMNS))
+
+        # Collect Document map bookmarks (e.g. precinct headings in Crystal Reports).
+        doc_map_labels: set[str] = set()
+        for dm_sheet in doc_map_sheets:
+            dm_df = read_excel_calamine(path, sheet_name=dm_sheet, header=None, dtype=str)
+            for i in range(len(dm_df)):
+                for val in dm_df.iloc[i].tolist():
+                    s = _cell_str(val)
+                    if s and not _is_crystal_num_or_pct(s):
+                        doc_map_labels.add(s.lower())
+
+        # Verify Crystal Reports layout cues on the first few page sheets.
+        cue_hits = 0
+        cached_sheets: dict[str, pd.DataFrame] = {}
+        for sname in page_sheets[:3]:
+            raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            cached_sheets[sname] = raw_df
+            if raw_df.empty:
+                continue
+            head_txt = " ".join(
+                _cell_str(v)
+                for i in range(min(30, len(raw_df)))
+                for v in raw_df.iloc[i].tolist()
+                if _cell_str(v)
+            )
+            cue_hits = max(
+                cue_hits,
+                len({m.group(0).strip().lower() for m in _CRYSTAL_CUE_RE.finditer(head_txt)}),
+            )
+
+        if not ((doc_map_sheets and cue_hits >= 1) or (len(page_sheets) >= 2 and cue_hits >= 2)):
+            return pd.DataFrame(columns=list(CRYSTAL_REPORTS_COLUMNS))
+
+        rows: list[dict[str, str]] = []
+        current_precinct = ""
+        current_contest = ""
+        col_headers: dict[int, str] = {}
+
+        for sname in page_sheets:
+            raw_df = cached_sheets.get(sname)
+            if raw_df is None:
+                raw_df = read_excel_calamine(path, sheet_name=sname, header=None, dtype=str)
+            if raw_df.empty:
+                continue
+
+            for i in range(len(raw_df)):
+                cells = [_cell_str(v) for v in raw_df.iloc[i].tolist()]
+                populated = [(j, c) for j, c in enumerate(cells) if c]
+                if not populated:
+                    continue
+
+                # Skip pure Crystal Reports page headers/footers (Run Date, Page N of M, etc.).
+                non_empty_texts = [c for _, c in populated]
+                if len(populated) <= 2 and all(
+                    _CRYSTAL_BOILERPLATE_RE.match(c) for c in non_empty_texts
+                ):
+                    continue
+                # Filter inline boilerplate cells (e.g., "Run Date: ..." alongside "Page 1 of 4").
+                if all(
+                    _CRYSTAL_BOILERPLATE_RE.match(c)
+                    or re.match(r"^\d{1,2}/\d{1,2}/\d{2,4}(?:\s+\d{1,2}:\d{2}.*)?$", c)
+                    for c in non_empty_texts
+                ):
+                    continue
+
+                num_cells = [(j, c) for j, c in populated if _is_crystal_num_or_pct(c)]
+                text_cells = [(j, c) for j, c in populated if not _is_crystal_num_or_pct(c)]
+
+                # Detect column header rows (e.g. Choice | Early Voting | Election Day | Total | %).
+                if not num_cells and len(text_cells) >= 2:
+                    hdr_hits = sum(
+                        1 for _, c in text_cells if c.strip().lower() in _CRYSTAL_COL_HEADER_TOKENS
+                    )
+                    if hdr_hits >= 2 or (hdr_hits >= 1 and any(c == "%" for _, c in text_cells)):
+                        col_headers = {j: c for j, c in text_cells}
+                        continue
+
+                # Single or pure-text heading row -> Precinct header or Contest header.
+                if not num_cells and text_cells:
+                    joined = " ".join(c for _, c in text_cells).strip()
+                    if _CRYSTAL_BOILERPLATE_RE.match(joined):
+                        continue
+                    j_low = joined.lower()
+                    if _CRYSTAL_PRECINCT_RE.match(joined) or (
+                        j_low in doc_map_labels and not _CRYSTAL_TURNOUT_RE.search(joined)
+                    ):
+                        current_precinct = joined
+                        current_contest = ""
+                        col_headers = {}
+                        continue
+                    # Otherwise treat as contest heading (skip very short punctuation/labels).
+                    if len(joined) >= 2 and j_low not in _CRYSTAL_COL_HEADER_TOKENS:
+                        current_contest = joined
+                        continue
+
+                # Data row with numeric/percentage values: preserve 100% of numeric values!
+                if num_cells:
+                    label_parts = [c for _, c in text_cells if not _CRYSTAL_BOILERPLATE_RE.match(c)]
+                    base_label = " ".join(label_parts).strip()
+                    if not base_label:
+                        base_label = current_contest or "metric"
+
+                    if _CRYSTAL_TURNOUT_RE.search(base_label) or (
+                        not current_contest
+                        and _CRYSTAL_TURNOUT_RE.search(" ".join(non_empty_texts))
+                    ):
+                        row_type = "turnout"
+                    elif _CRYSTAL_CONTEST_STAT_RE.match(base_label):
+                        row_type = "contest_stat"
+                    else:
+                        row_type = "contest_choice"
+
+                    eff_contest = "" if row_type == "turnout" else current_contest
+                    multi_num = len(num_cells) > 1
+                    for col_idx, raw_val in num_cells:
+                        col_hdr = col_headers.get(col_idx, "")
+                        if multi_num and col_hdr:
+                            metric_label = f"{base_label} | {col_hdr}"
+                        elif multi_num:
+                            metric_label = f"{base_label} | col_{col_idx}"
+                        else:
+                            metric_label = base_label
+                        rows.append(
+                            {
+                                "page_sheet": sname,
+                                "contest_name": eff_contest,
+                                "precinct_or_unit": current_precinct,
+                                "choice_or_metric": metric_label,
+                                "raw_value": raw_val,
+                                "row_type": row_type,
+                            }
+                        )
+
+        if not rows:
+            return pd.DataFrame(columns=list(CRYSTAL_REPORTS_COLUMNS))
+        return pd.DataFrame(rows, columns=list(CRYSTAL_REPORTS_COLUMNS), dtype=str)
+    finally:
+        if td is not None:
+            td.cleanup()
+
+
+_UNSAFE_XML_DTD_RE = re.compile(rb"<!\s*(?:ENTITY|DOCTYPE)\b", re.IGNORECASE)
+_CAMEL_TO_SNAKE_1 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_CAMEL_TO_SNAKE_2 = re.compile(r"([a-z0-9])([A-Z])")
+_EVAG_STATE_KEY_RE = re.compile(
+    r"(?:^|[/\\_\-])([A-Za-z]{2})_(?:ballot_rules|election_offices|evag)\b",
+    re.IGNORECASE,
+)
+
+
+def _xml_strip_ns(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _to_snake_case(name: str) -> str:
+    s = _CAMEL_TO_SNAKE_1.sub(r"\1_\2", name.strip())
+    s = _CAMEL_TO_SNAKE_2.sub(r"\1_\2", s)
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower()
+    return s or "field"
+
+
+def _flatten_xml_element(elem: ET.Element, prefix: str = "") -> dict[str, str]:
+    """Recursively flatten XML element attributes and child elements into snake_case keys."""
+    out: dict[str, list[str]] = {}
+
+    def _add(key: str, val: str) -> None:
+        cleaned = re.sub(r"\s+", " ", val).strip()
+        if not cleaned:
+            return
+        bucket = out.setdefault(key, [])
+        if cleaned not in bucket:
+            bucket.append(cleaned)
+
+    for attr_k, attr_v in elem.attrib.items():
+        k_snake = _to_snake_case(_xml_strip_ns(attr_k))
+        full_k = f"{prefix}_{k_snake}" if prefix else k_snake
+        _add(full_k, attr_v)
+
+    children = list(elem)
+    if not children:
+        txt = (elem.text or "").strip()
+        if txt:
+            key = prefix or _to_snake_case(_xml_strip_ns(elem.tag))
+            _add(key, txt)
+    else:
+        txt = (elem.text or "").strip()
+        if txt:
+            key = f"{prefix}_text" if prefix else "text"
+            _add(key, txt)
+        for ch in children:
+            ch_tag = _to_snake_case(_xml_strip_ns(ch.tag))
+            ch_prefix = f"{prefix}_{ch_tag}" if prefix else ch_tag
+            sub = _flatten_xml_element(ch, ch_prefix)
+            for sk, sv in sub.items():
+                _add(sk, sv)
+
+    return {k: " | ".join(vals) for k, vals in out.items()}
+
+
+def _find_evag_record_elements(root: ET.Element) -> tuple[list[ET.Element], dict[str, str]]:
+    """Locate repeating EVAG XML record nodes and collect ancestor scalar metadata."""
+    ancestor_meta: dict[str, str] = {}
+    for ak, av in root.attrib.items():
+        v = re.sub(r"\s+", " ", av).strip()
+        if v:
+            ancestor_meta[_to_snake_case(_xml_strip_ns(ak))] = v
+
+    record_tag_hints = {
+        "election_office",
+        "office",
+        "local_election_office",
+        "jurisdiction",
+        "ballot_rule",
+        "rule",
+        "deadline",
+        "election",
+        "voter_type",
+        "record",
+        "item",
+        "row",
+    }
+
+    def _descend(node: ET.Element, meta: dict[str, str]) -> tuple[list[ET.Element], dict[str, str]]:
+        children = list(node)
+        if not children:
+            return [], meta
+        local_meta = dict(meta)
+        tag_groups: dict[str, list[ET.Element]] = {}
+        for ch in children:
+            ch_tag = _to_snake_case(_xml_strip_ns(ch.tag))
+            if not list(ch) and not ch.attrib and (ch.text or "").strip():
+                local_meta.setdefault(ch_tag, re.sub(r"\s+", " ", ch.text or "").strip())
+            else:
+                tag_groups.setdefault(ch_tag, []).append(ch)
+
+        # Prefer a direct group matching known EVAG record tags (even if count == 1).
+        for hint_tag in record_tag_hints:
+            if hint_tag in tag_groups:
+                return tag_groups[hint_tag], local_meta
+
+        # Prefer the largest repeating child group (>= 2 elements sharing a tag).
+        repeating = [grp for grp in tag_groups.values() if len(grp) >= 2]
+        if repeating:
+            best = max(repeating, key=len)
+            return best, local_meta
+
+        # Single wrapper container (e.g. <State><Offices><Office>...</Office></Offices></State>):
+        # descend into it while preserving sibling scalar metadata.
+        if len(tag_groups) == 1:
+            only_elem = next(iter(tag_groups.values()))[0]
+            for ak, av in only_elem.attrib.items():
+                v = re.sub(r"\s+", " ", av).strip()
+                if v:
+                    local_meta.setdefault(_to_snake_case(_xml_strip_ns(ak)), v)
+            sub_recs, sub_meta = _descend(only_elem, local_meta)
+            if sub_recs:
+                return sub_recs, sub_meta
+
+        # Multiple distinct structured sections (e.g. <ballot_rules><registration><deadlines>):
+        # treat each structured child section as one row with section_name.
+        struct_children = [ch for ch in children if list(ch) or ch.attrib]
+        if struct_children:
+            return struct_children, local_meta
+        return [], local_meta
+
+    return _descend(root, ancestor_meta)
+
+
+def parse_fvap_evag_xml_bytes(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    state_abbr: str = "",
+    source_group: str = "fvap_evag",
+    source_trust: str = "official_or_primary",
+) -> pd.DataFrame:
+    """Parse FVAP EVAG XML (``*_ballot_rules.xml``, ``*_election_offices.xml``) fail-closed.
+
+    Rejects any ``<!ENTITY`` or ``<!DOCTYPE`` declaration before parsing to prevent XXE and
+    entity-expansion attacks, flattens XML records into clean ``snake_case`` columns, attaches
+    ``state_abbr`` and provenance columns, and normalizes empty strings to SQL ``NULL``.
+    """
+    if not raw_bytes:
+        return pd.DataFrame()
+    data = gzip.decompress(raw_bytes) if raw_bytes[:2] == b"\x1f\x8b" else bytes(raw_bytes)
+    if _UNSAFE_XML_DTD_RE.search(data):
+        raise ValueError(
+            f"unsafe_xml_entity_or_doctype_blocked: refusing DTD/ENTITY in {source_r2_key!r}"
+        )
+
+    text = decode_text_bytes(data).strip()
+    if not text:
+        return pd.DataFrame()
+    root = ET.fromstring(text)
+    root_tag = _to_snake_case(_xml_strip_ns(root.tag))
+
+    rk_low = source_r2_key.lower()
+    if "ballot_rules" in rk_low or "ballot_rule" in root_tag:
+        doc_type = "ballot_rules"
+    elif "election_offices" in rk_low or "office" in root_tag:
+        doc_type = "election_offices"
+    else:
+        doc_type = root_tag
+
+    rec_elems, ancestor_meta = _find_evag_record_elements(root)
+    eff_state = (state_abbr or "").strip().upper()
+    if not eff_state:
+        for cand_k in ("state_abbr", "state_code", "abbr", "abbreviation", "state"):
+            val = ancestor_meta.get(cand_k, "").strip()
+            if len(val) == 2 and val.isalpha():
+                eff_state = val.upper()
+                break
+    if not eff_state:
+        m_st = _EVAG_STATE_KEY_RE.search(source_r2_key)
+        if m_st is not None:
+            eff_state = m_st.group(1).upper()
+
+    rows: list[dict[str, Any]] = []
+    if rec_elems:
+        distinct_tags = {_to_snake_case(_xml_strip_ns(el.tag)) for el in rec_elems}
+        include_section_tag = len(distinct_tags) > 1
+        for el in rec_elems:
+            flat = _flatten_xml_element(el)
+            row: dict[str, Any] = dict(ancestor_meta)
+            if include_section_tag:
+                row["evag_section"] = _to_snake_case(_xml_strip_ns(el.tag))
+            row.update(flat)
+            row["state_abbr"] = eff_state or str(row.get("state_abbr") or "").upper()
+            row["evag_doc_type"] = doc_type
+            rows.append(row)
+    else:
+        flat_root = _flatten_xml_element(root)
+        if flat_root:
+            flat_root["state_abbr"] = eff_state
+            flat_root["evag_doc_type"] = doc_type
+            rows.append(flat_root)
+
+    if not rows:
+        return pd.DataFrame()
+
+    cols = list(dict.fromkeys(k for r in rows for k in r))
+    df = pd.DataFrame([{c: r.get(c) for c in cols} for r in rows], columns=cols)
+    df.columns = _make_unique_col_names([_to_snake_case(c) for c in df.columns])
+    df = normalize_empty_strings_to_null(df)
+
+    df["_source_r2_key"] = source_r2_key
+    df["_source_sha256"] = source_sha256
+    df["_source_group"] = source_group
+    df["_source_trust"] = source_trust
+    return df

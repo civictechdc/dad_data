@@ -879,3 +879,511 @@ def reconcile_vote_type_totals(df: pd.DataFrame) -> list[dict[str, Any]]:
     )
     bad = grouped[grouped["sum_votes"] != grouped["vendor_total"]]
     return bad.to_dict(orient="records")
+
+
+_VT_SUMMARY_JUR_TOKENS: frozenset[str] = frozenset(
+    {"total", "totals", "statewide", "all towns", "all counties", "state total", "summary"}
+)
+
+
+def _vt_ci_get(d: dict[str, Any], *keys: str) -> Any:
+    for k in keys:
+        if k in d and d[k] is not None:
+            return d[k]
+    low = {str(k).lower(): v for k, v in d.items()}
+    for k in keys:
+        val = low.get(k.lower())
+        if val is not None:
+            return val
+    return None
+
+
+def parse_vt_electionresults_json(
+    payload: bytes | dict[str, Any] | list[Any],
+    *,
+    source_r2_key: str,
+    source_sha256: str = "",
+    election_name: str = "",
+    election_date: str = "",
+    source_trust: str = "official_or_primary",
+) -> pd.DataFrame:
+    """Normalize Vermont SOS ``electionresults.vermont.gov`` JSON into canonical 24-col ENR.
+
+    Handles both nested ``offices[]`` / ``contests[]`` (with direct ``candidates[]`` and/or
+    nested ``towns[]`` / ``counties[]`` / ``results[]``) and flat lists of
+    ``{office, town/county, candidate, party, votes}`` records, marking higher-level rollups
+    ``is_summary=True`` when subordinate town/county rows exist for zero double-counting.
+    """
+    if isinstance(payload, (bytes, bytearray)):
+        import gzip
+
+        raw = gzip.decompress(payload) if payload[:2] == b"\x1f\x8b" else payload
+        obj = json.loads(raw.decode("utf-8-sig", errors="replace"))
+    elif isinstance(payload, str):
+        obj = json.loads(payload)
+    else:
+        obj = payload
+
+    rows: list[dict[str, Any]] = []
+    e_name = election_name.strip()
+    e_date = election_date.strip()
+
+    def _add_vt_row(
+        *,
+        contest_id: str,
+        contest_name: str,
+        contest_type: str,
+        vote_for: int | None,
+        choice_id: str,
+        choice_name: str,
+        party: str,
+        votes: int,
+        town_name: str = "",
+        county_name: str = "",
+        precinct_name: str = "",
+        p_part: int | None = None,
+        p_rep: int | None = None,
+    ) -> None:
+        t_clean = (town_name or "").strip()
+        c_clean = (county_name or "").strip()
+        p_clean = (precinct_name or "").strip()
+
+        if p_clean:
+            jname = t_clean or c_clean
+            j_level = "precinct"
+        elif t_clean and t_clean.lower() not in _VT_SUMMARY_JUR_TOKENS:
+            jname = t_clean
+            j_level = "local"
+        elif c_clean and c_clean.lower() not in _VT_SUMMARY_JUR_TOKENS:
+            jname = c_clean if "county" in c_clean.lower() else f"{c_clean} County"
+            j_level = "county"
+        else:
+            jname = "STATEWIDE"
+            j_level = "statewide"
+
+        if party:
+            ch_clean = choice_name.strip()
+            eff_party = party.strip()
+        else:
+            ch_clean, eff_party = _split_trailing_party(choice_name)
+
+        rows.append(
+            {
+                "vendor": "vt_electionresults",
+                "source_r2_key": source_r2_key,
+                "source_sha256": source_sha256,
+                "source_trust": source_trust,
+                "election_name": e_name,
+                "election_date": e_date,
+                "state_abbr": "VT",
+                "jurisdiction_name": jname,
+                "precinct_name": p_clean,
+                "contest_id": contest_id,
+                "contest_name": contest_name.strip(),
+                "contest_type": contest_type.strip(),
+                "vote_for": vote_for,
+                "choice_id": choice_id.strip(),
+                "choice_name": ch_clean,
+                "party": eff_party,
+                "vote_type": "TOTAL",
+                "votes": votes,
+                "precincts_participating": p_part,
+                "precincts_reported": p_rep,
+                "vendor_total_votes": votes,
+                "is_virtual_precinct": False,
+                "jurisdiction_level": j_level,
+                "is_summary": False,
+            }
+        )
+
+    def _consume_flat_records(records: Sequence[Any]) -> None:
+        for idx, rec in enumerate(records):
+            if not isinstance(rec, dict):
+                continue
+            cname = str(
+                _vt_ci_get(
+                    rec,
+                    "office_name",
+                    "officeName",
+                    "office",
+                    "contest_name",
+                    "contestName",
+                    "contest",
+                    "race",
+                )
+                or ""
+            ).strip()
+            ch_name = str(
+                _vt_ci_get(
+                    rec,
+                    "candidate_name",
+                    "candidateName",
+                    "candidate",
+                    "choice_name",
+                    "choiceName",
+                    "choice",
+                    "name",
+                )
+                or ""
+            ).strip()
+            votes = _opt_int(
+                _vt_ci_get(
+                    rec, "votes", "total_votes", "totalVotes", "vote_count", "voteCount", "total"
+                )
+            )
+            if not cname or not ch_name or votes is None:
+                continue
+            cid = str(
+                _vt_ci_get(rec, "office_id", "officeId", "contest_id", "contestId", "race_id") or ""
+            ).strip()
+            ch_id = str(
+                _vt_ci_get(rec, "candidate_id", "candidateId", "choice_id", "choiceId") or ""
+            ).strip()
+            party = str(_vt_ci_get(rec, "party", "party_name", "partyName", "party_abbr") or "")
+            town = str(
+                _vt_ci_get(rec, "town_name", "townName", "town", "municipality", "city_town") or ""
+            )
+            county = str(_vt_ci_get(rec, "county_name", "countyName", "county") or "")
+            prec = str(_vt_ci_get(rec, "precinct_name", "precinctName", "precinct") or "")
+            district = str(
+                _vt_ci_get(rec, "district_name", "districtName", "district") or ""
+            ).strip()
+            eff_cname = (
+                f"{cname} - {district}"
+                if (district and district.lower() not in cname.lower())
+                else cname
+            )
+            _add_vt_row(
+                contest_id=cid,
+                contest_name=eff_cname,
+                contest_type=str(_vt_ci_get(rec, "office_type", "contest_type", "type") or ""),
+                vote_for=_opt_int(_vt_ci_get(rec, "vote_for", "voteFor", "seats")),
+                choice_id=ch_id,
+                choice_name=ch_name,
+                party=party,
+                votes=votes,
+                town_name=town,
+                county_name=county,
+                precinct_name=prec,
+            )
+
+    if isinstance(obj, list):
+        _consume_flat_records(obj)
+    elif isinstance(obj, dict):
+        el_meta = _vt_ci_get(obj, "election", "electionInfo", "election_info")
+        if isinstance(el_meta, dict):
+            e_name = (
+                e_name
+                or str(
+                    _vt_ci_get(el_meta, "electionName", "election_name", "name", "title") or ""
+                ).strip()
+            )
+            e_date = (
+                e_date
+                or str(_vt_ci_get(el_meta, "electionDate", "election_date", "date") or "").strip()
+            )
+        e_name = (
+            e_name or str(_vt_ci_get(obj, "electionName", "election_name", "title") or "").strip()
+        )
+        e_date = (
+            e_date or str(_vt_ci_get(obj, "electionDate", "election_date", "date") or "").strip()
+        )
+
+        offices_raw = _vt_ci_get(
+            obj, "offices", "officeData", "contests", "races", "election_results"
+        )
+        if isinstance(offices_raw, dict):
+            offices_iter: list[Any] = list(offices_raw.values())
+        elif isinstance(offices_raw, list):
+            offices_iter = offices_raw
+        else:
+            offices_iter = []
+
+        if offices_iter and isinstance(offices_iter[0], dict):
+            # Detect if list is already flat rows vs nested office/contest dicts.
+            first_item = offices_iter[0]
+            has_nested_children = any(
+                _vt_ci_get(first_item, k) is not None
+                for k in (
+                    "candidates",
+                    "choices",
+                    "towns",
+                    "counties",
+                    "townResults",
+                    "countyResults",
+                    "municipalities",
+                    "results",
+                )
+            )
+            if (
+                not has_nested_children
+                and _vt_ci_get(first_item, "votes", "total_votes", "totalVotes", "vote_count")
+                is not None
+            ):
+                _consume_flat_records(offices_iter)
+            else:
+                for o_idx, office in enumerate(offices_iter):
+                    if not isinstance(office, dict):
+                        continue
+                    c_id = str(
+                        _vt_ci_get(office, "office_id", "officeId", "contest_id", "contestId", "id")
+                        or o_idx
+                    ).strip()
+                    base_name = str(
+                        _vt_ci_get(
+                            office,
+                            "office_name",
+                            "officeName",
+                            "contest_name",
+                            "contestName",
+                            "name",
+                            "title",
+                        )
+                        or ""
+                    ).strip()
+                    district = str(
+                        _vt_ci_get(office, "district_name", "districtName", "district") or ""
+                    ).strip()
+                    c_name = (
+                        f"{base_name} - {district}"
+                        if (base_name and district and district.lower() not in base_name.lower())
+                        else base_name
+                    )
+                    if not c_name:
+                        continue
+                    c_type = str(_vt_ci_get(office, "office_type", "contest_type", "type") or "")
+                    vf = _opt_int(_vt_ci_get(office, "vote_for", "voteFor", "seats"))
+                    p_part = _opt_int(
+                        _vt_ci_get(
+                            office, "precincts_participating", "total_towns", "total_precincts"
+                        )
+                    )
+                    p_rep = _opt_int(
+                        _vt_ci_get(office, "precincts_reported", "towns_reporting", "reporting")
+                    )
+                    o_town = str(_vt_ci_get(office, "town_name", "townName", "town") or "")
+                    o_county = str(_vt_ci_get(office, "county_name", "countyName", "county") or "")
+
+                    # 1. Direct office-level candidates (statewide or single-unit totals)
+                    direct_cands = _vt_ci_get(office, "candidates", "choices", "options")
+                    if isinstance(direct_cands, dict):
+                        direct_cands = list(direct_cands.values())
+                    if isinstance(direct_cands, list):
+                        for cand in direct_cands:
+                            if not isinstance(cand, dict):
+                                continue
+                            ch_name = str(
+                                _vt_ci_get(
+                                    cand, "candidate_name", "candidateName", "choice_name", "name"
+                                )
+                                or ""
+                            ).strip()
+                            ch_id = str(
+                                _vt_ci_get(cand, "candidate_id", "candidateId", "choice_id", "id")
+                                or ""
+                            ).strip()
+                            party = str(
+                                _vt_ci_get(cand, "party", "party_name", "partyName", "party_abbr")
+                                or ""
+                            )
+                            votes = _opt_int(
+                                _vt_ci_get(
+                                    cand,
+                                    "total_votes",
+                                    "totalVotes",
+                                    "votes",
+                                    "vote_count",
+                                    "voteCount",
+                                    "total",
+                                )
+                            )
+                            if ch_name and votes is not None:
+                                _add_vt_row(
+                                    contest_id=c_id,
+                                    contest_name=c_name,
+                                    contest_type=c_type,
+                                    vote_for=vf,
+                                    choice_id=ch_id,
+                                    choice_name=ch_name,
+                                    party=party,
+                                    votes=votes,
+                                    town_name=str(
+                                        _vt_ci_get(cand, "town_name", "townName", "town") or o_town
+                                    ),
+                                    county_name=str(
+                                        _vt_ci_get(cand, "county_name", "countyName", "county")
+                                        or o_county
+                                    ),
+                                    p_part=p_part,
+                                    p_rep=p_rep,
+                                )
+
+                    # 2. Nested town / county / municipality / results breakdowns
+                    for sub_key, is_town_bucket in (
+                        ("towns", True),
+                        ("townResults", True),
+                        ("town_results", True),
+                        ("municipalities", True),
+                        ("counties", False),
+                        ("countyResults", False),
+                        ("county_results", False),
+                        ("results", True),
+                    ):
+                        sub_raw = _vt_ci_get(office, sub_key)
+                        if isinstance(sub_raw, dict):
+                            sub_list = list(sub_raw.values())
+                        elif isinstance(sub_raw, list):
+                            sub_list = sub_raw
+                        else:
+                            continue
+                        for sub in sub_list:
+                            if not isinstance(sub, dict):
+                                continue
+                            s_town = str(
+                                _vt_ci_get(sub, "town_name", "townName", "town", "municipality")
+                                or (
+                                    _vt_ci_get(sub, "name", "jurisdiction_name")
+                                    if is_town_bucket
+                                    else ""
+                                )
+                                or o_town
+                            ).strip()
+                            s_county = str(
+                                _vt_ci_get(sub, "county_name", "countyName", "county")
+                                or (
+                                    _vt_ci_get(sub, "name", "jurisdiction_name")
+                                    if not is_town_bucket
+                                    else ""
+                                )
+                                or o_county
+                            ).strip()
+                            sub_cands = _vt_ci_get(
+                                sub, "candidates", "choices", "options", "results"
+                            )
+                            if isinstance(sub_cands, dict):
+                                sub_cands = list(sub_cands.values())
+                            if isinstance(sub_cands, list) and sub_cands:
+                                for cand in sub_cands:
+                                    if not isinstance(cand, dict):
+                                        continue
+                                    ch_name = str(
+                                        _vt_ci_get(
+                                            cand,
+                                            "candidate_name",
+                                            "candidateName",
+                                            "choice_name",
+                                            "name",
+                                        )
+                                        or ""
+                                    ).strip()
+                                    votes = _opt_int(
+                                        _vt_ci_get(
+                                            cand,
+                                            "total_votes",
+                                            "totalVotes",
+                                            "votes",
+                                            "vote_count",
+                                            "voteCount",
+                                            "total",
+                                        )
+                                    )
+                                    if not ch_name or votes is None:
+                                        continue
+                                    _add_vt_row(
+                                        contest_id=c_id,
+                                        contest_name=c_name,
+                                        contest_type=c_type,
+                                        vote_for=vf,
+                                        choice_id=str(
+                                            _vt_ci_get(
+                                                cand,
+                                                "candidate_id",
+                                                "candidateId",
+                                                "choice_id",
+                                                "id",
+                                            )
+                                            or ""
+                                        ),
+                                        choice_name=ch_name,
+                                        party=str(
+                                            _vt_ci_get(
+                                                cand,
+                                                "party",
+                                                "party_name",
+                                                "partyName",
+                                                "party_abbr",
+                                            )
+                                            or ""
+                                        ),
+                                        votes=votes,
+                                        town_name=s_town,
+                                        county_name=s_county,
+                                    )
+                            else:
+                                # Flat result entry directly inside office["results"]
+                                ch_name = str(
+                                    _vt_ci_get(
+                                        sub,
+                                        "candidate_name",
+                                        "candidateName",
+                                        "candidate",
+                                        "choice",
+                                    )
+                                    or ""
+                                ).strip()
+                                votes = _opt_int(
+                                    _vt_ci_get(
+                                        sub, "votes", "total_votes", "totalVotes", "vote_count"
+                                    )
+                                )
+                                if ch_name and votes is not None:
+                                    _add_vt_row(
+                                        contest_id=c_id,
+                                        contest_name=c_name,
+                                        contest_type=c_type,
+                                        vote_for=vf,
+                                        choice_id=str(
+                                            _vt_ci_get(
+                                                sub, "candidate_id", "candidateId", "choice_id"
+                                            )
+                                            or ""
+                                        ),
+                                        choice_name=ch_name,
+                                        party=str(
+                                            _vt_ci_get(sub, "party", "party_name", "partyName")
+                                            or ""
+                                        ),
+                                        votes=votes,
+                                        town_name=s_town,
+                                        county_name=s_county,
+                                    )
+        else:
+            flat_cand = _vt_ci_get(obj, "results", "data", "rows", "items")
+            if isinstance(flat_cand, list) and flat_cand:
+                _consume_flat_records(flat_cand)
+
+    if not rows:
+        return _empty_results_df()
+
+    # Mark higher-level rollups is_summary=True when subordinate rows exist in the same contest.
+    levels_by_contest: dict[tuple[str, str], set[str]] = {}
+    for r in rows:
+        ck = (str(r["contest_id"]), str(r["contest_name"]))
+        levels_by_contest.setdefault(ck, set()).add(str(r["jurisdiction_level"]))
+    for r in rows:
+        ck = (str(r["contest_id"]), str(r["contest_name"]))
+        lvls = levels_by_contest[ck]
+        lvl = str(r["jurisdiction_level"])
+        if lvl == "statewide" and (lvls & {"county", "local", "precinct"}):
+            r["is_summary"] = True
+        elif lvl == "county" and (lvls & {"local", "precinct"}):
+            r["is_summary"] = True
+        elif lvl == "local" and ("precinct" in lvls):
+            r["is_summary"] = True
+
+    raw_df = pd.DataFrame(rows)
+    if (raw_df["votes"] < 0).any():
+        raise ValueError("Negative vote count encountered while parsing VT ElectionResults JSON.")
+    if int(raw_df["votes"].sum()) <= 0:
+        return _empty_results_df()
+    return finalize_enr_frame(raw_df)

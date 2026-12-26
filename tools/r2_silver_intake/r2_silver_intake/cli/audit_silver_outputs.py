@@ -524,6 +524,7 @@ def _validate_receipt_payload(
     family: str,
     p0_failures: list[dict[str, Any]],
     p1_warnings: list[dict[str, Any]],
+    require_documented_provenance: bool = False,
 ) -> None:
     """Validate receipt visibility, path leaks, conservation counts, and truncation gaps."""
     leak_hits = find_forbidden_tokens(receipt, path=f"$.receipt[{rel}]")
@@ -717,6 +718,60 @@ def _validate_receipt_payload(
                 }
             )
 
+    # Gate 2 fail-closed documented provenance completeness for non-index Parquets.
+    if not Path(rel).name.startswith("_"):
+        missing_prov: list[str] = []
+        if require_documented_provenance:
+            raw_source_urls = receipt.get("source_urls")
+            has_source_urls = isinstance(raw_source_urls, list) and any(
+                isinstance(u, str) and bool(u.strip()) for u in raw_source_urls
+            )
+            if not has_source_urls:
+                missing_prov.append("source_urls")
+
+            raw_sha_val = receipt.get("raw_sha256")
+            raw_in_sha_val = receipt.get("raw_input_sha256")
+            em_keys = em.get("source_r2_keys")
+            has_raw_lineage = (
+                (isinstance(raw_sha_val, Mapping) and bool(raw_sha_val))
+                or (isinstance(raw_sha_val, str) and bool(raw_sha_val.strip()))
+                or (isinstance(raw_in_sha_val, Mapping) and bool(raw_in_sha_val))
+                or (isinstance(raw_in_sha_val, str) and bool(raw_in_sha_val.strip()))
+                or bool(str(em.get("source_r2_key") or "").strip())
+                or (
+                    isinstance(em_keys, (list, tuple))
+                    and any(isinstance(k, str) and bool(k.strip()) for k in em_keys)
+                )
+                or bool(em.get("derived_from"))
+                or bool(str(receipt.get("promoted_from_enclave_sha256") or "").strip())
+                or bool(str(em.get("promoted_from_enclave_sha256") or "").strip())
+            )
+            if not has_raw_lineage:
+                missing_prov.append("raw_lineage")
+
+            if str(receipt.get("receipt_version") or "").strip() == "silver_receipt.v2":
+                if not str(receipt.get("adapter_id") or "").strip():
+                    missing_prov.append("adapter_id")
+                if not str(receipt.get("parser_version") or "").strip():
+                    missing_prov.append("parser_version")
+
+        remapped_from = str(
+            em.get("remapped_from_r2_key") or receipt.get("remapped_from_r2_key") or ""
+        ).strip()
+        if remapped_from:
+            remap_reason = str(receipt.get("remap_reason") or em.get("remap_reason") or "").strip()
+            if not remap_reason:
+                missing_prov.append("remap_reason")
+
+        if missing_prov:
+            p0_failures.append(
+                {
+                    "gate": "receipt_missing_documented_provenance",
+                    "file": rel,
+                    "missing": missing_prov,
+                }
+            )
+
     # Rule 5b: API exceededTransferLimit / exact row-cliff truncation audit.
     if bool(em.get("exceeded_transfer_limit")) and not em.get("source_gaps"):
         p1_warnings.append(
@@ -752,6 +807,7 @@ def _audit_parquet_receipt(
     parquet_source_keys: set[str],
     overrides: Sequence[IntakeOverride],
     p0_failures: list[dict[str, Any]],
+    require_documented_provenance: bool = False,
 ) -> None:
     """Compatibility wrapper for direct receipt audit callers."""
     receipt, emitted_private_leak = _load_receipt_payload(
@@ -774,6 +830,7 @@ def _audit_parquet_receipt(
             family=_resolve_family(rel),
             p0_failures=p0_failures,
             p1_warnings=dummy_p1,
+            require_documented_provenance=require_documented_provenance,
         )
 
 
@@ -1335,8 +1392,14 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
         ctx.pf, data_cols=data_cols, rel=ctx.rel, p0_failures=ctx.p0_failures
     )
 
-    is_legiscan = "legiscan" in ctx.pii_r2_key.lower() or ctx.source_group.lower() == "legiscan"
-    if not ctx.allow_json_blob:
+    row0_source_group = str(row0.get("_source_group") or "").strip().lower()
+    is_legiscan = (
+        "legiscan" in ctx.pii_r2_key.lower()
+        or ctx.source_group.lower() == "legiscan"
+        or row0_source_group == "legiscan"
+        or "arch_tab_legiscan" in ctx.rel.lower()
+    )
+    if not ctx.allow_json_blob and not is_legiscan:
         if ctx.num_rows == 1:
             for col_k in data_cols:
                 val = row0.get(col_k)
@@ -1351,7 +1414,7 @@ def _check_tabular_family(ctx: ParquetInspectContext) -> None:
                                 "cell_bytes": nbytes,
                             }
                         )
-        elif 2 <= ctx.num_rows <= _JSON_BLOB_MULTIROW_MAX_ROWS and not is_legiscan:
+        elif 2 <= ctx.num_rows <= _JSON_BLOB_MULTIROW_MAX_ROWS:
             blob_col = None
             blob_bytes = 0
             for hrow in head_rows:
@@ -1741,6 +1804,7 @@ def _inspect_one_parquet(
     ext_mismatch_keys: set[str],
     overrides: Sequence[IntakeOverride],
     seed: int,
+    require_documented_provenance: bool = False,
 ) -> dict[str, Any]:
     """Run all file-level rules on one Parquet using O(1) metadata + 5-row peek."""
     rel = pq_path.relative_to(silver_root).as_posix()
@@ -1781,6 +1845,7 @@ def _inspect_one_parquet(
             family=family,
             p0_failures=p0_failures,
             p1_warnings=p1_warnings,
+            require_documented_provenance=require_documented_provenance,
         )
         receipt_keys = _collect_receipt_source_keys(receipt, keys_present)
         em = receipt.get("extra_meta") if isinstance(receipt.get("extra_meta"), Mapping) else {}
@@ -2030,6 +2095,7 @@ def audit_silver_directory(
     seed: int = 42,
     visibility: AuditVisibility = "public",
     require_receipts: bool = False,
+    require_documented_provenance: bool = False,
     workers: int = 8,
 ) -> dict[str, Any]:
     """Run all 8 fail-closed invariant rules + stratified blind sample in parallel."""
@@ -2092,6 +2158,7 @@ def audit_silver_directory(
             ext_mismatch_keys=ext_mismatch_keys,
             overrides=overrides,
             seed=seed,
+            require_documented_provenance=require_documented_provenance,
         )
 
     if len(pq_files) <= 1 or workers <= 1:
@@ -2176,6 +2243,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--visibility", choices=("public", "private"), default="public")
     p.add_argument("--require-receipts", action="store_true")
+    p.add_argument("--require-documented-provenance", action="store_true")
     p.add_argument("--workers", type=int, default=8)
     return p
 
@@ -2190,6 +2258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         seed=args.seed,
         visibility=args.visibility,
         require_receipts=args.require_receipts,
+        require_documented_provenance=args.require_documented_provenance,
         workers=args.workers,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
