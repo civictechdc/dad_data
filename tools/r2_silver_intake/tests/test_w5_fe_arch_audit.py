@@ -33,8 +33,10 @@ def _write_receipt_v2(pq_path: Path, *, source_r2_key: str) -> None:
 
 def test_is_adjacency_graph_dict_boundaries() -> None:
     assert _is_adjacency_graph_dict({str(i): [i + 1, str(i + 2)] for i in range(50)}) is True
-    # Empty lists count as valid adjacency lists.
-    assert _is_adjacency_graph_dict({str(i): [] for i in range(50)}) is True
+    # 100%-empty-list dicts must NOT match, while mixed empty + non-empty lists DO match.
+    assert _is_adjacency_graph_dict({str(i): [] for i in range(50)}) is False
+    mixed_empty = {str(i): ([i + 1] if i == 0 else []) for i in range(50)}
+    assert _is_adjacency_graph_dict(mixed_empty) is True
     # Fewer than 50 keys -> False.
     assert _is_adjacency_graph_dict({str(i): [i + 1] for i in range(49)}) is False
     # Exactly 84% valid (42/50) -> False; 86% valid (43/50) -> True.
@@ -118,6 +120,64 @@ def test_unpack_json_zip_small_dict_stays_flattened(tmp_path: Path) -> None:
     assert set(small_dict.keys()).issubset(df.columns)
 
 
+def test_unpack_json_zip_adjacency_graph_pii_column_gate_blocks_columnar_and_nested(
+    tmp_path: Path,
+) -> None:
+    # 50+-column columnar JSON dict with scalar lists must NOT bypass detect_pii_columns.
+    pii_columnar: dict[str, list[str]] = {
+        "first_name": ["Alice", "Bob"],
+        "email": ["a@example.org", "b@example.org"],
+        "voter_id": ["V1", "V2"],
+    }
+    for i in range(55):
+        pii_columnar[f"metric_{i}"] = ["1", "2"]
+    assert _is_adjacency_graph_dict(pii_columnar) is True
+
+    zpath = tmp_path / "pii_columnar.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("voters/columnar.json", json.dumps(pii_columnar))
+
+    res = unpack_json_zip(zpath, source_r2_key="raw/test/pii_col.zip", source_sha256="e" * 64)
+    assert res["other_df"].empty
+    assert res["pii_blocked_members"] == ["voters/columnar.json"]
+    assert any(
+        s["member"] == "voters/columnar.json" and s["reason"].startswith("pii_col_gate:")
+        for s in res["skipped_members"]
+    )
+
+    # Nested PII dict in <=15% non-list tail must also be caught by detect_pii_columns.
+    nested_tail: dict[str, object] = {str(i): [i + 1] for i in range(59)}
+    nested_tail["metadata"] = {"email": "nested@example.org"}
+    assert _is_adjacency_graph_dict(nested_tail) is True
+    zpath2 = tmp_path / "nested_tail.zip"
+    with zipfile.ZipFile(zpath2, "w") as zf:
+        zf.writestr("dra2020/nested_tail.json", json.dumps(nested_tail))
+
+    res2 = unpack_json_zip(zpath2, source_r2_key="raw/test/nested_tail.zip", source_sha256="f" * 64)
+    assert res2["other_df"].empty
+    assert res2["pii_blocked_members"] == ["dra2020/nested_tail.json"]
+    assert any(
+        s["member"] == "dra2020/nested_tail.json" and s["reason"].startswith("pii_col_gate:")
+        for s in res2["skipped_members"]
+    )
+
+    # Nested PII dict past val[:5] must also be caught.
+    nested_past_sample: dict[str, object] = {str(i): [i + 1] for i in range(50)}
+    nested_past_sample["49"] = [1, 2, 3, 4, 5, {"voter_id": "V99"}]
+    assert _is_adjacency_graph_dict(nested_past_sample) is True
+    zpath3 = tmp_path / "nested_past.zip"
+    with zipfile.ZipFile(zpath3, "w") as zf:
+        zf.writestr("dra2020/nested_past.json", json.dumps(nested_past_sample))
+
+    res3 = unpack_json_zip(zpath3, source_r2_key="raw/test/nested_past.zip", source_sha256="1" * 64)
+    assert res3["other_df"].empty
+    assert res3["pii_blocked_members"] == ["dra2020/nested_past.json"]
+    assert any(
+        s["member"] == "dra2020/nested_past.json" and s["reason"].startswith("pii_col_gate:")
+        for s in res3["skipped_members"]
+    )
+
+
 def test_audit_silver_directory_flags_extreme_wide_singleton_quickly(tmp_path: Path) -> None:
     silver_root = tmp_path / "silver" / "v1"
     tab_dir = silver_root / "tabular"
@@ -140,4 +200,32 @@ def test_audit_silver_directory_flags_extreme_wide_singleton_quickly(tmp_path: P
     assert len(wide_hits) == 1
     assert wide_hits[0]["col_count"] == 600
     assert wide_hits[0]["file"].endswith("arch_tab_wide__other.parquet")
+    assert not [
+        w for w in audit["p1_warnings"] if w.get("gate") == "tabular_formula_check_truncated"
+    ]
     assert audit["verdict"] == "FAIL"
+
+
+def test_audit_silver_directory_wide_multirow_warns_formula_truncated_without_p0(
+    tmp_path: Path,
+) -> None:
+    silver_root = tmp_path / "silver" / "v1"
+    tab_dir = silver_root / "tabular"
+    tab_dir.mkdir(parents=True)
+    wide_data = {f"vertex_{i}": ["1", "2"] for i in range(600)}
+    wide_data["_source_r2_key"] = ["raw/test/wide_multi.zip", "raw/test/wide_multi.zip"]
+    wide_data["_source_sha256"] = ["2" * 64, "2" * 64]
+    pq_path = tab_dir / "arch_tab_wide_multi__other.parquet"
+    pd.DataFrame(wide_data).to_parquet(pq_path, index=False)
+    _write_receipt_v2(pq_path, source_r2_key="raw/test/wide_multi.zip")
+
+    audit = audit_silver_directory(silver_root, sample_size=10, seed=42, workers=1)
+    assert audit["p0_failure_count"] == 0
+    assert audit["verdict"] == "PASS"
+    trunc_hits = [
+        w for w in audit["p1_warnings"] if w.get("gate") == "tabular_formula_check_truncated"
+    ]
+    assert len(trunc_hits) == 1
+    assert trunc_hits[0]["checked_cols"] == 512
+    assert trunc_hits[0]["total_data_cols"] == 600
+    assert trunc_hits[0]["num_rows"] == 2
