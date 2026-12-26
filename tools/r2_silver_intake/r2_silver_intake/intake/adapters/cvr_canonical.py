@@ -267,8 +267,76 @@ _META_COLS = frozenset(
         "votingsessionidentifier",
         "timestamp",
         "uuid",
+        "filename",
+        "machineserial",
+        "machine serial",
+        "blankballot",
+        "blank ballot",
+        "candidate",
+        "candidatename",
+        "candidate name",
     }
 )
+
+_REPEATED_HDR_PREC_TOKENS = frozenset(
+    {"precinct", "precinct name", "precinctname", "precinctportion", "precinct portion"}
+)
+_REPEATED_HDR_BTYPE_TOKENS = frozenset(
+    {
+        "ballot style",
+        "ballot type",
+        "ballotstyle",
+        "ballottype",
+        "counting group",
+        "countinggroup",
+    }
+)
+_REPEATED_HDR_CONTEST_TOKENS = frozenset(
+    {"contest", "contest name", "contest title", "contestname"}
+)
+
+
+def _strip_header_bom(header: Sequence[str]) -> list[str]:
+    return [
+        _normalize_cell_ws(_unwrap_excel_formula(c)).lstrip("\ufeff")
+        if idx == 0
+        else _normalize_cell_ws(_unwrap_excel_formula(c))
+        for idx, c in enumerate(header)
+    ]
+
+
+def _is_repeated_cvr_header_row(
+    row: Sequence[str],
+    *,
+    header_norm: Sequence[str] | None = None,
+    prec_val: str = "",
+    btype_val: str = "",
+    contest_val: str = "",
+) -> bool:
+    """Return True when a data row is actually a repeated CVR header row."""
+    p_low = re.sub(r"\s+", " ", (prec_val or "").strip()).lower()
+    bt_low = re.sub(r"\s+", " ", (btype_val or "").strip()).lower()
+    c_low = re.sub(r"\s+", " ", (contest_val or "").strip()).lower()
+    if p_low in _REPEATED_HDR_PREC_TOKENS and bt_low in _REPEATED_HDR_BTYPE_TOKENS:
+        return True
+    if c_low in _REPEATED_HDR_CONTEST_TOKENS:
+        return True
+    if header_norm:
+        limit = min(len(row), len(header_norm), 16)
+        non_empty_hdr = sum(1 for i in range(limit) if header_norm[i])
+        if non_empty_hdr >= 2:
+            matches = 0
+            for i in range(limit):
+                hk = header_norm[i]
+                if not hk:
+                    continue
+                rk = _norm_header_key(row[i].lstrip("\ufeff") if i == 0 else row[i])
+                if rk == hk:
+                    matches += 1
+            if matches >= min(3, non_empty_hdr):
+                return True
+    return False
+
 
 CVR_META_CONTEST_RE = re.compile(
     r"^(?:"
@@ -589,10 +657,15 @@ def _rows_from_counter(
     eff_label = _normalize_cell_ws(election_label)
     norm_counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
     for k, v in cleaned.items():
+        p_norm = _normalize_cell_ws(k[0])
+        bt_norm = _normalize_cell_ws(k[1])
+        c_norm = _normalize_cell_ws(k[2])
+        if _is_repeated_cvr_header_row((), prec_val=p_norm, btype_val=bt_norm, contest_val=c_norm):
+            continue
         nk = (
-            _normalize_cell_ws(k[0]),
-            _normalize_cell_ws(k[1]),
-            _normalize_cell_ws(k[2]),
+            p_norm,
+            bt_norm,
+            c_norm,
             _normalize_cell_ws(k[3]),
             _normalize_cell_ws(k[4]),
             k[5],
@@ -974,6 +1047,9 @@ def _aggregate_dominion_with_spec(
     rcv_contests: set[str] = {m.contest for m in metas if _RCV_CONTEST_RE.search(m.contest)}
     skip_indices = spec.header_row_indices
 
+    meta_row_norm = [
+        _norm_header_key(c.lstrip("\ufeff") if idx == 0 else c) for idx, c in enumerate(meta_row)
+    ]
     for row_idx, row in enumerate(parsed_rows):
         if row_idx in skip_indices or not row:
             continue
@@ -987,6 +1063,10 @@ def _aggregate_dominion_with_spec(
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
+        if _is_repeated_cvr_header_row(
+            row, header_norm=meta_row_norm, prec_val=prec, btype_val=btype
+        ):
+            continue
         ranks_on_ballot: dict[str, set[str]] = defaultdict(set)
         for m in metas:
             if m.idx >= len(row):
@@ -1500,7 +1580,7 @@ def aggregate_clearballot_1row_csv(
     except StopIteration:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    header = _strip_header_bom(header_raw)
     norm_keys = [_norm_header_key(c) for c in header]
 
     prec_idx = next(
@@ -1540,6 +1620,8 @@ def aggregate_clearballot_1row_csv(
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
+        if _is_repeated_cvr_header_row(row, header_norm=norm_keys, prec_val=prec, btype_val=btype):
+            continue
         for i, contest, sel, party, rank_str in choice_cols:
             if i >= len(row):
                 continue
@@ -1763,6 +1845,9 @@ def aggregate_clearballot_2row_csv(
     if not col_specs:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
+    header_norm_2r = [
+        _norm_header_key(c.lstrip("\ufeff") if idx == 0 else c) for idx, c in enumerate(r1)
+    ]
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
     for row in itertools.chain(head_rows[2:], row_iter):
         prec = (
@@ -1775,6 +1860,10 @@ def aggregate_clearballot_2row_csv(
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
+        if _is_repeated_cvr_header_row(
+            row, header_norm=header_norm_2r, prec_val=prec, btype_val=btype
+        ):
+            continue
         for i, contest, sel in col_specs:
             if i >= len(row):
                 continue
@@ -1881,11 +1970,12 @@ def aggregate_dominion_long_csv(
     except StopIteration:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    header = _strip_header_bom(header_raw)
     if not is_dominion_long_header(header):
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    norm_map = {_norm_header_key(c): i for i, c in enumerate(header)}
+    header_norm = [_norm_header_key(c) for c in header]
+    norm_map = {k: i for i, k in enumerate(header_norm)}
 
     def _find(*names: str) -> int | None:
         return next((norm_map[n] for n in names if n in norm_map), None)
@@ -1900,7 +1990,14 @@ def aggregate_dominion_long_csv(
         "precinctportionid",
         "tabulatorname",
     )
-    btype_idx = _find("countinggroup", "ballottype", "ballottypeid", "sessiontype", "votingtype")
+    btype_idx = _find(
+        "countinggroup",
+        "ballottype",
+        "ballotstyle",
+        "ballottypeid",
+        "sessiontype",
+        "votingtype",
+    )
     is_cur_idx = _find("iscurrent")
     over_idx = _find("overvotes", "overvote")
     under_idx = _find("undervotes", "undervote")
@@ -1928,6 +2025,10 @@ def aggregate_dominion_long_csv(
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
+        if _is_repeated_cvr_header_row(
+            row, header_norm=header_norm, prec_val=prec, btype_val=btype, contest_val=contest
+        ):
+            continue
         party = (
             _normalize_cell_ws(_unwrap_excel_formula(row[party_idx]))
             if party_idx is not None and party_idx < len(row)
@@ -2054,7 +2155,9 @@ def _aggregate_tidy_long_rows(
     election_label: str = "",
     reconciled_vs_official: bool = False,
 ) -> pd.DataFrame:
-    norm_map = {_norm_header_key(c): i for i, c in enumerate(header)}
+    clean_hdr = _strip_header_bom(header)
+    header_norm = [_norm_header_key(c) for c in clean_hdr]
+    norm_map = {k: i for i, k in enumerate(header_norm)}
 
     def _find(*names: str) -> int | None:
         return next((norm_map[n] for n in names if n in norm_map), None)
@@ -2078,6 +2181,24 @@ def _aggregate_tidy_long_rows(
     for row in rows:
         contest = _normalize_cell_ws(_unwrap_excel_formula(row[c_idx])) if c_idx < len(row) else ""
         if not contest or is_cvr_meta_column(contest):
+            continue
+        prec_probe = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[prec_idx]))
+            if prec_idx is not None and prec_idx < len(row)
+            else ""
+        )
+        btype_probe = (
+            _normalize_cell_ws(_unwrap_excel_formula(row[btype_idx]))
+            if btype_idx is not None and btype_idx < len(row)
+            else ""
+        )
+        if _is_repeated_cvr_header_row(
+            row,
+            header_norm=header_norm,
+            prec_val=prec_probe,
+            btype_val=btype_probe,
+            contest_val=contest,
+        ):
             continue
         cand = (
             _normalize_cell_ws(_unwrap_excel_formula(row[cand_idx])) if cand_idx < len(row) else ""
@@ -2703,7 +2824,8 @@ def aggregate_ess_flat_csv(
         (i for i, r in enumerate(parsed_head[:5]) if sum(1 for c in r if c.strip()) >= 2),
         0,
     )
-    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in parsed_head[hdr_idx]]
+    header = _strip_header_bom(parsed_head[hdr_idx])
+    header_norm = [_norm_header_key(c) for c in header]
     if is_tidy_long_cvr_header(header):
         return _aggregate_tidy_long_rows(
             header,
@@ -2760,6 +2882,10 @@ def aggregate_ess_flat_csv(
             if btype_idx is not None and btype_idx < len(row)
             else ""
         )
+        if _is_repeated_cvr_header_row(
+            row, header_norm=header_norm, prec_val=prec, btype_val=btype
+        ):
+            return
         for i, c_name in contest_cols:
             val = _normalize_cell_ws(_unwrap_excel_formula(row[i])) if i < len(row) else ""
             if not val:
@@ -3572,6 +3698,126 @@ def _macomb_precinct_from_uuid(uuid_val: str) -> str:
     return ""
 
 
+def _format_verifier_contest_name(c: Mapping[str, Any], cid: str) -> str:
+    """Format a Macomb/Civera GraphQL contest label (office, ballotQuestion, division)."""
+    office_raw = c.get("office")
+    office_name = str(office_raw.get("name") or "").strip() if isinstance(office_raw, dict) else ""
+    mod_raw = c.get("officeModifier")
+    if isinstance(mod_raw, dict):
+        mod_name = str(mod_raw.get("name") or mod_raw.get("displayName") or "").strip()
+    else:
+        mod_name = str(mod_raw or "").strip()
+    div_raw = c.get("division")
+    div_name = str(div_raw.get("displayName") or "").strip() if isinstance(div_raw, dict) else ""
+    raw_name = str(c.get("name") or "").strip()
+    bq = c.get("ballotQuestion")
+    bq_name = ""
+    if isinstance(bq, dict):
+        q_num = str(bq.get("questionNumber") or "").strip()
+        q_nick = str(bq.get("questionNickname") or "").strip()
+        q_txt = _normalize_cell_ws(str(bq.get("questionText") or ""))
+        if q_num and q_nick:
+            bq_name = f"Measure {q_num}: {q_nick}"
+        elif q_num and q_txt:
+            bq_name = f"Measure {q_num}: {q_txt[:120]}"
+        elif q_num:
+            bq_name = f"Measure {q_num}"
+        elif q_nick:
+            bq_name = q_nick
+        elif q_txt:
+            bq_name = q_txt[:120]
+    etype = str(c.get("eventTypeDisplayName") or "").strip()
+    parts = [p for p in (raw_name, office_name, mod_name, bq_name, div_name) if p]
+    return " — ".join(dict.fromkeys(parts)) if parts else f"{etype} Contest {cid}".strip()
+
+
+def _extract_verifier_json_objects(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """Yield dict records from NDJSON/JSONL, JSON arrays, or single/GraphQL JSON envelopes."""
+    it = iter(lines)
+    first_non_empty = ""
+    for raw in it:
+        s = raw.strip().lstrip("\ufeff")
+        if s:
+            first_non_empty = s
+            break
+    if not first_non_empty:
+        return
+
+    # Fast streaming path for NDJSON/JSONL (Macomb & Civera .jsonl.gz).
+    if first_non_empty.startswith("{"):
+        try:
+            first_obj = json.loads(first_non_empty)
+        except json.JSONDecodeError:
+            first_obj = None
+        if isinstance(first_obj, dict):
+            data_env = first_obj.get("data")
+            if isinstance(data_env, dict) and any(
+                k in data_env for k in ("contests", "ballots", "castVoteRecords", "event")
+            ):
+                yield from _unwrap_graphql_envelope(data_env)
+                return
+            yield first_obj
+            for raw in it:
+                s = raw.strip()
+                if not s:
+                    continue
+                try:
+                    obj = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    yield obj
+            return
+
+    # Fallback: pretty-printed JSON object, GraphQL envelope, or JSON array.
+    blob = "\n".join([first_non_empty, *it]).strip()
+    try:
+        parsed = json.loads(blob)
+    except json.JSONDecodeError:
+        return
+    if isinstance(parsed, list):
+        for item in parsed:
+            if isinstance(item, dict):
+                yield item
+        return
+    if isinstance(parsed, dict):
+        data_env = parsed.get("data")
+        if isinstance(data_env, dict) and any(
+            k in data_env for k in ("contests", "ballots", "castVoteRecords", "event")
+        ):
+            yield from _unwrap_graphql_envelope(data_env)
+            return
+        yield from _unwrap_graphql_envelope(parsed)
+
+
+def _unwrap_graphql_envelope(doc: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+    """Expand a single GraphQL/Civera JSON envelope into ``_meta`` header + ballot dicts."""
+    event_node = doc.get("event") if isinstance(doc.get("event"), dict) else doc
+    contests = doc.get("contests") or event_node.get("contests")
+    ballots = (
+        doc.get("ballots")
+        or doc.get("castVoteRecords")
+        or event_node.get("ballots")
+        or event_node.get("castVoteRecords")
+    )
+    if isinstance(ballots, list):
+        if isinstance(contests, list):
+            header_obj: dict[str, Any] = {
+                "_meta": True,
+                "contests": contests,
+                "cycle": doc.get("cycle") or event_node.get("cycle") or "",
+                "event_name": doc.get("event_name") or event_node.get("event_name") or "",
+                "state": doc.get("state") or event_node.get("state") or "",
+                "county": doc.get("county") or event_node.get("county") or "",
+            }
+            yield header_obj
+        for b in ballots:
+            if isinstance(b, dict):
+                yield b
+        return
+    yield dict(doc)
+
+
 def aggregate_macomb_jsonl_cvr(
     lines: Iterable[str],
     *,
@@ -3582,49 +3828,100 @@ def aggregate_macomb_jsonl_cvr(
     election_label: str = "",
     reconciled_vs_official: bool = False,
 ) -> pd.DataFrame:
-    """Stream-aggregate official Macomb County MI Ballot Verifier JSONL CVR exports."""
+    """Stream-aggregate Macomb Ballot Verifier JSONL & Civera GraphQL JSON/JSONL CVRs."""
     contest_names: dict[str, str] = {}
-    cand_names: dict[tuple[str, str], tuple[str, bool]] = {}
+    cand_names: dict[tuple[str, str], tuple[str, bool, str]] = {}
     eff_label = election_label
+    eff_jur = jurisdiction_name
+    is_civera = False
     counts: Counter[tuple[str, str, str, str, str, bool, bool, bool]] = Counter()
 
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        if obj.get("_record_type") == "event_header":
-            if not eff_label:
-                eff_label = str(obj.get("election_date") or obj.get("event_id") or "")
-            for c in obj.get("contests") or ():
-                if not isinstance(c, dict):
+    def _register_header(obj: Mapping[str, Any], *, civera_meta: bool) -> None:
+        nonlocal eff_label, eff_jur, is_civera
+        if civera_meta:
+            is_civera = True
+        if not eff_label:
+            eff_label = str(
+                obj.get("election_date")
+                or obj.get("cycle")
+                or obj.get("event_name")
+                or obj.get("event_id")
+                or ""
+            ).strip()
+        if civera_meta and (not eff_jur or eff_jur == "Macomb County, MI"):
+            cnty = str(obj.get("county") or "").replace("_", " ").strip().title()
+            st = str(obj.get("state") or "").strip().upper()
+            if cnty and st:
+                eff_jur = f"{cnty} County, {st}"
+            elif cnty or st:
+                eff_jur = cnty or st
+        for c in obj.get("contests") or ():
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "")
+            cname = _format_verifier_contest_name(c, cid)
+            if cid:
+                contest_names[cid] = cname
+            for cand in c.get("candidates") or ():
+                if not isinstance(cand, dict):
                     continue
-                cid = str(c.get("id") or "")
-                office_name = str((c.get("office") or {}).get("name") or "").strip()
-                div_name = str((c.get("division") or {}).get("displayName") or "").strip()
-                raw_name = str(c.get("name") or "").strip()
-                etype = str(c.get("eventTypeDisplayName") or "").strip()
-                parts = [p for p in (raw_name, office_name, div_name) if p]
-                cname = (
-                    " — ".join(dict.fromkeys(parts)) if parts else f"{etype} Contest {cid}".strip()
-                )
-                if cid:
-                    contest_names[cid] = cname
-                for cand in c.get("candidates") or ():
-                    if not isinstance(cand, dict):
-                        continue
-                    cand_id = str(cand.get("id") or "")
-                    dname = str(cand.get("displayName") or cand_id)
-                    is_wi = bool(cand.get("isWriteIn") or _WRITEIN_RE.search(dname))
-                    if cid and cand_id:
-                        cand_names[(cid, cand_id)] = (dname, is_wi)
+                cand_id = str(cand.get("id") or "")
+                dname = str(cand.get("displayName") or cand_id)
+                party_raw = cand.get("party")
+                if isinstance(party_raw, dict):
+                    party_s = str(
+                        party_raw.get("abbreviation") or party_raw.get("name") or ""
+                    ).strip()
+                else:
+                    party_s = str(party_raw or "").strip()
+                is_wi = bool(cand.get("isWriteIn") or _WRITEIN_RE.search(dname))
+                if cid and cand_id:
+                    cand_names[(cid, cand_id)] = (dname, is_wi, party_s)
+
+    for obj in _extract_verifier_json_objects(lines):
+        if obj.get("_record_type") == "event_header":
+            _register_header(obj, civera_meta=False)
+            continue
+        if obj.get("_meta") is True:
+            _register_header(obj, civera_meta=True)
             continue
 
+        # Civera compact ballot format: {"id": ..., "uuid": ..., "m": bool, "a": bool, "v": [...]}
+        if "v" in obj and isinstance(obj.get("v"), list) and "votes" not in obj:
+            is_civera = True
+            btype_base = "adjudicated" if obj.get("a") else "standard"
+            # Never emit ballot-level batch/tabulator/row or UUID tokens as precinct_name.
+            prec = ""
+            for item in obj.get("v") or ():
+                if not isinstance(item, (list, tuple)) or len(item) < 4:
+                    continue
+                cid = str(item[0]) if item[0] is not None else ""
+                cname = contest_names.get(cid, cid)
+                if not cname or is_cvr_meta_column(cname):
+                    continue
+                rank_val = item[1]
+                rank_i = _parse_nonneg_int(rank_val) if rank_val is not None else 0
+                btype = f"{btype_base}|rcv_rank_{rank_i}" if rank_i > 0 else btype_base
+                party_v = str(item[2] or "").strip()
+                cand_id = str(item[3]) if item[3] is not None else ""
+                fallback_name = str(item[4]) if len(item) >= 5 and item[4] is not None else cand_id
+                fallback_wi = (bool(item[5]) if len(item) >= 6 else False) or bool(
+                    _WRITEIN_RE.search(fallback_name)
+                )
+                dname, is_wi, cand_party = cand_names.get(
+                    (cid, cand_id), (fallback_name, fallback_wi, "")
+                )
+                party = party_v or cand_party
+                low = dname.strip().lower()
+                is_under = low in _UNDERVOTE_TOKENS
+                is_over = low in _OVERVOTE_TOKENS
+                sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else dname)
+                if not sel:
+                    continue
+                counts[(prec, btype, cname, sel, party, is_over, is_under, is_wi)] += 1
+            continue
+
+        # Macomb Ballot Verifier: {"isAdjudicated", "ballotInternalUuid", "votes": [...]}
         btype = "adjudicated" if obj.get("isAdjudicated") else "standard"
         prec = _macomb_precinct_from_uuid(str(obj.get("ballotInternalUuid") or ""))
         for v in obj.get("votes") or ():
@@ -3645,20 +3942,22 @@ def aggregate_macomb_jsonl_cvr(
                 cand_id = str(cic.get("id") or "")
                 fallback_name = str(cic.get("displayName") or cand_id)
                 fallback_wi = bool(cic.get("isWriteIn") or _WRITEIN_RE.search(fallback_name))
-                dname, is_wi = cand_names.get((cid, cand_id), (fallback_name, fallback_wi))
+                dname, is_wi, party = cand_names.get(
+                    (cid, cand_id), (fallback_name, fallback_wi, "")
+                )
                 low = dname.strip().lower()
                 is_under = low in _UNDERVOTE_TOKENS
                 is_over = low in _OVERVOTE_TOKENS
                 sel = "UNDERVOTE" if is_under else ("OVERVOTE" if is_over else dname)
-                counts[(prec, btype, cname, sel, "", is_over, is_under, is_wi)] += 1
+                counts[(prec, btype, cname, sel, party, is_over, is_under, is_wi)] += 1
 
     return _rows_from_counter(
         counts,
-        vendor_format="macomb_ballot_verifier_jsonl",
+        vendor_format="civera_graphql_jsonl" if is_civera else "macomb_ballot_verifier_jsonl",
         source_r2_key=source_r2_key,
         source_sha256=source_sha256,
         source_trust=source_trust,
-        jurisdiction_name=jurisdiction_name,
+        jurisdiction_name=eff_jur,
         election_label=eff_label,
         reconciled_vs_official=reconciled_vs_official,
     )
@@ -4673,7 +4972,7 @@ def parse_la_vsap_cvr_bytes(
     except StopIteration:
         return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
 
-    header = [_normalize_cell_ws(_unwrap_excel_formula(c)) for c in header_raw]
+    header = _strip_header_bom(header_raw)
     norm_keys = [_norm_header_key(c) for c in header]
 
     prec_idx = next(

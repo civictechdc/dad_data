@@ -1651,6 +1651,282 @@ def _is_cvr_member_name_or_cols(
     return False
 
 
+def _is_empty_cell_value(val: Any) -> bool:
+    if val is None or val is pd.NA:
+        return True
+    if isinstance(val, float) and pd.isna(val):
+        return True
+    return str(val).strip() == ""
+
+
+def _resolve_multigrain_ev_columns(columns: Sequence[Any]) -> tuple[str, str, str] | None:
+    """Return ``(juris_col, poll_col, election_col)`` if schema resembles an EV totals sheet."""
+    norm_to_orig: dict[str, str] = {}
+    for c in columns:
+        orig = str(c)
+        if orig.startswith("_source_"):
+            continue
+        norm = normalize_policy_col_name(orig)
+        if norm and norm not in norm_to_orig:
+            norm_to_orig[norm] = orig
+    juris_col = next(
+        (norm_to_orig[k] for k in ("jurisdiction", "county", "county_name") if k in norm_to_orig),
+        "",
+    )
+    poll_col = next(
+        (
+            norm_to_orig[k]
+            for k in (
+                "poll_place",
+                "polling_place",
+                "polling_location",
+                "early_voting_site",
+                "site_name",
+                "ev_site",
+            )
+            if k in norm_to_orig
+        ),
+        "",
+    )
+    if not juris_col or not poll_col:
+        return None
+    elec_col = next(
+        (norm_to_orig[k] for k in ("election_name", "election") if k in norm_to_orig),
+        "",
+    )
+    return juris_col, poll_col, elec_col
+
+
+_US_STATE_NAMES_LOWER: frozenset[str] = frozenset(
+    {
+        "alabama",
+        "alaska",
+        "arizona",
+        "arkansas",
+        "california",
+        "colorado",
+        "connecticut",
+        "delaware",
+        "district of columbia",
+        "florida",
+        "georgia",
+        "hawaii",
+        "idaho",
+        "illinois",
+        "indiana",
+        "iowa",
+        "kansas",
+        "kentucky",
+        "louisiana",
+        "maine",
+        "maryland",
+        "massachusetts",
+        "michigan",
+        "minnesota",
+        "mississippi",
+        "missouri",
+        "montana",
+        "nebraska",
+        "nevada",
+        "new hampshire",
+        "new jersey",
+        "new mexico",
+        "new york",
+        "north carolina",
+        "north dakota",
+        "ohio",
+        "oklahoma",
+        "oregon",
+        "pennsylvania",
+        "rhode island",
+        "south carolina",
+        "south dakota",
+        "tennessee",
+        "texas",
+        "utah",
+        "vermont",
+        "virginia",
+        "washington",
+        "west virginia",
+        "wisconsin",
+        "wyoming",
+    }
+)
+
+
+def _parse_numeric_total(val: Any) -> float | None:
+    if _is_empty_cell_value(val):
+        return None
+    s = str(val).strip().replace(",", "")
+    if not _PURE_NUMBER_RE.match(s):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def detect_early_voting_multigrain(df: pd.DataFrame) -> bool:
+    """Return True when ``df`` mixes subtotal (jurisdiction-only) and polling-site rows."""
+    if df.empty or len(df) < 2:
+        return False
+    resolved = _resolve_multigrain_ev_columns(df.columns)
+    if resolved is None:
+        return False
+    juris_col, poll_col, _ = resolved
+    has_subtotal_row = False
+    has_site_row = False
+    for j_val, p_val in zip(df[juris_col].tolist(), df[poll_col].tolist(), strict=True):
+        j_empty = _is_empty_cell_value(j_val)
+        p_empty = _is_empty_cell_value(p_val)
+        if not j_empty and p_empty:
+            has_subtotal_row = True
+        elif j_empty and not p_empty:
+            has_site_row = True
+        if has_subtotal_row and has_site_row:
+            return True
+    return False
+
+
+def annotate_early_voting_row_grain(df: pd.DataFrame) -> pd.DataFrame:
+    """Annotate hierarchical early-voting tables with ``row_grain``.
+
+    Assigns ``state_total``, ``county_total``, or ``polling_site`` only when ``df`` mixes
+    jurisdiction-only subtotal rows and site-only rows (e.g. SC ``EV-Totals-10-31-26.csv``),
+    leaving single-grain tables untouched.
+    """
+    if df.empty or "row_grain" in df.columns or not detect_early_voting_multigrain(df):
+        return df
+    resolved = _resolve_multigrain_ev_columns(df.columns)
+    assert resolved is not None
+    juris_col, poll_col, elec_col = resolved
+    total_col = next(
+        (
+            str(c)
+            for c in df.columns
+            if normalize_policy_col_name(str(c)) in ("total", "grand_total", "total_votes")
+        ),
+        "",
+    )
+    j_vals = df[juris_col].tolist()
+    p_vals = df[poll_col].tolist()
+    e_vals = df[elec_col].tolist() if elec_col else [None] * len(df)
+    t_vals = df[total_col].tolist() if total_col else [None] * len(df)
+
+    # First pass: classify polling_site vs jurisdiction subtotal candidates.
+    prelim: list[str] = []
+    for j_v, p_v in zip(j_vals, p_vals, strict=True):
+        j_empty = _is_empty_cell_value(j_v)
+        p_empty = _is_empty_cell_value(p_v)
+        if not p_empty and j_empty:
+            prelim.append("polling_site")
+        elif not j_empty and p_empty:
+            j_low = str(j_v).strip().lower()
+            if j_low in _US_STATE_NAMES_LOWER or j_low in ("statewide", "state total", "total"):
+                prelim.append("state_total")
+            else:
+                prelim.append("county_total")
+        elif not p_empty:
+            prelim.append("polling_site")
+        elif not j_empty:
+            prelim.append("county_total")
+        else:
+            prelim.append("unknown")
+
+    # Fallback: if no state_total was named explicitly, check whether a single subtotal row
+    # with blank election_name equals the sum of all other county_total rows.
+    if "state_total" not in prelim and total_col:
+        sub_idxs = [i for i, g in enumerate(prelim) if g == "county_total"]
+        if len(sub_idxs) >= 3:
+            parsed_totals = {i: _parse_numeric_total(t_vals[i]) for i in sub_idxs}
+            if all(v is not None for v in parsed_totals.values()):
+                for cand_i in sub_idxs:
+                    if elec_col and not _is_empty_cell_value(e_vals[cand_i]):
+                        continue
+                    cand_val = parsed_totals[cand_i]
+                    other_sum = sum(
+                        v for k, v in parsed_totals.items() if k != cand_i and v is not None
+                    )
+                    if cand_val is not None and cand_val > 0 and abs(cand_val - other_sum) <= 1e-6:
+                        prelim[cand_i] = "state_total"
+                        break
+
+    out = df.copy()
+    if df.attrs:
+        out.attrs.update(df.attrs)
+    out["row_grain"] = prelim
+    return out
+
+
+def drop_orphan_partial_footer_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Drop trailing malformed partial-footer rows (blank dims + sparse orphan numeric cell).
+
+    Catches Excel max-row orphan values (e.g. SC ``EV-Totals-10-31-26.csv`` line 1,048,575
+    holding only ``10/19/2026='294226'`` with all dimensions and other dates blank) without
+    dropping legitimate full-width footer totals or normal sparse data rows.
+    """
+    if df.empty or len(df) < 5 or df.shape[1] < 4:
+        return df, 0
+
+    col_names = [str(c) for c in df.columns]
+    # Identify dimension (predominantly text) vs metric (predominantly numeric) columns using
+    # the leading body rows (excluding the final candidate row).
+    body = df.iloc[:-1]
+    dim_cols: list[int] = []
+    metric_cols: list[int] = []
+    for idx, cname in enumerate(col_names):
+        if cname.startswith("_source_") or cname == "row_grain":
+            continue
+        vals = [v for v in body.iloc[:, idx].tolist() if not _is_empty_cell_value(v)]
+        if not vals:
+            continue
+        num_cnt = sum(1 for v in vals if _is_pure_number_cell(v))
+        if (num_cnt / len(vals)) >= 0.80:
+            metric_cols.append(idx)
+        else:
+            dim_cols.append(idx)
+
+    if len(dim_cols) < 2 or len(metric_cols) < 4:
+        return df, 0
+
+    # Require a well-populated body before classifying trailing partial rows as malformed footers.
+    body_has_dim = sum(
+        1
+        for i in range(len(body))
+        if any(not _is_empty_cell_value(body.iat[i, j]) for j in dim_cols)
+    )
+    if (body_has_dim / len(body)) < 0.80:
+        return df, 0
+
+    body_metric_filled = sum(
+        1 for i in range(len(body)) for j in metric_cols if not _is_empty_cell_value(body.iat[i, j])
+    )
+    if (body_metric_filled / (len(body) * len(metric_cols))) < 0.80:
+        return df, 0
+
+    max_orphan_metrics = max(1, min(2, len(metric_cols) // 4))
+    cut = len(df)
+    while cut > 1:
+        row_idx = cut - 1
+        any_dim_filled = any(not _is_empty_cell_value(df.iat[row_idx, j]) for j in dim_cols)
+        if any_dim_filled:
+            break
+        filled_metrics = sum(1 for j in metric_cols if not _is_empty_cell_value(df.iat[row_idx, j]))
+        if 1 <= filled_metrics <= max_orphan_metrics:
+            cut -= 1
+        else:
+            break
+
+    dropped = len(df) - cut
+    if dropped == 0:
+        return df, 0
+    out = df.iloc[:cut].reset_index(drop=True)
+    if df.attrs:
+        out.attrs.update(df.attrs)
+    out.attrs["orphan_footer_rows_dropped"] = dropped
+    return out, dropped
+
+
 def read_csv_text_strict(
     text: str,
     *,
@@ -1988,6 +2264,12 @@ def read_csv_text_strict(
     df = pd.DataFrame(accepted, columns=col_names, dtype=str)
     if eff_has_header and raw_header_for_drop:
         df = _drop_empty_raw_header_columns(df, raw_header_for_drop)
+    orphan_dropped = 0
+    if eff_has_header and not df.empty:
+        df, orphan_dropped = drop_orphan_partial_footer_rows(df)
+        df = annotate_early_voting_row_grain(df)
+    stats["orphan_footer_rows_dropped"] = orphan_dropped
+    stats["silver_rows"] = len(df)
     return df, stats
 
 
@@ -2878,6 +3160,8 @@ def normalize_empty_strings_to_null(
         return df.copy()
     out = pd.concat(cols_out, axis=1)
     out.columns = df.columns.copy()
+    if df.attrs:
+        out.attrs.update(df.attrs)
     return out
 
 

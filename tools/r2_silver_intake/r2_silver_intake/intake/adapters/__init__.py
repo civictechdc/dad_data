@@ -31,6 +31,8 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
     parse_geojson_features,
+    reproject_geojson_geometries_duckdb,
+    validate_and_repair_geojson_geometries_duckdb,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -80,4 +82,6 @@ __all__ = [
     "parse_layout_table_rows",
     "pdf_results_to_frames",
     "reconcile_vote_type_totals",
+    "reproject_geojson_geometries_duckdb",
+    "validate_and_repair_geojson_geometries_duckdb",
 ]

@@ -894,6 +894,7 @@ def _extract_receipt_lineage_from_dict(
     family: str = "",
     bucket: str = DEFAULT_RAW_BUCKET,
     visibility: str = "public",
+    include_full: bool = False,
 ) -> dict[str, Any]:
     """Extract normalized universal provenance fields from a parsed receipt dict."""
     if visibility not in ("public", "private"):
@@ -979,10 +980,12 @@ def _extract_receipt_lineage_from_dict(
             clean_urls.append(f"r2://{bucket}/manifests/schema_catalog.parquet")
 
     raw_r2_keys = sorted(k for k in src_keys_set if k and not _is_disallowed_private_ref(k))
-    if not clean_urls and raw_r2_keys:
-        clean_urls = [f"r2://{bucket}/{rk}" for rk in raw_r2_keys[:200]]
+    clean_urls_full = list(clean_urls)
+    if not clean_urls_full and raw_r2_keys:
+        clean_urls_full = [f"r2://{bucket}/{rk}" for rk in raw_r2_keys]
+    clean_urls = clean_urls_full[:200]
 
-    has_source_prov = bool(raw_r2_keys or clean_urls)
+    has_source_prov = bool(raw_r2_keys or clean_urls_full)
     adapter_id = str(rec_map.get("adapter_id") or "").strip()
     parser_version = str(rec_map.get("parser_version") or "").strip()
     if not adapter_id and has_source_prov:
@@ -1010,7 +1013,7 @@ def _extract_receipt_lineage_from_dict(
     entity_grain = str(rec_map.get("entity_grain") or "").strip()
     source_trust = str(rec_map.get("source_trust") or extra_map.get("source_trust") or "").strip()
 
-    return {
+    out_lin: dict[str, Any] = {
         "adapter_id": adapter_id,
         "parser_version": parser_version,
         "raw_r2_key_count": len(raw_r2_keys),
@@ -1023,6 +1026,11 @@ def _extract_receipt_lineage_from_dict(
         "remapped_from_r2_key": remapped_from,
         "raw_input_sha256_count": raw_input_sha256_count,
     }
+    if include_full:
+        out_lin["raw_r2_keys_full"] = raw_r2_keys
+        out_lin["source_urls_full"] = clean_urls_full
+        out_lin["source_urls_truncated"] = len(clean_urls_full) > 200
+    return out_lin
 
 
 def _extract_receipt_lineage(
@@ -1032,6 +1040,7 @@ def _extract_receipt_lineage(
     family: str = "",
     bucket: str = DEFAULT_RAW_BUCKET,
     visibility: str = "public",
+    include_full: bool = False,
 ) -> dict[str, Any]:
     """Read normalized lineage fields from a sibling ``.sha256.json`` receipt."""
     rec_path = Path(str(pq_path) + ".sha256.json")
@@ -1051,7 +1060,100 @@ def _extract_receipt_lineage(
         family=eff_family,
         bucket=bucket,
         visibility=visibility,
+        include_full=include_full,
     )
+
+
+def _lineage_entry_from_parts(
+    *,
+    silver_r2_key: str,
+    receipt_r2_key: str,
+    family: str,
+    lineage: Mapping[str, Any],
+) -> dict[str, Any]:
+    raw_full = list(lineage.get("raw_r2_keys_full") or lineage.get("raw_r2_keys") or [])
+    urls_full = list(lineage.get("source_urls_full") or lineage.get("source_urls") or [])
+    return {
+        "silver_r2_key": silver_r2_key,
+        "receipt_r2_key": receipt_r2_key,
+        "family": family,
+        "adapter_id": str(lineage.get("adapter_id") or ""),
+        "parser_version": str(lineage.get("parser_version") or ""),
+        "raw_r2_key_count": max(int(lineage.get("raw_r2_key_count") or 0), len(raw_full)),
+        "raw_r2_keys": raw_full,
+        "raw_r2_keys_truncated": False,
+        "truncated_in_catalog": bool(lineage.get("raw_r2_keys_truncated")) or len(raw_full) > 200,
+        "source_urls": urls_full,
+        "source_urls_count": len(urls_full),
+        "raw_input_sha256_count": int(lineage.get("raw_input_sha256_count") or 0),
+        "entity_grain": str(lineage.get("entity_grain") or ""),
+        "source_trust": str(lineage.get("source_trust") or ""),
+        "promoted_from_enclave_sha256": str(lineage.get("promoted_from_enclave_sha256") or ""),
+        "remapped_from_r2_key": str(lineage.get("remapped_from_r2_key") or ""),
+    }
+
+
+def _build_silver_lineage_sidecar(
+    entries_by_key: Mapping[str, Mapping[str, Any]],
+    *,
+    catalog_r2_key: str,
+    sidecar_r2_key: str,
+    visibility: str = "public",
+) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+    """Build untruncated ``eavs_silver_lineage.v1`` sidecar document + catalog pointer."""
+    ordered = {k: dict(entries_by_key[k]) for k in sorted(entries_by_key)}
+    trunc_in_cat = sum(1 for e in ordered.values() if e.get("truncated_in_catalog"))
+    doc: dict[str, Any] = {
+        "schema_version": "eavs_silver_lineage.v1",
+        "catalog_r2_key": catalog_r2_key,
+        "generated_at_utc": _utc_now(),
+        "visibility": visibility,
+        "artifact_count": len(ordered),
+        "truncated_in_catalog_count": trunc_in_cat,
+        "entries": ordered,
+    }
+    assert_no_private_leaks(doc, label=sidecar_r2_key)
+    raw_bytes = (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if visibility == "public" and b"silver_private" in raw_bytes.lower():
+        raise ValueError(f"Refusing public lineage sidecar {sidecar_r2_key}: silver_private leak.")
+    pointer = {
+        "r2_key": sidecar_r2_key,
+        "schema_version": "eavs_silver_lineage.v1",
+        "artifact_count": len(ordered),
+        "truncated_in_catalog_count": trunc_in_cat,
+        "bytes": len(raw_bytes),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "md5": hashlib.md5(raw_bytes).hexdigest(),
+    }
+    return doc, raw_bytes, pointer
+
+
+def _fetch_live_lineage_entries(
+    client: R2Client | None,
+    sidecar_key: str,
+    pre_manifests: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    if client is None or sidecar_key not in pre_manifests:
+        return {}
+    if not hasattr(client, "stream_verify_object"):
+        return {}
+    obj = pre_manifests[sidecar_key]
+    res = client.stream_verify_object(
+        sidecar_key,
+        expected_size=obj.size,
+        expected_etag=obj.etag,
+        capture_max_bytes=128 * 1024 * 1024,
+    )
+    if res.body is None:
+        return {}
+    try:
+        loaded = json.loads(res.body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    raw_entries = loaded.get("entries") if isinstance(loaded, dict) else None
+    if not isinstance(raw_entries, dict):
+        return {}
+    return {str(k): dict(v) for k, v in raw_entries.items() if isinstance(v, Mapping)}
 
 
 def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
@@ -1794,6 +1896,7 @@ def build_final_silver_catalog(
 
     families: dict[str, dict[str, Any]] = {}
     derived_families: dict[str, dict[str, Any]] = {}
+    lineage_entries: dict[str, dict[str, Any]] = {}
     total_parquets = 0
     total_rows = 0
     total_bytes = 0
@@ -1828,6 +1931,13 @@ def build_final_silver_catalog(
             family=family,
             bucket=bucket,
             visibility="public",
+            include_full=True,
+        )
+        lineage_entries[silver_key] = _lineage_entry_from_parts(
+            silver_r2_key=silver_key,
+            receipt_r2_key=f"{silver_key}.sha256.json",
+            family=family,
+            lineage=lineage,
         )
         art_entry = {
             "silver_r2_key": silver_key,
@@ -1924,7 +2034,18 @@ def build_final_silver_catalog(
         )
         catalog["summary"]["pre_normalized_bytes"] = int(validated_pre["summary"]["admitted_bytes"])
     catalog["summary"]["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
-    assert_no_private_leaks(catalog, label="silver_catalog.v1.json")
+    _, _, lineage_pointer = _build_silver_lineage_sidecar(
+        lineage_entries,
+        catalog_r2_key="manifests/silver_catalog.v1.json",
+        sidecar_r2_key="manifests/silver_lineage.v1.json",
+        visibility="public",
+    )
+    catalog["lineage_sidecar"] = lineage_pointer
+    catalog["_lineage_entries_full"] = lineage_entries
+    assert_no_private_leaks(
+        {k: v for k, v in catalog.items() if k != "_lineage_entries_full"},
+        label="silver_catalog.v1.json",
+    )
     return catalog
 
 
@@ -2049,11 +2170,21 @@ def publish_silver_release(
             wave_catalogs=wave_catalogs,
             bucket=bucket,
         )
+        lineage_entries_dry = catalog.pop("_lineage_entries_full", {})
+        _, lineage_bytes_dry, lineage_ptr_dry = _build_silver_lineage_sidecar(
+            lineage_entries_dry,
+            catalog_r2_key=catalog_key,
+            sidecar_r2_key="manifests/silver_lineage.v1.json",
+            visibility="public",
+        )
+        catalog["lineage_sidecar"] = lineage_ptr_dry
         if enforce_provenance:
             assert_catalog_provenance_complete(catalog)
         catalog_text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
         out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
         out_catalog_path.write_text(catalog_text, encoding="utf-8")
+        out_lineage_path = out_catalog_path.parent / "silver_lineage.v1.json"
+        out_lineage_path.write_bytes(lineage_bytes_dry)
         cat_sha_preview = hashlib.sha256(catalog_text.encode("utf-8")).hexdigest()
         seal_preview = _build_release_seal(
             catalog=catalog,
@@ -2069,6 +2200,7 @@ def publish_silver_release(
             "sharding": sharding_report,
             "rebuilt_indexes": rebuilt,
             "odcs_gate": catalog.get("silver_odcs_quality_gate"),
+            "lineage_sidecar": lineage_ptr_dry,
             "seal_preview": seal_preview,
             "summary": catalog["summary"],
         }
@@ -2144,8 +2276,10 @@ def publish_silver_release(
         wave_catalogs=wave_catalogs,
         bucket=bucket,
     )
+    lineage_entries_live: dict[str, dict[str, Any]] = dict(catalog.pop("_lineage_entries_full", {}))
     catalog["release_ordinal"] = release_ordinal
     carried_forward_keys: list[str] = []
+    lineage_key = "manifests/silver_lineage.v1.json"
     if merge_live:
         carried_forward_keys = _merge_live_catalog_entries(
             catalog,
@@ -2159,13 +2293,37 @@ def publish_silver_release(
             hydrate_workers=workers,
             visibility="public",
         )
+        prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
+        carried_set = set(carried_forward_keys)
+        for fam, f_entry in _iter_catalog_family_entries(catalog):
+            for art in f_entry.get("artifacts") or []:
+                ark = str(art.get("silver_r2_key") or "")
+                if not ark or ark not in carried_set or ark in lineage_entries_live:
+                    continue
+                if ark in prior_lineage_map:
+                    lineage_entries_live[ark] = prior_lineage_map[ark]
+                else:
+                    lineage_entries_live[ark] = _lineage_entry_from_parts(
+                        silver_r2_key=ark,
+                        receipt_r2_key=str(art.get("receipt_r2_key") or f"{ark}.sha256.json"),
+                        family=fam,
+                        lineage=art,
+                    )
 
+    _, lineage_bytes, lineage_pointer = _build_silver_lineage_sidecar(
+        lineage_entries_live,
+        catalog_r2_key=catalog_key,
+        sidecar_r2_key=lineage_key,
+        visibility="public",
+    )
+    catalog["lineage_sidecar"] = lineage_pointer
     assert_catalog_provenance_complete(catalog)
 
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    (out_catalog_path.parent / "silver_lineage.v1.json").write_bytes(lineage_bytes)
 
     # Build upload plan: every staged Parquet + sanitized receipt under silver/v1/
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
@@ -2281,8 +2439,14 @@ def publish_silver_release(
             and _normalize_etag(live_inv.etag) == inv_md5
         )
 
+    live_lin = pre_manifests.get(lineage_key)
+    lin_needs_upload = not (
+        live_lin
+        and live_lin.size == len(lineage_bytes)
+        and _normalize_etag(live_lin.etag) == lineage_pointer["md5"]
+    )
     # Guard live catalog state BEFORE mutating any supporting live manifest.
-    if sc_needs_upload or inv_needs_upload:
+    if sc_needs_upload or inv_needs_upload or lin_needs_upload:
         _assert_live_catalog_unchanged(
             client=client,
             s3_adapter=s3_adapter,
@@ -2298,6 +2462,8 @@ def publish_silver_release(
         if inv_needs_upload:
             inv_bytes = client.put_json("manifests/raw_invalid_data_audit.v1.json", inv_payload)
             inv_md5 = hashlib.md5(inv_bytes).hexdigest()
+        if lin_needs_upload:
+            client.put_bytes(lineage_key, lineage_bytes, content_type="application/json")
 
         post_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
         verify_etag_and_size(
@@ -2314,6 +2480,14 @@ def publish_silver_release(
                 actual_size=post_manifests["manifests/raw_invalid_data_audit.v1.json"].size,
                 expected_etag=post_manifests["manifests/raw_invalid_data_audit.v1.json"].etag,
                 actual_md5=inv_md5,
+            )
+        if lin_needs_upload:
+            verify_etag_and_size(
+                key=lineage_key,
+                expected_size=len(lineage_bytes),
+                actual_size=post_manifests[lineage_key].size,
+                expected_etag=post_manifests[lineage_key].etag,
+                actual_md5=lineage_pointer["md5"],
             )
 
     # Dual-mode prior archive + immutable snapshot + live catalog commit.
@@ -2487,6 +2661,7 @@ def publish_silver_private_enclave(
     )
 
     families: dict[str, dict[str, Any]] = {}
+    priv_lineage_entries: dict[str, dict[str, Any]] = {}
     upload_plan: list[tuple[Path, str, Path, bytes, str, int, str]] = []
     total_parquets = 0
     total_rows = 0
@@ -2554,6 +2729,13 @@ def publish_silver_private_enclave(
             family=family,
             bucket=bucket,
             visibility="private",
+            include_full=True,
+        )
+        priv_lineage_entries[silver_key] = _lineage_entry_from_parts(
+            silver_r2_key=silver_key,
+            receipt_r2_key=f"{silver_key}.sha256.json",
+            family=family,
+            lineage=lineage,
         )
         art_entry = {
             "silver_r2_key": silver_key,
@@ -2602,15 +2784,29 @@ def publish_silver_private_enclave(
         },
         "families": dict(sorted(families.items())),
     }
+    priv_lineage_key = "manifests/silver_private_lineage.v1.json"
     catalog["summary"]["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
+    _, priv_lineage_bytes, priv_lineage_ptr = _build_silver_lineage_sidecar(
+        priv_lineage_entries,
+        catalog_r2_key=catalog_key,
+        sidecar_r2_key=priv_lineage_key,
+        visibility="private",
+    )
+    catalog["lineage_sidecar"] = priv_lineage_ptr
     assert_no_private_leaks(catalog, label="silver_private_catalog.v1.json")
     assert_catalog_provenance_complete(catalog)
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    (out_catalog_path.parent / "silver_private_lineage.v1.json").write_bytes(priv_lineage_bytes)
     if dry_run:
-        return {"dry_run": True, "sharding": sharding_report, "summary": catalog["summary"]}
+        return {
+            "dry_run": True,
+            "sharding": sharding_report,
+            "lineage_sidecar": priv_lineage_ptr,
+            "summary": catalog["summary"],
+        }
 
     s3_adapter = _try_build_verified_s3_cas_adapter(
         bucket=bucket,
@@ -2656,10 +2852,34 @@ def publish_silver_private_enclave(
             hydrate_workers=workers,
             visibility="private",
         )
+        prior_priv_lin = _fetch_live_lineage_entries(client, priv_lineage_key, pre_manifests)
+        carried_priv_set = set(carried_forward_keys)
+        for fam, f_entry in sorted((catalog.get("families") or {}).items()):
+            for art in f_entry.get("artifacts") or []:
+                ark = str(art.get("silver_r2_key") or "")
+                if not ark or ark not in carried_priv_set or ark in priv_lineage_entries:
+                    continue
+                if ark in prior_priv_lin:
+                    priv_lineage_entries[ark] = prior_priv_lin[ark]
+                else:
+                    priv_lineage_entries[ark] = _lineage_entry_from_parts(
+                        silver_r2_key=ark,
+                        receipt_r2_key=str(art.get("receipt_r2_key") or f"{ark}.sha256.json"),
+                        family=fam,
+                        lineage=art,
+                    )
+        _, priv_lineage_bytes, priv_lineage_ptr = _build_silver_lineage_sidecar(
+            priv_lineage_entries,
+            catalog_r2_key=catalog_key,
+            sidecar_r2_key=priv_lineage_key,
+            visibility="private",
+        )
+        catalog["lineage_sidecar"] = priv_lineage_ptr
     assert_catalog_provenance_complete(catalog)
     out_catalog_path.write_text(
         json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    (out_catalog_path.parent / "silver_private_lineage.v1.json").write_bytes(priv_lineage_bytes)
 
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
     expected: dict[str, tuple[int, str]] = {}
@@ -2730,6 +2950,29 @@ def publish_silver_private_enclave(
             actual_size=live_obj.size,
             expected_etag=live_obj.etag,
             actual_md5=exp_md5,
+        )
+
+    live_priv_lin = pre_manifests.get(priv_lineage_key)
+    priv_lin_needs_upload = not (
+        live_priv_lin
+        and live_priv_lin.size == len(priv_lineage_bytes)
+        and _normalize_etag(live_priv_lin.etag) == priv_lineage_ptr["md5"]
+    )
+    if priv_lin_needs_upload:
+        _assert_live_catalog_unchanged(
+            client=client,
+            s3_adapter=s3_adapter,
+            catalog_key=catalog_key,
+            prior_etag=prior_etag,
+        )
+        client.put_bytes(priv_lineage_key, priv_lineage_bytes, content_type="application/json")
+        post_priv_manifests = {obj.key: obj for obj in client.list_objects(prefix="manifests/")}
+        verify_etag_and_size(
+            key=priv_lineage_key,
+            expected_size=len(priv_lineage_bytes),
+            actual_size=post_priv_manifests[priv_lineage_key].size,
+            expected_etag=post_priv_manifests[priv_lineage_key].etag,
+            actual_md5=priv_lineage_ptr["md5"],
         )
 
     commit_mode, snapshot_key, prior_snapshot_key, cat_bytes, _cat_md5 = _commit_catalog_manifest(

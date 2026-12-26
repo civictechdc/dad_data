@@ -253,37 +253,39 @@ def extract_geojson_crs(obj: dict[str, Any]) -> str:
     return ""
 
 
-def reproject_geojson_geometries_duckdb(
+def validate_and_repair_geojson_geometries_duckdb(
     geometries: Sequence[dict[str, Any]],
-    source_crs: str,
     *,
+    source_crs: str = "",
+    repair_invalid: bool = True,
     memory_limit: str = "1GB",
     threads: int = 2,
-) -> list[dict[str, Any]]:
-    """Reproject GeoJSON geometry dicts from ``source_crs`` to WGS84 via DuckDB Spatial.
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Reproject (if needed), validate, and repair GeoJSON geometries via DuckDB Spatial.
 
-    Uses ``SET geometry_always_xy = true`` and ``ST_Transform(..., 'EPSG:4326', true)`` in a
-    single vectorized in-memory DuckDB query preserving input order.
+    Uses ``SET geometry_always_xy = true``, optional ``ST_Transform(..., 'EPSG:4326', true)``,
+    ``ST_IsValid``, and ``ST_MakeValid`` in one vectorized in-memory DuckDB query (zero Shapely
+    dependency). Valid non-empty geometries are returned unchanged; invalid geometries are
+    repaired via ``ST_MakeValid`` and kept iff the repaired geometry is non-empty and valid.
+    Unrepairable non-empty inputs return ``{}`` and increment ``unrepairable_count``.
     """
     norm_crs = normalize_crs_string(source_crs)
-    if not norm_crs or not geometries:
-        return [dict(g) if isinstance(g, dict) else {} for g in geometries]
+    if not geometries:
+        return [], {"repaired_count": 0, "unrepairable_count": 0}
 
     import duckdb
 
     non_empty_idx: list[int] = []
     non_empty_json: list[str] = []
     for idx, geom in enumerate(geometries):
-        if isinstance(geom, dict) and geom.get("type"):
-            if "coordinates" in geom or (
-                geom.get("type") == "GeometryCollection" and "geometries" in geom
-            ):
-                non_empty_idx.append(idx)
-                non_empty_json.append(json.dumps(geom))
+        if isinstance(geom, dict) and geom.get("type") and _iter_geom_coords(geom):
+            non_empty_idx.append(idx)
+            non_empty_json.append(json.dumps(geom))
 
     out: list[dict[str, Any]] = [{} for _ in geometries]
+    stats = {"repaired_count": 0, "unrepairable_count": 0}
     if not non_empty_idx:
-        return out
+        return out, stats
 
     table = pa.table(
         {
@@ -300,30 +302,86 @@ def reproject_geojson_geometries_duckdb(
             "LOAD spatial;\n"
             "SET geometry_always_xy = true;\n"
         )
-        con.register("_reproj_in", table)
-        sql = (
-            "SELECT idx, "
-            "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
-            "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom "
-            "FROM ("
-            "  SELECT idx, "
-            "  ST_Transform(ST_Force2D(ST_GeomFromGeoJSON(geom_json)), "
-            f"    {_sql_quote(norm_crs)}, 'EPSG:4326', true) AS g "
-            "  FROM _reproj_in"
-            ") ORDER BY idx"
+        con.register("_geom_repair_in", table)
+        base_expr = (
+            f"ST_Transform(ST_Force2D(ST_GeomFromGeoJSON(geom_json)), "
+            f"{_sql_quote(norm_crs)}, 'EPSG:4326', true)"
+            if norm_crs
+            else "ST_Force2D(ST_GeomFromGeoJSON(geom_json))"
         )
+        if repair_invalid:
+            sql = (
+                "SELECT idx, "
+                "CASE "
+                "  WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
+                "  WHEN ST_IsValid(g) THEN CAST(ST_AsGeoJSON(g) AS VARCHAR) "
+                "  WHEN ST_MakeValid(g) IS NOT NULL AND NOT ST_IsEmpty(ST_MakeValid(g)) "
+                "       AND ST_IsValid(ST_MakeValid(g)) "
+                "       THEN CAST(ST_AsGeoJSON(ST_MakeValid(g)) AS VARCHAR) "
+                "  ELSE '{}' "
+                "END AS out_geom, "
+                "CASE "
+                "  WHEN g IS NULL OR ST_IsEmpty(g) THEN 'unrepairable' "
+                "  WHEN ST_IsValid(g) THEN 'valid' "
+                "  WHEN ST_MakeValid(g) IS NOT NULL AND NOT ST_IsEmpty(ST_MakeValid(g)) "
+                "       AND ST_IsValid(ST_MakeValid(g)) THEN 'repaired' "
+                "  ELSE 'unrepairable' "
+                "END AS status "
+                f"FROM (SELECT idx, {base_expr} AS g FROM _geom_repair_in) "
+                "ORDER BY idx"
+            )
+        else:
+            sql = (
+                "SELECT idx, "
+                "CASE WHEN g IS NULL OR ST_IsEmpty(g) THEN '{}' "
+                "ELSE CAST(ST_AsGeoJSON(g) AS VARCHAR) END AS out_geom, "
+                "'valid' AS status "
+                f"FROM (SELECT idx, {base_expr} AS g FROM _geom_repair_in) "
+                "ORDER BY idx"
+            )
         rows = con.execute(sql).fetchall()
     except Exception as exc:
-        raise RuntimeError(
-            f"DuckDB spatial reprojection failed for CRS {norm_crs!r}: {exc}"
-        ) from exc
+        label = f"CRS {norm_crs!r}" if norm_crs else "WGS84 validation/repair"
+        raise RuntimeError(f"DuckDB spatial geometry processing failed for {label}: {exc}") from exc
     finally:
         con.close()
 
-    for idx, out_geom_str in rows:
-        if out_geom_str:
+    for idx, out_geom_str, status in rows:
+        if status == "repaired":
+            stats["repaired_count"] += 1
+        elif status == "unrepairable":
+            stats["unrepairable_count"] += 1
+        if out_geom_str and out_geom_str != "{}":
             parsed = json.loads(out_geom_str)
             out[int(idx)] = parsed if isinstance(parsed, dict) else {}
+    return out, stats
+
+
+def reproject_geojson_geometries_duckdb(
+    geometries: Sequence[dict[str, Any]],
+    source_crs: str,
+    *,
+    repair_invalid: bool = True,
+    memory_limit: str = "1GB",
+    threads: int = 2,
+) -> list[dict[str, Any]]:
+    """Reproject GeoJSON geometry dicts from ``source_crs`` to WGS84 via DuckDB Spatial.
+
+    Uses ``SET geometry_always_xy = true`` and ``ST_Transform(..., 'EPSG:4326', true)`` in a
+    single vectorized in-memory DuckDB query preserving input order, repairing invalid rings via
+    ``ST_MakeValid`` when ``repair_invalid`` is True.
+    """
+    norm_crs = normalize_crs_string(source_crs)
+    if not norm_crs or not geometries:
+        return [dict(g) if isinstance(g, dict) else {} for g in geometries]
+
+    out, _ = validate_and_repair_geojson_geometries_duckdb(
+        geometries,
+        source_crs=norm_crs,
+        repair_invalid=repair_invalid,
+        memory_limit=memory_limit,
+        threads=threads,
+    )
     return out
 
 
@@ -730,16 +788,28 @@ def parse_geojson_features(
         return pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
 
     src_crs = extract_geojson_crs(obj)
-    geoms: list[dict[str, Any]] = [
+    raw_geoms: list[dict[str, Any]] = [
         feat.get("geometry") if isinstance(feat.get("geometry"), dict) else {}
         for feat in raw_features
     ]
-    if src_crs:
-        geoms = reproject_geojson_geometries_duckdb(geoms, src_crs)
+    had_non_empty_geom = [
+        bool(isinstance(g, dict) and g.get("type") and _iter_geom_coords(g)) for g in raw_geoms
+    ]
+    geoms, repair_stats = validate_and_repair_geojson_geometries_duckdb(
+        raw_geoms,
+        source_crs=src_crs,
+        repair_invalid=True,
+    )
 
     rows: list[dict[str, Any]] = []
     dropped_empty_null_geoms = 0
-    for idx, (feat, geom) in enumerate(zip(raw_features, geoms, strict=True)):
+    dropped_unrepairable_geoms = 0
+    for idx, (feat, geom, was_non_empty) in enumerate(
+        zip(raw_features, geoms, had_non_empty_geom, strict=True)
+    ):
+        if was_non_empty and not geom:
+            dropped_unrepairable_geoms += 1
+            continue
         if _is_empty_arcgis_ghost_feature(feat, geom):
             dropped_empty_null_geoms += 1
             continue
@@ -782,10 +852,18 @@ def parse_geojson_features(
         out_df = pd.DataFrame(columns=list(GEOJSON_FEATURES_COLUMNS))
         if dropped_empty_null_geoms > 0:
             out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
+        if repair_stats["repaired_count"] > 0:
+            out_df.attrs["repaired_invalid_geometries"] = repair_stats["repaired_count"]
+        if dropped_unrepairable_geoms > 0:
+            out_df.attrs["dropped_unrepairable_geometries"] = dropped_unrepairable_geoms
         return out_df
     out_df = pd.DataFrame(rows, columns=list(GEOJSON_FEATURES_COLUMNS))
     if dropped_empty_null_geoms > 0:
         out_df.attrs["dropped_empty_null_geometry_features"] = dropped_empty_null_geoms
+    if repair_stats["repaired_count"] > 0:
+        out_df.attrs["repaired_invalid_geometries"] = repair_stats["repaired_count"]
+    if dropped_unrepairable_geoms > 0:
+        out_df.attrs["dropped_unrepairable_geometries"] = dropped_unrepairable_geoms
     truncation_gap = detect_arcgis_truncation(
         obj, source_r2_key=source_r2_key, feature_count=len(raw_features)
     )
@@ -1016,17 +1094,20 @@ def parse_geopackage_features(
 
                 src_crs = extract_source_crs_from_meta(ly)
                 g_ident = _sql_ident(geom_col)
-                if src_crs:
-                    g_expr = (
-                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
-                        f"ELSE ST_Transform(ST_Force2D({g_ident}), "
-                        f"{_sql_quote(src_crs)}, 'EPSG:4326', true) END"
-                    )
-                else:
-                    g_expr = (
-                        f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
-                        f"ELSE ST_Force2D({g_ident}) END"
-                    )
+                raw_g_expr = (
+                    f"ST_Transform(ST_Force2D({g_ident}), {_sql_quote(src_crs)}, 'EPSG:4326', true)"
+                    if src_crs
+                    else f"ST_Force2D({g_ident})"
+                )
+                g_expr = (
+                    f"CASE WHEN {g_ident} IS NULL OR ST_IsEmpty({g_ident}) THEN NULL "
+                    f"WHEN ST_IsValid({raw_g_expr}) THEN {raw_g_expr} "
+                    f"WHEN ST_MakeValid({raw_g_expr}) IS NOT NULL "
+                    f"     AND NOT ST_IsEmpty(ST_MakeValid({raw_g_expr})) "
+                    f"     AND ST_IsValid(ST_MakeValid({raw_g_expr})) "
+                    f"     THEN ST_MakeValid({raw_g_expr}) "
+                    f"ELSE NULL END"
+                )
 
                 existing_lower = {c.lower() for c in attr_cols}
                 geom_alias = "__silver_internal_gpkg_geom"
@@ -1120,5 +1201,6 @@ __all__ = [
     "parse_geojson_features",
     "parse_geopackage_features",
     "reproject_geojson_geometries_duckdb",
+    "validate_and_repair_geojson_geometries_duckdb",
     "validate_state_bbox",
 ]
