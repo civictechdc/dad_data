@@ -553,6 +553,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "precinct_tot",
             "prov_tot",
             "remov_novote",
             "remov_death",
@@ -579,6 +580,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # up all ballots, so the state's file is off.
     # Every office removed 30 convicted voters, but office 12 gave 0 twice and office 11 in the last
     # survey. In 2016 two of the twelve offices gave 0, too many for a slip and too few for the state.
+    # Office 4 had a tenth of its precincts and of its convicted voters in 2010. Only the precincts are steady enough to say so.
     # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
     con.execute(f"""
         CREATE TABLE timeseries AS
@@ -595,10 +597,11 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
           1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
           CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
+          CASE (o, y) WHEN (4, 2010) THEN 4 WHEN (5, 2018) THEN 400 ELSE 40 END AS precinct_tot,
           CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
           CASE WHEN o <= 7 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS remov_novote,
           CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
-          CASE WHEN (o, y) IN ((12, 2010), (12, 2014), (11, 2020), (1, 2016), (2, 2016)) THEN 0 ELSE 30 END AS remov_convic,
+          CASE WHEN (o, y) IN ((12, 2010), (12, 2014), (11, 2020), (1, 2016), (2, 2016)) THEN 0 WHEN (o, y) = (4, 2010) THEN 3 ELSE 30 END AS remov_convic,
           CASE WHEN y = 2014 AND o <= 6 THEN 0 ELSE 70 END AS reg_updt,
           CASE WHEN y IN (2010, 2016) THEN 0 ELSE 5000 END AS reg_dup,
           {columns}
@@ -625,7 +628,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
-    for table in ("usable_numbers", "lone_zeros", "rare_zeros", "far_numbers", "odd_numbers", "unusual_states"):
+    for table in (
+        "usable_numbers",
+        "lone_zeros",
+        "rare_zeros",
+        "far_numbers",
+        "odd_numbers",
+        "unusual_states",
+    ):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
     listed = con.sql(f"""
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
@@ -633,6 +643,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     forms = [row for row in listed if row[0].endswith(("reg_updt", "reg_dup"))]
     listed = [row for row in listed if row not in forms]
     evidence = "The office's 6 other surveys with a usable number have 1,001."
+    precincts = "The office's 6 other surveys with a usable number have 40."
     died = "voters off its list because they died. In the two years before, about"
     washington = "mail ballots that came back. Washington's own ballot reconciliation report has"
     bureau = "people died there, by the Census Bureau's estimates."
@@ -673,6 +684,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "far_from_deaths",
             f"The office took 5 {died} 210 {bureau}",
         ),
+        ("office|4-2010|precinct_tot", 4, 40, 6, "far_from_other_surveys", precincts),
+        ("office|5-2018|precinct_tot", 400, 40, 6, "far_from_other_surveys", precincts),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
         (

@@ -23,13 +23,15 @@ WITH typical AS (
          counts[1 + below] AS lowest_other, counts[surveys - 1 + below] AS highest_other,
          sizes[1 + below] AS smallest_size, sizes[surveys - 1 + below] AS largest_size,
          (sizes[lower_place + below] + sizes[upper_place + below]) / 2 AS usual_size,
-         (counts[lower_place + below] + counts[upper_place + below]) / 2 AS usual_number
+         (counts[lower_place + below] + counts[upper_place + below]) / 2 AS usual_number,
+         -- Smaller numbers come and go. Polling places, drop boxes and poll workers are few, but change little.
+         CASE WHEN regexp_like(question, '^(precinct|pollplace|pworker|dropbox)_') THEN 20 ELSE 100 END AS enough
   FROM compared
 ), judged AS (
   SELECT *,
          coalesce(CASE below
-           WHEN 0 THEN number >= 100 AND number >= 2 * (highest_other + 1) AND size - usual_size >= ln(5) AND size - largest_size >= ln(2)
-           WHEN 1 THEN usual_number >= 100 AND 2 * (number + 1) <= lowest_other AND usual_size - size >= ln(5) AND smallest_size - size >= ln(2)
+           WHEN 0 THEN number >= enough AND number >= 2 * (highest_other + 1) AND size - usual_size >= ln(5) AND size - largest_size >= ln(2)
+           WHEN 1 THEN usual_number >= enough AND 2 * (number + 1) <= lowest_other AND usual_size - size >= ln(5) AND smallest_size - size >= ln(2)
          END, false) AS is_far
   FROM others
 ), states AS (
