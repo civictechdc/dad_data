@@ -424,6 +424,7 @@ test('A source that the list of errors names keeps its name and address, and our
   assert.deepEqual(filesNamed('EAVS_Time_Series_2004_2024.xlsx (v2.0); Vermont Secretary of State, Turnout, https://example.org/a%20b(2).pdf; answers/assets/corrections.csv'), [
     { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
   ]);
+  assert.equal(filesNamed('Missouri official results, by county as listed at https://en.wikipedia.org/wiki/X')[0]!.name, 'Missouri official results, by county, as listed on en.wikipedia.org');
 });
 
 test('A list of errors leaves out a long list of places, and says where their numbers are', () => {
