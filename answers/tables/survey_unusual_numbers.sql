@@ -275,7 +275,7 @@ WITH cells AS (
   LEFT JOIN doubtful_numbers known ON known.eavs_row_id IS NULL AND known.question = s.question AND known."State_Abbr" = s."State_Abbr" AND CAST(known."Year" AS BIGINT) = s."Year"
   WHERE known.question IS NULL AND greatest(s.usual * s.voters, s.number) >= 200
     -- A question that a state had just begun to answer starts low.
-    AND (s.share > 5 * s.highest OR (5 * s.share < s.lowest AND s."Year" > s.first_year))
+    AND (s.share > 5 * s.highest OR (5 * s.share < s.lowest AND 1000000 * s.lowest >= 1 AND s."Year" > s.first_year))
     -- In 2020 far more people voted by mail nearly everywhere.
     AND NOT (s."Year" = 2020 AND s.question LIKE 'mail_%')
     -- Voters by mail are counted a second time in another section. Where that went up as well, more people did vote by mail.

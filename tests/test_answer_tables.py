@@ -353,23 +353,24 @@ def test_a_state_count_of_voters_in_person_needs_nearly_all_offices(monkeypatch)
 @pytest.mark.parametrize(
     ("offices", "kept"),
     [
-        # Voters and rejected ballots of each office: one of two is too few, unless it answers for the whole state.
-        ([(100.0, 649.0), (900.0, None)], False),
-        ([(600.0, 649.0), (400.0, None)], True),
-        ([(None, 649.0), (900.0, None), (100.0, 1.0)], True),
-        ([(None, 1.0), (900.0, None), (100.0, 649.0)], False),
+        # Voters, ballots sent and ballots rejected of each office. One of two is too few, unless it answers for all.
+        ([(100.0, None, 649.0), (900.0, 10.0, None)], False),
+        ([(600.0, 900.0, 649.0), (400.0, 10.0, None)], True),
+        ([(None, 900.0, 649.0), (900.0, None, None), (100.0, 10.0, 1.0)], True),
+        ([(9.0, 900.0, 649.0), (900.0, None, None), (100.0, 10.0, 1.0)], True),
+        ([(9.0, 10.0, 649.0), (900.0, 900.0, None), (100.0, 10.0, 1.0)], False),
     ],
 )
 def test_a_state_count_of_overseas_ballots_needs_half_of_the_voters(monkeypatch, offices, kept):
     library = types.SimpleNamespace(table_function=lambda function: function)
     monkeypatch.setitem(sys.modules, "docspec_function", library)
     run = runpy.run_path(str(answers.ROOT / "functions" / "state_survey_ratios" / "run.py"))
-    survey = pd.DataFrame(offices, columns=["regist_tot", "rej_tot"]).assign(
-        Year=2024, State_Abbr="AL", turnout_tot=None
-    )
+    survey = pd.DataFrame(offices, columns=["regist_tot", "trans_tot", "rej_tot"])
+    survey = survey.assign(Year=2024, State_Abbr="AL", turnout_tot=None)
     state = pd.DataFrame({"Year": [2024], "State_Abbr": ["AL"], "rej_tot_clean": [650.0]})
+    survey = run["without_one_office_for_all"](survey)
     result = run["without_partial_counts"](
-        state, survey, run["OVERSEAS_COUNTS"], run["MIN_ANSWERED_OVERSEAS"]
+        state, survey, {"rej_tot_clean": "rej_tot"}, run["MIN_ANSWERED_OVERSEAS"]
     )
     assert result["rej_tot_clean"].notna().all() == kept
 

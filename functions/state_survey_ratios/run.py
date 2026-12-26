@@ -27,24 +27,29 @@ RATES = ("uocava_return_rate", "uocava_count_rate", "uocava_rejection_rate")
 
 def without_partial_counts(result, survey, counts, enough):
     """Leaves out a state's count when the offices that gave it hold too few of its voters."""
-    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1).fillna(0)
+    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1)
     states = [survey[key] for key in KEYS]
     for name, question in counts.items():
         if question not in survey:
             continue
-        answered = survey[question].notna()
-        share = voters.where(answered, 0).groupby(states).sum() / voters.groupby(states).sum()
-        # A state without any count of voters can't be judged, and neither can one where an office without
-        # voters of its own gives most of the count, as Maine's does for voters overseas.
-        given = survey[question].astype("float64").fillna(0)
-        for_all = (
-            given.where(voters == 0, 0).groupby(states).sum() * 2 > given.groupby(states).sum()
-        )
+        answered = voters.where(survey[question].notna(), 0).groupby(states)
+        share = answered.sum() / voters.groupby(states).sum()
+        # A state without any count of voters can't be judged.
         behind = pd.Series(
-            pd.MultiIndex.from_frame(result[KEYS]).map(share.where(~for_all)), index=result.index
+            pd.MultiIndex.from_frame(result[KEYS]).map(share), index=result.index
         ).fillna(1)
         result[name] = result[name].where(behind >= enough)
     return result
+
+
+def without_one_office_for_all(survey):
+    """The survey without states such as Maine, where one office with hardly any voters answers for all voters overseas."""
+    states = [survey[key] for key in KEYS]
+    voters = survey[["regist_tot", "turnout_tot"]].astype("float64").max(axis=1).fillna(0)
+    sent = survey["trans_tot"].astype("float64").fillna(0)
+    few = 50 * voters < voters.groupby(states).transform("sum")
+    for_all = few & (2 * sent > sent.groupby(states).transform("sum"))
+    return survey[~for_all.groupby(states).transform("any")]
 
 
 @table_function
@@ -80,7 +85,9 @@ def state_survey_ratios(tables, parameters):
     in_person = _compute_in_person_turnout(survey, sentinels=options["sentinels"])[0]
     survey = survey.assign(in_person_turnout=in_person)
     result = without_partial_counts(result, survey, {name: name for name in COUNTS}, MIN_ANSWERED)
-    result = without_partial_counts(result, survey, OVERSEAS_COUNTS, MIN_ANSWERED_OVERSEAS)
+    result = without_partial_counts(
+        result, without_one_office_for_all(survey), OVERSEAS_COUNTS, MIN_ANSWERED_OVERSEAS
+    )
     # More ballots can't come back than went out. One of the two counts is wrong.
     for name in RATES:
         result[name] = result[name].where(result[name] <= 1)
