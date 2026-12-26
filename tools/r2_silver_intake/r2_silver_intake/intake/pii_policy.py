@@ -297,17 +297,31 @@ _BALLOT_CONTEST_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _AGG_METRIC_DISQUALIFY_RE = re.compile(
-    r"(^|_)(first_?name|last_?name|middle_?name|full_?name|addr(?:ess)?|"
-    r"ssn|dob|voter|owner|person|donor|filer)($|_)",
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name|name|addr(?:ess)?|"
+    r"ssn|dob|voter|owner|person|donor|filer|telephone|tel|email|e_?mail|"
+    r"cell|contact|user|ip|number)($|_)",
     re.IGNORECASE,
 )
+_AGG_STAT_SUFFIX_PAT = (
+    r"(?:_(?:acs|cen|moe|est|pct|rate|cnt|num|total|home|homes|unit|units|"
+    r"19\d\d|20\d\d|\d{2}_\d{2}))*"
+)
 _AGG_METRIC_BENIGN_COL_RE = re.compile(
-    r"^(?:"
-    r"(?:e|m|ep|mp|epl|f|pct|est|tot|cnt|num|share|prop)_mobile(?:_[a-z0-9_]+)?|"
-    r"[a-z0-9_]*_mobile_(?:acs|cen|moe|est|pct|rate|cnt|num|total)[a-z0-9_]*|"
-    r"(?:[a-z0-9_]*_)?phone_(?:response|return)_rate(?:_[a-z0-9_]+)?|"
-    r"[a-z0-9_]*_phone_(?:response|return)(?:_[a-z0-9_]+)?"
-    r")$",
+    rf"^(?:"
+    rf"(?:e|m|ep|mp|epl|f|pct|est|tot|cnt|share|prop)_mobile{_AGG_STAT_SUFFIX_PAT}|"
+    rf"(?:(?:pct|est|tot|cnt|num|share|prop|acs|cen|moe)_)?mobile_"
+    rf"(?:acs|cen|moe|est|pct|rate|cnt|total|home|homes|unit|units){_AGG_STAT_SUFFIX_PAT}|"
+    rf"(?:(?:acs|cen|moe|est|pct|tot|cnt)_)?phone_(?:response|return)(?:_rate)?"
+    rf"{_AGG_STAT_SUFFIX_PAT}"
+    rf")$",
+    re.IGNORECASE,
+)
+_AGG_METRIC_STEM_RE = re.compile(
+    r"(^|_)(?:phone_(?:response|return)(?:_rate)?|mobile)($|_)",
+    re.IGNORECASE,
+)
+_NAME_TOKEN_RE = re.compile(
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
     re.IGNORECASE,
 )
 _NON_GIS_ONLY_CONTACT_RE = re.compile(r"(?:e_?mail|campaign_)", re.IGNORECASE)
@@ -677,8 +691,10 @@ def classify_pii_columns(
             and not _AGG_METRIC_DISQUALIFY_RE.search(norm)
             and _AGG_METRIC_BENIGN_COL_RE.match(norm)
         ):
-            benign_cols.append(raw)
-            continue
+            remainder = _MULTI_US_RE.sub("_", _AGG_METRIC_STEM_RE.sub("_", norm)).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
         if norm in _BENIGN_ELECTION_META_COLS:
             benign_cols.append(raw)
             continue
@@ -741,10 +757,12 @@ def classify_pii_columns(
             _BALLOT_CANDIDATE_NAME_RE.search(norm)
             and "voter" not in norm
             and not _GLOBAL_PII_BLOCK_RE.search(norm)
-            and re.search(r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)", norm)
+            and _NAME_TOKEN_RE.search(norm)
         ):
-            benign_cols.append(raw)
-            continue
+            remainder = _MULTI_US_RE.sub("_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
+            if not (remainder and _is_pii_candidate("", remainder)):
+                benign_cols.append(raw)
+                continue
         if (
             is_public_candidate or (is_clerk_office_dir and not has_hard_voter_pii)
         ) and _CANDIDATE_NAME_COL_RE.match(norm):

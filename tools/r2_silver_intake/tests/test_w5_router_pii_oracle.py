@@ -769,7 +769,7 @@ def test_probe_cli_existing_catalog_incremental_and_recompute_routes(tmp_path: P
         _catalog_row(
             r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__erie__cvr.csv.gz",
             declared_ext=".csv.gz",
-            detected_format="skipped",
+            detected_format="csv",
             quarantine_reason="MISLABELED_CYCLE",
             route="quarantine_mislabel",
         ),
@@ -910,3 +910,294 @@ def test_probe_cli_existing_catalog_incremental_and_recompute_routes(tmp_path: P
     )
     assert alcona[0]["quarantine_reason"] == "DUPLICATE_UNRESOLVED_DOMINION_JSON"
     assert alcona[0]["route"] == "quarantine_mislabel"
+
+
+# ---------------------------------------------------------------------------
+# 5. Blind Review Regression Tests (Findings 1-5)
+# ---------------------------------------------------------------------------
+
+
+def test_review_finding1_remap_route_suppressed_on_ocr_and_probe_error(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.schema_probe import probe_manifest_entries
+
+    aud_pdf = (
+        "raw/fetched-tier-bc/tier14_greedy_wave5/aud_MO/"
+        "57de30_MST-2026-Post-Election-Audit-Report.pdf"
+    )
+    erie_cvr = "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__erie__cvr.csv.gz"
+
+    # 1a. route_probe_record directly
+    assert (
+        route_probe_record(
+            {
+                "r2_key": aud_pdf,
+                "detected_format": "pdf",
+                "quarantine_reason": "OCR_REQUIRED",
+                "remap_active": True,
+                "remap_route": "pdf_report",
+            }
+        )
+        == "pdf_needs_ocr"
+    )
+    assert (
+        route_probe_record(
+            {
+                "r2_key": aud_pdf,
+                "detected_format": "pdf",
+                "vendor_hint": "pdf_scanned_needs_ocr",
+                "quarantine_reason": "",
+                "remap_active": True,
+                "remap_route": "pdf_report",
+            }
+        )
+        == "pdf_needs_ocr"
+    )
+    assert (
+        route_probe_record(
+            {
+                "r2_key": erie_cvr,
+                "detected_format": "probe_error",
+                "quarantine_reason": "PROBE_ERROR:TimeoutError:timed out",
+                "remap_active": True,
+                "remap_route": "cvr_canonical",
+            }
+        )
+        == "unmapped"
+    )
+
+    # 1b. probe_bytes_sample with OCR_REQUIRED in extra_quarantine_keys
+    pr_ocr = probe_bytes_sample(
+        b"%PDF-1.7\n1 0 obj\n",
+        r2_key=aud_pdf,
+        sha256="a" * 64,
+        extra_quarantine_keys={aud_pdf: "OCR_REQUIRED"},
+    )
+    assert pr_ocr.quarantine_reason == "OCR_REQUIRED"
+    assert pr_ocr.route == "pdf_needs_ocr"
+
+    # 1c. probe_manifest_entries pre_route with OCR_REQUIRED skips fetch and routes to pdf_needs_ocr
+    fetches: list[str] = []
+    df_pre, _ = probe_manifest_entries(
+        [{"r2_key": aud_pdf, "sha256": "b" * 64, "bytes": 1000}],
+        fetch_sample_fn=lambda k, _n: fetches.append(k) or b"%PDF-1.7\n",
+        out_parquet=tmp_path / "pre_ocr.parquet",
+        min_free_gib=1.0,
+        extra_quarantine_keys={aud_pdf: "OCR_REQUIRED"},
+    )
+    assert fetches == []
+    assert list(df_pre["route"]) == ["pdf_needs_ocr"]
+
+    # 1d. recompute_catalog_routes suppresses remap_route on OCR_REQUIRED, scanned PDF, probe_error
+    recomp = recompute_catalog_routes(
+        [
+            _catalog_row(
+                r2_key=aud_pdf,
+                declared_ext=".pdf",
+                detected_format="pdf",
+                quarantine_reason="OCR_REQUIRED",
+                route="pdf_report",
+            ),
+            _catalog_row(
+                r2_key=aud_pdf,
+                declared_ext=".pdf",
+                detected_format="pdf",
+                vendor_hint="pdf_scanned_needs_ocr",
+                quarantine_reason="",
+                route="pdf_report",
+            ),
+            _catalog_row(
+                r2_key=erie_cvr,
+                declared_ext=".csv.gz",
+                detected_format="probe_error",
+                quarantine_reason="PROBE_ERROR:RuntimeError:500",
+                route="cvr_canonical",
+            ),
+        ]
+    )
+    assert recomp[0]["route"] == "pdf_needs_ocr"
+    assert recomp[1]["route"] == "pdf_needs_ocr"
+    assert recomp[2]["route"] == "unmapped"
+
+
+def test_review_finding2_agg_metric_and_ballot_candidate_negative_controls() -> None:
+    for bad_col in (
+        "f_mobile_phone",
+        "m_mobile_number",
+        "e_mobile_email",
+        "num_mobile_tel",
+        "f_mobile_contact",
+        "my_phone_return_email",
+        "candidate_first_name_phone",
+        "office_email_first_name",
+    ):
+        pol = classify_pii_columns(["county", bad_col], r2_key="raw/generic/stats.csv")
+        assert pol["admissible"] is False, f"expected blocked for {bad_col}: {pol}"
+
+    assert detect_pii_columns(["candidate_first_name_phone"]) == ["candidate_first_name_phone"]
+    assert detect_pii_columns(["office_email_first_name"]) == ["office_email_first_name"]
+
+
+def test_review_finding3_remap_ignores_quarantined_sibling_sha_dup() -> None:
+    shared_sha = "deadbeef" * 8
+    records = [
+        MirrorFileInput(
+            r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz",
+            state_folder="DC",
+            expected_year="2024",
+            sha256=shared_sha,
+            header_text="2024 Gasconade Primary",
+        ),
+        MirrorFileInput(
+            r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz_csv.csv.gz",
+            state_folder="DC",
+            expected_year="2024",
+            sha256=shared_sha,
+            header_text="2024 Gasconade Primary",
+        ),
+    ]
+    verdicts = {v.r2_key: v for v in evaluate_mirror_batch(records, apply_remap_overrides=True)}
+    v_primary = verdicts["raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz"]
+    v_dup = verdicts["raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz_csv.csv.gz"]
+    assert v_primary.verdict == "REMAPPED_ADMIT_L1"
+    assert v_primary.admissible_for_l1 is True
+    assert v_dup.admissible_for_l1 is False
+
+    # Two non-quarantined cross-state keys sharing a SHA-256 MUST still fail closed!
+    cross_records = [
+        MirrorFileInput(
+            r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz",
+            state_folder="DC",
+            expected_year="2024",
+            sha256=shared_sha,
+            header_text="2024 Gasconade Primary",
+        ),
+        MirrorFileInput(
+            r2_key="raw/fetched-tier-bc/unseen_mirror/tx/tx_unseen_2024_cvr.csv.gz",
+            state_folder="TX",
+            expected_year="2024",
+            sha256=shared_sha,
+            header_text="2024 Gasconade Primary",
+        ),
+    ]
+    cross_verdicts = {
+        v.r2_key: v for v in evaluate_mirror_batch(cross_records, apply_remap_overrides=True)
+    }
+    assert (
+        cross_verdicts[
+            "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz"
+        ].admissible_for_l1
+        is False
+    )
+
+
+def test_review_finding4_gpkg_magic_and_route_guards() -> None:
+    # Empty or non-SQLite binary .gpkg MUST NOT sniff as gpkg
+    assert sniff_magic_format(b"", "raw/wi/empty.gpkg") == "binary"
+    assert sniff_magic_format(b"\x00\x01\x02\x03" * 32, "raw/wi/corrupt.gpkg") == "binary"
+    assert sniff_magic_format(b"<html><body>WAF</body></html>", "raw/wi/waf.gpkg") == "html"
+    assert sniff_magic_format(b"\x1f\x8b\x08\x00truncated", "raw/wi/broken.gpkg.gz") == "gzip"
+
+    # Non-GIS detected_format with .gpkg extension MUST NOT route to geojson
+    for bad_fmt in ("html", "probe_error", "control"):
+        assert (
+            route_probe_record({"r2_key": "raw/wi/layer.gpkg", "detected_format": bad_fmt})
+            == "unmapped"
+        ), bad_fmt
+
+
+def test_review_finding5_recompute_reprobes_skipped_s1_remap_rows(tmp_path: Path) -> None:
+    erie_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__erie__cvr.csv.gz"
+    dup_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz_csv.csv.gz"
+    probed_key = "raw/census/pdb2026tr.csv"
+
+    existing_rows = [
+        _catalog_row(
+            r2_key=erie_key,
+            sha256="1" * 64,
+            declared_ext=".csv.gz",
+            detected_format="skipped",
+            quarantine_reason="MISLABELED_CYCLE",
+            columns_json="[]",
+            header_sig="",
+            vendor_hint="",
+            route="quarantine_mislabel",
+        ),
+        _catalog_row(
+            r2_key=dup_key,
+            sha256="2" * 64,
+            declared_ext=".csv.gz",
+            detected_format="skipped",
+            quarantine_reason="MISLABELED_STATE",
+            route="quarantine_mislabel",
+        ),
+        _catalog_row(
+            r2_key=probed_key,
+            sha256="3" * 64,
+            detected_format="csv",
+            columns_json=json.dumps(["GIDTR", "phone_response_rate_cen_2020"]),
+            pii_columns_json=json.dumps(["phone_response_rate_cen_2020"]),
+            route="quarantine_pii_restricted",
+        ),
+    ]
+    existing_pq = tmp_path / "existing.parquet"
+    write_schema_catalog(
+        pd.DataFrame(existing_rows, columns=list(SCHEMA_CATALOG_COLUMNS)),
+        existing_pq,
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            [{"r2_key": r["r2_key"], "sha256": r["sha256"], "bytes": 200} for r in existing_rows]
+        ),
+        encoding="utf-8",
+    )
+
+    fetched: list[str] = []
+    erie_sample = gzip.compress(
+        (
+            "Erie General Election 2020,5.5.12.1,,,,\n"
+            ",President (Vote For=1),President (Vote For=1),US Rep (Vote For=1),\n"
+            ",Alice,Bob,Carol,\n"
+            ",DEM,REP,DEM,\n"
+            "Cast Vote Record,Tabulator,Batch,Precinct,Ballot Type\n"
+            "1,10,1,P1,Mail\n"
+        ).encode("utf-8")
+    )
+
+    def _fake_fetch(_client: object, key: str, max_bytes: int = 0, **_kwargs: object) -> bytes:
+        _ = max_bytes
+        fetched.append(key)
+        assert key == erie_key
+        return erie_sample
+
+    out_pq = tmp_path / "out.parquet"
+    with (
+        patch("r2_silver_intake.cli.probe_r2_archive.load_r2_token", return_value="fake-token"),
+        patch(
+            "r2_silver_intake.cli.probe_r2_archive._fetch_r2_prefix_stream",
+            side_effect=_fake_fetch,
+        ),
+    ):
+        rc = probe_cli_main(
+            [
+                "--manifest",
+                str(manifest),
+                "--existing-catalog",
+                str(existing_pq),
+                "--recompute-routes",
+                "--out",
+                str(out_pq),
+            ]
+        )
+
+    assert rc == 0
+    # ONLY the formerly-skipped S1 remap row is re-probed (probed_key & dup_key skipped!)
+    assert fetched == [erie_key]
+    df_out = pd.read_parquet(out_pq).set_index("r2_key")
+    assert df_out.loc[erie_key, "route"] == "cvr_canonical"
+    assert df_out.loc[erie_key, "detected_format"] == "csv"
+    assert df_out.loc[erie_key, "vendor_hint"] == "dominion_csv_4row"
+    assert df_out.loc[erie_key, "header_sig"] != ""
+    assert json.loads(df_out.loc[erie_key, "columns_json"]) != []
+    assert df_out.loc[dup_key, "route"] == "quarantine_mislabel"
+    assert df_out.loc[probed_key, "route"] == "tabular"

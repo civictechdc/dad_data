@@ -37,6 +37,7 @@ from r2_silver_intake.intake.registry import (
     default_adapter_specs,
     detect_pii_columns,
     route_probe_record,
+    should_suppress_remap_route,
 )
 from r2_silver_intake.intake.writers import write_schema_catalog
 from r2_silver_intake.io_utils import detect_bomless_utf16
@@ -240,14 +241,12 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
         if inner:
             inner_key = low_key[:-3] if low_key.endswith(".gz") else low_key
             return sniff_magic_format(inner, inner_key)
-        if low_key.endswith(".gpkg.gz"):
-            return "gpkg"
         return "gzip"
     if len(data) >= 262 and data[257:262] == b"ustar":
         return "tar"
 
-    # Guard against raw binary payloads (e.g., .rds, .dta), while permitting GeoPackage and
-    # UTF-16 text (both explicit BOM and BOM-less alternating-NUL streams, e.g., HI UTF-16LE).
+    # Guard against raw binary payloads (e.g., .rds, .dta), while permitting UTF-16 text
+    # both with explicit BOM and BOM-less alternating-NUL streams (e.g., HI UTF-16LE exports).
     is_utf16_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
     bomless_utf16 = None if is_utf16_bom else detect_bomless_utf16(data)
     sample_head = data[:4096]
@@ -257,8 +256,6 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
         and sample_head
         and (sample_head.count(b"\x00") / len(sample_head)) > 0.005
     ):
-        if low_key.endswith((".gpkg", ".gpkg.gz")):
-            return "gpkg"
         return "binary"
 
     if is_utf16_bom or bomless_utf16 is not None:
@@ -308,8 +305,6 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
         if sample_head.count(b"\t") > sample_head.count(b",") and sample_head.count(b"\t") >= 2:
             return "tsv"
         return "csv"
-    if low_key.endswith((".gpkg", ".gpkg.gz")):
-        return "gpkg"
     return "binary"
 
 
@@ -1061,6 +1056,8 @@ def probe_bytes_sample(
         "remap_active": remap_dir is not None,
         "remap_route": (remap_dir.remap_route or "") if remap_dir is not None else "",
     }
+    if should_suppress_remap_route(route_input):
+        route_input["remap_route"] = ""
     pii_ok, _ = check_catalog_record_pii_gate(route_input)
     route_input["has_pii_columns"] = not pii_ok
     route = route_probe_record(route_input)

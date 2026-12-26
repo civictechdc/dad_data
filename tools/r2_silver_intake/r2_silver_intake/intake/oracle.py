@@ -758,6 +758,13 @@ def evaluate_mirror_batch(
         if dup_keys:
             my_county = _county_token_from_key(rec.r2_key)
             for other_key in dup_keys:
+                if (
+                    use_remaps
+                    and remap_dir is not None
+                    and lookup_mirror_quarantine_or_remap(other_key, overrides=active_overrides)[0]
+                    is not None
+                ):
+                    continue
                 other = by_key.get(other_key)
                 other_state = (other.state_folder.strip().upper() if other else "") or ""
                 other_county = _county_token_from_key(other_key)

@@ -137,6 +137,12 @@ def _is_cvr_excluded_sidecar(r2_key_low: str) -> bool:
     )
 
 
+_NAME_TOKEN_RE = re.compile(
+    r"(^|_)(first_?name|last_?name|middle_?name|full_?name)($|_)",
+    re.IGNORECASE,
+)
+
+
 def detect_pii_columns(
     columns: Sequence[str],
     *,
@@ -163,8 +169,17 @@ def detect_pii_columns(
         if _GLOBAL_PII_BLOCK_RE.search(norm):
             hits.append(str(raw))
         elif entity_grain == "voter_aggregate" and _VOTER_AGG_PII_BLOCK_RE.search(norm):
-            if _CANDIDATE_PUBLIC_ALLOW_RE.search(norm) and "voter" not in norm:
-                continue
+            if (
+                _CANDIDATE_PUBLIC_ALLOW_RE.search(norm)
+                and "voter" not in norm
+                and _NAME_TOKEN_RE.search(norm)
+            ):
+                rem = re.sub(r"_+", "_", _NAME_TOKEN_RE.sub("_", norm)).strip("_")
+                if not (
+                    rem
+                    and (_GLOBAL_PII_BLOCK_RE.search(rem) or _VOTER_AGG_PII_BLOCK_RE.search(rem))
+                ):
+                    continue
             hits.append(str(raw))
     return hits
 
@@ -323,7 +338,10 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             match_fn=lambda r: (
                 _str_field(r, "detected_format") in ("geojson", "gpkg")
                 or _str_field(r, "vendor_hint") in ("geojson", "geopackage")
-                or _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
+                or (
+                    _str_field(r, "r2_key").endswith((".gpkg", ".gpkg.gz"))
+                    and _str_field(r, "detected_format") in ("", "sqlite", "binary", "gzip", "gpkg")
+                )
             ),
         ),
         AdapterSpec(
@@ -414,6 +432,19 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
     return tuple(sorted(specs, key=lambda s: s.priority))
 
 
+def should_suppress_remap_route(record: dict[str, object]) -> bool:
+    """Return True when a probe error or OCR gate must override any declarative remap_route."""
+    det = _str_field(record, "detected_format")
+    q_reason = _str_field(record, "quarantine_reason")
+    vhint = _str_field(record, "vendor_hint")
+    return (
+        det == "probe_error"
+        or "probe_error" in q_reason
+        or "ocr_required" in q_reason
+        or (det == "pdf" and vhint == "pdf_scanned_needs_ocr")
+    )
+
+
 def route_probe_record(
     record: dict[str, object],
     specs: Sequence[AdapterSpec] | None = None,
@@ -429,7 +460,7 @@ def route_probe_record(
     for spec in active_specs:
         if spec.priority <= 50 and spec.match_fn(record):
             return spec.route
-    remap_route = _str_field(record, "remap_route")
+    remap_route = "" if should_suppress_remap_route(record) else _str_field(record, "remap_route")
     if remap_route and remap_route in _VALID_ADAPTER_ROUTES:
         return remap_route  # type: ignore[return-value]
     for spec in active_specs:

@@ -21,6 +21,7 @@ from r2_silver_intake.intake.registry import (
     SCHEMA_CATALOG_COLUMNS,
     default_adapter_specs,
     route_probe_record,
+    should_suppress_remap_route,
 )
 from r2_silver_intake.intake.schema_probe import probe_manifest_entries, sanitize_preview_text
 from r2_silver_intake.intake.writers import write_schema_catalog
@@ -236,6 +237,8 @@ def recompute_catalog_routes(
             "remap_active": remap_dir is not None,
             "remap_route": (remap_dir.remap_route or "") if remap_dir is not None else "",
         }
+        if should_suppress_remap_route(route_input):
+            route_input["remap_route"] = ""
         pii_ok, _ = check_catalog_record_pii_gate(
             route_input, enforce_license_gate=enforce_license_gate
         )
@@ -247,6 +250,10 @@ def recompute_catalog_routes(
         )
         updated.append(row)
     return updated
+
+
+def _is_skip_or_quarantine_route(route: str) -> bool:
+    return route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr"
 
 
 def _write_unmapped_summary(
@@ -332,11 +339,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise FileNotFoundError(f"Existing schema catalog not found: {args.existing_catalog}")
         existing_df = pd.read_parquet(args.existing_catalog)
         existing_rows = [_clean_catalog_row(r) for r in existing_df.to_dict(orient="records")]
+        prior_fmt_by_key = {r["r2_key"]: r["detected_format"] for r in existing_rows}
         if args.recompute_routes:
             existing_rows = recompute_catalog_routes(
                 existing_rows, extra_quarantine_keys=extra_quarantine
             )
-        existing_keys = {r["r2_key"] for r in existing_rows}
+        reprobe_keys: set[str] = (
+            {
+                r["r2_key"]
+                for r in existing_rows
+                if prior_fmt_by_key.get(r["r2_key"]) == "skipped"
+                and not _is_skip_or_quarantine_route(r["route"])
+            }
+            if args.recompute_routes
+            else set()
+        )
+        existing_keys = {r["r2_key"] for r in existing_rows} - reprobe_keys
         new_entries = [
             e
             for e in entries
