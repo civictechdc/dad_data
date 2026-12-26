@@ -179,6 +179,8 @@
     {"name": "survey_moved_lists", "contractId": "urn:dad-data:contract:survey_moved_lists", "version": "1.0.0"},
     {"name": "survey_proven_totals", "contractId": "urn:dad-data:contract:survey_proven_totals", "version": "1.0.0"},
     {"name": "survey_own_sums", "contractId": "urn:dad-data:contract:survey_own_sums", "version": "1.0.0"},
+    {"name": "survey_broken_lists", "contractId": "urn:dad-data:contract:survey_broken_lists", "version": "1.0.0"},
+    {"name": "survey_missing_rejections", "contractId": "urn:dad-data:contract:survey_missing_rejections", "version": "1.0.0"},
     {"name": "survey_traded_answers", "contractId": "urn:dad-data:contract:survey_traded_answers", "version": "1.0.0"},
     {"name": "survey_filed_again", "contractId": "urn:dad-data:contract:survey_filed_again", "version": "1.0.0"},
     {"name": "survey_usual_numbers", "contractId": "urn:dad-data:contract:survey_usual_numbers", "version": "1.0.0"},

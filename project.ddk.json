@@ -136,6 +136,8 @@
     "survey-moved-lists": {"kind": "dataset", "path": "sources/survey_moved_lists.json", "object": "survey_moved_lists", "catalogId": "urn:dad-data:dataset:survey_moved_lists", "role": "derived", "origin": "rule"},
     "survey-proven-totals": {"kind": "dataset", "path": "sources/survey_proven_totals.json", "object": "survey_proven_totals", "catalogId": "urn:dad-data:dataset:survey_proven_totals", "role": "derived", "origin": "rule"},
     "survey-own-sums": {"kind": "dataset", "path": "sources/survey_own_sums.json", "object": "survey_own_sums", "catalogId": "urn:dad-data:dataset:survey_own_sums", "role": "derived", "origin": "rule"},
+    "survey-broken-lists": {"kind": "dataset", "path": "sources/survey_broken_lists.json", "object": "survey_broken_lists", "catalogId": "urn:dad-data:dataset:survey_broken_lists", "role": "derived", "origin": "rule"},
+    "survey-missing-rejections": {"kind": "dataset", "path": "sources/survey_missing_rejections.json", "object": "survey_missing_rejections", "catalogId": "urn:dad-data:dataset:survey_missing_rejections", "role": "derived", "origin": "rule"},
     "survey-traded-answers": {"kind": "dataset", "path": "sources/survey_traded_answers.json", "object": "survey_traded_answers", "catalogId": "urn:dad-data:dataset:survey_traded_answers", "role": "derived", "origin": "rule"},
     "survey-filed-again": {"kind": "dataset", "path": "sources/survey_filed_again.json", "object": "survey_filed_again", "catalogId": "urn:dad-data:dataset:survey_filed_again", "role": "derived", "origin": "rule"},
     "survey-usual-numbers": {"kind": "dataset", "path": "sources/survey_usual_numbers.json", "object": "survey_usual_numbers", "catalogId": "urn:dad-data:dataset:survey_usual_numbers", "role": "derived", "origin": "rule"},
