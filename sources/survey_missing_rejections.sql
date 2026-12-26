@@ -1,5 +1,7 @@
 -- Offices that report 0 rejected mail ballots where many would be usual, so that the 0 most likely means no answer. One office
 -- can have a good year. So each is held against its own other years and against its state that year, whichever expects fewer.
+-- The ballots that came back can be wrong too. Where they are more than the office's usual number, grown or shrunk as usual in
+-- the state that year, only that number counts.
 WITH ballots AS (
   SELECT rejected.eavs_row_id, rejected."State_Abbr", rejected."Year", rejected.office_code, rejected.number AS rejected, returned.number AS returned
   FROM survey_unmarked_numbers rejected JOIN survey_unmarked_numbers returned ON returned.eavs_row_id = rejected.eavs_row_id AND returned.question = 'mail_ret'
@@ -9,13 +11,18 @@ states AS (
   SELECT "State_Abbr", "Year", sum(rejected) AS rejected, sum(rejected) / sum(returned) AS share FROM ballots GROUP BY "State_Abbr", "Year"
 ),
 usual AS (
-  SELECT ballots.eavs_row_id, median(CAST(other.rejected AS DOUBLE) / other.returned) AS share
+  SELECT ballots.eavs_row_id, median(CAST(other.rejected AS DOUBLE) / other.returned) AS share, median(CAST(other.returned AS DOUBLE)) AS returned
   FROM ballots JOIN ballots other ON other."State_Abbr" = ballots."State_Abbr" AND other.office_code = ballots.office_code AND other."Year" <> ballots."Year"
   GROUP BY ballots.eavs_row_id HAVING count(*) >= 3
 ),
+growth AS (
+  SELECT ballots."State_Abbr", ballots."Year", median(ballots.returned / usual.returned) AS growth
+  FROM ballots JOIN usual ON usual.eavs_row_id = ballots.eavs_row_id GROUP BY ballots."State_Abbr", ballots."Year"
+),
 expected AS (
-  SELECT ballots.*, ballots.returned * least(usual.share, states.share) AS expected
+  SELECT ballots.*, least(ballots.returned, usual.returned * growth.growth) * least(usual.share, states.share) AS expected
   FROM ballots JOIN usual ON usual.eavs_row_id = ballots.eavs_row_id JOIN states ON states."State_Abbr" = ballots."State_Abbr" AND states."Year" = ballots."Year"
+  JOIN growth ON growth."State_Abbr" = ballots."State_Abbr" AND growth."Year" = ballots."Year"
 ),
 marked AS (
   SELECT DISTINCT "State_Abbr", "Year" FROM survey_corrections WHERE level = 'state_total' AND regexp_like('mail_rej_tot', wrong_columns)
