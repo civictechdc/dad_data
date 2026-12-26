@@ -30,6 +30,23 @@
       "made_from": ["timeseries", "eavs_geo_bridge"]
     }
   },
+  "linked": [
+    {
+      "table": "alfin_state_benchmarks", "column": "State_Abbr",
+      "to": "dim_state", "to_column": "State_Abbr", "cardinality": "many_to_one",
+      "meaning": "The state. The rows for the whole country have no match."
+    },
+    {
+      "table": "usps_3d_base_service_standards_202611", "column": "origin_zip3",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
+      "meaning": "The ZIP codes that start with the three digits that the mail is sent from, with the postal facilities for each."
+    },
+    {
+      "table": "usps_3d_base_service_standards_202611", "column": "dest_zip3",
+      "to": "usps_fast_facility_routing_2026", "to_column": "zip3", "cardinality": "many_to_many",
+      "meaning": "The ZIP codes that start with the three digits that the mail is sent to, with the postal facilities for each."
+    }
+  ],
   "retired": {
     "mail_lifecycle_late_risk": "Its model failed the accuracy test, so its predictions were always empty. The rest repeats an older copy of mail_lifecycle_funnel_7state, usps_spm_county_rollup and mart_2_mail_rejection_lost_votes."
   }
