@@ -51,6 +51,7 @@ CHECKS = (
     "survey_traded_answers",
     "survey_broken_lists",
     "survey_missing_rejections",
+    "survey_confirmed_numbers",
 )
 IN_2016 = """"Year" = 2016 AND question"""
 OFFICE = f"""place = 30 AND {IN_2016}"""
@@ -96,6 +97,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_traded_answers": slice(0, 2),
         "survey_broken_lists": slice(2, 4),
         "survey_missing_rejections": slice(1, 4),
+        "survey_confirmed_numbers": slice(1, 2),
     }
     return {row[columns.get(check, slice(2, 3))] for row in wrong_rows(con, check)}
 
@@ -202,6 +204,22 @@ def test_a_number_marked_as_wrong_is_not_found_again():
     mistake = f"UPDATE survey_numbers SET number = 0 WHERE {OFFICE} = 'remov_tot'"
     mark = "INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^(remov_tot)$')"
     assert found(state(mistake, mark), "survey_odd_offices") == set()
+
+
+@pytest.mark.parametrize(
+    ("marked", "reason", "wrong"),
+    [
+        ("mail_count", None, {("mail_count",)}),
+        ("mail_count", "confirmed_number.mail_count", set()),
+        ("mail_count|turnout_mail", None, set()),
+    ],
+)
+def test_a_correction_may_not_mark_a_number_that_another_section_confirms(marked, reason, wrong):
+    agree = f"UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE {OFFICE} = 'mail_count') WHERE {OFFICE} = 'turnout_mail'"
+    mark = f"INSERT INTO survey_corrections (level, survey_row, wrong_columns) VALUES ('row', '2016|AL|00030|OFFICE 30', '^({marked})$')"
+    if reason:
+        mark += f"; INSERT INTO survey_answers VALUES ('{reason}', 'AL', '01001', '2016')"
+    assert found(state(agree, mark), "survey_confirmed_numbers") == wrong
 
 
 @pytest.mark.parametrize(("year", "still_wrong"), [("2014", True), ("2016", False)])
