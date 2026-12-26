@@ -441,6 +441,83 @@ KNOWN_MISLABELED_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+KNOWN_DUPLICATE_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__clatsop__Nov2020CVR_1.xlsx": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        "Exact duplicate of or/pre2024__clatsop__cvr.csv.gz.",
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/"
+        "pre2024__columbia__Cast-Vote-Record_11-2020ColumbiaOR.xlsx"
+    ): (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        "Exact duplicate of or/pre2024__columbia__Columbia_OR.csv.gz.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__coos__cvr.csv.gz": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        "Exact duplicate of or/pre2024__coos__November32020GeneralElectionCVR.csv.gz.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__deschutes__cvr.csv.gz": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        (
+            "Exact duplicate of or/pre2024__deschutes__"
+            "OR_Deschutes_2020_Nov_General_Official_Election.cvr.csv.gz "
+            "(cvr.csv.gz has Excel-corrupted '1-Dec' precinct tokens)."
+        ),
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__douglas__cvr.csv.gz": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        (
+            "Exact duplicate of or/pre2024__douglas__"
+            "November_2020_Douglas_County_General.cvr.csv.gz."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/"
+        "pre2024__lincoln__LincolnORCast_Vote_Records_11032020.xlsx"
+    ): (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        "Exact duplicate of or/pre2024__lincoln__cvr.csv.gz.",
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/or/pre2024__polk__CVR__Export.xlsx": (
+        "DUPLICATE_MIRROR_CVR",
+        "quarantine_dedup_same_state",
+        "Exact duplicate of or/pre2024__polk__cvr.csv.gz.",
+    ),
+}
+
+KNOWN_ENCRYPTED_ARCHIVE_KEYS: dict[str, tuple[str, str, str]] = {
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "san_diego__Vote_Cast_2022_GP_San_Diego.zip"
+    ): (
+        "ENCRYPTED_ARCHIVE",
+        "quarantine_encrypted_archive",
+        "Password-protected encrypted ZIP archive (San Diego 2022 GP); cannot extract without key.",
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/"
+        "pre2024__contracosta__CVR_Export_20220829091808.zip"
+    ): (
+        "ENCRYPTED_ARCHIVE",
+        "quarantine_encrypted_archive",
+        (
+            "Password-protected encrypted ZIP archive (Contra Costa CVR_Export_20220829091808); "
+            "cannot extract without key."
+        ),
+    ),
+}
+
+_KNOWN_ENCRYPTED_ARCHIVE_BASENAMES: dict[str, tuple[str, str, str]] = {
+    key.rsplit("/", 1)[-1]: entry for key, entry in KNOWN_ENCRYPTED_ARCHIVE_KEYS.items()
+}
+
 KNOWN_MANUAL_REVIEW_GATES: dict[str, tuple[str, str, str]] = {
     "raw/fetched-tier-bc/votedatabase_cvr_mirror/vt/Hubbardton_File_4.zip": (
         "PII_REVIEW_REQUIRED",
@@ -486,6 +563,17 @@ def lookup_known_mirror_entry(
             if known_key.startswith(prefix):
                 return entry
     return None
+
+
+def lookup_known_encrypted_archive_entry(
+    r2_key: str,
+) -> tuple[str, str, str] | None:
+    """Look up an R2 key against known encrypted/password-protected archives."""
+    exact = lookup_known_mirror_entry(r2_key, KNOWN_ENCRYPTED_ARCHIVE_KEYS)
+    if exact is not None:
+        return exact
+    base_name = strip_part_suffix(r2_key).rsplit("/", 1)[-1]
+    return _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES.get(base_name)
 
 
 def _unique_preserve_order(items: Iterable[str]) -> list[str]:
@@ -661,6 +749,14 @@ def lookup_mirror_quarantine_or_remap(
     known = lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
     if known is not None:
         return (known, None)
+    dup = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+    if dup is not None:
+        return (dup, None)
+    enc = lookup_known_encrypted_archive_entry(r2_key)
+    if enc is not None:
+        return (enc, None)
+    if ov is not None and ov.format == "encrypted_archive_skip":
+        return (("ENCRYPTED_ARCHIVE", "quarantine_encrypted_archive", ov.reason), None)
     return (None, None)
 
 
@@ -704,7 +800,11 @@ def evaluate_mirror_batch(
                 reasons.append(note)
                 admissible = False
         else:
-            known = lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+            known = (
+                lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+                or lookup_known_mirror_entry(rec.r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+                or lookup_known_encrypted_archive_entry(rec.r2_key)
+            )
             gate = lookup_known_mirror_entry(rec.r2_key, KNOWN_MANUAL_REVIEW_GATES)
             if known is not None:
                 verdict, action, note = known

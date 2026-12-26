@@ -63,7 +63,9 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     - Fail-closed magic-byte rejection for ZIP/PK00, PDF, Parquet (``PAR1``), and OLE2 XLS.
     - UTF-16 with BOM, explicit ``hint_encoding``, or BOM-less alternating-NUL detection.
     - UTF-8 BOM stripping, UTF-8 / cp1252 fallback, and DOS EOF (``\\x1a``) stripping.
-    - Rare stray NUL stripping (<1% density); fail-closed on >=1% NULs or >2% ctrl/U+FFFD.
+    - Isolated NUL stripping (<1% density on non-UTF-16; <=5% isolated field-marker NULs
+      without packed ``\\x00\\x00\\x00\\x00`` binary blocks on UTF-16 SQL Server BCP exports);
+      fail-closed otherwise and on >2% ctrl/U+FFFD.
     """
     if raw[:2] == b"\x1f\x8b":
         raw = gzip.decompress(raw)
@@ -74,9 +76,11 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     if not raw:
         return ""
 
+    decoded_utf16 = False
     hint_low = hint_encoding.lower().strip()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         text = raw.decode("utf-16", errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
     elif hint_low.startswith(("utf-16", "utf_16")):
         if "le" in hint_low:
             enc = "utf-16-le"
@@ -85,10 +89,12 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
         else:
             enc = detect_bomless_utf16(raw) or "utf-16"
         text = raw.decode(enc, errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
     elif raw[:3] == b"\xef\xbb\xbf":
         text = raw.decode("utf-8-sig", errors="replace")
     elif (bomless_enc := detect_bomless_utf16(raw)) is not None:
         text = raw.decode(bomless_enc, errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
     else:
         try:
             text = raw.decode("utf-8")
@@ -100,14 +106,25 @@ def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
     if text.endswith("\x1a"):
         text = text.rstrip("\x1a")
 
-    # Fail closed if decoded prefix looks like binary garbage (>=1% nulls or >2% control bytes).
-    # Legitimate SQL Server UTF-16 exports (e.g. NC polling places) can have a stray NUL byte
-    # (\x00) inside an address field; strip rare NULs when null density < 1%.
+    # Fail closed if decoded prefix looks like binary garbage (>=1% nulls on non-UTF-16 or >2%
+    # control bytes). Legitimate SQL Server BCP UTF-16 exports (e.g. NC provisional_*.txt and
+    # polling places) encode NULL columns as isolated U+0000 field markers ("\t\x00\t", ~1.5%
+    # density): allow up to <=5% isolated NULs on UTF-16 while rejecting packed "\x00\x00\x00\x00"
+    # binary zero blocks and stripping NULs cleanly before checking control characters.
     probe = text[:8192]
     if probe:
         null_count = probe.count("\x00")
         if null_count > 0:
-            if (null_count / len(probe)) >= 0.01:
+            null_ratio = null_count / len(probe)
+            if decoded_utf16:
+                if null_ratio > 0.05 or "\x00\x00\x00\x00" in probe:
+                    raise ValueError("binary_null_bytes_in_text")
+            elif null_ratio >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+            text = text.replace("\x00", "")
+            probe = text[:8192]
+        elif decoded_utf16 and "\x00" in text:
+            if "\x00\x00\x00\x00" in text:
                 raise ValueError("binary_null_bytes_in_text")
             text = text.replace("\x00", "")
             probe = text[:8192]
