@@ -560,6 +560,10 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "remov_convic",
             "reg_updt",
             "reg_dup",
+            "confnotc_tot",
+            "regtot_dmv",
+            "regtot_automatic",
+            "regtot_inpers",
         )
     )
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
@@ -582,6 +586,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # survey. In 2016 two of the twelve offices gave 0, too many for a slip and too few for the state.
     # Office 4 had a tenth of its precincts and of its convicted voters in 2010. Only the precincts are steady enough to say so.
     # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
+    # In 2020 all gave 0 forms from the motor vehicle office, but as many automatic ones, and 0 forms in person.
+    # In 2014 all gave 0 notices, which our tables read as no answer.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -604,10 +610,12 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN (o, y) IN ((12, 2010), (12, 2014), (11, 2020), (1, 2016), (2, 2016)) THEN 0 WHEN (o, y) = (4, 2010) THEN 3 ELSE 30 END AS remov_convic,
           CASE WHEN y = 2014 AND o <= 6 THEN 0 ELSE 70 END AS reg_updt,
           CASE WHEN y IN (2010, 2016) THEN 0 ELSE 5000 END AS reg_dup,
+          CASE WHEN y = 2020 THEN 0 ELSE 5000 END AS regtot_dmv, CASE WHEN y = 2020 THEN 5000 END AS regtot_automatic,
+          CASE WHEN y = 2020 THEN 0 ELSE 5000 END AS regtot_inpers, CASE WHEN y = 2014 THEN 0 ELSE 5000 END AS confnotc_tot,
           {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
-        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id, regist_tot AS voters,
+        CREATE TABLE jurisdictions AS SELECT * REPLACE (nullif(confnotc_tot, 0) AS confnotc_tot), '01001' AS canonical_geo_id, regist_tot AS voters,
           CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
           county_fips_2020 AS county_fips_2022 FROM timeseries;
         CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
@@ -640,7 +648,11 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     listed = con.sql(f"""
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
         FROM ({duck_sql("survey_unusual_numbers")}) ORDER BY 1""").fetchall()
-    forms = [row for row in listed if row[0].endswith(("reg_updt", "reg_dup"))]
+    forms = [
+        row
+        for row in listed
+        if row[0].endswith(("reg_updt", "reg_dup", "confnotc_tot", "_dmv", "_inpers"))
+    ]
     listed = [row for row in listed if row not in forms]
     evidence = "The office's 6 other surveys with a usable number have 1,001."
     precincts = "The office's 6 other surveys with a usable number have 40."
@@ -719,7 +731,11 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         "0 of 12 in 2012 and 0 of 12 in 2016. The 0 can be a real count or stand for no answer."
     )
     states = [row for row in forms if row[0].startswith("state")]
-    assert [row[0] for row in states] == ["state|2010|AL|reg_dup", "state|2016|AL|reg_dup"]
+    assert [row[0] for row in states] == [
+        "state|2010|AL|reg_dup",
+        "state|2016|AL|reg_dup",
+        "state|2020|AL|regtot_inpers",
+    ]
     assert states[1][5].startswith(
         "The state's offices together gave 0. In its 5 other surveys with a usable number above 0 it was 500 "
         "for every 100,000 registered voters, with 500 in 2014 and 500 in 2018."

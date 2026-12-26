@@ -1,9 +1,9 @@
 -- Whole states whose number for a question is far from their own other surveys, for every registered voter.
 -- The rule for one office trusts what a whole state does at once. Most mistakes in the survey are a whole state's, so this one looks at the states.
 WITH state_cells AS (
-  -- Every question, next to the registered voters of the offices that answered it.
-  SELECT eavs_row_id, "Year", "State_Abbr", regist_tot AS voters, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', $c)})) AS cell
-  FROM timeseries WHERE regist_tot > 0
+  -- Every question, next to the registered voters of the offices that answered it. `jurisdictions` leaves out each 0 that stands for no answer.
+  SELECT t.eavs_row_id, t."Year", t."State_Abbr", t.regist_tot AS voters, unnest(make_array({each number in timeseries: named_struct('question', '$c', 'number', j.$c)})) AS cell
+  FROM timeseries t JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id WHERE t.regist_tot > 0
   UNION ALL
   SELECT t.eavs_row_id, t."Year", t."State_Abbr", t.regist_tot, unnest(make_array({each number in timeseries_details: named_struct('question', '$c', 'number', d.$c)}))
   FROM timeseries t JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id WHERE t.regist_tot > 0
@@ -21,6 +21,12 @@ WITH state_cells AS (
   GROUP BY cell['question'], c."State_Abbr", c."Year"
   -- The rest says nothing about the state where the offices with a usable number have fewer than half of its voters.
   HAVING 2 * sum(c.voters) >= max(whole.voters)
+), split_questions AS (
+  -- The form of 2024 asks for two or three numbers where the older ones asked for one. Automatic registrations were part of those
+  -- at the motor vehicle office, forms from polling places part of those in person, and ballots by fax or online often stood under email.
+  SELECT replace(replace(regexp_replace(question, '_(fax|online)_', '_email_'), '_automatic', '_dmv'), '_polls', '_inpers') AS question, "State_Abbr", "Year", sum(number) AS number
+  FROM state_sums WHERE regexp_like(question, '^(trans|retrn|count)_(fax|online)_|^reg(tot|new|dup|rej)_(automatic|polls)$')
+  GROUP BY 1, "State_Abbr", "Year"
 ), state_neighbors AS (
   -- The surveys right before and after, or the last two before. That way one survey near 0 doesn't hide another one.
   -- Far fewer people vote in a midterm, so a midterm has to be low next to other midterms too.
@@ -73,9 +79,11 @@ SELECT s.question, s."Year", s."State_Abbr", s.number,
            || ' and ' || with_commas(CAST(round(s.per * s.second_share) AS BIGINT)) || ' in ' || CAST(s.second_neighbor AS VARCHAR) END
          || '. A new law or a new way to count can explain that, and so can a mistake in the whole state.' AS evidence
 FROM state_rates s
+LEFT JOIN split_questions split ON split.question = s.question AND split."State_Abbr" = s."State_Abbr" AND split."Year" = s."Year"
 LEFT JOIN doubtful_numbers known ON known.eavs_row_id IS NULL AND known.question = s.question AND known."State_Abbr" = s."State_Abbr" AND CAST(known."Year" AS BIGINT) = s."Year"
 WHERE known.question IS NULL AND greatest(s.usual * s.voters, s.number) >= 200
   AND (s.share > 5 * s.highest OR s.below_all OR s.below_neighbors)
+  AND (split.number > 0 AND (s.number + split.number) / s.voters BETWEEN s.lowest / 5 AND 5 * s.highest) IS NOT TRUE
   -- In 2020 far more people voted by mail nearly everywhere.
   AND NOT (s."Year" = 2020 AND s.question LIKE 'mail_%')
   -- Voters by mail are counted a second time in another section. Where that went up as well, more people did vote by mail.
