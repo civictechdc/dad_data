@@ -42,6 +42,7 @@ from r2_silver_intake.cli import (
     MAX_SINGLE_PUT_BYTES,
     R2Client,
     assert_no_private_leaks,
+    extract_receipt_shas,
     load_r2_token,
     sha256_and_md5_file,
 )
@@ -83,6 +84,8 @@ DEFAULT_INDEX_SAMPLE_ROWS = 200
 DEFAULT_K11_THRESHOLD = 11
 DEFAULT_K11_MAX_SCAN_BYTES = 200 * 1024 * 1024
 DEFAULT_COMPACT_MAX_BYTES = 180 * 1024 * 1024
+DEFAULT_RECEIPT_MAX_BYTES = 512 * 1024
+_R2_URL_RE = re.compile(r"^r2://[^/]+/(.+)$")
 
 _SHA256_LOWER_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _PL94_171_GEO_RE = re.compile(r"precinct_block_weigh.*2020_pl", re.IGNORECASE)
@@ -199,20 +202,58 @@ def _scan_sample_for_ssn_columns(sample_rows: Sequence[Mapping[str, Any]]) -> li
     return sorted(hits)
 
 
-def _extract_parquet_source_keys(pf: pq.ParquetFile, max_keys: int = 2000) -> list[str]:
-    """Stream unique ``source_r2_key`` / ``_source_r2_key`` values from a Parquet file."""
+def _extract_parquet_source_keys_and_shas(
+    pf: pq.ParquetFile, max_keys: int = 2000
+) -> tuple[list[str], dict[str, str]]:
+    """Stream unique ``source_r2_key`` and optional ``source_sha256`` pairs from a Parquet file."""
     col_names = list(pf.schema_arrow.names)
     src_col = next((c for c in ("source_r2_key", "_source_r2_key") if c in col_names), None)
     if src_col is None or int(pf.metadata.num_rows) <= 0:
-        return []
+        return [], {}
+    sha_col = next((c for c in ("source_sha256", "_source_sha256") if c in col_names), None)
     seen: set[str] = set()
-    for batch in pf.iter_batches(columns=[src_col], batch_size=262_144):
-        for val in batch.column(0).unique().to_pylist():
-            if val:
-                seen.add(str(val))
+    shas: dict[str, str] = {}
+    cols = [src_col, sha_col] if sha_col is not None else [src_col]
+    for batch in pf.iter_batches(columns=cols, batch_size=262_144):
+        if sha_col is None:
+            for val in batch.column(0).unique().to_pylist():
+                if val:
+                    seen.add(str(val))
+                    if len(seen) >= max_keys:
+                        return sorted(seen), shas
+        else:
+            rks = batch.column(0).to_pylist()
+            svals = batch.column(1).to_pylist()
+            for rk_v, sha_v in zip(rks, svals, strict=True):
+                if not rk_v:
+                    continue
+                rk_s = str(rk_v).strip()
+                if not rk_s:
+                    continue
+                seen.add(rk_s)
+                if sha_v and rk_s not in shas:
+                    s_low = str(sha_v).strip().lower()
+                    if _SHA256_LOWER_HEX_RE.match(s_low):
+                        shas[rk_s] = s_low
                 if len(seen) >= max_keys:
-                    return sorted(seen)
-    return sorted(seen)
+                    return sorted(seen), shas
+    return sorted(seen), shas
+
+
+def _extract_parquet_source_keys(pf: pq.ParquetFile, max_keys: int = 2000) -> list[str]:
+    """Stream unique ``source_r2_key`` / ``_source_r2_key`` values from a Parquet file."""
+    keys, _ = _extract_parquet_source_keys_and_shas(pf, max_keys=max_keys)
+    return keys
+
+
+def _extract_r2_key_from_url(url: str) -> str | None:
+    m = _R2_URL_RE.match(str(url or "").strip())
+    if not m:
+        return None
+    key = m.group(1).strip().lstrip("/")
+    if not key or "silver_private" in key.lower():
+        return None
+    return key
 
 
 def _extract_receipt_raw_keys_and_shas(
@@ -574,12 +615,26 @@ def _write_sanitized_ring0_receipt(
     entity_grain = "public_facility" if family == "geojson" else "voter_aggregate"
     raw_urls = enclave_receipt.get("source_urls") if isinstance(enclave_receipt, Mapping) else None
     source_urls = _sanitize_public_source_urls(raw_urls, raw_r2_keys, bucket)
-    adapter_id = str(
-        (enclave_receipt.get("adapter_id") if isinstance(enclave_receipt, Mapping) else "")
+    if not source_urls:
+        raise ValueError(
+            f"Refusing to emit Ring-0 receipt without documented source_urls: {ring0_r2_key}"
+        )
+    if not raw_sha256_map:
+        raise ValueError(
+            f"Refusing to emit Ring-0 receipt without documented raw_sha256: {ring0_r2_key}"
+        )
+    adapter_id = (
+        str(
+            (enclave_receipt.get("adapter_id") if isinstance(enclave_receipt, Mapping) else "")
+            or f"h1_promoted_{family}"
+        ).strip()
         or f"h1_promoted_{family}"
     )
-    parser_version = str(
-        (enclave_receipt.get("parser_version") if isinstance(enclave_receipt, Mapping) else "")
+    parser_version = (
+        str(
+            (enclave_receipt.get("parser_version") if isinstance(enclave_receipt, Mapping) else "")
+            or PROMOTER_VERSION
+        ).strip()
         or PROMOTER_VERSION
     )
     tier_raw = str(
@@ -600,7 +655,7 @@ def _write_sanitized_ring0_receipt(
         source_urls=source_urls,
         entity_grain=entity_grain,  # type: ignore[arg-type]
         tier=tier,  # type: ignore[arg-type]
-        raw_sha256=dict(raw_sha256_map) if raw_sha256_map else None,
+        raw_sha256=dict(raw_sha256_map),
         extra_meta=extra_meta,
         visibility="public",
         parser_version=parser_version,
@@ -611,12 +666,23 @@ def _write_sanitized_ring0_receipt(
     )
 
     # Stamp identical top-level promoted_from_enclave_sha256 + sanitized excluded fields,
-    # then fail closed on both forbidden host paths AND any silver_private substring.
+    # then fail closed on missing provenance, forbidden host paths, and silver_private leaks.
     payload = json.loads(rec_path.read_text(encoding="utf-8"))
     payload["promoted_from_enclave_sha256"] = sha_norm
     excluded_fields = _sanitize_public_excluded_fields(enclave_receipt)
     for k, v in excluded_fields.items():
         payload[k] = v
+
+    if (
+        payload.get("visibility") != "public"
+        or not payload.get("source_urls")
+        or not payload.get("raw_sha256")
+        or not payload.get("raw_input_sha256")
+        or not str(payload.get("adapter_id") or "").strip()
+        or not str(payload.get("parser_version") or "").strip()
+        or not str(payload.get("entity_grain") or "").strip()
+    ):
+        raise ValueError(f"Ring-0 receipt failed mandatory provenance check: {ring0_r2_key}")
 
     assert_no_private_leaks(payload, label=rec_path.name)
     if _contains_silver_private(payload):
@@ -931,6 +997,7 @@ def _compact_homogeneous_series(
                 "extra_meta": {
                     "source_group": series_name,
                     "compacted_member_count": len(members),
+                    "source_r2_keys": sorted(combined_raw_keys),
                     **({"source_gaps": combined_gaps} if combined_gaps else {}),
                     **({"exceeded_transfer_limit": True} if combined_gaps else {}),
                 },
@@ -1183,12 +1250,22 @@ def _evaluate_one_enclave_artifact(
 
         num_rows = int(pf.metadata.num_rows)
         columns = list(pf.schema_arrow.names)
-        parquet_source_keys = _extract_parquet_source_keys(pf)
+        parquet_source_keys, parquet_source_shas = _extract_parquet_source_keys_and_shas(pf)
         raw_r2_keys, raw_sha_map = _extract_receipt_raw_keys_and_shas(
             enclave_receipt,
             catalog_raw_keys=catalog_raw_keys,
             parquet_source_keys=parquet_source_keys,
         )
+        for rk_p, sha_p in parquet_source_shas.items():
+            raw_sha_map.setdefault(rk_p, sha_p)
+        raw_urls_cand = (
+            enclave_receipt.get("source_urls") if isinstance(enclave_receipt, Mapping) else None
+        )
+        cand_source_urls = _sanitize_public_source_urls(raw_urls_cand, raw_r2_keys, bucket)
+        for u in cand_source_urls:
+            rk_u = _extract_r2_key_from_url(u)
+            if rk_u and rk_u not in raw_r2_keys:
+                raw_r2_keys = sorted(set(raw_r2_keys) | {rk_u})
         source_group = _infer_source_group(
             silver_r2_key, raw_r2_keys, enclave_receipt, schema_lookup
         )
@@ -1243,6 +1320,30 @@ def _evaluate_one_enclave_artifact(
                 "raw_r2_keys": raw_r2_keys,
                 "reason": "empty_parquet",
                 "detail": "Parquet has zero rows.",
+            }
+
+        if not raw_r2_keys and not cand_source_urls:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": [],
+                "reason": "missing_source_provenance",
+                "detail": "Enclave artifact lacks both raw_r2_keys and source_urls.",
+            }
+
+        if not raw_sha_map:
+            return {
+                "status": "needs_reparse",
+                "enclave_r2_key": silver_r2_key,
+                "family": family,
+                "row_count": num_rows,
+                "parquet_sha256": actual_sha,
+                "raw_r2_keys": raw_r2_keys,
+                "reason": "missing_raw_sha256_provenance",
+                "detail": "Enclave artifact lacks raw_sha256 / raw_input_sha256 provenance.",
             }
 
         # Sample up to 500 rows for PII + SSN + headerless inspection.
@@ -1675,20 +1776,369 @@ def _parse_catalog_columns(raw: Any) -> list[str]:
     return []
 
 
+def _clean_str(val: Any) -> str:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() == "nan" else s
+
+
+def _sanitize_public_url_list(urls: Sequence[Any], *, max_items: int = 200) -> list[str]:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for item in urls:
+        s = _clean_str(item)
+        if not s or "silver_private" in s.lower():
+            continue
+        try:
+            assert_no_private_leaks(s, label="source_url")
+        except ValueError:
+            continue
+        if s not in seen:
+            seen.add(s)
+            clean.append(s)
+            if len(clean) >= max_items:
+                break
+    return clean
+
+
+def _load_lineage_index(lineage_json_path: Path | None) -> dict[str, Any]:
+    """Build suffix/exact/basename lookup maps from ``parquet_to_raw_lineage.v1.json``."""
+    index: dict[str, Any] = {
+        "exact": {},
+        "suffix": {},
+        "basename": {},
+        "ambiguous_basenames": set(),
+    }
+    if lineage_json_path is None or not lineage_json_path.is_file():
+        return index
+
+    doc = json.loads(lineage_json_path.read_text(encoding="utf-8"))
+    raw_datasets = doc.get("datasets") if isinstance(doc, Mapping) else None
+    pairs: list[tuple[str, Mapping[str, Any]]] = []
+    if isinstance(raw_datasets, Mapping):
+        for dk, dv in raw_datasets.items():
+            if isinstance(dv, Mapping):
+                pairs.append((str(dk).strip(), dv))
+    elif isinstance(raw_datasets, list):
+        for idx, item in enumerate(raw_datasets):
+            if isinstance(item, Mapping):
+                dk = _clean_str(
+                    item.get("dataset_key")
+                    or item.get("r2_key")
+                    or item.get("artifact")
+                    or f"dataset_{idx}"
+                )
+                pairs.append((dk, item))
+
+    for dk, rec in pairs:
+        entry = {"dataset_key": dk, "record": rec}
+        if dk:
+            index["exact"][dk] = entry
+            if ":" in dk:
+                prefix, rest = dk.split(":", 1)
+                rest_clean = rest.strip().lstrip("/")
+                if rest_clean:
+                    index["suffix"][rest_clean] = entry
+                    if prefix.strip():
+                        index["suffix"][f"{prefix.strip()}/{rest_clean}"] = entry
+                        index["suffix"][f"companions-cache/{prefix.strip()}/{rest_clean}"] = entry
+        for field in ("r2_key", "parquet_r2_key", "artifact"):
+            val = _clean_str(rec.get(field))
+            if val:
+                index["exact"][val] = entry
+                index["suffix"][val.lstrip("/")] = entry
+
+        basenames: set[str] = set()
+        if dk:
+            tail = dk.split(":", 1)[-1]
+            basenames.add(Path(tail).name)
+        for field in ("r2_key", "parquet_r2_key", "artifact"):
+            val = _clean_str(rec.get(field))
+            if val:
+                basenames.add(Path(val).name)
+        for bn in basenames:
+            if not bn or not bn.endswith(".parquet"):
+                continue
+            if bn in index["basename"] and index["basename"][bn]["dataset_key"] != dk:
+                index["ambiguous_basenames"].add(bn)
+            else:
+                index["basename"][bn] = entry
+    return index
+
+
+def _match_lineage_entry(
+    r2_key: str,
+    lineage_index: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    if not lineage_index or not r2_key:
+        return None
+    exact: Mapping[str, Any] = lineage_index.get("exact") or {}
+    suffix_map: Mapping[str, Any] = lineage_index.get("suffix") or {}
+    basename_map: Mapping[str, Any] = lineage_index.get("basename") or {}
+    ambiguous: set[str] = lineage_index.get("ambiguous_basenames") or set()
+
+    if r2_key in exact:
+        return dict(exact[r2_key])
+    stripped = r2_key.removeprefix("companions-cache/")
+    for cand in (
+        r2_key,
+        stripped,
+        stripped.removeprefix("eavs_big_harvests/"),
+    ):
+        if cand in exact:
+            return dict(exact[cand])
+        if cand in suffix_map:
+            return dict(suffix_map[cand])
+    if r2_key.startswith("companions-cache/") and "/" in stripped:
+        head, tail = stripped.split("/", 1)
+        colon_key = f"{head}:{tail}"
+        if colon_key in exact:
+            return dict(exact[colon_key])
+
+    best_match: dict[str, Any] | None = None
+    best_len = 0
+    for suf, entry in suffix_map.items():
+        if len(suf) > best_len and (r2_key == suf or r2_key.endswith("/" + suf)):
+            best_len = len(suf)
+            best_match = dict(entry)
+    if best_match is not None:
+        return best_match
+
+    bn = Path(r2_key).name
+    if bn in basename_map and bn not in ambiguous:
+        return dict(basename_map[bn])
+    return None
+
+
+def _extract_lineage_provenance(
+    lineage_match: Mapping[str, Any] | None,
+    *,
+    bucket: str,
+) -> dict[str, Any]:
+    """Extract clean ``raw_r2_keys``, ``source_urls``, ``trace_status``, and SHA counts."""
+    if not isinstance(lineage_match, Mapping):
+        return {
+            "lineage_dataset_key": "",
+            "trace_status": "",
+            "raw_r2_keys": [],
+            "source_urls": [],
+            "raw_sha_count": 0,
+        }
+    rec = lineage_match.get("record")
+    if not isinstance(rec, Mapping):
+        rec = {}
+    dataset_key = _clean_str(lineage_match.get("dataset_key"))
+    trace_status = _clean_str(rec.get("trace_status"))
+
+    raw_keys: set[str] = set()
+    urls: list[str] = []
+    sha_keys: set[str] = set()
+
+    for u in rec.get("source_urls") or ():
+        us = _clean_str(u)
+        if us:
+            urls.append(us)
+            rk_u = _extract_r2_key_from_url(us)
+            if rk_u:
+                raw_keys.add(rk_u)
+
+    for field in ("raw_sources", "direct_inputs", "raw_inputs"):
+        items = rec.get(field)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, str):
+                s = item.strip()
+                if not s or "silver_private" in s.lower():
+                    continue
+                if s.startswith(("http://", "https://", "r2://")):
+                    urls.append(s)
+                    rk_u = _extract_r2_key_from_url(s)
+                    if rk_u:
+                        raw_keys.add(rk_u)
+                else:
+                    try:
+                        assert_no_private_leaks(s, label="lineage_raw_source")
+                    except ValueError:
+                        continue
+                    raw_keys.add(s)
+            elif isinstance(item, Mapping):
+                for kf in ("r2_key", "raw_r2_key", "key"):
+                    kv = _clean_str(item.get(kf))
+                    if kv and "silver_private" not in kv.lower():
+                        try:
+                            assert_no_private_leaks(kv, label="lineage_r2_key")
+                        except ValueError:
+                            continue
+                        raw_keys.add(kv)
+                for uf in ("source_url", "url"):
+                    uv = _clean_str(item.get(uf))
+                    if uv:
+                        urls.append(uv)
+                        rk_u = _extract_r2_key_from_url(uv)
+                        if rk_u:
+                            raw_keys.add(rk_u)
+                for sf in ("sha256", "original_sha256"):
+                    sv = _clean_str(item.get(sf)).lower()
+                    if _SHA256_LOWER_HEX_RE.match(sv):
+                        sha_keys.add(sv)
+
+    clean_keys = sorted(raw_keys)
+    clean_urls = _sanitize_public_url_list(urls)
+    if not clean_urls and clean_keys:
+        clean_urls = [f"r2://{bucket}/{rk}" for rk in clean_keys[:200]]
+
+    return {
+        "lineage_dataset_key": dataset_key,
+        "trace_status": trace_status,
+        "raw_r2_keys": clean_keys[:200],
+        "source_urls": clean_urls[:200],
+        "raw_sha_count": len(sha_keys),
+    }
+
+
+def _load_sibling_pre_normalized_receipt(
+    *,
+    r2_key: str,
+    local_path: Path | None,
+    corpora_root: Path | None,
+    client: R2Client | None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Load sibling ``<r2_key>.sha256.json`` from local corpora or R2 (bounded to 512 KiB)."""
+    rec_key = f"{r2_key}.sha256.json"
+    local_candidates: list[Path] = []
+    if local_path is not None:
+        local_candidates.append(receipt_path_for(local_path))
+    if corpora_root is not None and corpora_root.is_dir():
+        if rec_key.startswith("companions-cache/eavs_big_harvests/"):
+            rel = rec_key.removeprefix("companions-cache/eavs_big_harvests/")
+            local_candidates.append(corpora_root / "eavs_big_harvests" / rel)
+        local_candidates.append(corpora_root / rec_key)
+        if rec_key.startswith("companions-cache/"):
+            local_candidates.append(corpora_root / rec_key.removeprefix("companions-cache/"))
+
+    for cand in local_candidates:
+        if cand.is_file():
+            try:
+                parsed = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    return rec_key, parsed
+            except (OSError, json.JSONDecodeError):
+                return None, None
+
+    if client is not None and hasattr(client, "stream_verify_object"):
+        try:
+            res = client.stream_verify_object(
+                rec_key,
+                capture_max_bytes=DEFAULT_RECEIPT_MAX_BYTES,
+            )
+            if res.body is not None:
+                parsed = json.loads(res.body.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    return rec_key, parsed
+        except Exception:
+            return None, None
+    return None, None
+
+
+def _extract_pre_normalized_receipt_provenance(
+    receipt: Mapping[str, Any] | None,
+    *,
+    bucket: str,
+) -> dict[str, Any]:
+    """Extract clean provenance fields from a pre-normalized sibling ``.sha256.json``."""
+    if not isinstance(receipt, Mapping):
+        return {
+            "source_urls": [],
+            "raw_r2_keys": [],
+            "raw_input_sha256_count": 0,
+            "adapter_id": "",
+            "parser_version": "",
+            "entity_grain": "",
+        }
+    extra = receipt.get("extra_meta")
+    extra_map = extra if isinstance(extra, Mapping) else {}
+
+    raw_keys: set[str] = set()
+    raw_shas_all = extract_receipt_shas(dict(receipt))
+    for field in ("raw_sha256", "raw_input_sha256"):
+        val = receipt.get(field)
+        if isinstance(val, Mapping):
+            for k, v in val.items():
+                ks = _clean_str(k)
+                vs = _clean_str(v).lower()
+                if ks and "silver_private" not in ks.lower():
+                    try:
+                        assert_no_private_leaks(ks, label="receipt_raw_key")
+                    except ValueError:
+                        continue
+                    raw_keys.add(ks)
+                    if _SHA256_LOWER_HEX_RE.match(vs):
+                        raw_shas_all[ks] = vs
+
+    single_rk = _clean_str(extra_map.get("source_r2_key"))
+    if single_rk and "silver_private" not in single_rk.lower():
+        try:
+            assert_no_private_leaks(single_rk, label="receipt_source_r2_key")
+            raw_keys.add(single_rk)
+        except ValueError:
+            pass
+    many_rks = extra_map.get("source_r2_keys")
+    if isinstance(many_rks, (list, tuple)):
+        for item in many_rks:
+            s = _clean_str(item)
+            if s and "silver_private" not in s.lower():
+                try:
+                    assert_no_private_leaks(s, label="receipt_source_r2_keys")
+                    raw_keys.add(s)
+                except ValueError:
+                    continue
+
+    raw_urls = receipt.get("source_urls")
+    urls = _sanitize_public_url_list(raw_urls if isinstance(raw_urls, list) else [])
+    for u in urls:
+        rk_u = _extract_r2_key_from_url(u)
+        if rk_u:
+            raw_keys.add(rk_u)
+
+    clean_keys = sorted(raw_keys)
+    if not urls and clean_keys:
+        urls = [
+            f"r2://{bucket}/{rk}"
+            for rk in clean_keys[:200]
+            if rk.startswith(("raw/", "manifests/"))
+        ]
+
+    return {
+        "source_urls": urls[:200],
+        "raw_r2_keys": clean_keys[:200],
+        "raw_input_sha256_count": len(raw_shas_all),
+        "adapter_id": _clean_str(receipt.get("adapter_id")),
+        "parser_version": _clean_str(receipt.get("parser_version")),
+        "entity_grain": _clean_str(receipt.get("entity_grain")),
+    }
+
+
 def _evaluate_one_pre_normalized(
     *,
     record: Mapping[str, Any],
     corpora_root: Path | None,
     client: R2Client | None,
+    lineage_index: Mapping[str, Any] | None = None,
+    bucket: str = DEFAULT_RAW_BUCKET,
 ) -> dict[str, Any]:
     """Inspect and gate one ``skip_already_parquet`` candidate for Ring-0 indexing."""
-    rk = str(record.get("r2_key") or "").strip()
-    sg = str(record.get("source_group") or "").strip()
+    rk = _clean_str(record.get("r2_key"))
+    sg = _clean_str(record.get("source_group"))
+    source_slug = _clean_str(record.get("source_slug"))
+    license_class = _clean_str(record.get("license_class"))
+    source_trust = _clean_str(record.get("source_trust"))
     raw_sb = record.get("stored_bytes")
     expected_size = (
         int(raw_sb) if raw_sb is not None and not pd.isna(raw_sb) and int(raw_sb) > 0 else None
     )
-    raw_sha = str(record.get("sha256") or "").strip().lower()
+    raw_sha = _clean_str(record.get("sha256")).lower()
     expected_sha = raw_sha if _SHA256_LOWER_HEX_RE.match(raw_sha) else None
     catalog_cols = _parse_catalog_columns(record.get("columns_json"))
 
@@ -1817,9 +2267,71 @@ def _evaluate_one_pre_normalized(
                 }
             k11_verified = DEFAULT_K11_THRESHOLD
 
+        # Universal Table Provenance join: sibling .sha256.json + --lineage-json + raw/ self-prov.
+        receipt_r2_key, sibling_rec = _load_sibling_pre_normalized_receipt(
+            r2_key=rk,
+            local_path=local_path,
+            corpora_root=corpora_root,
+            client=client,
+        )
+        rec_prov = _extract_pre_normalized_receipt_provenance(sibling_rec, bucket=bucket)
+        lineage_match = _match_lineage_entry(rk, lineage_index or {})
+        lin_prov = _extract_lineage_provenance(lineage_match, bucket=bucket)
+
+        merged_raw_keys = sorted(set(rec_prov["raw_r2_keys"]) | set(lin_prov["raw_r2_keys"]))
+        merged_source_urls = _sanitize_public_url_list(
+            [*rec_prov["source_urls"], *lin_prov["source_urls"]]
+        )
+        raw_input_sha256_count = max(
+            int(rec_prov["raw_input_sha256_count"]),
+            int(lin_prov["raw_sha_count"]),
+        )
+        is_raw_self = rk.startswith("raw/")
+
+        if is_raw_self:
+            self_url = f"r2://{bucket}/{rk}"
+            if self_url not in merged_source_urls:
+                merged_source_urls = [self_url, *merged_source_urls][:200]
+            if rk not in merged_raw_keys:
+                merged_raw_keys = sorted(set(merged_raw_keys) | {rk})
+            raw_input_sha256_count = max(raw_input_sha256_count, 1)
+            adapter_id = rec_prov["adapter_id"] or "raw_parquet_passthru"
+            parser_version = rec_prov["parser_version"] or "raw_parquet.v1"
+            trace_status = lin_prov["trace_status"] or "raw_parquet_self"
+        else:
+            has_documented_prov = bool(merged_source_urls or merged_raw_keys)
+            if not has_documented_prov:
+                return {
+                    "status": "excluded",
+                    "r2_key": rk,
+                    "source_group": sg,
+                    "reason": "missing_documented_provenance",
+                    "detail": (
+                        "Non-raw pre-normalized Parquet lacks documented source_urls/raw_r2_keys "
+                        "from both sibling .sha256.json receipt and lineage manifest."
+                    ),
+                }
+            adapter_id = rec_prov["adapter_id"] or "pre_normalized_parquet"
+            parser_version = rec_prov["parser_version"] or "pre_normalized.v1"
+            trace_status = lin_prov["trace_status"] or (
+                "receipt_documented" if sibling_rec is not None else "lineage_documented"
+            )
+
         admitted_entry: dict[str, Any] = {
             "r2_key": rk,
+            "receipt_r2_key": receipt_r2_key,
             "source_group": sg,
+            "source_slug": source_slug,
+            "license_class": license_class,
+            "source_trust": source_trust,
+            "lineage_dataset_key": lin_prov["lineage_dataset_key"],
+            "trace_status": trace_status,
+            "entity_grain": rec_prov["entity_grain"] or "voter_aggregate",
+            "adapter_id": adapter_id,
+            "parser_version": parser_version,
+            "source_urls": merged_source_urls[:200],
+            "raw_r2_keys": merged_raw_keys[:200],
+            "raw_input_sha256_count": raw_input_sha256_count,
             "row_count": row_count,
             "col_count": col_count,
             "columns": columns,
@@ -1843,14 +2355,16 @@ def index_pre_normalized_parquets(
     schema_catalog_path: Path,
     out_path: Path,
     corpora_root: Path | None = None,
+    lineage_json_path: Path | None = None,
     client: R2Client | None = None,
     bucket: str = DEFAULT_RAW_BUCKET,
     workers: int = 4,
     limit: int | None = None,
     include_companions_cache_live: bool = False,
 ) -> dict[str, Any]:
-    """Index all ``skip_already_parquet`` objects under fail-closed PII & k>=11 gates."""
+    """Index ``skip_already_parquet`` objects under fail-closed PII, k>=11 & provenance gates."""
     sc_df = pd.read_parquet(schema_catalog_path)
+    lineage_index = _load_lineage_index(lineage_json_path)
     candidates: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
 
@@ -1895,6 +2409,8 @@ def index_pre_normalized_parquets(
                     record=rec,
                     corpora_root=corpora_root,
                     client=client,
+                    lineage_index=lineage_index,
+                    bucket=bucket,
                 )
             )
     else:
@@ -1906,6 +2422,8 @@ def index_pre_normalized_parquets(
                     record=rec,
                     corpora_root=corpora_root,
                     client=client,
+                    lineage_index=lineage_index,
+                    bucket=bucket,
                 )
                 for rec in candidates
             ]
@@ -2001,6 +2519,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_idx.add_argument("--schema-catalog", type=Path, required=True)
     p_idx.add_argument("--out", type=Path, required=True)
     p_idx.add_argument("--corpora-root", type=Path, default=None)
+    p_idx.add_argument("--lineage-json", type=Path, default=None)
     p_idx.add_argument("--env-file", type=Path, default=None)
     p_idx.add_argument("--account-id", default=DEFAULT_ACCOUNT_ID)
     p_idx.add_argument("--bucket", default=DEFAULT_RAW_BUCKET)
@@ -2078,6 +2597,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             schema_catalog_path=args.schema_catalog,
             out_path=args.out,
             corpora_root=args.corpora_root,
+            lineage_json_path=args.lineage_json,
             client=client,
             bucket=args.bucket,
             workers=args.workers,

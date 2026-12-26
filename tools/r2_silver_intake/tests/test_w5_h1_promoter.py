@@ -32,8 +32,17 @@ from r2_silver_intake.cli.promote_h1_ring0 import (
     promote_enclave,
 )
 from r2_silver_intake.cli.promote_h1_ring0 import main as promote_main
+from r2_silver_intake.cli.publish_silver_release import (
+    CLUSTER_INDEX_ADAPTER_ID,
+    CLUSTER_INDEX_PARSER_VERSION,
+    _extract_receipt_lineage_from_dict,
+    assert_catalog_provenance_complete,
+    compute_catalog_provenance_coverage,
+    publish_silver_private_enclave,
+    publish_silver_release,
+    rebuild_cluster_indexes,
+)
 from r2_silver_intake.cli.publish_silver_release import build_parser as publish_build_parser
-from r2_silver_intake.cli.publish_silver_release import publish_silver_release
 from r2_silver_intake.common import ENCLAVE_CLASSIFICATION
 from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
 
@@ -715,11 +724,24 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
     local_pq.write_bytes(_df_to_parquet_bytes(local_df))
     local_sha = hashlib.sha256(local_pq.read_bytes()).hexdigest()
     local_sz = local_pq.stat().st_size
+    Path(str(local_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "artifact": local_pq.name,
+                "source_urls": ["https://eac.gov/eavs/2024.csv"],
+                "raw_sha256": {"raw/core-and-tier-a/eavs_2024.csv": "1" * 64},
+                "adapter_id": "eavs_companion",
+                "parser_version": "eavs@2.0.0",
+                "entity_grain": "voter_aggregate",
+            }
+        ),
+        encoding="utf-8",
+    )
 
     # 2. Hard-blocked non-aggregate NY Socrata filers -> excluded without download.
     ny_filers_rk = "companions-cache/eavs_big_harvests/w5/ny_socrata_filers_1974_2026.parquet"
 
-    # 3. Hard-blocked voter_roll aggregate exception WITH k>=11 & zero PII -> ADMITTED!
+    # 3. Hard-blocked voter_roll aggregate exception WITH k>=11 & zero PII -> ADMITTED via lineage!
     nc_ok_rk = (
         "companions-cache/eavs_big_harvests/w5/nc_voter_roll_county_demo_agg_public_k11.parquet"
     )
@@ -734,6 +756,11 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
         )
     )
     nc_ok_sha, _, nc_ok_sz = client.put_raw(nc_ok_rk, nc_ok_bytes)
+
+    # 3b. Clean companions-cache Parquet with NO sibling receipt AND NO lineage -> FAIL CLOSED!
+    undoc_rk = "companions-cache/eavs_big_harvests/w5/undocumented_orphan.parquet"
+    undoc_bytes = _df_to_parquet_bytes(pd.DataFrame({"county": ["Wake"], "votes": [90]}))
+    undoc_sha, _, undoc_sz = client.put_raw(undoc_rk, undoc_bytes)
 
     # 4. Hard-blocked cure aggregate exception WITH small cell (count=4 < 11) -> EXCLUDED!
     nv_small_rk = (
@@ -793,8 +820,18 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
                 "r2_key": nc_ok_rk,
                 "route": "skip_already_parquet",
                 "source_group": "w5",
+                "source_slug": "nc_demo_agg",
+                "license_class": "public_domain_state",
+                "source_trust": "official_or_primary",
                 "stored_bytes": nc_ok_sz,
                 "sha256": nc_ok_sha,
+            },
+            {
+                "r2_key": undoc_rk,
+                "route": "skip_already_parquet",
+                "source_group": "w5",
+                "stored_bytes": undoc_sz,
+                "sha256": undoc_sha,
             },
             {
                 "r2_key": nv_small_rk,
@@ -836,11 +873,35 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
         ],
     )
 
+    lineage_path = tmp_path / "parquet_to_raw_lineage.v1.json"
+    lineage_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "parquet_to_raw_lineage.v1",
+                "datasets": {
+                    "eavs_big_harvests:w5/nc_voter_roll_county_demo_agg_public_k11.parquet": {
+                        "trace_status": "traced_complete",
+                        "raw_sources": [
+                            {
+                                "r2_key": "raw/fetched-tier-bc/nc_sbe/ncvoter_statewide.zip",
+                                "sha256": "7" * 64,
+                                "url": "https://s3.amazonaws.com/dl.ncsbe.gov/data/ncvoter.zip",
+                            }
+                        ],
+                        "source_urls": ["https://s3.amazonaws.com/dl.ncsbe.gov/data/ncvoter.zip"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
     out_json = tmp_path / "pre_normalized_parquets.v1.json"
     res = index_pre_normalized_parquets(
         schema_catalog_path=sc_path,
         out_path=out_json,
         corpora_root=corpora_root,
+        lineage_json_path=lineage_path,
         client=client,
         workers=2,
     )
@@ -855,7 +916,30 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
 
     admitted_by_key = {e["r2_key"]: e for e in res["admitted"]}
     assert sorted(admitted_by_key.keys()) == sorted([local_rk, nc_ok_rk, raw_ok_rk])
+    # Sibling receipt provenance on local companions-cache Parquet:
+    assert admitted_by_key[local_rk]["receipt_r2_key"] == f"{local_rk}.sha256.json"
+    assert admitted_by_key[local_rk]["adapter_id"] == "eavs_companion"
+    assert admitted_by_key[local_rk]["parser_version"] == "eavs@2.0.0"
+    assert admitted_by_key[local_rk]["source_urls"] == ["https://eac.gov/eavs/2024.csv"]
+    assert admitted_by_key[local_rk]["raw_input_sha256_count"] == 1
+    # Lineage-joined k>=11 aggregate provenance:
     assert admitted_by_key[nc_ok_rk]["disclosure_k_min_verified"] == 11
+    assert admitted_by_key[nc_ok_rk]["trace_status"] == "traced_complete"
+    assert admitted_by_key[nc_ok_rk]["lineage_dataset_key"].endswith(
+        "nc_voter_roll_county_demo_agg_public_k11.parquet"
+    )
+    assert admitted_by_key[nc_ok_rk]["raw_r2_keys"] == [
+        "raw/fetched-tier-bc/nc_sbe/ncvoter_statewide.zip"
+    ]
+    assert admitted_by_key[nc_ok_rk]["adapter_id"] == "pre_normalized_parquet"
+    assert admitted_by_key[nc_ok_rk]["parser_version"] == "pre_normalized.v1"
+    # Self-provenance on raw/fetched-tier-bc/*.parquet:
+    assert admitted_by_key[raw_ok_rk]["adapter_id"] == "raw_parquet_passthru"
+    assert admitted_by_key[raw_ok_rk]["parser_version"] == "raw_parquet.v1"
+    assert admitted_by_key[raw_ok_rk]["trace_status"] == "raw_parquet_self"
+    assert admitted_by_key[raw_ok_rk]["raw_r2_keys"] == [raw_ok_rk]
+    assert admitted_by_key[raw_ok_rk]["source_urls"] == [f"r2://{DEFAULT_RAW_BUCKET}/{raw_ok_rk}"]
+
     assert res["summary"]["admitted_count"] == 3
     assert res["summary"]["admitted_rows"] == 7
 
@@ -865,6 +949,7 @@ def test_index_pre_normalized_local_reuse_pii_and_k11_disclosure_gates(tmp_path:
     assert excl_by_key[nc_pii_rk] == "individual_pii_detected"
     assert excl_by_key[churn_bad_rk] == "small_cell_disclosure_below_k11"
     assert excl_by_key[ssn_ok_rk] == "individual_pii_detected"
+    assert excl_by_key[undoc_rk] == "missing_documented_provenance"
 
 
 def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guards(
@@ -947,7 +1032,16 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
         "admitted": [
             {
                 "r2_key": "companions-cache/eavs_big_harvests/w5/eavs_2024_clean.parquet",
+                "receipt_r2_key": (
+                    "companions-cache/eavs_big_harvests/w5/eavs_2024_clean.parquet.sha256.json"
+                ),
                 "source_group": "w5",
+                "adapter_id": "pre_normalized_parquet",
+                "parser_version": "pre_normalized.v1",
+                "source_urls": ["https://eac.gov/eavs/2024.csv"],
+                "raw_r2_keys": ["raw/core-and-tier-a/eavs_2024.csv"],
+                "raw_input_sha256_count": 1,
+                "trace_status": "receipt_documented",
                 "row_count": 250,
                 "col_count": 4,
                 "columns": ["county", "votes", "year", "state"],
@@ -958,6 +1052,14 @@ def test_publish_silver_release_pre_normalized_index_dry_run_merge_live_and_guar
             {
                 "r2_key": "raw/fetched-tier-bc/tx/county_turnout.parquet",
                 "source_group": "tx",
+                "adapter_id": "raw_parquet_passthru",
+                "parser_version": "raw_parquet.v1",
+                "source_urls": [
+                    f"r2://{DEFAULT_RAW_BUCKET}/raw/fetched-tier-bc/tx/county_turnout.parquet"
+                ],
+                "raw_r2_keys": ["raw/fetched-tier-bc/tx/county_turnout.parquet"],
+                "raw_input_sha256_count": 1,
+                "trace_status": "raw_parquet_self",
                 "row_count": 100,
                 "col_count": 2,
                 "columns": ["county", "ballots_cast"],
@@ -1149,6 +1251,16 @@ def test_cli_offline_local_corpora_entry_points(tmp_path: Path) -> None:
     pre_pq = corpora / "eavs_big_harvests" / "w5" / "clean_cli.parquet"
     pre_pq.parent.mkdir(parents=True, exist_ok=True)
     pre_pq.write_bytes(_df_to_parquet_bytes(pd.DataFrame({"county": ["King"], "votes": [55]})))
+    Path(str(pre_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "artifact": pre_pq.name,
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/wa/clean_cli.csv"],
+                "raw_sha256": {"raw/wa/clean_cli.csv": "e" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
     pre_sha = hashlib.sha256(pre_pq.read_bytes()).hexdigest()
     sc_path = _write_schema_catalog(
         tmp_path / "schema_catalog.parquet",
@@ -1350,6 +1462,16 @@ def test_index_pre_normalized_stale_local_fallback_clean_k11_and_oversized_guard
     stale_local.write_bytes(b"corrupt stale bytes")
     fresh_bytes = _df_to_parquet_bytes(pd.DataFrame({"county": ["Wake"], "votes": [250]}))
     fresh_sha, _, fresh_sz = client.put_raw(stale_rk, fresh_bytes)
+    client.put_raw(
+        f"{stale_rk}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "stale_local.parquet",
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/nc/stale_local.csv"],
+                "raw_sha256": {"raw/nc/stale_local.csv": "1" * 64},
+            }
+        ).encode("utf-8"),
+    )
 
     # 2. Clean sentinel_voter_churn_k11 with all counts >= 11 (and 0 / None) -> ADMITTED!
     churn_ok_rk = "companions-cache/eavs_big_harvests/w5/sentinel_voter_churn_k11.parquet"
@@ -1364,13 +1486,32 @@ def test_index_pre_normalized_stale_local_fallback_clean_k11_and_oversized_guard
         )
     )
     churn_ok_sha, _, churn_ok_sz = client.put_raw(churn_ok_rk, churn_ok_bytes)
+    client.put_raw(
+        f"{churn_ok_rk}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "sentinel_voter_churn_k11.parquet",
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/wa/voter_churn_src.csv"],
+                "raw_sha256": {"raw/wa/voter_churn_src.csv": "2" * 64},
+            }
+        ).encode("utf-8"),
+    )
 
     # 3. Unlisted companions-cache live Parquet discovered when include_companions_cache_live=True.
     live_extra_rk = "companions-cache/extra/unlisted_clean.parquet"
     client.put_raw(
         live_extra_rk, _df_to_parquet_bytes(pd.DataFrame({"state": ["WA"], "total": [50]}))
     )
-    client.put_raw(f"{live_extra_rk}.sha256.json", b'{"ignored": true}')
+    client.put_raw(
+        f"{live_extra_rk}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "unlisted_clean.parquet",
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/wa/unlisted_src.csv"],
+                "raw_sha256": {"raw/wa/unlisted_src.csv": "3" * 64},
+            }
+        ).encode("utf-8"),
+    )
 
     sc_path = _write_schema_catalog(
         tmp_path / "sc.parquet",
@@ -1419,3 +1560,315 @@ def test_index_pre_normalized_stale_local_fallback_clean_k11_and_oversized_guard
     )
     excl_over = {e["r2_key"]: e["reason"] for e in res_over["excluded"]}
     assert excl_over[churn_ok_rk] == "k11_disclosure_unverifiable_oversized"
+
+
+def test_promote_enclave_rejects_missing_source_provenance(tmp_path: Path) -> None:
+    """Enclave artifacts lacking both raw_r2_keys and source_urls fail closed to needs_reparse."""
+    client = _MockR2Client()
+    undoc_art = _stage_enclave_object(
+        client,
+        family="tabular",
+        filename="priv_tab_no_provenance.parquet",
+        df=pd.DataFrame({"county": ["King"], "votes": [42]}),
+        raw_r2_keys=[],
+        source_group="wa_mystery",
+    )
+    report = promote_enclave(
+        private_catalog={
+            "schema_version": "eavs_silver_private_catalog.v1",
+            "families": {"tabular": {"artifacts": [undoc_art]}},
+        },
+        out_stage=tmp_path / "stage",
+        report_out=tmp_path / "rep.json",
+        needs_reparse_out=tmp_path / "nr.json",
+        promoted_private_keys_out=tmp_path / "pk.txt",
+        client=client,
+        workers=1,
+    )
+    assert report["summary"]["promoted_ring0_count"] == 0
+    assert report["needs_reparse"][0]["reason"] == "missing_source_provenance"
+
+
+def test_publish_merge_live_receipt_hydration_cluster_index_and_provenance_gate(
+    tmp_path: Path,
+) -> None:
+    """Verify live-receipt hydration (public/private), cluster index receipts & fail-closed gate."""
+    client = _MockR2Client()
+
+    # 1. Seed a legacy live public artifact whose live_catalog entry has null provenance fields,
+    #    plus a second already-hydrated artifact that must NOT trigger an R2 receipt fetch.
+    legacy_key = "silver/v1/tabular/legacy_grp__sig1.parquet"
+    legacy_bytes = _df_to_parquet_bytes(pd.DataFrame({"county": ["Ada"], "votes": [10]}))
+    leg_sha, leg_md5, leg_sz = client.put_raw(legacy_key, legacy_bytes)
+    legacy_rec = {
+        "artifact": "legacy_grp__sig1.parquet",
+        "sha256": leg_sha,
+        "parquet_sha256": leg_sha,
+        "md5": leg_md5,
+        "bytes": leg_sz,
+        "rows": 1,
+        "raw_sha256": {"raw/id/legacy.csv": "1" * 64},
+        "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/legacy.csv"],
+        "extra_meta": {"extractor": "legacy_csv_parser", "source_trust": "official_or_primary"},
+    }
+    client.put_raw(f"{legacy_key}.sha256.json", json.dumps(legacy_rec).encode("utf-8"))
+
+    ready_key = "silver/v1/tabular/ready_grp__sig1.parquet"
+    ready_bytes = _df_to_parquet_bytes(pd.DataFrame({"county": ["Boise"], "votes": [20]}))
+    rdy_sha, rdy_md5, rdy_sz = client.put_raw(ready_key, ready_bytes)
+
+    live_catalog = {
+        "schema_version": "eavs_silver_catalog.v1",
+        "bucket": DEFAULT_RAW_BUCKET,
+        "families": {
+            "tabular": {
+                "artifacts": [
+                    {
+                        "silver_r2_key": legacy_key,
+                        "receipt_r2_key": f"{legacy_key}.sha256.json",
+                        "adapter_id": None,
+                        "parser_version": None,
+                        "raw_r2_keys": None,
+                        "parquet_bytes": leg_sz,
+                        "parquet_sha256": leg_sha,
+                        "parquet_md5": leg_md5,
+                        "row_count": 1,
+                        "col_count": 2,
+                    },
+                    {
+                        "silver_r2_key": ready_key,
+                        "receipt_r2_key": f"{ready_key}.sha256.json",
+                        "adapter_id": "tabular_adapter",
+                        "parser_version": "tabular@2.0.0",
+                        "raw_r2_keys": ["raw/id/ready.csv"],
+                        "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/ready.csv"],
+                        "parquet_bytes": rdy_sz,
+                        "parquet_sha256": rdy_sha,
+                        "parquet_md5": rdy_md5,
+                        "row_count": 1,
+                        "col_count": 2,
+                    },
+                ]
+            }
+        },
+        "derived_families": {},
+    }
+    client.put_raw("manifests/silver_catalog.v1.json", json.dumps(live_catalog).encode("utf-8"))
+
+    # Stage a new tabular Parquet and publish with merge_live=True + auto_rebuild_indexes=True.
+    stage = tmp_path / "stage_pub"
+    tab_dir = stage / "tabular"
+    tab_dir.mkdir(parents=True, exist_ok=True)
+    new_pq = tab_dir / "new_grp__sig1.parquet"
+    new_df = pd.DataFrame(
+        {"county": ["Canyon"], "votes": [30], "source_r2_key": ["raw/id/new.csv"]}
+    )
+    new_df.to_parquet(new_pq, index=False, compression="zstd")
+    new_b = new_pq.read_bytes()
+    new_sha = hashlib.sha256(new_b).hexdigest()
+    new_md5 = hashlib.md5(new_b).hexdigest()
+    Path(str(new_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "public",
+                "artifact": new_pq.name,
+                "silver_r2_key": f"silver/v1/tabular/{new_pq.name}",
+                "adapter_id": "tabular_adapter",
+                "parser_version": "tabular@2.0.0",
+                "entity_grain": "voter_aggregate",
+                "sha256": new_sha,
+                "parquet_sha256": new_sha,
+                "md5": new_md5,
+                "bytes": len(new_b),
+                "rows": 1,
+                "raw_sha256": {"raw/id/new.csv": "2" * 64},
+                "source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/id/new.csv"],
+                "extra_meta": {"source_group": "new_grp", "header_sig": "sig1"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sc_path = _write_schema_catalog(
+        tmp_path / "sc.parquet",
+        [{"r2_key": "raw/id/new.csv", "route": "tabular"}],
+    )
+
+    # Track stream_verify_object calls to confirm ready_key receipt is NOT fetched.
+    streamed_keys: list[str] = []
+    orig_stream = client.stream_verify_object
+
+    def _spy_stream(key: str, **kw: Any) -> StreamVerificationResult:
+        streamed_keys.append(key)
+        return orig_stream(key, **kw)
+
+    client.stream_verify_object = _spy_stream  # type: ignore[method-assign]
+
+    out_cat = tmp_path / "pub_cat.json"
+    res = publish_silver_release(
+        silver_v1_root=stage,
+        schema_catalog_path=sc_path,
+        out_catalog_path=out_cat,
+        client=client,
+        merge_live=True,
+        auto_rebuild_indexes=True,
+        run_odcs_gate=False,
+    )
+    assert f"{legacy_key}.sha256.json" in streamed_keys
+    assert f"{ready_key}.sha256.json" not in streamed_keys
+
+    cat_doc = json.loads(out_cat.read_text(encoding="utf-8"))
+    assert res["summary"]["provenance_coverage"]["coverage_pct"] == 100.0
+    assert res["summary"]["provenance_coverage"]["undocumented_tables"] == 0
+    arts_by_key = {a["silver_r2_key"]: a for a in cat_doc["families"]["tabular"]["artifacts"]}
+    assert arts_by_key[legacy_key]["adapter_id"] == "legacy_csv_parser"
+    assert arts_by_key[legacy_key]["parser_version"] == "legacy_receipt_v1"
+    assert arts_by_key[legacy_key]["raw_r2_keys"] == ["raw/id/legacy.csv"]
+    assert arts_by_key[legacy_key]["source_trust"] == "official_or_primary"
+
+    # Verify cluster index receipt stamps explicit adapter_id & parser_version.
+    idx_key = "silver/v1/tabular/_tabular_cluster_index.parquet"
+    idx_rec = json.loads(client.objects[f"{idx_key}.sha256.json"].decode("utf-8"))
+    assert idx_rec["adapter_id"] == CLUSTER_INDEX_ADAPTER_ID
+    assert idx_rec["parser_version"] == CLUSTER_INDEX_PARSER_VERSION
+    assert arts_by_key[idx_key]["adapter_id"] == CLUSTER_INDEX_ADAPTER_ID
+    assert arts_by_key[idx_key]["parser_version"] == CLUSTER_INDEX_PARSER_VERSION
+    assert "manifests/schema_catalog.parquet" in arts_by_key[idx_key]["raw_r2_keys"]
+
+    # 2. Verify private enclave --merge-live hydrates carried-forward legacy private artifact.
+    priv_legacy_key = "silver_private/v1/tabular/priv_legacy__sig1.parquet"
+    priv_leg_sha, priv_leg_md5, priv_leg_sz = client.put_raw(priv_legacy_key, legacy_bytes)
+    client.put_raw(
+        f"{priv_legacy_key}.sha256.json",
+        json.dumps(
+            {
+                "artifact": "priv_legacy__sig1.parquet",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_r2_key": priv_legacy_key,
+                "raw_sha256": {"raw/id/priv_legacy.csv": "3" * 64},
+                "extra_meta": {"family": "tabular"},
+            }
+        ).encode("utf-8"),
+    )
+    client.put_raw(
+        "manifests/silver_private_catalog.v1.json",
+        json.dumps(
+            {
+                "schema_version": "eavs_silver_private_catalog.v1",
+                "families": {
+                    "tabular": {
+                        "artifacts": [
+                            {
+                                "silver_r2_key": priv_legacy_key,
+                                "receipt_r2_key": f"{priv_legacy_key}.sha256.json",
+                                "adapter_id": "",
+                                "parser_version": "",
+                                "raw_r2_keys": [],
+                                "parquet_bytes": priv_leg_sz,
+                                "parquet_sha256": priv_leg_sha,
+                                "parquet_md5": priv_leg_md5,
+                                "row_count": 1,
+                                "col_count": 2,
+                            }
+                        ]
+                    }
+                },
+            }
+        ).encode("utf-8"),
+    )
+    priv_stage = tmp_path / "priv_stage"
+    priv_new_pq = priv_stage / "tabular" / "priv_new__sig1.parquet"
+    priv_new_pq.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"county": ["Ada"], "votes": [5]}).to_parquet(priv_new_pq, index=False)
+    p_b = priv_new_pq.read_bytes()
+    p_sha, p_md5 = hashlib.sha256(p_b).hexdigest(), hashlib.md5(p_b).hexdigest()
+    Path(str(priv_new_pq) + ".sha256.json").write_text(
+        json.dumps(
+            {
+                "receipt_version": "silver_receipt.v2",
+                "visibility": "private",
+                "enclave_classification": ENCLAVE_CLASSIFICATION,
+                "silver_prefix": "silver_private/v1",
+                "silver_r2_key": "silver_private/v1/tabular/priv_new__sig1.parquet",
+                "adapter_id": "private_tabular",
+                "parser_version": "enclave@1.0.0",
+                "sha256": p_sha,
+                "parquet_sha256": p_sha,
+                "md5": p_md5,
+                "bytes": len(p_b),
+                "rows": 1,
+                "raw_sha256": {"raw/id/priv_new.csv": "4" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    priv_out = tmp_path / "priv_cat.json"
+    priv_res = publish_silver_private_enclave(
+        silver_private_v1_root=priv_stage,
+        out_catalog_path=priv_out,
+        client=client,
+        merge_live=True,
+    )
+    assert priv_res["summary"]["provenance_coverage"]["coverage_pct"] == 100.0
+    priv_cat = json.loads(priv_out.read_text(encoding="utf-8"))
+    priv_arts = {a["silver_r2_key"]: a for a in priv_cat["families"]["tabular"]["artifacts"]}
+    assert priv_arts[priv_legacy_key]["adapter_id"] == "tabular"
+    assert priv_arts[priv_legacy_key]["parser_version"] == "legacy_receipt_v1"
+    assert priv_arts[priv_legacy_key]["raw_r2_keys"] == ["raw/id/priv_legacy.csv"]
+
+    # 3. Direct rebuild_cluster_indexes also stamps explicit adapter_id & parser_version.
+    rebuilt = rebuild_cluster_indexes(stage, bucket=DEFAULT_RAW_BUCKET)
+    assert rebuilt["tabular"] == 1
+    local_idx_rec = json.loads(
+        (stage / "tabular" / "_tabular_cluster_index.parquet.sha256.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert local_idx_rec["adapter_id"] == CLUSTER_INDEX_ADAPTER_ID
+    assert local_idx_rec["parser_version"] == CLUSTER_INDEX_PARSER_VERSION
+
+    # 4. assert_catalog_provenance_complete PASS and fail-closed negative controls.
+    cov_ok = assert_catalog_provenance_complete(cat_doc)
+    assert cov_ok["undocumented_tables"] == 0
+    assert compute_catalog_provenance_coverage(cat_doc)["coverage_pct"] == 100.0
+
+    # Missing source_urls & raw_r2_keys -> FAIL CLOSED!
+    bad_no_src = json.loads(json.dumps(cat_doc))
+    bad_no_src["families"]["tabular"]["artifacts"][0]["raw_r2_keys"] = []
+    bad_no_src["families"]["tabular"]["artifacts"][0]["source_urls"] = []
+    with pytest.raises(ValueError, match="undocumented table"):
+        assert_catalog_provenance_complete(bad_no_src)
+
+    # Missing adapter_id -> FAIL CLOSED!
+    bad_no_adapter = json.loads(json.dumps(cat_doc))
+    bad_no_adapter["families"]["tabular"]["artifacts"][0]["adapter_id"] = ""
+    with pytest.raises(ValueError, match="adapter_id"):
+        assert_catalog_provenance_complete(bad_no_adapter)
+
+    # Missing parser_version on pre_normalized_parquets entry -> FAIL CLOSED!
+    bad_pre = json.loads(json.dumps(cat_doc))
+    bad_pre["pre_normalized_parquets"] = {
+        "entries": [
+            {
+                "r2_key": "raw/tx/a.parquet",
+                "raw_r2_keys": ["raw/tx/a.parquet"],
+                "parquet_sha256": "a" * 64,
+                "adapter_id": "raw_parquet_passthru",
+                "parser_version": "",
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match="parser_version"):
+        assert_catalog_provenance_complete(bad_pre)
+
+    # Verify _extract_receipt_lineage_from_dict extracts fallback raw key from r2:// source_urls.
+    lin_url = _extract_receipt_lineage_from_dict(
+        {"source_urls": [f"r2://{DEFAULT_RAW_BUCKET}/raw/ga/from_url.csv"]},
+        silver_r2_key="silver/v1/tabular/ga.parquet",
+        family="tabular",
+        bucket=DEFAULT_RAW_BUCKET,
+    )
+    assert lin_url["raw_r2_keys"] == ["raw/ga/from_url.csv"]
+    assert lin_url["adapter_id"] == "tabular"
+    assert lin_url["parser_version"] == "legacy_receipt_v1"

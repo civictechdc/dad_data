@@ -58,9 +58,13 @@ DEFAULT_SHARD_MAX_BYTES = 180 * 1024 * 1024
 DEFAULT_SHARD_TARGET_BYTES = 135 * 1024 * 1024
 PRIVATE_ENCLAVE_CLASSIFICATION = "private_enclave_do_not_publish_public"
 PRE_NORMALIZED_SCHEMA_VERSION = "eavs_pre_normalized_parquets.v1"
+CLUSTER_INDEX_ADAPTER_ID = "cluster_index"
+CLUSTER_INDEX_PARSER_VERSION = "silver_cluster_index.v2"
+LIVE_RECEIPT_CAPTURE_MAX_BYTES = 512 * 1024
 DERIVED_FAMILY_NAMES: frozenset[str] = frozenset({"derived"})
 _SHARDED_KEY_RE = re.compile(r"^(.*?)__part\d{3,}\.parquet$")
 _SEAL_KEY_RE = re.compile(r"^manifests/seals/silver_release\.(\d+)\.[^/]+\.seal\.json$")
+_R2_URL_KEY_RE = re.compile(r"^r2://[^/]+/(.+)$")
 
 
 def _utc_now() -> str:
@@ -422,7 +426,110 @@ def _recompute_catalog_totals(catalog: dict[str, Any]) -> None:
         summary["pre_normalized_bytes"] = sum(
             int(e.get("parquet_bytes") or 0) for e in pre_entries if isinstance(e, Mapping)
         )
+    summary["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
     catalog["summary"] = summary
+
+
+def _is_table_artifact_documented(art: Mapping[str, Any], *, require_receipt: bool) -> list[str]:
+    """Return list of missing mandatory provenance fields for one catalog table entry."""
+    missing: list[str] = []
+    has_source = bool(art.get("raw_r2_keys") or art.get("source_urls"))
+    if not has_source:
+        missing.append("raw_r2_keys_or_source_urls")
+    if require_receipt and not str(art.get("receipt_r2_key") or "").strip():
+        missing.append("receipt_r2_key")
+    if not str(art.get("parquet_sha256") or "").strip():
+        missing.append("parquet_sha256")
+    if not str(art.get("adapter_id") or "").strip():
+        missing.append("adapter_id")
+    if not str(art.get("parser_version") or "").strip():
+        missing.append("parser_version")
+    return missing
+
+
+def _audit_catalog_provenance(
+    catalog: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compute provenance coverage and offending undocumented tables across all catalog sections."""
+    total_tables = 0
+    documented_tables = 0
+    undocumented: list[dict[str, Any]] = []
+
+    for sec_name in ("families", "derived_families"):
+        sec_map = catalog.get(sec_name)
+        if not isinstance(sec_map, Mapping):
+            continue
+        for _fam, f_entry in sorted(sec_map.items()):
+            if not isinstance(f_entry, Mapping):
+                continue
+            for art in f_entry.get("artifacts") or ():
+                if not isinstance(art, Mapping):
+                    continue
+                total_tables += 1
+                missing = _is_table_artifact_documented(art, require_receipt=True)
+                if not missing:
+                    documented_tables += 1
+                else:
+                    undocumented.append(
+                        {
+                            "section": sec_name,
+                            "key": str(art.get("silver_r2_key") or ""),
+                            "missing": missing,
+                        }
+                    )
+
+    pre_norm = catalog.get("pre_normalized_parquets")
+    if isinstance(pre_norm, Mapping):
+        for entry in pre_norm.get("entries") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            total_tables += 1
+            missing = _is_table_artifact_documented(entry, require_receipt=False)
+            if not missing:
+                documented_tables += 1
+            else:
+                undocumented.append(
+                    {
+                        "section": "pre_normalized_parquets",
+                        "key": str(entry.get("r2_key") or ""),
+                        "missing": missing,
+                    }
+                )
+
+    undocumented_count = total_tables - documented_tables
+    coverage_pct = (
+        round((documented_tables / total_tables) * 100.0, 2) if total_tables > 0 else 100.0
+    )
+    coverage = {
+        "total_tables": total_tables,
+        "documented_tables": documented_tables,
+        "undocumented_tables": undocumented_count,
+        "coverage_pct": coverage_pct,
+    }
+    return coverage, undocumented
+
+
+def compute_catalog_provenance_coverage(catalog: Mapping[str, Any]) -> dict[str, Any]:
+    """Return universal provenance coverage summary across families, derived, and pre-normalized."""
+    coverage, _ = _audit_catalog_provenance(catalog)
+    return coverage
+
+
+def assert_catalog_provenance_complete(catalog: dict[str, Any]) -> dict[str, Any]:
+    """Fail closed if ANY catalog table lacks documented source, adapter, parser, or hash."""
+    coverage, undocumented = _audit_catalog_provenance(catalog)
+    summary = dict(catalog.get("summary") or {})
+    summary["provenance_coverage"] = coverage
+    catalog["summary"] = summary
+    if undocumented:
+        sample = "; ".join(
+            f"{u['section']}:{u['key']} missing={','.join(u['missing'])}" for u in undocumented[:10]
+        )
+        raise ValueError(
+            f"Refusing to publish catalog with {len(undocumented)} undocumented table(s) "
+            f"(coverage={coverage['coverage_pct']}%): {sample}"
+        )
+    return coverage
 
 
 def _validate_pre_normalized_payload(
@@ -469,7 +576,21 @@ def _validate_pre_normalized_payload(
             "parquet_bytes": int(item.get("parquet_bytes") or 0),
             "parquet_sha256": str(item.get("parquet_sha256") or ""),
             "parquet_md5": str(item.get("parquet_md5") or ""),
+            "adapter_id": str(item.get("adapter_id") or ""),
+            "parser_version": str(item.get("parser_version") or ""),
+            "source_urls": [str(u) for u in (item.get("source_urls") or ()) if str(u).strip()],
+            "raw_r2_keys": [str(k) for k in (item.get("raw_r2_keys") or ()) if str(k).strip()],
+            "raw_input_sha256_count": int(item.get("raw_input_sha256_count") or 0),
+            "trace_status": str(item.get("trace_status") or ""),
+            "license_class": str(item.get("license_class") or ""),
+            "source_trust": str(item.get("source_trust") or ""),
+            "lineage_dataset_key": str(item.get("lineage_dataset_key") or ""),
+            "entity_grain": str(item.get("entity_grain") or ""),
         }
+        if item.get("receipt_r2_key"):
+            entry["receipt_r2_key"] = str(item["receipt_r2_key"])
+        if item.get("source_slug"):
+            entry["source_slug"] = str(item["source_slug"])
         if item.get("disclosure_k_min_verified") is not None:
             entry["disclosure_k_min_verified"] = int(item["disclosure_k_min_verified"])
         cleaned_entries.append(entry)
@@ -505,6 +626,13 @@ def _load_and_validate_pre_normalized_index(path: Path) -> dict[str, Any]:
     return _validate_pre_normalized_payload(raw_doc, label=path.name)
 
 
+def _needs_live_receipt_hydration(art: Mapping[str, Any]) -> bool:
+    has_adapter = bool(str(art.get("adapter_id") or "").strip())
+    has_parser = bool(str(art.get("parser_version") or "").strip())
+    has_sources = bool(art.get("raw_r2_keys") or art.get("source_urls"))
+    return not (has_adapter and has_parser and has_sources)
+
+
 def _merge_live_catalog_entries(
     catalog: dict[str, Any],
     *,
@@ -513,11 +641,15 @@ def _merge_live_catalog_entries(
     staged_keys: set[str],
     staged_base_keys: set[str],
     explicit_prune_keys: set[str],
+    client: R2Client | None = None,
+    bucket: str = DEFAULT_RAW_BUCKET,
+    hydrate_workers: int = 8,
 ) -> list[str]:
-    """Carry forward untouched verified live catalog artifacts into ``catalog``."""
+    """Carry forward untouched verified live catalog artifacts, hydrating legacy receipts."""
     if live_catalog is None:
         return []
     carried: list[str] = []
+    hydrate_targets: list[tuple[str, str, dict[str, Any]]] = []
     families = dict(catalog.get("families") or {})
     derived_families = dict(catalog.get("derived_families") or {})
     has_derived_section = "derived_families" in catalog or "derived_families" in live_catalog
@@ -561,14 +693,60 @@ def _merge_live_catalog_entries(
                     fam,
                     {"parquet_count": 0, "row_count": 0, "parquet_bytes": 0, "artifacts": []},
                 )
-                f_entry["artifacts"].append(dict(art))
+                copied_art = dict(art)
+                f_entry["artifacts"].append(copied_art)
                 carried.append(ark)
+                if _needs_live_receipt_hydration(copied_art):
+                    hydrate_targets.append((str(fam), ark, copied_art))
             if (
                 fam in target_map
                 and "pipeline_stats" not in target_map[fam]
                 and live_f.get("pipeline_stats")
             ):
                 target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+
+    if hydrate_targets and client is not None and hasattr(client, "stream_verify_object"):
+
+        def _hydrate_one(
+            item: tuple[str, str, dict[str, Any]],
+        ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+            fam_name, ark_key, art_ref = item
+            rec_key = str(art_ref.get("receipt_r2_key") or f"{ark_key}.sha256.json").strip()
+            if existing_objects and rec_key not in existing_objects:
+                return art_ref, None
+            try:
+                res = client.stream_verify_object(
+                    rec_key, capture_max_bytes=LIVE_RECEIPT_CAPTURE_MAX_BYTES
+                )
+                if res.body is None:
+                    return art_ref, None
+                loaded = json.loads(res.body.decode("utf-8"))
+                if not isinstance(loaded, dict):
+                    return art_ref, None
+            except Exception:
+                return art_ref, None
+            lin = _extract_receipt_lineage_from_dict(
+                loaded,
+                silver_r2_key=ark_key,
+                family=fam_name,
+                bucket=bucket,
+            )
+            return art_ref, lin
+
+        max_w = max(1, min(int(hydrate_workers), len(hydrate_targets)))
+        if max_w == 1:
+            hydrated_pairs = [_hydrate_one(t) for t in hydrate_targets]
+        else:
+            with ThreadPoolExecutor(max_workers=max_w) as pool:
+                hydrated_pairs = list(pool.map(_hydrate_one, hydrate_targets))
+        for art_ref, lin in hydrated_pairs:
+            if lin is None:
+                continue
+            for field_name, val in lin.items():
+                art_ref[field_name] = val
+            if not art_ref.get("receipt_r2_key") and art_ref.get("silver_r2_key"):
+                art_ref["receipt_r2_key"] = f"{art_ref['silver_r2_key']}.sha256.json"
+            assert_no_private_leaks(art_ref, label=f"hydrated:{art_ref.get('silver_r2_key')}")
 
     catalog["families"] = families
     if has_derived_section or derived_families:
@@ -577,7 +755,141 @@ def _merge_live_catalog_entries(
     return sorted(carried)
 
 
-def _extract_receipt_lineage(pq_path: Path) -> dict[str, Any]:
+def _infer_legacy_adapter_id(
+    rec: Mapping[str, Any],
+    *,
+    silver_r2_key: str,
+    family: str,
+) -> str:
+    if Path(silver_r2_key).name.endswith("_cluster_index.parquet"):
+        return CLUSTER_INDEX_ADAPTER_ID
+    extra = rec.get("extra_meta")
+    extra_map = extra if isinstance(extra, Mapping) else {}
+    extractor = str(extra_map.get("extractor") or "").strip()
+    if extractor:
+        return extractor
+    vformats = extra_map.get("vendor_formats")
+    if isinstance(vformats, str) and vformats.strip():
+        return vformats.strip()
+    if isinstance(vformats, (list, tuple)):
+        cleaned = [str(v).strip() for v in vformats if str(v).strip()]
+        if cleaned:
+            return ",".join(cleaned[:5])
+    fam_extra = str(extra_map.get("family") or "").strip()
+    if fam_extra:
+        return fam_extra
+    return str(family or "").strip()
+
+
+def _extract_receipt_lineage_from_dict(
+    rec: Mapping[str, Any] | None,
+    *,
+    silver_r2_key: str = "",
+    family: str = "",
+    bucket: str = DEFAULT_RAW_BUCKET,
+) -> dict[str, Any]:
+    """Extract normalized universal provenance fields from a parsed receipt dict."""
+    rec_map = rec if isinstance(rec, Mapping) else {}
+    extra = rec_map.get("extra_meta")
+    extra_map = extra if isinstance(extra, Mapping) else {}
+    is_cluster_index = Path(silver_r2_key).name.endswith("_cluster_index.parquet")
+
+    raw_shas = rec_map.get("raw_sha256")
+    if not isinstance(raw_shas, Mapping) or not raw_shas:
+        raw_shas = rec_map.get("raw_input_sha256")
+    raw_input_sha256_count = len(raw_shas) if isinstance(raw_shas, Mapping) else 0
+
+    src_keys_set: set[str] = set()
+    if isinstance(raw_shas, Mapping):
+        src_keys_set.update(str(k).strip() for k in raw_shas.keys() if str(k).strip())
+    single_rk = extra_map.get("source_r2_key")
+    if isinstance(single_rk, str) and single_rk.strip():
+        src_keys_set.add(single_rk.strip())
+    many_rks = extra_map.get("source_r2_keys")
+    if isinstance(many_rks, (list, tuple)):
+        src_keys_set.update(str(k).strip() for k in many_rks if str(k).strip())
+
+    clean_urls: list[str] = []
+    seen_urls: set[str] = set()
+    raw_urls = rec_map.get("source_urls")
+    if isinstance(raw_urls, (list, tuple)):
+        for item in raw_urls:
+            s = str(item or "").strip()
+            if not s or "silver_private" in s.lower():
+                continue
+            try:
+                assert_no_private_leaks(s, label="receipt_source_url")
+            except ValueError:
+                continue
+            if s not in seen_urls:
+                seen_urls.add(s)
+                clean_urls.append(s)
+            m = _R2_URL_KEY_RE.match(s)
+            if m:
+                extracted_k = m.group(1).strip().lstrip("/")
+                if extracted_k and "silver_private" not in extracted_k.lower():
+                    src_keys_set.add(extracted_k)
+
+    if is_cluster_index:
+        if not src_keys_set:
+            src_keys_set.add("manifests/schema_catalog.parquet")
+        if not clean_urls:
+            clean_urls.append(f"r2://{bucket}/manifests/schema_catalog.parquet")
+
+    raw_r2_keys = sorted(k for k in src_keys_set if k and "silver_private" not in k.lower())
+    if not clean_urls and raw_r2_keys:
+        clean_urls = [f"r2://{bucket}/{rk}" for rk in raw_r2_keys[:200]]
+
+    has_source_prov = bool(raw_r2_keys or clean_urls)
+    adapter_id = str(rec_map.get("adapter_id") or "").strip()
+    parser_version = str(rec_map.get("parser_version") or "").strip()
+    if not adapter_id and has_source_prov:
+        adapter_id = _infer_legacy_adapter_id(
+            rec_map,
+            silver_r2_key=silver_r2_key,
+            family=family,
+        )
+    if not parser_version and has_source_prov:
+        if is_cluster_index:
+            parser_version = CLUSTER_INDEX_PARSER_VERSION
+        elif str(rec_map.get("receipt_version") or "").strip() == "silver_receipt.v2":
+            parser_version = "silver_receipt.v2"
+        else:
+            parser_version = "legacy_receipt_v1"
+
+    promoted_sha = str(
+        rec_map.get("promoted_from_enclave_sha256")
+        or extra_map.get("promoted_from_enclave_sha256")
+        or ""
+    ).strip()
+    remapped_from = str(
+        rec_map.get("remapped_from_r2_key") or extra_map.get("remapped_from_r2_key") or ""
+    ).strip()
+    entity_grain = str(rec_map.get("entity_grain") or "").strip()
+    source_trust = str(rec_map.get("source_trust") or extra_map.get("source_trust") or "").strip()
+
+    return {
+        "adapter_id": adapter_id,
+        "parser_version": parser_version,
+        "raw_r2_key_count": len(raw_r2_keys),
+        "raw_r2_keys": raw_r2_keys[:200],
+        "raw_r2_keys_truncated": len(raw_r2_keys) > 200,
+        "source_urls": clean_urls[:200],
+        "entity_grain": entity_grain,
+        "source_trust": source_trust,
+        "promoted_from_enclave_sha256": promoted_sha,
+        "remapped_from_r2_key": remapped_from,
+        "raw_input_sha256_count": raw_input_sha256_count,
+    }
+
+
+def _extract_receipt_lineage(
+    pq_path: Path,
+    *,
+    silver_r2_key: str = "",
+    family: str = "",
+    bucket: str = DEFAULT_RAW_BUCKET,
+) -> dict[str, Any]:
     """Read normalized lineage fields from a sibling ``.sha256.json`` receipt."""
     rec_path = Path(str(pq_path) + ".sha256.json")
     rec: dict[str, Any] = {}
@@ -588,28 +900,14 @@ def _extract_receipt_lineage(pq_path: Path) -> dict[str, Any]:
                 rec = loaded
         except Exception:
             rec = {}
-    extra = rec.get("extra_meta")
-    extra_map = extra if isinstance(extra, dict) else {}
-    raw_shas = rec.get("raw_sha256")
-    if not isinstance(raw_shas, dict) or not raw_shas:
-        raw_shas = rec.get("raw_input_sha256")
-    src_keys_set: set[str] = set()
-    if isinstance(raw_shas, dict):
-        src_keys_set.update(str(k) for k in raw_shas.keys() if k)
-    single_rk = extra_map.get("source_r2_key")
-    if isinstance(single_rk, str) and single_rk.strip():
-        src_keys_set.add(single_rk.strip())
-    many_rks = extra_map.get("source_r2_keys")
-    if isinstance(many_rks, (list, tuple)):
-        src_keys_set.update(str(k) for k in many_rks if k)
-    raw_r2_keys = sorted(src_keys_set)
-    return {
-        "adapter_id": str(rec.get("adapter_id") or ""),
-        "parser_version": str(rec.get("parser_version") or ""),
-        "raw_r2_key_count": len(raw_r2_keys),
-        "raw_r2_keys": raw_r2_keys[:200],
-        "raw_r2_keys_truncated": len(raw_r2_keys) > 200,
-    }
+    eff_key = silver_r2_key or pq_path.name
+    eff_family = family or pq_path.parent.name
+    return _extract_receipt_lineage_from_dict(
+        rec,
+        silver_r2_key=eff_key,
+        family=eff_family,
+        bucket=bucket,
+    )
 
 
 def _verify_cluster_index_parquet(idx_pq: Path, *, family: str) -> None:
@@ -703,7 +1001,14 @@ def _merge_live_cluster_indexes(
             arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
             source_urls=[f"r2://{bucket_name}/manifests/schema_catalog.parquet"],
             entity_grain="voter_aggregate",
-            extra_meta={"family": family, "cluster_count": int(len(combined))},
+            adapter_id=CLUSTER_INDEX_ADAPTER_ID,
+            parser_version=CLUSTER_INDEX_PARSER_VERSION,
+            silver_r2_key=idx_key,
+            extra_meta={
+                "family": family,
+                "cluster_count": int(len(combined)),
+                "source_r2_keys": ["manifests/schema_catalog.parquet"],
+            },
         )
         _verify_cluster_index_parquet(idx_pq, family=family)
         merged_families.append(family)
@@ -1254,7 +1559,14 @@ def rebuild_cluster_indexes(
                 arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
                 source_urls=[f"r2://{bucket}/manifests/schema_catalog.parquet"],
                 entity_grain="voter_aggregate",
-                extra_meta={"family": family, "cluster_count": len(rows)},
+                adapter_id=CLUSTER_INDEX_ADAPTER_ID,
+                parser_version=CLUSTER_INDEX_PARSER_VERSION,
+                silver_r2_key=f"silver/v1/{family}/_{family}_cluster_index.parquet",
+                extra_meta={
+                    "family": family,
+                    "cluster_count": len(rows),
+                    "source_r2_keys": ["manifests/schema_catalog.parquet"],
+                },
             )
             _verify_cluster_index_parquet(idx_pq, family=family)
             rebuilt[family] = len(rows)
@@ -1354,7 +1666,12 @@ def build_final_silver_catalog(
         f_entry["parquet_count"] += 1
         f_entry["row_count"] += int(meta.num_rows)
         f_entry["parquet_bytes"] += int(sz)
-        lineage = _extract_receipt_lineage(pq_path)
+        lineage = _extract_receipt_lineage(
+            pq_path,
+            silver_r2_key=silver_key,
+            family=family,
+            bucket=bucket,
+        )
         art_entry = {
             "silver_r2_key": silver_key,
             "receipt_r2_key": f"{silver_key}.sha256.json",
@@ -1363,6 +1680,12 @@ def build_final_silver_catalog(
             "raw_r2_key_count": lineage["raw_r2_key_count"],
             "raw_r2_keys": lineage["raw_r2_keys"],
             "raw_r2_keys_truncated": lineage["raw_r2_keys_truncated"],
+            "source_urls": lineage["source_urls"],
+            "entity_grain": lineage["entity_grain"],
+            "source_trust": lineage["source_trust"],
+            "promoted_from_enclave_sha256": lineage["promoted_from_enclave_sha256"],
+            "remapped_from_r2_key": lineage["remapped_from_r2_key"],
+            "raw_input_sha256_count": lineage["raw_input_sha256_count"],
             "parquet_bytes": int(sz),
             "parquet_sha256": sha_hex,
             "parquet_md5": md5_hex,
@@ -1443,6 +1766,7 @@ def build_final_silver_catalog(
             validated_pre["summary"]["admitted_rows"]
         )
         catalog["summary"]["pre_normalized_bytes"] = int(validated_pre["summary"]["admitted_bytes"])
+    catalog["summary"]["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
     assert_no_private_leaks(catalog, label="silver_catalog.v1.json")
     return catalog
 
@@ -1655,7 +1979,11 @@ def publish_silver_release(
             staged_keys=staged_keys,
             staged_base_keys=staged_base_keys,
             explicit_prune_keys=explicit_prune_keys,
+            client=client,
+            bucket=bucket,
         )
+
+    assert_catalog_provenance_complete(catalog)
 
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
@@ -2042,7 +2370,12 @@ def publish_silver_private_enclave(
         f_entry["parquet_count"] += 1
         f_entry["row_count"] += int(meta.num_rows)
         f_entry["parquet_bytes"] += int(sz)
-        lineage = _extract_receipt_lineage(pq_path)
+        lineage = _extract_receipt_lineage(
+            pq_path,
+            silver_r2_key=silver_key,
+            family=family,
+            bucket=bucket,
+        )
         art_entry = {
             "silver_r2_key": silver_key,
             "receipt_r2_key": f"{silver_key}.sha256.json",
@@ -2051,6 +2384,12 @@ def publish_silver_private_enclave(
             "raw_r2_key_count": lineage["raw_r2_key_count"],
             "raw_r2_keys": lineage["raw_r2_keys"],
             "raw_r2_keys_truncated": lineage["raw_r2_keys_truncated"],
+            "source_urls": lineage["source_urls"],
+            "entity_grain": lineage["entity_grain"],
+            "source_trust": lineage["source_trust"],
+            "promoted_from_enclave_sha256": lineage["promoted_from_enclave_sha256"],
+            "remapped_from_r2_key": lineage["remapped_from_r2_key"],
+            "raw_input_sha256_count": lineage["raw_input_sha256_count"],
             "parquet_bytes": int(sz),
             "parquet_sha256": sha_hex,
             "parquet_md5": md5_hex,
@@ -2084,6 +2423,7 @@ def publish_silver_private_enclave(
         },
         "families": dict(sorted(families.items())),
     }
+    catalog["summary"]["provenance_coverage"] = compute_catalog_provenance_coverage(catalog)
     assert_no_private_leaks(catalog, label="silver_private_catalog.v1.json")
     out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
     out_catalog_path.write_text(
@@ -2131,10 +2471,13 @@ def publish_silver_private_enclave(
             staged_keys=staged_keys,
             staged_base_keys=staged_base_keys,
             explicit_prune_keys=explicit_prune_keys,
+            client=client,
+            bucket=bucket,
         )
-        out_catalog_path.write_text(
-            json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+    assert_catalog_provenance_complete(catalog)
+    out_catalog_path.write_text(
+        json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
     upload_tasks: list[tuple[str, str, Path | bytes]] = []
     expected: dict[str, tuple[int, str]] = {}
