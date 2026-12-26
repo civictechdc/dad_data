@@ -488,18 +488,57 @@ def test_every_number_read_as_no_answer_has_its_reason() -> None:
     )
 
 
+def duck_sql(name: str) -> str:
+    sql = answer_sql(name).replace("make_array(", "list_value(")
+    sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
+    return re.sub(
+        r"named_struct\(([^()]*)\)",
+        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
+        sql,
+    )
+
+
+def test_a_rare_zero_is_one_that_hardly_any_office_of_its_size_gave():
+    con = duckdb.connect()
+    for macro in (
+        "regexp_like(a, b) AS regexp_matches(a, b)",
+        "with_commas(n) AS format('{:,}', n)",
+    ):
+        con.execute(f"CREATE MACRO {macro}")
+    # Offices 0 to 2 gave 0. Office 1 is much smaller, office 2 votes by mail, and all of Ohio gave 0.
+    con.execute("""
+        CREATE TABLE usable_numbers AS
+          SELECT o AS eavs_row_id, question, 2020 AS "Year", CASE WHEN o >= 400 THEN 'OH' ELSE 'AL' END AS "State_Abbr",
+            o AS place_id, 'place' AS place_name, CASE WHEN o < 3 OR o >= 400 THEN 0 ELSE 9 END AS number
+          FROM range(402) a(o), (VALUES ('turnout_ed'), ('precinct_tot')) b(question);
+        CREATE TABLE jurisdictions AS
+          SELECT o AS eavs_row_id, CASE WHEN o = 1 THEN 100 ELSE 9000 END AS voters, 5000 AS turnout_tot,
+            CASE WHEN o = 2 THEN 0 ELSE 4000 END AS turnout_ed, 0 AS turnout_ev FROM range(402) a(o)""")
+    rare = con.sql(
+        f"SELECT eavs_row_id, question, evidence FROM ({duck_sql('rare_zeros')}) ORDER BY 1, 2"
+    ).fetchall()
+    assert [row[:2] for row in rare] == [
+        (0, "precinct_tot"),
+        (0, "turnout_ed"),
+        (2, "precinct_tot"),
+    ]
+    assert rare[0][2] == (
+        "The office gave 0. Offices with 8,192 to 16,383 registered voters gave 401 answers to this question in all surveys, "
+        "and only 4 are 0. The 0 can be a real count or stand for no answer."
+    )
+
+
 def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     con = duckdb.connect()
     con.execute("SET integer_division = true")  # as in DocSpec
     add_functions(con, "with_commas")
-    sql = answer_sql("survey_unusual_numbers").replace("make_array(", "list_value(")
-    sql = sql.replace("array_sort(", "list_sort(").replace("regexp_like(", "regexp_matches(")
-    pair = r"named_struct\('question', ('\w+'), 'number', (\w\.\w+)\)"
-    questions = sorted({name.strip("'") for name, _ in re.findall(pair, sql)})
-    sql = re.sub(
-        r"named_struct\(([^()]*)\)",
-        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
-        sql,
+
+    questions = sorted(
+        set(re.findall(r"'question': '(\w+)', 'number': \w\.", duck_sql("usable_numbers")))
+    )
+    questions += sorted(
+        set(re.findall(r"'question': '(\w+)', 'number': d\.", duck_sql("unusual_states")))
+        - {*questions}
     )
     columns = ", ".join(
         f"NULL::DOUBLE AS {name}"
@@ -514,9 +553,13 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "mail_ret",
             "mail_count",
             "pollplace_ed_tot",
+            "precinct_tot",
             "prov_tot",
             "remov_novote",
             "remov_death",
+            "remov_convic",
+            "reg_updt",
+            "reg_dup",
         )
     )
     # Twelve offices with 1,000 ballots or a little more in each of seven surveys, except:
@@ -535,6 +578,10 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # The state has twice the returned mail ballots of office 1 in 2014 and nearly the same in 2018.
     # In 2014 its count of office 3 is higher too, but there the voters by mail and in person make
     # up all ballots, so the state's file is off.
+    # Every office removed 30 convicted voters, but office 12 gave 0 twice and office 11 in the last
+    # survey. In 2016 two of the twelve offices gave 0, too many for a slip and too few for the state.
+    # Office 4 had a tenth of its precincts and of its convicted voters in 2010. Only the precincts are steady enough to say so.
+    # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
@@ -550,13 +597,17 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
           1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
           CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
+          CASE (o, y) WHEN (4, 2010) THEN 4 WHEN (5, 2018) THEN 400 ELSE 40 END AS precinct_tot,
           CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
           CASE WHEN o <= 7 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS remov_novote,
           CASE (o, y) WHEN (1, 2010) THEN 500 WHEN (2, 2010) THEN 390 WHEN (3, 2012) THEN 5 END AS remov_death,
+          CASE WHEN (o, y) IN ((12, 2010), (12, 2014), (11, 2020), (1, 2016), (2, 2016)) THEN 0 WHEN (o, y) = (4, 2010) THEN 3 ELSE 30 END AS remov_convic,
+          CASE WHEN y = 2014 AND o <= 6 THEN 0 ELSE 70 END AS reg_updt,
+          CASE WHEN y IN (2010, 2016) THEN 0 ELSE 5000 END AS reg_dup,
           {columns}
         FROM range(1, 13) a(o), range(2008, 2022, 2) b(y);
         CREATE TABLE timeseries_details AS SELECT * FROM timeseries;
-        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id,
+        CREATE TABLE jurisdictions AS SELECT *, '01001' AS canonical_geo_id, regist_tot AS voters,
           CASE WHEN split_part("FIPSCode", ' ', 2) IN ('1', '2', '3') THEN "FIPSCode" ELSE 'shared' END AS county_fips_2020,
           county_fips_2020 AS county_fips_2022 FROM timeseries;
         CREATE TABLE county_deaths AS SELECT 'office ' || o AS county_fips, y AS "Year", 95 + (y - 2008) / 2 * 5 AS deaths
@@ -577,13 +628,32 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
+    for table in (
+        "usable_numbers",
+        "lone_zeros",
+        "rare_zeros",
+        "far_numbers",
+        "odd_numbers",
+        "unusual_states",
+    ):
+        con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
     listed = con.sql(f"""
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
-        FROM ({sql}) ORDER BY 1""").fetchall()
+        FROM ({duck_sql("survey_unusual_numbers")}) ORDER BY 1""").fetchall()
+    forms = [row for row in listed if row[0].endswith(("reg_updt", "reg_dup"))]
+    listed = [row for row in listed if row not in forms]
     evidence = "The office's 6 other surveys with a usable number have 1,001."
+    precincts = "The office's 6 other surveys with a usable number have 40."
     died = "voters off its list because they died. In the two years before, about"
     washington = "mail ballots that came back. Washington's own ballot reconciliation report has"
     bureau = "people died there, by the Census Bureau's estimates."
+
+    def lone_zero(office: str, first: int, second: int, year: int) -> tuple:
+        around = f"The office gave 0, but 30 in {first} and 30 in {second}. In its state, 1 of 12 offices gave 0 in {year}."
+        reason = "zero_unlike_other_surveys"
+        doubt = "The 0 can be a real count or stand for no answer."
+        return (f"office|{office}|remov_convic", 0, None, None, reason, f"{around} {doubt}")
+
     assert listed == [
         (
             "office|1-2010|remov_death",
@@ -603,6 +673,9 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             f"The office reported 601 {washington} 1,202 for the county.",
         ),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
+        lone_zero("11-2020", 2016, 2018, 2020),
+        lone_zero("12-2010", 2008, 2012, 2010),
+        lone_zero("12-2014", 2012, 2016, 2014),
         (
             "office|3-2012|remov_death",
             5,
@@ -611,6 +684,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "far_from_deaths",
             f"The office took 5 {died} 210 {bureau}",
         ),
+        ("office|4-2010|precinct_tot", 4, 40, 6, "far_from_other_surveys", precincts),
+        ("office|5-2018|precinct_tot", 400, 40, 6, "far_from_other_surveys", precincts),
         ("office|7-2020|turnout_mail", 0, 507, 6, "checked_one_by_one", "Read."),
         ("state|2010|AL|mail_ret", 7000, None, None, "checked_one_by_one", "A total."),
         (
@@ -621,7 +696,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "state_far_from_other_surveys",
             (
                 "The state's offices together gave 14,868, which is 124 for every 100,000 registered voters. In its 6 other surveys "
-                "with a usable number it was 19 to 21. A new law or a new way to count can explain that, and so can a mistake in the whole state."
+                "with a usable number above 0 it was 19 to 21. A new law or a new way to count can explain that, and so can a mistake in the whole state."
             ),
         ),
         (
@@ -633,10 +708,22 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             (
                 "The offices with a usable number, which have 58 percent of the state's registered voters, together gave 8,400, "
                 "which is 120 for every 100,000 of their registered voters. In its 6 other surveys "
-                "with a usable number it was 20. A new law or a new way to count can explain that, and so can a mistake in the whole state."
+                "with a usable number above 0 it was 20. A new law or a new way to count can explain that, and so can a mistake in the whole state."
             ),
         ),
     ]
+    offices = {row[0].split("|")[1]: row[5] for row in forms if row[0].startswith("office")}
+    assert len(offices) == 6
+    assert offices["3-2014"] == (
+        "The office gave 0, but 70 in 2012 and 70 in 2016. In its state, 6 of 12 offices gave 0 in 2014, "
+        "0 of 12 in 2012 and 0 of 12 in 2016. The 0 can be a real count or stand for no answer."
+    )
+    states = [row for row in forms if row[0].startswith("state")]
+    assert [row[0] for row in states] == ["state|2010|AL|reg_dup", "state|2016|AL|reg_dup"]
+    assert states[1][5].startswith(
+        "The state's offices together gave 0. In its 5 other surveys with a usable number above 0 it was 500 "
+        "for every 100,000 registered voters, with 500 in 2014 and 500 in 2018."
+    )
 
 
 def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:

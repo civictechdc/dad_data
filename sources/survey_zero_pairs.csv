@@ -1,0 +1,12 @@
+question,other_question,at_least
+precinct_tot,turnout_ed,30
+pollplace_tot,turnout_ed,300
+pollplace_tot,turnout_ev,300
+turnout_prov,prov_countfull,5
+turnout_prov,prov_countpart,5
+turnout_uocava,count_tot,5
+count_tot,turnout_uocava,5
+retrn_tot,count_tot,5
+retrn_tot,turnout_uocava,5
+prov_rej,prov_rej_tot,5
+prov_rej_tot,prov_rej,5

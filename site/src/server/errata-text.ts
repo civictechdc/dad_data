@@ -15,6 +15,7 @@ const COLUMN_WORDS: Record<string, string> = {
   vrs_count: 'voter registration systems at polling places',
   confnotc_invalid: 'address checks that showed a move',
   confnotc_nochange: 'address checks that confirmed the address',
+  confnotc_oth1: 'address checks with another result',
   confnotc_tot: 'address checks mailed',
   confnotc_udeliv: 'address checks that could not be delivered',
   confnotc_unret: 'address checks nobody answered',
@@ -29,10 +30,17 @@ const COLUMN_WORDS: Record<string, string> = {
   confrsn_routine: 'address checks mailed because of a routine check',
   confrsn_undeliv: 'address checks mailed because of returned mail',
   confrsn_voterreq: 'address checks mailed because the voter asked',
+  count_email_oc: 'ballots of voters abroad counted that came by email',
+  count_email_tot: 'overseas and military ballots counted that came by email',
+  count_email_us: 'military ballots counted that came by email',
   count_mail_oc: 'ballots of voters abroad counted that came by mail',
   count_mail_tot: 'overseas and military ballots counted that came by mail',
   count_mail_us: 'military ballots counted that came by mail',
   count_oc: 'ballots of voters abroad counted',
+  count_oth: 'overseas and military ballots counted that came in another way',
+  count_oth_oc: 'ballots of voters abroad counted that came in another way',
+  count_oth_tot: 'overseas and military ballots counted that came in another way',
+  count_oth_us: 'military ballots counted that came in another way',
   count_tot: 'overseas and military ballots counted',
   count_us: 'military ballots counted',
   dropbox_ed_eo: 'drop boxes at election offices on Election Day',
@@ -72,7 +80,17 @@ const COLUMN_WORDS: Record<string, string> = {
   prov_countpart: 'provisional ballots counted in part',
   prov_oth: 'provisional ballots with another outcome',
   prov_rej: 'provisional ballots rejected',
+  prov_rej_alreadyvoted: 'provisional ballots rejected because the voter had already voted',
+  prov_rej_id: 'provisional ballots rejected because of a missing or wrong ID',
+  prov_rej_incomplete: 'provisional ballots rejected because the envelope or ballot was incomplete',
+  prov_rej_missballot: 'provisional ballots rejected because the envelope held no ballot',
+  prov_rej_nomatchsign: 'provisional ballots rejected because the signature did not match',
+  prov_rej_nosign: 'provisional ballots rejected because the signature was missing',
   prov_rej_notreginstate: 'provisional ballots rejected because the voter was not registered in the state',
+  prov_rej_oth1: 'provisional ballots rejected for another reason',
+  prov_rej_oth2: 'provisional ballots rejected for another reason',
+  prov_rej_oth3: 'provisional ballots rejected for another reason',
+  prov_rej_oth4: 'provisional ballots rejected for another reason',
   prov_rej_wrongjuris: 'provisional ballots rejected because the voter lives elsewhere',
   prov_rej_wrongprecinct: 'provisional ballots rejected because of the wrong precinct',
   prov_rej_tot: 'provisional ballots in the list of reasons for rejecting them',
@@ -146,6 +164,8 @@ const COLUMN_WORDS: Record<string, string> = {
   regtot_nonnvra: 'registration forms from offices that need not offer registration',
   regtot_nvra: 'registration forms from agencies that must offer registration',
   regtot_online: 'registration forms online',
+  regtot_oth1: 'registration forms from another source',
+  regtot_oth2: 'registration forms from another source',
   regtot_polls: 'registration forms from polling places',
   regtot_recruit: 'registration forms from armed forces recruiting offices',
   regtot_stagncy: 'registration forms from other state offices',
@@ -171,10 +191,17 @@ const COLUMN_WORDS: Record<string, string> = {
   remov_oth3: 'voters removed for another reason',
   remov_tot: 'voters taken off the list',
   remov_voterreq: 'voters removed at their own request',
+  retrn_email_oc: 'ballots sent back by voters abroad by email',
+  retrn_email_tot: 'overseas and military ballots sent back by email',
+  retrn_email_us: 'military ballots sent back by email',
   retrn_mail_oc: 'ballots sent back by voters abroad by mail',
   retrn_mail_tot: 'overseas and military ballots sent back by mail',
   retrn_mail_us: 'military ballots sent back by mail',
   retrn_oc: 'ballots sent back by voters abroad',
+  retrn_oth: 'overseas and military ballots sent back in another way',
+  retrn_oth_oc: 'ballots sent back by voters abroad in another way',
+  retrn_oth_tot: 'overseas and military ballots sent back in another way',
+  retrn_oth_us: 'military ballots sent back in another way',
   retrn_tot: 'overseas and military ballots sent back',
   retrn_us: 'military ballots sent back',
   sdr_ed: 'people who registered on Election Day',
@@ -187,6 +214,7 @@ const COLUMN_WORDS: Record<string, string> = {
   trans_mail_tot: 'overseas and military ballots sent out by mail',
   trans_mail_us: 'military ballots sent out by mail',
   trans_oc: 'ballots sent to voters abroad',
+  trans_oth: 'overseas and military ballots sent out in another way',
   trans_tot: 'overseas and military ballots sent out',
   trans_us: 'military ballots sent out',
   turnout_allmail: 'voters in an election by mail',
@@ -197,6 +225,8 @@ const COLUMN_WORDS: Record<string, string> = {
   turnout_prov: 'voters with a provisional ballot',
   turnout_tot: 'ballots cast',
   turnout_uocava: 'military and overseas voters',
+  uocv_regist_tot: 'registered overseas and military voters',
+  uocv_regist_us: 'registered military voters',
 };
 
 const COLUMN = new RegExp(`\\b(${Object.keys(COLUMN_WORDS).sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
@@ -206,11 +236,21 @@ export function withBasis(text: string, erratum: Record<string, string>): string
   return text && erratum.basis === 'judgment' ? `${text} This is our judgment call: we can't prove that this number is the wrong one.` : text;
 }
 
+const NAMES: ReadonlySet<string> = new Set(Object.values(COLUMN_WORDS));
+
+/** The answers of a place, without those that stand there twice, such as two that have the same name on a page. */
+function sayOnce(list: string): string {
+  const items = list.slice(1, -1).split(', ');
+  return `(${items.filter((item, i) => !NAMES.has(/^(.*): [\d,]+$/.exec(item)?.[1] ?? '') || items.indexOf(item) === i).join(', ')})`;
+}
+
 export function plainErratum(text: string): string {
   return text
     // "(2022|TX|4802700000: ..." and "Bexar 2012|TX|4802900000: ..." carry the row's code. The words around it name the place.
     .replace(/ \(\d{4}\|[A-Z]{2}\|\w+\)/g, '')
     .replace(/\(\d{4}\|[A-Z]{2}\|\w+: */g, '(')
+    // An office that is named for two reasons has its code before each.
+    .replace(/, \d{4}\|[A-Z]{2}\|\w+: */g, ', ')
     .replace(/ \d{4}\|[A-Z]{2}\|\w+/g, '')
     .replace(/,? (?:yielding|which would yield) [^.;]*(?:unguarded|fillna\(0\))/g, '')
     .replace(/ if unguarded/g, '')
@@ -250,5 +290,6 @@ export function plainErratum(text: string): string {
     .replace(/ ?= ?-88\b/g, ': does not apply')
     .replace(/\bis -99\b(?: \(Data not available\))?/g, 'is not available')
     .replace(/ ?= ?blank\b/g, ': blank')
-    .replace(/([a-z)])=(?=\d)/g, '$1: ');
+    .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
+    .replace(/\([^()]*\)/g, sayOnce);
 }

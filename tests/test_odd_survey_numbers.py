@@ -51,6 +51,7 @@ CHECKS = (
     "survey_traded_answers",
     "survey_broken_lists",
     "survey_low_parts",
+    "survey_ruled_out_zeros",
     "survey_missing_rejections",
     "survey_confirmed_numbers",
 )
@@ -77,6 +78,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
         CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
+        CREATE TABLE survey_zero_pairs AS SELECT * FROM read_csv('{HERE / "survey_zero_pairs.csv"}');
         CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
         {change};
         {mark};
@@ -103,6 +105,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_traded_answers": slice(0, 2),
         "survey_broken_lists": slice(2, 4),
         "survey_low_parts": slice(1, 2),
+        "survey_ruled_out_zeros": slice(1, 4),
         "survey_missing_rejections": slice(1, 4),
         "survey_confirmed_numbers": slice(1, 2),
     }
@@ -642,6 +645,41 @@ def test_the_only_part_of_a_wrong_total_can_be_right(share, wrong):
 def test_low_parts_of_a_total_that_is_marked_as_too_low_are_marked(mistake, wrong):
     assert found(state(mistake, mark_on("remov_tot")), "survey_low_parts") == wrong
     assert found(state(mistake), "survey_low_parts") == set()
+
+
+@pytest.mark.parametrize(
+    ("voters", "wrong"), [(29, set()), (30, {("precinct_tot", "other_answer", "turnout_ed")})]
+)
+def test_a_zero_next_to_an_answer_that_rules_it_out_is_marked(voters, wrong):
+    mistake = f"""INSERT INTO survey_numbers VALUES (30, 2016, 'precinct_tot', '2016|AL|00030|OFFICE 30|1', 0);
+        UPDATE survey_numbers SET number = {voters} WHERE {OFFICE} = 'turnout_ed'"""
+    assert found(state(mistake), "survey_ruled_out_zeros") == wrong
+    assert found(state(mistake, mark_on("precinct_tot")), "survey_ruled_out_zeros") == set()
+
+
+@pytest.mark.parametrize(
+    ("change", "wrong"),
+    [
+        ("number = 0", {("trans_us", "total_leaves_room", "trans_tot")}),
+        # Without an answer there is no 0 to doubt.
+        ("number = NULL", set()),
+        # Two zeros can both stand for what the list misses.
+        ("number = 0 WHERE FALSE; UPDATE survey_numbers SET number = 0", set()),
+        # The list misses as much right before and after, where the office did give this number.
+        ("number = 1.3 * number WHERE place = 30 AND \"Year\" IN (2014, 2018) AND question = 'trans_tot'; UPDATE survey_numbers SET number = 0", set()),
+        # Only the survey before misses as much, but the office gave this number there.
+        ("number = 1.3 * number WHERE place = 30 AND \"Year\" = 2014 AND question = 'trans_tot'; UPDATE survey_numbers SET number = 0", set()),
+        # What the list misses can also belong to a part that is blank now, and that the office answered in the next survey.
+        ("place = 30 WHERE FALSE; INSERT INTO survey_numbers SELECT place, \"Year\", 'trans_oth', eavs_row_id, 90000 FROM filed WHERE place = 30 AND \"Year\" = 2018 AND question = 'trans_tot'; UPDATE survey_numbers SET number = 0", set()),
+    ],
+)  # fmt: skip
+def test_a_zero_is_marked_where_its_total_leaves_room_for_the_usual_number(change, wrong):
+    both = "('trans_us', 'trans_oc')" if "FALSE" in change else "('trans_us')"
+    mistake = f"{OVERSEAS}; UPDATE survey_numbers SET {change} WHERE {OFFICE} IN {both}"
+    assert found(state(mistake), "survey_ruled_out_zeros") == wrong
+    # An office says itself what "other" stands for, so its other surveys say nothing about this one.
+    renamed = "UPDATE survey_numbers SET question = 'trans_oth' WHERE question = 'trans_us'"
+    assert found(state(mistake, renamed), "survey_ruled_out_zeros") == set()
 
 
 @pytest.mark.parametrize(
