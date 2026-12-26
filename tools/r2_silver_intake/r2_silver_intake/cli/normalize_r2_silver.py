@@ -123,13 +123,12 @@ from r2_silver_intake.intake.adapters.tabular import (
 from r2_silver_intake.intake.oracle import (
     RemapDirective,
     lookup_mirror_quarantine_or_remap,
+    strip_part_suffix,
 )
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
     check_catalog_record_pii_gate,
     classify_pii_columns,
-    is_license_restricted,
-    is_path_hard_blocked,
     normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
@@ -282,6 +281,8 @@ _PROVENANCE_COLS: frozenset[str] = frozenset(
         "source_bundle_key",
         "source_member",
         "source_cols_json",
+        "source_group",
+        "source_trust",
     }
 )
 
@@ -432,11 +433,13 @@ def _is_geopackage_row(row: Mapping[str, Any], raw_head: bytes = b"") -> bool:
 
 
 def _is_fvap_evag_xml_row(row: Mapping[str, Any]) -> bool:
-    """Detect FVAP EVAG XML inputs routed into the tabular family."""
+    """Detect FVAP EVAG XML inputs routed into the tabular family (aligned with registry.py)."""
     rk_low = str(row.get("r2_key") or "").lower()
     fmt = str(row.get("detected_format") or "").strip().lower()
     vhint = str(row.get("vendor_hint") or "").strip().lower()
-    return vhint == "fvap_evag_xml" or fmt == "xml" or rk_low.endswith((".xml", ".xml.gz"))
+    if vhint == "fvap_evag_xml":
+        return True
+    return "fvap_evag" in rk_low and (fmt == "xml" or rk_low.endswith((".xml", ".xml.gz")))
 
 
 def sanitize_geojson_properties_for_public(
@@ -524,6 +527,42 @@ def _fetch_or_reuse_raw(
     return dest_path
 
 
+_HARD_BLOCK_QUARANTINE_TOKENS: tuple[str, ...] = (
+    "pii",
+    "ocr",
+    "probe_error",
+    "empty_or_corrupt",
+)
+
+
+def _is_hard_block_quarantine_reason(reason: str) -> bool:
+    low = (reason or "").lower()
+    return any(tok in low for tok in _HARD_BLOCK_QUARANTINE_TOKENS)
+
+
+def _effective_cvr_quarantine_args(
+    rk: str,
+    row: Mapping[str, Any],
+    extra_quarantine: dict[str, str],
+    remap_dir: RemapDirective | None,
+) -> tuple[str, dict[str, str]]:
+    """Preserve hard-block quarantine reasons while clearing remapped mislabel annotations."""
+    raw_q = str(row.get("quarantine_reason") or "")
+    if remap_dir is None:
+        return raw_q, extra_quarantine
+    eff_q = raw_q if _is_hard_block_quarantine_reason(raw_q) else ""
+    if not extra_quarantine:
+        return eff_q, extra_quarantine
+    base_key = strip_part_suffix(rk)
+    if rk not in extra_quarantine and base_key not in extra_quarantine:
+        return eff_q, extra_quarantine
+    filtered_extra = dict(extra_quarantine)
+    for key in (rk, base_key):
+        if key in filtered_extra and not _is_hard_block_quarantine_reason(str(filtered_extra[key])):
+            filtered_extra.pop(key, None)
+    return eff_q, filtered_extra
+
+
 def _is_row_admissible(
     row: dict[str, Any],
     extra_quarantine: dict[str, str],
@@ -539,7 +578,7 @@ def _is_row_admissible(
         return False, q_entry[0]
     if rk in extra_quarantine:
         ext_q = str(extra_quarantine[rk])
-        if remap_dir is None or "pii" in ext_q.lower() or "ocr" in ext_q.lower():
+        if remap_dir is None or _is_hard_block_quarantine_reason(ext_q):
             return False, ext_q
     pii_ok, pii_reason = check_catalog_record_pii_gate(
         row, enforce_license_gate=enforce_license_gate
@@ -548,11 +587,15 @@ def _is_row_admissible(
         return False, pii_reason
     if route == "pdf_needs_ocr" or route.startswith("skip_"):
         return False, route
-    if route.startswith("quarantine_") and (remap_dir is None or "pii" in route.lower()):
+    if route.startswith("quarantine_") and (
+        remap_dir is None
+        or "pii" in route.lower()
+        or "empty_or_corrupt" in route.lower()
+        or "corrupt" in route.lower()
+    ):
         return False, route
     if q_reason:
-        ql = q_reason.lower()
-        if remap_dir is None or any(tok in ql for tok in ("pii", "ocr", "probe_error")):
+        if remap_dir is None or _is_hard_block_quarantine_reason(q_reason):
             return False, q_reason
     return True, ""
 
@@ -1191,6 +1234,11 @@ def _read_delimited_bytes(
     ) or None
     strict_has_hdr = ov.has_header if ov is not None else None
     strict_max_bad = int(ov.bad_rows_allowed) if ov is not None else 0
+    strict_hdr_idx = (
+        max(int(ov.header_rows[0]), 0)
+        if (ov is not None and ov.header_rows)
+        else (int(header_row_index) if header_row_index and int(header_row_index) > 0 else None)
+    )
 
     if "ledb_candidatelevel" in (r2_key or "").lower():
         df, stats = read_csv_bytes_strict(
@@ -1199,6 +1247,7 @@ def _read_delimited_bytes(
             encoding=encoding,
             delimiter=strict_delim,
             has_header=strict_has_hdr,
+            header_row_index=strict_hdr_idx,
             max_bad_rows=strict_max_bad,
         )
         return (df, stats) if return_stats else df
@@ -1229,6 +1278,7 @@ def _read_delimited_bytes(
             encoding=encoding,
             delimiter=strict_delim,
             has_header=strict_has_hdr,
+            header_row_index=strict_hdr_idx,
             max_bad_rows=strict_max_bad,
         )
         return (df, stats) if return_stats else df
@@ -1585,10 +1635,20 @@ def run_tabular_cluster_family(
             if not frames:
                 continue
             combined = pd.concat(frames, ignore_index=True, sort=False)
+            pre_source_cols = {
+                normalize_col_name(str(c))
+                for c in combined.columns
+                if str(c).startswith("_source_")
+            }
             combined = _coerce_frame_to_arrow_strings(combined)
-            combined = normalize_empty_strings_to_null(
-                combined, exclude_cols=tuple(_PROVENANCE_COLS)
+            excl_null_cols = tuple(
+                sorted(
+                    _PROVENANCE_COLS
+                    | pre_source_cols
+                    | {str(c) for c in combined.columns if str(c).startswith("_source_")}
+                )
             )
+            combined = normalize_empty_strings_to_null(combined, exclude_cols=excl_null_cols)
             try:
                 assert_entity_grain_pii_clean(
                     combined,
@@ -1743,6 +1803,7 @@ def _effective_silver_route(row: dict[str, Any]) -> str:
     """Reroute S1 remaps, ClearBallot sidecars, non-CVR summaries, and standalone CVR JSONs."""
     route = str(row.get("route") or "")
     rk = str(row.get("r2_key") or "")
+    q_reason_low = str(row.get("quarantine_reason") or "").lower()
     q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
     if (
         q_entry is None
@@ -1751,6 +1812,8 @@ def _effective_silver_route(row: dict[str, Any]) -> str:
         and route != "pdf_needs_ocr"
         and not route.startswith("skip_")
         and "pii" not in route.lower()
+        and "empty_or_corrupt" not in route.lower()
+        and "empty_or_corrupt" not in q_reason_low
         and not should_suppress_remap_route(row)
     ):
         return remap_dir.remap_route
@@ -1785,32 +1848,28 @@ _DOMINION_SIBLING_MANIFEST_FILENAMES: frozenset[str] = frozenset(
         "electioneventmanifest.json",
     }
 )
+_US_STATE_TERR_ABBRS_LOWER: frozenset[str] = frozenset(s.lower() for s in _STATE_ABBR_SET)
 _CLEARBALLOT_PRECINCTS_SIDECAR_RE = re.compile(
-    r"(?:^|\.|__)precincts(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
+    r"(?:^|\.|__|_)precincts(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
     re.IGNORECASE,
 )
-_CLEARBALLOT_PREFIX_SKIP_RE = re.compile(r"^(?:pre\d{4}|\d{4}[a-z]?|cvr|export|general|primary)$")
-_COMPOUND_COUNTY_PREFIXES: frozenset[str] = frozenset(
-    {
-        "st",
-        "saint",
-        "san",
-        "santa",
-        "new",
-        "north",
-        "south",
-        "east",
-        "west",
-        "la",
-        "las",
-        "los",
-        "el",
-        "de",
-        "fort",
-        "mount",
-        "mt",
-    }
+_CLEARBALLOT_PREFIX_SKIP_RE = re.compile(
+    r"^(?:pre\d{4}|\d{4}[a-z]?|cvr|export|general|primary|special|runoff|municipal|"
+    r"official|unofficial|election|precincts?|ballots?|results?|canvass|"
+    r"jan|january|feb|february|apr|april|sep|sept|september|oct|october|nov|november|dec|december)$"
 )
+_CLEARBALLOT_YEAR_TOKEN_RE = re.compile(r"^(19\d{2}|20\d{2})([gp])?$")
+_CLEARBALLOT_ETYPE_ALIASES: dict[str, str] = {
+    "general": "general",
+    "gen": "general",
+    "g": "general",
+    "primary": "primary",
+    "prim": "primary",
+    "p": "primary",
+    "special": "special",
+    "runoff": "runoff",
+    "municipal": "municipal",
+}
 
 
 def _is_clearballot_precincts_sidecar(r2_key: str) -> bool:
@@ -1818,12 +1877,8 @@ def _is_clearballot_precincts_sidecar(r2_key: str) -> bool:
     return bool(base and _CLEARBALLOT_PRECINCTS_SIDECAR_RE.search(base))
 
 
-def _clearballot_county_prefix(r2_key: str) -> str:
-    """Extract normalized county prefix token from a ClearBallot CVR or precinct sidecar key."""
-    base = (r2_key or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
-    if not base:
-        return ""
-    stem = _CLEARBALLOT_PRECINCTS_SIDECAR_RE.sub("", base).strip("._-")
+def _strip_clearballot_file_ext(name: str) -> str:
+    stem = _CLEARBALLOT_PRECINCTS_SIDECAR_RE.sub("", name).strip("._-")
     if not stem:
         return ""
     for ext in (
@@ -1839,22 +1894,214 @@ def _clearballot_county_prefix(r2_key: str) -> str:
         ".xls",
         ".gz",
     ):
-        if stem.endswith(ext):
+        if stem.lower().endswith(ext):
             stem = stem[: -len(ext)]
             break
-    parts = [p.strip("._-") for p in stem.split("__") if p.strip("._-")]
-    for part in parts:
-        toks = [t for t in re.split(r"[._\-\s]+", part) if t]
-        if not toks or _CLEARBALLOT_PREFIX_SKIP_RE.match(toks[0]):
-            continue
-        if (
-            toks[0] in _COMPOUND_COUNTY_PREFIXES
-            and len(toks) >= 2
-            and not _CLEARBALLOT_PREFIX_SKIP_RE.match(toks[1])
+    return stem.strip("._-")
+
+
+def _is_clearballot_leading_state_tok(
+    raw_tok: str,
+    *,
+    parent_dir_state: str,
+    is_sole_tok: bool,
+) -> bool:
+    low = raw_tok.lower()
+    if low not in _US_STATE_TERR_ABBRS_LOWER:
+        return False
+    if is_sole_tok:
+        return True
+    if low in ("la", "de") and raw_tok != raw_tok.upper() and parent_dir_state != low:
+        return False
+    return True
+
+
+def _clearballot_county_prefix(r2_key: str) -> str:
+    """Extract normalized county prefix token from a ClearBallot CVR or precinct sidecar key."""
+    norm_path = (r2_key or "").replace("\\", "/")
+    path_parts = [p for p in norm_path.split("/") if p]
+    if not path_parts:
+        return ""
+    raw_base = path_parts[-1].strip()
+    parent_dir_state = path_parts[-2].strip().lower() if len(path_parts) >= 2 else ""
+    if not raw_base:
+        return ""
+    raw_stem = _strip_clearballot_file_ext(raw_base)
+    if not raw_stem:
+        return ""
+
+    raw_parts = [p.strip("._-") for p in raw_stem.split("__") if p.strip("._-")]
+    if not raw_parts:
+        return ""
+
+    if len(raw_parts) >= 2:
+        for raw_part in raw_parts:
+            raw_toks = [t for t in re.split(r"[._\-\s]+", raw_part) if t]
+            if not raw_toks:
+                continue
+            idx = 0
+            while idx < len(raw_toks):
+                low = raw_toks[idx].lower()
+                if _CLEARBALLOT_PREFIX_SKIP_RE.match(low) or _is_clearballot_leading_state_tok(
+                    raw_toks[idx],
+                    parent_dir_state=parent_dir_state,
+                    is_sole_tok=(len(raw_toks) - idx == 1),
+                ):
+                    idx += 1
+                    continue
+                break
+            if idx >= len(raw_toks):
+                continue
+            kept: list[str] = []
+            for tok in raw_toks[idx:]:
+                low = tok.lower()
+                if _CLEARBALLOT_PREFIX_SKIP_RE.match(low):
+                    break
+                kept.append(low)
+            if kept:
+                return "_".join(kept)
+        return ""
+
+    raw_toks = [t for t in re.split(r"[._\-\s]+", raw_parts[0]) if t]
+    idx = 0
+    while idx < len(raw_toks):
+        low = raw_toks[idx].lower()
+        if _CLEARBALLOT_PREFIX_SKIP_RE.match(low) or _is_clearballot_leading_state_tok(
+            raw_toks[idx],
+            parent_dir_state=parent_dir_state,
+            is_sole_tok=(len(raw_toks) - idx == 1),
         ):
-            return f"{toks[0]}_{toks[1]}"
-        return toks[0]
-    return ""
+            idx += 1
+            continue
+        break
+    kept = []
+    for tok in raw_toks[idx:]:
+        low = tok.lower()
+        if _CLEARBALLOT_PREFIX_SKIP_RE.match(low):
+            break
+        kept.append(low)
+    return "_".join(kept)
+
+
+def _clearballot_election_tokens(r2_key: str) -> tuple[str, str]:
+    """Extract normalized ``(year, election_type)`` tokens from a ClearBallot filename."""
+    base = (r2_key or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    if not base:
+        return "", ""
+    stem = _strip_clearballot_file_ext(base)
+    toks = [t for t in re.split(r"[._\-\s]+", stem) if t]
+    year = ""
+    etype = ""
+    for tok in toks:
+        if tok.startswith("pre") and tok[3:].isdigit():
+            continue
+        m_yr = _CLEARBALLOT_YEAR_TOKEN_RE.match(tok)
+        if m_yr:
+            if not year:
+                year = m_yr.group(1)
+            if m_yr.group(2) and not etype:
+                etype = _CLEARBALLOT_ETYPE_ALIASES.get(m_yr.group(2), "")
+            continue
+        if not etype and tok in ("general", "primary", "special", "runoff", "municipal"):
+            etype = tok
+    return year, etype
+
+
+def _select_matching_clearballot_sidecar_rows(
+    cvr_rk: str,
+    dir_rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Select non-empty county-prefix and election-compatible ClearBallot precinct sidecars."""
+    cvr_prefix = _clearballot_county_prefix(cvr_rk)
+    if not cvr_prefix:
+        return []
+    prefix_matched = [
+        dict(mrow)
+        for mrow in dir_rows
+        if _clearballot_county_prefix(str(mrow.get("r2_key") or "")) == cvr_prefix
+    ]
+    if not prefix_matched:
+        return []
+
+    cvr_year, cvr_etype = _clearballot_election_tokens(cvr_rk)
+    compatible: list[tuple[int, str, str, dict[str, Any]]] = []
+    for mrow in prefix_matched:
+        mrk = str(mrow.get("r2_key") or "")
+        s_year, s_etype = _clearballot_election_tokens(mrk)
+        if cvr_year and s_year and cvr_year != s_year:
+            continue
+        if cvr_etype and s_etype and cvr_etype != s_etype:
+            continue
+        score = 0
+        if cvr_year and s_year == cvr_year:
+            score += 2
+        if cvr_etype and s_etype == cvr_etype:
+            score += 1
+        compatible.append((score, s_year, s_etype, mrow))
+
+    if not compatible:
+        return []
+    best_score = max(item[0] for item in compatible)
+    best = [item for item in compatible if item[0] == best_score]
+
+    distinct_years = {item[1] for item in best if item[1]}
+    distinct_etypes = {item[2] for item in best if item[2]}
+    if len(distinct_years) > 1 or len(distinct_etypes) > 1:
+        return []
+
+    return sorted((item[3] for item in best), key=lambda r: str(r.get("r2_key") or ""))
+
+
+def _expected_clearballot_sidecar_shas_for_stale_check(
+    out_pq: Path,
+    grp_rows: Sequence[Mapping[str, Any]],
+    precinct_sidecars_by_dir: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, str]:
+    """Compute expected ClearBallot sidecar SHA-256s for ``--only-stale`` freshness checks."""
+    if not out_pq.is_file():
+        return {}
+    try:
+        rec = verify_parquet_receipt(out_pq)
+    except Exception:
+        return {}
+    em = rec.get("extra_meta") if isinstance(rec.get("extra_meta"), Mapping) else {}
+    vfmts = em.get("vendor_formats")
+    prior_sidecar_keys = em.get("clearballot_precinct_sidecar_keys")
+    has_clearballot = (
+        isinstance(vfmts, Sequence)
+        and not isinstance(vfmts, (str, bytes))
+        and any("clearballot" in str(v).lower() for v in vfmts)
+    ) or bool(prior_sidecar_keys)
+    if not has_clearballot:
+        return {}
+
+    sidecar_sha_by_key: dict[str, str] = {}
+    for d_rows in precinct_sidecars_by_dir.values():
+        for srow in d_rows:
+            srk = str(srow.get("r2_key") or "")
+            if srk:
+                sidecar_sha_by_key[srk] = str(srow.get("sha256") or "")
+
+    expected_sc: dict[str, str] = {}
+    if isinstance(prior_sidecar_keys, Sequence) and not isinstance(
+        prior_sidecar_keys, (str, bytes)
+    ):
+        for sk in prior_sidecar_keys:
+            sk_s = str(sk)
+            if sk_s in sidecar_sha_by_key:
+                expected_sc[sk_s] = sidecar_sha_by_key[sk_s]
+    for row in grp_rows:
+        rk = str(row.get("r2_key") or "")
+        if "/" not in rk:
+            continue
+        dir_rows = precinct_sidecars_by_dir.get(rk.rsplit("/", 1)[0])
+        if not dir_rows:
+            continue
+        for mrow in _select_matching_clearballot_sidecar_rows(rk, dir_rows):
+            mrk = str(mrow.get("r2_key") or "")
+            if mrk:
+                expected_sc[mrk] = str(mrow.get("sha256") or "")
+    return expected_sc
 
 
 def _dominion_manifest_suffix_name(r2_key: str) -> str:
@@ -1900,7 +2147,7 @@ def run_cvr_family(
         ],
     ] = {}
     sib_manifest_lock = threading.Lock()
-    sib_precinct_cache: dict[str, dict[str, tuple[str, str]]] = {}
+    sib_precinct_cache: dict[str, tuple[dict[str, tuple[str, str]], dict[str, str]]] = {}
     sib_precinct_lock = threading.Lock()
 
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1915,29 +2162,21 @@ def run_cvr_family(
             skipped.append({"r2_key": rk, "reason": reason})
             continue
         _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
-        if remap_dir is not None:
-            lic = str(row.get("license_class") or "open_academic_civic")
-            sg = str(row.get("source_group") or "")
-            if enforce_license_gate and is_license_restricted(lic):
-                skipped.append({"r2_key": rk, "reason": "cvr_gate:pii_restricted_license"})
-                continue
-            path_block = is_path_hard_blocked(rk, sg)
-            if path_block is not None:
-                skipped.append({"r2_key": rk, "reason": f"cvr_gate:{path_block}"})
-                continue
-        else:
-            try:
-                assert_cvr_source_allowed(
-                    rk,
-                    license_class=str(row.get("license_class") or "open_academic_civic"),
-                    quarantine_reason=str(row.get("quarantine_reason") or ""),
-                    extra_quarantine_keys=extra_quarantine,
-                    enforce_license_gate=enforce_license_gate,
-                    source_group=str(row.get("source_group") or ""),
-                )
-            except ValueError as exc:
-                skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
-                continue
+        eff_q_reason, eff_extra_q = _effective_cvr_quarantine_args(
+            rk, row, extra_quarantine, remap_dir
+        )
+        try:
+            assert_cvr_source_allowed(
+                rk,
+                license_class=str(row.get("license_class") or "open_academic_civic"),
+                quarantine_reason=eff_q_reason,
+                extra_quarantine_keys=eff_extra_q,
+                enforce_license_gate=enforce_license_gate,
+                source_group=str(row.get("source_group") or ""),
+            )
+        except ValueError as exc:
+            skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
+            continue
         if int(row.get("stored_bytes") or 0) > max_bytes:
             skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
             continue
@@ -1959,6 +2198,12 @@ def run_cvr_family(
             out_pq = out_dir / f"{grp_slug}.parquet"
             silver_key = f"silver/v1/cvr_canonical/{grp_slug}.parquet"
             expected_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in grp_rows}
+            if only_stale:
+                expected_shas.update(
+                    _expected_clearballot_sidecar_shas_for_stale_check(
+                        out_pq, grp_rows, precinct_sidecars_by_dir
+                    )
+                )
             if only_stale and is_output_fresh(
                 out_pq,
                 expected_raw_shas=expected_shas,
@@ -1984,6 +2229,7 @@ def run_cvr_family(
             grp_excl_shas: dict[str, str] = {}
             grp_excl_reasons: dict[str, str] = {}
             grp_remaps: list[RemapDirective] = []
+            grp_cb_sidecar_shas: dict[str, str] = {}
 
             def _load_sibling_r2_dominion_manifests(
                 cvr_rk: str,
@@ -2035,27 +2281,16 @@ def run_cvr_family(
 
             def _load_sibling_clearballot_precincts(
                 cvr_rk: str,
-            ) -> dict[str, tuple[str, str]]:
+            ) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
                 if "/" not in cvr_rk:
-                    return {}
+                    return {}, {}
                 parent_dir = cvr_rk.rsplit("/", 1)[0]
                 dir_rows = precinct_sidecars_by_dir.get(parent_dir)
                 if not dir_rows:
-                    return {}
-                cvr_prefix = _clearballot_county_prefix(cvr_rk)
-                matched_rows = [
-                    mrow
-                    for mrow in dir_rows
-                    if (
-                        not _clearballot_county_prefix(str(mrow["r2_key"]))
-                        or (
-                            cvr_prefix
-                            and _clearballot_county_prefix(str(mrow["r2_key"])) == cvr_prefix
-                        )
-                    )
-                ]
+                    return {}, {}
+                matched_rows = _select_matching_clearballot_sidecar_rows(cvr_rk, dir_rows)
                 if not matched_rows:
-                    return {}
+                    return {}, {}
                 cache_key = (
                     f"{parent_dir}|{','.join(sorted(str(r['r2_key']) for r in matched_rows))}"
                 )
@@ -2064,12 +2299,13 @@ def run_cvr_family(
                     if cached is not None:
                         return cached
                     merged_lookup: dict[str, tuple[str, str]] = {}
+                    conflicted_keys: set[str] = set()
+                    parsed_sidecars: list[tuple[str, str, dict[str, tuple[str, str]]]] = []
                     with tempfile.TemporaryDirectory(dir=tmp_root, prefix="cb_precincts_") as pdir:
                         pdir_p = Path(pdir)
-                        for p_idx, mrow in enumerate(
-                            sorted(matched_rows, key=lambda r: str(r["r2_key"]))
-                        ):
+                        for p_idx, mrow in enumerate(matched_rows):
                             mrk = str(mrow["r2_key"])
+                            msha = str(mrow.get("sha256") or "")
                             p_dest = pdir_p / f"p_{p_idx}.csv.gz"
                             try:
                                 _fetch_or_reuse_raw(
@@ -2080,26 +2316,49 @@ def run_cvr_family(
                                     eavs_data_dir=eavs_data_dir,
                                     corpora_root=corpora_root,
                                 )
-                                parsed = load_clearballot_precincts_csv(p_dest.read_bytes())
-                                merged_lookup.update(parsed)
+                                raw_sc = p_dest.read_bytes()
+                                if not msha:
+                                    msha = hashlib.sha256(raw_sc).hexdigest()
+                                parsed = load_clearballot_precincts_csv(raw_sc)
+                                if parsed:
+                                    parsed_sidecars.append((mrk, msha, parsed))
                             except Exception:
                                 continue
-                    sib_precinct_cache[cache_key] = merged_lookup
-                    return merged_lookup
+                    for _, _, parsed in parsed_sidecars:
+                        for k, val in parsed.items():
+                            if k in conflicted_keys:
+                                continue
+                            existing = merged_lookup.get(k)
+                            if existing is None:
+                                merged_lookup[k] = val
+                            elif existing != val:
+                                merged_lookup.pop(k, None)
+                                conflicted_keys.add(k)
+                    used_sidecars = {
+                        mrk: msha
+                        for mrk, msha, parsed in parsed_sidecars
+                        if any(k in merged_lookup for k in parsed)
+                    }
+                    result = (merged_lookup, used_sidecars)
+                    sib_precinct_cache[cache_key] = result
+                    return result
 
             def _process_one_cvr(
                 item: tuple[int, dict[str, Any]],
-            ) -> tuple[str, str, pd.DataFrame | None, str, RemapDirective | None]:
+            ) -> tuple[str, str, pd.DataFrame | None, str, RemapDirective | None, dict[str, str]]:
                 f_idx, row = item
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
                 if _is_superseded_skip(rk):
-                    return rk, sha, None, "superseded_skip", None
+                    return rk, sha, None, "superseded_skip", None, {}
                 if is_dominion_manifest_or_config_key(rk):
-                    return rk, sha, None, "dominion_manifest_sidecar", None
+                    return rk, sha, None, "dominion_manifest_sidecar", None, {}
                 if is_clearballot_sidecar_member(rk):
-                    return rk, sha, None, "clearballot_sidecar_lookup", None
+                    return rk, sha, None, "clearballot_sidecar_lookup", None, {}
                 _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+                eff_q_reason, eff_extra_q = _effective_cvr_quarantine_args(
+                    rk, row, extra_quarantine, remap_dir
+                )
                 remap_jur, remap_cycle = _remapped_jurisdiction_and_cycle(remap_dir)
                 trust = str(row.get("source_trust") or "unverified_third_party_mirror")
                 vhint = str(row.get("vendor_hint") or "")
@@ -2144,46 +2403,19 @@ def run_cvr_family(
                     ):
                         # Re-sniff downloaded ZIP contents rather than trusting stale vendor_hint.
                         vfmt = sniff_cvr_zip_vendor_format(raw_bytes)
-                        try:
-                            df = aggregate_cvr_zip_bytes(
-                                raw_bytes,
-                                source_r2_key=rk,
-                                vendor_format=vfmt,
-                                source_sha256=sha,
-                                source_trust=trust,
-                                jurisdiction_name=remap_jur,
-                                election_label=remap_cycle,
-                                license_class=str(
-                                    row.get("license_class") or "open_academic_civic"
-                                ),
-                                quarantine_reason=""
-                                if remap_dir is not None
-                                else str(row.get("quarantine_reason") or ""),
-                                extra_quarantine_keys=extra_quarantine,
-                                enforce_license_gate=enforce_license_gate,
-                            )
-                        except ValueError as exc:
-                            if remap_dir is not None and "Refusing quarantined mirror key" in str(
-                                exc
-                            ):
-                                df = aggregate_cvr_zip_bytes(
-                                    raw_bytes,
-                                    source_r2_key=rk,
-                                    vendor_format=vfmt,
-                                    source_sha256=sha,
-                                    source_trust=trust,
-                                    jurisdiction_name=remap_jur,
-                                    election_label=remap_cycle,
-                                    license_class=str(
-                                        row.get("license_class") or "open_academic_civic"
-                                    ),
-                                    quarantine_reason="",
-                                    extra_quarantine_keys=extra_quarantine,
-                                    enforce_license_gate=enforce_license_gate,
-                                    _depth=1,
-                                )
-                            else:
-                                raise
+                        df = aggregate_cvr_zip_bytes(
+                            raw_bytes,
+                            source_r2_key=rk,
+                            vendor_format=vfmt,
+                            source_sha256=sha,
+                            source_trust=trust,
+                            jurisdiction_name=remap_jur,
+                            election_label=remap_cycle,
+                            license_class=str(row.get("license_class") or "open_academic_civic"),
+                            quarantine_reason=eff_q_reason,
+                            extra_quarantine_keys=eff_extra_q,
+                            enforce_license_gate=enforce_license_gate,
+                        )
                     elif fmt == "parquet" or head4 == b"PAR1" or rk_low.endswith(".parquet"):
                         pq_df = pd.read_parquet(raw_path)
                         if all(c in pq_df.columns for c in CVR_CANONICAL_COLUMNS):
@@ -2192,10 +2424,10 @@ def run_cvr_family(
                             csv_buf = pq_df.astype(str).to_csv(index=False)
                             pq_lines = csv_buf.splitlines(keepends=True)
                             if is_non_cvr_summary_or_log_csv(pq_lines):
-                                return rk, sha, None, "non_cvr_summary_or_log", None
+                                return rk, sha, None, "non_cvr_summary_or_log", None, {}
                             vfmt, pq_delim = sniff_cvr_format_from_lines(pq_lines, r2_key=rk)
                             if vfmt == "non_cvr_summary":
-                                return rk, sha, None, "non_cvr_summary_or_log", None
+                                return rk, sha, None, "non_cvr_summary_or_log", None, {}
                             df = aggregate_cvr_delimited_lines(
                                 pq_lines,
                                 source_r2_key=rk,
@@ -2204,7 +2436,7 @@ def run_cvr_family(
                                 delimiter=pq_delim,
                             )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
-                        return rk, sha, None, "tar_cvr_deferred", None
+                        return rk, sha, None, "tar_cvr_deferred", None, {}
                     elif (
                         vhint == "dominion_json_cvr"
                         or fmt == "json"
@@ -2239,12 +2471,12 @@ def run_cvr_family(
                         )
                         lines = text.splitlines(keepends=True)
                         if is_non_cvr_summary_or_log_csv(lines):
-                            return rk, sha, None, "non_cvr_summary_or_log", None
+                            return rk, sha, None, "non_cvr_summary_or_log", None, {}
                         # Re-sniff CVR headers at intake time rather than trusting stale metadata.
                         vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=rk)
                         delim = str(row.get("delimiter") or "") or sniff_delim
                         if vfmt == "non_cvr_summary":
-                            return rk, sha, None, "non_cvr_summary_or_log", None
+                            return rk, sha, None, "non_cvr_summary_or_log", None, {}
                         if vfmt == "dominion_csv_4row":
                             df = aggregate_dominion_4row_csv(
                                 lines,
@@ -2262,21 +2494,37 @@ def run_cvr_family(
                                 delimiter=delim,
                             )
                 except Exception as exc:
-                    return rk, sha, None, f"parse_err:{str(exc)[:90]}", None
+                    return rk, sha, None, f"parse_err:{str(exc)[:90]}", None, {}
                 finally:
                     raw_path.unlink(missing_ok=True)
                 if df.empty:
-                    return rk, sha, None, "empty_cvr", None
-                cb_precincts = _load_sibling_clearballot_precincts(rk)
-                if cb_precincts:
-                    df = apply_clearballot_precinct_crosswalk(df, cb_precincts)
+                    return rk, sha, None, "empty_cvr", None, {}
+                used_cb_sidecars: dict[str, str] = {}
+                if "vendor_format" in df.columns:
+                    cb_mask = (
+                        df["vendor_format"]
+                        .fillna("")
+                        .astype(str)
+                        .str.lower()
+                        .str.contains("clearballot", regex=False)
+                    )
+                    if bool(cb_mask.any()):
+                        cb_precincts, used_cb_sidecars = _load_sibling_clearballot_precincts(rk)
+                        if cb_precincts:
+                            if bool(cb_mask.all()):
+                                df = apply_clearballot_precinct_crosswalk(df, cb_precincts)
+                            else:
+                                cb_repaired = apply_clearballot_precinct_crosswalk(
+                                    df.loc[cb_mask], cb_precincts
+                                )
+                                df = pd.concat([df.loc[~cb_mask], cb_repaired], ignore_index=True)
                 if remap_dir is not None:
                     df = df.copy()
                     if remap_jur:
                         df["jurisdiction_name"] = remap_jur
                     if remap_cycle:
                         df["election_label"] = remap_cycle
-                return rk, sha, df, "", remap_dir
+                return rk, sha, df, "", remap_dir, used_cb_sidecars
 
             cvr_workers = min(4, max(1, len(grp_rows)))
             if cvr_workers == 1:
@@ -2288,7 +2536,9 @@ def run_cvr_family(
                     for fut in as_completed(futs):
                         results_iter.append(fut.result())
 
-            for rk, sha, df, skip_reason, remap_dir in sorted(results_iter, key=lambda x: x[0]):
+            for rk, sha, df, skip_reason, remap_dir, used_cb_sc in sorted(
+                results_iter, key=lambda x: x[0]
+            ):
                 if df is None:
                     skipped.append({"r2_key": rk, "reason": skip_reason})
                     _record_excluded_input(
@@ -2303,6 +2553,9 @@ def run_cvr_family(
                 frames.append(df)
                 grp_keys.append(rk)
                 grp_shas[rk] = sha
+                for sc_key, sc_sha in used_cb_sc.items():
+                    grp_cb_sidecar_shas[sc_key] = sc_sha
+                    grp_shas[sc_key] = sc_sha
 
             if not frames:
                 continue
@@ -2319,17 +2572,23 @@ def run_cvr_family(
                 "total_votes_aggregated": int(combined["votes"].sum()),
                 "vendor_formats": sorted(set(combined["vendor_format"].astype(str))),
             }
+            if grp_cb_sidecar_shas:
+                cvr_extra_meta["clearballot_precinct_sidecar_keys"] = sorted(grp_cb_sidecar_shas)
+                cvr_extra_meta["clearballot_precinct_sidecar_sha256s"] = dict(
+                    sorted(grp_cb_sidecar_shas.items())
+                )
             cvr_extra_meta.update(_collect_remap_extra_meta(grp_remaps))
             out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{grp_slug}.parquet"
             silver_key = f"silver/v1/cvr_canonical/{grp_slug}.parquet"
+            all_source_keys = list(dict.fromkeys([*grp_keys, *sorted(grp_cb_sidecar_shas)]))
             pq_path, rec_path = write_silver_parquet(
                 combined,
                 out_pq,
                 expected_columns=CVR_CANONICAL_COLUMNS,
                 arrow_schema=CVR_CANONICAL_ARROW_SCHEMA,
-                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in grp_keys[:200]],
+                source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{k}" for k in all_source_keys[:200]],
                 entity_grain="voter_aggregate",
                 raw_sha256=grp_shas,
                 excluded_input_sha256=cvr_excl_shas,
