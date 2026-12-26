@@ -60,7 +60,7 @@ def broken_rules(folder: Path, change: str = "", answer: tuple | None = None) ->
     report = evaluate_catalog_quality(
         {"datasets": datasets}, parquet_map=files, include_join_metrics=False
     )
-    assert report["rules_checked"] == 9 and not report["unmapped_count"]
+    assert report["rules_checked"] == 10 and not report["unmapped_count"]
     return {f"{v['alias']}.{v['rule_id']}": v["observed"] for v in report["violations"]}
 
 
@@ -98,6 +98,22 @@ ONE = "WHERE eavs_row_id = '010032014'"
             """INSERT INTO survey_counts VALUES ('0100399992014', 2014, 'AL', 'DAPHNE', 9, 5);
             INSERT INTO survey_place_codes VALUES ('0100399992014', 'AL_NAME_DAPHNE', NULL)""",
             "every_row_in_a_county",
+        ),
+        # A town in the surveys of 2012 and 2016, but not in the one between.
+        (
+            """INSERT INTO survey_counts VALUES ('01003999992012', 2012, 'AL', 'DAPHNE', 9, 5),
+              ('01003999992016', 2016, 'AL', 'DAPHNE', 9, 5);
+            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003'
+              FROM survey_counts WHERE office_name = 'DAPHNE'""",
+            "every_office",
+        ),
+        # A town that the newest survey lost.
+        (
+            """INSERT INTO survey_counts VALUES ('01003999992020', 2020, 'AL', 'DAPHNE', 9, 5),
+              ('01003999992022', 2022, 'AL', 'DAPHNE', 9, 5);
+            INSERT INTO survey_place_codes SELECT eavs_row_id, '0100399999', '01003'
+              FROM survey_counts WHERE office_name = 'DAPHNE'""",
+            "every_office",
         ),
     ],
 )
@@ -546,8 +562,11 @@ def test_a_row_that_was_filed_again_is_found():
     con = survey([{"place": "0100100100", **NUMBERS}, {"place": "0100100200", **NUMBERS}], [])
     con.execute(f"CREATE TABLE survey_copied_answers AS {COPIES}")
     assert wrong_rows(con, "survey_copied_answers") == []  # Two towns.
-    con.execute("""UPDATE survey_counts SET "Year" = 2022 WHERE eavs_row_id LIKE '%0100100200%';
-        UPDATE survey_place_codes SET place_id = '0100100100'""")
+    # One town, listed twice in a year or filed again two years later.
+    con.execute("UPDATE survey_place_codes SET place_id = '0100100100'")
+    con.execute(f"CREATE OR REPLACE TABLE survey_copied_answers AS {COPIES}")
+    assert [row[4] for row in wrong_rows(con, "survey_copied_answers")] == [2024]
+    con.execute("""UPDATE survey_counts SET "Year" = 2022 WHERE eavs_row_id LIKE '%0100100200%'""")
     con.execute(f"CREATE OR REPLACE TABLE survey_copied_answers AS {COPIES}")
     assert [row[4] for row in wrong_rows(con, "survey_copied_answers")] == [2022]
 

@@ -1,0 +1,145 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_broken_lists",
+  "version": "1.0.0",
+  "name": "Survey totals and parts that contradict each other in one office",
+  "status": "active",
+  "description": {
+    "purpose": "Each list of parts that can't go with its total: parts without a mark that make up exactly a total that is marked as wrong, ballots by way of sending that add up to more than all, and zeros where another answer of the office shows that there were some. In 2008 Pima County, Arizona, filed 0 military and overseas ballots counted, but 2,506 that came back.",
+    "limitations": "Counts below 20 are left out. Zeros for the parts are only listed where the office left no common question of the list blank, since a blank part can hold them all."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_broken_lists",
+      "name": "survey_broken_lists",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_broken_lists.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "lists_fit_their_total",
+          "description": "No list of parts contradicts its total without a correction. Where the numbers can be right, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, office_name, reading, question, parts, number, parts_added FROM ${object} WHERE NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One answer to the survey: one office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "reading",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Why the list is here: `parts_of_a_wrong_total`, `ways_above_all`, `zeros_for_parts` or `zero_counted`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The survey's own name for the total.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "parts",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The questions that make up the total, as a pattern. For `zero_counted`, the answers that show ballots.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The total as filed.",
+          "required": true
+        },
+        {
+          "name": "parts_added",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The sum of the parts, for `ways_above_all` without the marked ones. For `zero_counted`, the largest other answer that shows ballots; of military and overseas ballots that came back, the rejected ones are taken off.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the numbers can be right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

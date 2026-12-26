@@ -1,4 +1,4 @@
--- Two rows of the survey with the same answers: two places in one year, or one place in two years.
+-- Two rows of the survey with the same answers: two places in one year, one place in two years, or one place listed twice in a year.
 -- Small towns often share small numbers, so two places are compared only where each is a whole county.
 WITH answers AS (
   SELECT eavs_row_id, 'regist_tot' AS question, registered_voters AS number FROM survey_counts
@@ -38,6 +38,7 @@ shared AS (
   JOIN usable other ON other."State_Abbr" = one."State_Abbr" AND other.question = one.question AND other.number = one.number
   WHERE (other."Year" = one."Year" AND other.place_id > one.place_id AND length(one.place_id) = 5 AND length(other.place_id) = 5)
      OR (other."Year" < one."Year" AND other.place_id = one.place_id)
+     OR (other."Year" = one."Year" AND other.place_id = one.place_id AND other.eavs_row_id > one.eavs_row_id)
   GROUP BY one.eavs_row_id, other.eavs_row_id, one."Year", other."Year", one."State_Abbr", one.place_id, one.office_name, other.office_name, one.number
 )
 SELECT
