@@ -5,9 +5,17 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+import functools
 import re
 from typing import Any
 import urllib.parse
+
+from r2_silver_intake.intake.overrides import (
+    DEFAULT_OVERRIDES_PATH,
+    IntakeOverride,
+    load_intake_overrides,
+    match_intake_override,
+)
 
 ELECTION_YEAR_RE = re.compile(r"(?<!\d)(20(?:0\d|1\d|2\d|30))(?!\d)")
 VERSION_TOKEN_RE = re.compile(r"\b\d+(?:\.\d+){2,}\b")
@@ -585,10 +593,96 @@ def detect_cross_folder_sha_duplicates(
     return out
 
 
-def evaluate_mirror_batch(records: Sequence[MirrorFileInput]) -> list[MirrorIntakeVerdict]:
-    """Evaluate a batch of third-party mirror records with fail-closed L1 admission."""
+@dataclass(frozen=True)
+class RemapDirective:
+    """Declarative metadata remap admitting a unique-signal misfiled mirror artifact."""
+
+    r2_key: str
+    remap_state: str | None = None
+    remap_county: str | None = None
+    remap_cycle: str | None = None
+    remap_route: str | None = None
+    reason: str = ""
+    remapped_from_r2_key: str = ""
+
+
+@functools.lru_cache(maxsize=4)
+def _load_default_overrides_by_stat(
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+) -> tuple[IntakeOverride, ...]:
+    _ = (mtime_ns, size)
+    return load_intake_overrides(path_str)
+
+
+def _get_default_overrides() -> tuple[IntakeOverride, ...]:
+    if not DEFAULT_OVERRIDES_PATH.is_file():
+        return ()
+    st = DEFAULT_OVERRIDES_PATH.stat()
+    return _load_default_overrides_by_stat(str(DEFAULT_OVERRIDES_PATH), st.st_mtime_ns, st.st_size)
+
+
+def lookup_mirror_quarantine_or_remap(
+    r2_key: str,
+    *,
+    overrides: Sequence[IntakeOverride] | None = None,
+) -> tuple[tuple[str, str, str] | None, RemapDirective | None]:
+    """Resolve an R2 key to either a fail-closed quarantine entry or an audited S1 remap.
+
+    Manual review gates (``KNOWN_MANUAL_REVIEW_GATES``) ALWAYS fail closed and cannot be
+    bypassed by remaps. Otherwise, an explicit ``IntakeOverride`` carrying any ``remap_*``
+    field returns ``(None, RemapDirective(...))`` even when ``r2_key`` remains recorded in
+    ``KNOWN_MISLABELED_MIRROR_KEYS`` for historical lineage. Non-overridden mislabels and
+    cross-folder/unresolved duplicates continue returning ``(quarantine_tuple, None)``.
+    """
+    gate = lookup_known_mirror_entry(r2_key, KNOWN_MANUAL_REVIEW_GATES)
+    if gate is not None:
+        return (gate, None)
+
+    active_overrides = _get_default_overrides() if overrides is None else overrides
+    ov = match_intake_override(r2_key, active_overrides)
+    if ov is not None and any(
+        val is not None for val in (ov.remap_state, ov.remap_county, ov.remap_cycle, ov.remap_route)
+    ):
+        return (
+            None,
+            RemapDirective(
+                r2_key=r2_key,
+                remap_state=ov.remap_state,
+                remap_county=ov.remap_county,
+                remap_cycle=ov.remap_cycle,
+                remap_route=ov.remap_route,
+                reason=ov.reason,
+                remapped_from_r2_key=ov.match_r2_key or r2_key,
+            ),
+        )
+
+    known = lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+    if known is not None:
+        return (known, None)
+    return (None, None)
+
+
+def evaluate_mirror_batch(
+    records: Sequence[MirrorFileInput],
+    *,
+    overrides: Sequence[IntakeOverride] | None = None,
+    apply_remap_overrides: bool = False,
+) -> list[MirrorIntakeVerdict]:
+    """Evaluate a batch of third-party mirror records with fail-closed L1 admission.
+
+    When ``apply_remap_overrides=True`` or an explicit ``overrides`` sequence is provided,
+    unique-signal keys covered by a ``RemapDirective`` are admitted as ``REMAPPED_ADMIT_L1``
+    provided no PII, manual-gate, OCR, or cross-key duplicate checks fail, while all
+    unremapped duplicates remain fail-closed.
+    """
     by_key = {rec.r2_key: rec for rec in records}
     dup_map = detect_cross_folder_sha_duplicates(records)
+    use_remaps = apply_remap_overrides or (overrides is not None)
+    active_overrides: Sequence[IntakeOverride] | None = (
+        (_get_default_overrides() if overrides is None else overrides) if use_remaps else None
+    )
     verdicts: list[MirrorIntakeVerdict] = []
 
     for rec in records:
@@ -600,21 +694,47 @@ def evaluate_mirror_batch(records: Sequence[MirrorFileInput]) -> list[MirrorInta
         action = "allow_with_audit_note"
         admissible = True
 
-        known = lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
-        gate = lookup_known_mirror_entry(rec.r2_key, KNOWN_MANUAL_REVIEW_GATES)
-        state_folder = rec.state_folder.strip().upper()
-        url_state = _state_from_url(rec.source_url)
-        expected_year = rec.expected_year.strip()
-        is_cvr_path = "cvr" in rec.r2_key.lower()
+        remap_dir: RemapDirective | None = None
+        if use_remaps:
+            q_entry, remap_dir = lookup_mirror_quarantine_or_remap(
+                rec.r2_key, overrides=active_overrides
+            )
+            if q_entry is not None:
+                verdict, action, note = q_entry
+                reasons.append(note)
+                admissible = False
+        else:
+            known = lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+            gate = lookup_known_mirror_entry(rec.r2_key, KNOWN_MANUAL_REVIEW_GATES)
+            if known is not None:
+                verdict, action, note = known
+                reasons.append(note)
+                admissible = False
+            elif gate is not None:
+                verdict, action, note = gate
+                reasons.append(note)
+                admissible = False
 
-        if known is not None:
-            verdict, action, note = known
-            reasons.append(note)
-            admissible = False
-        elif gate is not None:
-            verdict, action, note = gate
-            reasons.append(note)
-            admissible = False
+        state_folder = (
+            (
+                remap_dir.remap_state
+                if (remap_dir is not None and remap_dir.remap_state)
+                else rec.state_folder
+            )
+            .strip()
+            .upper()
+        )
+        url_state = _state_from_url(rec.source_url)
+        if remap_dir is not None and remap_dir.remap_cycle:
+            cycle_years = extract_election_years(remap_dir.remap_cycle)
+            expected_year = cycle_years[0] if cycle_years else remap_dir.remap_cycle.strip()
+        else:
+            expected_year = rec.expected_year.strip()
+        is_cvr_path = (
+            (remap_dir.remap_route == "cvr_canonical")
+            if (remap_dir is not None and remap_dir.remap_route)
+            else ("cvr" in rec.r2_key.lower())
+        )
 
         if pii_flags:
             reasons.append(f"PII-risk archive members: {', '.join(pii_flags)}")
@@ -623,7 +743,12 @@ def evaluate_mirror_batch(records: Sequence[MirrorFileInput]) -> list[MirrorInta
                 action = "hold_visual_pii_review"
             admissible = False
 
-        if state_folder and url_state and url_state != state_folder:
+        if (
+            state_folder
+            and url_state
+            and url_state != state_folder
+            and not (remap_dir is not None and remap_dir.remap_state)
+        ):
             reasons.append(f"Source URL indicates state {url_state} but folder is {state_folder}.")
             if verdict in {"NEEDS_MANUAL_CHECK", "VERIFIED_MATCH"}:
                 verdict = "MISLABELED_STATE"
@@ -675,7 +800,11 @@ def evaluate_mirror_batch(records: Sequence[MirrorFileInput]) -> list[MirrorInta
                 action = "hold_for_ocr"
             admissible = False
 
-        if admissible and not reasons:
+        if admissible and remap_dir is not None:
+            verdict = "REMAPPED_ADMIT_L1"
+            action = "admit_l1_remapped"
+            reasons.append(f"Remapped from {remap_dir.remapped_from_r2_key}: {remap_dir.reason}")
+        elif admissible and not reasons:
             if expected_year and expected_year in detected_years:
                 verdict = "VERIFIED_MATCH"
                 action = "admit_l1"
@@ -732,12 +861,35 @@ def check_geo_state_consistency(
     jurisdiction_name: str,
     *,
     valid_states: frozenset[str],
+    remapped_state: str = "",
+    overrides: Sequence[IntakeOverride] | None = None,
 ) -> dict[str, str] | None:
-    """Detect archive/path state prefixes conflicting with reported US state jurisdiction."""
+    """Detect archive/path state prefixes conflicting with reported US state jurisdiction.
+
+    Honors an explicit ``remapped_state`` or an audited ``RemapDirective`` from
+    ``overrides.json`` so S1 remapped files (e.g., ``wy_rds_precinct_school_districts`` -> ``MN``,
+    ``Sauk__November2020_CVRs.zip`` -> ``TX``) validate against their true target state instead
+    of failing on their original misfiled path prefix.
+    """
     j_up = str(jurisdiction_name or "").strip().upper()
     rk_s = str(source_r2_key or "")
     if j_up not in valid_states:
         return None
+
+    eff_remap = str(remapped_state or "").strip().upper()
+    if not eff_remap:
+        _, remap_dir = lookup_mirror_quarantine_or_remap(rk_s, overrides=overrides)
+        if remap_dir is not None and remap_dir.remap_state:
+            eff_remap = remap_dir.remap_state.strip().upper()
+    if eff_remap:
+        if eff_remap == j_up:
+            return None
+        return {
+            "jurisdiction_name": j_up,
+            "expected_dir_state": eff_remap,
+            "source_r2_key": rk_s,
+        }
+
     dir_states = [
         seg.upper() for seg in rk_s.split("/")[:-1] if len(seg) == 2 and seg.upper() in valid_states
     ]

@@ -129,5 +129,106 @@
     "match_glob": "*loc_wi_dane_madison*districts_mapserver_3*",
     "format": "geojson_allow_null_geometries",
     "reason": "Madison WI school districts MapServer/3 upstream contains 8/72 null-geometry rows (OBJECTID 1025..1032) with Shape.STArea() == 0."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/tier4_serp_mo/cvr/mo_boone_cvr.csv.gz",
+    "remap_state": "MO",
+    "remap_county": "Greene",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: named mo_boone_cvr.csv.gz, content is Greene County, MO CVR (US Rep District 7, 31st Judicial Circuit)."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/dc/xyz.csv.gz",
+    "remap_state": "MO",
+    "remap_county": "Gasconade",
+    "remap_cycle": "2024P",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: filed under DC, content header is 2024 Gasconade Primary (MO); sibling dc/xyz_csv.csv.gz stays quarantined as duplicate."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__erie__cvr.csv.gz",
+    "remap_state": "PA",
+    "remap_county": "Erie",
+    "remap_cycle": "2020G",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: labeled 2026, header is Erie General Election 2020."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/pa/2026__lycoming__cvr.csv.gz",
+    "remap_state": "PA",
+    "remap_county": "Lycoming",
+    "remap_cycle": "2020G",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: labeled 2026, header is Lycoming November 3, 2020 General Election."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/mclean_not_including_city_of_bloomington__McLean_IL_2022_Primary.csv.gz",
+    "remap_state": "IL",
+    "remap_county": "McLean",
+    "remap_cycle": "2022P",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: filed under CA 2022_primaries, content is McLean County, IL June 28, 2022 General Primary CVR."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Sauk__November2020_CVRs.zip",
+    "remap_state": "TX",
+    "remap_county": "Taylor",
+    "remap_cycle": "2020G",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: filed under WI Sauk, content is Taylor County, TX November 2020 CVR."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/mi/Oakland-CVRExport-7-5-2022_09-27-25_AM.zip",
+    "remap_state": "CA",
+    "remap_county": "Statewide",
+    "remap_cycle": "2021",
+    "remap_route": "cvr_canonical",
+    "reason": "S1 unique-signal remap: filed under MI Oakland, content is CA 2021 Recall election CVR."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/tier4_serp_wy/wy_rds_precinct_school_districts.geojson.gz",
+    "remap_state": "MN",
+    "remap_county": "Statewide",
+    "remap_route": "geojson",
+    "reason": "S1 unique-signal remap: filed under WY, content is Minnesota school districts (Braham ISD 314 and neighboring MN districts)."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/tier14_greedy_wave5/aud_MO/57de30_MST-2026-Post-Election-Audit-Report.pdf",
+    "remap_state": "FL",
+    "remap_county": "Clay",
+    "remap_cycle": "2026",
+    "remap_route": "pdf_report",
+    "reason": "S1 unique-signal remap: filed under aud_MO, OCR text is Clay County, FL Form DS-DE 107 Voting System Post-Election Audit Report (04/14/2026)."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/tier4_serp_in/cvr/in_carroll_2022_cvr.pdf",
+    "remap_state": "IN",
+    "remap_county": "Carroll",
+    "remap_cycle": "2020",
+    "remap_route": "pdf_report",
+    "reason": "S1 unique-signal remap: labeled 2022 CVR, content is Carroll County, IN 2020 General Election official results summary PDF."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/tier4_serp_ar/cvr_mirror/ar_faulkner_2020_manifest.csv",
+    "remap_state": "AR",
+    "remap_county": "Faulkner",
+    "remap_cycle": "2020",
+    "remap_route": "tabular",
+    "reason": "S1 crosswalk remap: Faulkner County, AR 2020 ballot manifest CSV mixed into CVR folder; route as tabular crosswalk."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/local_browser_harvest/or_socrata/or_8h6y_5uec.csv",
+    "format": "superseded_skip",
+    "reason": "Superseded 50,000-row Socrata cap; tier1_or/or_socrata_8h6y-5uec.csv.gz holds 93,258 rows."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/vivid_2026_ballot_and_turnout.json",
+    "format": "superseded_skip",
+    "reason": "Nested JSON wrappers 100% superseded by flat CSVs nv_2026_general_daily_turnout_by_county.csv & nv_2026_general_mail_cure_by_county.csv."
+  },
+  {
+    "match_r2_key": "raw/fetched-tier-bc/local_browser_harvest/nv_vivid/turnout-seed.json",
+    "format": "superseded_skip",
+    "reason": "Nested JSON wrappers 100% superseded by flat CSVs nv_2026_general_daily_turnout_by_county.csv & nv_2026_general_mail_cure_by_county.csv."
   }
 ]

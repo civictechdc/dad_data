@@ -26,6 +26,10 @@ _ALLOWED_ENTRY_KEYS: frozenset[str] = frozenset(
         "fixed_widths",
         "json_record_path",
         "bad_rows_allowed",
+        "remap_state",
+        "remap_county",
+        "remap_cycle",
+        "remap_route",
         "reason",
     }
 )
@@ -47,19 +51,23 @@ class IntakeOverride:
     fixed_widths: tuple[tuple[str, int, int], ...] | None = None
     json_record_path: tuple[str, ...] | None = None
     bad_rows_allowed: int = 0
+    remap_state: str | None = None
+    remap_county: str | None = None
+    remap_cycle: str | None = None
+    remap_route: str | None = None
 
     def __post_init__(self) -> None:
         if self.sheet_roles is not None and not isinstance(self.sheet_roles, MappingProxyType):
             object.__setattr__(self, "sheet_roles", MappingProxyType(dict(self.sheet_roles)))
 
 
-def _opt_str(raw: Mapping[str, Any], key: str, idx: int) -> str | None:
+def _opt_str(raw: Mapping[str, Any], key: str, idx: int, *, strip: bool = False) -> str | None:
     val = raw.get(key)
     if val is None:
         return None
     if not isinstance(val, str) or not val.strip():
         raise ValueError(f"override[{idx}].{key} must be a non-empty string.")
-    return val
+    return val.strip() if strip else val
 
 
 def _parse_entry(raw: Any, idx: int) -> IntakeOverride:
@@ -170,6 +178,10 @@ def _parse_entry(raw: Any, idx: int) -> IntakeOverride:
         fixed_widths=fixed_widths,
         json_record_path=json_record_path,
         bad_rows_allowed=bad_rows_allowed,
+        remap_state=_opt_str(raw, "remap_state", idx, strip=True),
+        remap_county=_opt_str(raw, "remap_county", idx, strip=True),
+        remap_cycle=_opt_str(raw, "remap_cycle", idx, strip=True),
+        remap_route=_opt_str(raw, "remap_route", idx, strip=True),
     )
 
 
