@@ -594,7 +594,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
-    for table in ("usable_numbers", "lone_zeros", "unusual_states"):
+    for table in ("usable_numbers", "lone_zeros", "far_numbers", "unusual_states"):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
     listed = con.sql(f"""
         SELECT number_id, number, usual_number, other_surveys, reason, evidence
