@@ -86,21 +86,6 @@ const COUNT_COLUMNS: Record<HeldCount, string[]> = {
   provisional: ['prov_rej'],
 };
 
-/** The wider counts that a note names in place of each narrow one. */
-const PART_OF: Partial<Record<HeldCount, HeldCount[]>> = {
-  active: ['registered'],
-  removed_not_voting: ['removed'],
-  election_day: ['ballots'],
-  early_voting: ['ballots'],
-  mail_sent: ['mail'],
-  mail_returned: ['mail'],
-  mail_rejected: ['mail'],
-  polling_places: ['polling'],
-  poll_workers: ['polling', 'ballots'],
-  drop_boxes: ['polling'],
-  provisional: ['polling'],
-};
-
 /** A pattern is one column, or the start of several with a star after it. */
 const covers = (pattern: string, column: string) => (pattern.endsWith('*') ? column.startsWith(pattern.slice(0, -1)) : pattern === column);
 
@@ -109,8 +94,6 @@ function countsIn(patterns: string[]): HeldCount[] {
     COUNT_COLUMNS[count].every((column) => patterns.some((pattern) => covers(pattern, column))),
   );
 }
-
-const widest = (counts: HeldCount[]) => counts.filter((count) => !PART_OF[count]?.some((wider) => counts.includes(wider)));
 
 /** The table has one line per place. Lines for one error that hold back the same counts belong together. */
 function readRules(): HeldBackRule[] {
@@ -205,25 +188,18 @@ const MARKED = `marked “${INCONSISTENT.toLowerCase()}”`;
 export type FiledLookup = (kinds: readonly HeldCount[]) => FiledCounts;
 
 const isGroup = (count: HeldCount) => COUNT_COLUMNS[count].length > 1;
-const partsOf = (group: HeldCount) => COUNT_COLUMNS[group].map((column) => (Object.keys(COUNT_COLUMNS) as HeldCount[]).find((c) => !isGroup(c) && COUNT_COLUMNS[c][0] === column)!);
 
-/** What the page does with the wrong counts: it shows the ones that the file has, with a mark. */
+/** What the page does with the wrong counts: it shows the ones that the file has, with a mark. It names each one that the box lists. */
 function shownAsFiled(all: HeldCount[], filed: FiledCounts | undefined): string {
-  const has = (count: HeldCount): boolean => !filed || (isGroup(count) ? partsOf(count).every(has) : filed[count] !== undefined);
-  const blank = all.filter((count) => !isGroup(count) && !has(count));
+  const single = (Object.keys(COUNT_COLUMNS) as HeldCount[]).filter((count) => all.includes(count) && !isGroup(count));
+  const has = (count: HeldCount) => !filed || filed[count] !== undefined;
+  const [shown, blank] = [single.filter(has), single.filter((count) => !has(count))];
+  const names = (counts: HeldCount[]) => listOf(counts.map((c) => COUNT_WORDS[c]));
+  const many = shown.length > 1;
   return [
-    countsShown(all.filter(has)),
-    blank.length ? `The file has no usable number of ${listOf(widest(blank).map((c) => COUNT_WORDS[c]))}.` : '',
+    shown.length ? `We show its count${many ? 's' : ''} of ${names(shown)}, ${MARKED}, and don't work out any rate from ${many ? 'them' : 'it'}.` : '',
+    blank.length ? `The file has no usable number of ${names(blank)}.` : '',
   ].filter(Boolean).join(' ');
-}
-
-function countsShown(all: HeldCount[]): string {
-  const counts = widest(all);
-  if (!counts.length) return '';
-  const what = listOf(counts.map((c) => COUNT_WORDS[c]));
-  return counts.length === 1
-    ? `We show its count of ${what}, ${MARKED}, and don't work out any rate from it.`
-    : `We show its counts of ${what}, ${MARKED}, and don't work out any rate from them.`;
 }
 
 const HELD_BY_YEAR = new Map<string, HeldBackRule[]>();

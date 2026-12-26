@@ -33,7 +33,9 @@ export function filesNamed(reference: string): ComparedFile[] {
       const url = ADDRESS.exec(part)?.[0] ?? null;
       // Official results can come from someone else's page. The link says whose.
       const name = part.replace(ADDRESS, '').replace(/ as listed at\s*$/, () => `, as listed on ${new URL(url!).hostname}`).replace(/,?\s*$/, '');
-      return { name: name || new URL(url!).hostname, url, copy: null, rows: [] };
+      const host = url && new URL(url).hostname;
+      const whose = host?.endsWith('wikipedia.org') && !/wikipedia/i.test(name) ? `${name}, as listed on ${host}` : name;
+      return { name: whose || new URL(url!).hostname, url, copy: null, rows: [] };
     });
 }
 
