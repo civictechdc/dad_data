@@ -48,6 +48,7 @@ from r2_silver_intake.cli._runner_common import (
     parse_clusters_arg,
     read_delimited_text_checked,
     redact_error,
+    resolve_override,
     sniff_cvr_format_from_lines,
     sniff_cvr_zip_vendor_format,
 )
@@ -70,11 +71,13 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_ess_xlsx_cvr,
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
+    apply_clearballot_precinct_crosswalk,
     assert_cvr_source_allowed,
     decode_text_bytes,
     is_clearballot_sidecar_member,
     is_dominion_manifest_or_config_key,
     is_non_cvr_summary_or_log_csv,
+    load_clearballot_precincts_csv,
     load_dominion_manifest_bundle_from_mapping,
 )
 from r2_silver_intake.intake.adapters.enr import (
@@ -90,7 +93,9 @@ from r2_silver_intake.intake.adapters.enr import (
 from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
+    deduplicate_gis_features,
     parse_geojson_features,
+    parse_geopackage_features,
     validate_state_bbox,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
@@ -104,23 +109,34 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     drop_subtotal_rows,
+    is_crystal_reports_precinct_workbook,
     is_rla_audit_report,
+    normalize_empty_strings_to_null,
+    parse_crystal_reports_precinct_workbook,
+    parse_fvap_evag_xml_bytes,
+    read_csv_bytes_strict,
     read_excel_workbook_calamine,
     stream_tar_csv_bundle,
     strip_rla_ballot_serial_cols,
     unwrap_dataframe_formula_literals,
 )
-from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.oracle import (
+    RemapDirective,
+    lookup_mirror_quarantine_or_remap,
+)
 from r2_silver_intake.intake.pii_policy import (
     PRIVATE_RESTRICTED_LICENSE,
     check_catalog_record_pii_gate,
     classify_pii_columns,
+    is_license_restricted,
+    is_path_hard_blocked,
     normalize_policy_col_name,
     sanitize_dataframe_for_silver,
 )
 from r2_silver_intake.intake.registry import (
     canonical_header_sig,
     normalize_col_name,
+    should_suppress_remap_route,
 )
 from r2_silver_intake.intake.schema_probe import (
     MIN_INTAKE_FREE_DISK_GIB,
@@ -290,7 +306,13 @@ _MULTI_STATE_TIER_SEG_RE = re.compile(r"^tier\d+[a-z]?_", re.IGNORECASE)
 
 
 def _infer_state_abbr(r2_key: str) -> str:
-    """Infer 2-letter US state/territory code without multi-state tier folder collisions."""
+    """Infer 2-letter US state/territory code honoring S1 remaps before path heuristics."""
+    _, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
+    if remap_dir is not None and remap_dir.remap_state:
+        st = remap_dir.remap_state.strip().upper()
+        if st in _STATE_ABBR_SET:
+            return st
+
     path_segs = [s for s in r2_key.split("/") if s]
     if not path_segs:
         return ""
@@ -321,6 +343,154 @@ def _infer_state_abbr(r2_key: str) -> str:
         if sub_matches:
             return sub_matches[0]
     return ""
+
+
+def _is_superseded_skip(r2_key: str) -> bool:
+    """Return True when declarative ``overrides.json`` marks ``r2_key`` as ``superseded_skip``."""
+    ov = resolve_override(r2_key)
+    return ov is not None and (ov.format or "").strip().lower() == "superseded_skip"
+
+
+def _remapped_jurisdiction_and_cycle(
+    remap_dir: RemapDirective | None,
+) -> tuple[str, str]:
+    """Build canonical ``(jurisdiction_name, election_label)`` overrides from ``RemapDirective``."""
+    if remap_dir is None:
+        return "", ""
+    state = (remap_dir.remap_state or "").strip().upper()
+    county = (remap_dir.remap_county or "").strip()
+    cycle = (remap_dir.remap_cycle or "").strip()
+    if county and state:
+        jur = f"{county}, {state}"
+    elif state:
+        jur = state
+    else:
+        jur = county
+    return jur, cycle
+
+
+def _collect_remap_extra_meta(remaps: Sequence[RemapDirective]) -> dict[str, Any]:
+    """Build Gate-2-compliant ``remapped_from_r2_key`` and ``remap_reason`` receipt metadata."""
+    deduped: dict[str, RemapDirective] = {}
+    for item in remaps:
+        key = item.remapped_from_r2_key or item.r2_key
+        if key:
+            deduped[key] = item
+    if not deduped:
+        return {}
+    ordered = [deduped[k] for k in sorted(deduped)]
+    entries: list[dict[str, Any]] = []
+    for item in ordered:
+        src_key = item.remapped_from_r2_key or item.r2_key
+        reason = (item.reason or "").strip() or f"S1 override remap for {src_key}"
+        entry: dict[str, Any] = {
+            "r2_key": item.r2_key,
+            "remapped_from_r2_key": src_key,
+            "remap_reason": reason,
+        }
+        if item.remap_state:
+            entry["remap_state"] = item.remap_state
+        if item.remap_county:
+            entry["remap_county"] = item.remap_county
+        if item.remap_cycle:
+            entry["remap_cycle"] = item.remap_cycle
+        if item.remap_route:
+            entry["remap_route"] = item.remap_route
+        entries.append(entry)
+    if len(entries) == 1:
+        only = entries[0]
+        meta: dict[str, Any] = {
+            "remapped_from_r2_key": only["remapped_from_r2_key"],
+            "remap_reason": only["remap_reason"],
+            "remapped_inputs": entries,
+        }
+        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
+            if k in only:
+                meta[k] = only[k]
+        return meta
+    return {
+        "remapped_from_r2_key": "; ".join(e["remapped_from_r2_key"] for e in entries),
+        "remap_reason": "; ".join(
+            f"{e['remapped_from_r2_key']}: {e['remap_reason']}" for e in entries
+        ),
+        "remapped_inputs": entries,
+    }
+
+
+def _is_geopackage_row(row: Mapping[str, Any], raw_head: bytes = b"") -> bool:
+    """Detect GeoPackage (``.gpkg`` / ``.gpkg.gz``) inputs via catalog metadata or magic bytes."""
+    rk_low = str(row.get("r2_key") or "").lower()
+    fmt = str(row.get("detected_format") or "").strip().lower()
+    vhint = str(row.get("vendor_hint") or "").strip().lower()
+    if fmt == "gpkg" or vhint == "geopackage" or rk_low.endswith((".gpkg", ".gpkg.gz")):
+        return True
+    return (
+        len(raw_head) >= 72
+        and raw_head[:16] == b"SQLite format 3\x00"
+        and raw_head[68:72] == b"GPKG"
+    )
+
+
+def _is_fvap_evag_xml_row(row: Mapping[str, Any]) -> bool:
+    """Detect FVAP EVAG XML inputs routed into the tabular family."""
+    rk_low = str(row.get("r2_key") or "").lower()
+    fmt = str(row.get("detected_format") or "").strip().lower()
+    vhint = str(row.get("vendor_hint") or "").strip().lower()
+    return vhint == "fvap_evag_xml" or fmt == "xml" or rk_low.endswith((".xml", ".xml.gz"))
+
+
+def sanitize_geojson_properties_for_public(
+    df: pd.DataFrame,
+    *,
+    r2_key: str,
+    license_class: str = "",
+    source_group: str = "",
+    enforce_license_gate: bool = True,
+) -> tuple[pd.DataFrame | None, str]:
+    """Enforce public PII column policy on ``properties_json`` for GeoJSON & GeoPackage frames."""
+    if df.empty or "properties_json" not in df.columns:
+        return df, ""
+    prop_keys_set: set[str] = set()
+    for pj in df["properties_json"].dropna():
+        try:
+            pobj = json.loads(pj)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(pobj, dict):
+            prop_keys_set.update(str(k) for k in pobj.keys())
+    geo_policy = classify_pii_columns(
+        sorted(prop_keys_set),
+        r2_key=r2_key,
+        license_class=license_class,
+        source_group=source_group,
+        enforce_license_gate=enforce_license_gate,
+    )
+    if not geo_policy["admissible"]:
+        return None, f"pii_col_gate:{geo_policy['reason']}"
+    drop_raw = {str(c) for c in (geo_policy.get("drop_cols") or ())}
+    if not drop_raw:
+        return df, ""
+    drop_norm = {normalize_policy_col_name(c) for c in drop_raw}
+
+    def _strip_geo_drop_cols(pj_val: Any) -> Any:
+        if not isinstance(pj_val, str) or not pj_val:
+            return pj_val
+        try:
+            pobj = json.loads(pj_val)
+        except json.JSONDecodeError:
+            return pj_val
+        if not isinstance(pobj, dict):
+            return pj_val
+        cleaned = {
+            k: v
+            for k, v in pobj.items()
+            if str(k) not in drop_raw and normalize_policy_col_name(k) not in drop_norm
+        }
+        return json.dumps(cleaned, sort_keys=True)
+
+    out = df.copy()
+    out["properties_json"] = out["properties_json"].map(_strip_geo_drop_cols)
+    return out, ""
 
 
 def _gunzip_if_needed(raw: bytes) -> bytes:
@@ -364,21 +534,26 @@ def _is_row_admissible(
     rk = str(row.get("r2_key") or "")
     route = str(row.get("route") or "")
     q_reason = str(row.get("quarantine_reason") or "")
-    if rk in KNOWN_MISLABELED_MIRROR_KEYS:
-        return False, KNOWN_MISLABELED_MIRROR_KEYS[rk][0]
-    if rk in KNOWN_MANUAL_REVIEW_GATES:
-        return False, KNOWN_MANUAL_REVIEW_GATES[rk][0]
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    if q_entry is not None:
+        return False, q_entry[0]
     if rk in extra_quarantine:
-        return False, extra_quarantine[rk]
+        ext_q = str(extra_quarantine[rk])
+        if remap_dir is None or "pii" in ext_q.lower() or "ocr" in ext_q.lower():
+            return False, ext_q
     pii_ok, pii_reason = check_catalog_record_pii_gate(
         row, enforce_license_gate=enforce_license_gate
     )
     if not pii_ok:
         return False, pii_reason
-    if route.startswith(("skip_", "quarantine_")) or route == "pdf_needs_ocr":
+    if route == "pdf_needs_ocr" or route.startswith("skip_"):
+        return False, route
+    if route.startswith("quarantine_") and (remap_dir is None or "pii" in route.lower()):
         return False, route
     if q_reason:
-        return False, q_reason
+        ql = q_reason.lower()
+        if remap_dir is None or any(tok in ql for tok in ("pii", "ocr", "probe_error")):
+            return False, q_reason
     return True, ""
 
 
@@ -531,11 +706,16 @@ def run_enr_family(
             )
             if not ok or int(row.get("stored_bytes") or 0) > max_bytes:
                 continue
+            rk_chk = str(row["r2_key"])
             vhint = str(row.get("vendor_hint") or "")
             route = str(row.get("route") or "")
-            if route == "json_enr" and vhint not in ("enhancedvoting_json", "az_cdn_json"):
+            if (
+                not _is_superseded_skip(rk_chk)
+                and route == "json_enr"
+                and vhint not in ("enhancedvoting_json", "az_cdn_json")
+            ):
                 continue
-            exp_enr_shas[str(row["r2_key"])] = str(row.get("sha256") or "")
+            exp_enr_shas[rk_chk] = str(row.get("sha256") or "")
         if exp_enr_shas and is_output_fresh(
             enr_out_pq,
             expected_raw_shas=exp_enr_shas,
@@ -568,6 +748,7 @@ def run_enr_family(
     source_shas: dict[str, str] = {}
     excluded_shas: dict[str, str] = {}
     excluded_reasons: dict[str, str] = {}
+    enr_remaps: list[RemapDirective] = []
 
     with tempfile.TemporaryDirectory(dir=stage_dir, prefix="enr_raw_") as tmp_dir:
         tmp_root = Path(tmp_dir)
@@ -586,6 +767,10 @@ def run_enr_family(
                 continue
             if int(row.get("stored_bytes") or 0) > max_bytes:
                 skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
+                continue
+            if _is_superseded_skip(rk):
+                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, "superseded_skip")
                 continue
             vhint = str(row.get("vendor_hint") or "")
             route = str(row.get("route") or "")
@@ -612,9 +797,10 @@ def run_enr_family(
             finally:
                 raw_path.unlink(missing_ok=True)
 
-            sha = str(row.get("sha256") or "")
+            sha = str(row.get("sha256") or "") or hashlib.sha256(raw).hexdigest()
             trust = str(row.get("source_trust") or "official_or_primary")
             st = _infer_state_abbr(rk)
+            _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
             try:
                 if vhint == "clarity_xml":
                     payload = _gunzip_if_needed(raw) if raw[:2] == b"\x1f\x8b" else raw
@@ -664,6 +850,8 @@ def run_enr_family(
                 _record_excluded_input(excluded_shas, excluded_reasons, row, "empty_parsed_enr")
                 continue
 
+            if remap_dir is not None:
+                enr_remaps.append(remap_dir)
             mismatches = reconcile_vote_type_totals(df)
             if mismatches:
                 conservation_mismatches.append(
@@ -687,6 +875,12 @@ def run_enr_family(
         enr_excl_shas, enr_excl_reasons = _disjoint_excluded(
             excluded_shas, excluded_reasons, source_shas
         )
+        enr_extra_meta: dict[str, Any] = {
+            "source_file_count": len(processed),
+            "conservation_mismatch_files": len(conservation_mismatches),
+            "vendors": sorted(set(combined["vendor"].astype(str))),
+        }
+        enr_extra_meta.update(_collect_remap_extra_meta(enr_remaps))
         pq_path, rec_path = write_silver_parquet(
             combined,
             out_pq,
@@ -702,11 +896,7 @@ def run_enr_family(
             adapter_id="enr",
             silver_r2_key=silver_key,
             conservation={"raw_rows": len(combined), "silver_rows": len(combined), "bad_rows": 0},
-            extra_meta={
-                "source_file_count": len(processed),
-                "conservation_mismatch_files": len(conservation_mismatches),
-                "vendors": sorted(set(combined["vendor"].astype(str))),
-            },
+            extra_meta=enr_extra_meta,
         )
         artifacts.append(
             _upload_silver_pair(
@@ -803,11 +993,23 @@ def run_geojson_family(
             grp_excl_shas: dict[str, str] = {}
             grp_excl_reasons: dict[str, str] = {}
             grp_gaps: list[dict[str, Any]] = []
+            grp_remaps: list[RemapDirective] = []
+            grp_states: set[str] = set()
             grp_exceeded = False
             for row in grp_rows:
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
-                raw_path = tmp_root / "geo.bin"
+                if _is_superseded_skip(rk):
+                    skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "superseded_skip")
+                    continue
+                is_gpkg_meta = _is_geopackage_row(row)
+                raw_suffix = (
+                    ".gpkg.gz"
+                    if rk.lower().endswith(".gpkg.gz")
+                    else (".gpkg" if is_gpkg_meta else ".bin")
+                )
+                raw_path = tmp_root / f"geo{raw_suffix}"
                 try:
                     _fetch_or_reuse_raw(
                         client,
@@ -817,7 +1019,7 @@ def run_geojson_family(
                         eavs_data_dir=eavs_data_dir,
                         corpora_root=corpora_root,
                     )
-                    raw = _gunzip_if_needed(raw_path.read_bytes())
+                    raw_disk_bytes = raw_path.read_bytes()
                 except Exception as exc:
                     reason = f"download_err:{str(exc)[:80]}"
                     skipped.append({"r2_key": rk, "reason": reason})
@@ -825,8 +1027,29 @@ def run_geojson_family(
                     continue
                 finally:
                     raw_path.unlink(missing_ok=True)
+                if not sha:
+                    sha = hashlib.sha256(raw_disk_bytes).hexdigest()
                 try:
-                    df = parse_geojson_features(raw, source_r2_key=rk, source_sha256=sha)
+                    if is_gpkg_meta:
+                        df = parse_geopackage_features(
+                            raw_disk_bytes,
+                            source_r2_key=rk,
+                            source_sha256=sha,
+                        )
+                    else:
+                        raw = _gunzip_if_needed(raw_disk_bytes)
+                        if _is_geopackage_row(row, raw[:100]):
+                            df = parse_geopackage_features(
+                                raw,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                            )
+                        else:
+                            df = parse_geojson_features(
+                                raw,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                            )
                 except Exception as exc:
                     reason = f"parse_err:{str(exc)[:80]}"
                     skipped.append({"r2_key": rk, "reason": reason})
@@ -836,49 +1059,35 @@ def run_geojson_family(
                     skipped.append({"r2_key": rk, "reason": "empty_geojson"})
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, "empty_geojson")
                     continue
-                prop_keys_set: set[str] = set()
-                for pj in df["properties_json"].dropna():
-                    try:
-                        pobj = json.loads(pj)
-                    except (TypeError, json.JSONDecodeError):
-                        continue
-                    if isinstance(pobj, dict):
-                        prop_keys_set.update(str(k) for k in pobj.keys())
-                geo_policy = classify_pii_columns(
-                    sorted(prop_keys_set),
+                sanitized_df, pii_err = sanitize_geojson_properties_for_public(
+                    df,
                     r2_key=rk,
                     license_class=str(row.get("license_class") or ""),
                     source_group=str(row.get("source_group") or ""),
                     enforce_license_gate=enforce_license_gate,
                 )
-                if not geo_policy["admissible"]:
-                    reason = f"pii_col_gate:{geo_policy['reason']}"
+                if sanitized_df is None:
+                    skipped.append({"r2_key": rk, "reason": pii_err})
+                    _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, pii_err)
+                    continue
+                df = sanitized_df
+
+                _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+                eff_state = (
+                    remap_dir.remap_state.strip().upper()
+                    if (remap_dir is not None and remap_dir.remap_state)
+                    else _infer_state_abbr(rk)
+                )
+                file_bb = validate_state_bbox(df, state_abbr=eff_state)
+                if not file_bb["valid"]:
+                    reason = f"bbox_invalid:{file_bb['reason']}"
                     skipped.append({"r2_key": rk, "reason": reason})
                     _record_excluded_input(grp_excl_shas, grp_excl_reasons, row, reason)
                     continue
-                drop_raw = {str(c) for c in (geo_policy.get("drop_cols") or ())}
-                if drop_raw:
-                    drop_norm = {normalize_policy_col_name(c) for c in drop_raw}
-
-                    def _strip_geo_drop_cols(pj_val: Any) -> Any:
-                        if not isinstance(pj_val, str) or not pj_val:
-                            return pj_val
-                        try:
-                            pobj = json.loads(pj_val)
-                        except json.JSONDecodeError:
-                            return pj_val
-                        if not isinstance(pobj, dict):
-                            return pj_val
-                        cleaned = {
-                            k: v
-                            for k, v in pobj.items()
-                            if str(k) not in drop_raw
-                            and normalize_policy_col_name(k) not in drop_norm
-                        }
-                        return json.dumps(cleaned, sort_keys=True)
-
-                    df = df.copy()
-                    df["properties_json"] = df["properties_json"].map(_strip_geo_drop_cols)
+                if eff_state:
+                    grp_states.add(eff_state)
+                if remap_dir is not None:
+                    grp_remaps.append(remap_dir)
                 gmeta = extract_df_gap_meta(df)
                 if gmeta.get("exceeded_transfer_limit"):
                     grp_exceeded = True
@@ -890,16 +1099,23 @@ def run_geojson_family(
             if not frames:
                 continue
             combined = pd.concat(frames, ignore_index=True)
+            raw_feature_count = len(combined)
+            combined, dedup_removed = deduplicate_gis_features(combined)
             total_features += len(combined)
             invalid_coord_rows += int((~combined["coords_valid"]).sum())
             processed_total += len(grp_keys)
 
-            bb_res = validate_state_bbox(combined, state_abbr="")
+            group_state = next(iter(grp_states)) if len(grp_states) == 1 else ""
+            bb_res = validate_state_bbox(combined, state_abbr=group_state)
             geo_extra_meta: dict[str, Any] = {
                 "source_group": group_slug,
                 "source_file_count": len(grp_keys),
                 "invalid_coord_rows": int((~combined["coords_valid"]).sum()),
             }
+            if group_state:
+                geo_extra_meta["validated_state"] = group_state
+            if dedup_removed > 0:
+                geo_extra_meta["dedup_removed"] = int(dedup_removed)
             if bb_res.get("out_of_us_rows", 0) > 0:
                 geo_extra_meta["out_of_us_rows"] = int(bb_res["out_of_us_rows"])
                 geo_extra_meta["sample_out_of_us"] = list(bb_res.get("sample_out_of_us") or [])
@@ -907,6 +1123,7 @@ def run_geojson_family(
                 geo_extra_meta["exceeded_transfer_limit"] = True
             if grp_gaps:
                 geo_extra_meta["source_gaps"] = grp_gaps
+            geo_extra_meta.update(_collect_remap_extra_meta(grp_remaps))
 
             out_dir = stage_dir / "silver" / "v1" / "geojson"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -930,7 +1147,7 @@ def run_geojson_family(
                 adapter_id="geojson",
                 silver_r2_key=silver_key,
                 conservation={
-                    "raw_rows": len(combined),
+                    "raw_rows": raw_feature_count,
                     "silver_rows": len(combined),
                     "bad_rows": 0,
                 },
@@ -968,14 +1185,53 @@ def _read_delimited_bytes(
     r2_key: str = "",
     return_stats: bool = False,
 ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, Any]]:
-    return read_delimited_text_checked(
-        raw,
-        delimiter=delimiter,
-        header_row_index=header_row_index,
-        encoding=encoding,
-        r2_key=r2_key,
-        return_stats=return_stats,
-    )
+    ov = resolve_override(r2_key)
+    strict_delim = (
+        ov.delimiter if ov is not None and ov.delimiter is not None else delimiter
+    ) or None
+    strict_has_hdr = ov.has_header if ov is not None else None
+    strict_max_bad = int(ov.bad_rows_allowed) if ov is not None else 0
+
+    if "ledb_candidatelevel" in (r2_key or "").lower():
+        df, stats = read_csv_bytes_strict(
+            raw,
+            r2_key=r2_key,
+            encoding=encoding,
+            delimiter=strict_delim,
+            has_header=strict_has_hdr,
+            max_bad_rows=strict_max_bad,
+        )
+        return (df, stats) if return_stats else df
+
+    try:
+        return read_delimited_text_checked(
+            raw,
+            delimiter=delimiter,
+            header_row_index=header_row_index,
+            encoding=encoding,
+            r2_key=r2_key,
+            return_stats=return_stats,
+        )
+    except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        err_s = str(exc)
+        if any(
+            tok in err_s
+            for tok in (
+                "non_tabular_prose_or_html",
+                "multirow_or_cvr_header",
+                "csv_rejects_exceeded",
+            )
+        ):
+            raise
+        df, stats = read_csv_bytes_strict(
+            raw,
+            r2_key=r2_key,
+            encoding=encoding,
+            delimiter=strict_delim,
+            has_header=strict_has_hdr,
+            max_bad_rows=strict_max_bad,
+        )
+        return (df, stats) if return_stats else df
 
 
 def run_tabular_cluster_family(
@@ -1036,7 +1292,14 @@ def run_tabular_cluster_family(
             out_pq = out_dir / fname
             silver_key = f"silver/v1/{family}/{fname}"
             expected_shas = {str(r["r2_key"]): str(r.get("sha256") or "") for r in c_rows}
-            p_ver = adapter_parser_version(family)
+            cluster_adapter_id = (
+                "fvap_evag_xml"
+                if (
+                    family == "tabular" and c_rows and all(_is_fvap_evag_xml_row(r) for r in c_rows)
+                )
+                else family
+            )
+            p_ver = adapter_parser_version(cluster_adapter_id)
             if only_stale and is_output_fresh(
                 out_pq,
                 expected_raw_shas=expected_shas,
@@ -1096,14 +1359,29 @@ def run_tabular_cluster_family(
             c_shas: dict[str, str] = {}
             c_excl_shas: dict[str, str] = {}
             c_excl_reasons: dict[str, str] = {}
+            c_remaps: list[RemapDirective] = []
             c_subtotals = 0
             c_bad_rows = 0
 
             for row in c_rows:
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
+                if _is_superseded_skip(rk):
+                    skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                    _record_excluded_input(c_excl_shas, c_excl_reasons, row, "superseded_skip")
+                    continue
                 suffix = ".bin"
-                for ext in (".tar.gz", ".xlsx", ".xls", ".csv.gz", ".csv", ".tsv", ".txt"):
+                for ext in (
+                    ".tar.gz",
+                    ".xml.gz",
+                    ".xml",
+                    ".xlsx",
+                    ".xls",
+                    ".csv.gz",
+                    ".csv",
+                    ".tsv",
+                    ".txt",
+                ):
                     if rk.lower().endswith(ext):
                         suffix = ext
                         break
@@ -1119,37 +1397,64 @@ def run_tabular_cluster_family(
                         eavs_data_dir=eavs_data_dir,
                         corpora_root=corpora_root,
                     )
+                    if not sha:
+                        sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
                     if family == "tabular":
-                        df, read_stats = _read_delimited_bytes(
-                            raw_path.read_bytes(),
-                            delimiter=str(row.get("delimiter") or ""),
-                            header_row_index=int(row.get("header_row_index") or 0),
-                            encoding=str(row.get("encoding") or ""),
-                            r2_key=rk,
-                            return_stats=True,
-                        )
-                        c_bad_rows += int(read_stats.get("bad_rows") or 0)
-                    elif family == "excel":
-                        sheets = read_excel_workbook_calamine(raw_path)
-                        s_frames: list[pd.DataFrame] = []
-                        for sname, sdf in sheets.items():
-                            if sdf.empty:
-                                continue
-                            sdf = _coerce_frame_to_arrow_strings(sdf)
-                            sdf, sheet_dropped = drop_subtotal_rows(sdf)
-                            file_subtotals += sheet_dropped
-                            if sdf.empty:
-                                continue
-                            sdf = pd.concat(
-                                [sdf, pd.DataFrame({"_source_sheet": [str(sname)] * len(sdf)})],
-                                axis=1,
+                        raw_tab = raw_path.read_bytes()
+                        if _is_fvap_evag_xml_row(row):
+                            df = parse_fvap_evag_xml_bytes(
+                                raw_tab,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                                state_abbr=_infer_state_abbr(rk),
+                                source_group=str(row.get("source_group") or "fvap_evag"),
+                                source_trust=str(row.get("source_trust") or "official_or_primary"),
                             )
-                            s_frames.append(sdf)
-                        df = (
-                            pd.concat(s_frames, ignore_index=True, sort=False)
-                            if s_frames
-                            else pd.DataFrame()
-                        )
+                            df = df.drop(
+                                columns=[
+                                    c
+                                    for c in ("_source_r2_key", "_source_sha256")
+                                    if c in df.columns
+                                ]
+                            )
+                        else:
+                            df, read_stats = _read_delimited_bytes(
+                                raw_tab,
+                                delimiter=str(row.get("delimiter") or ""),
+                                header_row_index=int(row.get("header_row_index") or 0),
+                                encoding=str(row.get("encoding") or ""),
+                                r2_key=rk,
+                                return_stats=True,
+                            )
+                            c_bad_rows += int(read_stats.get("bad_rows") or 0)
+                    elif family == "excel":
+                        if is_crystal_reports_precinct_workbook(raw_path):
+                            df = parse_crystal_reports_precinct_workbook(
+                                raw_path,
+                                source_r2_key=rk,
+                                source_sha256=sha,
+                            )
+                        else:
+                            sheets = read_excel_workbook_calamine(raw_path)
+                            s_frames: list[pd.DataFrame] = []
+                            for sname, sdf in sheets.items():
+                                if sdf.empty:
+                                    continue
+                                sdf = _coerce_frame_to_arrow_strings(sdf)
+                                sdf, sheet_dropped = drop_subtotal_rows(sdf)
+                                file_subtotals += sheet_dropped
+                                if sdf.empty:
+                                    continue
+                                sdf = pd.concat(
+                                    [sdf, pd.DataFrame({"_source_sheet": [str(sname)] * len(sdf)})],
+                                    axis=1,
+                                )
+                                s_frames.append(sdf)
+                            df = (
+                                pd.concat(s_frames, ignore_index=True, sort=False)
+                                if s_frames
+                                else pd.DataFrame()
+                            )
                     else:
                         tar_stats: dict[str, int] = {}
                         df, tar_skipped = stream_tar_csv_bundle(
@@ -1246,6 +1551,18 @@ def run_tabular_cluster_family(
                         continue
                 c_subtotals += file_subtotals
                 df = df.reset_index(drop=True)
+                df = df.drop(
+                    columns=[
+                        c
+                        for c in (
+                            "_source_r2_key",
+                            "_source_sha256",
+                            "source_r2_key",
+                            "source_sha256",
+                        )
+                        if c in df.columns
+                    ]
+                )
                 df = pd.concat(
                     [
                         df,
@@ -1258,6 +1575,9 @@ def run_tabular_cluster_family(
                     ],
                     axis=1,
                 )
+                _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+                if remap_dir is not None:
+                    c_remaps.append(remap_dir)
                 frames.append(df)
                 c_keys.append(rk)
                 c_shas[rk] = sha
@@ -1266,6 +1586,9 @@ def run_tabular_cluster_family(
                 continue
             combined = pd.concat(frames, ignore_index=True, sort=False)
             combined = _coerce_frame_to_arrow_strings(combined)
+            combined = normalize_empty_strings_to_null(
+                combined, exclude_cols=tuple(_PROVENANCE_COLS)
+            )
             try:
                 assert_entity_grain_pii_clean(
                     combined,
@@ -1293,6 +1616,14 @@ def run_tabular_cluster_family(
             tab_excl_shas, tab_excl_reasons = _disjoint_excluded(
                 c_excl_shas, c_excl_reasons, c_shas
             )
+            tab_extra_meta: dict[str, Any] = {
+                "family": family,
+                "source_group": grp,
+                "header_sig": eff_sig,
+                "source_file_count": len(c_keys),
+                "subtotals_dropped": c_subtotals,
+            }
+            tab_extra_meta.update(_collect_remap_extra_meta(c_remaps))
             out_dir.mkdir(parents=True, exist_ok=True)
             pq_path, rec_path = write_parquet_with_receipt(
                 combined,
@@ -1304,8 +1635,8 @@ def run_tabular_cluster_family(
                 excluded_input_sha256=tab_excl_shas,
                 excluded_input_reasons=tab_excl_reasons,
                 visibility="public",
-                parser_version=adapter_parser_version(family),
-                adapter_id=family,
+                parser_version=p_ver,
+                adapter_id=cluster_adapter_id,
                 silver_r2_key=silver_key,
                 conservation={
                     "raw_rows": len(combined) + c_subtotals + c_bad_rows,
@@ -1313,13 +1644,7 @@ def run_tabular_cluster_family(
                     "footer_rows": c_subtotals,
                     "bad_rows": c_bad_rows,
                 },
-                extra_meta={
-                    "family": family,
-                    "source_group": grp,
-                    "header_sig": eff_sig,
-                    "source_file_count": len(c_keys),
-                    "subtotals_dropped": c_subtotals,
-                },
+                extra_meta=tab_extra_meta,
             )
             art = _upload_silver_pair(
                 client,
@@ -1343,7 +1668,7 @@ def run_tabular_cluster_family(
                     "parquet_bytes": art["parquet_bytes"],
                     "parquet_sha256": art["parquet_sha256"],
                     "columns_json": json.dumps(list(combined.columns)),
-                    "source_r2_keys_json": json.dumps(c_keys),
+                    "source_r2_keys_json": json.dumps(sorted(c_keys)),
                 }
             )
 
@@ -1352,6 +1677,11 @@ def run_tabular_cluster_family(
         idx_dir = stage_dir / "silver" / "v1" / family
         idx_dir.mkdir(parents=True, exist_ok=True)
         idx_pq = idx_dir / f"_{family}_cluster_index.parquet"
+        idx_raw_shas = {
+            str(r["silver_r2_key"]): str(r["parquet_sha256"])
+            for r in index_rows
+            if r.get("silver_r2_key") and r.get("parquet_sha256")
+        }
         pq_path, rec_path = write_silver_parquet(
             idx_df,
             idx_pq,
@@ -1359,6 +1689,7 @@ def run_tabular_cluster_family(
             arrow_schema=TABULAR_INDEX_ARROW_SCHEMA,
             source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/manifests/schema_catalog.parquet"],
             entity_grain="voter_aggregate",
+            raw_sha256=idx_raw_shas,
             visibility="public",
             parser_version=adapter_parser_version(f"{family}_index"),
             adapter_id=f"{family}_index",
@@ -1409,9 +1740,26 @@ _NON_CVR_SUMMARY_REROUTE_EXCEL_KEYS: frozenset[str] = frozenset(
 
 
 def _effective_silver_route(row: dict[str, Any]) -> str:
-    """Reroute known non-CVR summaries out of and standalone CVR JSONs into ``cvr_canonical``."""
+    """Reroute S1 remaps, ClearBallot sidecars, non-CVR summaries, and standalone CVR JSONs."""
     route = str(row.get("route") or "")
     rk = str(row.get("r2_key") or "")
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+    if (
+        q_entry is None
+        and remap_dir is not None
+        and remap_dir.remap_route
+        and route != "pdf_needs_ocr"
+        and not route.startswith("skip_")
+        and "pii" not in route.lower()
+        and not should_suppress_remap_route(row)
+    ):
+        return remap_dir.remap_route
+    if (
+        is_clearballot_sidecar_member(rk)
+        and route != "pdf_needs_ocr"
+        and not route.startswith(("skip_", "quarantine_"))
+    ):
+        return "tabular"
     if route == "cvr_canonical":
         if rk in _NON_CVR_SUMMARY_REROUTE_TABULAR_KEYS:
             return "tabular"
@@ -1437,6 +1785,76 @@ _DOMINION_SIBLING_MANIFEST_FILENAMES: frozenset[str] = frozenset(
         "electioneventmanifest.json",
     }
 )
+_CLEARBALLOT_PRECINCTS_SIDECAR_RE = re.compile(
+    r"(?:^|\.|__)precincts(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
+    re.IGNORECASE,
+)
+_CLEARBALLOT_PREFIX_SKIP_RE = re.compile(r"^(?:pre\d{4}|\d{4}[a-z]?|cvr|export|general|primary)$")
+_COMPOUND_COUNTY_PREFIXES: frozenset[str] = frozenset(
+    {
+        "st",
+        "saint",
+        "san",
+        "santa",
+        "new",
+        "north",
+        "south",
+        "east",
+        "west",
+        "la",
+        "las",
+        "los",
+        "el",
+        "de",
+        "fort",
+        "mount",
+        "mt",
+    }
+)
+
+
+def _is_clearballot_precincts_sidecar(r2_key: str) -> bool:
+    base = (r2_key or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return bool(base and _CLEARBALLOT_PRECINCTS_SIDECAR_RE.search(base))
+
+
+def _clearballot_county_prefix(r2_key: str) -> str:
+    """Extract normalized county prefix token from a ClearBallot CVR or precinct sidecar key."""
+    base = (r2_key or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    if not base:
+        return ""
+    stem = _CLEARBALLOT_PRECINCTS_SIDECAR_RE.sub("", base).strip("._-")
+    if not stem:
+        return ""
+    for ext in (
+        ".csv.gz",
+        ".csv.bz2",
+        ".tsv.gz",
+        ".json.gz",
+        ".tar.gz",
+        ".csv",
+        ".tsv",
+        ".zip",
+        ".xlsx",
+        ".xls",
+        ".gz",
+    ):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    parts = [p.strip("._-") for p in stem.split("__") if p.strip("._-")]
+    for part in parts:
+        toks = [t for t in re.split(r"[._\-\s]+", part) if t]
+        if not toks or _CLEARBALLOT_PREFIX_SKIP_RE.match(toks[0]):
+            continue
+        if (
+            toks[0] in _COMPOUND_COUNTY_PREFIXES
+            and len(toks) >= 2
+            and not _CLEARBALLOT_PREFIX_SKIP_RE.match(toks[1])
+        ):
+            return f"{toks[0]}_{toks[1]}"
+        return toks[0]
+    return ""
 
 
 def _dominion_manifest_suffix_name(r2_key: str) -> str:
@@ -1463,12 +1881,17 @@ def run_cvr_family(
 ) -> dict[str, Any]:
     """Stream-aggregate CVRs to precinct/ballot_type/contest/selection counts (zero ballot rows)."""
     manifest_rows_by_dir: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    precinct_sidecars_by_dir: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for crow in catalog_rows if catalog_rows is not None else rows:
         crk = str(crow.get("r2_key") or "")
-        if not crk or not is_dominion_manifest_or_config_key(crk):
+        if not crk or "/" not in crk:
             continue
-        if _dominion_manifest_suffix_name(crk) in _DOMINION_SIBLING_MANIFEST_FILENAMES:
-            manifest_rows_by_dir[crk.rsplit("/", 1)[0]].append(dict(crow))
+        parent_d = crk.rsplit("/", 1)[0]
+        if is_dominion_manifest_or_config_key(crk):
+            if _dominion_manifest_suffix_name(crk) in _DOMINION_SIBLING_MANIFEST_FILENAMES:
+                manifest_rows_by_dir[parent_d].append(dict(crow))
+        elif _is_clearballot_precincts_sidecar(crk):
+            precinct_sidecars_by_dir[parent_d].append(dict(crow))
     sib_manifest_cache: dict[
         str,
         tuple[
@@ -1477,6 +1900,8 @@ def run_cvr_family(
         ],
     ] = {}
     sib_manifest_lock = threading.Lock()
+    sib_precinct_cache: dict[str, dict[str, tuple[str, str]]] = {}
+    sib_precinct_lock = threading.Lock()
 
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     skipped: list[dict[str, Any]] = []
@@ -1489,18 +1914,30 @@ def run_cvr_family(
         if not ok:
             skipped.append({"r2_key": rk, "reason": reason})
             continue
-        try:
-            assert_cvr_source_allowed(
-                rk,
-                license_class=str(row.get("license_class") or "open_academic_civic"),
-                quarantine_reason=str(row.get("quarantine_reason") or ""),
-                extra_quarantine_keys=extra_quarantine,
-                enforce_license_gate=enforce_license_gate,
-                source_group=str(row.get("source_group") or ""),
-            )
-        except ValueError as exc:
-            skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
-            continue
+        _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        if remap_dir is not None:
+            lic = str(row.get("license_class") or "open_academic_civic")
+            sg = str(row.get("source_group") or "")
+            if enforce_license_gate and is_license_restricted(lic):
+                skipped.append({"r2_key": rk, "reason": "cvr_gate:pii_restricted_license"})
+                continue
+            path_block = is_path_hard_blocked(rk, sg)
+            if path_block is not None:
+                skipped.append({"r2_key": rk, "reason": f"cvr_gate:{path_block}"})
+                continue
+        else:
+            try:
+                assert_cvr_source_allowed(
+                    rk,
+                    license_class=str(row.get("license_class") or "open_academic_civic"),
+                    quarantine_reason=str(row.get("quarantine_reason") or ""),
+                    extra_quarantine_keys=extra_quarantine,
+                    enforce_license_gate=enforce_license_gate,
+                    source_group=str(row.get("source_group") or ""),
+                )
+            except ValueError as exc:
+                skipped.append({"r2_key": rk, "reason": f"cvr_gate:{str(exc)[:80]}"})
+                continue
         if int(row.get("stored_bytes") or 0) > max_bytes:
             skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
             continue
@@ -1546,6 +1983,7 @@ def run_cvr_family(
             grp_shas: dict[str, str] = {}
             grp_excl_shas: dict[str, str] = {}
             grp_excl_reasons: dict[str, str] = {}
+            grp_remaps: list[RemapDirective] = []
 
             def _load_sibling_r2_dominion_manifests(
                 cvr_rk: str,
@@ -1595,16 +2033,74 @@ def run_cvr_family(
                     sib_manifest_cache[cache_key] = loaded
                     return loaded
 
+            def _load_sibling_clearballot_precincts(
+                cvr_rk: str,
+            ) -> dict[str, tuple[str, str]]:
+                if "/" not in cvr_rk:
+                    return {}
+                parent_dir = cvr_rk.rsplit("/", 1)[0]
+                dir_rows = precinct_sidecars_by_dir.get(parent_dir)
+                if not dir_rows:
+                    return {}
+                cvr_prefix = _clearballot_county_prefix(cvr_rk)
+                matched_rows = [
+                    mrow
+                    for mrow in dir_rows
+                    if (
+                        not _clearballot_county_prefix(str(mrow["r2_key"]))
+                        or (
+                            cvr_prefix
+                            and _clearballot_county_prefix(str(mrow["r2_key"])) == cvr_prefix
+                        )
+                    )
+                ]
+                if not matched_rows:
+                    return {}
+                cache_key = (
+                    f"{parent_dir}|{','.join(sorted(str(r['r2_key']) for r in matched_rows))}"
+                )
+                with sib_precinct_lock:
+                    cached = sib_precinct_cache.get(cache_key)
+                    if cached is not None:
+                        return cached
+                    merged_lookup: dict[str, tuple[str, str]] = {}
+                    with tempfile.TemporaryDirectory(dir=tmp_root, prefix="cb_precincts_") as pdir:
+                        pdir_p = Path(pdir)
+                        for p_idx, mrow in enumerate(
+                            sorted(matched_rows, key=lambda r: str(r["r2_key"]))
+                        ):
+                            mrk = str(mrow["r2_key"])
+                            p_dest = pdir_p / f"p_{p_idx}.csv.gz"
+                            try:
+                                _fetch_or_reuse_raw(
+                                    client,
+                                    mrk,
+                                    p_dest,
+                                    expected_size=int(mrow.get("stored_bytes") or 0),
+                                    eavs_data_dir=eavs_data_dir,
+                                    corpora_root=corpora_root,
+                                )
+                                parsed = load_clearballot_precincts_csv(p_dest.read_bytes())
+                                merged_lookup.update(parsed)
+                            except Exception:
+                                continue
+                    sib_precinct_cache[cache_key] = merged_lookup
+                    return merged_lookup
+
             def _process_one_cvr(
                 item: tuple[int, dict[str, Any]],
-            ) -> tuple[str, str, pd.DataFrame | None, str]:
+            ) -> tuple[str, str, pd.DataFrame | None, str, RemapDirective | None]:
                 f_idx, row = item
                 rk = str(row["r2_key"])
                 sha = str(row.get("sha256") or "")
+                if _is_superseded_skip(rk):
+                    return rk, sha, None, "superseded_skip", None
                 if is_dominion_manifest_or_config_key(rk):
-                    return rk, sha, None, "dominion_manifest_sidecar"
+                    return rk, sha, None, "dominion_manifest_sidecar", None
                 if is_clearballot_sidecar_member(rk):
-                    return rk, sha, None, "clearballot_sidecar_lookup"
+                    return rk, sha, None, "clearballot_sidecar_lookup", None
+                _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+                remap_jur, remap_cycle = _remapped_jurisdiction_and_cycle(remap_dir)
                 trust = str(row.get("source_trust") or "unverified_third_party_mirror")
                 vhint = str(row.get("vendor_hint") or "")
                 fmt = str(row.get("detected_format") or "")
@@ -1619,6 +2115,8 @@ def run_cvr_family(
                         corpora_root=corpora_root,
                     )
                     raw_bytes = raw_path.read_bytes()
+                    if not sha:
+                        sha = hashlib.sha256(raw_bytes).hexdigest()
                     head4 = raw_bytes[:4]
                     head8 = raw_bytes[:8]
                     rk_low = rk.lower()
@@ -1646,17 +2144,46 @@ def run_cvr_family(
                     ):
                         # Re-sniff downloaded ZIP contents rather than trusting stale vendor_hint.
                         vfmt = sniff_cvr_zip_vendor_format(raw_bytes)
-                        df = aggregate_cvr_zip_bytes(
-                            raw_bytes,
-                            source_r2_key=rk,
-                            vendor_format=vfmt,
-                            source_sha256=sha,
-                            source_trust=trust,
-                            license_class=str(row.get("license_class") or "open_academic_civic"),
-                            quarantine_reason=str(row.get("quarantine_reason") or ""),
-                            extra_quarantine_keys=extra_quarantine,
-                            enforce_license_gate=enforce_license_gate,
-                        )
+                        try:
+                            df = aggregate_cvr_zip_bytes(
+                                raw_bytes,
+                                source_r2_key=rk,
+                                vendor_format=vfmt,
+                                source_sha256=sha,
+                                source_trust=trust,
+                                jurisdiction_name=remap_jur,
+                                election_label=remap_cycle,
+                                license_class=str(
+                                    row.get("license_class") or "open_academic_civic"
+                                ),
+                                quarantine_reason=""
+                                if remap_dir is not None
+                                else str(row.get("quarantine_reason") or ""),
+                                extra_quarantine_keys=extra_quarantine,
+                                enforce_license_gate=enforce_license_gate,
+                            )
+                        except ValueError as exc:
+                            if remap_dir is not None and "Refusing quarantined mirror key" in str(
+                                exc
+                            ):
+                                df = aggregate_cvr_zip_bytes(
+                                    raw_bytes,
+                                    source_r2_key=rk,
+                                    vendor_format=vfmt,
+                                    source_sha256=sha,
+                                    source_trust=trust,
+                                    jurisdiction_name=remap_jur,
+                                    election_label=remap_cycle,
+                                    license_class=str(
+                                        row.get("license_class") or "open_academic_civic"
+                                    ),
+                                    quarantine_reason="",
+                                    extra_quarantine_keys=extra_quarantine,
+                                    enforce_license_gate=enforce_license_gate,
+                                    _depth=1,
+                                )
+                            else:
+                                raise
                     elif fmt == "parquet" or head4 == b"PAR1" or rk_low.endswith(".parquet"):
                         pq_df = pd.read_parquet(raw_path)
                         if all(c in pq_df.columns for c in CVR_CANONICAL_COLUMNS):
@@ -1665,10 +2192,10 @@ def run_cvr_family(
                             csv_buf = pq_df.astype(str).to_csv(index=False)
                             pq_lines = csv_buf.splitlines(keepends=True)
                             if is_non_cvr_summary_or_log_csv(pq_lines):
-                                return rk, sha, None, "non_cvr_summary_or_log"
+                                return rk, sha, None, "non_cvr_summary_or_log", None
                             vfmt, pq_delim = sniff_cvr_format_from_lines(pq_lines, r2_key=rk)
                             if vfmt == "non_cvr_summary":
-                                return rk, sha, None, "non_cvr_summary_or_log"
+                                return rk, sha, None, "non_cvr_summary_or_log", None
                             df = aggregate_cvr_delimited_lines(
                                 pq_lines,
                                 source_r2_key=rk,
@@ -1677,7 +2204,7 @@ def run_cvr_family(
                                 delimiter=pq_delim,
                             )
                     elif fmt in ("tar.gz", "tar") or rk_low.endswith((".tar.gz", ".tgz", ".tar")):
-                        return rk, sha, None, "tar_cvr_deferred"
+                        return rk, sha, None, "tar_cvr_deferred", None
                     elif (
                         vhint == "dominion_json_cvr"
                         or fmt == "json"
@@ -1691,8 +2218,8 @@ def run_cvr_family(
                             source_r2_key=rk,
                             source_sha256=sha,
                             source_trust=trust,
-                            jurisdiction_name=sib_ev_jur,
-                            election_label=sib_ev_label,
+                            jurisdiction_name=remap_jur or sib_ev_jur,
+                            election_label=remap_cycle or sib_ev_label,
                             contest_lookup=sib_c or None,
                             candidate_lookup=sib_cand or None,
                             precinct_lookup=sib_p or None,
@@ -1712,12 +2239,12 @@ def run_cvr_family(
                         )
                         lines = text.splitlines(keepends=True)
                         if is_non_cvr_summary_or_log_csv(lines):
-                            return rk, sha, None, "non_cvr_summary_or_log"
+                            return rk, sha, None, "non_cvr_summary_or_log", None
                         # Re-sniff CVR headers at intake time rather than trusting stale metadata.
                         vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=rk)
                         delim = str(row.get("delimiter") or "") or sniff_delim
                         if vfmt == "non_cvr_summary":
-                            return rk, sha, None, "non_cvr_summary_or_log"
+                            return rk, sha, None, "non_cvr_summary_or_log", None
                         if vfmt == "dominion_csv_4row":
                             df = aggregate_dominion_4row_csv(
                                 lines,
@@ -1735,12 +2262,21 @@ def run_cvr_family(
                                 delimiter=delim,
                             )
                 except Exception as exc:
-                    return rk, sha, None, f"parse_err:{str(exc)[:90]}"
+                    return rk, sha, None, f"parse_err:{str(exc)[:90]}", None
                 finally:
                     raw_path.unlink(missing_ok=True)
                 if df.empty:
-                    return rk, sha, None, "empty_cvr"
-                return rk, sha, df, ""
+                    return rk, sha, None, "empty_cvr", None
+                cb_precincts = _load_sibling_clearballot_precincts(rk)
+                if cb_precincts:
+                    df = apply_clearballot_precinct_crosswalk(df, cb_precincts)
+                if remap_dir is not None:
+                    df = df.copy()
+                    if remap_jur:
+                        df["jurisdiction_name"] = remap_jur
+                    if remap_cycle:
+                        df["election_label"] = remap_cycle
+                return rk, sha, df, "", remap_dir
 
             cvr_workers = min(4, max(1, len(grp_rows)))
             if cvr_workers == 1:
@@ -1752,7 +2288,7 @@ def run_cvr_family(
                     for fut in as_completed(futs):
                         results_iter.append(fut.result())
 
-            for rk, sha, df, skip_reason in sorted(results_iter, key=lambda x: x[0]):
+            for rk, sha, df, skip_reason, remap_dir in sorted(results_iter, key=lambda x: x[0]):
                 if df is None:
                     skipped.append({"r2_key": rk, "reason": skip_reason})
                     _record_excluded_input(
@@ -1762,6 +2298,8 @@ def run_cvr_family(
                         skip_reason,
                     )
                     continue
+                if remap_dir is not None:
+                    grp_remaps.append(remap_dir)
                 frames.append(df)
                 grp_keys.append(rk)
                 grp_shas[rk] = sha
@@ -1775,6 +2313,13 @@ def run_cvr_family(
             cvr_excl_shas, cvr_excl_reasons = _disjoint_excluded(
                 grp_excl_shas, grp_excl_reasons, grp_shas
             )
+            cvr_extra_meta: dict[str, Any] = {
+                "source_group": grp_slug,
+                "source_file_count": len(grp_keys),
+                "total_votes_aggregated": int(combined["votes"].sum()),
+                "vendor_formats": sorted(set(combined["vendor_format"].astype(str))),
+            }
+            cvr_extra_meta.update(_collect_remap_extra_meta(grp_remaps))
             out_dir = stage_dir / "silver" / "v1" / "cvr_canonical"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_pq = out_dir / f"{grp_slug}.parquet"
@@ -1798,12 +2343,7 @@ def run_cvr_family(
                     "silver_rows": len(combined),
                     "bad_rows": 0,
                 },
-                extra_meta={
-                    "source_group": grp_slug,
-                    "source_file_count": len(grp_keys),
-                    "total_votes_aggregated": int(combined["votes"].sum()),
-                    "vendor_formats": sorted(set(combined["vendor_format"].astype(str))),
-                },
+                extra_meta=cvr_extra_meta,
             )
             artifacts.append(
                 _upload_silver_pair(
@@ -1917,6 +2457,7 @@ def run_pdf_family(
     source_shas: dict[str, str] = {}
     excluded_shas: dict[str, str] = {}
     excluded_reasons: dict[str, str] = {}
+    pdf_remaps: list[RemapDirective] = []
 
     with tempfile.TemporaryDirectory(dir=stage_dir, prefix="pdf_raw_") as tmp_dir:
         tmp_root = Path(tmp_dir)
@@ -1937,6 +2478,10 @@ def run_pdf_family(
             if int(row.get("stored_bytes") or 0) > max_bytes:
                 skipped.append({"r2_key": rk, "reason": "exceeds_max_file_mib"})
                 continue
+            if _is_superseded_skip(rk):
+                skipped.append({"r2_key": rk, "reason": "superseded_skip"})
+                _record_excluded_input(excluded_shas, excluded_reasons, row, "superseded_skip")
+                continue
             sha = str(row.get("sha256") or "")
             raw_path = tmp_root / "doc.pdf"
             try:
@@ -1948,6 +2493,8 @@ def run_pdf_family(
                     eavs_data_dir=eavs_data_dir,
                     corpora_root=corpora_root,
                 )
+                if not sha:
+                    sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
                 res = extract_pdf_document(
                     raw_path,
                     source_r2_key=rk,
@@ -1980,6 +2527,9 @@ def run_pdf_family(
                         "mean_chars_per_page": res.summary["mean_chars_per_page"],
                     }
                 )
+            _, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+            if remap_dir is not None:
+                pdf_remaps.append(remap_dir)
             results.append(res)
             source_shas[rk] = sha
 
@@ -1991,7 +2541,14 @@ def run_pdf_family(
     pdf_excl_shas, pdf_excl_reasons = _disjoint_excluded(
         excluded_shas, excluded_reasons, source_shas
     )
+    pdf_remap_meta = _collect_remap_extra_meta(pdf_remaps)
     if not df_sum.empty:
+        sum_extra_meta: dict[str, Any] = {
+            "documents_extracted": len(df_sum),
+            "ocr_queue_count": len(ocr_queue),
+            "pii_blocked_count": len(pii_blocked),
+        }
+        sum_extra_meta.update(pdf_remap_meta)
         pq_path, rec_path = write_silver_parquet(
             df_sum,
             out_dir / "pdf_document_summary.parquet",
@@ -2007,11 +2564,7 @@ def run_pdf_family(
             adapter_id="pdf_report",
             silver_r2_key="silver/v1/pdf_reports/pdf_document_summary.parquet",
             conservation={"raw_rows": len(df_sum), "silver_rows": len(df_sum), "bad_rows": 0},
-            extra_meta={
-                "documents_extracted": len(df_sum),
-                "ocr_queue_count": len(ocr_queue),
-                "pii_blocked_count": len(pii_blocked),
-            },
+            extra_meta=sum_extra_meta,
         )
         artifacts.append(
             _upload_silver_pair(
@@ -2025,6 +2578,8 @@ def run_pdf_family(
         )
 
     if not df_rows.empty:
+        rows_extra_meta: dict[str, Any] = {"table_rows_extracted": len(df_rows)}
+        rows_extra_meta.update(pdf_remap_meta)
         pq_path, rec_path = write_silver_parquet(
             df_rows,
             out_dir / "pdf_layout_tables.parquet",
@@ -2040,7 +2595,7 @@ def run_pdf_family(
             adapter_id="pdf_report",
             silver_r2_key="silver/v1/pdf_reports/pdf_layout_tables.parquet",
             conservation={"raw_rows": len(df_rows), "silver_rows": len(df_rows), "bad_rows": 0},
-            extra_meta={"table_rows_extracted": len(df_rows)},
+            extra_meta=rows_extra_meta,
         )
         artifacts.append(
             _upload_silver_pair(
@@ -2192,7 +2747,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         matched = [
             r
             for r in records
-            if str(r.get("route") or "") == "pdf_report"
+            if _effective_silver_route(r) == "pdf_report"
             and str(r.get("source_group") or "") != "w3_pdf_extract"
         ]
         return _apply_limit(matched)
