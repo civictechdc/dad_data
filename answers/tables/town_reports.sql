@@ -19,9 +19,11 @@ WITH maine AS (
   WHERE NOT regexp_like(recipient_name, '^(THE )?COUNTY OF\b')
     AND (NOT regexp_like(recipient_name, '\bCOUNTY\b') OR regexp_like(recipient_name, '^(THE )?((CHARTER )?TOWNSHIP|CITY|TOWN|VILLAGE|BOROUGH) OF\b'))
 ), results AS (
+  -- Louisiana is quarantined because MEDSL la24.csv holds roughly half of certified votes (is_upstream_count_erratum in source contract).
   SELECT * FROM medsl_2024_precincts
   WHERE office = 'US PRESIDENT' AND coalesce(upper(stage), 'GEN') = 'GEN' AND votes >= 0
     AND NOT is_mode_total_duplicate AND NOT special AND NOT is_residual_or_non_candidate
+    AND "State_Abbr" <> 'LA'
 ), reports AS (
   SELECT "Year", 'MA' AS "State_Abbr", CAST(NULL AS VARCHAR) AS county_fips_2022, CAST(NULL AS VARCHAR) AS code,
          jurisdiction_name AS name, CAST(NULL AS VARCHAR) AS kind,
@@ -34,7 +36,8 @@ WITH maine AS (
     named_struct('measure', 'ma_sec_mail_ballots_mailed', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_mailed END),
     named_struct('measure', 'ma_sec_mail_ballots_returned', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_returned END),
     named_struct('measure', 'ma_sec_mail_ballots_accepted', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_accepted ELSE mail_ballots_cast END),
-    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_rejected ELSE mail_ballots_returned - mail_ballots_accepted END))
+    -- 2020 reports rejected mail ballots directly; returned minus accepted is distorted by early in-person ballots.
+    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', mail_ballots_rejected))
   FROM ma_turnout
   UNION ALL
   -- Wisconsin reports in odd years for the election the year after.
@@ -50,7 +53,7 @@ WITH maine AS (
   UNION ALL
   SELECT "Year", 'ME', NULL, NULL, municipality, NULL, make_array(
     named_struct('measure', 'me_absentee_ballots_accepted', 'value', CASE WHEN status IN ('ACT', 'ACU', 'ACH') THEN coalesce(ballots, 0.0) ELSE 0.0 END),
-    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN status IN ('REJ', 'RNC') THEN coalesce(ballots, 0.0) ELSE 0.0 END))
+    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN status = 'REJ' THEN coalesce(ballots, 0.0) ELSE 0.0 END))
   FROM maine
   UNION ALL
   -- Wisconsin's names start with the county, as in ADAMS | CITY OF WISCONSIN DELLS.

@@ -73,6 +73,8 @@ WITH rates AS (
   LEFT JOIN state_removals w ON w."Year" = c."Year" AND w.county_fips_2022 = c.county_fips_2022
   LEFT JOIN ky k ON k."Year" = c."Year" AND k."State_Abbr" = c."State_Abbr"
   LEFT JOIN expected_churn x ON x."Year" = c."Year" AND x.county_fips_2022 = c.county_fips_2022
+  -- sentinel_roll_panel rows are currently Year = 2026 and intentionally do not join onto Year <= 2024 EAVS
+  -- cycles (no 2026 look-ahead onto 2024); racial-gap columns populate once EAVS 2026 lands.
   LEFT JOIN voter_roll_churn s ON s."Year" = c."Year" AND s.county_fips_2022 = c.county_fips_2022
   LEFT JOIN law_in_force l ON l."Year" = c."Year" AND l."State_Abbr" = c."State_Abbr"
   LEFT JOIN difficulty_of_registration_index d

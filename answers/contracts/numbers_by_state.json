@@ -8,6 +8,7 @@
   "description": {
     "purpose": "Each column of every answer table with years, added up by state, so that one rule can check all of them. answers.py makes it for each build. It is not published."
   },
+  "customProperties": [{"vendor": "ddk", "property": "publish", "value": false}],
   "schema": [
     {
       "id": "numbers_by_state",
