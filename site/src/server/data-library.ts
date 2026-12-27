@@ -119,7 +119,10 @@ export function buildTableDetail(catalog: DdkCatalogState, alias: string): Table
     geography: d.geography,
     years: d.years,
     citation: d.citation,
-    origin: ORIGIN_LABELS[d.origin] ?? '',
+    origin:
+      alias === 'polling-wait-times-mrp-county' && d.origin === 'model'
+        ? 'Direct weighted averages from a voter survey'
+        : (ORIGIN_LABELS[d.origin] ?? ''),
     columns: d.columnDetails,
     hasLicenseColumn: d.columns.some((c) => /^(data|(\w+_)?source)_license$/.test(c)),
     files: d.files,

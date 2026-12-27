@@ -731,7 +731,12 @@ function whyNoWorkerRate(r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' |
   if (r.pworkerStatutoryFloorFlag) return 'worked_out';
   const held = r.heldBack?.counts ?? [];
   // A mistake in the voters isn't why there is no rate where nobody filed the poll workers.
-  const spoiled = held.includes('poll_workers') || (r.pollWorkersMissing !== null && VOTERS_IN_PERSON.some((count) => held.includes(count)));
+  const spoiled =
+    held.includes('poll_workers') ||
+    (r.pollWorkersMissing !== null &&
+      r.pollWorkersMissing !== 'not_applicable' &&
+      r.pollWorkersMissing !== 'not_available' &&
+      VOTERS_IN_PERSON.some((count) => held.includes(count)));
   return spoiled ? 'inconsistent' : (r.pollWorkersMissing ?? 'not_reported');
 }
 
@@ -770,7 +775,11 @@ function middleOf(places: Array<{ metric: Metric; size: number }>): Metric {
     return noMetric(mainReason(without));
   }
   const voters = (list: typeof places) => list.reduce((sum, p) => sum + p.size, 0);
-  const all = voters(places);
+  // Places where the item does not apply (-88) or has none to count do not reduce state coverage.
+  const applicable = places.filter(
+    (p) => p.metric.value !== null || (p.metric.missing !== 'not_applicable' && p.metric.missing !== 'none_to_count'),
+  );
+  const all = voters(applicable);
   const coverage = all > 0 ? voters(known) / all : 1;
   return coverage < MIN_COVERAGE ? noMetric('few_offices', coverage) : { ...one(computeQuantiles(known.map((p) => p.metric.value))!.median), coverage };
 }

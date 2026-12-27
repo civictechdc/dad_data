@@ -523,6 +523,7 @@ export function StateTileMap({
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const byAbbr = new Map(states.map((s) => [s.stateAbbr, s]));
   const hovered = pointedAt ? byAbbr.get(pointedAt) : undefined;
+  const hasPartial = states.some((s) => s.partialCoverage !== null && s.partialCoverage !== undefined);
 
   return (
     <div className={bare ? 'state-map-fit' : 'dd-card p-5'}>
@@ -545,9 +546,9 @@ export function StateTileMap({
 
       {note && <p className="mt-0 mb-3 text-[14px] text-[var(--ink-soft)]">{note}</p>}
 
-      {legend && legend.length > 0 && !asList && (
+      {((legend && legend.length > 0) || hasPartial) && !asList && (
         <div className="flex flex-wrap items-center gap-3 mb-4 text-[12px] font-mono-data text-[var(--ink-soft)]">
-          {legend.map((item) => {
+          {(legend ?? []).map((item) => {
             const st = LEVEL_STYLES[item.level] ?? LEVEL_STYLES[0]!;
             return (
               <span key={item.level} className="inline-flex items-center gap-1.5">
@@ -560,6 +561,18 @@ export function StateTileMap({
               </span>
             );
           })}
+          {hasPartial && (
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-[2px] text-[10px] font-bold leading-none text-[var(--orange-deep)]"
+                style={{ backgroundColor: 'var(--paper)', border: '1.5px dashed var(--orange-deep)' }}
+                aria-hidden="true"
+              >
+                *
+              </span>
+              * Under 95% of voters covered
+            </span>
+          )}
         </div>
       )}
 
@@ -589,6 +602,8 @@ export function StateTileMap({
                 const datum = byAbbr.get(cell.abbr);
                 const level = datum?.level ?? 0;
                 const st = LEVEL_STYLES[level] ?? LEVEL_STYLES[0]!;
+                const isPartial = datum?.partialCoverage !== null && datum?.partialCoverage !== undefined;
+                const partialBorder = level >= 3 ? '2px dashed #ffffff' : '2px dashed var(--orange-deep)';
                 return (
                   <Link
                     key={cell.abbr}
@@ -597,6 +612,7 @@ export function StateTileMap({
                     onFocus={() => setPointedAt(cell.abbr)}
                     onMouseLeave={() => setPointedAt(null)}
                     onBlur={() => setPointedAt(null)}
+                    title={isPartial && datum ? coverageNote(datum).replace(/^, /, '') : undefined}
                     aria-label={`${datum?.stateName ?? cell.abbr}: ${datum?.formattedValue ?? 'No usable number'}${datum ? coverageNote(datum) : ''}`}
                     className="flex flex-col items-center justify-center min-h-[46px] rounded-[4px] no-underline state-tile transition-transform hover:scale-[1.04]"
                     style={{
@@ -605,10 +621,13 @@ export function StateTileMap({
                       backgroundColor: st.bg,
                       backgroundImage: st.hatch,
                       color: st.fg,
-                      border: st.border,
+                      border: isPartial ? partialBorder : st.border,
                     }}
                   >
-                    <span className="font-mono-data text-[13px] font-semibold leading-none">{cell.abbr}</span>
+                    <span className="font-mono-data text-[13px] font-semibold leading-none">
+                      {cell.abbr}
+                      {isPartial ? '*' : ''}
+                    </span>
                     <span className="state-tile-value font-mono-data text-[12px] tracking-tighter leading-tight">
                       {datum?.value !== null && datum ? datum.formattedValue.replace(' per 1,000', '') : '—'}
                     </span>

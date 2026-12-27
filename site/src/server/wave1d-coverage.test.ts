@@ -16,8 +16,9 @@ import {
   withCoreStoreForTest,
 } from './data-service.js';
 import { plainErratum } from './errata-text.js';
+import { buildFindings } from './findings.js';
 import { MISSING_LABEL, whyMissing } from './missing.js';
-import { addUp } from './offices.js';
+import { addUp, mainReason } from './offices.js';
 import { buildQuestionDetail } from './question-pages.js';
 import { searchIndex, type SearchIndex } from './search.js';
 import { buildTopicDetail } from './topic-pages.js';
@@ -83,7 +84,7 @@ test('Dataset search returns matched datasets visibly, sets bestMatch, and never
   assert.match(onlyDatasetHtml, /\/data\/county-election-budgets-harmonized/);
   assert.match(onlyDatasetHtml, /Matched to places/);
 
-  // Queries that also trigger mail jargon still render matched datasets visibly
+  // Queries that also trigger mail jargon still jump straight to exact dataset alias and render visibly
   for (const [query, expectedAlias] of [
     ['usps-rto-county-exposure-2026', 'usps-rto-county-exposure-2026'],
     ['mail_lifecycle_funnel_7state', 'mail-lifecycle-funnel-7state'],
@@ -91,6 +92,7 @@ test('Dataset search returns matched datasets visibly, sets bestMatch, and never
     const res = searchIndex(index, query);
     assert.equal(res.groups.datasets.length, 1, query);
     assert.equal(res.groups.datasets[0]!.alias, expectedAlias, query);
+    assert.equal(res.bestMatch?.to, `/data/${expectedAlias}`, query);
     const html = renderInRouter(React.createElement(SearchResultsView, { data: res }));
     assert.doesNotMatch(html, /Nothing matched/);
     assert.match(html, /Data tables \(1\)/);
@@ -111,7 +113,16 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   assert.deepEqual(topicsOfTable('verified-voting-dre-audit-2024-jurisdiction', []), ['machines', 'records']);
 
   const store = buildCoreStoreFromTables({
-    dimStates: [{ State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false }],
+    dimStates: [
+      { State_Abbr: 'CA', state_fips: '06', state_full: 'California', is_territory: false },
+      { State_Abbr: 'FL', state_fips: '12', state_full: 'Florida', is_territory: false },
+      { State_Abbr: 'GA', state_fips: '13', state_full: 'Georgia', is_territory: false },
+      { State_Abbr: 'ME', state_fips: '23', state_full: 'Maine', is_territory: false },
+      { State_Abbr: 'NC', state_fips: '37', state_full: 'North Carolina', is_territory: false },
+      { State_Abbr: 'ND', state_fips: '38', state_full: 'North Dakota', is_territory: false },
+      { State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false },
+      { State_Abbr: 'VA', state_fips: '51', state_full: 'Virginia', is_territory: false },
+    ],
     dimCounties: [{ county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' }],
     errataRows: [],
     ericTimeline: [],
@@ -135,6 +146,54 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   for (const topic of [mail, money, machines, records]) {
     assert.doesNotMatch(JSON.stringify(topic.panels), /NaN|undefined|null/, topic.slug);
   }
+
+  // P1 #5: verify exact channel labels, deduplicated election_id, SPM nativePct <= 100 & warning, and comparable budget counts/years
+  const funnelPanel = mail.panels.find((p) => p.id === 'mail-lifecycle-7state')!;
+  assert.ok(funnelPanel.table);
+  const seenStates = new Set<string>();
+  for (const row of funnelPanel.table.rows) {
+    const stateName = row[0]!.text;
+    assert.ok(!seenStates.has(stateName), `duplicate state row ${stateName}`);
+    seenStates.add(stateName);
+    if (['North Carolina', 'Georgia', 'Maine'].includes(stateName)) {
+      assert.equal(row[5]!.text, 'Mail incl. military/overseas; drop box separated', stateName);
+    } else {
+      assert.equal(row[5]!.text, 'Mail and drop box combined', stateName);
+    }
+  }
+
+  const spmPanel = mail.panels.find((p) => p.id === 'usps-spm-delivery')!;
+  assert.ok(spmPanel.table);
+  assert.match(spmPanel.note ?? '', /Do not compare 2024 and 2026 scores directly/i);
+  for (const row of spmPanel.table.rows) {
+    assert.ok(['Election mail', 'First-class letters'].includes(row[1]!.text), `unexpected mail class label ${row[1]!.text}`);
+    const pctMatch = /^(\d+)%$/.exec(row[4]!.text);
+    if (pctMatch) assert.ok(Number(pctMatch[1]) <= 100, `nativePct exceeded 100%: ${row[4]!.text}`);
+  }
+
+  const budgetPanel = money.panels.find((p) => p.id === 'county-budgets-harmonized')!;
+  assert.ok(budgetPanel.table);
+  assert.match(budgetPanel.text, /Across 7 states with preferred budget records \(6 states with comparable/);
+  assert.equal(budgetPanel.table.columns[1], 'Comparable years');
+  assert.doesNotMatch(JSON.stringify(budgetPanel.table.rows), /2014–2025/);
+
+  // Directly confirm VA (only 12 comparable rows, all in 2017) is never inflated to 2014–2025 and ND (0 comparable) stays out of rows
+  const vaNdStore = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'VA', state_fips: '51', state_full: 'Virginia', is_territory: false },
+      { State_Abbr: 'ND', state_fips: '38', state_full: 'North Dakota', is_territory: false },
+    ],
+    dimCounties: [],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const vaNdMoney = (await buildTopicDetail(vaNdStore, 'money'))!;
+  const vaNdPanel = vaNdMoney.panels.find((p) => p.id === 'county-budgets-harmonized')!;
+  assert.match(vaNdPanel.text, /Across 2 states with preferred budget records \(1 state with comparable/);
+  assert.equal(vaNdPanel.table!.rows.length, 1);
+  assert.equal(vaNdPanel.table!.rows[0]![0]!.text, 'Virginia');
+  assert.equal(vaNdPanel.table!.rows[0]![1]!.text, '2017');
+  assert.equal(vaNdPanel.table!.rows[0]![2]!.text, '12');
 });
 
 test('Round-13 32/50 caveat, honest direct-SPAE wait copy, and Clark County Confidential public-record note are surfaced', async () => {
@@ -180,7 +239,7 @@ test('Round-13 32/50 caveat, honest direct-SPAE wait copy, and Clark County Conf
         geography: 'US',
         years: '2024',
         citation: '',
-        origin: 'rule',
+        origin: 'model',
         subjects: ['polling-access-waits'],
         files: [],
         url: null,
@@ -211,6 +270,8 @@ test('Round-13 32/50 caveat, honest direct-SPAE wait copy, and Clark County Conf
   };
   const waitDetail = buildTableDetail(fakeCatalog, 'polling-wait-times-mrp-county')!;
   assert.ok(waitDetail.warnings.some((w) => /direct weighted survey averages/i.test(w) && /mrp/i.test(w)));
+  assert.doesNotMatch(waitDetail.origin, /statistical model/i);
+  assert.match(waitDetail.origin, /direct weighted averages/i);
   const nvDetail = buildTableDetail(fakeCatalog, 'nv-ballots-by-county')!;
   assert.ok(nvDetail.warnings.some((w) => /Confidential/.test(w) && /public release/i.test(w)));
 
@@ -322,6 +383,9 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
       }),
     );
     assert.match(tileHtml, /from offices with 75% of its voters/);
+    assert.match(tileHtml, /\* Under 95% of voters covered/);
+    assert.match(tileHtml, />PA\*<\/span>/);
+    assert.match(tileHtml, /border:2px dashed/);
 
     const cook = (await getCountyDetail('17031', 2022))!;
     const mke = (await getCountyDetail('55079', 2022))!;
@@ -471,4 +535,143 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
     assert.match(barsHtml, /Does not apply \(excluded\)/);
     assert.match(barsHtml, /14\.0%/);
   });
+});
+
+test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end into BandChart', () => {
+  const peerCounties = Array.from({ length: 10 }, (_, idx) => {
+    const fips = `42${String(101 + idx * 2).padStart(3, '0')}`;
+    const rej = 60 + idx * 5;
+    return {
+      fips,
+      name: `PEER ${idx + 1} COUNTY`,
+      mailRet: 10000,
+      mailRej: rej,
+      regist: 100000,
+    };
+  });
+  const store = buildCoreStoreFromTables({
+    dimStates: [{ State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false }],
+    dimCounties: [
+      { county_fips_2022: '42003', State_Abbr: 'PA', county_name: 'ALLEGHENY COUNTY' },
+      ...peerCounties.map((p) => ({ county_fips_2022: p.fips, State_Abbr: 'PA', county_name: p.name })),
+    ],
+    mart1: [{ Year: 2024, State_Abbr: 'PA', eavs_regist_tot: 1100000 }],
+    mart2: [
+      { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_mail_ret: 6000, eavs_mail_rej_tot: 900, eavs_mail_rejection_rate: 0.15, state_admin_mail_rejection_rate: 0.14 },
+      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_mail_ret: 5000, eavs_mail_rej_tot: 100, eavs_mail_rejection_rate: 0.02 },
+      ...peerCounties.flatMap((p) => [
+        { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_mail_ret: p.mailRet, eavs_mail_rej_tot: p.mailRej, eavs_mail_rejection_rate: p.mailRej / p.mailRet },
+        { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_mail_ret: p.mailRet, eavs_mail_rej_tot: p.mailRej, eavs_mail_rejection_rate: p.mailRej / p.mailRet },
+      ]),
+    ],
+    mart3: [
+      { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_regist_tot: 100000 },
+      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_regist_tot: 95000 },
+      ...peerCounties.flatMap((p) => [
+        { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_regist_tot: p.regist },
+        { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_regist_tot: p.regist },
+      ]),
+    ],
+    mart7: [
+      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', pdb_pct_rural_pop_cen_2020: 10 },
+      ...peerCounties.map((p) => ({ Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, pdb_pct_rural_pop_cen_2020: 10 })),
+    ],
+    mart4: [
+      { Year: 2024, State_Abbr: 'PA', county_fips_2022: '42003', eavs_turnout_tot: 70000 },
+      { Year: 2020, State_Abbr: 'PA', county_fips_2022: '42003', eavs_turnout_tot: 65000 },
+      ...peerCounties.flatMap((p) => [
+        { Year: 2024, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_turnout_tot: 70000 },
+        { Year: 2020, State_Abbr: 'PA', county_fips_2022: p.fips, eavs_turnout_tot: 65000 },
+      ]),
+    ],
+    timeseries: [
+      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 75000, mail_ret: 6000, mail_rej_tot: 900 },
+      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300002', county_fips: '42003', regist_tot: 25000, mail_ret: null, mail_rej_tot: null },
+      { Year: 2020, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 95000, mail_ret: 5000, mail_rej_tot: 100 },
+      ...peerCounties.flatMap((p) => [
+        { Year: 2024, State_Abbr: 'PA', FIPSCode: `${p.fips}00000`, county_fips: p.fips, regist_tot: p.regist, mail_ret: p.mailRet, mail_rej_tot: p.mailRej },
+        { Year: 2020, State_Abbr: 'PA', FIPSCode: `${p.fips}00000`, county_fips: p.fips, regist_tot: p.regist, mail_ret: p.mailRet, mail_rej_tot: p.mailRej },
+      ]),
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+  const findings = buildFindings(store);
+  const mailFinding = findings.find((f) => f.countyFips === '42003' && f.questionSlug === 'mail');
+  assert.ok(mailFinding, 'expected place finding for 42003 mail rejection');
+  const pt2024 = mailFinding.series.find((s) => s.year === 2024)!;
+  assert.ok(Math.abs((pt2024.partialCoverage ?? 0) - 0.75) < 1e-6);
+  assert.match(pt2024.coverageNote ?? '', /about 75% of the voters in/);
+  const bandHtml = renderInRouter(
+    React.createElement(BandChart, {
+      series: mailFinding.series,
+      placeLabel: mailFinding.placeName,
+      peerLabel: 'Similar counties',
+      unit: 'percent',
+      showTable: true,
+    }),
+  );
+  assert.match(bandHtml, /Under 95% of voters covered/);
+  assert.match(bandHtml, /Covers ~75% of voters/);
+});
+
+test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting workers, and middleOf denominator', () => {
+  // mainReason never collapses all-missing (-99 + blank) into few_offices
+  assert.equal(mainReason(new Map([['not_available', 60], ['not_reported', 40]]), false), 'not_available');
+  assert.equal(mainReason(new Map([['not_reported', 60], ['not_available', 40]]), false), 'not_reported');
+  assert.equal(mainReason(new Map([['not_reported', 60], ['incomplete', 40]]), false), 'few_offices');
+
+  const store = buildCoreStoreFromTables({
+    dimStates: [
+      { State_Abbr: 'OR', state_fips: '41', state_full: 'Oregon', is_territory: false },
+      { State_Abbr: 'WA', state_fips: '53', state_full: 'Washington', is_territory: false },
+      { State_Abbr: 'ZZ', state_fips: '99', state_full: 'Testland', is_territory: false },
+    ],
+    dimCounties: [
+      { county_fips_2022: '41051', State_Abbr: 'OR', county_name: 'MULTNOMAH COUNTY' },
+      { county_fips_2022: '53033', State_Abbr: 'WA', county_name: 'KING COUNTY' },
+      { county_fips_2022: '99001', State_Abbr: 'ZZ', county_name: 'ALPHA COUNTY' },
+      { county_fips_2022: '99002', State_Abbr: 'ZZ', county_name: 'BETA COUNTY' },
+    ],
+    mart2: [
+      { Year: 2024, State_Abbr: 'OR', county_fips_2022: '41051', lif_all_mail_voting_flag: true },
+      { Year: 2024, State_Abbr: 'WA', county_fips_2022: '53033', lif_all_mail_voting_flag: true },
+    ],
+    mart4: [
+      { Year: 2024, State_Abbr: 'OR', county_fips_2022: '41051', eavs_turnout_tot: 300000 },
+      { Year: 2024, State_Abbr: 'WA', county_fips_2022: '53033', eavs_turnout_tot: 500000 },
+      { Year: 2024, State_Abbr: 'ZZ', county_fips_2022: '99001', eavs_turnout_tot: 50000, eavs_voters_per_pollworker: 200 },
+      { Year: 2024, State_Abbr: 'ZZ', county_fips_2022: '99002', eavs_turnout_tot: 50000, eavs_voters_per_pollworker: null },
+    ],
+    timeseries: [
+      // OR: explicit -99 sentinels must NOT be overwritten by all-mail -88 inference
+      { Year: 2024, State_Abbr: 'OR', FIPSCode: '4105100000', county_fips: '41051', regist_tot: 500000, turnout_tot: 300000, turnout_ed: -99, pworker_tot: -99 },
+      // WA: early voting + poll workers filed with null turnout_ed must NOT become pollWorkersMissing='not_applicable'
+      { Year: 2024, State_Abbr: 'WA', FIPSCode: '5303300000', county_fips: '53033', regist_tot: 700000, turnout_tot: 500000, turnout_ed: null, turnout_ev: 20000, pworker_tot: 100 },
+      // ZZ: one county reported (200), one county has none_to_count (0 in-person voters) -> coverage must remain 1
+      { Year: 2024, State_Abbr: 'ZZ', FIPSCode: '9900100000', county_fips: '99001', regist_tot: 60000, turnout_tot: 50000, turnout_ed: 10000, turnout_ev: 10000, pworker_tot: 100 },
+      { Year: 2024, State_Abbr: 'ZZ', FIPSCode: '9900200000', county_fips: '99002', regist_tot: 60000, turnout_tot: 50000, turnout_ed: 0, turnout_ev: 0, pworker_tot: null },
+    ],
+    errataRows: [],
+    ericTimeline: [],
+  });
+
+  const orCounty = store.countyYearMap.get('2024:41051')!;
+  assert.equal(getMetricFromCounty(orCounty, 'voters_per_polling_place').missing, 'not_available');
+  assert.equal(getMetricFromCounty(orCounty, 'voters_per_pollworker').missing, 'not_available');
+  // Held-back ballots must NOT turn -99 or -88 pollWorkersMissing into 'inconsistent'
+  orCounty.heldBack = { counts: ['ballots'], note: 'held back', erratumIds: [] };
+  assert.equal(getMetricFromCounty(orCounty, 'voters_per_pollworker').missing, 'not_available');
+  orCounty.pollWorkersMissing = 'not_applicable';
+  assert.equal(getMetricFromCounty(orCounty, 'voters_per_pollworker').missing, 'not_applicable');
+
+  const waCounty = store.countyYearMap.get('2024:53033')!;
+  assert.notEqual(waCounty.pollWorkersMissing, 'not_applicable');
+
+  // middleOf excludes none_to_count / not_applicable counties from state coverage denominator
+  const betaCounty = store.countyYearMap.get('2024:99002')!;
+  betaCounty.pollWorkersMissing = 'not_applicable';
+  const zzMetric = computeStateMetric(store, 'ZZ', 2024, 'voters_per_pollworker');
+  assert.equal(zzMetric.value, 200);
+  assert.equal(zzMetric.coverage, 1);
 });

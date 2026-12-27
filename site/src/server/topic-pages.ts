@@ -624,18 +624,30 @@ async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
   const panels: DataPanel[] = [];
 
   if (funnel.length > 0) {
-    const byState = new Map<string, { abbr: string; year: number; returned: number; rejected: number; badIdentity: number; channels: Set<string> }>();
+    // Pick strictly one winning general election_id per state so two general IDs in one year never double-sum.
+    const chosenElection = new Map<string, { year: number; electionId: string }>();
+    const isCanonicalGeneral = (eid: string, yr: number) => eid === `${yr}_general`;
     for (const r of funnel) {
       const abbr = str(r.State_Abbr).toUpperCase();
       const yr = cleanNumeric(r.Year);
       const eid = str(r.election_id);
       if (!abbr || !yr || !eid.includes('general')) continue;
-      const cur = byState.get(abbr);
-      if (cur && cur.year > yr) continue;
+      const cur = chosenElection.get(abbr);
+      const wins =
+        !cur ||
+        yr > cur.year ||
+        (yr === cur.year &&
+          ((isCanonicalGeneral(eid, yr) && !isCanonicalGeneral(cur.electionId, cur.year)) ||
+            (isCanonicalGeneral(eid, yr) === isCanonicalGeneral(cur.electionId, cur.year) && eid > cur.electionId)));
+      if (wins) chosenElection.set(abbr, { year: yr, electionId: eid });
+    }
+    const byState = new Map<string, { abbr: string; year: number; returned: number; rejected: number; badIdentity: number; channels: Set<string> }>();
+    for (const r of funnel) {
+      const abbr = str(r.State_Abbr).toUpperCase();
+      const chosen = chosenElection.get(abbr);
+      if (!chosen || str(r.election_id) !== chosen.electionId || cleanNumeric(r.Year) !== chosen.year) continue;
       const target =
-        cur && cur.year === yr
-          ? cur
-          : { abbr, year: yr, returned: 0, rejected: 0, badIdentity: 0, channels: new Set<string>() };
+        byState.get(abbr) ?? { abbr, year: chosen.year, returned: 0, rejected: 0, badIdentity: 0, channels: new Set<string>() };
       target.returned += cleanNumeric(r.stage_4_returned) ?? 0;
       target.rejected += cleanNumeric(r.stage_8_rejected_total) ?? 0;
       if (boolVal(r.funnel_identity_ok) === false) target.badIdentity += 1;
@@ -659,7 +671,9 @@ async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
             const rate = s.rejected / s.returned;
             const channelText = s.channels.has('mail_combined_unsplit')
               ? 'Mail and drop box combined'
-              : 'Mail only (drop box separated)';
+              : s.channels.has('uocava_mail')
+                ? 'Mail incl. military/overseas; drop box separated'
+                : 'Mail only (drop box separated)';
             return [
               { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
               { text: String(s.year), sort: s.year },
@@ -677,17 +691,22 @@ async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
   }
 
   if (spm.length > 0) {
+    const SPM_MAIL_CLASS_LABELS: Record<string, string> = {
+      election_mail: 'Election mail',
+      single_piece_first_class: 'First-class letters',
+    };
     const validFips = new Set([...store.countiesByFips.values()].filter((c) => is50StateOrDc(store, c.stateAbbr)).map((c) => c.fips));
-    const grouped = new Map<string, { year: number; mailClass: string; onTimeSum: number; onTimeN: number; daysSum: number; daysN: number; nativeSum: number }>();
+    const grouped = new Map<string, { year: number; mailClass: string; onTimeSum: number; onTimeN: number; daysSum: number; daysN: number; nativeSum: number; nativeN: number }>();
     for (const r of spm) {
       const yr = cleanNumeric(r.Year);
       const fips = str(r.county_fips_2022);
       const mailClass = str(r.mail_class);
-      if (!yr || !mailClass || !validFips.has(fips)) continue;
+      if (!yr || !mailClass || !SPM_MAIL_CLASS_LABELS[mailClass] || !validFips.has(fips)) continue;
       const key = `${yr}:${mailClass}`;
-      const g = grouped.get(key) ?? { year: yr, mailClass, onTimeSum: 0, onTimeN: 0, daysSum: 0, daysN: 0, nativeSum: 0 };
+      const g = grouped.get(key) ?? { year: yr, mailClass, onTimeSum: 0, onTimeN: 0, daysSum: 0, daysN: 0, nativeSum: 0, nativeN: 0 };
       const ot = cleanNumeric(r.weighted_on_time_pct);
       const dy = cleanNumeric(r.weighted_avg_days_to_deliver);
+      const nat = cleanNumeric(r.native_zcta3_weight_share);
       if (ot !== null) {
         g.onTimeSum += ot;
         g.onTimeN += 1;
@@ -696,7 +715,10 @@ async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
         g.daysSum += dy;
         g.daysN += 1;
       }
-      g.nativeSum += cleanNumeric(r.native_zcta3_weight_share) ?? 0;
+      if (nat !== null) {
+        g.nativeSum += nat;
+        g.nativeN += 1;
+      }
       grouped.set(key, g);
     }
     const entries = [...grouped.values()].filter((g) => g.onTimeN > 0).sort((a, b) => b.year - a.year || a.mailClass.localeCompare(b.mailClass));
@@ -711,17 +733,17 @@ async function darkGoldMailPanels(store: CoreStore): Promise<DataPanel[]> {
           rows: entries.map((g) => {
             const onTime = g.onTimeSum / g.onTimeN;
             const days = g.daysN > 0 ? g.daysSum / g.daysN : 0;
-            const nativePct = Math.round((g.nativeSum / g.onTimeN) * 100);
+            const nativePct = g.nativeN > 0 ? Math.round((g.nativeSum / g.nativeN) * 100) : null;
             return [
               { text: String(g.year), sort: g.year },
-              { text: g.mailClass === 'election_mail' ? 'Election mail' : 'First-class letters' },
+              { text: SPM_MAIL_CLASS_LABELS[g.mailClass]! },
               { text: `${onTime.toFixed(1)}%`, sort: onTime },
               { text: g.daysN > 0 ? `${days.toFixed(2)} days` : 'Not recorded', ...(g.daysN > 0 ? { sort: days } : { missing: true as const }) },
-              { text: `${nativePct}%`, sort: nativePct },
+              { text: nativePct !== null ? `${nativePct}%` : 'Not recorded', ...(nativePct !== null ? { sort: nativePct } : { missing: true as const }) },
             ];
           }),
         },
-        note: 'County figures are weighted estimates built from postal area scores. In 2024 the Postal Service published whole-district scores; in 2026 most scores cover three-digit ZIP areas.',
+        note: 'County figures are weighted estimates built from postal area scores. Do not compare 2024 and 2026 scores directly: in 2024 the Postal Service published whole-district scores, whereas in 2026 most scores cover smaller three-digit ZIP areas.',
         link: { label: 'Open county mail delivery scores', to: '/data/usps-spm-county-rollup' },
       });
     }
@@ -756,33 +778,34 @@ async function darkGoldMoneyPanel(store: CoreStore): Promise<DataPanel[]> {
   ]);
   const preferred = budgets.filter((r) => boolVal(r.is_preferred_source) === true && is50StateOrDc(store, str(r.State_Abbr)));
   if (preferred.length === 0) return [];
-  const byState = new Map<string, { abbr: string; minY: number; maxY: number; preferred: number; comparable: number }>();
+  const byState = new Map<string, { abbr: string; compMinY: number; compMaxY: number; preferred: number; comparable: number }>();
   for (const r of preferred) {
     const abbr = str(r.State_Abbr).toUpperCase();
     const yr = cleanNumeric(r.Year);
     if (!yr) continue;
-    const g = byState.get(abbr) ?? { abbr, minY: yr, maxY: yr, preferred: 0, comparable: 0 };
-    g.minY = Math.min(g.minY, yr);
-    g.maxY = Math.max(g.maxY, yr);
+    const g = byState.get(abbr) ?? { abbr, compMinY: Infinity, compMaxY: -Infinity, preferred: 0, comparable: 0 };
     g.preferred += 1;
     if (boolVal(r.is_headline_comparable) === true && cleanNumeric(r.cycle4_total_spend_per_active_voter) !== null) {
       g.comparable += 1;
+      g.compMinY = Math.min(g.compMinY, yr);
+      g.compMaxY = Math.max(g.compMaxY, yr);
     }
     byState.set(abbr, g);
   }
-  const rows = [...byState.values()].filter((s) => s.comparable > 0).sort((a, b) => b.maxY - a.maxY || b.comparable - a.comparable).slice(0, MAX_ROWS);
+  const comparableStates = [...byState.values()].filter((s) => s.comparable > 0);
+  const rows = comparableStates.sort((a, b) => b.compMaxY - a.compMaxY || b.comparable - a.comparable).slice(0, MAX_ROWS);
   if (rows.length === 0) return [];
   return [
     {
       id: 'county-budgets-harmonized',
       eyebrow: 'Harmonized county budgets',
       heading: 'Which states have comparable multi-year election budgets?',
-      text: `Across ${countOf(byState.size, 'state')}, the budget table keeps one best source per county-year and flags the election-only budgets fit for four-year comparisons.`,
+      text: `Across ${countOf(byState.size, 'state')} with preferred budget records (${countOf(comparableStates.length, 'state')} with comparable four-year election-only budgets), this table keeps one best source per county-year.`,
       table: {
-        columns: ['State', 'Years covered', 'Comparable county-years', 'Preferred county-years'],
+        columns: ['State', 'Comparable years', 'Comparable county-years', 'Preferred county-years'],
         rows: rows.map((s) => [
           { text: nameOf(store, s.abbr), to: statePath(s.abbr) },
-          { text: s.minY === s.maxY ? String(s.minY) : `${s.minY}–${s.maxY}`, sort: s.maxY },
+          { text: s.compMinY === s.compMaxY ? String(s.compMinY) : `${s.compMinY}–${s.compMaxY}`, sort: s.compMaxY },
           { text: n(s.comparable), sort: s.comparable },
           { text: n(s.preferred), sort: s.preferred },
         ]),

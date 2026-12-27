@@ -294,5 +294,8 @@ export function mainReason(without: ReadonlyMap<Missing, number>, someReported =
   const reasons = (others.some(([, voters]) => voters > 0) ? others : [...without]).sort((a, b) => b[1] - a[1]);
   const most = reasons[0]?.[0] ?? 'not_reported';
   // Where some of the places did report it, the area can't be said not to have.
-  return (most === 'not_reported' || most === 'not_available') && (someReported || reasons.length > 1) ? 'few_offices' : most;
+  return (most === 'not_reported' || most === 'not_available') &&
+    (someReported || reasons.some(([why]) => why !== 'not_reported' && why !== 'not_available'))
+    ? 'few_offices'
+    : most;
 }

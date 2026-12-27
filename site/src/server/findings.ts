@@ -50,6 +50,8 @@ import {
   yearSpan,
 } from './narrative.js';
 import { erratumAppliesTo } from './held-back.js';
+import { partialNote } from './missing.js';
+import { MIN_FULL_COVERAGE } from './offices.js';
 import { QUESTION_BY_SLUG } from './questions.js';
 import { questionPath, TOPIC_BY_SLUG, topicOfQuestion, type TopicMeta } from './topics.js';
 import type {
@@ -742,6 +744,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
           .filter((o) => o.fips !== c.fips && peerGroupOf(o)?.bucketKey === bucketKey)
           .map((o) => valueOf(o, rule.measure)),
       );
+      const isPartial =
+        ownMetric !== null && ownMetric.value !== null && ownMetric.coverage < MIN_FULL_COVERAGE;
       return {
         year: yr,
         value: ownMetric?.value ?? null,
@@ -750,6 +754,8 @@ function buildPlaceFindings(store: CoreStore, rule: PlaceRule): FindingDetail[] 
         peerP75: q?.p75 ?? null,
         numerator: ownMetric?.numerator ?? null,
         denominator: ownMetric?.denominator ?? null,
+        partialCoverage: isPartial ? ownMetric!.coverage : null,
+        coverageNote: own && ownMetric ? partialNote(ownMetric, own.countyName) : null,
       };
     });
     const sentence = rule.sentence(p);

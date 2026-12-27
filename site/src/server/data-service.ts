@@ -1223,20 +1223,22 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
   // Mark Election Day items as not_applicable (-88 equivalent) strictly for all-mail states
   // where every county has lif_all_mail_voting_flag = true AND zero offices report any
   // Election Day turnout value (so OR/WA are distinct from HI, which reports genuine 0s).
+  // Never overwrite an explicit -99 (not_available) sentinel.
+  const countiesByStateYear = new Map<string, CountyYearRecord[]>();
+  for (const c of countyYearMap.values()) push(countiesByStateYear, `${c.year}:${c.stateAbbr}`, c);
   for (const [syKey, stateOffices] of officesByStateYear) {
-    const [yrStr, abbr] = syKey.split(':');
-    const stateCounties = [...countyYearMap.values()].filter((c) => c.year === Number(yrStr) && c.stateAbbr === abbr);
+    const stateCounties = countiesByStateYear.get(syKey) ?? [];
     if (
       stateCounties.length > 0 &&
       stateCounties.every((c) => c.lifAllMail === true) &&
       stateOffices.every((o) => o.electionDay == null)
     ) {
       for (const o of stateOffices) {
-        if (o.electionDay == null) {
+        if (o.electionDay == null && !o.notAvailable?.has('electionDay')) {
           o.notApplicable ??= new Set();
           o.notApplicable.add('electionDay');
         }
-        if (o.pollWorkers == null) {
+        if (o.pollWorkers == null && !o.notAvailable?.has('pollWorkers')) {
           o.notApplicable ??= new Set();
           o.notApplicable.add('pollWorkers');
         }
@@ -1254,8 +1256,9 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
         inCounty.length > 0 &&
         inCounty.every(
           (o) =>
-            (o.pollWorkers == null && (o.notApplicable?.has('pollWorkers') || o.notApplicable?.has('electionDay'))) ||
-            (o.electionDay == null && o.notApplicable?.has('electionDay')),
+            !o.notAvailable?.has('pollWorkers') &&
+            ((o.pollWorkers == null && (o.notApplicable?.has('pollWorkers') || o.notApplicable?.has('electionDay'))) ||
+              (o.electionDay == null && o.earlyVoting == null && o.notApplicable?.has('electionDay'))),
         )
       ) {
         rec.pollWorkersMissing = 'not_applicable';
