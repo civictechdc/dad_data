@@ -688,6 +688,17 @@ def test_old_sources_distinguishes_colliding_partition_basenames():
     )
 
 
+def test_old_sources_checks_qualified_local_path_against_unique_object_url():
+    contract = json.loads((publish.ROOT / "sources" / "survey_counts.json").read_text())
+    checked = contract["servers"][0]["location"]
+    digest = checked.split("/")[-2]
+    live = {"url": checked, "sha256": digest}
+    assert publish.old_sources([[live]], {"cleaned/timeseries.parquet": digest}) == []
+    stale = publish.old_sources([[live]], {"cleaned/timeseries.parquet": "0" * 64})
+    assert len(stale) == 1
+    assert "cleaned/timeseries.parquet" in stale[0]
+
+
 def test_read_main_inputs_sha256_round_trips_into_unchecked_survey(tmp_path, monkeypatch, capsys):
     import io
 

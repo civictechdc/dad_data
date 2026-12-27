@@ -640,12 +640,13 @@ def finished(folder: Path) -> dict:
 
 
 def _hash_input_paths(paths: list[Path]) -> dict[str, str]:
-    counts = Counter(path.name for path in paths)
+    unique = list(dict.fromkeys(path.resolve() for path in paths))
+    counts = Counter(path.name for path in unique)
     return {
         (f"{path.parent.name}/{path.name}" if counts[path.name] > 1 else path.name): _file_sha256(
             path
         )
-        for path in paths
+        for path in unique
     }
 
 
@@ -659,24 +660,42 @@ def _non_asset_input_paths(planned: dict) -> list[Path]:
     return paths
 
 
-def files_read(planned: dict, *, built_dir: Path | None = None) -> dict[str, str]:
-    """The checksum of every non-asset input Parquet file read from outside `built_dir`."""
+def _source_contract_stems() -> set[str]:
+    return {path.stem for path in (ROOT / "sources").glob("*.json")}
+
+
+def _is_local_built_input(path: Path, resolved_built: Path | None, stems: set[str]) -> bool:
+    return (
+        resolved_built is not None
+        and path.resolve().is_relative_to(resolved_built)
+        and path.stem in stems
+    )
+
+
+def files_read(
+    planned: dict, *, built_dir: Path | None = None, source_stems: set[str] | None = None
+) -> dict[str, str]:
+    """The checksum of every non-asset input Parquet file not built from a local source contract."""
     resolved_built = built_dir.resolve() if built_dir is not None else None
+    stems = _source_contract_stems() if source_stems is None else source_stems
     paths = [
         path
         for path in _non_asset_input_paths(planned)
-        if resolved_built is None or not path.resolve().is_relative_to(resolved_built)
+        if not _is_local_built_input(path, resolved_built, stems)
     ]
     return _hash_input_paths(paths)
 
 
-def files_built(planned: dict, *, built_dir: Path) -> dict[str, str]:
-    """The checksum of every non-asset input Parquet file built locally in `built_dir`."""
+def files_built(
+    planned: dict, *, built_dir: Path, source_stems: set[str] | None = None
+) -> dict[str, str]:
+    """The checksum of every local `ddk run` input Parquet built in `built_dir` from `sources/`."""
     resolved_built = built_dir.resolve()
+    stems = _source_contract_stems() if source_stems is None else source_stems
     paths = [
         path
         for path in _non_asset_input_paths(planned)
-        if path.resolve().is_relative_to(resolved_built)
+        if _is_local_built_input(path, resolved_built, stems)
     ]
     return _hash_input_paths(paths)
 

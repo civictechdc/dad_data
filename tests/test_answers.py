@@ -82,14 +82,19 @@ def test_files_read_separates_local_built_inputs(tmp_path) -> None:
     built_dir.mkdir(parents=True)
     local_built = built_dir / "openfema_disasters.parquet"
     local_built.write_bytes(b"built")
+    stray_external = built_dir / "policy_survey.parquet"
+    stray_external.write_bytes(b"stray-policy")
     external = tmp_path / "cleaned" / "timeseries.parquet"
     external.parent.mkdir(parents=True)
     external.write_bytes(b"live")
     inputs = [
         {"name": "fema_declarations_file_0", "path": str(local_built)},
+        {"name": "policy_survey_file_0", "path": str(stray_external)},
         {"name": "timeseries_file_0", "path": str(external)},
+        {"name": "timeseries_details_file_0", "path": str(external)},
     ]
     assert answers.files_read({"inputs": inputs}, built_dir=built_dir) == {
+        "policy_survey.parquet": sha256(b"stray-policy").hexdigest(),
         "timeseries.parquet": sha256(b"live").hexdigest(),
     }
     assert answers.files_built({"inputs": inputs}, built_dir=built_dir) == {

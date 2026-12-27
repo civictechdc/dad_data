@@ -690,6 +690,12 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
             )
         elif key in released and digest != released[key]["sha256"]:
             lines.append(f"the answer tables: {key} {digest}, not {released[key]['sha256']}")
+        elif (
+            "/" in key
+            and (base := Path(key).name) in released
+            and digest != released[base]["sha256"]
+        ):
+            lines.append(f"the answer tables: {key} {digest}, not {released[base]['sha256']}")
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
