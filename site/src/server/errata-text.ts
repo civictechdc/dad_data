@@ -276,6 +276,8 @@ export function plainErratum(text: string): string {
     .replace(/\bliteral(?:-| )(0|zero)\b/g, '$1')
     .replace(/\bare NULL\b/g, 'are blank')
     .replace(/\bRaw (\d{4}) EAC workbook\b/g, 'The $1 federal file')
+    .replace(/\bThe table survey_changed_values lists\b/g, 'The list of changed survey numbers shows')
+    .replace(/\bsurvey_changed_values\b/g, 'the list of changed survey numbers')
     .replace(/\bUOCAVA /g, '')
     .replace(/(\w+)=(pollplace_e[dv]_tot)=/g, '$1 and $2 both ')
     .replace(/reg_prereg=/g, 'reg_prereg: ')

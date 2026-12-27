@@ -309,46 +309,63 @@ test('Registry, normalize preview, election calendar validation, canary auth, an
   });
   assert.equal(badFeed.status, 404);
 
-  // Election calendar input validation (400 on bad inputs, 201 on valid)
-  const badCal1 = await fetch(`${baseUrl}/api/election-calendar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ election_id: 'missing_dates' }),
-  });
-  assert.equal(badCal1.status, 400);
-
-  const badCal2 = await fetch(`${baseUrl}/api/election-calendar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      election_id: 'inverted_window',
-      window_start_utc: '2026-11-05T00:00:00Z',
-      window_end_utc: '2026-11-03T00:00:00Z',
-    }),
-  });
-  assert.equal(badCal2.status, 400);
-
-  const goodCal = await fetch(`${baseUrl}/api/election-calendar`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      election_id: 'contract_test_window',
-      is_active: false,
-      window_start_utc: '2026-11-03T10:00:00Z',
-      window_end_utc: '2026-11-04T02:00:00Z',
-      notes: 'HTTP contract test window',
-    }),
-  });
-  assert.equal(goodCal.status, 201);
-
-  // Canary auth enforcement: 503 when secret unset, 401 on wrong token
+  // Election calendar & canary auth enforcement: 503 when secret unset, 401 on wrong token, 400/201 with valid token
   const prevSecret = process.env.MANUAL_CANARY_TOKEN;
   try {
     delete process.env.MANUAL_CANARY_TOKEN;
+    const calDisabled = await fetch(`${baseUrl}/api/election-calendar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ election_id: 'missing_dates' }),
+    });
+    assert.equal(calDisabled.status, 503);
+
     const disabled = await fetch(`${baseUrl}/canary`, { method: 'POST' });
     assert.equal(disabled.status, 503);
 
     process.env.MANUAL_CANARY_TOKEN = 'test-secret-canary-token';
+    const calUnauth = await fetch(`${baseUrl}/api/election-calendar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-token' },
+      body: JSON.stringify({ election_id: 'missing_dates' }),
+    });
+    assert.equal(calUnauth.status, 401);
+
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer test-secret-canary-token',
+    };
+    const badCal1 = await fetch(`${baseUrl}/api/election-calendar`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ election_id: 'missing_dates' }),
+    });
+    assert.equal(badCal1.status, 400);
+
+    const badCal2 = await fetch(`${baseUrl}/api/election-calendar`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        election_id: 'inverted_window',
+        window_start_utc: '2026-11-05T00:00:00Z',
+        window_end_utc: '2026-11-03T00:00:00Z',
+      }),
+    });
+    assert.equal(badCal2.status, 400);
+
+    const goodCal = await fetch(`${baseUrl}/api/election-calendar`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        election_id: 'contract_test_window',
+        is_active: false,
+        window_start_utc: '2026-11-03T10:00:00Z',
+        window_end_utc: '2026-11-04T02:00:00Z',
+        notes: 'HTTP contract test window',
+      }),
+    });
+    assert.equal(goodCal.status, 201);
+
     const unauth = await fetch(`${baseUrl}/canary`, {
       method: 'POST',
       headers: { Authorization: 'Bearer wrong-token' },

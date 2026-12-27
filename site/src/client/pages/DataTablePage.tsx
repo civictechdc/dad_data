@@ -192,7 +192,13 @@ function FirstRows({ data, file }: { data: TableDetailResponse; file: TableFile 
                 label: c.name,
                 value: (row: Row) => {
                   const v = row[c.name];
-                  return typeof v === 'number' ? v : cellText(v) || null;
+                  if (typeof v === 'number') return v;
+                  if (typeof v === 'bigint') {
+                    return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)
+                      ? Number(v)
+                      : cellText(v);
+                  }
+                  return cellText(v) || null;
                 },
               }))}
               rows={rows}

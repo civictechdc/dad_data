@@ -5,10 +5,12 @@ import { INCONSISTENT, markInconsistent } from '../inconsistent.js';
 import { formatMeasureValue, MIN_WAIT_ANSWERS } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { COUNT_WORDS } from './held-back.js';
-import { isRateKey, kindOf, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
+import { isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, RATES, type Count, type Metric, type Missing } from './offices.js';
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
+  not_applicable: 'Does not apply',
+  not_available: 'Not available',
   inconsistent: INCONSISTENT,
   worked_out: 'Not a real count',
   mismatch: "Doesn't add up",
@@ -53,6 +55,16 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
   switch (missing) {
     case 'not_reported':
       return isSurvey(key) ? { label, sentence: `The federal survey has no number for this from ${place} in ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
+    case 'not_applicable':
+      return {
+        label,
+        sentence: `This question does not apply to ${place} in ${year} (for example, registration or removal items where registration is not required, or drop boxes where state law does not allow them). It is kept separate from zero and from “not available”.`,
+      };
+    case 'not_available':
+      return {
+        label,
+        sentence: `${place} marked this as “not available” in the ${year} federal survey. It is kept separate from zero and from questions that do not apply.`,
+      };
     case 'inconsistent':
       return {
         label,
@@ -72,7 +84,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
       }
       return { label, sentence: `${place} reported only some of the counts we need for ${year}, so there is no number to show.` };
     case 'few_offices':
-      return { label, sentence: `We have usable numbers for ${year} for less than half of the voters in ${place}. That is too few to give one number.` };
+      return { label, sentence: `We have usable numbers for ${year} for less than ${Math.round(MIN_COVERAGE * 100)}% of the voters in ${place}. That is too few to give one number.` };
     case 'too_small':
       return { label, sentence: `${place} reported this for ${year}, but the counts are too small for a rate to mean much.` };
     case 'few_answers':

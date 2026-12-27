@@ -861,6 +861,7 @@ export interface ExploreRow {
   denominator: number | null;
   registeredVoters: number | null;
   reportingPct: number | null;
+  measureCoverage: number;
   status: PeerStatus;
   statusLabel: string;
   hasErrata: boolean;

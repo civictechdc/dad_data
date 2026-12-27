@@ -127,7 +127,7 @@ export function DistrictPage() {
                   <p className="text-[14px] text-[var(--ink-soft)] m-0">{m.plainSentence}</p>
                   <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1">Typical district: {m.formattedMedian}</p>
                 </div>
-                <MeasureRangeBar value={m.value} peerMedian={m.median} peerP25={m.p25} peerP75={m.p75} status={m.status} />
+                <MeasureRangeBar value={m.value} low={m.low} high={m.high} peerMedian={m.median} peerP25={m.p25} peerP75={m.p75} status={m.status} />
                 <div className="font-mono-data md:text-right min-w-[120px]">
                   <div className="text-[18px] font-semibold text-[var(--ink)]">
                     {m.formattedValue ? `${m.isExact ? '' : 'About '}${m.formattedValue}` : (m.formattedRange ?? "Can't tell")}

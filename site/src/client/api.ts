@@ -19,7 +19,6 @@ import type {
   ZipAreaResponse,
   ZipPlace,
   TownDetailResponse,
-  VcuListResponse,
 } from '../server/types';
 import { fetchJson } from './transport';
 
@@ -262,22 +261,6 @@ export const api = {
 
   getTown: (id: string, year?: number) =>
     fetchJson<TownDetailResponse>(`/api/places/town/${encodeURIComponent(id)}${year ? `?year=${year}` : ''}`),
-  getStateVcus(stateAbbr: string, year?: number, county?: string): Promise<VcuListResponse> {
-    const sp = new URLSearchParams();
-    if (year !== undefined) sp.set('year', String(year));
-    if (county) sp.set('county', county);
-    const qs = sp.toString();
-    return fetchJson<VcuListResponse>(`/api/places/state/${encodeURIComponent(stateAbbr)}/vcus${qs ? `?${qs}` : ''}`);
-  },
-
-  getVcus(params: { state?: string; county?: string; year?: number } = {}): Promise<VcuListResponse> {
-    const sp = new URLSearchParams();
-    if (params.state) sp.set('state', params.state);
-    if (params.county) sp.set('county', params.county);
-    if (params.year !== undefined) sp.set('year', String(params.year));
-    const qs = sp.toString();
-    return fetchJson<VcuListResponse>(`/api/vcu${qs ? `?${qs}` : ''}`);
-  },
 
   getExplore(params: ExploreQueryParams): Promise<ExploreResponse> {
     const sp = new URLSearchParams();

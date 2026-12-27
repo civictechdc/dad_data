@@ -9,8 +9,8 @@ export interface SortState {
 
 /** Orders two values. Missing ones go last in both directions, so they never look like the lowest. */
 export function compareSortValues(a: SortValue, b: SortValue, dir: SortDir): number {
-  const aMissing = a === null || a === '';
-  const bMissing = b === null || b === '';
+  const aMissing = a === null || a === '' || (typeof a === 'number' && Number.isNaN(a));
+  const bMissing = b === null || b === '' || (typeof b === 'number' && Number.isNaN(b));
   if (aMissing || bMissing) return Number(aMissing) - Number(bMissing);
   const order =
     typeof a === 'number' && typeof b === 'number'

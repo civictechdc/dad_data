@@ -208,7 +208,7 @@ test('A state rate needs enough voters behind it, counting the counties whose ba
   const store = await getCoreStore();
   const metric = computeStateMetric(store, 'MO', 2022, 'provisional_rejection_per_1k');
   assert.equal(metric.value, null);
-  assert.ok(metric.coverage < 0.5);
+  assert.ok(metric.coverage < 0.8);
 });
 
 test('A city without a survey code still loses the numbers that are its whole county\'s', async () => {

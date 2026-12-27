@@ -359,16 +359,21 @@ test('Data list takes layers, descriptions and columns from the catalog, never f
   }
 });
 
-test('A state gets no number when its reporting counties hold under half its voters, and a note when some are missing', async () => {
-  const utah = async (measure: string) =>
-    (await getAllStatesSummary(2024, measure)).tileMap.states.find((s) => s.stateAbbr === 'UT')!;
-  // Four of Utah's 29 counties reported both voter-list numbers for 2024.
-  const purge = await utah('purge_rate');
+test('A state gets no number when its reporting counties hold under 80% of its voters, and a note between 80% and 95%', async () => {
+  const state = async (abbr: string, year: number, measure: string) =>
+    (await getAllStatesSummary(year, measure)).tileMap.states.find((s) => s.stateAbbr === abbr)!;
+  // Four of Utah's 29 counties reported both voter-list numbers for 2024, and mail rejection covered ~62.1% (< 80%).
+  const purge = await state('UT', 2024, 'purge_rate');
   assert.equal(purge.value, null);
   assert.equal(purge.level, 0);
   assert.equal(purge.formattedValue, 'Too few reported');
-  const mail = await utah('mail_rejection_rate');
-  assert.ok(mail.value !== null && mail.partialCoverage! > 0.5 && mail.partialCoverage! < 0.95);
+  const mail = await state('UT', 2024, 'mail_rejection_rate');
+  assert.equal(mail.value, null);
+  assert.equal(mail.level, 0);
+  assert.equal(mail.formattedValue, 'Inconsistent');
+  // Wisconsin 2022 UOCAVA rejection covered ~86.6% once WI 53000/33000 are no longer treated as statewide.
+  const wiUocava = await state('WI', 2022, 'uocava_rejection_rate');
+  assert.ok(wiUocava.value !== null && wiUocava.partialCoverage! > 0.8 && wiUocava.partialCoverage! < 0.95);
 });
 
 test('getExploreData keeps the asked level and names the levels that have numbers', async () => {
