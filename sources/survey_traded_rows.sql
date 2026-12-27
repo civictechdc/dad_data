@@ -7,9 +7,22 @@
 WITH offices AS (
   SELECT eavs_row_id, split_part(eavs_row_id, '|', 1) AS filed_year, split_part(eavs_row_id, '|', 2) AS state_code,
     split_part(eavs_row_id, '|', 3) AS office_code, split_part(eavs_row_id, '|', 4) AS office_name,
-    regexp_replace(upper(split_part(eavs_row_id, '|', 4)), '\s+(CITY|COUNTY|PARISH|BOROUGH|MUNICIPALITY)$', '') AS base_name,
-    CASE WHEN regexp_like(upper(split_part(eavs_row_id, '|', 4)), ' (CITY|COUNTY|PARISH|BOROUGH|MUNICIPALITY)$')
-      THEN regexp_replace(upper(split_part(eavs_row_id, '|', 4)), '^.* ', '') ELSE '' END AS unit_kind,
+    CASE left(split_part(eavs_row_id, '|', 3), 5)
+      WHEN '29189' THEN 'FIPS_29189_29510' WHEN '29510' THEN 'FIPS_29189_29510'
+      WHEN '24005' THEN 'FIPS_24005_24510' WHEN '24510' THEN 'FIPS_24005_24510'
+      WHEN '51059' THEN 'FIPS_51059_51600' WHEN '51600' THEN 'FIPS_51059_51600'
+      WHEN '51067' THEN 'FIPS_51067_51620' WHEN '51620' THEN 'FIPS_51067_51620'
+      WHEN '51159' THEN 'FIPS_51159_51760' WHEN '51760' THEN 'FIPS_51159_51760'
+      WHEN '51161' THEN 'FIPS_51161_51770' WHEN '51770' THEN 'FIPS_51161_51770'
+      ELSE regexp_replace(upper(split_part(eavs_row_id, '|', 4)), '\s+(CITY|COUNTY|PARISH|BOROUGH|MUNICIPALITY)$', '')
+    END AS namesake_key,
+    CASE
+      WHEN left(split_part(eavs_row_id, '|', 3), 5) IN ('29510', '24510', '51600', '51620', '51760', '51770') THEN 1
+      WHEN left(split_part(eavs_row_id, '|', 3), 5) IN ('29189', '24005', '51059', '51067', '51159', '51161') THEN 2
+      WHEN regexp_like(upper(split_part(eavs_row_id, '|', 4)), ' CITY$') THEN 1
+      WHEN regexp_like(upper(split_part(eavs_row_id, '|', 4)), ' COUNTY$') THEN 2
+      ELSE 0
+    END AS ns_line,
     row_number() OVER (ORDER BY eavs_row_id) AS office_number
   FROM survey_place_codes WHERE split_part(eavs_row_id, '|', 5) = '1'
 ),
@@ -41,38 +54,24 @@ lists AS (
   UNION ALL
   SELECT 'code', filed_year, state_code, office_number, row_number() OVER (PARTITION BY filed_year, state_code ORDER BY office_code, office_name)
   FROM offices
+  UNION ALL
+  SELECT concat('ns:', namesake_key), filed_year, state_code, office_number, ns_line
+  FROM offices
+  WHERE namesake_key <> '' AND ns_line > 0
 ),
 steps AS (SELECT * FROM (VALUES (1), (2), (3), (4), (5), (6)) AS list (step)),
-wanted AS (SELECT sorted_by, filed_year, state_code, office_number, line + step AS other_line FROM lists CROSS JOIN steps),
-near_pairs AS (
-  SELECT DISTINCT least(wanted.office_number, lists.office_number) AS office_number, greatest(wanted.office_number, lists.office_number) AS other_number
-  FROM wanted JOIN lists ON lists.sorted_by = wanted.sorted_by AND lists.filed_year = wanted.filed_year
-    AND lists.state_code = wanted.state_code AND lists.line = wanted.other_line
-),
-namesake_fips AS (
-  SELECT * FROM (VALUES
-    ('29189', '29510'), ('24005', '24510'),
-    ('51059', '51600'), ('51067', '51620'), ('51159', '51760'), ('51161', '51770')
-  ) AS list (fips_a, fips_b)
-),
-namesake_raw AS (
-  SELECT least(a.office_number, b.office_number) AS office_number, greatest(a.office_number, b.office_number) AS other_number
-  FROM namesake_fips nf
-  JOIN offices a ON left(a.office_code, 5) = nf.fips_a
-  JOIN offices b ON b.filed_year = a.filed_year AND b.state_code = a.state_code AND left(b.office_code, 5) = nf.fips_b
-  UNION
-  SELECT least(a.office_number, b.office_number) AS office_number, greatest(a.office_number, b.office_number) AS other_number
-  FROM offices a JOIN offices b
-    ON b.filed_year = a.filed_year AND b.state_code = a.state_code AND b.base_name = a.base_name
-  WHERE a.base_name <> '' AND a.unit_kind = 'CITY' AND b.unit_kind = 'COUNTY'
+wanted AS (
+  SELECT sorted_by, filed_year, state_code, office_number, line + step AS other_line
+  FROM lists CROSS JOIN steps
+  WHERE sorted_by IN ('name', 'code') OR step = 1
 ),
 pairs AS (
-  SELECT office_number, other_number, TRUE AS is_near FROM near_pairs
-  UNION ALL
-  SELECT np.office_number, np.other_number, FALSE AS is_near
-  FROM namesake_raw np
-  LEFT JOIN near_pairs nearp ON nearp.office_number = np.office_number AND nearp.other_number = np.other_number
-  WHERE nearp.office_number IS NULL
+  SELECT least(wanted.office_number, lists.office_number) AS office_number,
+    greatest(wanted.office_number, lists.office_number) AS other_number,
+    bool_or(wanted.sorted_by IN ('name', 'code')) AS is_near
+  FROM wanted JOIN lists ON lists.sorted_by = wanted.sorted_by AND lists.filed_year = wanted.filed_year
+    AND lists.state_code = wanted.state_code AND lists.line = wanted.other_line
+  GROUP BY least(wanted.office_number, lists.office_number), greatest(wanted.office_number, lists.office_number)
 ),
 first AS (
   SELECT pairs.office_number, pairs.other_number, pairs.is_near, one.question_number, one.size, one.usual_size, one.reg_usual
