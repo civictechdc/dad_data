@@ -1060,9 +1060,7 @@ def column_to_string(column: pa.ChunkedArray) -> pa.ChunkedArray:
 
 
 def read_parquet(content: bytes, read: dict) -> pa.Table:
-    refuse_private_file(
-        [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], read
-    )
+    refuse_private_file([column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], read)
     table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
     return pa.table(
         [column_to_string(column) for column in table.columns],

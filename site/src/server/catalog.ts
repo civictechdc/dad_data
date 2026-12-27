@@ -56,7 +56,7 @@ export interface DdkCatalogState {
   activeReleaseId: string;
   releaseManifestUrl: string;
   datasets: CatalogDatasetMeta[];
-  tableMap: Map<string, { url: string; rows: number; sizeBytes: number; sha256: string | null }>;
+  tableMap: Map<string, { url: string; rows: number; sizeBytes: number; sha256: string | null; memberCount?: number }>;
 }
 
 type Json = Record<string, any>;

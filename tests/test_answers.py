@@ -123,15 +123,20 @@ def test_published_cache_verifies_manifest_sha256_atomically(tmp_path, monkeypat
 
     def fake_stream(method, url, **kwargs):
         seen_ua.append(kwargs.get("headers", {}).get("User-Agent"))
+
         class Resp:
             def __enter__(self):
                 return self
+
             def __exit__(self, *args):
                 return False
+
             def raise_for_status(self):
                 pass
+
             def iter_bytes(self):
                 yield payload
+
         return Resp()
 
     monkeypatch.setattr(httpx, "stream", fake_stream)
@@ -171,6 +176,7 @@ def test_published_manifest_requires_sha256(monkeypatch) -> None:
     import httpx
 
     answers.published_manifest.cache_clear()
+
     def fake_get(url, **kwargs):
         if url.endswith("current.json"):
             return httpx.Response(

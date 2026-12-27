@@ -29,7 +29,7 @@ def test_duckdb_sets_private_temp_directory_and_memory_limit_and_cleans_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """export_partner_churn sets private DuckDB temp_directory + memory_limit and removes spill dir."""
+    """Sets private DuckDB temp_directory + memory_limit and removes the spill directory."""
     observed: dict[str, str] = {}
     real_connect = duckdb.connect
 
@@ -152,6 +152,7 @@ def test_splink_linkage_uses_union_hash_joins_and_zero_fetchall_executemany() ->
         # Re-run via _run_splink_duckdb_backend replacement on a fresh pair set
         orig_fn = splink_linkage._run_pure_duckdb_fellegi_sunter_backend
         try:
+
             def _inject_chain(conn: duckdb.DuckDBPyConnection, *, match_threshold: float) -> int:
                 _ = match_threshold
                 conn.execute(
@@ -171,7 +172,9 @@ def test_splink_linkage_uses_union_hash_joins_and_zero_fetchall_executemany() ->
                 con, linkage_engine="fellegi_sunter_duckdb", match_threshold=0.90
             )
             assert chain_sum.probabilistic_matches == 2
-            chain_links = sorted(con.execute("SELECT t0_uid, t1_uid FROM resolved_links").fetchall())
+            chain_links = sorted(
+                con.execute("SELECT t0_uid, t1_uid FROM resolved_links").fetchall()
+            )
             assert chain_links == [(1, 10), (2, 20)]
         finally:
             splink_linkage._run_pure_duckdb_fellegi_sunter_backend = orig_fn  # type: ignore[assignment]
@@ -180,7 +183,7 @@ def test_splink_linkage_uses_union_hash_joins_and_zero_fetchall_executemany() ->
 
 
 def test_deterministic_qualify_tie_breakers_across_input_row_orders(tmp_path: Path) -> None:
-    """Duplicate voter_key rows with identical status deduplicate identically regardless of order."""
+    """Duplicate voter_key rows with the same status deduplicate identically in any row order."""
     fields = ["voter_id", "county_fips_2022", "registration_status", "party", "age"]
     # Every voter has 2 ACTIVE duplicate rows with different party/age; reversing CSV row order
     # MUST yield bit-for-bit identical transition counts!
@@ -281,12 +284,12 @@ def test_dob_year_sql_parses_8_digit_mmddyyyy_and_yyyymmdd_without_1919_bug(tmp_
 
 
 def test_mn2_shielding_applies_symmetrically_to_t1_entrants(tmp_path: Path) -> None:
-    """When 1 <= n_prot_t1_entrants < min_k, t1_entrants receives symmetric MN2 suppression/blackout."""
+    """When 1 <= n_prot_t1_entrants < min_k, t1_entrants gets symmetric MN2 suppression/blackout."""
     fields = ["voter_id", "county_fips_2022", "registration_status", "confidential_ind"]
     # County 49011: 30 healthy t0 voters (0 protected t0) + 20 non-protected t1_entrants
     # + 2 protected t1_entrants -> MUST suppress new_active in t1_entrants!
     # County 49013: 30 healthy t0 voters + 0 non-protected t1_entrants + 2 protected t1_entrants
-    # -> MUST blackout t1_entrants for 49013 (omitting even pre-seeded zeros) while keeping t0_panel!
+    # -> MUST blackout t1_entrants for 49013 (even pre-seeded zeros) while keeping t0_panel!
     t0_rows = [
         {
             "voter_id": f"T0_11_{i}",
@@ -347,7 +350,7 @@ def test_mn2_shielding_applies_symmetrically_to_t1_entrants(tmp_path: Path) -> N
     t1_out = pq.read_table(res.parquets["county_status_transitions"]).to_pylist()
     age_out = pq.read_table(res.parquets["county_age_transitions"]).to_pylist()
 
-    # County 49011: t0_panel remains intact (30), while new_active in t1_entrants MUST be suppressed!
+    # County 49011: t0_panel stays intact (30), while new_active in t1_entrants MUST be suppressed!
     c11_t0 = [
         r
         for r in t1_out
@@ -362,7 +365,9 @@ def test_mn2_shielding_applies_symmetrically_to_t1_entrants(tmp_path: Path) -> N
     assert c11_ent["is_suppressed"] is True and c11_ent["voter_count"] is None
     # Propagated to 2D age table as well:
     c11_age_ent = [
-        r for r in age_out if r["county_fips_2022"] == "49011" and r["cohort_group"] == "t1_entrants"
+        r
+        for r in age_out
+        if r["county_fips_2022"] == "49011" and r["cohort_group"] == "t1_entrants"
     ]
     assert c11_age_ent and all(r["is_suppressed"] for r in c11_age_ent)
 
@@ -392,9 +397,9 @@ def test_nc_sbe_status_s_maps_to_other_by_default_and_supports_explicit_opt_in(
     )
     assert kit.load_column_mapping(preset="reggie_nc").status_map["S"] == "OTHER"
     assert (
-        kit.load_column_mapping(
-            preset="reggie_nc", include_nc_temporary_as_active=True
-        ).status_map["S"]
+        kit.load_column_mapping(preset="reggie_nc", include_nc_temporary_as_active=True).status_map[
+            "S"
+        ]
         == "ACTIVE"
     )
     assert kit.load_column_mapping(preset="nc_sbe").status_map["S"] == "OTHER"

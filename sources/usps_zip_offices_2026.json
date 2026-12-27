@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "The ZIP code of the building that each ZIP code's mail goes out from. For a ZIP code with only PO boxes, that is where the boxes are.",
-    "limitations": "Made by the Postal Service for people who mail in bulk. It replaces the file each month. Its site for them asks programs to stay out, so this is read from a copy we saved on December 24, 2026."
+    "limitations": "Made by the Postal Service for people who mail in bulk. It replaces the file each month. PostalPro's robots.txt asks programs to stay out of /mnt/glusterfs/, so this file is pinned by SHA-256 and requires a saved copy or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://postalpro.usps.com/"}],
   "servers": [

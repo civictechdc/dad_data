@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How many days the Postal Service says First-Class Mail should take between each pair of areas, from November 1, 2026.",
-    "limitations": "A standard, not how long mail really takes. An area is the first three digits of a ZIP code. The Postal Service's site for bulk mail asks programs to stay out, so this is read from a copy we saved on December 24, 2026."
+    "limitations": "A standard, not how long mail really takes. An area is the first three digits of a ZIP code. PostalPro's robots.txt asks programs to stay out of /storages/, so this file is pinned by SHA-256 and requires a saved copy or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://postalpro.usps.com/service-standards"}],
   "servers": [

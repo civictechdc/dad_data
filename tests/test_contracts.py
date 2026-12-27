@@ -7,14 +7,6 @@ from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
 
 HERE = Path(__file__).resolve().parents[1]
-# Temporary allowlist for the 4 legacy b7e09a0 by_hand contracts without sha256 pins.
-# Wave 2C pins them and removes entries here (asserted non-stale below).
-LEGACY_UNPINNED_BY_HAND = {
-    "spae_2024_county",
-    "spae_2024_state",
-    "usps_facilities",
-    "usps_letter_routes",
-}
 SYNTHESIZED_FORMATS = {"arcgis", "usaspending", "jsonapi", "socrata"}
 
 
@@ -57,10 +49,7 @@ def test_by_hand_sources_are_pinned_and_not_synthesized():
             if not cfg.get("sha256"):
                 unpinned.add(path.stem)
     assert not synthesized, f"by_hand cannot use synthesized multi-page formats: {synthesized}"
-    assert unpinned == LEGACY_UNPINNED_BY_HAND, (
-        f"unexpected unpinned by_hand diff: added={sorted(unpinned - LEGACY_UNPINNED_BY_HAND)} "
-        f"stale_allowlist={sorted(LEGACY_UNPINNED_BY_HAND - unpinned)}"
-    )
+    assert not unpinned, f"by_hand sources must pin sha256: {sorted(unpinned)}"
 
 
 def test_survey_workflow_paths_cover_inputs():

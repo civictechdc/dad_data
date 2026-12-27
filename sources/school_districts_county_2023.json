@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "How many public school districts, schools and students each county has, and how many students are in rural and city districts.",
-    "limitations": "A district counts in the county of its main office, even when it serves several counties. Charter schools that run themselves count as districts. Schools of the Bureau of Indian Education are included. The Urban Institute's data site asks programs to stay out, so this is read from a copy we saved on December 23, 2026."
+    "limitations": "A district counts in the county of its main office, even when it serves several counties. Charter schools that run themselves count as districts. Schools of the Bureau of Indian Education are included. Urban Institute's robots.txt disallows /api/, and the pinned SHA-256 identifies a merged multi-page JSON snapshot (not a single browser page), so cold-start rebuilds require an owner-hosted raw archive mirror or migrating to NCES CCD bulk files (ccd_lea_029_2324_w_1a_073124.zip and ccd_lea_052_2324_l_1a_073124.zip, allowed under nces.ed.gov/robots.txt)."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://educationdata.urban.org/documentation/school-districts.html"}],
   "servers": [
-    {"server": "districts", "type": "api", "location": "https://educationdata.urban.org/api/v1/school-districts/ccd/directory/2023/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "f76d672a4881270003185fca0d0f6ac20925990e208ac79d5624ba214c7b194e", "format": "json", "rows": "results", "next": "next", "columns": ["year", "leaid", "county_code", "number_of_schools", "enrollment", "urban_centric_locale"]}}]}
+    {"server": "districts", "type": "api", "location": "https://educationdata.urban.org/api/v1/school-districts/ccd/directory/2023/", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "f76d672a4881270003185fca0d0f6ac20925990e208ac79d5624ba214c7b194e", "format": "json", "rows": "results", "columns": ["year", "leaid", "county_code", "number_of_schools", "enrollment", "urban_centric_locale"]}}]}
   ],
   "schema": [
     {

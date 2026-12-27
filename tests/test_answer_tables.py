@@ -1076,11 +1076,13 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
     ).fetchall()
     assert fl_rows == [("2024_fl_daily_50901", "12049", False), ("2024_general", "12049", True)]
     # M-22: Hardee 12049 (counted=979 + rejected=7 > returned=979) fails funnel_identity_ok and masks rates.
-    con.execute(f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}")
+    con.execute(
+        f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}"
+    )
     add_functions(con, "code")
     hardee = con.execute(f"""
         SELECT county_fips_2022, mail_funnel_unreturned_rate, mail_funnel_late_rejection_rate
-        FROM ({answer_sql('mail_ballot_tracking').replace("LIKE '%\\_general'", "LIKE '%\\_general' ESCAPE '\\'")})
+        FROM ({answer_sql("mail_ballot_tracking").replace("LIKE '%\\_general'", "LIKE '%\\_general' ESCAPE '\\'")})
         WHERE county_fips_2022 = '12049'
     """).fetchone()
     assert hardee == ("12049", None, None)
@@ -1090,7 +1092,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
         for r in con.execute(f"""
             SELECT state_admin_mail_source, state_admin_mail_sent, state_admin_mail_returned,
                    state_admin_mail_accepted, state_admin_mail_rejected
-            FROM ({_duck_answer_sql('state_mail_ballots')})
+            FROM ({_duck_answer_sql("state_mail_ballots")})
         """).fetchall()
     }
     assert smb["ga_absentee"] == (52.0, None, 50.0, 2.0)
@@ -1135,7 +1137,7 @@ def test_b10_voter_roll_churn_two_sided_k11_and_complementary_marginals() -> Non
         r[0]: r[1:]
         for r in con.execute(f"""
             SELECT county_fips_2022, voter_churn_rate, sentinel_black_vs_white_removal_gap_pp
-            FROM ({answer_sql('voter_roll_churn')})
+            FROM ({answer_sql("voter_roll_churn")})
         """).fetchall()
     }
     assert rows["37001"][0] == pytest.approx(0.05)
@@ -1158,11 +1160,11 @@ def test_b10_voter_roll_churn_two_sided_k11_and_complementary_marginals() -> Non
 
 
 def test_m21_medsl_2024_dedup_clackamas_and_la_flag() -> None:
-    contract = json.loads((answers.ROOT / "sources" / "medsl_2024_official_precinct.json").read_text())
-    schema = contract["schema"][0]
-    build = next(
-        p["value"] for p in schema["customProperties"] if p["property"] == "build"
+    contract = json.loads(
+        (answers.ROOT / "sources" / "medsl_2024_official_precinct.json").read_text()
     )
+    schema = contract["schema"][0]
+    build = next(p["value"] for p in schema["customProperties"] if p["property"] == "build")
     where = build["where"]
     flag_prop = next(p for p in schema["properties"] if p["name"] == "is_upstream_count_erratum")
     assert flag_prop["physicalType"] == "Boolean"
@@ -1197,7 +1199,7 @@ def test_m21_medsl_2024_dedup_clackamas_and_la_flag() -> None:
         ("NJ", "34015", "Deptford Twp", "KAMALA D HARRIS", 8659, False),
         ("OR", "41005", "131", "KAMALA D HARRIS", 3750, False),
     ]
-    assert 'AND "State_Abbr" <> \'LA\'' in answer_sql("town_reports")
+    assert "AND \"State_Abbr\" <> 'LA'" in answer_sql("town_reports")
 
 
 def test_m23_polling_wait_times_no_mrp_suppression_and_se() -> None:
@@ -1235,7 +1237,7 @@ def test_m23_polling_wait_times_no_mrp_suppression_and_se() -> None:
             SELECT county_fips_2022, spae_direct_wait_valid_n, spae_direct_wait_n_band,
                    spae_direct_wait_low_n_flag, spae_direct_wait_mean_minutes,
                    spae_direct_wait_over_30m_se, spae_direct_wait_over_30m_moe95
-            FROM ({answer_sql('polling_wait_times_mrp_county')})
+            FROM ({answer_sql("polling_wait_times_mrp_county")})
         """).fetchall()
     }
     assert rows["51001"] == (0, "0", None, None, None, None)
@@ -1254,7 +1256,9 @@ def test_m24_n03_mart7_alias_and_metadata_race_vintage() -> None:
     assert "LEFT JOIN census_poverty p" not in sql_text
     con = duckdb.connect()
     con.execute("CREATE MACRO county_completeness(d, p) AS 'full'")
-    con.execute("CREATE MACRO regexp_match(text, pattern) AS list_value(regexp_extract(text, pattern, 1), regexp_extract(text, pattern, 2))")
+    con.execute(
+        "CREATE MACRO regexp_match(text, pattern) AS list_value(regexp_extract(text, pattern, 1), regexp_extract(text, pattern, 2))"
+    )
     con.execute("""
         CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'AL' AS "State_Abbr", '01001' AS county_fips_2022,
           CAST([] AS VARCHAR[]) AS partly, 0.0::DOUBLE AS dropped_muni_voter_share, 0.02::DOUBLE AS excluded_share;
@@ -1288,13 +1292,17 @@ def test_m24_n03_mart7_alias_and_metadata_race_vintage() -> None:
     """)
     row = con.execute(f"""
         SELECT is_partial_county_reporting, excluded_errata_voter_share, urban_ed_saipe_child_poverty_rate, race_schema_vintage
-        FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})
+        FROM ({_duck_answer_sql("mart_7_equity_disability_tribal_litigation")})
     """).fetchone()
     assert row == (True, 0.02, 0.21, "spd15_1997")
     con.execute("UPDATE county_eligible_voters SET county_cvap_5yr_vintage = '2023-2027'")
-    assert con.execute(f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})").fetchone() == ("spd15_2024_mixed_5yr",)
+    assert con.execute(
+        f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})"
+    ).fetchone() == ("spd15_2024_mixed_5yr",)
     con.execute("UPDATE county_eligible_voters SET county_cvap_5yr_vintage = '2027-2031'")
-    assert con.execute(f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})").fetchone() == ("spd15_2024",)
+    assert con.execute(
+        f"SELECT race_schema_vintage FROM ({_duck_answer_sql('mart_7_equity_disability_tribal_litigation')})"
+    ).fetchone() == ("spd15_2024",)
 
 
 def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
@@ -1302,14 +1310,18 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
 
     # m-12: answers.ddk.json matches answers/contracts/*.json 1:1; unpublished validation contracts tagged publish=false.
     ddk_artifacts = json.loads((answers.ROOT / "answers.ddk.json").read_text())["artifacts"]
-    contract_files = {p.stem: p for p in sorted((answers.ROOT / "answers" / "contracts").glob("*.json"))}
+    contract_files = {
+        p.stem: p for p in sorted((answers.ROOT / "answers" / "contracts").glob("*.json"))
+    }
     ddk_stems = {Path(v["path"]).stem for v in ddk_artifacts.values()}
     assert ddk_stems == set(contract_files)
     internal = ddk_stems - set(answers.CONTRACTS)
     assert internal == {"checked_answers", "numbers_by_state", "values_by_place"}
     for name in internal:
         doc = json.loads(contract_files[name].read_text())
-        assert {"vendor": "ddk", "property": "publish", "value": False} in doc.get("customProperties", [])
+        assert {"vendor": "ddk", "property": "publish", "value": False} in doc.get(
+            "customProperties", []
+        )
         assert "not published" in doc["description"]["purpose"].lower()
     # N-02: static 2020-2024 county CVAP documented in mart_3 and mart_7.
     m3_doc = json.loads(contract_files["mart_3_list_maintenance_policy"].read_text())
@@ -1331,7 +1343,9 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
     assert con.execute(
         f"SELECT mohr_is_partial_county, mohr_cost_per_ballot, mohr_cost_per_registered_voter FROM ({answer_sql('election_costs_study')})"
     ).fetchone() == (False, None, None)
-    con.execute("UPDATE mohr_general_finance SET ballots_cast = NULL, registered_voters = NULL, total_expenditure = 100000.0, cost_per_ballot = 3.5, cost_per_registered_voter = 2.0")
+    con.execute(
+        "UPDATE mohr_general_finance SET ballots_cast = NULL, registered_voters = NULL, total_expenditure = 100000.0, cost_per_ballot = 3.5, cost_per_registered_voter = 2.0"
+    )
     assert con.execute(
         f"SELECT mohr_is_partial_county, mohr_cost_per_ballot, mohr_cost_per_registered_voter FROM ({answer_sql('election_costs_study')})"
     ).fetchone() == (None, None, None)
@@ -1392,4 +1406,3 @@ def test_m12_m13_m14_m15_n02_invariants_and_ddk_parity() -> None:
         f"SELECT usps_spm_election_mail_ontime_pct, usps_spm_election_mail_days_mean, usps_spm_on_time_pct FROM ({_duck_answer_sql('postal_service')})"
     ).fetchone()
     assert ps_row == (None, None, 92.0)
-

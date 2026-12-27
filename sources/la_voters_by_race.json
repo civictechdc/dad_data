@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How many registered voters of each race every Louisiana parish had on December 1, 2026.",
-    "limitations": "Voters say their race when they register. Louisiana reports only white, Black and other, so Hispanic, Asian and American Indian voters are inside other. Louisiana's site asks programs to stay out, so this is read from a copy we saved on December 23, 2026."
+    "limitations": "Voters say their race when they register. Louisiana reports only white, Black and other, so Hispanic, Asian and American Indian voters are inside other. Louisiana's robots.txt asks programs to stay out, so this file is pinned by SHA-256 and requires a saved copy or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://electionstatistics.sos.la.gov/Data/Registration_Statistics/"}],
   "servers": [

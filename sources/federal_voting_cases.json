@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Lawsuits that federal trial courts filed under voting rights since 1988, and older ones that were still open then, from the Federal Judicial Center's list of all civil cases.",
-    "limitations": "Leaves out names and court numbers. The court clerk's label decides which cases count. A case that was moved or reopened can be listed again. The Federal Judicial Center's site asks programs to stay away from this file, so it is read from a copy we saved on December 24, 2026."
+    "limitations": "Leaves out names and court numbers. The court clerk's label decides which cases count. A case that was moved or reopened can be listed again. The Federal Judicial Center's robots.txt asks programs to stay away from /sites/default/files/idb, so this file is pinned by SHA-256 and requires a saved copy or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.fjc.gov/research/idb/civil-cases-filed-terminated-and-pending-sfy-1988-present"}],
   "servers": [

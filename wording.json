@@ -450,6 +450,7 @@
     "row_meaning": "One racial or ethnic group and one measure, in one state or county and year.",
     "limitations": [
       "Only North Carolina, Florida and South Carolina are covered, because voters there report their race when they register.",
+      "No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.",
       "Groups under 11 people are hidden, so the visible groups may not add up to the total.",
       "North Carolina's figures leave out drop boxes, and the other two states' don't.",
       "Florida's figures are from the presidential primaries of 2016 and 2020, not from a general election.",

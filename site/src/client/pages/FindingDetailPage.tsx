@@ -24,12 +24,18 @@ const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> 
   no_data: { label: 'No data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
 };
 
-export function FindingDetailPage() {
+export function FindingDetailPage({
+  initialData = null,
+  initialShowNumbers = false,
+}: {
+  initialData?: FindingDetail | null;
+  initialShowNumbers?: boolean;
+} = {}) {
   const { id = '' } = useParams();
-  const [finding, setFinding] = useState<FindingDetail | null>(null);
+  const [finding, setFinding] = useState<FindingDetail | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
-  const [showNumbers, setShowNumbers] = useState(false);
+  const [showNumbers, setShowNumbers] = useState(initialShowNumbers);
 
   usePageTitle(finding?.title ?? null);
 

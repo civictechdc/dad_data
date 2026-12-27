@@ -98,10 +98,40 @@ export interface WaitTimesPayload {
 }
 
 export interface MethodPayload {
-  /** The newest test of the survey checks: how many planted mistakes they caught. */
-  checkTest: { date?: string; planted?: string; caught?: string } | null;
+  /** The newest deterministic holdout test of the survey checks, plus a real 2020 shock test. */
+  checkTest: {
+    date?: string;
+    seed?: string;
+    planted?: string;
+    caught?: string;
+    unweighted_recall?: string;
+    voter_weighted_recall?: string;
+    small_recall?: string;
+    medium_recall?: string;
+    large_recall?: string;
+    shock_cases?: string;
+    shock_false_positives?: string;
+    shock_fp_rate?: string;
+    shock_control_caught?: string;
+  } | null;
   /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
-  stateFiles: { date?: string; states?: string; first_year?: string; last_year?: string; compared?: string; fit?: string; newly_marked?: string; marks_taken_back?: string } | null;
+  stateFiles: {
+    date?: string;
+    states?: string;
+    first_year?: string;
+    last_year?: string;
+    compared?: string;
+    compared_before?: string;
+    fit?: string;
+    reviewed_kept?: string;
+    newly_marked?: string;
+    retracted_to_clean?: string;
+    reattributed_or_set?: string;
+    blank_to_set?: string;
+    reattributed_erratum_id?: string;
+    reattributed_columns_on_row?: string;
+    marks_taken_back?: string;
+  } | null;
   catalogVersion: string;
   activeReleaseId: string;
   releaseManifestUrl: string;

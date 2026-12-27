@@ -1254,7 +1254,8 @@ def _dob_year_sql(dob_expr: str) -> str:
         f"THEN EXTRACT(YEAR FROM TRY_CAST({d} AS DATE))::INTEGER "
         # Delimited MM/DD/YYYY or MM-DD-YYYY (4-digit year at end)
         f"WHEN regexp_matches({d}, '^\\d{{1,2}}[/-]\\d{{1,2}}[/-](?:19|20)\\d{{2}}$') "
-        f"THEN TRY_CAST(REGEXP_EXTRACT({d}, '^\\d{{1,2}}[/-]\\d{{1,2}}[/-]((?:19|20)\\d{{2}})$', 1) "
+        f"THEN TRY_CAST(REGEXP_EXTRACT({d}, "
+        "'^\\d{{1,2}}[/-]\\d{{1,2}}[/-]((?:19|20)\\d{{2}})$', 1) "
         "AS INTEGER) "
         # Delimited YYYY/MM/DD or YYYY-MM-DD (4-digit year at start)
         f"WHEN regexp_matches({d}, '^(?:19|20)\\d{{2}}[/-]\\d{{1,2}}[/-]\\d{{1,2}}') "
@@ -1657,12 +1658,14 @@ def export_partner_churn(
                     SELECT county_fips_2022 FROM norm_t0 WHERE NOT is_protected
                     UNION ALL
                     SELECT county_fips_2022 FROM norm_t1 WHERE NOT is_protected
-                ) WHERE county_fips_2022 IS NULL OR NOT regexp_matches(county_fips_2022, '^[0-9]{5}$')
+                ) WHERE county_fips_2022 IS NULL
+                    OR NOT regexp_matches(county_fips_2022, '^[0-9]{5}$')
                 """
             ).fetchone()[0]
             if bad_fips:
                 raise ValueError(
-                    f"Detected {bad_fips} row(s) with malformed or missing 5-digit county_fips_2022."
+                    f"Detected {bad_fips} row(s) with malformed or missing 5-digit "
+                    "county_fips_2022."
                 )
 
             if use_probabilistic:
@@ -1881,7 +1884,7 @@ def export_partner_churn(
                     """
                 )
 
-            # Immediately drop voter-level temp tables so voter_key/PII cannot survive past aggregation.
+            # Drop voter-level temp tables so voter_key/PII cannot survive past aggregation.
             con.execute("DROP TABLE norm_t0")
             con.execute("DROP TABLE norm_t1")
 
@@ -1904,7 +1907,7 @@ def export_partner_churn(
                 """
             ).fetchall()
             t1_counts: dict[tuple[str, str, str], int] = {}
-            # Pre-seed canonical core transitions with explicit 0 so 0 stays cleanly distinct from NULL.
+            # Pre-seed canonical core transitions with 0 so 0 stays distinct from NULL.
             for county in counties:
                 for cohort, trans in CANONICAL_CORE_TRANSITIONS:
                     t1_counts[(county, cohort, trans)] = 0
@@ -1913,7 +1916,9 @@ def export_partner_churn(
 
             county_t0_totals: dict[str, int] = {
                 county: sum(
-                    cnt for (c, coh, _tr), cnt in t1_counts.items() if c == county and coh == "t0_panel"
+                    cnt
+                    for (c, coh, _tr), cnt in t1_counts.items()
+                    if c == county and coh == "t0_panel"
                 )
                 for county in counties
             }

@@ -5,12 +5,11 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import evidence
 import numpy as np
 import openpyxl
 import pandas as pd
 import pytest
-
-import evidence
 
 
 def test_filed_masks_all_negative_eac_sentinels() -> None:
@@ -122,9 +121,7 @@ def test_vermont_masks_negative_sentinels(tmp_path: Path) -> None:
     years = {
         2006: evidence.by_code(pd.DataFrame({"FIPSCode": ["5000700001"], "regist_tot": [100]})),
         2020: evidence.by_code(pd.DataFrame({"FIPSCode": ["5000700001"], "regist_tot": [-99]})),
-        2022: evidence.by_code(
-            pd.DataFrame({"FIPSCode": ["5000700001"], "regist_tot": [-888888]})
-        ),
+        2022: evidence.by_code(pd.DataFrame({"FIPSCode": ["5000700001"], "regist_tot": [-888888]})),
         2024: evidence.by_code(pd.DataFrame({"FIPSCode": ["5000700001"], "regist_tot": [25000]})),
     }
     out = evidence.vermont(years, moved_csv)

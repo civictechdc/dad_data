@@ -422,20 +422,29 @@ def test_request_cache_key_includes_format_rows_and_next():
 
 def test_retry_after_header_and_xml_dtd_guard_and_pii_across_formats():
     req = httpx.Request("GET", "https://a.test")
-    err = httpx.HTTPStatusError("429", request=req, response=httpx.Response(429, headers={"Retry-After": "12"}))
+    err = httpx.HTTPStatusError(
+        "429", request=req, response=httpx.Response(429, headers={"Retry-After": "12"})
+    )
     assert read.retry_delay(5, err) >= 12.0
     # XML DOCTYPE/ENTITY rejected (UTF-8 and UTF-16).
     with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
-        read.read_xml(b'<!DOCTYPE foo [<!ENTITY xxe "bad">]><r/>', {"rows": "Grant", "columns": ["a"]})
+        read.read_xml(
+            b'<!DOCTYPE foo [<!ENTITY xxe "bad">]><r/>', {"rows": "Grant", "columns": ["a"]}
+        )
     with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
-        read.read_xml('<!DOCTYPE foo><r/>'.encode("utf-16"), {"rows": "Grant", "columns": ["a"]})
+        read.read_xml("<!DOCTYPE foo><r/>".encode("utf-16"), {"rows": "Grant", "columns": ["a"]})
     # Unkept private keys refused in JSON, XML, HTML, fixed, PDF.
     with pytest.raises(ValueError, match="single voters"):
         read.read_json(b'[{"id": 1, "ssn": "000"}]', {"columns": ["id"]})
     with pytest.raises(ValueError, match="single voters"):
-        read.read_xml(b"<r><G><id>1</id><first_name>A</first_name></G></r>", {"rows": "G", "columns": ["id"]})
+        read.read_xml(
+            b"<r><G><id>1</id><first_name>A</first_name></G></r>", {"rows": "G", "columns": ["id"]}
+        )
     with pytest.raises(ValueError, match="single voters"):
-        read.read_html(b"<table><tr><th>id</th><th>dob</th></tr><tr><td>1</td><td>2</td></tr></table>", {"table": "id"})
+        read.read_html(
+            b"<table><tr><th>id</th><th>dob</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            {"table": "id"},
+        )
     with pytest.raises(ValueError, match="single voters"):
         read.read_fixed(b"12\n", {"columns": {"id": [1, 1], "ssn": [2, 2]}})
     # HTML5 omitted end tags + malformed colspan.
@@ -774,7 +783,8 @@ def test_read_parquet_vectorized_matches_text_and_checks_not_personal():
     with pytest.raises(ValueError, match="voterid_flag"):
         read.read_parquet(raw, {"format": "parquet", "columns": ["i"]})
     out = read.read_parquet(
-        raw, {"format": "parquet", "columns": ["i", "f", "b", "s"], "not_personal": ["voterid_flag"]}
+        raw,
+        {"format": "parquet", "columns": ["i", "f", "b", "s"], "not_personal": ["voterid_flag"]},
     )
     assert out.to_pylist() == [
         {"i": "1", "f": "2", "b": "true", "s": "ok"},
@@ -784,11 +794,23 @@ def test_read_parquet_vectorized_matches_text_and_checks_not_personal():
 
 
 def test_main_handles_empty_files_list(tmp_path, monkeypatch, capsys):
-    asked = {"downloads": str(tmp_path), "refresh": False, "files": [{"table": "t", "server": {"location": "x"}, "read": {"format": "csv", "file": "{y}.csv", "each": {"y": []}}}]}
+    asked = {
+        "downloads": str(tmp_path),
+        "refresh": False,
+        "files": [
+            {
+                "table": "t",
+                "server": {"location": "x"},
+                "read": {"format": "csv", "file": "{y}.csv", "each": {"y": []}},
+            }
+        ],
+    }
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(asked)))
     monkeypatch.setattr(read, "CONTRACTS", tmp_path)
     read.main()
-    assert json.loads(capsys.readouterr().out)["files"] == [{"path": str(tmp_path / "t_0.parquet"), "record": {"files": []}}]
+    assert json.loads(capsys.readouterr().out)["files"] == [
+        {"path": str(tmp_path / "t_0.parquet"), "record": {"files": []}}
+    ]
 
 
 def test_stream_download_detects_html_stub_across_chunks(tmp_path, monkeypatch):
@@ -799,7 +821,9 @@ def test_stream_download_detects_html_stub_across_chunks(tmp_path, monkeypatch):
                 yield b"<!DOC"
                 yield b"TYPE html><html><body>blocked</body></html>"
 
-        return httpx.Response(200, headers={"content-type": "application/octet-stream"}, stream=ChunkedStream())
+        return httpx.Response(
+            200, headers={"content-type": "application/octet-stream"}, stream=ChunkedStream()
+        )
 
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(read, "refuse_closed", lambda address: None)

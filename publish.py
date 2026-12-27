@@ -529,9 +529,7 @@ def live_keys(descriptor: dict) -> dict[str, list[str]]:
     return keys
 
 
-def _validate_acceptance_caps(
-    table_name: str, reasons: dict
-) -> tuple[dict, list[int | None]]:
+def _validate_acceptance_caps(table_name: str, reasons: dict) -> tuple[dict, list[int | None]]:
     """Strip optional max_affected caps and enforce column/group scoping on acceptances."""
     cleaned = dict(reasons)
     items = cleaned.get("accept")
@@ -713,9 +711,7 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
             if rel_key in by_rel:
                 current = by_rel[rel_key]["url"]
             elif name_counts[Path(address).name] > 1:
-                lines.append(
-                    f"{path.name}: {address} matches multiple released tables"
-                )
+                lines.append(f"{path.name}: {address} matches multiple released tables")
                 continue
             else:
                 current = released.get(Path(address).name, {"url": address})["url"]
@@ -940,7 +936,9 @@ def restore(storage: Any, release_id: str) -> None:
     checks = {"expected_release_id": release_id, "verify_member_head": True}
     destination = RemoteDestination(**DESTINATION).to_payload()
     verify_http_consumer_readback(fetch, destination, staged_pointer_bytes=pointer, **checks)
-    put_once(storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json")
+    put_once(
+        storage, saved_pointer(json.loads(replaced)["release_id"]), replaced, "application/json"
+    )
     storage.put_bytes(POINTER, pointer, content_type="application/json", if_match=live)
     verify_http_consumer_readback(fetch, destination, **checks)
     print(f"Release {release_id} is live again.")

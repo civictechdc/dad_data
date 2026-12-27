@@ -82,7 +82,7 @@ function NoNumbersHere({
   );
 }
 
-export function ExplorePage() {
+export function ExplorePage({ initialData = null }: { initialData?: ExploreResponse | null } = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [copied, setCopied] = useState(false);
 
@@ -90,7 +90,7 @@ export function ExplorePage() {
   const view: 'chart' | 'map' | 'table' =
     viewParam === 'chart' || viewParam === 'map' || viewParam === 'table' ? viewParam : 'table';
 
-  const [data, setData] = useState<ExploreResponse | null>(null);
+  const [data, setData] = useState<ExploreResponse | null>(initialData);
   // The filters behind the numbers on screen. While new ones load, the address is already ahead of them.
   const [answered, setAnswered] = useState({ place: '', state: '', quality: false });
   const results = useRef<HTMLDivElement>(null);

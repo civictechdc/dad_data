@@ -10,7 +10,7 @@ import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
 import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
-import { loadErrata, loadOptionalParquetTable } from './sources.js';
+import { loadCorrections, loadErrata, loadOptionalParquetTable } from './sources.js';
 
 test('Every group of held-back numbers has a line in the known-error list, and points at real places', async () => {
   const errata = new Map(loadErrata().map((e) => [e.erratum_id, e]));
@@ -236,9 +236,31 @@ test('A missing number of voters per poll worker says why', async () => {
 
 test('A county or town without voters per poll worker gets a reason that fits what it filed', async () => {
   const store = await getCoreStore();
-  // The released tables can still leave out a number that has lost its mark since. The next release brings it back.
-  const released = await loadOptionalParquetTable('survey-inconsistent-numbers', ['eavs_row_id', 'question'], { questions: ['turnout_tot', 'turnout_ed', 'turnout_ev', 'pworker_tot'] });
-  const stillLeftOut = new Set(released.map((r) => String(r.eavs_row_id).replace(/\|\d+$/, '')));
+  // Narrow strictly to (surveyRow, question) pairs present in live R2 that are absent from local corrections.csv.
+  const localByRow = new Map<string, string[]>();
+  for (const row of loadCorrections()) {
+    if (row.level !== 'row' || !row.columns) continue;
+    const surveyRow = `${row.Year}|${row.State_Abbr}|${row.FIPSCode || 'NA'}|${row.Jurisdiction_Name ?? ''}`;
+    const existing = localByRow.get(surveyRow) ?? [];
+    for (const pattern of row.columns.split(';')) {
+      const trimmed = pattern.trim();
+      if (trimmed) existing.push(trimmed);
+    }
+    localByRow.set(surveyRow, existing);
+  }
+  const matchesLocal = (surveyRow: string, question: string): boolean =>
+    (localByRow.get(surveyRow) ?? []).some((p) =>
+      p === question || (p.endsWith('*') && question.startsWith(p.slice(0, -1))),
+    );
+  const released = await loadOptionalParquetTable('survey-inconsistent-numbers', ['eavs_row_id', 'question'], {
+    questions: ['turnout_tot', 'turnout_ed', 'turnout_ev', 'pworker_tot'],
+  });
+  const stillLeftOut = new Set(
+    released
+      .map((r) => [String(r.eavs_row_id).replace(/\|\d+$/, ''), String(r.question)] as const)
+      .filter(([surveyRow, question]) => !matchesLocal(surveyRow, question))
+      .map(([surveyRow]) => surveyRow),
+  );
   const seen: Partial<Record<Missing, number>> = {};
   for (const c of store.countyYearMap.values()) {
     const { missing } = getMetricFromCounty(c, 'voters_per_pollworker');

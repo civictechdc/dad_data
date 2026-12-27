@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How often a ballot held a contest but no vote that counts in it, in each Nevada county in the November 2026 election. Added up from the counties' cast vote records.",
-    "limitations": "Covers one election. Only the records of Carson City and Lander County tell a contest left blank from one with too many marks. Clark County hides votes with a star where few people voted, and those are left out. Clark's file is its own, because the state's copy has only some of the mail ballots. The site with Clark County's file asks programs to stay out, so that file is read from a copy we saved on December 24, 2026."
+    "limitations": "Covers one election. Only the records of Carson City and Lander County tell a contest left blank from one with too many marks. Clark County hides votes with a star where few people voted, and those are left out. Clark's file is its own, because the state's copy has only some of the mail ballots. Clark County's site (robots.txt Disallow: /) asks programs to stay out, and the Nevada Secretary of State's site serves an anti-bot challenge, so all 17 county archives are pinned by SHA-256 and require saved copies or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.clarkcountynv.gov/government/departments/elections/reports_data_maps/index.php"}],
   "servers": [

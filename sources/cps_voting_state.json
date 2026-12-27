@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "How many adult citizens said they voted or did not vote in each state's November elections, and how many of them have a disability, from the Census Bureau's survey after each election.",
-    "limitations": "What people said, not what records show: more people say they voted than did. Leaves out people who did not answer whether they voted. A state's sample is small, above all for people with a disability. The Census Bureau's own site has only the November 2008 file without the voting questions, so that year comes from the copy at the National Bureau of Economic Research. The National Bureau's site asks programs to stay out, so that file is read from a copy we saved on December 24, 2026."
+    "limitations": "What people said, not what records show: more people say they voted than did. Leaves out people who did not answer whether they voted. A state's sample is small, above all for people with a disability. The Census Bureau's own site has only the November 2008 file without the voting questions, so that year comes from the copy at the National Bureau of Economic Research. NBER's robots.txt asks programs to stay out, so the 2008 file is pinned by SHA-256 and requires a saved copy or an owner-hosted raw archive mirror."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.census.gov/data/datasets/time-series/demo/cps/cps-supp_cps-repwgt/cps-voting.html"}],
   "servers": [
