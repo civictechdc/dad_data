@@ -104,7 +104,7 @@
         {"name": "county_cvap_high_moe_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when county_cvap_5yr_moe / county_cvap_5yr_est > 0.20 (unreliable small-county CVAP)."},
         {"name": "county_cvap_suppression_reason", "logicalType": "string", "physicalType": "Utf8", "description": "Reason county CVAP rate was suppressed (e.g., upstream_errata:<erratum_id>, or `split_city_puts_total_off` where a city that crosses the county line puts the county's survey total more than 1% out)."},
         {"name": "county_cvap_5yr_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "ACS 5-year county CVAP release vintage label attached to this row (e.g., 2020-2024)."},
-        {"name": "race_schema_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "OMB Statistical Policy Directive No. 15 race/ethnicity schema vintage (spd15_1997 vs spd15_2024 for >=2027 combined Hispanic/MENA break) (unit/scale: category/code).", "logicalTypeOptions": {"pattern": "^spd15_(1997|2024)$"}, "required": true}
+        {"name": "race_schema_vintage", "logicalType": "string", "physicalType": "Utf8", "description": "OMB Statistical Policy Directive No. 15 race/ethnicity schema vintage (spd15_1997 vs spd15_2024 for >=2027 combined Hispanic/MENA break; note spd15_mixed_1997_2024 transition lag: 5-year ACS/CVAP estimates released during 2027-2029 still mix 1997 and 2024 schemas) (unit/scale: category/code).", "logicalTypeOptions": {"pattern": "^spd15_(1997|2024)$"}, "required": true}
       ],
       "quality": [
         {

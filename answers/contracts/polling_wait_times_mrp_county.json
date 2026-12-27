@@ -3,10 +3,11 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:polling_wait_times_mrp_county",
   "version": "1.0.0",
-  "name": "How long people waited to vote, from a 2024 voter survey",
+  "name": "Direct 2024 SPAE polling wait times by county and state (no MRP model)",
   "status": "active",
   "description": {
-    "purpose": "How long people waited to vote in person in 2024, from a national survey of 200 voters in each state. It has the average for each state, and for each county where at least 10 people answered."
+    "purpose": "Direct weighted polling-place wait times from the 2024 MIT Survey of the Performance of American Elections (SPAE; ~200 voters per state), reported for each state and for counties where at least 10 respondents answered. The contract ID keeps '_mrp_' strictly for backward compatibility; no multilevel regression and poststratification (MRP) model is run.",
+    "limitations": "Direct survey estimates only (no MRP modeling, borrowing across counties, or credible intervals). Because SPAE samples roughly 200 voters per state and assigns ZIP-split respondents proportionally across counties, county estimates carry large sampling uncertainty; counties with valid_n < 10 are suppressed to NULL, and values for 10 <= valid_n < 30 should be interpreted with substantial margin-of-error caution. Response spans are converted to midpoints (0, 5, 20, 45, 75 minutes)."
   },
   "schema": [
     {

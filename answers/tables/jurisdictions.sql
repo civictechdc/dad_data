@@ -126,9 +126,9 @@ WITH worker_ratios AS (
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
   FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_counties AS (
-  -- A county that reports as one row has no line of its own for the total.
+  -- Only explicit county_total blanks suppress the whole county; row-level blanks (including town/board rows and 51515 Bedford City) are applied via wrong_row.
   SELECT "Year", canonical_geo_id AS county, string_agg(names, '|') AS names
-  FROM wrong WHERE length(canonical_geo_id) = 5 GROUP BY "Year", canonical_geo_id
+  FROM wrong WHERE level = 'county_total' GROUP BY "Year", canonical_geo_id
 ), wrong_states AS (
   SELECT "Year", "State_Abbr", string_agg(names, '|') AS names FROM wrong WHERE level = 'state_total' GROUP BY "Year", "State_Abbr"
 )

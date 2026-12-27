@@ -8,6 +8,7 @@ import types
 
 import duckdb
 import pandas as pd
+import pytest
 
 import answers
 
@@ -535,3 +536,465 @@ def test_a_lost_answer_counts_only_for_a_question_of_the_scorecards() -> None:
             f"SELECT {columns} FROM ({sql(f'transparency_scorecard_{table}')})"
         ).fetchone()
         assert counts == (1, len(questions) - 1), table
+
+
+def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO election_day(y) AS CAST(y || '-11-05' AS DATE)")
+    con.execute(
+        "CREATE MACRO election_kind(e) AS CASE WHEN lower(coalesce(e, '')) LIKE '%primary%' THEN 2 ELSE 1 END"
+    )
+    add_functions(con, "unless", "share", "mail_defect", "reported")
+    con.execute("""
+        CREATE TABLE dim_county_2022 AS SELECT * FROM (VALUES
+          ('23005', 'Cumberland County'), ('13121', 'Fulton County'), ('42101', 'Philadelphia County'),
+          ('32031', 'Washoe County'), ('12086', 'Miami-Dade County'), ('06037', 'Los Angeles County')
+        ) t(county_fips_2022, county_name);
+        CREATE TABLE mail_elections AS SELECT * FROM (VALUES
+          ('NV', '2024_general', '2024_general', DATE '2024-11-05', 2024),
+          ('CA', '2024_november-general-2024', '2024_general', DATE '2024-11-05', 2024)
+        ) t("State_Abbr", label, election_id, election_date, "Year");
+        CREATE TABLE washoe_mail_ballots AS SELECT * FROM (VALUES
+          ('2024_general', 'v1', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Signature Cure Needed', 'CURE_NEEDED', 'Signature mismatch', DATE '2024-10-10', DATE '2024-11-04'),
+          ('2024_general', 'v2', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Contact County Clerk', 'CURE_NEEDED', 'Missing ID', DATE '2024-10-10', DATE '2024-11-04'),
+          ('2024_general', 'v3', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Rejected', 'UNCURED', 'Ballot received after deadline', DATE '2024-10-10', DATE '2024-11-09'),
+          ('2024_general', 'v4', '2024-11-10', 'mail_ballot_detail', 'Mail', false, 'Accepted', 'CURED', NULL, DATE '2024-10-10', DATE '2024-11-02')
+        ) t(election, voter_hmac, last_snapshot_date, report_type, voting_method, uocava_flag, ballot_status, cure_status, status_reason, ballot_mail_date, ballot_returned_date);
+        CREATE TABLE maine_ballots_by_county AS SELECT * FROM (VALUES
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'ACT', '', 100.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'RNC', '', 5.0),
+          (2024, '23005', 'Portland', 'MA', 'MV', '', '', 'REJ', 'SNR', 3.0)
+        ) t("Year", county_fips_2022, municipality, rec_type, issued_type, req_type, ballot_type, ballot_status, rejection_reason, ballot_count);
+        CREATE TABLE georgia_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'A', '', 50.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', 'R', 'SIGNATURE DOES NOT MATCH', 2.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'APPLICATION REJECTED', 4.0),
+          (2024, '13121', 'Fulton', 'ABSENTEE BY MAIL', '', 'CURE PENDING', 6.0),
+          (2024, '13121', 'Fulton', 'IN PERSON', 'A', '', 500.0)
+        ) t("Year", county_fips_2022, county_name, ballot_style, ballot_status, status_reason, voter_count);
+        CREATE TABLE pa_mail_ballots_by_status AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'APPR', 'VOTE RECORDED', '', 80.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'UNDELIVERABLE', 4.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'REPLACED BY VOTER', 3.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'CANCELLED', 'OTHER ADMIN CODE', 7.0),
+          (2024, '42101', 'Philadelphia', 'APPR', 'PENDING', '', 6.0)
+        ) t("Year", county_fips_2022, county_name, application, status, reason, ballots);
+        CREATE TABLE pennsylvania_mail_totals AS SELECT * FROM (VALUES
+          (2024, '42101', 'Philadelphia', 'general', 'general', 100.0, 90.0, 80.0, 10.0),
+          (2026, '42101', 'Philadelphia', 'primary', 'primary', 50.0, 40.0, 35.0, 5.0)
+        ) t("Year", county_fips_2022, county_name, election_type, election, total_ballots, returned_ballots, recorded_ballots, cancelled_ballots);
+        CREATE TABLE north_carolina_mail_ballots AS SELECT 2024 AS "Year", '2024-11-05' AS election_date,
+          '37183' AS county_fips_2022, 'WAKE' AS county_name, 'domestic_mail' AS mail_channel,
+          10.0 AS ballots_requested, 10.0 AS ballots_sent, 8.0 AS ballots_returned, 7.0 AS ballots_flagged_defect,
+          1.0 AS ballots_cured, 0.0 AS ballots_substituted_in_person, 7.0 AS ballots_accepted,
+          1.0 AS ballots_rejected_total, 1.0 AS ballots_undeliverable, 0.0 AS ballots_spoiled_or_cancelled,
+          0.0 AS rej_postal_late, 1.0 AS rej_signature_mismatch, 0.0 AS rej_signature_missing,
+          0.0 AS rej_envelope_objective, 0.0 AS rej_other_admin, 8 AS returned_with_dates,
+          0.2 AS share_arrived_by_t7, 0.5 AS share_arrived_by_t3, 0.8 AS share_arrived_by_t1,
+          1.0 AS share_arrived_by_t0, 0.0 AS share_arrived_post_eday, 4.0 AS median_send_to_return_days;
+        CREATE TABLE eavs_geo_bridge AS SELECT '2024|FL|wrong' AS eavs_row_id, '12086' AS county_fips_2022;
+        CREATE TABLE jurisdictions AS SELECT '2024|FL|wrong' AS eavs_row_id, 2024 AS "Year", 'FL' AS "State_Abbr",
+          '9999900000' AS "FIPSCode", 'MIAMI-DADE COUNTY' AS "Jurisdiction_Name", '99999' AS county_fips_2022,
+          100.0 AS mail_trans_tot, 80.0 AS mail_ret, 5.0 AS mail_cure_tot, 2.0 AS mail_cure_count,
+          0.0 AS mail_inperprov, 75.0 AS mail_count, 5.0 AS mail_rej_tot, 2.0 AS mail_undel, 1.0 AS mail_spoil,
+          17.0 AS mail_unret, 1.0 AS mail_rej_late, 0.0 AS mail_rej_postmark, 1.0 AS mail_rej_nomatchsign,
+          1.0 AS mail_rej_novotersign, 1.0 AS mail_rej_nowitnsign, 0.0 AS mail_rej_unofenvel,
+          0.0 AS mail_rej_missballot, 0.0 AS mail_rej_nosecrenvel, 0.0 AS mail_rej_multballot,
+          0.0 AS mail_rej_unsealenvel, 0.0 AS mail_rej_noaddress, 0.0 AS mail_rej_noreqdoc, 0.0 AS mail_rej_noeosign;
+        CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
+          (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 10.0),
+          (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Provided', 5.0),
+          (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 4.0),
+          (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Provided', 2.0)
+        ) t("Year", election_number, election_date, county_fips_2022, county_name, stat_type, grand_total);
+        CREATE TABLE california_mail_ballots AS SELECT 2024 AS "Year", 'general' AS election, '06037' AS county_fips_2022,
+          'Los Angeles' AS county_name, 100.0 AS vbm_issued, 80.0 AS vbm_returned, 76.0 AS vbm_accepted, 4.0 AS vbm_rejected,
+          1.0 AS rej_not_received_on_time, 1.0 AS rej_non_matching_signature, 1.0 AS rej_no_voter_signature,
+          1.0 AS rej_ballot_missing_from_envelope, 0.0 AS rej_multiple_ballots_in_envelope,
+          0.0 AS rej_missing_or_incorrect_address, 0.0 AS rej_no_id_provided,
+          0.0 AS rej_voter_already_voted, 0.0 AS rej_contact_county_other;
+    """)
+    con.execute(f"CREATE TABLE mail_ballots_by_status AS {answer_sql('mail_ballots_by_status')}")
+    nv = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_cure_pending),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_returned)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'NV'
+    """).fetchone()
+    assert nv == (2.0, 4.0, 1.0, 4.0)
+    me = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_flagged),
+               sum(ballots) FILTER (WHERE is_rejected),
+               sum(ballots) FILTER (WHERE is_counted)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'ME'
+    """).fetchone()
+    assert me == (108.0, 8.0, 3.0, 100.0)
+    pa = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_returned),
+               sum(ballots) FILTER (WHERE is_spoiled),
+               sum(ballots) FILTER (WHERE is_cancelled_other),
+               count(*) FILTER (WHERE is_rejected IS NOT NULL),
+               count(*) FILTER (WHERE is_flagged IS NOT NULL)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'PA'
+    """).fetchone()
+    assert pa == (80.0, 3.0, 7.0, 0, 0)
+    ga = con.execute("""
+        SELECT sum(ballots) FILTER (WHERE is_issued),
+               sum(ballots) FILTER (WHERE is_cure_pending),
+               sum(ballots) FILTER (WHERE is_rejected)
+        FROM mail_ballots_by_status WHERE "State_Abbr" = 'GA'
+    """).fetchone()
+    assert ga == (52.0, 6.0, 2.0)
+
+    con.execute(f"CREATE TABLE mail_ballot_totals AS {answer_sql('mail_ballot_totals')}")
+    # FL 2024 uses eavs_geo_bridge FIPS 12086 (not raw left(FIPSCode, 5)='99999').
+    fl_rows = con.execute("""
+        SELECT election_id, county_fips_2022, is_primary_cycle_row
+        FROM mail_ballot_totals WHERE "State_Abbr" = 'FL' ORDER BY election_id
+    """).fetchall()
+    assert fl_rows == [
+        ("2024_fl_daily_50900", "12086", False),
+        ("2024_general", "12086", True),
+        ("2027_fl_daily_50901", "12086", True),
+    ]
+    # PA 2024 comes from pa_sure (not duplicated by pa_dos); PA 2026 primary DOS has NULL rejected.
+    pa_rows = con.execute("""
+        SELECT election_id, source_dataset_id, rejected, flagged, late
+        FROM mail_ballot_totals WHERE "State_Abbr" = 'PA' ORDER BY election_id
+    """).fetchall()
+    assert pa_rows == [
+        ("2024_general", "pa_sure_mail_status_reasons_2024g", None, None, None),
+        ("2026_primary", "pa_dos_mail_summary_2026_primary", None, None, None),
+    ]
+    # CA VoteCal keeps rejected=4.0 while emitting flagged=NULL.
+    assert con.execute(
+        "SELECT flagged, rejected FROM mail_ballot_totals WHERE \"State_Abbr\" = 'CA'"
+    ).fetchone() == (
+        None,
+        4.0,
+    )
+    con.execute(
+        f"CREATE TABLE mail_lifecycle_funnel_7state AS {answer_sql('mail_lifecycle_funnel_7state')}"
+    )
+    assert con.execute(
+        "SELECT count(*) FROM mail_lifecycle_funnel_7state WHERE NOT funnel_identity_ok"
+    ).fetchone() == (0,)
+
+    # state_mail_ballots: NC pending cure != rejected; ME RNC returned not rejected; GA sent skips rejected apps & in-person.
+    con.execute("""
+        CREATE TABLE nc_mail AS SELECT * FROM (VALUES
+          (2024, '37183', 'MAIL', 'ACCEPTED', 50.0),
+          (2024, '37183', 'MAIL', 'PENDING CURE', 4.0),
+          (2024, '37183', 'MAIL', 'RETURNED AFTER DEADLINE', 2.0),
+          (2024, '37183', 'MAIL', 'RECEIVED', 3.0)
+        ) t("Year", county_fips_2022, request, status, ballots);
+        CREATE TABLE pennsylvania_mail_requests AS SELECT 2024 AS "Year", '42101' AS county_fips_2022, 80.0 AS returned WHERE false;
+        CREATE TABLE nv_mail AS SELECT 2024 AS "Year", '32031' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected, 0.0 AS cured WHERE false;
+        CREATE TABLE ut_mail AS SELECT 2024 AS "Year", '49035' AS county_fips_2022, 'gen' AS election, 1.0 AS accepted, 0.0 AS not_cured, 0.0 AS not_curable, 0.0 AS challenged WHERE false;
+        CREATE TABLE or_mail AS SELECT 2024 AS "Year", '41005' AS county_fips_2022, 1.0 AS returned WHERE false;
+        CREATE TABLE oh_mail AS SELECT 2024 AS "Year", '39049' AS county_fips_2022, true AS is_sent, true AS is_returned, 1.0 AS ballots WHERE false;
+        CREATE TABLE wi_mail AS SELECT '2024-11-05' AS as_of_date, '55025' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned WHERE false;
+        CREATE TABLE wa_mail AS SELECT 2024 AS "Year", '53033' AS county_fips_2022, 'gen' AS election, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected WHERE false;
+        CREATE TABLE nj_mail AS SELECT 2024 AS "Year", '34003' AS county_fips_2022, 'gen' AS election, 1.0 AS accepted WHERE false;
+    """)
+    sm_sql = answer_sql("state_mail_ballots").replace(
+        'FROM pennsylvania_mail_requests r LEFT ANTI JOIN pennsylvania_mail_totals p ON p."Year" = r."Year"',
+        'FROM pennsylvania_mail_requests r WHERE NOT EXISTS (SELECT 1 FROM pennsylvania_mail_totals p WHERE p."Year" = r."Year")',
+    )
+    con.execute(f"CREATE TABLE state_mail_ballots AS {sm_sql}")
+    sm = {
+        r[0]: r[1:]
+        for r in con.execute("""
+            SELECT state_admin_mail_source, state_admin_mail_sent, state_admin_mail_returned,
+                   state_admin_mail_accepted, state_admin_mail_rejected
+            FROM state_mail_ballots
+        """).fetchall()
+    }
+    assert sm["nc_absentee"] == (59.0, 59.0, 50.0, 2.0)
+    assert sm["me_absentee"] == (108.0, 108.0, 100.0, 3.0)
+    assert sm["ga_absentee"] == (52.0, None, 50.0, 2.0)
+
+    # town_reports: ME RNC not rejected; MA 2020 uses direct mail_ballots_rejected.
+    con.execute("""
+        CREATE TABLE ma_registration AS SELECT 2020 AS "Year", 'municipality' AS geo_level, 'Boston' AS jurisdiction_name, 100.0 AS registered_voters WHERE false;
+        CREATE TABLE ma_turnout AS SELECT 2020 AS "Year", 'Boston' AS town_name, 100.0 AS ballots_cast, 90.0 AS mail_ballots_mailed, 80.0 AS mail_ballots_returned, 60.0 AS mail_ballots_accepted, 60.0 AS mail_ballots_cast, 3.0 AS mail_ballots_rejected;
+        CREATE TABLE wi_list_maintenance AS SELECT 2023 AS "Year", '55025' AS county_fips_2022, 'Madison' AS municipality, 1.0 AS total_deactivated, 1.0 AS no_response WHERE false;
+        CREATE TABLE rhode_island_audits AS SELECT 2024 AS "Year", 'Providence' AS municipality, 1.0 AS ballots_in_batch, false AS is_sum WHERE false;
+        CREATE TABLE mohr_general_finance AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS jurisdiction_fips_10, NULL AS ct_town_fips, 'M' AS jurisdiction_name, 'CITY' AS jurisdiction_type, 1.0 AS total_expenditure WHERE false;
+        CREATE TABLE local_grants AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, 'City' AS recipient_name, 'M' AS town_name, 1.0 AS total_grant_usd WHERE false;
+        CREATE TABLE medsl_2024_precincts AS SELECT 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS jurisdiction_fips, 'M' AS jurisdiction_name, 'P1' AS precinct, 'US PRESIDENT' AS office, 'GEN' AS stage, 'DEMOCRAT' AS party_simplified, 1.0 AS votes, false AS is_mode_total_duplicate, false AS special, false AS is_residual_or_non_candidate WHERE false;
+        CREATE TABLE general_government_spending AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", '55025' AS county_fips_2022, '1' AS place_id, 'M' AS place_name, 'city' AS place_type, 1.0 AS spending WHERE false;
+        CREATE TABLE listed_polling_places AS SELECT 2024 AS "Year", 'WI' AS "State_Abbr", 'A | B' AS jurisdiction_name, 1.0 AS distinct_site_count, 1.0 AS distinct_precinct_count WHERE false;
+        CREATE TABLE nyt_precincts_2024 AS SELECT 'WI' AS "State_Abbr", '55025' AS county_fips_2022, 'P1' AS precinct, 1.0 AS votes, 1.0 AS votes_dem, 0.0 AS votes_rep WHERE false;
+    """)
+    con.execute("CREATE MACRO town_code(x) AS x")
+    con.execute("CREATE MACRO town_key(x) AS upper(x)")
+    con.execute("CREATE MACRO town_kind(x) AS upper(x)")
+    con.execute(
+        "CREATE MACRO regexp_match(text, pattern, flags) AS list_value(regexp_extract(text, pattern, 1, flags))"
+    )
+    con.execute("CREATE MACRO named_struct(k1, v1, k2, v2) AS {'measure': v1, 'value': v2}")
+    tr_sql = answer_sql("town_reports").replace("make_array(", "list_value(")
+    tr_rows = dict(
+        con.execute(f"""
+            SELECT measure, sum(value) FROM ({tr_sql})
+            WHERE measure IN ('ma_sec_mail_ballots_rejected', 'me_absentee_ballots_rejected')
+            GROUP BY 1
+        """).fetchall()
+    )
+    assert tr_rows == {
+        "ma_sec_mail_ballots_rejected": 3.0,
+        "me_absentee_ballots_rejected": 3.0,
+    }
+
+
+def test_voter_roll_churn_two_sided_k11_and_complementary_suppression() -> None:
+    con = duckdb.connect()
+    con.execute("""
+        CREATE TABLE voter_removal_scores AS SELECT * FROM (VALUES
+          (2026, '37001', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37003', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37005', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37007', NULL, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37009', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0)
+        ) t("Year", county_fips_2022, removal_rate, expected_rate, modeled_rate, unusual_score, reason_mix_score, is_unusual, source, eric_status, days);
+        CREATE TABLE voter_list_changes AS SELECT * FROM (VALUES
+          -- 37001: (50, 0) WHITE and (50, 11) BLACK -> kept, gap = +22.0 pp
+          ('37001', '2025-01-01', '2026-01-01', 'WHITE', 'active_to_active', 50.0, 1.0, false, 'NC'),
+          ('37001', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 39.0, 0.78, false, 'NC'),
+          ('37001', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 11.0, 0.22, false, 'NC'),
+          -- 37003: (4, 0) WHITE -> suppressed (voters < 11)
+          ('37003', '2025-01-01', '2026-01-01', 'WHITE', 'active_to_active', 4.0, 1.0, false, 'NC'),
+          ('37003', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 39.0, 0.78, false, 'NC'),
+          ('37003', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 11.0, 0.22, false, 'NC'),
+          -- 37005: (50, 5) BLACK -> suppressed (0 < removed < 11)
+          ('37005', '2025-01-01', '2026-01-01', 'WHITE', 'active_to_active', 50.0, 1.0, false, 'NC'),
+          ('37005', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 45.0, 0.9, false, 'NC'),
+          ('37005', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 5.0, 0.1, false, 'NC'),
+          -- 37007: numerator parity on race='ALL' (active_to_removed + inactive_to_dropped_from_file = 12/100)
+          ('37007', '2025-01-01', '2026-01-01', 'ALL', 'active_to_active', 88.0, 0.88, false, 'NC'),
+          ('37007', '2025-01-01', '2026-01-01', 'ALL', 'active_to_removed', 6.0, 0.06, false, 'NC'),
+          ('37007', '2025-01-01', '2026-01-01', 'ALL', 'inactive_to_dropped_from_file', 6.0, 0.06, false, 'NC'),
+          -- 37009: complementary suppression when 1 race (HISPANIC 50,5) is masked alongside removal_rate
+          ('37009', '2025-01-01', '2026-01-01', 'WHITE', 'active_to_active', 50.0, 1.0, false, 'NC'),
+          ('37009', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 39.0, 0.78, false, 'NC'),
+          ('37009', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 11.0, 0.22, false, 'NC'),
+          ('37009', '2025-01-01', '2026-01-01', 'HISPANIC', 'active_to_active', 45.0, 0.9, false, 'NC'),
+          ('37009', '2025-01-01', '2026-01-01', 'HISPANIC', 'active_to_removed', 5.0, 0.1, false, 'NC')
+        ) t(county_fips_2022, first_date, last_date, race, change, voters, share, is_hidden, license);
+    """)
+    con.execute(f"CREATE TABLE churn AS {answer_sql('voter_roll_churn')}")
+    rows = {
+        r[0]: r[1:]
+        for r in con.execute("""
+            SELECT county_fips_2022, voter_churn_rate, sentinel_black_vs_white_removal_gap_pp,
+                   sentinel_hisp_vs_white_removal_gap_pp, sentinel_race_disparity_source
+            FROM churn
+        """).fetchall()
+    }
+    assert rows["37001"] == (0.1, pytest.approx(22.0), None, "self_reported")
+    assert rows["37003"] == (0.1, None, None, None)
+    assert rows["37005"] == (0.1, None, None, None)
+    assert rows["37007"][0] == pytest.approx(0.12)
+    assert rows["37009"] == (0.1, None, None, None)
+
+
+def test_state_totals_applies_state_total_set_overrides() -> None:
+    con = answer_tables([{"place": "18001", "turnout_tot": 100, "regist_tot": 200}])
+    con.execute('UPDATE timeseries SET "Year" = 2018, "State_Abbr" = \'IN\'')
+    con.execute(
+        "INSERT INTO corrections VALUES (2018, 'IN', NULL, NULL, 'IN', 'state_total', 'set', 'turnout_tot', 2308258)"
+    )
+    con.execute(
+        "INSERT INTO state_rates VALUES (2018, 'IN', 5000000, 0.5, 0.5, 1.0, 0.5, 1.0, 0.5)"
+    )
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    assert con.execute(
+        "SELECT turnout_tot, round(turnout_rate_cvap, 6), is_turnout_all_zero FROM state_totals"
+    ).fetchone() == (
+        2308258.0,
+        round(2308258.0 / 5000000.0, 6),
+        False,
+    )
+
+
+def test_county_rows_applies_town_and_bedford_51515_without_leaking_siblings() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO code(x) AS lower(trim(x))")
+    add_functions(con, "unless")
+    cols = answers.SOURCES["timeseries"]["columns"]
+    num_cols = [c for c, r in cols.items() if r == "number"]
+    con.execute(f"""
+        CREATE TABLE jurisdictions (
+          eavs_row_id VARCHAR, "Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
+          "Jurisdiction_Name" VARCHAR, county_fips_2022 VARCHAR, county_fips_2020 VARCHAR,
+          geo_resolution VARCHAR, regist_tot_jump_flag BOOLEAN, voters DOUBLE,
+          workers_are_minimum BOOLEAN, wrong_row VARCHAR, wrong_county VARCHAR,
+          {", ".join(f'"{c}" DOUBLE' for c in num_cols)}
+        );
+        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+          any_error BOOLEAN, registration_error BOOLEAN);
+        INSERT INTO jurisdictions (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name",
+          county_fips_2022, county_fips_2020, geo_resolution, regist_tot, turnout_tot, wrong_row, wrong_county) VALUES
+          ('2012|VA|51515', 2012, 'VA', NULL, 'BEDFORD CITY', '51019', '51515', 'county', 4000, 3000, '^(regist_tot)$', NULL),
+          ('2012|VA|51019', 2012, 'VA', '5101900000', 'BEDFORD COUNTY', '51019', '51019', 'county', 50000, 35000, NULL, NULL),
+          ('2020|IL|17031', 2020, 'IL', '1703100000', 'COOK COUNTY', '17031', '17031', 'county', 100000, 70000, '^(turnout_tot)$', NULL),
+          ('2020|IL|17140', 2020, 'IL', '1714000000', 'CHICAGO CITY', '17031', '17031', 'municipal_board', 90000, 60000, NULL, NULL),
+          ('2024|CT|0900174190', 2024, 'CT', '0900174190', 'STRATFORD TOWN', '09120', '09001', 'municipality_single_county', 18000, 12000, '^(regist_tot)$', NULL);
+    """)
+    con.execute(f"CREATE TABLE county_rows AS {answer_sql('county_rows')}")
+    got = {
+        r[0]: (r[1], r[2])
+        for r in con.execute(
+            "SELECT eavs_row_id, regist_tot, turnout_tot FROM county_rows"
+        ).fetchall()
+    }
+    assert got == {
+        "2012|VA|51515": (None, 3000.0),
+        "2012|VA|51019": (50000.0, 35000.0),
+        "2020|IL|17031": (100000.0, None),
+        "2020|IL|17140": (90000.0, 60000.0),
+        "2024|CT|0900174190": (None, 12000.0),
+    }
+
+
+def test_state_survey_ratios_zero_voters_fails_closed(monkeypatch) -> None:
+    library = types.SimpleNamespace(table_function=lambda function: function)
+    monkeypatch.setitem(sys.modules, "docspec_function", library)
+    run = runpy.run_path(str(answers.ROOT / "functions" / "state_survey_ratios" / "run.py"))
+    survey = pd.DataFrame(
+        {
+            "Year": [2024, 2024],
+            "State_Abbr": ["ZZ", "AK"],
+            "regist_tot": [0.0, 1000.0],
+            "turnout_tot": [0.0, 500.0],
+            "pworker_tot": [10.0, 50.0],
+        }
+    )
+    state = pd.DataFrame(
+        {"Year": [2024, 2024], "State_Abbr": ["ZZ", "AK"], "pworker_tot": [10.0, 50.0]}
+    )
+    out = run["without_partial_counts"](state, survey).set_index("State_Abbr")["pworker_tot"]
+    assert pd.isna(out["ZZ"])
+    assert out["AK"] == 50.0
+
+
+def test_mart_7_duckdb_alias_and_excluded_share_wired() -> None:
+    for mart in (
+        "mart_2_mail_rejection_lost_votes",
+        "mart_4_polling_access_voter_exp",
+        "mart_6_governance_finance_shocks",
+        "mart_7_equity_disability_tribal_litigation",
+    ):
+        sql = answer_sql(mart)
+        assert "0.0 AS excluded_errata_voter_share" not in sql, mart
+        assert "excluded_share AS excluded_errata_voter_share" in sql, mart
+        assert "excluded_share > 0 OR" in sql, mart
+    mart7 = answer_sql("mart_7_equity_disability_tribal_litigation")
+    assert "LEFT JOIN census_poverty cp" in mart7
+    assert "cp.school_age_poverty_share" in mart7
+    assert re.search(r"(?<![a-z])p\.school_age_poverty_share", mart7) is None
+    con = duckdb.connect()
+    add_functions(con, "county_completeness")
+    con.execute("""
+        CREATE TABLE county_totals AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022,
+          0.0::DOUBLE AS dropped_muni_voter_share, 0.08::DOUBLE AS excluded_share, []::VARCHAR[] AS partly;
+        CREATE TABLE voters_by_race AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS svra_black_share;
+        CREATE TABLE cdc_svi AS SELECT '09120' AS county_fips_2022, 0.5::DOUBLE AS rpl_themes, 0.5::DOUBLE AS rpl_theme1, 0.5::DOUBLE AS rpl_theme3, 10.0::DOUBLE AS ep_disabl, 5.0::DOUBLE AS ep_limeng, 5.0::DOUBLE AS ep_noint, 2022 AS svi_year;
+        CREATE TABLE acs_b18101 AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS adult_disability_rate, 0.2::DOUBLE AS senior_65plus_disability_rate;
+        CREATE TABLE census_s1810 AS SELECT '09120' AS county_fips_2022, 0.05::DOUBLE AS ambulatory_difficulty_18plus_share, 0.02::DOUBLE AS vision_difficulty_18plus_share;
+        CREATE TABLE census_mobility_bb AS SELECT '09120' AS county_fips_2022, 0.1::DOUBLE AS mobility_rate_1yr, 0.9::DOUBLE AS broadband_any_share, 0.1::DOUBLE AS no_internet_share, 0.05::DOUBLE AS adult_18plus_lep_share;
+        CREATE TABLE cps_disability_state AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.6::DOUBLE AS raked_turnout_rate, 0.55::DOUBLE AS raked_disability_turnout_rate, 0.62::DOUBLE AS raked_nondisability_turnout_rate, -0.07::DOUBLE AS raked_disability_turnout_gap;
+        CREATE TABLE tribal_aiannh AS SELECT '09120' AS county_fips_2022, false AS has_aiannh_overlap, 0.0::DOUBLE AS aiannh_land_area_share, 0.0::DOUBLE AS aian_cvap_share, 0.0::DOUBLE AS aiannh_tract_cvap_share, 1000 AS total_cvap_est;
+        CREATE TABLE pdb_county AS SELECT '09120' AS county_fips_2022, 20.0::DOUBLE AS low_response_score_pop_wtd, 70.0::DOUBLE AS self_response_rate_cen_2020, 10.0::DOUBLE AS pct_rural_pop_cen_2020, 80000.0::DOUBLE AS med_hhd_inc_acs_20_24;
+        CREATE TABLE county_unemployment AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, 4.0::DOUBLE AS bls_unemployment_rate;
+        CREATE TABLE umich_vra AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0 AS vra_case_count, 0 AS vra_plaintiff_success_count, 0 AS vra_violation_found_count;
+        CREATE TABLE landmark_voting_citations AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 'd1' AS decision_id, true AS is_published WHERE false;
+        CREATE TABLE texas_spanish_surnames AS SELECT 2024 AS "Year", '09120' AS county_fips_2022, NULL::DOUBLE AS tx_ssvr_share;
+        CREATE TABLE census_poverty AS SELECT '09120' AS county_fips_2022, 0.12::DOUBLE AS school_age_poverty_share;
+        CREATE TABLE urban_education_county AS SELECT '09120' AS county_fips_2022, 5 AS n_leas, 20.0::DOUBLE AS number_of_schools, 10000.0::DOUBLE AS ccd_total_enrollment, 0.1::DOUBLE AS enr_locale_rural_share, 0.5::DOUBLE AS enr_locale_city_share, 2023 AS year;
+        CREATE TABLE felony_disenfranchisement AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", 0.0::DOUBLE AS black, 0.0::DOUBLE AS black_pct, 0.0::DOUBLE AS latino, 0.0::DOUBLE AS latino_pct;
+        CREATE TABLE county_language_help AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, false AS vra_sec203_covered;
+        CREATE TABLE county_eligible_voters AS SELECT 2024 AS "Year", 'CT' AS "State_Abbr", '09120' AS county_fips_2022, 1000.0::DOUBLE AS county_cvap_5yr_est;
+    """)
+    m7_sql = mart7.replace("make_array(", "list_value(")
+    row = con.execute(f"""
+        SELECT is_partial_county_reporting, excluded_errata_voter_share,
+               cps_raked_turnout_rate, urban_ed_saipe_child_poverty_rate
+        FROM ({m7_sql})
+    """).fetchone()
+    assert row == (True, 0.08, 0.6, 0.12)
+
+
+def test_medsl_2024_contract_dedups_and_quarantines_la() -> None:
+    contract = json.loads(
+        (answers.ROOT / "sources" / "medsl_2024_official_precinct.json").read_text()
+    )
+    where = contract["schema"][0]["customProperties"][0]["value"]["where"]
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO yes(x) AS coalesce(x, false)")
+    con.execute("CREATE MACRO number(x) AS CAST(x AS DOUBLE)")
+    con.execute("CREATE MACRO whole(x) AS CAST(x AS BIGINT)")
+    con.execute("""
+        CREATE TABLE raw AS SELECT * FROM (VALUES
+          ('NJ', '34003', 'Allendale', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 2008),
+          ('NJ', '34003', 'Allendale 1', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'ELECTION DAY', 350),
+          ('NJ', '34015', 'COUNTY TOTAL', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 78708),
+          ('NJ', '34015', 'Deptford Twp', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 8659),
+          ('OR', '41005', '131', 'US PRESIDENT', 'GEN', false, 'CAST VOTES', 'TOTAL', 5911),
+          ('OR', '41005', '131', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 3750),
+          ('IN', '18141', '130202', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 591),
+          ('IN', '18141', 'SOUTH BEND 130202', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 591),
+          ('IN', '18063', '1229-Washington 29', 'US PRESIDENT', 'GEN', false, 'CHASE OLIVER', 'ABSENTEE', 55),
+          ('IN', '18063', '1229-Washington 29', 'US PRESIDENT', 'GEN', false, 'CHASE OLIVER', 'ABSENTEE', 2),
+          ('LA', '22051', '00 001', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 99)
+        ) t(state_po, county_fips, precinct, office, stage, special, candidate, mode, votes);
+    """)
+    kept = con.execute(
+        f"SELECT state_po, county_fips, precinct, candidate, votes FROM raw WHERE {where} ORDER BY 1, 2, 3, 4"
+    ).fetchall()
+    assert kept == [
+        ("IN", "18063", "1229-Washington 29", "CHASE OLIVER", 2),
+        ("IN", "18141", "SOUTH BEND 130202", "KAMALA D HARRIS", 591),
+        ("NJ", "34003", "Allendale 1", "KAMALA D HARRIS", 350),
+        ("NJ", "34015", "Deptford Twp", "KAMALA D HARRIS", 8659),
+        ("OR", "41005", "131", "KAMALA D HARRIS", 3750),
+    ]
+
+
+def test_nv_ballots_vote_for_guard_and_split_cities_tie_breaker() -> None:
+    nv_contract = json.loads((answers.ROOT / "sources" / "nv_ballots_by_county.json").read_text())
+    where = nv_contract["schema"][0]["customProperties"][0]["value"]["where"]
+    con = duckdb.connect()
+    con.execute("CREATE MACRO whole(x) AS TRY_CAST(x AS BIGINT)")
+    con.execute(
+        "CREATE MACRO regexp_match(text, pattern) AS list_value(regexp_extract(text, pattern, 1))"
+    )
+    con.execute("""
+        CREATE TABLE raw AS SELECT * FROM (VALUES
+          ('President (Vote For=1)', '1'),
+          ('Header Row No Vote For', '1'),
+          ('Invalid (Vote For=0)', '0')
+        ) t(contest, marks);
+    """)
+    assert con.execute(f"SELECT contest FROM raw WHERE {where}").fetchall() == [
+        ("President (Vote For=1)",)
+    ]
+
+    con.execute("""
+        CREATE TABLE city_counties AS SELECT * FROM (VALUES
+          ('55001', '55025', 'Equal City (pt.)', 100),
+          ('55001', '55001', 'Equal City (pt.)', 100)
+        ) t(city_fips, county_fips_2022, city_name, people);
+        CREATE TABLE survey_place_codes AS SELECT 'WI_55001' AS place_id, CAST(NULL AS VARCHAR) AS county_fips_2022;
+    """)
+    sql = (answers.ROOT / "sources" / "split_cities.sql").read_text()
+    assert con.execute(f"SELECT county_fips_2022 FROM ({sql}) WHERE is_main").fetchall() == [
+        ("55001",)
+    ]
