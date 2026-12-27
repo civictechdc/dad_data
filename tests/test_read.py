@@ -955,8 +955,16 @@ def test_by_hand_r2_mirror_downloads_verifies_and_fails_closed(tmp_path, monkeyp
     mirror_key = f"raw/dad_data_mirrors/{digest}/sample.csv"
     how = {"by_hand": True, "format": "csv", "sha256": digest, "mirror_key": mirror_key}
 
-    # Invalid mirror_key format or sha256 mismatch fails closed even without R2 env.
-    for key in ("raw/other/sample.csv", f"raw/dad_data_mirrors/{'0' * 64}/sample.csv"):
+    # Invalid mirror_key format, dot traversal, empty, non-string, or sha256 mismatch fail closed.
+    for key in (
+        "raw/other/sample.csv",
+        f"raw/dad_data_mirrors/{'0' * 64}/sample.csv",
+        f"raw/dad_data_mirrors/{digest}/..",
+        f"raw/dad_data_mirrors/{digest}/.",
+        f"raw/dad_data_mirrors/{digest}/sample.csv\n",
+        "",
+        123,
+    ):
         with pytest.raises(ValueError, match="mirror_key"):
             read.fetch("https://a.test/sample.csv", {**how, "mirror_key": key}, tmp_path)
 
@@ -994,12 +1002,30 @@ def test_by_hand_r2_mirror_downloads_verifies_and_fails_closed(tmp_path, monkeyp
         )
     ]
 
-    # DAD_RAW_R2_BUCKET overrides default and R2_BUCKET_NAME.
-    monkeypatch.setenv("R2_BUCKET_NAME", "other-bucket")
+    # R2_BUCKET_NAME (publish.py's public bucket) must NOT override dad-spicygov-raw.
+    monkeypatch.setenv("R2_BUCKET_NAME", "dad-spicygov")
+    monkeypatch.delenv("DAD_RAW_R2_BUCKET", raising=False)
+    seen.clear()
+    read.fetch("https://a.test/sample.csv", how, tmp_path / "pub_env")
+    assert "/buckets/dad-spicygov-raw/objects/" in seen[0][0]
+
+    # DAD_RAW_R2_BUCKET explicitly overrides default; account_id is percent-encoded.
     monkeypatch.setenv("DAD_RAW_R2_BUCKET", "custom-raw")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct/1?x=2")
     seen.clear()
     read.fetch("https://a.test/sample.csv", how, tmp_path / "bucket")
-    assert "/buckets/custom-raw/objects/" in seen[0][0]
+    assert "/accounts/acct%2F1%3Fx%3D2/r2/buckets/custom-raw/objects/" in seen[0][0]
+
+    # Malformed R2_ADMIN_TOKEN fails closed without echoing the secret or retrying.
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
+    for bad_token in ("bad\r\nsecret-token", "bad secret-token"):
+        monkeypatch.setenv("R2_ADMIN_TOKEN", bad_token)
+        bad_tok_dir = tmp_path / f"badtok_{hash(bad_token)}"
+        with pytest.raises(ValueError, match="invalid header characters") as tok_exc:
+            read.fetch("https://a.test/sample.csv", how, bad_tok_dir)
+        assert "secret-token" not in str(tok_exc.value)
+        assert not bad_tok_dir.exists() or list(bad_tok_dir.iterdir()) == []
+    monkeypatch.setenv("R2_ADMIN_TOKEN", "secret-token")
 
     # Fail closed on SHA-256 mismatch: never materialize raw or record file, never echo secret.
     monkeypatch.setattr(

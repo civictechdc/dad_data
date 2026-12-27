@@ -64,7 +64,7 @@ XML_FORBIDDEN = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SITE_RULES_LOCK = threading.Lock()
 _SITE_HOST_LOCKS: dict[str, threading.Lock] = {}
 _SITE_RULES_CACHE: dict[str, Protego] = {}
-MIRROR_KEY_RE = re.compile(r"^raw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9._-]+$")
+MIRROR_KEY_RE = re.compile(r"\Araw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 DEFAULT_RAW_R2_BUCKET = "dad-spicygov-raw"
 
 
@@ -1261,16 +1261,14 @@ def _raw_mirror_config() -> tuple[str, str, str] | None:
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     if not (token and account_id):
         return None
-    bucket = (
-        os.environ.get("DAD_RAW_R2_BUCKET", "").strip()
-        or os.environ.get("R2_BUCKET_NAME", "").strip()
-        or DEFAULT_RAW_R2_BUCKET
-    )
+    if not all(33 <= ord(ch) <= 126 for ch in token):
+        raise ValueError("R2_ADMIN_TOKEN contains invalid header characters")
+    bucket = os.environ.get("DAD_RAW_R2_BUCKET", "").strip() or DEFAULT_RAW_R2_BUCKET
     return account_id, bucket, token
 
 
-def _validate_mirror_key(mirror_key: str, sha256: str, address: str) -> None:
-    match = MIRROR_KEY_RE.fullmatch(mirror_key)
+def _validate_mirror_key(mirror_key: object, sha256: str, address: str) -> None:
+    match = MIRROR_KEY_RE.fullmatch(mirror_key) if isinstance(mirror_key, str) else None
     if not match or match.group(1) != sha256:
         raise ValueError(
             f"{address}: invalid mirror_key {mirror_key!r}; expected "
@@ -1294,10 +1292,11 @@ def _stream_r2_mirror_once(
     bucket: str,
     token: str,
 ) -> tuple[int, str]:
+    quoted_account = urllib.parse.quote(account_id, safe="")
     quoted_bucket = urllib.parse.quote(bucket, safe="")
     quoted_key = urllib.parse.quote(mirror_key, safe="/")
     url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+        f"https://api.cloudflare.com/client/v4/accounts/{quoted_account}"
         f"/r2/buckets/{quoted_bucket}/objects/{quoted_key}"
     )
     with _r2_http_client(token) as client, client.stream("GET", url) as response:
@@ -1363,8 +1362,8 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
     if read.get("by_hand"):
         if not read.get("sha256"):
             raise ValueError(f"{address}: a by_hand source must pin `sha256`")
-        if mirror_key := read.get("mirror_key"):
-            _validate_mirror_key(mirror_key, read["sha256"], address)
+        if "mirror_key" in read and read["mirror_key"] is not None:
+            _validate_mirror_key(read["mirror_key"], read["sha256"], address)
         if read.get("format") in (*PAGED, "socrata") or "next" in read:
             raise ValueError(
                 f"{address}: by_hand is not allowed for synthesized multi-page format "

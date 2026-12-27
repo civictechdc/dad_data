@@ -6,9 +6,10 @@ import re
 from ddk.contract_run import plan_tables, write_job
 from ddk.core import load_project
 
+from read import MIRROR_KEY_RE
+
 HERE = Path(__file__).resolve().parents[1]
 SYNTHESIZED_FORMATS = {"arcgis", "usaspending", "jsonapi", "socrata"}
-MIRROR_KEY_RE = re.compile(r"^raw/dad_data_mirrors/([0-9a-f]{64})/[A-Za-z0-9._-]+$")
 
 
 def test_every_source_is_in_the_project_and_becomes_one_job():
