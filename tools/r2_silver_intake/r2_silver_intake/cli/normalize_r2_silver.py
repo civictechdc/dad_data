@@ -1312,7 +1312,12 @@ def run_enr_family(
 
     artifacts: list[dict[str, Any]] = []
     if frames:
-        combined = finalize_enr_frame(pd.concat(frames, ignore_index=True))
+        non_empty_frames = [f.dropna(axis=1, how="all") for f in frames if not f.empty]
+        non_empty_frames = [f for f in non_empty_frames if len(f.columns) > 0]
+        combined_raw = (
+            pd.concat(non_empty_frames, ignore_index=True) if non_empty_frames else pd.DataFrame()
+        )
+        combined = finalize_enr_frame(combined_raw)
         out_dir = stage_dir / "silver" / "v1" / "enr"
         out_dir.mkdir(parents=True, exist_ok=True)
         out_pq = out_dir / "election_results_canonical.parquet"

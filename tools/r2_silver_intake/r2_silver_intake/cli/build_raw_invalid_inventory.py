@@ -328,8 +328,17 @@ def classify_error_reason(
     clean = sanitize_reason(reason)
     low = clean.lower()
 
-    # 1. Mislabeled upstream state/cycle/county files
-    if any(tok in low for tok in ("mislabeled", "mislabel", "wrong_state", "wrong_cycle")):
+    # 1. Mislabeled upstream state/cycle/county files (incl. summary-only CVR ZIPs)
+    if any(
+        tok in low
+        for tok in (
+            "mislabeled",
+            "mislabel",
+            "wrong_state",
+            "wrong_cycle",
+            "non_cvr_summary_zip",
+        )
+    ):
         return "invalid_mislabeled", clean or "mislabeled_raw_file"
 
     # 2. Password-protected / encrypted archives
@@ -626,10 +635,15 @@ def _record_wave_obs(
         raw_status=raw_status,
         raw_reason=sanitize_reason(raw_reason),
     )
-    if is_chunked_base:
-        evidence.chunked_observations_by_base[rk].append(obs)
-    else:
-        evidence.observations_by_key[rk].append(obs)
+    target = (
+        evidence.chunked_observations_by_base[rk]
+        if is_chunked_base
+        else evidence.observations_by_key[rk]
+    )
+    dedup_key = (obs.status, obs.reason, obs.source, obs.raw_reason)
+    if any((o.status, o.reason, o.source, o.raw_reason) == dedup_key for o in target):
+        return
+    target.append(obs)
 
 
 def _ingest_wave_catalog_doc(

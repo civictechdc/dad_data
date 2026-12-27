@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import inspect
@@ -21,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 from typing import Any
@@ -2201,6 +2203,109 @@ def build_final_silver_catalog(
     return catalog
 
 
+def _stage_dry_run_silver_tree(src_root: Path, dst_root: Path) -> None:
+    """Mirror ``src_root`` into a temp directory without allowing mutation of source files.
+
+    Cluster index Parquets (and their receipts) are copied so simulated index merges can
+    overwrite them freely; all other files are symlinked (falling back to copy on OS error)
+    so dry-run merge simulations stay lightweight on large Silver trees.
+    """
+    dst_root.mkdir(parents=True, exist_ok=True)
+    for src_path in sorted(src_root.rglob("*")):
+        rel = src_path.relative_to(src_root)
+        dst_path = dst_root / rel
+        if src_path.is_dir():
+            dst_path.mkdir(parents=True, exist_ok=True)
+            continue
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        is_cluster_idx = src_path.name.startswith("_") and (
+            src_path.name.endswith("_cluster_index.parquet")
+            or src_path.name.endswith("_cluster_index.parquet.sha256.json")
+        )
+        if is_cluster_idx:
+            shutil.copy2(src_path, dst_path)
+            continue
+        try:
+            dst_path.symlink_to(src_path.resolve())
+        except OSError:
+            shutil.copy2(src_path, dst_path)
+
+
+def _build_catalog_with_optional_live_merge(
+    *,
+    effective_root: Path,
+    schema_catalog_path: Path,
+    audit_for_catalog: dict[str, Any],
+    odcs_receipt: dict[str, Any] | None,
+    pre_normalized_payload: dict[str, Any] | None,
+    wave_catalogs: Sequence[Path],
+    bucket: str,
+    release_ordinal: int,
+    merge_live: bool,
+    live_catalog: dict[str, Any] | None,
+    existing_objects: dict[str, Any],
+    staged_keys: set[str],
+    staged_base_keys: set[str],
+    explicit_prune_keys: set[str],
+    pre_manifests: Mapping[str, Any],
+    lineage_key: str,
+    client: R2Client,
+    workers: int,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+    """Build catalog + lineage map, optionally carrying forward verified live state (read-only)."""
+    effective_pre_normalized = pre_normalized_payload
+    if (
+        effective_pre_normalized is None
+        and merge_live
+        and isinstance(live_catalog, Mapping)
+        and live_catalog.get("pre_normalized_parquets") is not None
+    ):
+        effective_pre_normalized = _validate_pre_normalized_payload(
+            live_catalog["pre_normalized_parquets"],
+            label="live_catalog.pre_normalized_parquets",
+        )
+
+    lineage_entries: dict[str, dict[str, Any]] = {}
+    catalog = build_final_silver_catalog(
+        effective_root,
+        schema_catalog_path=schema_catalog_path,
+        audit_receipt=audit_for_catalog,
+        odcs_receipt=odcs_receipt,
+        pre_normalized_parquets=effective_pre_normalized,
+        wave_catalogs=wave_catalogs,
+        bucket=bucket,
+        lineage_entries_out=lineage_entries,
+    )
+    catalog["release_ordinal"] = release_ordinal
+    carried_forward_keys: list[str] = []
+    if merge_live:
+        carried_forward_keys = _merge_live_catalog_entries(
+            catalog,
+            live_catalog=live_catalog,
+            existing_objects=existing_objects,
+            staged_keys=staged_keys,
+            staged_base_keys=staged_base_keys,
+            explicit_prune_keys=explicit_prune_keys,
+            client=client,
+            bucket=bucket,
+            hydrate_workers=workers,
+            visibility="public",
+        )
+        prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
+        _hydrate_carried_forward_lineage_entries(
+            family_items=list(_iter_catalog_family_entries(catalog)),
+            carried_keys=set(carried_forward_keys),
+            lineage_entries=lineage_entries,
+            prior_lineage_map=prior_lineage_map,
+            existing_objects=existing_objects,
+            client=client,
+            bucket=bucket,
+            hydrate_workers=workers,
+            visibility="public",
+        )
+    return catalog, lineage_entries, carried_forward_keys
+
+
 def publish_silver_release(
     *,
     silver_v1_root: Path,
@@ -2271,92 +2376,155 @@ def publish_silver_release(
         else None
     )
 
-    # 3. Auto-shard oversized Parquets and rebuild family cluster indexes.
-    sharding_report: dict[str, Any] = {
-        "sharded_source_count": 0,
-        "total_shards_written": 0,
-        "sharded_files": [],
-    }
-    if auto_shard:
-        sharding_report = shard_oversized_parquets(silver_v1_root)
-    rebuilt: dict[str, int] = {}
-    if auto_rebuild_indexes:
-        rebuilt = rebuild_cluster_indexes(silver_v1_root, bucket=bucket)
+    # Simulate dry-run --merge-live in an isolated temp directory so silver_v1_root
+    # is never mutated and zero R2 writes/deletes are performed.
+    lineage_key = "manifests/silver_lineage.v1.json"
+    with contextlib.ExitStack() as stack:
+        effective_root = silver_v1_root
+        if dry_run and merge_live:
+            sim_td = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="silver_dry_run_merge_")
+            )
+            effective_root = Path(sim_td) / "silver_v1"
+            _stage_dry_run_silver_tree(silver_v1_root, effective_root)
 
-    # 4. Inline visibility-aware blind audit.
-    inline_audit = _call_audit_silver_directory(
-        silver_v1_root,
-        schema_catalog_path=schema_catalog_path,
-        audit_json_path=audit_json_path,
-        visibility="public",
-        require_receipts=(not dry_run) or enforce_provenance,
-        require_documented_provenance=audit_require_prov,
-    )
-    if inline_audit.get("verdict") != "PASS" or int(inline_audit.get("p0_failure_count", 1)) != 0:
-        raise ValueError(
-            f"Refusing to publish Silver release: inline public audit FAIL "
-            f"(p0={inline_audit.get('p0_failure_count')}): "
-            f"{(inline_audit.get('p0_failures') or [])[:3]}"
+        # 3. Auto-shard oversized Parquets and rebuild family cluster indexes.
+        sharding_report: dict[str, Any] = {
+            "sharded_source_count": 0,
+            "total_shards_written": 0,
+            "sharded_files": [],
+        }
+        if auto_shard:
+            sharding_report = shard_oversized_parquets(effective_root)
+        rebuilt: dict[str, int] = {}
+        if auto_rebuild_indexes:
+            rebuilt = rebuild_cluster_indexes(effective_root, bucket=bucket)
+
+        # 4. Inline visibility-aware blind audit.
+        inline_audit = _call_audit_silver_directory(
+            effective_root,
+            schema_catalog_path=schema_catalog_path,
+            audit_json_path=audit_json_path,
+            visibility="public",
+            require_receipts=(not dry_run) or enforce_provenance,
+            require_documented_provenance=audit_require_prov,
         )
-
-    # 5. Inline Silver ODCS v3.2.0 quality gate when canonical ODCS families are present.
-    odcs_receipt: dict[str, Any] | None = None
-    if run_odcs_gate and _has_odcs_family_parquets(silver_v1_root):
-        odcs_receipt = run_silver_odcs_quality_gate(silver_v1_root, require_all_families=False)
-        if odcs_receipt.get("verdict") != "PASS":
+        if (
+            inline_audit.get("verdict") != "PASS"
+            or int(inline_audit.get("p0_failure_count", 1)) != 0
+        ):
             raise ValueError(
-                f"Refusing to publish Silver release: Silver ODCS quality gate FAIL "
-                f"(failed_rules={odcs_receipt.get('failed_rule_count')}): "
-                f"{(odcs_receipt.get('failures') or [])[:3]}"
+                f"Refusing to publish Silver release: inline public audit FAIL "
+                f"(p0={inline_audit.get('p0_failure_count')}): "
+                f"{(inline_audit.get('p0_failures') or [])[:3]}"
             )
 
-    audit_for_catalog = inline_audit
+        # 5. Inline Silver ODCS v3.2.0 quality gate when canonical ODCS families are present.
+        odcs_receipt: dict[str, Any] | None = None
+        if run_odcs_gate and _has_odcs_family_parquets(effective_root):
+            odcs_receipt = run_silver_odcs_quality_gate(effective_root, require_all_families=False)
+            if odcs_receipt.get("verdict") != "PASS":
+                raise ValueError(
+                    f"Refusing to publish Silver release: Silver ODCS quality gate FAIL "
+                    f"(failed_rules={odcs_receipt.get('failed_rule_count')}): "
+                    f"{(odcs_receipt.get('failures') or [])[:3]}"
+                )
 
-    if dry_run:
-        lineage_entries_dry: dict[str, dict[str, Any]] = {}
-        catalog = build_final_silver_catalog(
-            silver_v1_root,
-            schema_catalog_path=schema_catalog_path,
-            audit_receipt=audit_for_catalog,
-            odcs_receipt=odcs_receipt,
-            pre_normalized_parquets=pre_normalized_payload,
-            wave_catalogs=wave_catalogs,
-            bucket=bucket,
-            lineage_entries_out=lineage_entries_dry,
-        )
-        _, lineage_bytes_dry, lineage_ptr_dry = _build_silver_lineage_sidecar(
-            lineage_entries_dry,
-            catalog_r2_key=catalog_key,
-            sidecar_r2_key="manifests/silver_lineage.v1.json",
-            visibility="public",
-        )
-        catalog["lineage_sidecar"] = lineage_ptr_dry
-        if enforce_provenance:
-            assert_catalog_provenance_complete(catalog)
-        catalog_text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
-        out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
-        out_catalog_path.write_text(catalog_text, encoding="utf-8")
-        out_lineage_path = out_catalog_path.parent / "silver_lineage.v1.json"
-        out_lineage_path.write_bytes(lineage_bytes_dry)
-        cat_sha_preview = hashlib.sha256(catalog_text.encode("utf-8")).hexdigest()
-        seal_preview = _build_release_seal(
-            catalog=catalog,
-            catalog_r2_key=catalog_key,
-            catalog_sha256=cat_sha_preview,
-            release_ordinal=1,
-            snapshot_r2_key=None,
-            prior_snapshot_r2_key=None,
-            label="silver_release.seal.preview.json",
-        )
-        return {
-            "dry_run": True,
-            "sharding": sharding_report,
-            "rebuilt_indexes": rebuilt,
-            "odcs_gate": catalog.get("silver_odcs_quality_gate"),
-            "lineage_sidecar": lineage_ptr_dry,
-            "seal_preview": seal_preview,
-            "summary": catalog["summary"],
-        }
+        audit_for_catalog = inline_audit
+
+        if dry_run:
+            dry_pre_manifests: dict[str, Any] = {}
+            dry_existing: dict[str, Any] = {}
+            dry_live_catalog: dict[str, Any] | None = None
+            dry_staged_keys: set[str] = set()
+            dry_staged_base_keys: set[str] = set()
+            dry_merged_index_families: list[str] = []
+            dry_release_ordinal = 1
+            if merge_live:
+                dry_pre_manifests = {
+                    obj.key: obj for obj in client.list_objects(prefix="manifests/")
+                }
+                dry_existing = {obj.key: obj for obj in client.list_objects(prefix="silver/v1/")}
+                dry_staged_keys = {
+                    f"silver/v1/{p.relative_to(effective_root).as_posix()}"
+                    for p in sorted(effective_root.rglob("*.parquet"))
+                }
+                dry_staged_base_keys = _compute_staged_base_keys(dry_staged_keys)
+                if catalog_key in dry_pre_manifests:
+                    dry_live_catalog, _ = _fetch_live_catalog(
+                        client, catalog_key, dry_pre_manifests
+                    )
+                dry_merged_index_families = _merge_live_cluster_indexes(
+                    effective_root,
+                    client=client,
+                    existing_objects=dry_existing,
+                    staged_keys=dry_staged_keys,
+                    staged_base_keys=dry_staged_base_keys,
+                    explicit_prune_keys=explicit_prune_keys,
+                )
+                dry_release_ordinal = _compute_next_release_ordinal(
+                    dry_pre_manifests, dry_live_catalog
+                )
+
+            catalog, lineage_entries_dry, dry_carried_keys = (
+                _build_catalog_with_optional_live_merge(
+                    effective_root=effective_root,
+                    schema_catalog_path=schema_catalog_path,
+                    audit_for_catalog=audit_for_catalog,
+                    odcs_receipt=odcs_receipt,
+                    pre_normalized_payload=pre_normalized_payload,
+                    wave_catalogs=wave_catalogs,
+                    bucket=bucket,
+                    release_ordinal=dry_release_ordinal,
+                    merge_live=merge_live,
+                    live_catalog=dry_live_catalog,
+                    existing_objects=dry_existing,
+                    staged_keys=dry_staged_keys,
+                    staged_base_keys=dry_staged_base_keys,
+                    explicit_prune_keys=explicit_prune_keys,
+                    pre_manifests=dry_pre_manifests,
+                    lineage_key=lineage_key,
+                    client=client,
+                    workers=workers,
+                )
+            )
+            _, lineage_bytes_dry, lineage_ptr_dry = _build_silver_lineage_sidecar(
+                lineage_entries_dry,
+                catalog_r2_key=catalog_key,
+                sidecar_r2_key=lineage_key,
+                visibility="public",
+            )
+            catalog["lineage_sidecar"] = lineage_ptr_dry
+            if enforce_provenance:
+                assert_catalog_provenance_complete(catalog)
+            catalog_text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
+            out_catalog_path.parent.mkdir(parents=True, exist_ok=True)
+            out_catalog_path.write_text(catalog_text, encoding="utf-8")
+            out_lineage_path = out_catalog_path.parent / "silver_lineage.v1.json"
+            out_lineage_path.write_bytes(lineage_bytes_dry)
+            cat_sha_preview = hashlib.sha256(catalog_text.encode("utf-8")).hexdigest()
+            seal_preview = _build_release_seal(
+                catalog=catalog,
+                catalog_r2_key=catalog_key,
+                catalog_sha256=cat_sha_preview,
+                release_ordinal=dry_release_ordinal,
+                snapshot_r2_key=None,
+                prior_snapshot_r2_key=None,
+                label="silver_release.seal.preview.json",
+            )
+            return {
+                "dry_run": True,
+                "merge_live": bool(merge_live),
+                "release_ordinal": dry_release_ordinal,
+                "sharding": sharding_report,
+                "rebuilt_indexes": rebuilt,
+                "merged_index_families": dry_merged_index_families,
+                "carried_forward_count": len(dry_carried_keys),
+                "odcs_gate": catalog.get("silver_odcs_quality_gate"),
+                "lineage_sidecar": lineage_ptr_dry,
+                "seal_preview": seal_preview,
+                "summary": catalog["summary"],
+            }
 
     # Capture live manifest/ETag state and optional S3-CAS adapter before uploading.
     s3_adapter = _try_build_verified_s3_cas_adapter(
@@ -2408,57 +2576,26 @@ def publish_silver_release(
 
     release_ordinal = _compute_next_release_ordinal(pre_manifests, live_catalog)
 
-    effective_pre_normalized = pre_normalized_payload
-    if (
-        effective_pre_normalized is None
-        and merge_live
-        and isinstance(live_catalog, Mapping)
-        and live_catalog.get("pre_normalized_parquets") is not None
-    ):
-        effective_pre_normalized = _validate_pre_normalized_payload(
-            live_catalog["pre_normalized_parquets"],
-            label="live_catalog.pre_normalized_parquets",
-        )
-
-    lineage_entries_live: dict[str, dict[str, Any]] = {}
-    catalog = build_final_silver_catalog(
-        silver_v1_root,
+    catalog, lineage_entries_live, carried_forward_keys = _build_catalog_with_optional_live_merge(
+        effective_root=silver_v1_root,
         schema_catalog_path=schema_catalog_path,
-        audit_receipt=audit_for_catalog,
+        audit_for_catalog=audit_for_catalog,
         odcs_receipt=odcs_receipt,
-        pre_normalized_parquets=effective_pre_normalized,
+        pre_normalized_payload=pre_normalized_payload,
         wave_catalogs=wave_catalogs,
         bucket=bucket,
-        lineage_entries_out=lineage_entries_live,
+        release_ordinal=release_ordinal,
+        merge_live=merge_live,
+        live_catalog=live_catalog,
+        existing_objects=existing,
+        staged_keys=staged_keys,
+        staged_base_keys=staged_base_keys,
+        explicit_prune_keys=explicit_prune_keys,
+        pre_manifests=pre_manifests,
+        lineage_key=lineage_key,
+        client=client,
+        workers=workers,
     )
-    catalog["release_ordinal"] = release_ordinal
-    carried_forward_keys: list[str] = []
-    lineage_key = "manifests/silver_lineage.v1.json"
-    if merge_live:
-        carried_forward_keys = _merge_live_catalog_entries(
-            catalog,
-            live_catalog=live_catalog,
-            existing_objects=existing,
-            staged_keys=staged_keys,
-            staged_base_keys=staged_base_keys,
-            explicit_prune_keys=explicit_prune_keys,
-            client=client,
-            bucket=bucket,
-            hydrate_workers=workers,
-            visibility="public",
-        )
-        prior_lineage_map = _fetch_live_lineage_entries(client, lineage_key, pre_manifests)
-        _hydrate_carried_forward_lineage_entries(
-            family_items=list(_iter_catalog_family_entries(catalog)),
-            carried_keys=set(carried_forward_keys),
-            lineage_entries=lineage_entries_live,
-            prior_lineage_map=prior_lineage_map,
-            existing_objects=existing,
-            client=client,
-            bucket=bucket,
-            hydrate_workers=workers,
-            visibility="public",
-        )
 
     _, lineage_bytes, lineage_pointer = _build_silver_lineage_sidecar(
         lineage_entries_live,

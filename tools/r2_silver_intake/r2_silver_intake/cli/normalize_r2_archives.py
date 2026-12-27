@@ -76,6 +76,7 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
     _detect_census_member_encoding,
     _validate_archive_member_path,
     _write_stream_to_safe_path,
+    classify_empty_cvr_zip_reason,
     convert_gis_to_geojson_silver,
     extract_pdf_bundle_archive,
     inspect_and_classify_zip,
@@ -1930,12 +1931,18 @@ def _process_one_archive(
                                 cvr_df.loc[blank_jur, "jurisdiction_name"] = m_jur
                     cvr_df = _apply_remap_to_cvr_df(cvr_df, remap_dir)
                     if cvr_df.empty:
+                        empty_reason = classify_empty_cvr_zip_reason(archive_path)
+                        eff_zip_class = (
+                            "non_cvr_summary_zip"
+                            if empty_reason == "non_cvr_summary_zip"
+                            else zip_class
+                        )
                         return {
                             "r2_key": rk,
                             "kind": kind,
-                            "zip_class": zip_class,
+                            "zip_class": eff_zip_class,
                             "status": "skipped",
-                            "reason": "empty_cvr_zip",
+                            "reason": empty_reason,
                             "appledouble_members_skipped": appledouble_skipped,
                         }
                     em_updates: dict[str, Any] = dict(common_extra_meta)
@@ -2258,6 +2265,15 @@ def _process_one_archive(
                             "pii_blocked_count": pdf_pii_blocked,
                             "appledouble_members_skipped": appledouble_skipped,
                         }
+                elif zip_class == "non_cvr_summary_zip":
+                    return {
+                        "r2_key": rk,
+                        "kind": kind,
+                        "zip_class": zip_class,
+                        "status": "skipped",
+                        "reason": "non_cvr_summary_zip",
+                        "appledouble_members_skipped": appledouble_skipped,
+                    }
                 else:
                     return {
                         "r2_key": rk,
@@ -2587,6 +2603,7 @@ def run_archive_normalization(
         "zip_class_counts": dict(sorted(zip_class_counts.items())),
         "skipped_reasons": dict(Counter(str(s["reason"]).split(":", 1)[0] for s in skipped)),
         "skipped_sample": skipped[:50],
+        "errors": [s for s in skipped if _is_error_or_pii_skip_reason(str(s.get("reason") or ""))],
         "families": {
             fam: {
                 "parquet_count": len(arts),
@@ -2600,6 +2617,18 @@ def run_archive_normalization(
     }
     assert_no_private_leaks(catalog, label="silver_archives_catalog.v1.json")
     return catalog
+
+
+def _is_error_or_pii_skip_reason(reason: str) -> bool:
+    """Return True for parse/error/PII skip entries that must never be sample-capped."""
+    prefix = str(reason or "").strip().lower().split(":", 1)[0]
+    if not prefix:
+        return False
+    return (
+        prefix.startswith(("parse_err", "pii_", "pdf_pii"))
+        or prefix.endswith(("_err", "_error"))
+        or prefix in {"error", "exception", "corrupt", "failed"}
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

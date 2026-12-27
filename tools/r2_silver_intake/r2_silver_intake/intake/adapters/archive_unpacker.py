@@ -492,14 +492,116 @@ _NON_CVR_SUMMARY_MEMBER_EXTS: tuple[str, ...] = (
 
 def _is_non_cvr_summary_member(member_name: str) -> bool:
     """Return True for election-summary tabular/spreadsheet members lacking CVR markers."""
-    base = _member_basename_lower(member_name)
-    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+    raw_base = (member_name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    raw_no_comp = re.sub(r"\.(?:gz|bz2)$", "", raw_base, flags=re.IGNORECASE)
+    base_no_comp = raw_no_comp.lower()
     if not base_no_comp.endswith(_NON_CVR_SUMMARY_MEMBER_EXTS):
         return False
-    if "cvr" in base_no_comp or "cast vote" in base_no_comp:
+    stem = raw_no_comp.rsplit(".", 1)[0]
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", stem)
+    camel_split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", camel_split)
+    norm_name = re.sub(r"[_\-.\s]+", " ", camel_split.lower()).strip()
+    if "cvr" in norm_name or "cast vote" in norm_name or "castvote" in base_no_comp:
         return False
-    norm_name = re.sub(r"[_\-\s]+", " ", base_no_comp)
     return any(m in norm_name for m in _NON_CVR_SUMMARY_NAME_MARKERS)
+
+
+_CVR_SKIP_NON_DATA_EXTS: tuple[str, ...] = (
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".tif",
+    ".tiff",
+    ".md",
+    ".html",
+    ".htm",
+    ".py",
+    ".r",
+    ".sh",
+    ".doc",
+    ".docx",
+)
+_CVR_DATA_MEMBER_EXTS: tuple[str, ...] = (
+    ".csv",
+    ".tsv",
+    ".txt",
+    ".lst",
+    ".xlsx",
+    ".xls",
+    ".json",
+    ".jsonl",
+    ".ndjson",
+    ".xml",
+    ".cvr",
+    *PREFLIB_EXTS,
+)
+
+
+def classify_empty_cvr_zip_reason(zip_path: Path, *, _depth: int = 0) -> str:
+    """Distinguish summary-only mislabeled CVR ZIPs from truly empty CVR archives."""
+    summary_hits = 0
+    non_summary_data_hits = 0
+    try:
+        with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
+            with tempfile.TemporaryDirectory(prefix="cvr_empty_cls_") as td:
+                td_root = Path(td)
+                for name in zf.namelist():
+                    if is_macos_junk_member(name):
+                        continue
+                    base = _member_basename_lower(name)
+                    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+                    if _is_cvr_manifest_or_config_member(name):
+                        continue
+                    if _is_non_cvr_summary_member(name):
+                        summary_hits += 1
+                        continue
+                    if base_no_comp.endswith(_CVR_SKIP_NON_DATA_EXTS):
+                        continue
+                    if is_votekit_non_cvr_member(name):
+                        continue
+                    if base_no_comp.endswith(".txt") and any(m in base for m in _PROSE_TXT_MARKERS):
+                        continue
+                    if _is_el155_non_ballot_log_name(name):
+                        continue
+                    if base_no_comp.endswith(".zip") and _depth < 2:
+                        nested_tmp: Path | None = None
+                        try:
+                            _validate_archive_member_path(td_root, name)
+                            with zf.open(name, "r") as zfh:
+                                nested_tmp = _write_stream_to_safe_path(zfh, td_root, name)
+                            nested_reason = classify_empty_cvr_zip_reason(
+                                nested_tmp, _depth=_depth + 1
+                            )
+                            if nested_reason == "non_cvr_summary_zip":
+                                summary_hits += 1
+                            else:
+                                non_summary_data_hits += 1
+                        except Exception:
+                            non_summary_data_hits += 1
+                        finally:
+                            if nested_tmp is not None:
+                                nested_tmp.unlink(missing_ok=True)
+                        continue
+                    if not base_no_comp.endswith(_CVR_DATA_MEMBER_EXTS):
+                        continue
+                    if base_no_comp.endswith((".csv", ".tsv", ".txt")):
+                        try:
+                            raw_head = read_zip_member_head_bytes(zf, name)
+                            txt = decode_text_bytes(raw_head)
+                            if is_non_cvr_summary_or_log_csv(txt.splitlines(keepends=True)):
+                                summary_hits += 1
+                            else:
+                                non_summary_data_hits += 1
+                        except Exception:
+                            non_summary_data_hits += 1
+                        continue
+                    non_summary_data_hits += 1
+    except Exception:
+        return "empty_cvr_zip"
+    if summary_hits > 0 and non_summary_data_hits == 0:
+        return "non_cvr_summary_zip"
+    return "empty_cvr_zip"
 
 
 def is_macos_junk_member(member_name: str) -> bool:
@@ -2879,7 +2981,8 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     """Inspect a ZIP archive cleanly and classify it into one canonical Wave 4A route.
 
     Returns one of: ``cvr_zip``, ``shapefile_zip``, ``census_cd_pl_zip``,
-    ``pdf_bundle_zip``, ``tabular_zip``, ``json_zip``, or ``other_unparsed``.
+    ``non_cvr_summary_zip``, ``pdf_bundle_zip``, ``tabular_zip``, ``json_zip``,
+    or ``other_unparsed``.
     """
     low_key = (r2_key or "").lower()
     with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
@@ -2982,11 +3085,17 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         # so non-CVR summaries/ENR/GEMS/adjudication logs/RLA sheets are dropped from cvr_members.
         peeked_tab = 0
         summary_tab_hits = 0
+        summary_name_hits: set[str] = set()
+        summary_peek_hits: set[str] = set()
         confirmed_tab_cvr: list[str] = []
         cvr_set = set(cvr_members)
         for name in tabular_members:
+            if _is_non_cvr_summary_member(name):
+                summary_name_hits.add(name)
+                cvr_set.discard(name)
+                continue
             if peeked_tab >= 5:
-                break
+                continue
             low = name.lower()
             if low.endswith((".xlsx", ".xls")):
                 continue
@@ -2996,6 +3105,7 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
                 txt = decode_text_bytes(raw_head)
                 if is_non_cvr_summary_or_log_csv(txt.splitlines(keepends=True)):
                     summary_tab_hits += 1
+                    summary_peek_hits.add(name)
                     cvr_set.discard(name)
                     continue
                 if _text_sample_looks_cvr(txt):
@@ -3006,7 +3116,12 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
         cvr_members = [m for m in cvr_members if m in cvr_set] + [
             m for m in confirmed_tab_cvr if m not in cvr_members
         ]
-        all_peeked_are_summary = (
+        summary_tab_set = summary_name_hits | summary_peek_hits
+        all_tab_are_summary_by_name = bool(tabular_members) and (
+            len(summary_name_hits) == len(tabular_members)
+        )
+        all_tab_are_summary = bool(tabular_members) and len(summary_tab_set) == len(tabular_members)
+        all_peeked_are_summary = all_tab_are_summary or (
             peeked_tab > 0 and summary_tab_hits == peeked_tab and not confirmed_tab_cvr
         )
         # Drop filename-matched CVR candidates if every peeked tabular member is a summary/GEMS.
@@ -3110,6 +3225,16 @@ def inspect_and_classify_zip(zip_path: Path, *, r2_key: str) -> dict[str, Any]:
     ):
         kind = "json_zip"
         selected_members = sorted(geojson_members or json_members)
+    elif (
+        is_cvr_key
+        and not has_cvr_payload
+        and (all_tab_are_summary_by_name or (bool(summary_name_hits) and all_tab_are_summary))
+        and not geojson_members
+        and not json_members
+        and not xml_members
+    ):
+        kind = "non_cvr_summary_zip"
+        selected_members = sorted(summary_tab_set)
     elif tabular_members:
         kind = "tabular_zip"
         selected_members = sorted(tabular_members)
@@ -5066,6 +5191,7 @@ _CLARITY_XLS_VOTE_TYPE_SUB_TOKENS: frozenset[str] = frozenset(
     }
 )
 _MAX_SPREADSHEETML_MERGE_ACROSS: int = 16_384
+_MAX_SPREADSHEETML_COL_INDEX: int = 16_384
 
 
 def _split_fixed_or_multispace_spans(line: str) -> list[tuple[int, int, str]]:
@@ -5485,7 +5611,7 @@ def _parse_spreadsheetml_xml_sheets(
                             merge_across = ma
                 if (
                     idx_attr is not None
-                    and col_cursor < idx_attr - 1 <= _MAX_SPREADSHEETML_MERGE_ACROSS
+                    and col_cursor < idx_attr - 1 <= _MAX_SPREADSHEETML_COL_INDEX
                 ):
                     row_cells.extend([""] * (idx_attr - 1 - col_cursor))
                     col_cursor = idx_attr - 1
