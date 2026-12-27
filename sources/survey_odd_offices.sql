@@ -21,30 +21,9 @@ silent AS (
   SELECT numbers."State_Abbr", numbers."Year", numbers.question
   FROM numbers JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
   WHERE usual.years >= 6
+    AND usual.question IN ('confnotc_tot', 'remov_tot', 'mail_trans_tot', 'mail_ret', 'mail_count', 'trans_tot', 'retrn_tot', 'count_tot', 'prov_tot', 'reg_tot', 'pworker_tot')
   GROUP BY numbers."State_Abbr", numbers."Year", numbers.question
   HAVING 4 * count(CASE WHEN 50 * numbers.number <= usual.number THEN 1 END) >= count(*)
-),
-totals AS (
-  SELECT * FROM (VALUES
-    ('mail_rej_tot', '^mail_rej_(late|no|un|miss|mult|death|oth|inelig)'),
-    ('confnotc_tot', '^confnotc_(nochange|update|invalid|udeliv|unret|oth[123])$'),
-    ('prov_rej_tot', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('prov_rej', '^prov_rej_(no|wrong|id|incomplete|miss|already|oth)'),
-    ('prov_tot', '^prov_(rej_tot|countfull|countpart)$'),
-    ('remov_tot', '^remov_(moved|death|convic|novote|incomp|voterreq|duplicate|oth[123])$'),
-    ('reg_tot', '^reg_(valid|dup|updt|rej)$'),
-    ('reg_tot', '^regtot_'),
-    ('reg_valid', '^regnew_'),
-    ('reg_dup', '^regdup_'),
-    ('reg_rej', '^regrej_'),
-    ('turnout_tot', '^turnout_(ed|ev|mail|allmail)$'),
-    ('pollplace_ev_tot', '^pollplace_ev_(eo|noneo)$'),
-    ('pollplace_ed_tot', '^pollplace_ed_(eo|noneo)$'),
-    ('pworker_tot', '^pworker_(ed|ev|[0-9]+to[0-9]+)$'),
-    ('trans_tot', '^trans_(us|oc)$'),
-    ('retrn_tot', '^retrn_(us|oc)$'),
-    ('count_tot', '^count_(us|oc)$')
-  ) AS list (total, parts)
 ),
 voters AS (
   SELECT eavs_row_id, max(CASE WHEN question = 'regist_tot' THEN number END) AS registered, max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots,
@@ -64,15 +43,6 @@ who_counts AS (
     count(CASE WHEN number = all_voters THEN 1 END) AS with_inactive
   FROM registered GROUP BY "State_Abbr", "Year" HAVING count(*) >= 5
 ),
--- Voters who aren't under any way of voting, in offices that answered for each way that half of the state's offices give.
-ways AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", office_code, max(CASE WHEN question = 'turnout_tot' THEN number END) AS ballots,
-    max(CASE WHEN question = 'turnout_ed' THEN number END) AS election_day, max(CASE WHEN question = 'turnout_ev' THEN number END) AS early,
-    max(CASE WHEN question = 'turnout_mail' THEN number END) AS by_mail, max(CASE WHEN question = 'turnout_allmail' THEN number END) AS all_mail,
-    sum(CASE WHEN question <> 'turnout_tot' THEN number ELSE 0 END) AS added
-  FROM numbers WHERE question IN ('turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_uocava', 'turnout_prov', 'turnout_oth')
-  GROUP BY eavs_row_id, "Year", "State_Abbr", office_code
-),
 -- With a number that is marked already, nobody can tell how many voters are left over. Overseas voters are too few to matter,
 -- and where they are marked, they are most often the voters by mail.
 marked_ways AS (
@@ -83,12 +53,13 @@ marked_ways AS (
 offered AS (
   SELECT "Year", "State_Abbr", 2 * count(CASE WHEN early > 0 THEN 1 END) >= count(*) AS early, 2 * count(CASE WHEN by_mail > 0 THEN 1 END) >= count(*) AS by_mail,
     2 * count(CASE WHEN all_mail > 0 THEN 1 END) >= count(*) AS all_mail, count(CASE WHEN early > 0 THEN 1 END) = 0 AS nobody_early
-  FROM ways WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
+  FROM survey_ways_of_voting WHERE ballots > 0 GROUP BY "Year", "State_Abbr"
 ),
+-- Voters who aren't under any way of voting, in offices that answered for each way that half of the state's offices give.
 left_over AS (
   SELECT ways.*, ways.ballots - ways.added AS voters, offered.early AS early_offered, offered.by_mail AS mail_offered,
     ways."Year" <> 2020 AND ways.by_mail IS NOT NULL AND (ways.early IS NOT NULL OR offered.nobody_early) AS nothing_blank
-  FROM ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
+  FROM survey_ways_of_voting ways JOIN offered ON offered."Year" = ways."Year" AND offered."State_Abbr" = ways."State_Abbr"
   LEFT JOIN marked_ways ON marked_ways.eavs_row_id = ways.eavs_row_id
   WHERE marked_ways.eavs_row_id IS NULL AND ways."Year" >= 2008 AND ways.election_day > 0 AND ways.ballots - ways.added >= 20
     AND (ways.early IS NOT NULL OR NOT offered.early) AND (ways.by_mail IS NOT NULL OR NOT offered.by_mail)
@@ -113,6 +84,41 @@ expected AS (
   SELECT eavs_row_id, question, number, ballots, voters, median(other_number)
   FROM other_surveys GROUP BY eavs_row_id, question, number, ballots, voters HAVING count(*) >= 2
 ),
+-- One line of the list can stand for several questions, such as the ballots of military voters and of voters abroad.
+limits AS (
+  SELECT asked.question, regexp_replace(asked.question, concat('^', list.question, '$'), list.limit_question) AS limit_question,
+    regexp_replace(asked.question, concat('^', list.question, '$'), list.with_question) AS with_question
+  FROM survey_limits list JOIN (SELECT DISTINCT question FROM survey_unmarked_numbers) AS asked ON regexp_like(asked.question, concat('^', list.question, '$'))
+),
+-- Numbers near or above all registered voters, and what the same office usually has. There are few, so the usual number is worked out for these alone.
+more_than_half AS (
+  SELECT numbers.eavs_row_id, numbers."State_Abbr", numbers.office_code, numbers.question, numbers.number, voters.registered,
+    voters.registered >= 1000 AND ((numbers.question IN ('confnotc_tot', 'confnotc_unret') AND numbers.number >= 2 * voters.registered)
+      OR (numbers.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * numbers.number >= 5 * voters.registered)) AS far_above_voters,
+    -- Mail ballots, ways of voting and notices can really jump, and so can a state's own reasons for removals.
+    voters.registered >= coalesce(voters.ballots, 0) AND numbers.section NOT IN ('mail', 'confnotc', 'turnout') AND numbers.question NOT LIKE 'remov_oth%'
+      AND (numbers.number >= voters.registered OR numbers.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr')) AS near_voters
+  FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
+  WHERE numbers.number >= 300 AND voters.registered > 0 AND 2 * numbers.number >= voters.registered
+),
+usual_of_these AS (
+  SELECT large.eavs_row_id AS row_id, large.question AS asked, median(other.number) AS usual_number, count(*) AS years
+  FROM more_than_half large JOIN numbers other ON other."State_Abbr" = large."State_Abbr" AND other.office_code = large.office_code AND other.question = large.question
+  WHERE large.far_above_voters OR large.near_voters
+  GROUP BY large.eavs_row_id, large.question
+),
+machines AS (
+  SELECT eavs_row_id, "State_Abbr", "Year", question, number FROM numbers WHERE regexp_like(question, '(_count[0-9]|^vrs_count)$')
+),
+-- Four offices of a state with the same code, where the ten numbers below and above it are rare.
+codes AS (
+  SELECT machines."State_Abbr", machines."Year", code.code, count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) AS offices
+  FROM machines JOIN (VALUES (77), (88), (99)) AS code (code) ON machines.number BETWEEN code.code - 10 AND code.code + 10
+  WHERE machines."Year" >= 2018
+  GROUP BY machines."State_Abbr", machines."Year", code.code
+  HAVING count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) >= 4
+    AND 3 * count(CASE WHEN machines.number = code.code THEN 1 END) >= count(CASE WHEN machines.number <> code.code THEN 1 END)
+),
 readings AS (
   -- A way of voting far below usual, or mail voters far below the mail ballots counted, where about as many voters are left over.
   SELECT eavs_row_id, 'voters_left_over' AS reading, question, number, voters AS other_number
@@ -133,30 +139,33 @@ readings AS (
   WHERE 50 * numbers.number <= steady.number AND numbers."Year" >= 2008 AND silent.question IS NULL
   UNION ALL
   SELECT total.eavs_row_id, 'total_below_a_part', total.question, max(total.number), max(part.number)
-  FROM totals JOIN numbers total ON total.question = totals.total
-  JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
-  WHERE part.number > total.number
+  FROM survey_lists lists JOIN numbers part ON part.question = lists.question
+  JOIN numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
+  -- Many states count only active voters in the total, so inactive ones can be more.
+  WHERE part.number > 0 AND part.number > total.number AND lists.question <> 'regist_inctv'
   GROUP BY total.eavs_row_id, total.question
   UNION ALL
   -- More than another answer allows, such as more ballots counted than came back.
   SELECT part.eavs_row_id, 'above_its_limit', part.question, part.number, min(allowed.number)
-  FROM survey_limits limits JOIN numbers part ON part.question = limits.question
+  FROM limits JOIN numbers part ON part.question = limits.question
   JOIN numbers allowed ON allowed.eavs_row_id = part.eavs_row_id AND allowed.question = limits.limit_question
-  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'rej_tot')
+  LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc')
+  -- Someone whose write-in ballot arrived has voted, whether or not the ballot was counted.
+  LEFT JOIN numbers arrived ON arrived.eavs_row_id = part.eavs_row_id AND arrived.question = 'fwab_rec_tot' AND part.question = 'turnout_uocava'
   LEFT JOIN numbers sdr ON sdr.eavs_row_id = part.eavs_row_id AND sdr.question = 'sdr_tot' AND part.question = 'turnout_tot' AND allowed.question = 'regist_tot'
   LEFT JOIN numbers added ON added.eavs_row_id = part.eavs_row_id AND added.question = limits.with_question
   JOIN voters ON voters.eavs_row_id = part.eavs_row_id
   -- The tables already read 0 mail ballots sent or returned as no answer where the office counted some.
   -- North Dakota has no voter registration, and same-day registrants can raise turnout above pre-election regist_tot.
   WHERE part.number > 0 AND NOT (part.question = 'turnout_tot' AND allowed.question = 'regist_tot' AND part."State_Abbr" = 'ND')
-    AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (allowed.number + coalesce(write_in.number, 0) + coalesce(sdr.number, 0)) + 200
+    AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (allowed.number + greatest(coalesce(write_in.number, 0), coalesce(arrived.number, 0)) + coalesce(sdr.number, 0)) + 200
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(voters.mail_counted, voters.mail_returned), 0) = 0)))
   GROUP BY part.eavs_row_id, part.question, part.number
   UNION ALL
   SELECT numbers.eavs_row_id, 'voters_as_places', numbers.question, numbers.number, voters.ballots
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
   JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
-  WHERE numbers.section IN ('pollplace', 'precinct') AND numbers.number >= 300 AND numbers."Year" >= 2008
+  WHERE split_part(usual.question, '_', 1) IN ('pollplace', 'precinct') AND numbers.number >= 300 AND numbers."Year" >= 2008
     AND ((numbers.number >= 8 * (usual.number + 3) AND 20 * numbers.number >= voters.ballots) OR 5 * numbers.number >= voters.ballots)
   UNION ALL
   -- Domestic mail ballots in the questions about military and overseas voters.
@@ -184,19 +193,9 @@ readings AS (
   FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
   WHERE numbers.question = 'remov_tot' AND numbers.number = 0 AND voters.registered >= 5000
   UNION ALL
-  SELECT numbers.eavs_row_id, 'more_than_the_voters', numbers.question, numbers.number, voters.registered
-  FROM numbers JOIN voters ON voters.eavs_row_id = numbers.eavs_row_id
-  JOIN usual ON usual."State_Abbr" = numbers."State_Abbr" AND usual.office_code = numbers.office_code AND usual.question = numbers.question
-  WHERE usual.years >= 2 AND (
-    (voters.registered >= 1000 AND numbers.number >= 3 * usual.number
-      AND ((numbers.question IN ('confnotc_tot', 'confnotc_unret') AND numbers.number >= 2 * voters.registered)
-        OR (numbers.question IN ('reg_tot', 'reg_valid', 'reg_updt') AND 2 * numbers.number >= 5 * voters.registered)))
-    -- Mail ballots, ways of voting and notices can really jump, and so can a state's own reasons for removals.
-    OR (numbers.number >= 300 AND numbers.number >= 10 * (usual.number + 1) AND voters.registered > 0 AND voters.registered >= coalesce(voters.ballots, 0)
-      AND numbers.section NOT IN ('mail', 'confnotc', 'turnout') AND numbers.question NOT LIKE 'remov_oth%'
-      AND (numbers.number >= voters.registered
-        OR (2 * numbers.number >= voters.registered AND numbers.section NOT IN ('reg', 'regtot', 'regnew', 'regdup', 'regrej', 'sdr'))))
-  )
+  SELECT eavs_row_id, 'more_than_the_voters', question, number, registered
+  FROM more_than_half JOIN usual_of_these ON usual_of_these.row_id = more_than_half.eavs_row_id AND usual_of_these.asked = more_than_half.question
+  WHERE years >= 2 AND ((far_above_voters AND number >= 3 * usual_number) OR (near_voters AND number >= 10 * (usual_number + 1)))
   UNION ALL
   -- Inactive voters in the total where two in three offices of the state leave them out, or the other way around.
   SELECT registered.eavs_row_id, 'counts_other_voters', 'regist_tot', registered.number,
@@ -205,20 +204,42 @@ readings AS (
   WHERE (3 * who_counts.only_active >= 2 * who_counts.offices AND registered.number = registered.all_voters)
     OR (3 * who_counts.with_inactive >= 2 * who_counts.offices AND registered.number = registered.active)
   UNION ALL
+  -- Voters by mail filed a second time under elections by mail alone: with both, the ways of voting are more than all voters, and with one they fit.
+  SELECT eavs_row_id, 'voters_twice', 'turnout_allmail', all_mail, by_mail
+  FROM survey_ways_of_voting WHERE all_mail >= 20 AND by_mail >= 20 AND added - ballots >= 20 AND 20 * added >= 21 * ballots
+    AND 20 * abs(ballots - (added - least(all_mail, by_mail))) <= ballots + 400
+  UNION ALL
+  -- All ballots filed a second time as Election Day voters, next to ballots of another kind. Every office of 1,000 ballots has absentee voters.
+  SELECT ways.eavs_row_id, 'everyone_on_election_day', 'turnout_ed', ways.election_day, coalesce(others.number, 0)
+  FROM survey_ways_of_voting ways LEFT JOIN (
+    SELECT eavs_row_id, max(number) AS number FROM numbers WHERE question IN ('mail_count', 'count_tot', 'prov_countfull') GROUP BY eavs_row_id
+  ) AS others ON others.eavs_row_id = ways.eavs_row_id
+  WHERE ways.election_day = ways.ballots AND (ways.ballots >= 1000 OR (ways.ballots > 0 AND others.number >= 20))
+  UNION ALL
+  -- At least 200 machines of one kind for fewer than 25 voters each. Small offices with fewer machines really have so few voters.
+  SELECT machines.eavs_row_id, 'too_many_machines', machines.question, machines.number, voters.ballots
+  FROM machines JOIN voters ON voters.eavs_row_id = machines.eavs_row_id
+  WHERE machines.number >= 200 AND voters.ballots > 0 AND 25 * machines.number > voters.ballots
+  UNION ALL
+  -- The federal files write no answer as -77, -88 or -99. Without the minus it looks like a number of machines.
+  SELECT machines.eavs_row_id, 'code_as_number', machines.question, machines.number, codes.offices
+  FROM codes JOIN machines ON machines."State_Abbr" = codes."State_Abbr" AND machines."Year" = codes."Year" AND machines.number = codes.code
+  UNION ALL
   SELECT eavs_row_id, 'a_fraction', question, number, floor(number) FROM numbers WHERE number <> floor(number)
   UNION ALL
   -- The total filed as one of its parts, next to other parts.
   SELECT whole.eavs_row_id, 'part_is_the_total', part.question, part.number, whole.parts
   FROM (
-    SELECT total.eavs_row_id, totals.parts AS names, total.number, sum(part.number) AS parts, max(part.number) AS largest
-    FROM totals JOIN numbers total ON total.question = totals.total
-    JOIN numbers part ON part.eavs_row_id = total.eavs_row_id AND regexp_like(part.question, totals.parts)
-      -- All-mail states file one voter under two ways of voting.
-      AND part.question <> 'turnout_allmail'
-    WHERE totals.total NOT IN ('prov_rej', 'pollplace_ev_tot', 'pollplace_ed_tot', 'pworker_tot', 'prov_tot') AND totals.parts <> '^reg_(valid|dup|updt|rej)$'
-    GROUP BY total.eavs_row_id, totals.parts, total.number
-  ) AS whole JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND regexp_like(part.question, whole.names) AND part.number = whole.number
-  WHERE whole.largest = whole.number AND whole.number >= 20 AND whole.parts - whole.number >= 20 AND 10 * whole.parts >= 11 * whole.number
+    SELECT total.eavs_row_id, lists.total, lists.list, total.number, sum(part.number) AS parts, max(part.number) AS largest
+    FROM survey_lists lists JOIN numbers part ON part.question = lists.question
+    JOIN numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
+    -- All-mail states file one voter under two ways of voting.
+    WHERE lists.adds_up AND lists.question NOT IN ('turnout_allmail', 'count_oth') AND total.number >= 20 AND part.number > 0
+      AND lists.total NOT IN ('prov_rej', 'prov_tot', 'regist_tot') AND NOT (lists.total = 'reg_tot' AND lists.list = 'kind')
+    GROUP BY total.eavs_row_id, lists.total, lists.list, total.number
+  ) AS whole JOIN survey_lists lists ON lists.total = whole.total AND lists.list = whole.list
+  JOIN numbers part ON part.eavs_row_id = whole.eavs_row_id AND part.question = lists.question AND part.number = whole.number AND part.number >= 20
+  WHERE whole.largest = whole.number AND whole.parts - whole.number >= 20
 )
 SELECT readings.eavs_row_id, readings.reading, readings.question, CAST(split_part(readings.eavs_row_id, '|', 1) AS BIGINT) AS "Year",
   split_part(readings.eavs_row_id, '|', 2) AS "State_Abbr", split_part(readings.eavs_row_id, '|', 4) AS office_name,

@@ -16,6 +16,7 @@ export const OFFICE_COLUMNS = {
   mailSent: 'mail_trans_tot',
   mailReturned: 'mail_ret',
   mailRejected: 'mail_rej_tot',
+  abroadSent: 'trans_tot',
   abroadReturned: 'retrn_tot',
   abroadRejected: 'rej_tot',
   provisionalCast: 'prov_tot',
@@ -35,6 +36,7 @@ export type RateKey =
   | 'nonvoting_removal_rate'
   | 'provisional_rejection_per_1k'
   | 'provisional_share_rejected'
+  | 'uocava_return_rate'
   | 'uocava_rejection_rate'
   | 'turnout_of_registered'
   | 'voters_per_polling_place'
@@ -77,7 +79,8 @@ export const RATES: Record<RateKey, RateSpec> = {
   provisional_rejection_per_1k: { part: 'provisionalRejected', whole: 'ballots', scale: 1000, isShare: true, uses: ['ballots', 'provisional'] },
   provisional_share_rejected: { part: 'provisionalRejected', whole: 'provisionalCast', scale: 1, isShare: true, uses: ['provisional'] },
   turnout_of_registered: { part: 'ballots', whole: 'registered', scale: 1, isShare: true, uses: ['ballots', 'registered'] },
-  uocava_rejection_rate: { part: 'abroadRejected', whole: 'abroadReturned', scale: 1, isShare: true, uses: [], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
+  uocava_return_rate: { part: 'abroadReturned', whole: 'abroadSent', scale: 1, isShare: true, uses: ['abroad_sent', 'abroad_returned'], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
+  uocava_rejection_rate: { part: 'abroadRejected', whole: 'abroadReturned', scale: 1, isShare: true, uses: ['abroad_returned', 'abroad_rejected'], checked: (year) => year >= ABROAD_CHECKED_SINCE, checkedYears: `${ABROAD_CHECKED_SINCE} and later` },
   voters_per_polling_place: { part: 'electionDay', whole: 'pollingPlaces', scale: 1, isShare: false, uses: ['election_day', 'polling_places'], checked: (year) => POLLING_PLACE_YEARS.includes(year), checkedYears: POLLING_PLACE_YEARS.join(' and '), tooFew: (c) => (c.electionDay ?? 0) <= MIN_ELECTION_DAY_SHARE * (c.ballots ?? 0) },
   dropboxes_per_100k: { part: 'dropBoxes', whole: 'active', scale: 100_000, isShare: true, uses: ['active', 'drop_boxes'] },
 };
@@ -153,6 +156,8 @@ export interface Office extends OfficeCounts {
   notApplicable?: Set<Count>;
   /** Survey items coded -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
   notAvailable?: Set<Count>;
+  /** Where the file has a 0 that can't be an answer. The count itself is null. */
+  zeros: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
 }
@@ -172,14 +177,18 @@ export function readOfficeSentinels(row: Record<string, unknown>): {
   return { notApplicable, notAvailable };
 }
 
+/** No office has zero voters or zero ballots. */
+const NEVER_ZERO = ['registered', 'active', 'ballots'] as const;
+
 /** Reads an office's counts from a survey row. No office has zero voters or zero ballots: those were left blank. */
-export function readCounts(row: Record<string, unknown>): OfficeCounts {
+export function readCounts(row: Record<string, unknown>): OfficeCounts & Pick<Office, 'zeros'> {
   const counts: OfficeCounts = {};
   for (const [name, column] of Object.entries(OFFICE_COLUMNS)) counts[name as Count] = cleanNumeric(row[column]);
+  const zeros = NEVER_ZERO.filter((count) => counts[count] === 0);
   counts.registered ||= null;
   counts.active ||= null;
   counts.ballots ||= null;
-  return counts;
+  return { ...counts, zeros: new Set(zeros) };
 }
 
 /** The kind that the list of wrong numbers files a count under: `mailReturned` is `mail_returned`. */
@@ -202,6 +211,9 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
   ['poll_workers', 'pollWorkers'],
   ['drop_boxes', 'dropBoxes'],
   ['provisional', 'provisionalRejected'],
+  ['abroad_sent', 'abroadSent'],
+  ['abroad_returned', 'abroadReturned'],
+  ['abroad_rejected', 'abroadRejected'],
 ];
 
 /** An office's number as the survey table has it, even where the state's own count takes its place. */
@@ -212,7 +224,7 @@ export function filedCounts(offices: readonly Office[], kinds: readonly HeldCoun
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? []);
+    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? (o.zeros.has(count) ? 0 : []));
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;

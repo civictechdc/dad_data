@@ -2,7 +2,7 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:dad-data:contract:survey_slipped_rows",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Survey numbers that fit another office's row better",
   "status": "active",
   "description": {
@@ -58,6 +58,22 @@
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", sorted_by, rows_away, COUNT(*) AS questions, SUM(fit - next_best) AS lead FROM ${object} WHERE NOT answered AND fit - next_best >= 5 GROUP BY \"Year\", \"State_Abbr\", sorted_by, rows_away HAVING COUNT(*) >= 7) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "polling_answers_slipped_together",
+          "description": "No state has four or more questions about polling places, precincts and poll workers that fit the offices the same number of rows away much better than their own. These answers change little from one survey to the next, so a few prove more than in other sections: together, honest ones lead by 17 at most.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", sorted_by, rows_away, COUNT(*) AS questions, SUM(fit - next_best) AS lead FROM ${object} WHERE NOT answered AND fit - next_best >= 4 AND regexp_like(question, '^(pollplace|precinct|pworker|dropbox)') GROUP BY \"Year\", \"State_Abbr\", sorted_by, rows_away HAVING COUNT(*) >= 4 AND SUM(fit - next_best) >= 25) AS wrong_rows",
           "customProperties": [
             {
               "vendor": "ddk",

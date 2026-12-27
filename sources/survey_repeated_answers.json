@@ -1,0 +1,162 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_repeated_answers",
+  "version": "1.0.0",
+  "name": "Survey sections that offices answered with an earlier year's numbers",
+  "status": "active",
+  "description": {
+    "purpose": "Election offices whose answers in one section of the federal election survey are the numbers they gave in an earlier year. `survey_filed_again` finds this for one question in a whole state, this table for all questions of a section in a few offices.",
+    "limitations": "Small offices often give the same small numbers twice by chance, so most rows here are honest answers. Only `filed_again` names those that chance can't explain. Polling places, poll workers and equipment are left out, because they often stay as they are. One small office that repeats a few numbers can't be told from chance."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_repeated_answers",
+      "name": "survey_repeated_answers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_repeated_answers.sql",
+            "from": [
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "sections_are_from_their_year",
+          "description": "No offices of a state repeat a section of an earlier survey without a correction. Where the numbers can be right, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, office_name, same_numbers, questions, state_weight FROM ${object} WHERE filed_again AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "other_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The same office in the earlier year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "section",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The first part of the names of the questions, such as `mail`. `overseas` holds all questions about military and overseas ballots, `reg` all about registration forms.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "questions",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many questions of the section it answered in both years with at least 3 in one of them.",
+          "required": true
+        },
+        {
+          "name": "same_numbers",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many of them have the same number.",
+          "required": true
+        },
+        {
+          "name": "different_numbers",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many different numbers the two years share.",
+          "required": true
+        },
+        {
+          "name": "weight",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How much the shared numbers prove: the sum of ln(1 + number / 3) over the different ones without the largest, which is often the sum of the others.",
+          "required": true
+        },
+        {
+          "name": "state_weight",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The weights of all the state's offices that repeat this section of the same earlier year.",
+          "required": true
+        },
+        {
+          "name": "filed_again",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the state weight is at least 12, more than chance explains.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the numbers can be right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

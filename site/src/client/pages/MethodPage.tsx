@@ -86,7 +86,7 @@ export function MethodPage() {
     {
       name: UNUSUAL,
       table: 'survey-unusual-numbers',
-      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared.",
+      body: "The number is at least 5 times above or below what the office usually reports, and far outside all its other surveys, but nothing we found proves it wrong. It can be real: a new law, a one-time cleanup of the voter list, or the 2020 pandemic. We say so on the place's page, and keep the number as reported. If another answer of the office contradicts a number, it doesn't get this label by itself. We read some of those one by one. Where we couldn't tell which answer is wrong, the label stands with what we compared. A number also gets this label if the state's own file has a very different count of mail ballots, or if the office itself called it an estimate. So does a 0 if the office gave at least 20 in the surveys before and after, or if at most one in a hundred offices with about as many voters gave 0. A state's total gets it if it is more than 5 times above or below all of the state's other surveys.",
     },
   ];
 
@@ -193,8 +193,16 @@ export function MethodPage() {
                 const pct = Math.round((caught / planted) * 100);
                 const missed = Math.max(0, planted - caught);
                 const testedOn = new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
-                return `To test them, we put ${planted} made-up mistakes into a copy of the survey. In the newest test (${testedOn}), the checks caught ${caught} of ${planted} (${pct}%), so ${missed} slipped through. That means some numbers on this site are wrong without a mark.`;
+                return `To test them, we put ${planted} made-up mistakes into a copy of the survey. In the newest test (${testedOn}), the checks caught ${caught} of ${planted} (${pct}%), so ${missed} slipped through. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`;
               })()}
+            </li>
+            <li>
+              <strong className="text-[var(--ink)]">A number without a mark isn’t proven right.</strong> It only fits
+              everything we could compare it with. We have most to compare for registered voters and ballots cast, such as
+              votes and population. For mail ballots we also have the state’s own count, in a few states. For most other
+              answers we have only the survey itself. Our checks can’t see a small slip, a number that was worked out to fit
+              the others, or a blank that stands for zero. A mistake that a whole state made in the same way is also hard to
+              see, because its offices agree with each other.
             </li>
             <li>
               <strong className="text-[var(--ink)]">We may mark a number that is right.</strong> That is why it stays on

@@ -237,6 +237,18 @@ test('the map, the ranking, the download and the state page give one number', as
   }
 });
 
+test('rates of ballots from abroad leave out the offices whose counts are inconsistent', async () => {
+  const offices = store.officesByStateYear.get('2024:NJ')!;
+  const bergen = offices.find((o) => /^BERGEN/i.test(o.name))!;
+  assert.ok(bergen.heldInState.has('abroad_returned'));
+  const kept = offices.filter((o) => !o.heldInState.has('abroad_returned') && !o.heldInState.has('abroad_rejected') && o.abroadRejected != null);
+  const rate = computeStateMetric(store, 'NJ', 2024, 'uocava_rejection_rate');
+  assert.equal(rate.denominator, kept.reduce((sum, o) => sum + (o.abroadReturned ?? 0), 0));
+  assert.ok(rate.coverage < 1);
+  // The county's page has no such rate, so there is nothing to mark on it.
+  assert.doesNotMatch(JSON.stringify((await getCountyDetail(bergen.countyFips!, 2024))!.heldBack ?? {}), /abroad|overseas/);
+});
+
 test('"Higher than most" means the same on a district page', async () => {
   const wyoming = (await getDistrictDetail('WY', 'at-large', 2024))!;
   const mail = wyoming.measures.find((m) => m.key === 'mail_rejection_rate')!;

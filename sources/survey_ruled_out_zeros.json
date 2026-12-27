@@ -1,0 +1,140 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_ruled_out_zeros",
+  "version": "1.1.0",
+  "name": "Survey zeros that another answer rules out",
+  "status": "active",
+  "description": {
+    "purpose": "Zeros where another answer of the same election office, or its other surveys, show that there were some. The survey gives offices a code for \"no answer\", but many write 0 instead.",
+    "limitations": "Knows only the pairs of questions in `survey_zero_pairs` and the lists in `survey_lists`. For mail ballots it also knows the office's usual share of voters. Any other 0 that stands for no answer isn't here."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_ruled_out_zeros",
+      "name": "survey_ruled_out_zeros",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_ruled_out_zeros.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_lists",
+              "survey_zero_pairs",
+              "survey_place_codes",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "zeros_are_marked",
+          "description": "A 0 that another answer of the same office rules out is marked as wrong, unless `survey_answers` says why it can be right.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, reading, other_question, other_number FROM ${object} WHERE is_ruled_out AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's row in the survey table.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question with the 0, by the name that the survey file uses.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "reading",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What rules the 0 out: `other_answer` for a pair of questions, `total_leaves_room` for a total that the other parts of the list don't reach, or `usual_share` for a 0 among mail ballots where the office's lowest share in its other surveys would make 20 or more.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question whose number rules the 0 out, or the total of the list.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "That number, or what the list leaves of its total.",
+          "required": true
+        },
+        {
+          "name": "is_ruled_out",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether that number is large enough to rule the 0 out.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether `survey_answers` says why the 0 can be right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

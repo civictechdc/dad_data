@@ -1378,7 +1378,7 @@ function buildMissingFinding(store: CoreStore): FindingDetail | null {
       'Our list of known reporting errors',
       withErrata * 2 > low.length,
       `${withErrata} of these ${low.length} states also have a known reporting error for ${year}.`,
-      `${store.errataRows.length} entries in the public list, all years.`,
+      `${store.errataRows.length.toLocaleString('en-US')} entries in the public list, all years.`,
     ),
   ];
   const agree = checks.filter((c) => c.agrees).length;
@@ -1481,7 +1481,7 @@ function buildMissingFinding(store: CoreStore): FindingDetail | null {
       { label: question.title, description: question.shortDesc, to: question.path },
       {
         label: 'Known reporting errors',
-        description: `The ${store.errataRows.length} problems we know about, and what we do with each.`,
+        description: `The ${store.errataRows.length.toLocaleString('en-US')} problems we know about, and what we do with each.`,
         to: '/how-we-know#errata',
       },
     ],

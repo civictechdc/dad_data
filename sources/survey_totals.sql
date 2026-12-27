@@ -1,48 +1,27 @@
 -- How much of a state's or county's total comes from offices whose own count is known to be wrong. A count
 -- that only sits on another office's row still belongs in the total, and so does one that the state's own
--- count takes the place of.
+-- count takes the place of. A wrong count can be far too low, so it is also compared with what its office usually gives.
 WITH answers AS (
-  SELECT eavs_row_id, "Year", "State_Abbr", 'regist_tot' AS question, registered_voters AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_tot' AS question, ballots AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_ed' AS question, turnout_ed AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_ev' AS question, turnout_ev AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_mail' AS question, turnout_mail AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_allmail' AS question, turnout_allmail AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_uocava' AS question, turnout_uocava AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'turnout_prov' AS question, turnout_prov AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'regist_actv' AS question, regist_actv AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'regist_inctv' AS question, regist_inctv AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'remov_tot' AS question, remov_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'remov_moved' AS question, remov_moved AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'remov_death' AS question, remov_death AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'remov_convic' AS question, remov_convic AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'remov_novote' AS question, remov_novote AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'confnotc_tot' AS question, confnotc_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'confnotc_udeliv' AS question, confnotc_udeliv AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'confnotc_unret' AS question, confnotc_unret AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'confnotc_nochange' AS question, confnotc_nochange AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'confnotc_update' AS question, confnotc_update AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_trans_tot' AS question, mail_trans_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_ret' AS question, mail_ret AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_count' AS question, mail_count AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_rej_tot' AS question, mail_rej_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_rej_late' AS question, mail_rej_late AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_rej_novotersign' AS question, mail_rej_novotersign AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_rej_nomatchsign' AS question, mail_rej_nomatchsign AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_cure_tot' AS question, mail_cure_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_cure_count' AS question, mail_cure_count AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'mail_cure_rej' AS question, mail_cure_rej AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'prov_tot' AS question, prov_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'prov_countfull' AS question, prov_countfull AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'prov_countpart' AS question, prov_countpart AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'prov_rej' AS question, prov_rej AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pworker_tot' AS question, pworker_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pworker_ed' AS question, pworker_ed AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pworker_ev' AS question, pworker_ev AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pworker_new' AS question, pworker_new AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pollplace_tot' AS question, pollplace_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pollplace_ed_tot' AS question, pollplace_ed_tot AS number FROM survey_counts
-  UNION ALL SELECT eavs_row_id, "Year", "State_Abbr", 'pollplace_ev_tot' AS question, pollplace_ev_tot AS number FROM survey_counts
+  -- The questions that the public tables add up. A test compares them with answers/sources.json.
+  SELECT eavs_row_id, CAST(split_part(eavs_row_id, '|', 1) AS BIGINT) AS "Year", split_part(eavs_row_id, '|', 2) AS "State_Abbr", question, number
+  FROM survey_numbers WHERE number >= 0 AND question IN (
+      'drenovvpat_use', 'epb_use', 'turnout_tot', 'regist_tot', 'regist_actv', 'mail_trans_tot', 'trans_tot',
+      'retrn_tot', 'count_tot', 'rej_tot', 'rej_late_tot', 'rej_sign_tot', 'rej_postmark_tot', 'rej_oth_tot',
+      'fpca_tot', 'fpca_rej_tot', 'fwab_rec_tot', 'fwab_count_tot', 'fwab_rej_tot', 'sdr_tot', 'sdr_ed', 'sdr_noed',
+      'turnout_mail', 'mail_ret', 'mail_cure_tot', 'mail_cure_count', 'mail_cure_rej', 'confnotc_tot',
+      'confnotc_udeliv', 'confnotc_unret', 'confnotc_nochange', 'confnotc_update', 'confnotc_invalid',
+      'confrsn_undeliv', 'confrsn_moved', 'confrsn_novote', 'confrsn_convic', 'confrsn_voterreq', 'confrsn_incomp',
+      'confrsn_death', 'confrsn_license', 'confrsn_nocontct', 'confrsn_routine', 'confrsn_duplicate', 'confrsn_oth1',
+      'confrsn_oth2', 'confrsn_oth3', 'dropbox_tot', 'dropbox_ed_tot', 'dropbox_ev_tot', 'mail_ret_dropbox_tot',
+      'turnout_ed', 'turnout_ev', 'pworker_tot', 'pworker_ed', 'pworker_ev', 'pworker_new', 'precinct_tot',
+      'mail_count', 'mail_rej_tot', 'mail_rej_late', 'mail_rej_novotersign', 'mail_rej_nomatchsign', 'regist_inctv',
+      'remov_tot', 'remov_moved', 'remov_death', 'remov_convic', 'remov_novote', 'prov_tot', 'prov_rej',
+      'pollplace_ed_tot', 'pollplace_tot', 'reg_tot', 'reg_valid', 'reg_updt', 'reg_rej', 'prov_countfull',
+      'prov_countpart', 'prov_oth', 'mail_inperprov', 'mail_undel', 'mail_spoil', 'mail_unret', 'mail_rej_postmark',
+      'mail_rej_nowitnsign', 'mail_rej_unofenvel', 'mail_rej_missballot', 'mail_rej_nosecrenvel',
+      'mail_rej_multballot', 'mail_rej_unsealenvel', 'mail_rej_noaddress', 'mail_rej_noreqdoc', 'mail_rej_noeosign',
+      'turnout_allmail', 'pollplace_ev_tot'
+  )
 ),
 wrong AS (
   SELECT survey_row, string_agg(wrong_columns, '|') AS wrong_columns,
@@ -54,8 +33,8 @@ left_out AS (
   SELECT "Year", place_id, string_agg(wrong_columns, '|') AS wrong_columns FROM survey_corrections
   WHERE length(place_id) IN (2, 5) GROUP BY "Year", place_id
 ),
-marked AS (
-  SELECT answers."Year", answers."State_Abbr", coalesce(code.county_fips_2022, city.county_fips_2022) AS county_fips_2022, answers.question, answers.number,
+judged AS (
+  SELECT answers.eavs_row_id, answers."Year", answers."State_Abbr", coalesce(code.county_fips_2022, city.county_fips_2022) AS county_fips_2022, answers.question, answers.number,
     wrong.survey_row IS NOT NULL AND CASE answers.question WHEN 'turnout_tot' THEN NOT wrong.has_official_ballots
       WHEN 'mail_rej_tot' THEN NOT wrong.has_official_mail_rejected ELSE true END AS is_wrong
   FROM answers
@@ -65,10 +44,14 @@ marked AS (
     AND regexp_like(answers.question, wrong.wrong_columns)
   WHERE answers.number IS NOT NULL
 ),
+marked AS (
+  SELECT judged.*, CASE WHEN judged.is_wrong THEN greatest((judged.number + 0.5) * exp(usual.usual_size - usual.size) - 0.5 - judged.number, 0) END AS missing
+  FROM judged LEFT JOIN survey_usual_numbers usual ON usual.eavs_row_id = judged.eavs_row_id AND usual.question = judged.question
+),
 totals AS (
-  SELECT "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, is_wrong FROM marked
+  SELECT "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, is_wrong, missing FROM marked
   UNION ALL
-  SELECT "Year", "State_Abbr", county_fips_2022, question, number, is_wrong FROM marked WHERE county_fips_2022 IS NOT NULL
+  SELECT "Year", "State_Abbr", county_fips_2022, question, number, is_wrong, missing FROM marked WHERE county_fips_2022 IS NOT NULL
 )
 SELECT
   totals."Year",
@@ -79,6 +62,7 @@ SELECT
   count(*) FILTER (WHERE totals.is_wrong) AS wrong_offices,
   CAST(sum(totals.number) AS BIGINT) AS total,
   CAST(coalesce(sum(totals.number) FILTER (WHERE totals.is_wrong), 0) AS BIGINT) AS wrong_total,
+  CAST(coalesce(sum(totals.missing), 0) AS BIGINT) AS missing_total,
   coalesce(bool_or(regexp_like(totals.question, left_out.wrong_columns)), false) AS is_left_out
 FROM totals
 LEFT JOIN left_out ON left_out."Year" = totals."Year" AND left_out.place_id = totals.place_id

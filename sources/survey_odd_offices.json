@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each number that contradicts another number of the same office, such as 57,491 polling places for 59,353 voters, or no removed voters next to 1,424 that had died. It also lists totals that are only a little below one of their parts.",
-    "limitations": "Leaves out numbers that `survey_corrections` already marks as wrong. Where a quarter of a state's offices are near 0, it takes that for the state's way of counting. In the 2026-12-25 Round-13 planted-error recall check (answers/assets/check_tests.csv), the survey checks caught 32 of 50 (64%) planted mistakes; passing checks are necessary but not exhaustive."
+    "limitations": "Leaves out numbers that `survey_corrections` already marks as wrong. Where a quarter of a state's offices are near 0, it takes that for the state's way of counting. In the newest planted-error recall check (2026-12-26, answers/assets/check_tests.csv), the survey checks caught 39 of 50 (78%) planted mistakes; passing checks are necessary but not exhaustive."
   },
   "authoritativeDefinitions": [
     {
@@ -29,10 +29,12 @@
             "sql": "survey_odd_offices.sql",
             "from": [
               "survey_unmarked_numbers",
+              "survey_ways_of_voting",
               "survey_numbers",
               "survey_place_codes",
               "survey_answers",
-              "survey_limits"
+              "survey_limits",
+              "survey_lists"
             ]
           }
         }
@@ -40,7 +42,7 @@
       "quality": [
         {
           "id": "number_can_be_right",
-          "description": "No total is far below one of its parts, or 0 next to a part above 0, no number is a fiftieth of what the office reports in each other year, no count of polling places holds voters, no count of military and overseas ballots holds everyone's mail ballots or repeats their number, no part repeats a total that has other parts too, no way of voting is far too low while about as many voters are missing from the sum of all ways, no number is far above another one that limits it, such as more ballots counted than came back, no office has twice as many notices as voters, or ten times its usual number and more than all its voters, and no office with 5,000 voters took nobody off its list. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
+          "description": "No total is far below one of its parts, or 0 next to a part above 0, no number is a fiftieth of what the office reports in each other year, no count of polling places holds voters, no count of military and overseas ballots holds everyone's mail ballots or repeats their number, no part repeats a total that has other parts too, no office has 200 voting machines of one kind for fewer than 25 voters each, no code for a missing answer stands as a number of machines, no way of voting is far too low while about as many voters are missing from the sum of all ways, no number is far above another one that limits it, such as more ballots counted than came back, no office has twice as many notices as voters, or ten times its usual number and more than all its voters, and no office with 5,000 voters took nobody off its list. A wrong number has a correction, and a right one has a line in survey_answers.csv.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", office_name, reading, question, number, other_number FROM ${object} WHERE clearly_wrong AND NOT answered) AS wrong_rows",
@@ -69,7 +71,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `mail_ballots_as_overseas` with the overseas ballots it usually has, `voters_as_places` with the ballots cast, `a_fraction` with the whole number below it, `part_is_the_total` with all parts together, `voters_left_over` with the voters who aren't under any way of voting, `above_its_limit` with the smallest number that it can't exceed (`survey_limits` says why), `more_than_the_voters` or `nobody_removed` with the registered voters, `counts_other_voters` with the registered voters counted the way the state's other offices do.",
+          "description": "What was compared: `total_below_a_part` with its largest part, `far_below_usual` and `not_overseas_voters` with the middle of the same office's surveys, `mail_ballots_as_overseas` with the overseas ballots it usually has, `voters_as_places` with the ballots cast, `a_fraction` with the whole number below it, `part_is_the_total` with all parts together, `voters_left_over` with the voters who aren't under any way of voting, `voters_twice` with the voters by mail, `everyone_on_election_day` with the most ballots of another kind that it counted, `too_many_machines` with the ballots cast, `code_as_number` with the state's offices that gave the same code for no answer as a number, `above_its_limit` with the smallest number that it can't exceed (`survey_limits` says why), `more_than_the_voters` or `nobody_removed` with the registered voters, `counts_other_voters` with the registered voters counted the way the state's other offices do.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2

@@ -6,8 +6,9 @@ import { INCONSISTENT, splitMark } from '../inconsistent.js';
 import { loadChanges, mergeChanges, unansweredCounts } from './changed-numbers.js';
 import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
-import { evidenceFor } from './erratum-parts.js';
-import { HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { filesNamed } from './compared.js';
+import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
+import { COUNT_WORDS, HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
 import { loadErrata } from './sources.js';
 
@@ -23,6 +24,7 @@ test('Every group of held-back numbers has a line in the known-error list, and p
     const isCounty = (id: string) => /^\d{5}$/.test(id);
     for (const fips of [...rule.countyTotals, ...rule.places.filter(isCounty)]) {
       if (fips.endsWith('000')) continue; // a whole territory, which has no county page
+      if (rule.year === 2006 && rule.stateAbbr === 'CT') continue; // the counties that Connecticut has replaced since then
       if (fips === '51515') continue; // Bedford City, Virginia, part of Bedford County since 2013
       assert.ok(store.countyYearMap.get(`${rule.year}:${fips}`)?.heldBack, `${rule.erratumId}: no county ${fips}`);
     }
@@ -113,7 +115,7 @@ test('A place with two errors in one year leaves out both numbers', async () => 
   const region = await getCountyDetail('09110', 2024);
   assert.equal(region?.registeredVoters, null);
   assert.equal(region!.turnoutTotal, null);
-  assert.match(region!.heldBack!.note, /ballots cast.*registered voters/);
+  assert.match(region!.heldBack!.note, /registered voters.*ballots cast/);
 });
 
 test('No county ballot count is left that is far from the same kind of election on both sides', async () => {
@@ -294,6 +296,7 @@ test('Every inconsistent count is shown, unless the federal file has none', asyn
   for (const p of places) {
     assert.ok(p.filed, p.erratumIds.join());
     shown += Object.keys(p.filed).length;
+    for (const count of Object.keys(p.filed) as Array<keyof typeof COUNT_WORDS>) assert.ok(p.note.includes(COUNT_WORDS[count]), `${p.note} doesn't name ${count}`);
     if (!Object.keys(p.filed).length) assert.match(p.note, /The file has no usable number|use the state's own count/);
     assert.doesNotMatch(p.note, /[Ll]eft out|undefined/);
   }
@@ -398,19 +401,79 @@ test('An unusual number that nothing contradicts is told and still used', async 
 });
 
 test('In a box with a range for one number, a number without one points to its reason', () => {
-  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, why: null };
-  const read = { count: 'mailReturned' as const, number: 19, others: null, why: 'The office reported 19.' };
+  const ranged = { count: 'mailSent' as const, number: 79, others: { lowest: 793, highest: 7025, surveys: 9 }, isAgainstSurveys: true, why: null };
+  const read = { count: 'mailReturned' as const, number: 19, others: null, isAgainstSurveys: false, why: 'The office reported 19.' };
   assert.match(describe([ranged, read], 'Pettis County')!.numbers[1]!.others[0]!.value, /What we could compare/);
   assert.deepEqual(describe([read], 'Pettis County')!.numbers[0]!.others, []);
 });
 
+test('A box says that a number looks odd next to other surveys only if it was compared with those', () => {
+  const zero = { count: 'mailRejected' as const, number: 0, others: null, isAgainstSurveys: true, why: 'The office gave 0, but 38 in 2020 and 318 in 2022.' };
+  const other = { ...zero, isAgainstSurveys: false, why: 'The office gave 0. Offices with about as many voters hardly ever did.' };
+  assert.match(describe([zero], 'Mobile County')!.note, /It looks odd next to other surveys/);
+  assert.match(describe([other], 'Mobile County')!.note, /It looks odd next to what we compared it with/);
+  assert.match(describe([zero, other], 'Mobile County')!.note, /They look odd next to what we compared them with/);
+});
+
+test('Each box names the file behind its numbers, with an address and the office\'s row', async () => {
+  const ellis = (await getCountyDetail('20051', 2004))!.inconsistent!;
+  assert.match(ellis.files[0]!.url!, /^https:.*EAVS_Time_Series/);
+  assert.deepEqual(ellis.files[0]!.rows, ['2004, KS, 2005100000, ELLIS COUNTY']);
+  assert.ok(ellis.files.some((f) => /votes for president/.test(f.name) && f.url));
+  assert.match(ellis.answers!, /registered voters 17,895/);
+  const suffolk = (await getCountyDetail('36103', 2018))!.unusual!;
+  assert.ok(suffolk.files.length && suffolk.numbers.every((n) => n.years!.length >= 5));
+});
+
+test('A state\'s inconsistent totals come with a reason and a file', async () => {
+  const state = (await getStateDetail('MO', 2022))!.inconsistent!;
+  assert.ok(state.reasons.length && state.files.length);
+  assert.ok(state.towns!.some((p) => p.path === '/places/mo/29001'));
+});
+
+test('A source that the list of errors names keeps its name and address, and our own files are left out', () => {
+  assert.deepEqual(filesNamed('EAVS_Time_Series_2004_2024.xlsx (v2.0); Vermont Secretary of State, Turnout, https://example.org/a%20b(2).pdf; answers/assets/corrections.csv'), [
+    { name: 'Vermont Secretary of State, Turnout', url: 'https://example.org/a%20b(2).pdf', copy: null, rows: [] },
+  ]);
+  assert.equal(filesNamed('Missouri official results, by county as listed at https://en.wikipedia.org/wiki/X')[0]!.name, 'Missouri official results, by county, as listed on en.wikipedia.org');
+  assert.equal(filesNamed('votes for governor by county, https://en.wikipedia.org/wiki/Y')[0]!.name, 'votes for governor by county, as listed on en.wikipedia.org');
+});
+
+test('A list of errors leaves out a long list of places, and says where their numbers are', () => {
+  const places = Array.from({ length: 40 }, (_, i) => `Place ${String.fromCharCode(65 + (i % 26))} County (1,${100 + i} ballots, 900 votes)`).join('; ');
+  assert.equal(evidenceInBrief(`Too many ballots. ${places}.`), "Too many ballots. The table of inconsistent numbers names each place, with its numbers.");
+  assert.equal(evidenceInBrief('Too many ballots. Ellis County (14,029 ballots).'), 'Too many ballots. Ellis County (14,029 ballots).');
+});
+
 test('A summary never rests on an unusual number, and the measure says so', async () => {
   const measure = (key: string, status: 'higher' | 'typical') => ({ key, status, value: 1, label: key, plainSentence: 'High.' }) as unknown as StateMeasureCompare;
-  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [] };
+  const unusual = { note: '', counts: ['mailRejected'], numbers: [], reasons: [], places: [], files: [] };
   const { measures, doubtful } = tellUnusual([measure('mail_rejection_rate', 'higher'), measure('purge_rate', 'higher')], unusual);
   assert.deepEqual([...doubtful], ['mail_rejection_rate']);
   assert.equal(measures[0]!.plainSentence, 'High. It uses a number that is unusual, not proven wrong.');
   assert.equal(measures[1]!.plainSentence, 'High.');
   assert.equal(notInSummary(measures, doubtful), 'We leave out mail_rejection_rate here, because a number behind it is unusual, not proven wrong.');
   assert.equal(notInSummary([measure('mail_rejection_rate', 'typical')], doubtful), '');
+});
+
+test("A state's page explains every rate that it calls inconsistent", async () => {
+  const store = await getCoreStore();
+  let explained = 0;
+  for (const year of store.availableYears) {
+    for (const abbr of store.statesByAbbr.keys()) {
+      const state = (await getStateDetail(abbr, year))!;
+      if (!state.measures.some((m) => m.statusLabel === INCONSISTENT)) continue;
+      const box = state.inconsistent;
+      assert.ok(box?.reasons.length && box.files.length, `${abbr} ${year} has no reason or file`);
+      assert.ok(box.numbers.length || /The file has no usable/.test(box.note), `${abbr} ${year} has no number`);
+      explained += 1;
+    }
+  }
+  assert.ok(explained > 50, String(explained));
+  // No county's page shows ballots from abroad, so the state's page gives the figures and doesn't send readers there for them.
+  const mexico = (await getStateDetail('NM', 2020))!.inconsistent!;
+  assert.ok(mexico.reasons.some((r) => /6,292 of 6,292/.test(r)));
+  assert.ok(mexico.towns!.length < 10);
+  // One small county's mistake isn't why Michigan has no number of voters per poll worker.
+  assert.equal((await getStateDetail('MI', 2020))!.inconsistent!.reasons.length, 1);
 });

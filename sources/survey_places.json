@@ -60,6 +60,30 @@
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "split_cities", "survey_answers"]}}]
         },
         {
+          "id": "ballots_match_midterm",
+          "description": "In a midterm year, a county's ballots are at least 95% of its votes for governor or U.S. Senate, and at most a tenth above what the state's usual share of voters who skip that race suggests. Leaves out Wisconsin counties that share a large city with a neighbor.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH counties AS (SELECT place.\"Year\", place.\"State_Abbr\", midterm.county_fips_2022, sum(place.ballots) AS ballots, max(midterm.votes) AS votes FROM ${object} place LEFT JOIN split_cities city ON city.place_id = place.place_id AND city.is_main JOIN midterm_votes midterm ON midterm.\"Year\" = place.\"Year\" AND midterm.county_fips_2022 = coalesce(place.county_fips_2022, city.county_fips_2022) WHERE midterm.county_fips_2022 NOT IN (SELECT county_fips_2022 FROM split_cities WHERE total_is_off) GROUP BY 1, 2, 3 HAVING NOT bool_or(place.ballots IS NULL OR place.ballots_answered)), usual AS (SELECT \"Year\", \"State_Abbr\", greatest(median(1.0 * ballots / votes), 1.0) AS ballots_per_vote FROM counties GROUP BY 1, 2) SELECT county.*, round(county.votes * usual.ballots_per_vote) AS would_fit FROM counties county JOIN usual ON usual.\"Year\" = county.\"Year\" AND usual.\"State_Abbr\" = county.\"State_Abbr\" LEFT JOIN survey_answers answer ON answer.rule = 'ballots_match_midterm' AND answer.place_id = county.county_fips_2022 AND answer.years = CAST(county.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND (county.ballots < 0.95 * county.votes OR county.ballots > 1.1 * usual.ballots_per_vote * county.votes)) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["midterm_votes", "split_cities", "survey_answers"]}}]
+        },
+        {
+          "id": "state_ballots_match_votes",
+          "description": "In the middle county of a state, ballots are 98 to 105 percent of the votes for president, or for governor or U.S. Senate in a midterm year. Each county alone may be further off, but a whole state is only where it counted something else than ballots.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", count(*) AS counties, round(median(1.0 * place.ballots / race.votes), 3) AS ballots_per_vote FROM (SELECT \"Year\", \"State_Abbr\", county_fips_2022, sum(ballots) AS ballots FROM ${object} GROUP BY 1, 2, 3 HAVING NOT bool_or(ballots IS NULL OR ballots_answered)) place JOIN (SELECT \"Year\", county_fips_2022, votes FROM presidential_votes UNION ALL SELECT \"Year\", county_fips_2022, votes FROM midterm_votes) race ON race.\"Year\" = place.\"Year\" AND race.county_fips_2022 = place.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'state_ballots_match_votes' AND answer.\"State_Abbr\" = place.\"State_Abbr\" AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL GROUP BY 1, 2 HAVING count(*) >= 3 AND median(1.0 * place.ballots / race.votes) NOT BETWEEN 0.98 AND 1.05) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "midterm_votes", "survey_answers"]}}]
+        },
+        {
+          "id": "marked_ballots_miss_votes",
+          "description": "Ballots that corrections.csv marks as wrong don't fit the county's votes for president, or for governor or U.S. Senate in a midterm year. Ballots within 3% of those votes are most likely right. A correction that gives the official count is left out.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT place.\"Year\", place.\"State_Abbr\", place.place_id, place.office_name, place.ballots, race.votes AS votes FROM ${object} place JOIN (SELECT \"Year\", county_fips_2022, votes FROM presidential_votes UNION ALL SELECT \"Year\", county_fips_2022, votes FROM midterm_votes) race ON race.\"Year\" = place.\"Year\" AND race.county_fips_2022 = place.place_id LEFT JOIN survey_answers answer ON answer.rule = 'marked_ballots_miss_votes' AND answer.place_id = place.place_id AND answer.years = CAST(place.\"Year\" AS VARCHAR) WHERE answer.rule IS NULL AND EXISTS (SELECT 1 FROM survey_corrections mark WHERE mark.\"Year\" = place.\"Year\" AND mark.place_id = place.place_id AND mark.ballots_wrong) AND place.ballots BETWEEN 0.99 * race.votes AND 1.03 * race.votes) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["presidential_votes", "midterm_votes", "survey_answers", "survey_corrections"]}}]
+        },
+        {
           "id": "every_row_placed",
           "description": "Every survey row has the code of its place. The other rules can't compare a row without one.",
           "type": "sql",
@@ -89,6 +113,14 @@
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (WITH found AS (SELECT DISTINCT \"Year\", county_fips_2022 FROM ${object}), covered AS (SELECT found.\"Year\", county.\"State_Abbr\", count(*) AS have FROM found JOIN counties county ON county.county_fips_2022 = found.county_fips_2022 GROUP BY 1, 2), all_counties AS (SELECT \"State_Abbr\", count(*) AS total FROM counties GROUP BY 1) SELECT covered.\"Year\", county.\"State_Abbr\", county.county_fips_2022, county.county_name FROM covered JOIN all_counties ON all_counties.\"State_Abbr\" = covered.\"State_Abbr\" AND covered.have >= 0.8 * all_counties.total JOIN counties county ON county.\"State_Abbr\" = covered.\"State_Abbr\" LEFT JOIN found ON found.\"Year\" = covered.\"Year\" AND found.county_fips_2022 = county.county_fips_2022 LEFT JOIN survey_answers answer ON answer.rule = 'every_county' AND answer.place_id = county.county_fips_2022 AND answer.years IN ('all', CAST(covered.\"Year\" AS VARCHAR)) WHERE found.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
+          "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
+        },
+        {
+          "id": "every_office",
+          "description": "A town or city with voters in the surveys before and after has a row in this one too. For the newest survey, the two before it count.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH offices AS (SELECT \"State_Abbr\", \"Year\", count(*) AS offices FROM ${object} GROUP BY 1, 2) SELECT survey.\"Year\", one.\"State_Abbr\", one.place_id, one.office_name FROM offices survey JOIN ${object} one ON one.\"State_Abbr\" = survey.\"State_Abbr\" AND one.\"Year\" = survey.\"Year\" - 2 AND one.registered_voters > 0 JOIN ${object} other ON other.place_id = one.place_id AND other.\"Year\" = survey.\"Year\" + CASE WHEN survey.\"Year\" = (SELECT max(\"Year\") FROM offices) THEN -4 ELSE 2 END AND other.registered_voters > 0 JOIN offices earlier ON earlier.\"State_Abbr\" = one.\"State_Abbr\" AND earlier.\"Year\" = one.\"Year\" AND 2 * survey.offices > earlier.offices LEFT JOIN ${object} own ON own.place_id = one.place_id AND own.\"Year\" = survey.\"Year\" LEFT JOIN counties county ON county.county_fips_2022 = one.place_id LEFT JOIN survey_answers answer ON answer.rule = 'every_office' AND answer.place_id = one.place_id AND answer.years = CAST(survey.\"Year\" AS VARCHAR) WHERE own.place_id IS NULL AND county.county_fips_2022 IS NULL AND answer.rule IS NULL) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": ["counties", "survey_answers"]}}]
         }
       ],

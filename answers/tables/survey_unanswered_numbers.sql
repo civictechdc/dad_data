@@ -3,8 +3,12 @@
 -- new rule there can't take one out unseen: its numbers would have no reason here, and the build would stop.
 WITH cells AS (
   SELECT t.*, j.workers_are_minimum, j.reasons_above_total, j.canonical_geo_id AS place_id,
+         -- The reasons for taking voters off the list that only `timeseries_details` holds.
+         coalesce(d.remov_incomp, 0) + coalesce(d.remov_voterreq, 0) + coalesce(d.remov_duplicate, 0)
+           + coalesce(d.remov_oth1, 0) + coalesce(d.remov_oth2, 0) + coalesce(d.remov_oth3, 0) AS other_reasons,
          unnest(make_array({each number in timeseries: named_struct('question', '$c', 'filed', t.$c, 'used', j.$c)})) AS cell
   FROM timeseries t
+  JOIN timeseries_details d ON d.eavs_row_id = t.eavs_row_id
   JOIN jurisdictions j ON j.eavs_row_id = t.eavs_row_id
 ), state_answers AS (
   SELECT "Year", "State_Abbr", cell['question'] AS question, count(cell['filed']) AS answered, count(nullif(cell['filed'], 0)) AS above_zero
@@ -23,7 +27,8 @@ WITH cells AS (
            WHEN 'prov_tot' THEN greatest(prov_countfull, prov_countpart, prov_rej, prov_oth)
            WHEN 'pworker_tot' THEN greatest(pworker_ed, pworker_ev)
          END AS largest_part,
-         coalesce(remov_moved, 0) + coalesce(remov_death, 0) + coalesce(remov_convic, 0) + coalesce(remov_novote, 0) AS reasons_sum,
+         coalesce(remov_moved, 0) + coalesce(remov_death, 0) + coalesce(remov_convic, 0) + coalesce(remov_novote, 0)
+           + other_reasons AS reasons_sum,
          coalesce(turnout_ed, 0) + coalesce(turnout_ev, 0) AS in_person
   FROM cells c
   JOIN state_answers a ON a."Year" = c."Year" AND a."State_Abbr" = c."State_Abbr" AND a.question = cell['question']

@@ -1,0 +1,125 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_errata",
+  "version": "1.0.0",
+  "name": "Why survey numbers are marked as wrong",
+  "status": "active",
+  "description": {
+    "purpose": "The sentences that explain each error in the federal election survey, so that the numbers in them can be compared with the filed ones.",
+    "limitations": "Compares sums of registration forms, numbers written as `question=number` after an office's code, and a state's total. Numbers in plain words aren't compared. The pages and tables read the full list, answers/assets/upstream_errata.csv."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/civictechdc/dad_data/blob/main/answers/assets/upstream_errata.csv"
+    }
+  ],
+  "servers": [
+    {
+      "server": "list",
+      "type": "local",
+      "path": "answers/assets/upstream_errata.csv",
+      "format": "csv",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv"
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_errata",
+      "name": "survey_errata",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {}
+        }
+      ],
+      "quality": [
+        {
+          "id": "sums_are_as_filed",
+          "description": "A sum of registration forms by kind or by source adds up all numbers that the office filed. One without the numbers that another error marks says so, next to the full one.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH pieces AS (SELECT erratum_id, unnest(string_to_array(evidence_summary, '); ')) AS piece FROM ${object} WHERE evidence_summary LIKE '%registration forms: %'), read AS (SELECT erratum_id, regexp_replace(piece, '^.*?([0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+): .*$', '\\1') AS place, regexp_replace(piece, '^.*[|][0-9A-Z_]+: ((new |duplicate |rejected )?registration forms): .*$', '\\1') AS forms, regexp_replace(piece, '^.* ([0-9,]*[0-9]) by kind.*$', '\\1') AS by_kind, regexp_replace(piece, '^.* ([0-9,]*[0-9]) by source.*$', '\\1') AS by_source FROM pieces WHERE regexp_like(piece, '[0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+: ((new |duplicate |rejected )?registration forms): [0-9,]+ in all')), told AS (SELECT erratum_id, place, forms, 'kind' AS list, CAST(replace(by_kind, ',', '') AS DOUBLE) AS number FROM read WHERE regexp_like(by_kind, '^[0-9,]+$') UNION ALL SELECT erratum_id, place, forms, 'source', CAST(replace(by_source, ',', '') AS DOUBLE) FROM read WHERE regexp_like(by_source, '^[0-9,]+$')), filed AS (SELECT concat_ws('|', split_part(part.eavs_row_id, '|', 1), split_part(part.eavs_row_id, '|', 2), split_part(part.eavs_row_id, '|', 3)) AS place, CASE lists.total WHEN 'reg_tot' THEN 'registration forms' WHEN 'reg_valid' THEN 'new registration forms' WHEN 'reg_dup' THEN 'duplicate registration forms' ELSE 'rejected registration forms' END AS forms, lists.list, part.eavs_row_id, sum(part.number) AS number FROM survey_lists lists JOIN survey_numbers part ON part.question = lists.question WHERE lists.total IN ('reg_tot', 'reg_valid', 'reg_dup', 'reg_rej') GROUP BY 1, 2, 3, 4) SELECT told.erratum_id, told.place, told.forms, told.list, told.number, max(filed.number) AS filed_number FROM told LEFT JOIN filed ON filed.place = told.place AND filed.forms = told.forms AND filed.list = told.list GROUP BY 1, 2, 3, 4, 5 HAVING count(CASE WHEN filed.number = told.number THEN 1 END) = 0) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "survey_lists",
+                  "survey_numbers"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "figures_are_as_filed",
+          "description": "A number that an explanation gives for a question of one office is the one that the office filed. `blank` means that it filed none.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH pieces AS (SELECT erratum_id, unnest(string_to_array(regexp_replace(evidence_summary, '([0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+: )', concat(chr(1), '\\1'), 'g'), chr(1))) AS piece FROM ${object} WHERE evidence_summary LIKE '%=%'), parts AS (SELECT erratum_id, split_part(piece, ': ', 1) AS place, unnest(string_to_array(regexp_replace(substr(piece, length(split_part(piece, ': ', 1)) + 3), '[;()].*$', ''), ', ')) AS part FROM pieces WHERE regexp_like(piece, '^[0-9]{4}[|][A-Z]{2}[|][0-9A-Z_]+: ')), told AS (SELECT erratum_id, place, split_part(part, '=', 1) AS question, replace(regexp_replace(part, '^[a-z0-9_]+=(blank|[0-9][0-9,]*([.][0-9]+)?).*$', '\\1'), ',', '') AS number FROM parts WHERE regexp_like(part, '^[a-z][a-z0-9_]+=(blank|[0-9])')), filed AS (SELECT concat_ws('|', split_part(eavs_row_id, '|', 1), split_part(eavs_row_id, '|', 2), split_part(eavs_row_id, '|', 3)) AS place, question, number FROM survey_numbers) SELECT told.erratum_id, told.place, told.question, told.number, max(filed.number) AS filed_number FROM told LEFT JOIN filed ON filed.place = told.place AND filed.question = told.question GROUP BY 1, 2, 3, 4 HAVING CASE WHEN told.number = 'blank' THEN count(filed.number) > 0 ELSE count(CASE WHEN filed.number = CAST(nullif(told.number, 'blank') AS DOUBLE) THEN 1 END) = 0 END) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "survey_numbers"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "state_totals_are_as_filed",
+          "description": "A state's total that an explanation gives is the sum of what its offices filed for one of the questions.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (WITH told AS (SELECT erratum_id, split_part(erratum_id, '_', 1) AS state, split_part(erratum_id, '_', 2) AS survey, regexp_replace(evidence_summary, '^.*[Tt]he state''s total of ([0-9,]*[0-9]).*$', '\\1') AS number FROM ${object} WHERE regexp_like(evidence_summary, '[Tt]he state''s total of [0-9]')), sums AS (SELECT split_part(eavs_row_id, '|', 2) AS state, split_part(eavs_row_id, '|', 1) AS survey, question, sum(number) AS number FROM survey_numbers GROUP BY 1, 2, 3) SELECT told.erratum_id, told.number FROM told LEFT JOIN sums ON sums.state = told.state AND sums.survey = told.survey AND sums.number = CAST(replace(told.number, ',', '') AS DOUBLE) WHERE sums.question IS NULL) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": [
+                  "survey_numbers"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "erratum_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The name of the error, as in corrections.csv.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "evidence_summary",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "What shows that the numbers are wrong, with the numbers of each office.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -152,7 +152,7 @@ export function CountyPage() {
             </div>
           </div>
 
-          {data.inconsistent && <InconsistentBox data={data.inconsistent} />}
+          {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
           {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
           {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
 

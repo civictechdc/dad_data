@@ -31,7 +31,8 @@
               "survey_numbers",
               "survey_unmarked_numbers",
               "survey_place_codes",
-              "survey_answers"
+              "survey_answers",
+              "survey_lists"
             ]
           }
         }
@@ -77,7 +78,7 @@
           "name": "parts",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The questions that make up the total, as a pattern. Some totals have two lists of parts, such as by kind and by source.",
+          "description": "The list in `survey_lists` that makes up the total. Some totals have two, such as `kind` and `source`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3

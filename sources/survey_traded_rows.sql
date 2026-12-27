@@ -1,5 +1,6 @@
 -- Two offices, at most six lines apart in a list, that each have numbers like the other's in other years,
--- over all their questions or in one section of the survey.
+-- over all their questions or in one section of the survey. Polling places, precincts, their workers and drop boxes are one section:
+-- apart, they have too few questions each to prove anything.
 WITH offices AS (
   SELECT eavs_row_id, split_part(eavs_row_id, '|', 1) AS filed_year, split_part(eavs_row_id, '|', 2) AS state_code,
     split_part(eavs_row_id, '|', 3) AS office_code, split_part(eavs_row_id, '|', 4) AS office_name,
@@ -8,7 +9,9 @@ WITH offices AS (
 ),
 -- How far an office usually is from its other years: a question that jumps around proves less.
 spreads AS (
-  SELECT question, split_part(question, '_', 1) AS section, split_part(eavs_row_id, '|', 2) AS state_code, greatest(median(abs(size - usual_size)), 0.25) AS spread,
+  SELECT question, split_part(eavs_row_id, '|', 2) AS state_code,
+    CASE WHEN regexp_like(question, '^(pollplace|precinct|pworker|dropbox)') THEN 'polling' ELSE split_part(question, '_', 1) END AS section,
+    greatest(median(abs(size - usual_size)), 0.25) AS spread,
     row_number() OVER (ORDER BY question, split_part(eavs_row_id, '|', 2)) AS question_number
   FROM survey_usual_numbers WHERE usual_size IS NOT NULL GROUP BY question, split_part(eavs_row_id, '|', 2)
 ),

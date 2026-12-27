@@ -29,7 +29,8 @@
             "sql": "survey_sums.sql",
             "from": [
               "survey_numbers",
-              "survey_answers"
+              "survey_answers",
+              "survey_lists"
             ]
           }
         }
@@ -75,7 +76,7 @@
           "name": "parts",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The names of the parts, as a pattern.",
+          "description": "The list in `survey_lists` that makes up the total, such as `reason`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3

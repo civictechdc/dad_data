@@ -50,7 +50,7 @@
           "name": "question",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The survey's own name for the question whose number has a limit.",
+          "description": "The survey's own name for the question whose number has a limit, or a pattern that several names fit, such as `count_(us|oc)`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 1
@@ -59,7 +59,7 @@
           "name": "limit_question",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The question whose number it can't exceed.",
+          "description": "The question whose number it can't exceed. In a pattern's line, `\\1` stands for what fits the first brackets, so `count_us` is compared with `retrn_us`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2
@@ -68,7 +68,7 @@
           "name": "with_question",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Another question whose number is added to the first one before the two are compared. Empty where the number stands alone."
+          "description": "Another question whose number is added to the first one before the two are compared. Empty where the number stands alone. `\\1` works as in the limit."
         },
         {
           "name": "reason",

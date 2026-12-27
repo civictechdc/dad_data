@@ -6,7 +6,7 @@
   "name": "Survey rows with the same answers",
   "status": "active",
   "description": {
-    "purpose": "Pairs of rows in the federal election survey that give the same numbers: two counties in one year, or one place in two years. Its rule stops the build until one of them has a correction or a reason.",
+    "purpose": "Pairs of rows in the federal election survey that give the same numbers: two counties in one year, one place in two years, or one place that is listed twice. Its rule stops the build until one of them has a correction or a reason.",
     "limitations": "Doesn't compare towns with each other, because many small ones share numbers by chance."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
@@ -18,7 +18,7 @@
       "physicalType": "table",
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_copied_answers.sql", "from": ["survey_counts", "survey_place_codes", "survey_corrections", "survey_answers"]}}],
       "quality": [
-        {"id": "own_numbers", "description": "No row has three or more numbers of another county, or of its own earlier survey, that are too long to be the same by chance. That means one row was copied over the other, or filed again.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_id, office_name, other_year, other_office_name, same_numbers FROM ${object} WHERE NOT answered AND digits >= 7) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
+        {"id": "own_numbers", "description": "No row has three or more numbers of another county, of its own earlier survey, or of another row for the same place, that are too long to be the same by chance. That means one row was copied over the other, or filed again.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", place_id, office_name, other_year, other_office_name, same_numbers FROM ${object} WHERE NOT answered AND digits >= 7) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
@@ -27,7 +27,7 @@
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../shared/State_Abbr.json"}], "required": true},
         {"name": "place_id", "logicalType": "string", "physicalType": "Utf8", "description": "The Census code of the place.", "required": true},
         {"name": "office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The office's name, as the survey spells it."},
-        {"name": "other_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the other row. It is the same year for another county, and an earlier one for the same place.", "required": true},
+        {"name": "other_year", "logicalType": "integer", "physicalType": "Int64", "description": "The year of the other row. It is the same year for another county or a second row of the same place, and an earlier one for the place's own survey.", "required": true},
         {"name": "other_office_name", "logicalType": "string", "physicalType": "Utf8", "description": "The name on the other row."},
         {"name": "same_numbers", "logicalType": "integer", "physicalType": "Int64", "description": "How many different numbers of 20 or more both rows give to the same questions, without the counts known to be wrong.", "required": true, "logicalTypeOptions": {"minimum": 3}},
         {"name": "digits", "logicalType": "number", "physicalType": "Float64", "description": "How long these numbers are together: 2 for a 100, 3 for a 1,000. Long ones aren't the same by chance.", "required": true},

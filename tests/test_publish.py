@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 from threading import Thread
 
 from ddk.catalog_access import CatalogError
@@ -293,6 +294,18 @@ def test_plain_words_are_sentences_and_replace_each_text_once():
     for text in texts:
         assert not text[0].islower() and text.endswith((".", '."')), text
     assert plain["texts"].keys().isdisjoint(texts)
+
+
+def test_a_reworded_contract_keeps_its_plain_words():
+    """The list finds a text by its exact words, so a change in the contract would undo it."""
+    plain = json.loads((publish.ROOT / "plain_words.json").read_text())
+    for_analysts = re.compile(r"UOCAVA|state-year|NULL|jurisdiction-level|quarantine|denominator")
+    for name, path in publish.CONTRACTS.items():
+        table = {"contract_object": name, "contract": json.loads(path.read_text())}
+        publish.use_plain_words([table], plain)
+        for column in table["contract"]["schema"][0]["properties"]:
+            text = column.get("description") or ""
+            assert not for_analysts.search(text), f"{name}.{column['name']}: {text}"
 
 
 def test_every_table_has_a_name_of_its_own_warnings_and_known_sources():

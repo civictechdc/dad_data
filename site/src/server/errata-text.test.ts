@@ -9,12 +9,21 @@ test('Every known error is described in words, without column names or row codes
   assert.ok(said.length > 1000);
   for (const text of said) {
     assert.ok(text.trim(), 'a known error needs a description');
-    assert.doesNotMatch(text, /\b[a-z]+_(tot|count|rej|ret|ed|ev)\b|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-(99|88)\b/, text);
+    assert.doesNotMatch(text, /\b[a-z]+_(tot|count|rej|ret|ed|ev)\b|\b(turnout|remov|mail|pworker|pollplace|dropbox|reg|regist|regtot|regnew|regdup|regupd|regrej|trans|retrn|prov|provrsn|confnotc|confrsn)_\w+|\b\d{4}\|[A-Z]{2}\||\bNULL\b|= ?-(99|88)\b/, text);
   }
 });
 
 test('The numbers in a description stay as they were', () => {
   assert.equal(plainErratum('Bexar 2012|TX|4802900000: regist_tot=8,995'), 'Bexar: registered voters: 8,995');
+});
+
+test('A place that stands in the list for two reasons reads as one sentence, and says each number once', () => {
+  assert.equal(
+    plainErratum('Norton County (2016|KS|2013700000: count_tot=6, prov_rej_id=0, 2016|KS|2013700000: count_tot=6, remov_death=0).'),
+    'Norton County (overseas and military ballots counted: 6, provisional ballots rejected because of a missing or wrong ID: 0, voters removed because they died: 0).',
+  );
+  assert.equal(plainErratum('Kent County (reg_rej=0, in person: 5, reg_dup=0, in person: 5).'), 'Kent County (registration forms rejected: 0, in person: 5, duplicate registration forms: 0, in person: 5).');
+  for (const text of said) assert.doesNotMatch(text, /[a-zA-Z]=\d|, *: /, text);
 });
 
 test('A mark that rests on a judgment call says so', () => {

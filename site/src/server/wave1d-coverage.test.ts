@@ -21,6 +21,7 @@ import { MISSING_LABEL, whyMissing } from './missing.js';
 import { addUp, mainReason } from './offices.js';
 import { buildQuestionDetail } from './question-pages.js';
 import { searchIndex, type SearchIndex } from './search.js';
+import { loadCheckTests } from './sources.js';
 import { buildTopicDetail } from './topic-pages.js';
 import { topicsOfTable } from './topics.js';
 import { BandChart, MeasureRangeBar, ReportingBarsChart, ScatterPlot, StateTileMap } from '../client/components/Charts.js';
@@ -196,7 +197,7 @@ test('All five dark Gold tables map to owning topics even without catalog tags, 
   assert.equal(vaNdPanel.table!.rows[0]![2]!.text, '12');
 });
 
-test('Round-13 32/50 caveat, honest direct-SPAE wait copy, and Clark County Confidential public-record note are surfaced', async () => {
+test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Clark County Confidential public-record note are surfaced', async () => {
   const store = buildCoreStoreFromTables({
     dimStates: [{ State_Abbr: 'NV', state_fips: '32', state_full: 'Nevada', is_territory: false }],
     dimCounties: [{ county_fips_2022: '32003', State_Abbr: 'NV', county_name: 'CLARK COUNTY' }],
@@ -206,7 +207,16 @@ test('Round-13 32/50 caveat, honest direct-SPAE wait copy, and Clark County Conf
   });
 
   const missingPage = buildQuestionDetail(store, 'missing')!;
-  assert.ok(missingPage.about.limitations.some((l) => /32 of 50 made-up mistakes \(64%\)/.test(l)));
+  const latest = loadCheckTests().at(-1)!;
+  const planted = Number(latest.planted);
+  const caught = Number(latest.caught);
+  const pct = Math.round((caught / planted) * 100);
+  const missed = planted - caught;
+  assert.ok(
+    missingPage.about.limitations.some((l) =>
+      l.includes(`${caught} of ${planted} made-up mistakes (${pct}%), missing ${missed}`),
+    ),
+  );
 
   assert.match(MEASURE_SPECS.wait_minutes!.description, /direct weighted average/i);
   assert.match(MEASURE_SPECS.wait_minutes!.description, /not a modeled estimate/i);
@@ -436,6 +446,7 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
         official: new Set(),
         replaced: {},
         rejected: new Set(),
+        zeros: new Set(),
         notApplicable: new Set(['mailReturned', 'mailRejected']),
         size: 50000,
         mailReturned: null,
@@ -454,6 +465,7 @@ test('Strict -88 (Does not apply) vs -99 (Not available) vs blank vs genuine 0.0
         official: new Set(),
         replaced: {},
         rejected: new Set(),
+        zeros: new Set(),
         size: 50000,
         mailReturned: 1000,
         mailRejected: 0,

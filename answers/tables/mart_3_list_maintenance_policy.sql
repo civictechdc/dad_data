@@ -24,15 +24,6 @@ WITH rates AS (
          confnotc_nochange_share AS state_confnotc_nochange_share,
          confnotc_share_sum_exceeds_one_flag AS state_confnotc_share_sum_exceeds_one_flag
   FROM state_survey_ratios
-), reasons AS (
-  -- The top reason is shown only when the reasons explain at least half of the notices.
-  SELECT "Year", "State_Abbr", sum(share_of_notices) AS state_confnotc_reasons_accounted_share,
-         CASE WHEN sum(share_of_notices) >= 0.5
-              THEN first_value(reason_key ORDER BY share_of_notices DESC, reason_key) END AS state_confnotc_top_reason_key,
-         CASE WHEN sum(share_of_notices) >= 0.5 THEN max(share_of_notices) END AS state_confnotc_top_reason_share
-  FROM notice_reason_shares
-  WHERE meets_coverage_threshold AND share_of_notices IS NOT NULL
-  GROUP BY "Year", "State_Abbr"
 ), ky AS (
   SELECT "Year", "State_Abbr", sum(total_removals) AS state_nvra_removals_statewide
   FROM ky_removals_monthly GROUP BY "Year", "State_Abbr"
@@ -72,7 +63,7 @@ WITH rates AS (
   LEFT JOIN county_errors f
     ON f."Year" = c."Year" AND f."State_Abbr" = c."State_Abbr" AND f.county_fips_2022 = c.county_fips_2022
   LEFT JOIN notices n ON n."Year" = c."Year" AND n."State_Abbr" = c."State_Abbr"
-  LEFT JOIN reasons q ON q."Year" = c."Year" AND q."State_Abbr" = c."State_Abbr"
+  LEFT JOIN notice_reasons q ON q."Year" = c."Year" AND q."State_Abbr" = c."State_Abbr"
   LEFT JOIN policy_survey p ON p."Year" = c."Year" AND p."State_Abbr" = c."State_Abbr"
   LEFT JOIN membership m ON m."Year" = c."Year" AND m."State_Abbr" = c."State_Abbr"
   LEFT JOIN covi v ON v."Year" = c."Year" AND v."State_Abbr" = c."State_Abbr"
