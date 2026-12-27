@@ -6,6 +6,129 @@ zeros AS (
   SELECT "State_Abbr", "Year", count(*) AS numbers, count(CASE WHEN number = 0 THEN 1 END) AS zeros
   FROM numbers WHERE "Year" >= 2008 GROUP BY "State_Abbr", "Year" HAVING count(*) >= 100
 ),
+-- Per-list zero tracking over additive lists (active parts have >= 1 in at least one sibling office that state-year).
+list_defs AS (
+  SELECT total, list, question, first_year, last_year FROM survey_lists WHERE adds_up
+),
+active_parts AS (
+  SELECT part."State_Abbr", part."Year", d.total, d.list, d.question
+  FROM list_defs d JOIN numbers part ON part.question = d.question
+  WHERE part.number >= 1
+    AND (TRY_CAST(d.first_year AS BIGINT) IS NULL OR part."Year" >= TRY_CAST(d.first_year AS BIGINT))
+    AND (TRY_CAST(d.last_year AS BIGINT) IS NULL OR part."Year" <= TRY_CAST(d.last_year AS BIGINT))
+  GROUP BY part."State_Abbr", part."Year", d.total, d.list, d.question
+),
+list_active_counts AS (
+  SELECT "State_Abbr", "Year", total, list, count(*) AS active_parts_count
+  FROM active_parts GROUP BY "State_Abbr", "Year", total, list HAVING count(*) >= 2
+),
+list_totals AS (
+  SELECT t."State_Abbr", t."Year", lac.total, lac.list, t.eavs_row_id, t.number AS total_num, lac.active_parts_count
+  FROM list_active_counts lac JOIN numbers t
+    ON t."State_Abbr" = lac."State_Abbr" AND t."Year" = lac."Year" AND t.question = lac.total
+  WHERE t.number >= 0
+),
+list_office_stats AS (
+  SELECT lt."State_Abbr", lt."Year", lt.total, lt.list, lt.eavs_row_id, lt.total_num, lt.active_parts_count,
+    count(CASE WHEN p.number = 0 THEN 1 END) AS zeros,
+    count(p.number) AS active_filled,
+    coalesce(sum(p.number), 0) AS active_sum
+  FROM list_totals lt
+  LEFT JOIN active_parts ap ON ap."State_Abbr" = lt."State_Abbr" AND ap."Year" = lt."Year" AND ap.total = lt.total AND ap.list = lt.list
+  LEFT JOIN numbers p ON p.eavs_row_id = lt.eavs_row_id AND p.question = ap.question
+  GROUP BY lt."State_Abbr", lt."Year", lt.total, lt.list, lt.eavs_row_id, lt.total_num, lt.active_parts_count
+),
+list_all_sums AS (
+  SELECT lt.eavs_row_id, lt.total, lt.list, coalesce(sum(p.number), 0) AS all_sum
+  FROM list_totals lt
+  LEFT JOIN list_defs d ON d.total = lt.total AND d.list = lt.list
+    AND (TRY_CAST(d.first_year AS BIGINT) IS NULL OR lt."Year" >= TRY_CAST(d.first_year AS BIGINT))
+    AND (TRY_CAST(d.last_year AS BIGINT) IS NULL OR lt."Year" <= TRY_CAST(d.last_year AS BIGINT))
+  LEFT JOIN numbers p ON p.eavs_row_id = lt.eavs_row_id AND p.question = d.question
+  GROUP BY lt.eavs_row_id, lt.total, lt.list
+),
+list_zeros AS (
+  SELECT os."State_Abbr", os."Year", os.total, os.list,
+    count(*) AS offices,
+    sum(os.zeros) AS zeros,
+    sum(os.active_parts_count) AS cells,
+    CAST(sum(os.zeros) AS DOUBLE) / sum(os.active_parts_count) AS zero_rate,
+    count(CASE WHEN als.all_sum = os.total_num AND os.active_filled < os.active_parts_count THEN 1 END) AS forced_zero_offices
+  FROM list_office_stats os
+  JOIN list_all_sums als ON als.eavs_row_id = os.eavs_row_id AND als.total = os.total AND als.list = os.list
+  GROUP BY os."State_Abbr", os."Year", os.total, os.list
+),
+-- Wide per-office columns for exact statewide additive double-count detection (A - B = C within +/- 1).
+wide AS (
+  SELECT "State_Abbr", "Year", eavs_row_id,
+    max(CASE WHEN question = 'mail_trans_tot' THEN number END) AS mail_trans_tot,
+    max(CASE WHEN question = 'mail_ret' THEN number END) AS mail_ret,
+    max(CASE WHEN question = 'mail_undel' THEN number END) AS mail_undel,
+    max(CASE WHEN question = 'mail_spoil' THEN number END) AS mail_spoil,
+    max(CASE WHEN question = 'mail_inperprov' THEN number END) AS mail_inperprov,
+    max(CASE WHEN question = 'mail_unret' THEN number END) AS mail_unret,
+    max(CASE WHEN question = 'mail_oth1' THEN number END) AS mail_oth1,
+    max(CASE WHEN question = 'mail_oth2' THEN number END) AS mail_oth2,
+    max(CASE WHEN question = 'mail_oth3' THEN number END) AS mail_oth3,
+    max(CASE WHEN question = 'mail_count' THEN number END) AS mail_count,
+    max(CASE WHEN question = 'mail_rej_tot' THEN number END) AS mail_rej_tot,
+    max(CASE WHEN question = 'trans_tot' THEN number END) AS trans_tot,
+    max(CASE WHEN question = 'retrn_tot' THEN number END) AS retrn_tot,
+    max(CASE WHEN question = 'count_tot' THEN number END) AS count_tot,
+    max(CASE WHEN question = 'turnout_tot' THEN number END) AS turnout_tot,
+    max(CASE WHEN question = 'turnout_ed' THEN number END) AS turnout_ed,
+    max(CASE WHEN question = 'turnout_ev' THEN number END) AS turnout_ev,
+    max(CASE WHEN question = 'turnout_mail' THEN number END) AS turnout_mail,
+    max(CASE WHEN question = 'turnout_uocava' THEN number END) AS turnout_uocava,
+    max(CASE WHEN question = 'turnout_prov' THEN number END) AS turnout_prov,
+    max(CASE WHEN question = 'turnout_oth' THEN number END) AS turnout_oth
+  FROM numbers
+  WHERE question IN (
+    'mail_trans_tot', 'mail_ret', 'mail_undel', 'mail_spoil', 'mail_inperprov', 'mail_unret',
+    'mail_oth1', 'mail_oth2', 'mail_oth3', 'mail_count', 'mail_rej_tot',
+    'trans_tot', 'retrn_tot', 'count_tot',
+    'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_uocava', 'turnout_prov', 'turnout_oth'
+  )
+  GROUP BY "State_Abbr", "Year", eavs_row_id
+),
+double_count_checks AS (
+  SELECT "State_Abbr", "Year", 'mail_trans_tot_minus_parts_eq_trans_tot' AS list,
+    mail_trans_tot - (mail_ret + coalesce(mail_undel, 0) + coalesce(mail_spoil, 0) + coalesce(mail_inperprov, 0) + coalesce(mail_unret, 0) + coalesce(mail_oth1, 0) + coalesce(mail_oth2, 0) + coalesce(mail_oth3, 0)) AS diff,
+    trans_tot AS extra
+  FROM wide WHERE mail_trans_tot IS NOT NULL AND mail_ret IS NOT NULL AND trans_tot >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'mail_ret_minus_parts_eq_retrn_tot',
+    mail_ret - (mail_count + mail_rej_tot), retrn_tot
+  FROM wide WHERE mail_ret IS NOT NULL AND mail_count IS NOT NULL AND mail_rej_tot IS NOT NULL AND retrn_tot >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'mail_count_minus_turnout_mail_eq_count_tot',
+    mail_count - turnout_mail, count_tot
+  FROM wide WHERE mail_count IS NOT NULL AND turnout_mail IS NOT NULL AND count_tot >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'turnout_mail_minus_mail_count_eq_count_tot',
+    turnout_mail - mail_count, count_tot
+  FROM wide WHERE mail_count IS NOT NULL AND turnout_mail IS NOT NULL AND count_tot >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'ways_minus_turnout_eq_turnout_uocava',
+    (turnout_ed + coalesce(turnout_ev, 0) + coalesce(turnout_mail, 0) + coalesce(turnout_uocava, 0) + coalesce(turnout_prov, 0) + coalesce(turnout_oth, 0)) - turnout_tot,
+    turnout_uocava
+  FROM wide WHERE turnout_ed IS NOT NULL AND turnout_tot IS NOT NULL AND turnout_uocava >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'ways_minus_turnout_eq_count_tot',
+    (turnout_ed + coalesce(turnout_ev, 0) + coalesce(turnout_mail, 0) + coalesce(turnout_uocava, 0) + coalesce(turnout_prov, 0) + coalesce(turnout_oth, 0)) - turnout_tot,
+    count_tot
+  FROM wide WHERE turnout_ed IS NOT NULL AND turnout_tot IS NOT NULL AND count_tot >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'ways_minus_turnout_eq_turnout_prov',
+    (turnout_ed + coalesce(turnout_ev, 0) + coalesce(turnout_mail, 0) + coalesce(turnout_uocava, 0) + coalesce(turnout_prov, 0) + coalesce(turnout_oth, 0)) - turnout_tot,
+    turnout_prov
+  FROM wide WHERE turnout_ed IS NOT NULL AND turnout_tot IS NOT NULL AND turnout_prov >= 5
+  UNION ALL
+  SELECT "State_Abbr", "Year", 'ways_minus_turnout_eq_turnout_ev',
+    (turnout_ed + coalesce(turnout_ev, 0) + coalesce(turnout_mail, 0) + coalesce(turnout_uocava, 0) + coalesce(turnout_prov, 0) + coalesce(turnout_oth, 0)) - turnout_tot,
+    turnout_ev
+  FROM wide WHERE turnout_ed IS NOT NULL AND turnout_tot IS NOT NULL AND turnout_ev >= 5
+),
 -- Military and overseas voters appear twice: as ballots counted and as a way of voting.
 overseas AS (
   SELECT one."State_Abbr", one."Year", other."Year" AS other_year, count(*) AS offices
@@ -101,6 +224,24 @@ readings AS (
   FROM zeros one JOIN zeros other ON other."State_Abbr" = one."State_Abbr" AND other."Year" <> one."Year"
   GROUP BY one."State_Abbr", one."Year", one.zeros, one.numbers
   HAVING median(CAST(other.zeros AS DOUBLE) / other.numbers) >= 0.05 AND CAST(one.zeros AS DOUBLE) / one.numbers < median(CAST(other.zeros AS DOUBLE) / other.numbers) / 5
+  UNION ALL
+  -- Per-list zeros dropped to blanks: active parts exist in sibling offices, zero-rate drops > 5x below >= 3 other cycles (>= 25% median),
+  -- and >= 10 offices (>= 50%) force blank active parts to be zero via exact sum(non-blank parts) == total.
+  SELECT 'zeros_left_out', concat(one.total, '.', one.list), one."State_Abbr", one."Year",
+    CAST(one.zeros AS BIGINT), CAST(median(other.zero_rate) * one.cells AS BIGINT)
+  FROM list_zeros one JOIN list_zeros other
+    ON other."State_Abbr" = one."State_Abbr" AND other.total = one.total AND other.list = one.list AND other."Year" <> one."Year"
+  WHERE one.offices >= 10 AND one.forced_zero_offices >= 10 AND 2 * one.forced_zero_offices >= one.offices
+  GROUP BY one."State_Abbr", one."Year", one.total, one.list, one.zeros, one.cells, one.zero_rate
+  HAVING count(DISTINCT other."Year") >= 3 AND median(other.zero_rate) >= 0.25 AND one.zero_rate < median(other.zero_rate) / 5
+  UNION ALL
+  -- Exact statewide additive double-count (|A - B - C| <= 1 on C >= 5 across >= 5 offices and >= 50% of eligible offices).
+  SELECT 'state_exact_double_count', list, "State_Abbr", "Year",
+    CAST(count(CASE WHEN abs(diff - extra) <= 1 THEN 1 END) AS BIGINT), CAST(count(*) AS BIGINT)
+  FROM double_count_checks
+  GROUP BY list, "State_Abbr", "Year"
+  HAVING count(*) >= 5 AND count(CASE WHEN abs(diff - extra) <= 1 THEN 1 END) >= 5
+    AND 2 * count(CASE WHEN abs(diff - extra) <= 1 THEN 1 END) >= count(*)
   UNION ALL
   SELECT 'overseas_voters_of_another_year', 'turnout_uocava', other."State_Abbr", other."Year", max(other.offices), max(coalesce(own.offices, 0))
   FROM overseas other LEFT JOIN overseas own ON own."State_Abbr" = other."State_Abbr" AND own."Year" = other."Year" AND own.other_year = own."Year"

@@ -77,8 +77,20 @@
           "name": "adds_up",
           "logicalType": "boolean",
           "physicalType": "Boolean",
-          "description": "Whether the parts should add up to the total. If not, each part alone still can't be larger than the total.",
+          "description": "Whether the parts should add up to the total. If not, each part alone still can't be larger than the total. Provisional issuance reasons (`provrsn_*`) are set to false because multi-reason states can record more than one reason per provisional ballot.",
           "required": true
+        },
+        {
+          "name": "first_year",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "First survey year in which this part belongs to this list, or empty when it applies from the start of the series."
+        },
+        {
+          "name": "last_year",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Last survey year in which this part belongs to this list (for example, 2024 for items moved or consolidated in the 2026 EAVS: A10c `confnotc_update` into A10b, removed A11k `confrsn_duplicate`, and A4d automatic registration items moved to A9.5a-f), or empty when still active."
         }
       ]
     }

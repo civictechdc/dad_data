@@ -29,7 +29,10 @@
             "sql": "survey_traded_answers.sql",
             "from": [
               "survey_unmarked_numbers",
-              "survey_answers"
+              "survey_answers",
+              "survey_place_codes",
+              "county_deaths",
+              "county_moves"
             ]
           }
         }

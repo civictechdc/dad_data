@@ -70,7 +70,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "Why the list is here: `parts_of_a_wrong_total`, `parts_above_total`, `zeros_for_parts` or `zero_counted`.",
+          "description": "Why the list is here: `parts_of_a_wrong_total`, `parts_above_total`, `zeros_for_parts`, `zero_counted` or `parts_match_other_total`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 2

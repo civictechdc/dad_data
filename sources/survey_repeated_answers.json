@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Election offices whose answers in one section of the federal election survey are the numbers they gave in an earlier year. `survey_filed_again` finds this for one question in a whole state, this table for all questions of a section in a few offices.",
-    "limitations": "Small offices often give the same small numbers twice by chance, so most rows here are honest answers. Only `filed_again` names those that chance can't explain. Polling places, poll workers and equipment are left out, because they often stay as they are. One small office that repeats a few numbers can't be told from chance."
+    "limitations": "Small offices often give the same small numbers twice by chance, so most rows here are honest answers. Only `filed_again` names those that chance can't explain. Polling places, poll-worker totals/day counts and equipment are left out, because they often stay as they are; poll-worker age brackets are checked under `pworker_age`, excluding states with statutory worker minimums or fixed shares. One small office that repeats a few numbers can't be told from chance."
   },
   "authoritativeDefinitions": [
     {
@@ -29,7 +29,8 @@
             "sql": "survey_repeated_answers.sql",
             "from": [
               "survey_unmarked_numbers",
-              "survey_answers"
+              "survey_answers",
+              "survey_fixed_shares"
             ]
           }
         }

@@ -77,7 +77,10 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
           level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS',
           "State_Abbr" VARCHAR DEFAULT 'AL', "Year" BIGINT DEFAULT 2016);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
-        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id FROM filed;
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id,
+          '01' || lpad(CAST(place + 1 AS VARCHAR), 3, '0') AS county_fips_2022 FROM filed;
+        CREATE TABLE county_deaths (county_fips VARCHAR, "Year" BIGINT, deaths BIGINT);
+        CREATE TABLE county_moves (county_fips VARCHAR, "Year" BIGINT, returns_that_left BIGINT, returns_that_stayed BIGINT);
         CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
         CREATE TABLE survey_zero_pairs AS SELECT * FROM read_csv('{HERE / "survey_zero_pairs.csv"}');
         CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
@@ -90,6 +93,7 @@ def state(change: str = "SELECT 1", mark: str = "SELECT 1") -> duckdb.DuckDBPyCo
         "survey_usual_numbers",
         "survey_unmarked_numbers",
         "survey_ways_of_voting",
+        "survey_fixed_shares",
         *CHECKS,
     ):
         con.execute(f"CREATE TABLE {table} AS {(HERE / f'{table}.sql').read_text()}")
@@ -269,7 +273,7 @@ def test_each_planted_mistake_is_found(mistake, check, wrong):
 def fixed_shares(con: duckdb.DuckDBPyConnection) -> set[tuple]:
     """The pairs of answers that are the same share of each other in nearly every office."""
     con.execute(
-        f"CREATE TABLE survey_fixed_shares AS {(HERE / 'survey_fixed_shares.sql').read_text()}"
+        f"CREATE OR REPLACE TABLE survey_fixed_shares AS {(HERE / 'survey_fixed_shares.sql').read_text()}"
     )
     return {row[:2] for row in wrong_rows(con, "survey_fixed_shares")}
 
@@ -910,3 +914,310 @@ def test_two_large_numbers_are_not_from_an_earlier_survey(offices, questions, wr
     assert wrong_rows(con, "survey_repeated_answers") == []
     rows = wrong_rows(con, "survey_repeated_large_numbers")
     assert {row[3] for row in rows if row[2] == "confnotc"} == wrong
+
+
+# --- Round-19 Ranks 1-4 + 2026 guards + zero-FP real-shock tests ---
+
+
+def test_r19_rank1_part_is_the_total_tight_copy_and_all_mail_guard():
+    # Putnam IN 2012 class: turnout_ed copied from turnout_tot when other parts are 1.5% (>= 20, < 10%).
+    putnam = """UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_tot';
+      UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_ed';
+      UPDATE survey_numbers SET number = 150 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_mail';
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = 2016 AND question IN ('turnout_ev', 'turnout_uocava')"""
+    assert ("part_is_the_total", "turnout_ed") in found(state(putnam), "survey_odd_offices")
+
+    # Cross-section proof when Section F other parts are blank but mail_count + count_tot + prov_countfull >= max(20, 1%).
+    cross_section = """UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_tot';
+      UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_ed';
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = 2016 AND question IN ('turnout_ev', 'turnout_mail', 'turnout_uocava');
+      UPDATE survey_numbers SET number = 120 WHERE place = 30 AND "Year" = 2016 AND question = 'mail_count';
+      UPDATE survey_numbers SET number = 0 WHERE place = 30 AND "Year" = 2016 AND question = 'count_tot'"""
+    assert ("everyone_on_election_day", "turnout_ed") in found(
+        state(cross_section), "survey_odd_offices"
+    )
+    # Below 1% (e.g., 15 < 20 on 10000, or 50 < 100 on 10000) stays quiet when total < 1000.
+    sub_one_pct = """UPDATE survey_numbers SET number = 500 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_tot';
+      UPDATE survey_numbers SET number = 500 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_ed';
+      UPDATE survey_numbers SET number = 10 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_mail';
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = 2016 AND question IN ('turnout_ev', 'turnout_uocava')"""
+    assert ("part_is_the_total", "turnout_ed") not in found(
+        state(sub_one_pct), "survey_odd_offices"
+    )
+
+    # All-mail county: turnout_mail == turnout_tot with turnout_allmail > 0 must NOT trigger part_is_the_total.
+    all_mail = """UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_tot';
+      UPDATE survey_numbers SET number = 10000 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_mail';
+      UPDATE survey_numbers SET number = 250 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_uocava';
+      INSERT INTO survey_numbers VALUES (30, 2016, 'turnout_allmail', '2016|AL|00030|OFFICE 30|1', 10000);
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = 2016 AND question IN ('turnout_ed', 'turnout_ev')"""
+    assert ("part_is_the_total", "turnout_mail") not in found(state(all_mail), "survey_odd_offices")
+
+
+def test_r19_rank1_prov_cross_section_and_compliance_gate():
+    # Compliant state: 39 offices agree turnout_prov == prov_countfull, Simpson & Smith slipped.
+    compliant = """INSERT INTO survey_numbers SELECT place, "Year", 'prov_tot', eavs_row_id, 340 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'prov_countfull', eavs_row_id, 336 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'turnout_prov', eavs_row_id, 336 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      UPDATE survey_numbers SET number = 13 WHERE place = 29 AND "Year" = 2016 AND question = 'prov_tot';
+      UPDATE survey_numbers SET number = 11 WHERE place = 29 AND "Year" = 2016 AND question = 'prov_countfull';
+      UPDATE survey_numbers SET number = 336 WHERE place = 30 AND "Year" = 2016 AND question = 'prov_countfull';
+      UPDATE survey_numbers SET number = 18 WHERE place = 30 AND "Year" = 2016 AND question = 'turnout_prov'"""
+    hits = found(state(compliant), "survey_odd_offices")
+    assert ("above_its_limit", "turnout_prov") in hits
+    assert ("above_its_limit", "prov_countfull") in hits
+
+    # Non-compliant state (most offices report turnout_prov = 0): prov_countfull > turnout_prov stays silent.
+    non_compliant = """INSERT INTO survey_numbers SELECT place, "Year", 'prov_tot', eavs_row_id, 340 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'prov_countfull', eavs_row_id, 336 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'turnout_prov', eavs_row_id, 0 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot'"""
+    assert ("above_its_limit", "prov_countfull") not in found(
+        state(non_compliant), "survey_odd_offices"
+    )
+
+
+def test_r19_rank1_reciprocal_mail_swap():
+    # Monroe/Montgomery class: 3.2x mail_count swap with intact turnout_mail in a compliant state.
+    swap = """UPDATE survey_numbers SET number = turnout.number FROM filed turnout
+        WHERE survey_numbers.eavs_row_id = turnout.eavs_row_id AND turnout.question = 'turnout_mail' AND survey_numbers.question = 'mail_count';
+      UPDATE survey_numbers SET number = 3233 WHERE place IN (10, 11) AND "Year" = 2016 AND question = 'turnout_mail' AND place = 10;
+      UPDATE survey_numbers SET number = 1003 WHERE place = 11 AND "Year" = 2016 AND question = 'turnout_mail';
+      UPDATE survey_numbers SET number = 1003 WHERE place = 10 AND "Year" = 2016 AND question = 'mail_count';
+      UPDATE survey_numbers SET number = 3233 WHERE place = 11 AND "Year" = 2016 AND question = 'mail_count'"""
+    assert ("mail_swap_reciprocal", "mail_count") in found(state(swap), "survey_odd_offices")
+
+
+def test_r19_rank2_per_list_zeros_left_out_and_pworker_age():
+    # TN 2008 class: prov_rej_tot reasons have >= 25% zeros in other cycles; in 2016 zeros become blanks while sibling has >= 1
+    # and sum(non-blank parts) == total in >= 10 offices (>= 50%).
+    setup = """INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej', eavs_row_id, 10 FROM filed WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_id', eavs_row_id, 10 FROM filed WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_nosign', eavs_row_id, CASE WHEN place = 0 THEN 0 ELSE 0 END FROM filed WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'prov_rej_incomplete', eavs_row_id, CASE WHEN place = 0 THEN 1 ELSE 0 END FROM filed WHERE question = 'regist_tot';
+      UPDATE survey_numbers SET number = 11 WHERE place = 0 AND question = 'prov_rej'"""
+    blanked = f"""{setup};
+      DELETE FROM survey_numbers WHERE "Year" = 2016 AND question IN ('prov_rej_nosign', 'prov_rej_incomplete') AND number = 0"""
+    # Need sibling >= 1 in both active columns for 2016.
+    blanked_active = f"""{blanked};
+      INSERT INTO survey_numbers SELECT 1, 2016, 'prov_rej_nosign', '2016|AL|00001|OFFICE 1|1', 1;
+      UPDATE survey_numbers SET number = 11 WHERE place = 1 AND "Year" = 2016 AND question = 'prov_rej'"""
+    assert ("zeros_left_out", "prov_rej.reason") in found(
+        state(blanked_active), "survey_odd_states"
+    )
+    # Isolated 6-county blanking (Rind!) must NOT fire.
+    isolated = f"""{setup};
+      DELETE FROM survey_numbers WHERE "Year" = 2016 AND place IN (1,2,3,4,5,6) AND question = 'prov_rej_nosign'"""
+    assert ("zeros_left_out", "prov_rej.reason") not in found(
+        state(isolated), "survey_odd_states"
+    )
+
+    # ID 2010 class: 3 counties repeat 6-bin pworker age brackets from 2014 in 2016.
+    pw_setup = """INSERT INTO survey_numbers SELECT place, "Year", age.q, eavs_row_id,
+        round((place + 5) * age.w + CASE WHEN "Year" = 2016 AND place IN (10, 11, 12) THEN 0 ELSE ("Year" - 2008) * 3 + age.idx END)
+      FROM filed, (VALUES ('pworker_under18', 1, 1), ('pworker_18to25', 2, 2), ('pworker_26to40', 4, 3),
+        ('pworker_41to60', 6, 4), ('pworker_61to70', 5, 5), ('pworker_over70', 3, 6)) AS age(q, w, idx)
+      WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'precinct_tot', eavs_row_id, 3 + place FROM filed WHERE question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'pworker_tot', eavs_row_id, (3 + place % 5) * (3 + place) + place % 7 FROM filed WHERE question = 'regist_tot'"""
+    # Force 2016 rows 10, 11, 12 to copy 2014 exactly.
+    pw_repeat = f"""{pw_setup};
+      UPDATE survey_numbers SET number = prev.number
+      FROM survey_numbers prev
+      WHERE survey_numbers."Year" = 2016 AND prev."Year" = 2014
+        AND survey_numbers.question = prev.question
+        AND regexp_like(survey_numbers.question, '^pworker_(under18|18to25|26to40|41to60|61to70|over70)$')
+        AND split_part(survey_numbers.eavs_row_id, '|', 3) = split_part(prev.eavs_row_id, '|', 3)
+        AND split_part(survey_numbers.eavs_row_id, '|', 3) IN ('00010', '00011', '00012')"""
+    rows = wrong_rows(state(pw_repeat), "survey_repeated_answers")
+    assert {row[2] for row in rows} == {"pworker_age"}
+    assert {row[3] for row in rows} == {"OFFICE 10", "OFFICE 11", "OFFICE 12"}
+
+    # Statutory worker-minimum state excludes pworker_age from repeated-answer flagging.
+    pw_min = f"""{pw_repeat};
+      UPDATE survey_numbers SET number = 5 * (3 + place) WHERE question = 'pworker_tot' AND "Year" = 2016"""
+    assert wrong_rows(state(pw_min), "survey_repeated_answers") == []
+
+
+def test_r19_rank3_county_deaths_bound_and_reciprocal_swap():
+    # Normal prior cycle, then remov_death jumps to 3.0x two-year deaths -> remov_death_above_deaths.
+    deaths_setup = """INSERT INTO county_deaths SELECT '01' || lpad(CAST(place + 1 AS VARCHAR), 3, '0'), y,
+        CAST(round(number / 2.0) AS BIGINT)
+      FROM filed, (VALUES (2012), (2014), (2016)) AS ys(y)
+      WHERE filed."Year" = y AND filed.question = 'remov_death';
+      UPDATE survey_numbers SET number = round(number * 3.0) WHERE place = 30 AND "Year" = 2016 AND question = 'remov_death';
+      UPDATE survey_numbers SET number = number * 3 WHERE place = 30 AND "Year" = 2016 AND question = 'remov_tot'"""
+    assert ("remov_death_above_deaths", "remov_death") in found(
+        state(deaths_setup), "survey_odd_offices"
+    )
+
+    # Backlog / catch-up purge guard: prior_remov_death < 0.4 * prior_deaths_2yr blocks remov_death_above_deaths.
+    catchup = """INSERT INTO county_deaths SELECT '01' || lpad(CAST(place + 1 AS VARCHAR), 3, '0'), y,
+        CAST(round(number / 2.0) AS BIGINT)
+      FROM filed, (VALUES (2012), (2014), (2016)) AS ys(y)
+      WHERE filed."Year" = y AND filed.question = 'remov_death';
+      UPDATE survey_numbers SET number = round(number * 0.2) WHERE place = 30 AND "Year" = 2014 AND question = 'remov_death';
+      UPDATE survey_numbers SET number = round(number * 3.0) WHERE place = 30 AND "Year" = 2016 AND question = 'remov_death';
+      UPDATE survey_numbers SET number = number * 3 WHERE place = 30 AND "Year" = 2016 AND question = 'remov_tot'"""
+    assert ("remov_death_above_deaths", "remov_death") not in found(
+        state(catchup), "survey_odd_offices"
+    )
+
+    # St. Louis Co/City class: namesake pair > 6 rows apart with reciprocal remov_death swap vs county_deaths.
+    stl = """DELETE FROM survey_numbers WHERE place IN (1, 35);
+      DELETE FROM survey_place_codes WHERE split_part(eavs_row_id, '|', 3) IN ('00001', '00035');
+      INSERT INTO survey_numbers SELECT place, "Year", question,
+        CASE place WHEN 1 THEN replace(eavs_row_id, '|00001|OFFICE 1|', '|29510|ST. LOUIS CITY|')
+                   ELSE replace(eavs_row_id, '|00035|OFFICE 35|', '|29189|ST. LOUIS COUNTY|') END,
+        CASE WHEN place = 1 AND question = 'remov_death' THEN CASE "Year" WHEN 2016 THEN 19046 ELSE 6500 END
+             WHEN place = 1 AND question = 'remov_tot' THEN CASE "Year" WHEN 2016 THEN 59854 ELSE 25000 END
+             WHEN place = 35 AND question = 'remov_death' THEN CASE "Year" WHEN 2016 THEN 5883 ELSE 22000 END
+             WHEN place = 35 AND question = 'remov_tot' THEN CASE "Year" WHEN 2016 THEN 25110 ELSE 60000 END
+             ELSE number END
+      FROM filed WHERE place IN (1, 35);
+      INSERT INTO survey_place_codes SELECT DISTINCT eavs_row_id,
+        CASE WHEN eavs_row_id LIKE '%29510%' THEN '29510' ELSE '29189' END,
+        CASE WHEN eavs_row_id LIKE '%29510%' THEN '29510' ELSE '29189' END
+      FROM survey_numbers WHERE split_part(eavs_row_id, '|', 3) IN ('29510', '29189');
+      INSERT INTO county_deaths VALUES ('29510', 2014, 3250), ('29510', 2016, 3250), ('29189', 2014, 11000), ('29189', 2016, 11000)"""
+    assert ("remov_death_swapped", "remov_death") in found(state(stl), "survey_odd_offices")
+
+
+def test_r19_rank3_traded_answers_anchored_spread_and_demographic_tiebreaker():
+    # Franklin MO 2024 class: remov_death has tight 0.10 spread, remov_moved volatile;
+    # 600 vs 2000 with deaths_2yr = 2400 -> 600/2400 = 0.25 (< 0.30) and 2000/2400 = 0.83 (in [0.45, 1.15]),
+    # miss_death = ln(2000/600)/0.10 = 12.0 >= 10, miss_moved = ln(2000/600)/0.38 = 3.17 >= 3.
+    franklin_anchor = """UPDATE survey_numbers SET number = 2000 WHERE place = 30 AND "Year" <> 2016 AND question = 'remov_death';
+      UPDATE survey_numbers SET number = 600 WHERE place = 30 AND "Year" <> 2016 AND question = 'remov_moved';
+      UPDATE survey_numbers SET number = 600 WHERE place = 30 AND "Year" = 2016 AND question = 'remov_death';
+      UPDATE survey_numbers SET number = 2000 WHERE place = 30 AND "Year" = 2016 AND question = 'remov_moved';
+      UPDATE survey_numbers SET number = round(number * CASE WHEN "Year" IN (2008, 2012, 2020) THEN 1.40 ELSE 0.70 END)
+        WHERE question = 'remov_moved' AND place <> 30;
+      INSERT INTO county_deaths VALUES ('01031', 2016, 1200);
+      INSERT INTO county_moves VALUES ('01031', 2016, 580, 15000)"""
+    assert ("2016|AL|00030|OFFICE 30|1", "remov_death") in found(
+        state(franklin_anchor), "survey_traded_answers"
+    )
+
+
+def test_r19_rank4_state_exact_double_count_and_cross_list_source_sum():
+    # RI 2014 class: mail_trans_tot inflated by trans_tot (+1.5%!) across all offices.
+    ri = """UPDATE survey_numbers SET number = 0 WHERE "Year" = 2016 AND question = 'mail_trans_tot';
+      INSERT INTO survey_numbers SELECT place, 2016, 'mail_unret', eavs_row_id, 10 FROM filed WHERE "Year" = 2016 AND question = 'mail_ret';
+      UPDATE survey_numbers SET number = ret.number + 10 + tr.number
+      FROM filed ret JOIN filed tr ON tr.eavs_row_id = ret.eavs_row_id AND tr.question = 'trans_tot'
+      WHERE survey_numbers.eavs_row_id = ret.eavs_row_id AND ret.question = 'mail_ret'
+        AND survey_numbers."Year" = 2016 AND survey_numbers.question = 'mail_trans_tot'"""
+    assert ("state_exact_double_count", "mail_trans_tot_minus_parts_eq_trans_tot") in found(
+        state(ri), "survey_odd_states"
+    )
+
+    # Oswego NY 2020 class: reg_valid and reg_dup swapped while regnew_* source sum still equals reg_dup!
+    oswego = """UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'reg_valid')
+        - (SELECT number FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'regnew_mail')
+        WHERE place = 30 AND "Year" = 2016 AND question = 'regnew_dmv';
+      UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'reg_dup')
+        WHERE place = 30 AND "Year" = 2016 AND question = 'reg_valid';
+      UPDATE survey_numbers SET number = (SELECT number FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'reg_valid')
+        WHERE place = 30 AND "Year" = 2016 AND question = 'reg_dup'"""
+    assert ("parts_match_other_total", "reg_valid") in found(state(oswego), "survey_broken_lists")
+
+    # Rind: sourceless single-county swap (no regnew_*) must NOT trigger parts_match_other_total.
+    sourceless = f"""{oswego}; DELETE FROM survey_numbers WHERE place = 30 AND "Year" = 2016 AND question LIKE 'regnew_%'"""
+    assert ("parts_match_other_total", "reg_valid") not in found(
+        state(sourceless), "survey_broken_lists"
+    )
+
+
+def test_r19_2026_guards_and_zero_fp_real_shocks():
+    # Multi-reason provisional state: sum(provrsn_*) > prov_tot is permitted (adds_up=false),
+    # while a single provrsn_* > prov_tot still flags above_its_limit.
+    multi_reason = """INSERT INTO survey_numbers SELECT place, "Year", 'prov_tot', eavs_row_id, 100 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'provrsn_notonlist', eavs_row_id, 80 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'provrsn_noproperid', eavs_row_id, 80 FROM filed WHERE "Year" = 2016 AND question = 'regist_tot'"""
+    assert found(state(multi_reason), "survey_broken_lists") == set()
+    assert found(state(multi_reason), "survey_odd_offices") == set()
+
+    # mail_cure_* bounds: mail_cure_count + mail_cure_rej > mail_cure_tot triggers above_its_limit.
+    cure_bad = """INSERT INTO survey_numbers SELECT place, "Year", 'mail_cure_tot', eavs_row_id, 100 FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'mail_cure_count', eavs_row_id, 90 FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'mail_cure_rej', eavs_row_id, 90 FROM filed WHERE place = 30 AND "Year" = 2016 AND question = 'regist_tot'"""
+    assert ("above_its_limit", "mail_cure_rej") in found(state(cure_bad), "survey_odd_offices")
+
+    # 2026 year-scoping: confnotc_update has last_year=2024 so 2026 rows skip it cleanly.
+    with (HERE / "survey_lists.csv").open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    by_q = {(r["total"], r["list"], r["question"]): r for r in rows}
+    assert by_q[("confnotc_tot", "answer", "confnotc_update")]["last_year"] == "2024"
+    assert by_q[("confnotc_tot", "reason", "confrsn_duplicate")]["last_year"] == "2024"
+    assert by_q[("reg_tot", "source", "regtot_automatic")]["last_year"] == "2024"
+    assert by_q[("prov_tot", "reason", "provrsn_notonlist")]["adds_up"] == "false"
+
+    # Zero-FP real shocks: (a) 2020 COVID 2.5x mail surge across all offices stays clean;
+    covid = """UPDATE survey_numbers SET number = round(survey_numbers.number * 2.5) WHERE "Year" = 2020 AND question IN ('mail_trans_tot', 'mail_ret', 'mail_count', 'turnout_mail');
+      UPDATE survey_numbers SET number = greatest(1, survey_numbers.number - round(1.5 * mail.number))
+      FROM filed mail WHERE survey_numbers.eavs_row_id = mail.eavs_row_id AND survey_numbers."Year" = 2020 AND mail.question = 'turnout_mail' AND survey_numbers.question = 'turnout_ed'"""
+    assert [wrong_rows(state(covid), c) for c in CHECKS] == [[]] * len(CHECKS)
+
+    # Zero-FP real shock: (b) MI 2022-2024 recoding (reg_dup rises 3x above reg_valid across state in 2020+2022)
+    # with consistent source sums stays clean.
+    mi_recode = """UPDATE survey_numbers SET number = number * 3 WHERE "Year" IN (2020, 2022) AND question = 'reg_dup';
+      UPDATE survey_numbers SET number = round(number / 3) WHERE "Year" IN (2020, 2022) AND question IN ('reg_valid', 'regnew_dmv', 'regnew_mail')"""
+    assert found(state(mi_recode), "survey_broken_lists") == set()
+    assert found(state(mi_recode), "survey_traded_answers") == set()
+
+
+def test_r19_rank3_survey_traded_rows_namesake_outlier_and_staggered_guard():
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below old 5-item threshold!)
+    # and make Greenville (idx 12) and Marion (idx 28) 16 rows apart, plus St. Louis City/County namesake pair.
+    con.execute("""
+        CREATE TABLE offices AS
+          SELECT place,
+            CASE place WHEN 1 THEN 220000 WHEN 2 THEN 700000 WHEN 12 THEN 300000 WHEN 28 THEN 20000
+              ELSE round(exp(8 + place * place * 7 % 29 / 10.0)) END AS voters,
+            CASE place WHEN 1 THEN '29510' WHEN 2 THEN '29189' ELSE lpad(CAST(place * 3 + 1 AS VARCHAR), 5, '0') END AS by_code,
+            CASE place WHEN 1 THEN 'ST. LOUIS CITY' WHEN 2 THEN 'ST. LOUIS COUNTY'
+              WHEN 12 THEN 'GREENVILLE COUNTY' WHEN 28 THEN 'MARION COUNTY'
+              WHEN 13 THEN 'HALIFAX COUNTY' WHEN 14 THEN 'HENRY COUNTY' WHEN 15 THEN 'HORRY COUNTY'
+              WHEN 16 THEN 'ISLAND COUNTY' WHEN 17 THEN 'JACKSON COUNTY' WHEN 18 THEN 'JASPER COUNTY'
+              WHEN 19 THEN 'KANSAS COUNTY' WHEN 20 THEN 'LAKE COUNTY'
+              ELSE 'OFFICE ' || lpad(CAST(place AS VARCHAR), 2, '0') END AS office_name
+          FROM range(40) AS list (place);
+        CREATE TABLE survey_numbers AS
+          SELECT concat_ws('|', y, 'MO', by_code, office_name, '1') AS eavs_row_id,
+            q.question, y AS "Year", place, by_code,
+            round(voters * q.w * (1 + (place * 13 + y) % 9 / 100.0)) AS number
+          FROM offices, (VALUES (2008),(2010),(2012),(2014),(2016),(2018),(2020),(2022)) AS ys(y),
+            (VALUES ('regist_tot', 1.0), ('confnotc_tot', 0.25), ('confnotc_nochange', 0.08),
+              ('confrsn_undeliv', 0.12), ('confrsn_moved', 0.05)) AS q(question, w);
+        CREATE TABLE as_filed AS SELECT * FROM survey_numbers;
+        -- Swap notices between St. Louis City (1) and St. Louis County (2) AND between Greenville (12) and Marion (28) in 2020.
+        UPDATE survey_numbers SET number = other.number FROM as_filed other
+          WHERE survey_numbers."Year" = 2020 AND other."Year" = 2020
+            AND survey_numbers.question = other.question
+            AND survey_numbers.question LIKE 'conf%'
+            AND ((survey_numbers.place = 1 AND other.place = 2) OR (survey_numbers.place = 2 AND other.place = 1)
+              OR (survey_numbers.place = 12 AND other.place = 28) OR (survey_numbers.place = 28 AND other.place = 12));
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
+        CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_usual_numbers AS """ + (HERE / "survey_usual_numbers.sql").read_text())
+    con.execute(f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
+    con.execute(f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+    rows = wrong_rows(con, "survey_traded_rows")
+    pairs = {(tuple(sorted([r[0].split("|")[3], r[1].split("|")[3]])), r[2], r[6]) for r in rows}
+    assert (("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "namesake") in pairs or (
+        ("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "near"
+    ) in pairs
+    assert (("GREENVILLE COUNTY", "MARION COUNTY"), "notices", "outlier") in pairs
+
+    # Staggered-notice state (> 10% swing > 5x): notices namesake/outlier tiers stay silent!
+    con.execute("""
+        UPDATE survey_numbers SET number = round(number * 6)
+        WHERE "Year" = 2020 AND question = 'confnotc_tot' AND place IN (5,6,7,8,9,10)""")
+    con.execute(f"CREATE OR REPLACE TABLE survey_usual_numbers AS {(HERE / 'survey_usual_numbers.sql').read_text()}")
+    con.execute(f"CREATE OR REPLACE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
+    con.execute(f"CREATE OR REPLACE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+    staggered = wrong_rows(con, "survey_traded_rows")
+    assert all(r[6] != "outlier" and r[6] != "namesake" for r in staggered)

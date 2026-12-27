@@ -16,23 +16,23 @@
       "name": "survey_traded_rows",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_traded_rows.sql", "from": ["survey_usual_numbers", "survey_place_codes", "survey_answers"]}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_traded_rows.sql", "from": ["survey_usual_numbers", "survey_unmarked_numbers", "survey_place_codes", "survey_answers"]}}],
       "quality": [
         {
           "id": "offices_have_not_traded",
           "description": "No two offices have numbers that fit each other's other years so much better than their own that it can't be chance, over all questions, in one section, or in one question about voters or ballots.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit FROM ${object} WHERE NOT answered AND (by_one_question OR least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END)) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit, pair_kind FROM ${object} WHERE NOT answered AND (by_one_question OR (pair_kind = 'near' AND least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END) OR (pair_kind = 'namesake' AND least(fit, other_fit) >= 3.5) OR (pair_kind = 'outlier' AND least(fit, other_fit) >= 6.0))) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         }
       ],
       "properties": [
         {"name": "eavs_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "One answer to the survey: one office in one year.", "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "other_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office whose numbers it seems to have.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
-        {"name": "section", "logicalType": "string", "physicalType": "Utf8", "description": "The part of the survey, as its questions' names begin, `polling` for polling places, precincts, poll workers and drop boxes together, or `all`.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
+        {"name": "section", "logicalType": "string", "physicalType": "Utf8", "description": "The part of the survey, with `confnotc`/`confrsn` unified as `notices`, overseas items as `overseas`, registration items as `reg`, `polling` for polling places, precincts, poll workers and drop boxes together, or `all`.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
         {"name": "questions", "logicalType": "integer", "physicalType": "Int64", "description": "How many questions were compared.", "required": true},
-        {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other office's numbers fit this one, over all the questions compared. Chance stays near 0. Over all questions, 3.5 is more than it ever gave. In one section, 5 is: pairs of offices 13 to 18 lines apart, which nobody would mix up, never reached it. For `polling` it is 4: these answers change little, and honest pairs reach 3.4 at most.", "required": true},
+        {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other office's numbers fit this one, over all the questions compared. Chance stays near 0. Over all questions, 3.5 is more than it ever gave. In one section, 5 is for nearby pairs, 3.5 for namesake city/county pairs with >= 2.5x size gap, and 6.0 for any-distance +/-4x outlier pairs. For `polling` it is 4: these answers change little, and honest pairs reach 3.4 at most.", "required": true},
         {"name": "other_fit", "logicalType": "number", "physicalType": "Float64", "description": "The same for this office's numbers on the other one's row.", "required": true},
         {
           "name": "by_one_question",
@@ -41,7 +41,8 @@
           "description": "Whether registered voters, active voters or ballots alone prove it: each office's number is four times closer to the other one's usual number than to its own, and the rest of the section fits the trade.",
           "required": true
         },
-        {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why.", "required": true}
+        {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why.", "required": true},
+        {"name": "pair_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Which pair tier produced the comparison: `near` (within 6 rows), `namesake` (independent city and same-name county), or `outlier` (any-distance +/-4x section outliers).", "required": true}
       ]
     }
   ]

@@ -30,7 +30,8 @@
             "from": [
               "survey_unmarked_numbers",
               "survey_answers",
-              "survey_limits"
+              "survey_limits",
+              "survey_lists"
             ]
           }
         }
@@ -58,7 +59,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "`zeros_left_out`, `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others`, `above_its_limit` (a tenth more in all than another answer allows, or a fiftieth more and in half of the offices), `sent_without_unreturned` (as many ballots sent as came back, next to ballots that never came back, in half of the offices), `total_without_inactive` (registered voters without the inactive ones, in a third of the offices or more), `country_far_from_other_years` (a question of the whole country, `US`, at more than 20 times its usual size) or `poll_workers_worked_out`.",
+          "description": "`zeros_left_out` (for `all` or one additive `total.list` with active sibling columns, >= 3 other cycles at >= 25% zero-rate, and >= 10 / 50% exact-sum offices forcing blank cells to zero), `state_exact_double_count` (`|A - B - C| <= 1` on `C >= 5` across >= 5 and >= 50% of eligible offices), `overseas_voters_of_another_year`, `filed_again`, `in_thousands`, `same_as_another_question` (in at least 19 of 20 offices, and in hardly any other state or year), `sources_far_from_total`, `rejected_include_others`, `above_its_limit` (a tenth more in all than another answer allows, or a fiftieth more and in half of the offices), `sent_without_unreturned` (as many ballots sent as came back, next to ballots that never came back, in half of the offices), `total_without_inactive` (registered voters without the inactive ones, in a third of the offices or more), `country_far_from_other_years` (a question of the whole country, `US`, at more than 20 times its usual size) or `poll_workers_worked_out`.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 1

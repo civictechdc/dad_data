@@ -2,7 +2,7 @@
 -- A part that the office left blank can explain a total above the others: `part_is_blank` says so.
 -- Many offices file the voters of all-mail elections as mail voters too. There the sum may leave them out.
 WITH questions AS (
-  SELECT total, list AS parts, question FROM survey_lists WHERE adds_up
+  SELECT total, list AS parts, question, first_year, last_year FROM survey_lists WHERE adds_up
 ),
 added AS (
   SELECT total.eavs_row_id, split_part(total.eavs_row_id, '|', 1) AS "Year", split_part(total.eavs_row_id, '|', 2) AS "State_Abbr",
@@ -11,6 +11,8 @@ added AS (
       THEN sum(CASE WHEN part.question <> 'turnout_allmail' THEN part.number ELSE 0 END) ELSE sum(part.number) END AS parts_added
   FROM questions JOIN survey_numbers part ON part.question = questions.question
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = questions.total
+  WHERE (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
   GROUP BY total.eavs_row_id, questions.total, questions.parts, total.number
 ),
 -- The state gives a part where at least one in ten offices has a number above 0.
