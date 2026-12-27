@@ -6,7 +6,7 @@
   "name": "Totals that wrong survey counts are part of",
   "status": "active",
   "description": {
-    "purpose": "How much of each state's and county's total in the federal election survey comes from offices whose own count is known to be wrong, and how much is missing where they filed too little. Its rule stops the build when that is a large part, and the total is still shown.",
+    "purpose": "How much of each state's and county's total in the federal election survey comes from offices whose own count is known to be wrong, and how much is missing where they filed too little. A number on another office's row counts as wrong for the county, unless both offices lie in it. Its rule stops the build when that is a large part, and the total is still shown.",
     "limitations": "An office's usual number comes from its other surveys. Where it has fewer than two others, nothing counts as missing."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],

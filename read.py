@@ -43,7 +43,7 @@ PRIVATE = re.compile(
 )
 CONTRACTS = Path(__file__).parent / "sources"
 PAGE = 50_000
-RETRY_WAITS = (5, 30)  # seconds
+RETRY_WAITS = (5, 30, 120)  # seconds
 GZIP = b"\x1f\x8b"
 
 
