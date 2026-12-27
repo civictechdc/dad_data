@@ -57,6 +57,7 @@ from r2_silver_intake.intake.oracle import (
     KNOWN_ENCRYPTED_ARCHIVE_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
+    KNOWN_OPAQUE_UUID_ENR_KEYS,
     RemapDirective,
     check_geo_state_consistency,
     lookup_known_encrypted_archive_entry,
@@ -2298,6 +2299,7 @@ def _inspect_one_parquet(
             if not (
                 rk not in hard_blocked_extra_keys
                 and lookup_known_mirror_entry(rk, KNOWN_DUPLICATE_MIRROR_KEYS) is None
+                and lookup_known_mirror_entry(rk, KNOWN_OPAQUE_UUID_ENR_KEYS) is None
                 and lookup_known_encrypted_archive_entry(rk) is None
                 and (
                     _verified_s1_remap_directive(rk, receipt, overrides) is not None
@@ -2466,6 +2468,7 @@ def audit_silver_directory(
             set(KNOWN_MISLABELED_MIRROR_KEYS)
             | set(KNOWN_DUPLICATE_MIRROR_KEYS)
             | set(KNOWN_ENCRYPTED_ARCHIVE_KEYS)
+            | set(KNOWN_OPAQUE_UUID_ENR_KEYS)
             | set(KNOWN_MANUAL_REVIEW_GATES)
             | set(extra_quarantine_map.keys())
         )
@@ -2480,6 +2483,7 @@ def audit_silver_directory(
             set(KNOWN_MISLABELED_MIRROR_KEYS)
             | set(KNOWN_DUPLICATE_MIRROR_KEYS)
             | set(KNOWN_ENCRYPTED_ARCHIVE_KEYS)
+            | set(KNOWN_OPAQUE_UUID_ENR_KEYS)
             | {
                 rk
                 for rk, verdict in extra_quarantine_map.items()

@@ -786,12 +786,16 @@ def _merge_live_catalog_entries(
                 carried.append(ark)
                 if _needs_live_receipt_hydration(copied_art):
                     hydrate_targets.append((str(fam), ark, copied_art))
-            if (
-                fam in target_map
-                and "pipeline_stats" not in target_map[fam]
-                and live_f.get("pipeline_stats")
-            ):
-                target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+            if fam in target_map:
+                if "pipeline_stats" not in target_map[fam] and live_f.get("pipeline_stats"):
+                    target_map[fam]["pipeline_stats"] = live_f["pipeline_stats"]
+                live_runners = live_f.get("pipeline_stats_by_runner")
+                if isinstance(live_runners, Mapping) and live_runners:
+                    merged_runners = dict(live_runners)
+                    existing_runners = target_map[fam].get("pipeline_stats_by_runner")
+                    if isinstance(existing_runners, Mapping):
+                        merged_runners.update(existing_runners)
+                    target_map[fam]["pipeline_stats_by_runner"] = merged_runners
 
     if hydrate_targets and client is not None and hasattr(client, "stream_verify_object"):
 
@@ -2114,6 +2118,11 @@ def build_final_silver_catalog(
             derived_bytes += int(sz)
 
     for fam, winfo in wave_meta.items():
+        if fam == "sqlite":
+            if "tabular" in families:
+                runners = families["tabular"].setdefault("pipeline_stats_by_runner", {})
+                runners["sqlite"] = winfo
+            continue
         target = "pdf_reports" if fam == "pdf_report" else fam
         if target in families:
             families[target]["pipeline_stats"] = winfo

@@ -1275,3 +1275,329 @@ def test_ev_state_named_county_guard_excel_and_bom_parity(tmp_path: Path) -> Non
     ).to_parquet(root / "cvr_canonical" / "pn_hdr.parquet", index=False)
     rep = audit_silver_directory(root, require_documented_provenance=False, workers=1)
     assert any(f["gate"] == "cvr_repeated_header_row_leak" for f in rep["p0_failures"])
+
+
+def test_w2a_ar_opaque_uuid_enr_quarantined_and_named_kept(tmp_path: Path) -> None:
+    from r2_silver_intake.intake.oracle import (
+        KNOWN_OPAQUE_UUID_ENR_KEYS,
+        MirrorFileInput,
+        evaluate_mirror_batch,
+        lookup_mirror_quarantine_or_remap,
+    )
+    from r2_silver_intake.intake.registry import route_probe_record
+    from r2_silver_intake.intake.writers import stamp_parquet_receipt
+
+    assert len(KNOWN_OPAQUE_UUID_ENR_KEYS) == 9
+    sample_opaque_key = (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260106_232c8b44_2026_january_special_election_FullDataFile.json.gz"
+    )
+    assert sample_opaque_key in KNOWN_OPAQUE_UUID_ENR_KEYS
+
+    for rk in KNOWN_OPAQUE_UUID_ENR_KEYS:
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        assert q_entry is not None
+        assert q_entry[0] == "OPAQUE_UUID_ENR"
+        assert remap_dir is None
+        route = route_probe_record(
+            {
+                "r2_key": rk,
+                "detected_format": "json",
+                "vendor_hint": "tally_enr_json",
+                "quarantine_reason": q_entry[0],
+            }
+        )
+        assert route == "quarantine_mislabel"
+
+    for apply_remaps in (False, True):
+        verdicts = evaluate_mirror_batch(
+            [MirrorFileInput(r2_key=sample_opaque_key, state_folder="AR", expected_year="2026")],
+            apply_remap_overrides=apply_remaps,
+        )
+        assert len(verdicts) == 1
+        assert verdicts[0].verdict == "OPAQUE_UUID_ENR"
+        assert verdicts[0].admissible_for_l1 is False
+
+    # Named 2026 AR files must NOT be quarantined.
+    for named_key in (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20261215_61533870_2026_special_general_election_senate_18_FullDataFile.json.gz",
+        "raw/fetched-tier-bc/tier17_github_tally_ncs3/ar_tally_enr/"
+        "ar_2026g_tally_FullDataFile.json.gz",
+    ):
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(named_key)
+        assert q_entry is None
+        assert remap_dir is None
+        assert (
+            route_probe_record(
+                {
+                    "r2_key": named_key,
+                    "detected_format": "json",
+                    "vendor_hint": "enhancedvoting_json",
+                    "quarantine_reason": "",
+                }
+            )
+            == "json_enr"
+        )
+
+    # Defense-in-depth: parse_tally_enr_json emits 0 rows on opaque UUID-only payload.
+    opaque_payload = {
+        "ElectionData": {"ElectionID": "232c8b44-41a9-48d0-99bd-68eeb1bd6692", "IsOfficial": True},
+        "TurnoutData": {"RegisteredVoters": 37301, "TotalBallotsCast": 4421},
+        "ContestData": [
+            {
+                "ContestID": "b68ee089-b49f-4856-9da7-6687cc0e0159",
+                "TotalVotes": 1434,
+                "Choices": [
+                    {
+                        "ChoiceID": "9925352a-9a50-4e2d-b34a-9b64b4d6b735",
+                        "PartyID": "4c1a540e-cfe4-4ba0-8435-1dd7c3eeb1e6",
+                        "TotalVotes": 1434,
+                    }
+                ],
+            }
+        ],
+    }
+    assert parse_tally_enr_json(opaque_payload, source_r2_key=sample_opaque_key).empty
+
+    # Gate 2 audit catches leaked opaque-UUID AR key as P0.
+    root = tmp_path / "audit_ar_uuid"
+    (root / "enr").mkdir(parents=True)
+    pq_path = root / "enr" / "ar_leak.parquet"
+    pd.DataFrame(
+        [
+            {
+                "vendor": "tally_enr_json",
+                "source_r2_key": sample_opaque_key,
+                "source_sha256": "a" * 64,
+                "source_trust": "official_or_primary",
+                "election_name": "",
+                "election_date": "",
+                "state_abbr": "AR",
+                "jurisdiction_name": "",
+                "precinct_name": "",
+                "contest_id": "b68ee089",
+                "contest_name": "b68ee089",
+                "contest_type": "",
+                "vote_for": 1,
+                "choice_id": "9925352a",
+                "choice_name": "9925352a",
+                "party": "",
+                "vote_type": "Total",
+                "votes": 1434,
+                "precincts_participating": 10,
+                "precincts_reported": 10,
+                "vendor_total_votes": 1434,
+                "is_virtual_precinct": False,
+                "jurisdiction_level": "statewide",
+                "is_summary": False,
+            }
+        ]
+    ).to_parquet(pq_path, index=False)
+    stamp_parquet_receipt(
+        pq_path,
+        source_urls=[f"r2://dad-spicygov-raw/{sample_opaque_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256={sample_opaque_key: "a" * 64},
+        visibility="public",
+        parser_version="test@1",
+        adapter_id="tally_enr_json",
+        silver_r2_key="silver/v1/enr/ar_leak.parquet",
+    )
+    rep = audit_silver_directory(root, require_documented_provenance=False, workers=1)
+    assert any(f["gate"] == "mislabel_or_manual_quarantine_leak" for f in rep["p0_failures"])
+
+
+def test_w2a_sqlite_wave_meta_preserved_in_catalog_and_merge_live(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from r2_silver_intake.intake.writers import stamp_parquet_receipt
+
+    for var in ("DAD_RAW_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID"):
+        monkeypatch.delenv(var, raising=False)
+
+    silver_root = tmp_path / "silver_v1"
+    (silver_root / "tabular").mkdir(parents=True)
+    pq_path = silver_root / "tabular" / "sqlite_tbl.parquet"
+    pd.DataFrame({"county": ["Ada"], "votes": ["10"]}).to_parquet(pq_path, index=False)
+    stamp_parquet_receipt(
+        pq_path,
+        source_urls=["r2://dad-spicygov-raw/raw/db/sample.sqlite"],
+        entity_grain="voter_aggregate",
+        raw_sha256={"raw/db/sample.sqlite": "b" * 64},
+        visibility="public",
+        parser_version="sqlite@2.0.0",
+        adapter_id="sqlite",
+        silver_r2_key="silver/v1/tabular/sqlite_tbl.parquet",
+    )
+
+    sc_path = tmp_path / "sc.parquet"
+    pd.DataFrame(
+        [
+            {
+                c: (
+                    "raw/db/sample.sqlite"
+                    if c == "r2_key"
+                    else (
+                        "b" * 64
+                        if c == "sha256"
+                        else (
+                            "sqlite"
+                            if c in ("detected_format", "route")
+                            else (
+                                "[]"
+                                if c in ("columns_json", "pii_columns_json")
+                                else (
+                                    0
+                                    if c
+                                    in (
+                                        "stored_bytes",
+                                        "raw_bytes",
+                                        "header_row_index",
+                                        "header_row_span",
+                                        "col_count",
+                                    )
+                                    else (False if c == "has_bom" else "")
+                                )
+                            )
+                        )
+                    )
+                )
+                for c in SCHEMA_CATALOG_COLUMNS
+            }
+        ]
+    ).to_parquet(sc_path, index=False)
+
+    wave_cat = tmp_path / "wave_cat.json"
+    wave_cat.write_text(
+        json.dumps(
+            {
+                "families": {
+                    "tabular": {"candidates": 5, "processed_files": 5, "artifacts": []},
+                    "sqlite": {
+                        "candidates": 2,
+                        "processed_files": 1,
+                        "skipped_files": 1,
+                        "pii_blocked_tables": ["voters"],
+                        "artifacts": [],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    built = build_final_silver_catalog(
+        silver_root,
+        schema_catalog_path=sc_path,
+        audit_receipt={
+            "verdict": "PASS",
+            "parquets_audited": 1,
+            "p0_failure_count": 0,
+            "p1_warning_count": 0,
+        },
+        wave_catalogs=[wave_cat],
+    )
+    assert "sqlite" not in built["families"]
+    assert built["families"]["tabular"]["pipeline_stats"]["processed_files"] == 5
+    assert (
+        built["families"]["tabular"]["pipeline_stats_by_runner"]["sqlite"]["processed_files"] == 1
+    )
+    assert built["families"]["tabular"]["pipeline_stats_by_runner"]["sqlite"][
+        "pii_blocked_tables"
+    ] == ["voters"]
+
+    # Also verify sqlite-only wave catalog preserves runner stats without overwriting tabular.
+    sqlite_only_cat = tmp_path / "sqlite_only.json"
+    sqlite_only_cat.write_text(
+        json.dumps(
+            {
+                "families": {
+                    "sqlite": {"candidates": 3, "processed_files": 2, "artifacts": []},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    built_sq = build_final_silver_catalog(
+        silver_root,
+        schema_catalog_path=sc_path,
+        audit_receipt={
+            "verdict": "PASS",
+            "parquets_audited": 1,
+            "p0_failure_count": 0,
+            "p1_warning_count": 0,
+        },
+        wave_catalogs=[sqlite_only_cat],
+    )
+    assert "pipeline_stats" not in built_sq["families"]["tabular"]
+    assert (
+        built_sq["families"]["tabular"]["pipeline_stats_by_runner"]["sqlite"]["processed_files"]
+        == 2
+    )
+
+    # Verify --merge-live merges pipeline_stats_by_runner cleanly (preserving untouched runners
+    # while overriding staged runner keys).
+    from r2_silver_intake.cli.publish_silver_release import _merge_live_catalog_entries
+
+    live_cat = {
+        "families": {
+            "tabular": {
+                "parquet_count": 0,
+                "row_count": 0,
+                "parquet_bytes": 0,
+                "pipeline_stats": {"processed_files": 99},
+                "pipeline_stats_by_runner": {
+                    "sqlite": {"processed_files": 1},
+                    "other_runner": {"processed_files": 7},
+                },
+                "artifacts": [],
+            }
+        },
+        "derived_families": {},
+    }
+    _merge_live_catalog_entries(
+        built_sq,
+        live_catalog=live_cat,
+        existing_objects={},
+        staged_keys={"silver/v1/tabular/sqlite_tbl.parquet"},
+        staged_base_keys={"silver/v1/tabular/sqlite_tbl.parquet"},
+        explicit_prune_keys=set(),
+    )
+    assert built_sq["families"]["tabular"]["pipeline_stats"] == {"processed_files": 99}
+    assert built_sq["families"]["tabular"]["pipeline_stats_by_runner"] == {
+        "sqlite": {"candidates": 3, "processed_files": 2},
+        "other_runner": {"processed_files": 7},
+    }
+
+
+def test_parse_cvr_zip_skips_dominion_manifest_csv_sidecars(tmp_path: Path) -> None:
+    import zipfile
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_cvr_zip
+
+    zpath = tmp_path / "ca_alameda_2024_cvr_manifests.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr(
+            "Alameda County CVR manifests/csv/PrecinctPortionManifest.csv",
+            "Description,Id,ExternalId,DistrictId\nPCT 1102,1,1102,193\nPCT 2160,2,2160,203\n",
+        )
+        zf.writestr(
+            "Alameda County CVR manifests/csv/CandidateManifest.csv",
+            "Description,Id,ContestId,PartyId\nAlice,10,1,1\n",
+        )
+        zf.writestr(
+            "Alameda County CVR manifests/csv/Configuration.csv",
+            "Key,Value\nIncludeTabulatorFilter,1\nSplitFilesPerBatch,1\n",
+        )
+    df = parse_cvr_zip(
+        zpath,
+        source_r2_key="raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_alameda_2024_cvr_manifests.zip",
+        source_sha256="c" * 64,
+        state_abbr="CA",
+        county_or_jurisdiction="Alameda",
+        cycle=2024,
+        source_trust="official_or_primary",
+    )
+    assert df.empty
+    assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
