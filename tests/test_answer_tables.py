@@ -862,3 +862,52 @@ def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
     for name in ("jurisdictions", "state_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(wrong).fetchall() == [(True,)]
+
+
+def test_a_district_rate_is_the_same_in_every_order_of_its_counties():
+    """A sum of doubles changes its last digits with the order they are added in, and with them the file's checksum."""
+    questions = ("mail_ret", "mail_rej_tot", "prov_tot", "prov_rej", "remov_tot")
+    columns = ", ".join(
+        f"{c} DOUBLE" for c in answers.SOURCES["timeseries"]["columns"] if c.endswith("_tot")
+    )
+    found = set()
+    for order in ("ASC", "DESC"):
+        con = duckdb.connect(config={"threads": 1})
+        con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+        add_functions(con, "unless", "steady", "code")
+        con.execute(f"""
+            CREATE TABLE counties AS SELECT 2024 AS "Year", lpad(c::VARCHAR, 5, '0') AS county_fips_2022, c / 97 AS share,
+                1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
+              FROM range(1, 90) AS list (c) ORDER BY c {order};
+            CREATE TABLE county_totals AS FROM counties;
+            CREATE TABLE county_districts AS SELECT 119 AS congress, '0101' AS cd_geoid, 'AL' AS "State_Abbr", county_fips_2022 AS county,
+              'block_vap_2020' AS weight_basis, share, 100.0 AS weight, true AS is_split, false AS is_whole_state FROM counties;
+            CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
+            CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE,
+              is_split BOOLEAN, is_small BOOLEAN);
+            CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN);
+            CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, {columns}, mail_ret DOUBLE, prov_rej DOUBLE)""")
+        kinds = {"number": "DOUBLE", "year": "BIGINT"}
+        names = {
+            c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
+        }
+        names |= {
+            "canonical_geo_id": "VARCHAR",
+            "geo_resolution": "VARCHAR",
+            "wrong_row": "VARCHAR",
+        }
+        con.execute(
+            f"CREATE TABLE jurisdictions ({', '.join(f'{c!r} {k}' for c, k in names.items())})".replace(
+                "'", '"'
+            )
+        )
+        con.execute('INSERT INTO jurisdictions ("Year") VALUES (2024)')
+        [turnout] = con.sql(f"""
+            SELECT cd_metric_weighted_est, cd_denom_weighted_est, cd_metric_lower, cd_metric_upper, answered_people_share
+            FROM ({duck_sql("district_rates").replace("LEFT ANTI JOIN", "ANTI JOIN").replace("* EXCEPT", "* EXCLUDE")})
+            WHERE metric_name = 'turnout_rate_registered'""").fetchall()
+        found.add(turnout)
+    assert len(found) == 1
+    assert turnout[0] == pytest.approx(
+        sum((500 + 3 * c) * c for c in range(1, 90)) / sum((1000 + 7 * c) * c for c in range(1, 90))
+    )

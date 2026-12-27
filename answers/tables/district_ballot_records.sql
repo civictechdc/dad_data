@@ -31,12 +31,13 @@ WITH choices AS (
   FROM parts p
   JOIN choices c ON c.choice = 1 AND c."Year" = p."Year" AND c."State_Abbr" = p."State_Abbr" AND c.congress = p.congress
 ), summed AS (
+  -- Shares are added up as decimals, because a sum of doubles changes its last digits with the order they are added in.
   SELECT "Year", congress, cd_geoid, "State_Abbr", 'cvr_forensics_only' AS metric_name, 'cvr_only' AS aggregation_mode, min(first_list) AS first_list,
          first_value(grain ORDER BY list) AS grain, first_value(weight_basis ORDER BY list) AS weight_basis, max(CASE WHEN list > 1 THEN 1 ELSE 0 END) AS has_direct,
          count(*) FILTER (WHERE list = 1) AS counties, sum(weight) FILTER (WHERE list = 1) AS weight, sum(CASE WHEN is_split THEN 0.0 ELSE weight END) FILTER (WHERE list = 1) AS unsplit_weight,
-         sum(share * ballots) AS ballots, unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(share * under)) AS under,
-         unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, sum(share * over)) AS over,
-         sum(share * residual) AS residual, sum(share * ranked_ballots) AS ranked_ballots, sum(share * exhausted) AS exhausted,
+         CAST(sum(CAST(share * ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ballots, unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, CAST(sum(CAST(share * under AS DECIMAL(28, 12))) AS DOUBLE)) AS under,
+         unless(bool_or(share * residual > 0 AND (under IS NULL OR over IS NULL)) IS TRUE, CAST(sum(CAST(share * over AS DECIMAL(28, 12))) AS DOUBLE)) AS over,
+         CAST(sum(CAST(share * residual AS DECIMAL(28, 12))) AS DOUBLE) AS residual, CAST(sum(CAST(share * ranked_ballots AS DECIMAL(28, 12))) AS DOUBLE) AS ranked_ballots, CAST(sum(CAST(share * exhausted AS DECIMAL(28, 12))) AS DOUBLE) AS exhausted,
          array_sort(array_distinct(flatten(array_agg(sources)))) AS sources
   FROM chosen
   WHERE list < 3 OR first_list = 3
