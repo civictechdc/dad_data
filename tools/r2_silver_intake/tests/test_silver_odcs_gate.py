@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
-import subprocess
 
 from ddk.odcs_sql_runner import compile_contract_quality_counters
 import duckdb
@@ -577,14 +576,16 @@ def test_overrides_loader_matching_and_validation(
 
 def test_ddk_quality_deleted_and_unreferenced() -> None:
     tool_root = Path(__file__).resolve().parents[1]
-    assert not (tool_root / "r2_silver_intake" / "ddk_quality.py").exists()
-    proc = subprocess.run(
-        ["rg", "-n", "ddk_quality", str(tool_root / "r2_silver_intake")],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 1, proc.stdout
+    pkg_root = tool_root / "r2_silver_intake"
+    assert not (pkg_root / "ddk_quality.py").exists()
+    hits = [
+        str(path.relative_to(tool_root))
+        for path in sorted(pkg_root.rglob("*"))
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and "ddk_quality" in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    assert hits == [], hits
 
 
 def test_overrides_tab_space_delimiters_and_immutable_sheet_roles(tmp_path: Path) -> None:
