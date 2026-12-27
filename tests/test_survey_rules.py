@@ -1002,8 +1002,34 @@ def test_a_state_total_in_the_evidence_is_the_sum_of_the_filed_numbers(total, fo
             ["CHAPLIN TOWN"],
             [],
         ),
+        # A county gave all its ballots as Election Day ballots, so its early voters count twice.
+        (
+            """INSERT INTO nc_voter_statistics BY NAME SELECT 'NC' AS "State_Abbr", 2006 AS "Year", '37023' AS county_fips_2022, 9000 AS registered_voters,
+              1000 AS ballots_cast, 700 AS election_day_ballots, 300 AS early_ballots;
+            INSERT INTO survey_numbers VALUES ('2006|NC|3702300000|BURKE|1', 'turnout_tot', 1300), ('2006|NC|3702300000|BURKE|1', 'turnout_ed', 1000),
+              ('2006|NC|3702300000|BURKE|1', 'turnout_ev', 300)""",
+            None,
+            None,
+            ["BURKE", "BURKE"],
+            [],
+        ),
         # The state's own file confirms the number that we marked.
         ("SELECT 1", "BIBB", None, [], ["BIBB"]),
+        # We use the state's own number instead, and once a wrong one.
+        (
+            "INSERT INTO survey_corrections VALUES ('2020|AL|0100700000|BIBB', 1000)",
+            "BIBB",
+            None,
+            [],
+            [],
+        ),
+        (
+            "INSERT INTO survey_corrections VALUES ('2020|AL|0100700000|BIBB', 990)",
+            "BIBB",
+            None,
+            [],
+            ["BIBB"],
+        ),
     ],
 )
 def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, mistaken_marks):
@@ -1021,12 +1047,21 @@ def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, 
         "al_voters_by_race",
         "ca_registration",
         "co_registration",
+        "id_turnout_county",
+        "in_turnout_county",
+        "md_turnout_county",
+        "mn_voters_2006",
+        "nc_voter_statistics",
+        "ne_turnout_county",
         "nj_turnout_county",
+        "tx_votes_county",
+        "ut_turnout_county",
         "wa_ballot_reconciliation",
         "ct_statement_of_vote",
     ):
         con.execute(f"""CREATE TABLE {table} ("State_Abbr" VARCHAR, "Year" BIGINT, county_fips_2022 VARCHAR, town_fips_2020 VARCHAR, election_type VARCHAR,
-          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT, mail_ballots_counted BIGINT)""")
+          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT, mail_ballots_counted BIGINT, election_day_ballots BIGINT, early_ballots BIGINT)""")
+    con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
     con.execute(change)
     con.execute(
         "CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE $1 IS NULL OR eavs_row_id NOT LIKE '%|' || $1 || '|%'",
@@ -1036,7 +1071,147 @@ def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, 
         f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
     )
     found = [
-        [row[0].split("|")[3] for row in wrong_rows(con, "survey_state_files", rule)]
+        [
+            row[0].split("|")[3]
+            for rule in rules
+            for row in wrong_rows(con, "survey_state_files", rule)
+        ]
+        for rules in ((0,), (1, 2))
+    ]
+    assert found == [misfits, mistaken_marks]
+
+
+@pytest.mark.parametrize(
+    "change, misfits, mistaken_marks",
+    [
+        ("SELECT 1", [], []),
+        # Two towns have each other's ballots.
+        (
+            """UPDATE survey_numbers SET number = CASE eavs_row_id WHEN '2020|RI|4400000001|WESTERLY TOWN|1' THEN 1300 ELSE 1010 END
+            WHERE eavs_row_id LIKE '%WEST%' AND question = 'turnout_tot'""",
+            ["WEST WARWICK TOWN", "WESTERLY TOWN"],
+            [],
+        ),
+        # A town left out part of its voters.
+        (
+            "UPDATE survey_numbers SET number = 700 WHERE eavs_row_id LIKE '%STOWE%'",
+            ["STOWE"],
+            [],
+        ),
+        # Blank votes are ballots too.
+        ("UPDATE town_votes_2022 SET blank_votes = 200", ["STOWE"], []),
+        # A town with a reason, and a small difference.
+        (
+            """UPDATE survey_numbers SET number = 700 WHERE eavs_row_id LIKE '%STOWE%';
+            INSERT INTO survey_answers VALUES ('town_votes_fit.turnout_tot', 'VT', '5000000001', 'all')""",
+            [],
+            [],
+        ),
+        ("UPDATE survey_numbers SET number = 970 WHERE eavs_row_id LIKE '%STOWE%'", [], []),
+        # The votes confirm a number that we marked.
+        ("DELETE FROM survey_unmarked_numbers WHERE eavs_row_id LIKE '%STOWE%'", [], ["STOWE"]),
+    ],
+)
+def test_towns_have_as_many_ballots_as_votes(change, misfits, mistaken_marks):
+    con = duckdb.connect()
+    con.execute(
+        """
+        CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
+          ('2020|RI|4400000001|WESTERLY TOWN|1', 'turnout_tot', 1010.0), ('2020|RI|4400000002|WEST WARWICK TOWN|1', 'turnout_tot', 1313.0),
+          ('2020|RI|4400000003|BRISTOL TOWN|1', 'turnout_tot', 505.0), ('2020|RI|4400000004|WARREN TOWN|1', 'turnout_tot', 404.0),
+          ('2020|RI|4400000005|EXETER TOWN|1', 'turnout_tot', 303.0), ('2022|VT|5000000001|STOWE|1', 'turnout_tot', 1000.0)) AS n (eavs_row_id, question, number);
+        CREATE TABLE ri_votes_by_town AS SELECT 2020 AS "Year", *, votes AS election_day_votes, 0 AS mail_votes, 0 AS early_votes
+          FROM (VALUES ('WESTERLY', 1000), ('WEST WARWICK', 1300), ('BRISTOL', 500), ('WARREN', 400), ('EXETER', 300)) AS v (town_name, votes);
+        CREATE TABLE town_votes_2022 AS SELECT 'VT' AS "State_Abbr", '5000000001' AS town_fips, 990 AS votes, 10 AS blank_votes;
+        CREATE TABLE medsl_2024_official_precinct ("State_Abbr" VARCHAR, jurisdiction_fips VARCHAR, votes BIGINT);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers"""
+    )
+    con.execute(change)
+    con.execute(f"CREATE TABLE survey_town_votes AS {(HERE / 'survey_town_votes.sql').read_text()}")
+    found = [
+        sorted(row[0].split("|")[3] for row in wrong_rows(con, "survey_town_votes", rule))
         for rule in (0, 1)
     ]
     assert found == [misfits, mistaken_marks]
+
+
+@pytest.mark.parametrize(
+    "westerly, west_warwick, marked, found",
+    [
+        # Each town's list of reasons has as many as its rejected ballots.
+        ((112, 112), (41, 41), None, []),
+        # The two towns have each other's list.
+        ((112, 41), (41, 112), None, ["WEST WARWICK TOWN", "WESTERLY TOWN"]),
+        ((112, 41), (41, 112), "prov_rej_tot", []),
+        # One number that another town has too can be chance.
+        ((112, 41), (50, 112), None, []),
+        # Numbers this close to each other prove nothing.
+        ((112, 110), (110, 112), None, []),
+    ],
+)
+def test_offices_that_hold_each_others_answers(westerly, west_warwick, marked, found):
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE survey_numbers (eavs_row_id VARCHAR, question VARCHAR, number DOUBLE)"
+    )
+    towns = {f"TOWN {n}": (200 + n, 200 + n) for n in range(10)}
+    towns |= {"WESTERLY TOWN": westerly, "WEST WARWICK TOWN": west_warwick}
+    for name, numbers in towns.items():
+        for question, number in zip(("prov_rej", "prov_rej_tot"), numbers, strict=True):
+            con.execute(
+                "INSERT INTO survey_numbers VALUES ($1, $2, $3)",
+                [f"2020|RI|44|{name}|1", question, number],
+            )
+    con.execute(
+        "CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE question IS DISTINCT FROM $1",
+        [marked],
+    )
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(
+        f"CREATE TABLE survey_crossed_answers AS {(HERE / 'survey_crossed_answers.sql').read_text()}"
+    )
+    assert (
+        sorted(row[0].split("|")[3] for row in wrong_rows(con, "survey_crossed_answers", 0))
+        == found
+    )
+
+
+@pytest.mark.parametrize(
+    "change, found",
+    [
+        ("SELECT 1", []),
+        # A typo in one county: 13,266 ballots for 19,266.
+        ("UPDATE survey_numbers SET number = 13266 WHERE number = 19266", [("ND", 2014, -6000)]),
+        # The mark replaces the typo with the number that the state's total leaves.
+        (
+            """UPDATE survey_numbers SET number = 13266 WHERE number = 19266;
+            INSERT INTO survey_corrections VALUES ('2014|ND|3810100000|WARD', 19266)""",
+            [],
+        ),
+        # Where an office gave no number, or 0, nothing can be said.
+        ("UPDATE survey_numbers SET number = 0 WHERE number = 19266", []),
+        (
+            """UPDATE survey_numbers SET number = 13266 WHERE number = 19266;
+            INSERT INTO survey_answers VALUES ('states_add_up', 'ND', '2014')""",
+            [],
+        ),
+    ],
+)
+def test_a_state_adds_up_to_its_own_total(change, found):
+    con = duckdb.connect()
+    con.execute(
+        """
+        CREATE TABLE survey_numbers AS SELECT '2014|ND|' || fips || '00000|' || name || '|1' AS eavs_row_id, 'turnout_tot' AS question, ballots AS number
+          FROM (VALUES ('38101', 'WARD', 19266.0), ('38017', 'CASS', 80000.0)) AS counties (fips, name, ballots);
+        CREATE TABLE uf_vep_turnout AS SELECT 'ND' AS "State_Abbr", 2014 AS "Year", 99266 AS total_ballots_counted;
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR);
+        CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)"""
+    )
+    con.execute(change)
+    con.execute("CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers")
+    con.execute(
+        f"CREATE TABLE survey_state_totals AS {(HERE / 'survey_state_totals.sql').read_text()}"
+    )
+    rows = wrong_rows(con, "survey_state_totals", 0)
+    assert [(row[0], row[1], row[5]) for row in rows] == found

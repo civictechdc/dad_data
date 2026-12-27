@@ -1,0 +1,411 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:id_turnout_county",
+  "version": "1.0.0",
+  "name": "Registered voters and ballots by county in Idaho, 2004 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters and ballots cast in each Idaho county at the general elections of November 2004 to 2020 and of 2024, from the Secretary of State's voting statistics.",
+    "limitations": "There is no such table for 2022. Registered voters include those who signed up on Election Day."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://voteidaho.gov/election-results/"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2004",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2004/general/cnty_vot.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "",
+            "names": [
+              "county",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2004
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2006",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2006/general/cnty_votestat.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "Counties",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2006
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2008",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2008/General/cnty_votestat.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "Counties",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2008
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2010/General/cnty_votestat.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "County",
+            "names": [
+              "county",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2012/General/cnty_votestat.htm",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "Counties",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2014/General/voting_statistics_by_county.html",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2016/General/voting_statistics_by_county.html",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2018/General/voting_statistics_by_county.html",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "html",
+            "table": "",
+            "names": [
+              "county",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/ELECT/results/2020/General/20gen_votingStats_handout.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Sheet1",
+            "header": [
+              4
+            ],
+            "names": [
+              "county",
+              "new_voters",
+              "",
+              "registered",
+              "",
+              "ballots"
+            ],
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2024",
+      "type": "api",
+      "location": "https://archive.sos.idaho.gov/elections/data/results/2024/raw_stats_general.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "raw_stats",
+            "header": [
+              1
+            ],
+            "names": [
+              "county",
+              "precinct",
+              "cutoff",
+              "new_voters",
+              "registered",
+              "ballots"
+            ],
+            "add": {
+              "year": 2024
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "id_turnout_county",
+      "name": "id_turnout_county",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "county": {
+                "state": "ID",
+                "name": "trim(replace(raw.county, ' County', ''))"
+              }
+            },
+            "where": "regexp_like(raw.ballots, '^[0-9,.]+$') AND coalesce(raw.precinct, 'Total') = 'Total' AND NOT regexp_like(lower(coalesce(raw.county, '')), 'total|dist') AND trim(coalesce(raw.county, '')) <> ''",
+            "group": true
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "Each year has all 44 counties.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 44) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "state_sum",
+          "description": "The counties add up to the registered voters and ballots that the page gives for the state.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT page.\"Year\" FROM (VALUES (2004, 798015, 612786), (2006, 764880, 458927), (2008, 863538, 667499), (2010, 790676, 457748), (2012, 896234, 666290), (2014, 793709, 445307), (2016, 936529, 710545), (2018, 917612, 612536)) AS page(\"Year\", voters, ballots) LEFT JOIN ${object} n ON n.\"Year\" = page.\"Year\" GROUP BY page.\"Year\", page.voters, page.ballots HAVING sum(n.registered_voters) IS DISTINCT FROM page.voters OR sum(n.ballots_cast) IS DISTINCT FROM page.ballots) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "state_fips",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/state_fips.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_name",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_name.json"
+            }
+          ]
+        },
+        {
+          "name": "registered_voters",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Everyone registered to vote, with those who signed up on Election Day.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.registered))"
+        },
+        {
+          "name": "ballots_cast",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 1
+          },
+          "physicalType": "Int64",
+          "description": "Everyone who voted.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.ballots))"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1109 @@
+{
+ "apiVersion": "v3.2.0",
+ "kind": "DataContract",
+ "id": "urn:dad-data:contract:ne_turnout_county",
+ "version": "1.0.0",
+ "name": "Ballots by county in Nebraska, 2004 to 2024",
+ "status": "active",
+ "description": {
+  "purpose": "Everyone who voted in each Nebraska county at the general elections of November 2004 and of 2008 to 2024, and how many of them voted at a polling place and early, from the Secretary of State's canvass books.",
+  "limitations": "The book of 2006 is a scan without text, so that year is missing. In the book of 2012 the line of Furnas County can't be read by a program, so it is missing too. Up to 2012 voters at a polling place include those of precincts that vote by mail alone, and later they stand apart in the book."
+ },
+ "authoritativeDefinitions": [
+  {
+   "type": "canonicalUrl",
+   "url": "https://sos.nebraska.gov/elections/previous-elections"
+  }
+ ],
+ "servers": [
+  {
+   "server": "2004-6",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/2004%20General.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 6,
+      "columns": {
+       "county": [
+        0,
+        184
+       ],
+       "polls": [
+        184,
+        253
+       ],
+       "military": [
+        253,
+        329
+       ],
+       "early": [
+        329,
+        410
+       ],
+       "moved": [
+        410,
+        477
+       ],
+       "total": [
+        477,
+        600
+       ]
+      },
+      "add": {
+       "year": 2004
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2004-7",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/2004%20General.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 7,
+      "columns": {
+       "county": [
+        0,
+        184
+       ],
+       "polls": [
+        184,
+        253
+       ],
+       "military": [
+        253,
+        329
+       ],
+       "early": [
+        329,
+        410
+       ],
+       "moved": [
+        410,
+        477
+       ],
+       "total": [
+        477,
+        600
+       ]
+      },
+      "add": {
+       "year": 2004
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2008-6",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2008/2008%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 6,
+      "columns": {
+       "county": [
+        0,
+        134
+       ],
+       "polls": [
+        134,
+        198
+       ],
+       "early": [
+        198,
+        291
+       ],
+       "military": [
+        291,
+        399
+       ],
+       "moved": [
+        399,
+        482
+       ],
+       "total": [
+        482,
+        600
+       ]
+      },
+      "add": {
+       "year": 2008
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2008-7",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2008/2008%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 7,
+      "columns": {
+       "county": [
+        0,
+        134
+       ],
+       "polls": [
+        134,
+        198
+       ],
+       "early": [
+        198,
+        291
+       ],
+       "military": [
+        291,
+        399
+       ],
+       "moved": [
+        399,
+        482
+       ],
+       "total": [
+        482,
+        600
+       ]
+      },
+      "add": {
+       "year": 2008
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2010-7",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2010/2010%20Gen%20Canvass%20Book%2011-30-Final.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 7,
+      "columns": {
+       "county": [
+        0,
+        143
+       ],
+       "polls": [
+        143,
+        216
+       ],
+       "early": [
+        216,
+        309
+       ],
+       "military": [
+        309,
+        400
+       ],
+       "total": [
+        400,
+        600
+       ]
+      },
+      "add": {
+       "year": 2010
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2010-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2010/2010%20Gen%20Canvass%20Book%2011-30-Final.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        143
+       ],
+       "polls": [
+        143,
+        216
+       ],
+       "early": [
+        216,
+        309
+       ],
+       "military": [
+        309,
+        400
+       ],
+       "total": [
+        400,
+        600
+       ]
+      },
+      "add": {
+       "year": 2010
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2012-6",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2012/2012-general-canvass.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 6,
+      "columns": {
+       "county": [
+        0,
+        149
+       ],
+       "polls": [
+        149,
+        214
+       ],
+       "early": [
+        214,
+        300
+       ],
+       "military": [
+        300,
+        395
+       ],
+       "moved": [
+        395,
+        482
+       ],
+       "total": [
+        482,
+        600
+       ]
+      },
+      "add": {
+       "year": 2012
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2012-7",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2012/2012-general-canvass.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 7,
+      "columns": {
+       "county": [
+        0,
+        149
+       ],
+       "polls": [
+        149,
+        214
+       ],
+       "early": [
+        214,
+        300
+       ],
+       "military": [
+        300,
+        395
+       ],
+       "moved": [
+        395,
+        482
+       ],
+       "total": [
+        482,
+        600
+       ]
+      },
+      "add": {
+       "year": 2012
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2014-7",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2014/2014-General-Canvass-Recount-Final.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 7,
+      "columns": {
+       "county": [
+        0,
+        148
+       ],
+       "polls": [
+        148,
+        207
+       ],
+       "all_mail": [
+        207,
+        262
+       ],
+       "provisional": [
+        262,
+        325
+       ],
+       "early": [
+        325,
+        406
+       ],
+       "military": [
+        406,
+        479
+       ],
+       "total": [
+        479,
+        600
+       ]
+      },
+      "add": {
+       "year": 2014
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2014-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2014/2014-General-Canvass-Recount-Final.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        148
+       ],
+       "polls": [
+        148,
+        207
+       ],
+       "all_mail": [
+        207,
+        262
+       ],
+       "provisional": [
+        262,
+        325
+       ],
+       "early": [
+        325,
+        406
+       ],
+       "military": [
+        406,
+        479
+       ],
+       "total": [
+        479,
+        600
+       ]
+      },
+      "add": {
+       "year": 2014
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2016-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2016/2016-canvass-book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        117
+       ],
+       "polls": [
+        117,
+        171
+       ],
+       "all_mail": [
+        171,
+        237
+       ],
+       "provisional": [
+        237,
+        305
+       ],
+       "early": [
+        305,
+        377
+       ],
+       "military": [
+        377,
+        445
+       ],
+       "moved": [
+        445,
+        508
+       ],
+       "total": [
+        508,
+        600
+       ]
+      },
+      "add": {
+       "year": 2016
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2016-9",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2016/2016-canvass-book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 9,
+      "columns": {
+       "county": [
+        0,
+        117
+       ],
+       "polls": [
+        117,
+        171
+       ],
+       "all_mail": [
+        171,
+        237
+       ],
+       "provisional": [
+        237,
+        305
+       ],
+       "early": [
+        305,
+        377
+       ],
+       "military": [
+        377,
+        445
+       ],
+       "moved": [
+        445,
+        508
+       ],
+       "total": [
+        508,
+        600
+       ]
+      },
+      "add": {
+       "year": 2016
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2018-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2018/2018-general-election-official-results.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        149
+       ],
+       "polls": [
+        149,
+        211
+       ],
+       "all_mail": [
+        211,
+        290
+       ],
+       "provisional": [
+        290,
+        362
+       ],
+       "early": [
+        362,
+        447
+       ],
+       "military": [
+        447,
+        516
+       ],
+       "total": [
+        516,
+        600
+       ]
+      },
+      "add": {
+       "year": 2018
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2018-9",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2018/2018-general-election-official-results.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 9,
+      "columns": {
+       "county": [
+        0,
+        149
+       ],
+       "polls": [
+        149,
+        211
+       ],
+       "all_mail": [
+        211,
+        290
+       ],
+       "provisional": [
+        290,
+        362
+       ],
+       "early": [
+        362,
+        447
+       ],
+       "military": [
+        447,
+        516
+       ],
+       "total": [
+        516,
+        600
+       ]
+      },
+      "add": {
+       "year": 2018
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2020-9",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2020/2020-General-Canvass-Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 9,
+      "columns": {
+       "county": [
+        0,
+        141
+       ],
+       "polls": [
+        141,
+        197
+       ],
+       "all_mail": [
+        197,
+        260
+       ],
+       "provisional": [
+        260,
+        321
+       ],
+       "early": [
+        321,
+        394
+       ],
+       "military": [
+        394,
+        464
+       ],
+       "moved": [
+        464,
+        520
+       ],
+       "total": [
+        520,
+        600
+       ]
+      },
+      "add": {
+       "year": 2020
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2020-10",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2020/2020-General-Canvass-Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 10,
+      "columns": {
+       "county": [
+        0,
+        141
+       ],
+       "polls": [
+        141,
+        197
+       ],
+       "all_mail": [
+        197,
+        260
+       ],
+       "provisional": [
+        260,
+        321
+       ],
+       "early": [
+        321,
+        394
+       ],
+       "military": [
+        394,
+        464
+       ],
+       "moved": [
+        464,
+        520
+       ],
+       "total": [
+        520,
+        600
+       ]
+      },
+      "add": {
+       "year": 2020
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2022-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2022/2022%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        175
+       ],
+       "polls": [
+        175,
+        231
+       ],
+       "all_mail": [
+        231,
+        294
+       ],
+       "provisional": [
+        294,
+        354
+       ],
+       "early": [
+        354,
+        428
+       ],
+       "military": [
+        428,
+        486
+       ],
+       "total": [
+        486,
+        600
+       ]
+      },
+      "add": {
+       "year": 2022
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2022-9",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2022/2022%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 9,
+      "columns": {
+       "county": [
+        0,
+        175
+       ],
+       "polls": [
+        175,
+        231
+       ],
+       "all_mail": [
+        231,
+        294
+       ],
+       "provisional": [
+        294,
+        354
+       ],
+       "early": [
+        354,
+        428
+       ],
+       "military": [
+        428,
+        486
+       ],
+       "total": [
+        486,
+        600
+       ]
+      },
+      "add": {
+       "year": 2022
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2024-8",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2024/2024%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 8,
+      "columns": {
+       "county": [
+        0,
+        146
+       ],
+       "polls": [
+        146,
+        198
+       ],
+       "early": [
+        198,
+        266
+       ],
+       "all_mail": [
+        266,
+        335
+       ],
+       "provisional": [
+        335,
+        400
+       ],
+       "military": [
+        400,
+        473
+       ],
+       "moved": [
+        473,
+        525
+       ],
+       "total": [
+        525,
+        600
+       ]
+      },
+      "add": {
+       "year": 2024
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2024-9",
+   "type": "api",
+   "location": "https://sos.nebraska.gov/sites/default/files/doc/elections/2024/2024%20General%20Canvass%20Book.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": 9,
+      "columns": {
+       "county": [
+        0,
+        146
+       ],
+       "polls": [
+        146,
+        198
+       ],
+       "early": [
+        198,
+        266
+       ],
+       "all_mail": [
+        266,
+        335
+       ],
+       "provisional": [
+        335,
+        400
+       ],
+       "military": [
+        400,
+        473
+       ],
+       "moved": [
+        473,
+        525
+       ],
+       "total": [
+        525,
+        600
+       ]
+      },
+      "add": {
+       "year": 2024
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "schema": [
+  {
+   "id": "ne_turnout_county",
+   "name": "ne_turnout_county",
+   "logicalType": "object",
+   "physicalType": "table",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "build",
+     "value": {
+      "join": {
+       "county": {
+        "state": "NE",
+        "name": "raw.county"
+       }
+      },
+      "where": "regexp_like(coalesce(raw.total, '0'), '^[0-9,]*$') AND regexp_like(raw.polls, '^[0-9,]+$') AND trim(raw.county) <> '' AND NOT regexp_like(lower(raw.county), 'total|state|page|method|county')"
+     }
+    }
+   ],
+   "quality": [
+    {
+     "id": "every_county",
+     "description": "Each year has all 93 counties, and 2012 has 92.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> CASE \"Year\" WHEN 2012 THEN 92 ELSE 93 END) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    },
+    {
+     "id": "state_sum",
+     "description": "The counties add up to the number of voters that the book gives for the state. In 2012 Furnas County with its 2,557 voters is missing.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT book.\"Year\" FROM (VALUES (2004, 792906), (2008, 811923), (2010, 497248), (2012, 804245 - 2557), (2014, 552115), (2016, 860573), (2018, 706652), (2020, 966920), (2022, 682716), (2024, 965236)) AS book(\"Year\", voters) LEFT JOIN ${object} n ON n.\"Year\" = book.\"Year\" GROUP BY book.\"Year\", book.voters HAVING sum(n.ballots_cast) IS DISTINCT FROM book.voters) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    }
+   ],
+   "properties": [
+    {
+     "name": "Year",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/Year.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 1
+    },
+    {
+     "name": "county_fips_2022",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_fips_2022.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 2
+    },
+    {
+     "name": "state_fips",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/state_fips.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "State_Abbr",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/State_Abbr.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "county_name",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_name.json"
+      }
+     ]
+    },
+    {
+     "name": "ballots_cast",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Everyone who voted.",
+     "required": true,
+     "transformLogic": "coalesce(whole(raw.total), whole(raw.polls) + whole(raw.early) + coalesce(whole(raw.military), 0) + coalesce(whole(raw.moved), 0))"
+    },
+    {
+     "name": "election_day_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those who voted at a polling place.",
+     "required": true,
+     "transformLogic": "whole(raw.polls)"
+    },
+    {
+     "name": "early_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those who voted early, by mail or at the county's office.",
+     "required": true,
+     "transformLogic": "whole(raw.early)"
+    }
+   ]
+  }
+ ]
+}
