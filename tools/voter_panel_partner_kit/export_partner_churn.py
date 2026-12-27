@@ -1255,7 +1255,7 @@ def _dob_year_sql(dob_expr: str) -> str:
         # Delimited MM/DD/YYYY or MM-DD-YYYY (4-digit year at end)
         f"WHEN regexp_matches({d}, '^\\d{{1,2}}[/-]\\d{{1,2}}[/-](?:19|20)\\d{{2}}$') "
         f"THEN TRY_CAST(REGEXP_EXTRACT({d}, "
-        "'^\\d{{1,2}}[/-]\\d{{1,2}}[/-]((?:19|20)\\d{{2}})$', 1) "
+        "'^\\d{1,2}[/-]\\d{1,2}[/-]((?:19|20)\\d{2})$', 1) "
         "AS INTEGER) "
         # Delimited YYYY/MM/DD or YYYY-MM-DD (4-digit year at start)
         f"WHEN regexp_matches({d}, '^(?:19|20)\\d{{2}}[/-]\\d{{1,2}}[/-]\\d{{1,2}}') "
