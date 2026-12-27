@@ -464,6 +464,16 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
     }
 
 
+def _has_git_ref(ref: str) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "cat-file", "-e", f"{ref}^{{commit}}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def _load_corrections_from_git(ref: str) -> list[dict[str, str]]:
     txt = subprocess.check_output(
         ["git", "-C", str(ROOT), "show", f"{ref}:answers/assets/corrections.csv"],
@@ -499,10 +509,11 @@ def _expand_row_marks(
     return marks
 
 
-def reconcile_state_files(
+def reconcile_correction_rows(
+    old_rows: list[dict[str, str]],
+    new_rows: list[dict[str, str]],
     *,
-    base_ref: str = STATE_FILES_BASE_REF,
-    head_ref: str = STATE_FILES_HEAD_REF,
+    survey_cols: list[str] | None = None,
     fit: int = 16696,
     reviewed_kept: int = 159,
     newly_marked: int = 381,
@@ -515,10 +526,11 @@ def reconcile_state_files(
     last_year: int = 2024,
 ) -> dict[str, object]:
     """Compute pre-marking state-file denominator and exact (row_key, column) retraction breakdown."""
-    ts_cols, det_cols = _survey_columns()
-    survey_cols = sorted({*ts_cols, *det_cols})
-    old_marks = _expand_row_marks(_load_corrections_from_git(base_ref), survey_cols)
-    new_marks = _expand_row_marks(_load_corrections_from_git(head_ref), survey_cols)
+    if survey_cols is None:
+        ts_cols, det_cols = _survey_columns()
+        survey_cols = sorted({*ts_cols, *det_cols})
+    old_marks = _expand_row_marks(old_rows, survey_cols)
+    new_marks = _expand_row_marks(new_rows, survey_cols)
 
     retracted_to_clean = 0
     blank_to_set = 0
@@ -562,6 +574,35 @@ def reconcile_state_files(
         "reattributed_columns_on_row": updated_value_or_action,
         "marks_taken_back": retracted_to_clean,
     }
+
+
+def reconcile_state_files(
+    *,
+    base_ref: str = STATE_FILES_BASE_REF,
+    head_ref: str = STATE_FILES_HEAD_REF,
+    fit: int = 16696,
+    reviewed_kept: int = 159,
+    newly_marked: int = 381,
+    run_date: str = DEFAULT_DATE,
+    states: str = (
+        "Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, "
+        "Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington"
+    ),
+    first_year: int = 2004,
+    last_year: int = 2024,
+) -> dict[str, object]:
+    """Compute pre-marking state-file denominator and exact (row_key, column) retraction breakdown."""
+    return reconcile_correction_rows(
+        _load_corrections_from_git(base_ref),
+        _load_corrections_from_git(head_ref),
+        fit=fit,
+        reviewed_kept=reviewed_kept,
+        newly_marked=newly_marked,
+        run_date=run_date,
+        states=states,
+        first_year=first_year,
+        last_year=last_year,
+    )
 
 
 def _write_csv(path: Path, row: dict[str, object], *, append: bool = False) -> None:
