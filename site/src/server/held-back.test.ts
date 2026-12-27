@@ -330,7 +330,7 @@ test('A page shows the numbers we changed, as the federal file has them, with th
   const oxford = (await getCountyDetail('23017', 2012))!;
   const total = oxford.changed!.numbers.find((n) => n.label === 'Registered voters')!;
   assert.equal(total.others[0]!.value, oxford.shown.registered);
-  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.id === '2301758270'));
+  assert.ok(oxford.changed!.places.some((p) => p.name === 'Peru' && p.path.endsWith('/2301758270')));
 
   assert.equal((await getTownDetail('2301758270', 2016))!.changed, null, 'nothing changed there that year');
 });
@@ -371,6 +371,33 @@ test('A number that we changed and that is still inconsistent stands in one box,
   assert.deepEqual(workers.others[0], { label: 'After our change', value: '11' });
   assert.match(addison.inconsistent!.note, /We changed numbers of .* in Addison/);
   assert.ok(!addison.changed?.numbers.some((n) => n.label === 'Poll workers'));
+});
+
+test('A total that uses the state\'s own count says so, and names the places', async () => {
+  const jersey = (await getStateDetail('NJ', 2012))!;
+  const ballots = jersey.changed!.numbers.find((n) => n.label === 'Ballots cast')!;
+  assert.notEqual(ballots.filed, jersey.kpis.shown.ballots);
+  assert.equal(ballots.others[0]!.value, jersey.kpis.shown.ballots);
+  assert.match(jersey.changed!.note, /use the state's own count for 21 offices in New Jersey/);
+  assert.equal(jersey.changed!.places.length, 21);
+  assert.deepEqual(jersey.changed!.tables, ['survey-inconsistent-numbers']);
+});
+
+test('A town with the state\'s own count of ballots gets its rates from it', async () => {
+  const store = await getCoreStore();
+  const town = store.vcuByStateYear.get('2022:VT')!.find((t) => t.heldBack?.official?.ballots && t.registeredVoters)!;
+  assert.equal(town.turnoutTotal, town.heldBack!.official!.ballots);
+  const line = (await getTownDetail(town.canonicalGeoId, 2022))!.measures.find((m) => m.key === 'provisional_rejection_per_1k')!;
+  assert.notEqual(line.statusLabel, INCONSISTENT);
+});
+
+test('A total leaves out numbers that we read as no answer, also where they are inconsistent', async () => {
+  // In Connecticut, the poll workers of nearly every town were worked out and not counted.
+  for (const year of [2020, 2022, 2024]) {
+    const connecticut = (await getStateDetail('CT', year))!;
+    const workers = connecticut.changed!.numbers.find((n) => n.label === 'Poll workers')!;
+    assert.deepEqual(workers.others, [{ label: 'What we use', value: 'No number' }], String(year));
+  }
 });
 
 test('A page tells an error in numbers that it uses, even where it has nothing to mark', async () => {

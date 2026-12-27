@@ -47,6 +47,10 @@ export interface HeldBack {
   official?: OfficialCounts;
 }
 
+/** The counts of a place that no number stands in for: the wrong ones without the state's own count in their place. */
+export const wrongCounts = (heldBack: Pick<HeldBack, 'counts' | 'official'> | null | undefined): ReadonlySet<HeldCount> =>
+  new Set(heldBack?.counts.filter((count) => heldBack.official?.[count as keyof OfficialCounts] === undefined));
+
 export type FiledCounts = Partial<Record<HeldCount, number>>;
 export type OfficialCounts = Partial<Record<'ballots' | 'mail_rejected', number>>;
 

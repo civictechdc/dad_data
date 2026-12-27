@@ -194,14 +194,15 @@ const FILED: ReadonlyArray<[HeldCount, Count]> = [
 ];
 
 /** An office's number as the survey table has it, even where the state's own count takes its place. */
-export const surveyNumber = (o: Office, count: Count): number | null => o.replaced[kindOf(count) as keyof OfficialCounts] ?? o[count] ?? null;
+export const surveyNumber = (o: Office, count: Count): number | null =>
+  (o.official.has(kindOf(count)) ? o.replaced[kindOf(count) as keyof OfficialCounts] : o[count]) ?? null;
 
 /** The numbers of these kinds as the federal file has them, added up over the offices. Blanks are left out. */
 export function filedCounts(offices: readonly Office[], kinds: readonly HeldCount[]): FiledCounts {
   const filed: FiledCounts = {};
   for (const [kind, count] of FILED) {
     if (!kinds.includes(kind)) continue;
-    const answers = offices.flatMap((o) => o.replaced[kind as keyof OfficialCounts] ?? o[count] ?? (o.zeros.has(count) ? 0 : []));
+    const answers = offices.flatMap((o) => surveyNumber(o, count) ?? (o.zeros.has(count) ? 0 : []));
     if (answers.length) filed[kind] = answers.reduce((sum, n) => sum + n, 0);
   }
   return filed;

@@ -154,7 +154,7 @@ export function CountyPage() {
 
           {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
           {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
-          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
+          {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.crossingCity && (
             <p className="mt-5 mb-0 text-[15px] text-[var(--ink-soft)]">
