@@ -4148,7 +4148,10 @@ def _sheet_looks_dominion_4row(csv_lines: Sequence[str]) -> bool:
 
 
 _WINDOWS_IMAGE_MASK_PATH_RE = re.compile(
-    r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*[^\\/:*?\"<>|\r\n]*"
+    r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+?\\)+[^\\/:*?\"<>|\r\n]+?\."
+    r"(?:tif|tiff|png|jpe?g|bmp|gif|pdf|json|xml|csv|txt)\b"
+    r"|[A-Za-z]:\\[^\s\"':*?<>|\r\n]+",
+    re.IGNORECASE,
 )
 
 

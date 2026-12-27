@@ -2364,12 +2364,42 @@ def _select_cvr_worker_count(grp_rows: Sequence[Mapping[str, Any]]) -> int:
     return min(4, max(1, len(grp_rows)))
 
 
+_ARCHIVE_OWNED_COMPACT_OE_RE = re.compile(r"(?:^|/)oe_[a-z]{2}_\d{4}", re.IGNORECASE)
+_ARCHIVE_OWNED_OE_MEGA_RE = re.compile(
+    r"(?:^|/)(?:oe_sources_|openelections[-_]sources[-_])", re.IGNORECASE
+)
+_KY_RECAP_TAR_KEY = "raw/fetched-tier-bc/tier2_ky/ky_recap_pdfs_2022G_h2b.tar.gz"
+
+
+def _is_archive_runner_owned_tar(rk: str) -> bool:
+    """Return True for tar bundles owned exclusively by ``normalize_r2_archives``."""
+    low = (rk or "").replace("\\", "/").lower()
+    if not low.endswith((".tar", ".tar.gz", ".tgz")):
+        return False
+    if rk == _KY_RECAP_TAR_KEY:
+        return True
+    base = low.rsplit("/", 1)[-1]
+    if (
+        "tier29a_sc_el155_all" in low
+        or ("tier26b_cloud_cvr_12st" in low and "el155" in low)
+        or "_el155" in low
+    ):
+        return True
+    if "tier11_highroi_clarity" in low or base.startswith("clarity_") or "_clarity_" in low:
+        return True
+    if _ARCHIVE_OWNED_OE_MEGA_RE.search(low) is not None:
+        return True
+    return _ARCHIVE_OWNED_COMPACT_OE_RE.search(low) is not None or "openelections" in low
+
+
 def _effective_silver_route(row: dict[str, Any]) -> str:
     """Reroute S1 remaps, ClearBallot sidecars, non-CVR summaries, W2A formats, and CVR JSONs."""
     route = str(row.get("route") or "")
     rk = str(row.get("r2_key") or "")
     rk_low = rk.lower()
     rk_base = rk_low.rsplit("/", 1)[-1]
+    if _is_archive_runner_owned_tar(rk):
+        return "skip_archive_runner_owned"
     q_reason_low = str(row.get("quarantine_reason") or "").lower()
     q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
     if (
@@ -3526,14 +3556,15 @@ def run_sqlite_family(
     enforce_license_gate: bool = True,
 ) -> dict[str, Any]:
     """Normalize read-only SQLite3 databases (``.sqlite3.gz``/``.sqlite``) with PII gating."""
-    _ = only_stale
     artifacts: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     processed = 0
+    resumed = 0
     pii_blocked_tables_total = 0
 
     out_dir = stage_dir / "silver" / "v1" / "tabular"
     out_dir.mkdir(parents=True, exist_ok=True)
+    sqlite_parser_ver = adapter_parser_version("tabular")
 
     with tempfile.TemporaryDirectory(prefix="silver_sqlite_") as td:
         tmp_root = Path(td)
@@ -3554,6 +3585,46 @@ def run_sqlite_family(
             if _is_superseded_skip(rk):
                 skipped.append({"r2_key": rk, "reason": "superseded_skip"})
                 continue
+
+            grp_slug = _slug(str(row.get("source_group") or "sqlite"), max_len=28)
+            key_h8 = hashlib.sha256(rk.encode("utf-8")).hexdigest()[:8]
+            if only_stale and sha:
+                existing_pqs = sorted(out_dir.glob(f"sqlite_{grp_slug}_{key_h8}__*.parquet"))
+                if existing_pqs:
+                    all_fresh = all(
+                        is_output_fresh(
+                            epq,
+                            expected_raw_shas={rk: sha},
+                            parser_version=sqlite_parser_ver,
+                            visibility="public",
+                        )
+                        for epq in existing_pqs
+                    )
+                    if all_fresh:
+                        expected_cnt: int | None = None
+                        try:
+                            first_rec = verify_parquet_receipt(existing_pqs[0])
+                            raw_cnt = (first_rec.get("extra_meta") or {}).get("sqlite_table_count")
+                            if isinstance(raw_cnt, int) and raw_cnt > 0:
+                                expected_cnt = raw_cnt
+                        except Exception:
+                            expected_cnt = None
+                        if expected_cnt is not None and len(existing_pqs) == expected_cnt:
+                            for epq in existing_pqs:
+                                silver_key = f"silver/v1/tabular/{epq.name}"
+                                artifacts.append(
+                                    _upload_silver_pair(
+                                        client,
+                                        epq,
+                                        epq.with_name(epq.name + ".sha256.json"),
+                                        silver_key,
+                                        upload=False,
+                                        keep_local=True,
+                                    )
+                                )
+                            resumed += 1
+                            processed += 1
+                            continue
 
             suffix = ".sqlite3.gz" if rk.lower().endswith(".gz") else ".sqlite3"
             raw_path = tmp_root / f"db_{idx}{suffix}"
@@ -3591,28 +3662,40 @@ def run_sqlite_family(
                 )
                 continue
 
-            grp_slug = _slug(str(row.get("source_group") or "sqlite"), max_len=28)
-            key_h8 = hashlib.sha256(rk.encode("utf-8")).hexdigest()[:8]
+            table_count = len(tables)
             for tname, tdf in sorted(tables.items()):
-                t_slug = _slug(tname, max_len=24)
+                t_h6 = hashlib.sha256(tname.encode("utf-8")).hexdigest()[:6]
+                t_slug = f"{_slug(tname, max_len=24)}_{t_h6}"
                 fname = f"sqlite_{grp_slug}_{key_h8}__{t_slug}.parquet"
                 out_pq = out_dir / fname
                 silver_key = f"silver/v1/tabular/{fname}"
+                prov_exclude = [c for c in tdf.columns if str(c).startswith("_source_")]
+                norm_df = normalize_empty_strings_to_null(tdf, exclude_cols=prov_exclude)
+                data_cols = [c for c in norm_df.columns if not str(c).startswith("_source_")]
+                hdr_sig = canonical_header_sig(data_cols) or t_h6
                 pq_path, rec_path = write_silver_parquet(
-                    tdf,
+                    norm_df,
                     out_pq,
+                    expected_columns=list(norm_df.columns),
+                    arrow_schema=None,
                     source_urls=[f"r2://{DEFAULT_RAW_BUCKET}/{rk}"],
                     entity_grain="voter_aggregate",
                     raw_sha256={rk: sha} if sha else None,
                     visibility="public",
-                    parser_version=adapter_parser_version("tabular"),
+                    parser_version=sqlite_parser_ver,
                     adapter_id="sqlite",
                     silver_r2_key=silver_key,
-                    conservation={"raw_rows": len(tdf), "silver_rows": len(tdf), "bad_rows": 0},
+                    conservation={
+                        "raw_rows": len(norm_df),
+                        "silver_rows": len(norm_df),
+                        "bad_rows": 0,
+                    },
                     extra_meta={
-                        "family": "sqlite",
+                        "family": "tabular",
                         "source_group": str(row.get("source_group") or ""),
+                        "header_sig": hdr_sig,
                         "sqlite_table": tname,
+                        "sqlite_table_count": table_count,
                         "source_file_count": 1,
                         "pii_blocked_tables_count": len(res["pii_blocked_tables"]),
                     },
@@ -3633,6 +3716,7 @@ def run_sqlite_family(
         "family": "sqlite",
         "candidates": len(rows),
         "processed_files": processed,
+        "resumed_files": resumed,
         "skipped_files": len(skipped),
         "pii_blocked_tables": pii_blocked_tables_total,
         "artifacts": artifacts,

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
 import sqlite3
 import subprocess
 import tarfile
+import warnings
 import zipfile
 
 import openpyxl
@@ -17,23 +19,36 @@ import pyarrow.parquet as pq
 import pytest
 
 from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.cli._runner_common import (
+    emit_census_cd_pl_zip_parquets,
+    sniff_cvr_zip_vendor_format,
+)
+from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
 from r2_silver_intake.cli.normalize_r2_archives import (
     _emit_vra_sec203_zip_duckdb,
+    _process_one_archive,
+    _read_dominion_event_meta_from_zip,
+    _try_parse_enhancedvoting_zip_enr,
     classify_catalog_row_kind,
     is_archive_row_admissible,
 )
 from r2_silver_intake.cli.normalize_r2_silver import (
+    ALL_FAMILIES,
     LARGE_EXCEL_CVR_SEQUENTIAL_BYTES,
     _effective_silver_route,
     _select_cvr_worker_count,
+    run_geojson_family,
+    run_sqlite_family,
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
     convert_gis_to_geojson_silver,
+    extract_pdf_bundle_archive,
     inspect_and_classify_zip,
     is_gated_oe_sources_tar,
     is_ivotronic_el155_text,
     parse_clarity_detail_txt,
     parse_clarity_detail_xls,
+    parse_clarity_summary_json,
     parse_cvr_zip,
     parse_ivotronic_el155_stream,
     tag_openelections_summary_rows,
@@ -47,6 +62,7 @@ from r2_silver_intake.intake.adapters.archive_unpacker import (
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_dominion_json_cvr,
     aggregate_ess_xlsx_cvr,
+    strip_windows_image_mask_paths,
 )
 from r2_silver_intake.intake.adapters.geojson import validate_state_bbox
 from r2_silver_intake.intake.adapters.tabular import (
@@ -749,75 +765,704 @@ def test_control7_repo_leak_hygiene() -> None:
 def test_clarity_tar_bundle_dedup_detail_txt_and_spreadsheetml_xls(tmp_path: Path) -> None:
     detail_txt = (
         "President of the United States\n"
-        f"{'':<30}{'Alice (DEM)':<45}{'Bob (REP)':<45}\n"
-        f"{'County':<30}{'Election Day':<15}{'Absentee':<15}{'Choice Total':<15}"
-        f"{'Election Day':<15}{'Absentee':<15}{'Choice Total':<15}\n"
-        f"{'Boone':<30}{'100':<15}{'50':<15}{'150':<15}{'80':<15}{'20':<15}{'100':<15}\n"
-        f"{'Totals:':<30}{'100':<15}{'50':<15}{'150':<15}{'80':<15}{'20':<15}{'100':<15}\n"
+        f"{'':<30}{'Alice (DEM)':<45}{'Bob (REP)':<45}{'Zero Cand (IND)':<30}\n"
+        f"{'Precinct':<30}{'Election Day':<15}{'Absentee':<15}{'Choice Total':<15}"
+        f"{'Election Day':<15}{'Absentee':<15}{'Choice Total':<15}{'Choice Total':<15}\n"
+        f"{'Precinct 01':<30}{'100':<15}{'50':<15}{'150':<15}"
+        f"{'80':<15}{'20':<15}{'100':<15}{'0':<15}\n"
+        f"{'Totals:':<30}{'100':<15}{'50':<15}{'150':<15}"
+        f"{'80':<15}{'20':<15}{'100':<15}{'0':<15}\n"
     )
-    txt_df = parse_clarity_detail_txt(
-        detail_txt, source_r2_key="raw/clarity/mo/detail.txt", state_abbr="MO"
-    )
-    # Must NOT double-count Choice Total or Totals: footer! 100+50+80+20 = 250.
-    assert int(txt_df["votes"].sum()) == 250
-    assert set(txt_df["vote_type"]) == {"election_day", "absentee_mail"}
 
-    # Excel 2003 SpreadsheetML XML inside detailxls.zip
-    spreadsheetml = (
-        '<?xml version="1.0"?>'
+    spreadsheetml_str = (
+        '<?xml version="1.0" encoding="utf-8"?>'
         '<?mso-application progid="Excel.Sheet"?>'
         '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" '
         'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
         '<Worksheet ss:Name="1"><Table>'
         '<Row><Cell><Data ss:Type="String">Governor</Data></Cell></Row>'
         '<Row><Cell ss:Index="2"><Data ss:Type="String">Alice (DEM)</Data></Cell>'
-        '<Cell ss:Index="4"><Data ss:Type="String">Bob (REP)</Data></Cell></Row>'
+        '<Cell ss:Index="4"><Data ss:Type="String">Bob (REP)</Data></Cell>'
+        '<Cell ss:Index="6"><Data ss:Type="String">Zero Cand (IND)</Data></Cell></Row>'
         '<Row><Cell><Data ss:Type="String">County</Data></Cell>'
         '<Cell><Data ss:Type="String">Election Day</Data></Cell>'
         '<Cell><Data ss:Type="String">Total</Data></Cell>'
         '<Cell><Data ss:Type="String">Election Day</Data></Cell>'
+        '<Cell><Data ss:Type="String">Total</Data></Cell>'
         '<Cell><Data ss:Type="String">Total</Data></Cell></Row>'
         '<Row><Cell><Data ss:Type="String">Cole</Data></Cell>'
         '<Cell><Data ss:Type="Number">75</Data></Cell>'
         '<Cell><Data ss:Type="Number">75</Data></Cell>'
         '<Cell><Data ss:Type="Number">25</Data></Cell>'
-        '<Cell><Data ss:Type="Number">25</Data></Cell></Row>'
+        '<Cell><Data ss:Type="Number">25</Data></Cell>'
+        '<Cell><Data ss:Type="Number">0</Data></Cell></Row>'
         '<Row><Cell><Data ss:Type="String">Total:</Data></Cell>'
         '<Cell><Data ss:Type="Number">75</Data></Cell>'
         '<Cell><Data ss:Type="Number">75</Data></Cell>'
         '<Cell><Data ss:Type="Number">25</Data></Cell>'
-        '<Cell><Data ss:Type="Number">25</Data></Cell></Row>'
+        '<Cell><Data ss:Type="Number">25</Data></Cell>'
+        '<Cell><Data ss:Type="Number">0</Data></Cell></Row>'
         "</Table></Worksheet></Workbook>"
-    ).encode("utf-8")
-    xls_df = parse_clarity_detail_xls(
-        _zip_bytes({"detail.xls": spreadsheetml}),
-        source_r2_key="raw/clarity/mo/detailxls.zip",
-        state_abbr="MO",
     )
-    assert int(xls_df["votes"].sum()) == 100
+    spreadsheetml = spreadsheetml_str.encode("utf-8")
 
-    # Clarity tar bundle deduplicates per <eid> and skips current_ver.txt / manifest.json.
-    clarity_tar = _write_tar_gz(
-        tmp_path / "clarity_mo_2024_bundle.tar.gz",
+    detail_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<ElectionResult>"
+        "<ElectionName>2024 General</ElectionName>"
+        "<ElectionDate>2024-11-05</ElectionDate>"
+        "<Region>Missouri</Region>"
+        '<Contest key="1" text="Attorney General" voteFor="1" '
+        'precinctsParticipating="10" precinctsReported="10">'
+        '<Choice key="10" text="Dana" party="DEM" totalVotes="120">'
+        '<VoteType name="Election Day" votes="120"/>'
+        "</Choice>"
+        '<Choice key="11" text="Evan" party="REP" totalVotes="0">'
+        '<VoteType name="Election Day" votes="0"/>'
+        "</Choice>"
+        "</Contest>"
+        "</ElectionResult>"
+    ).encode("utf-8")
+
+    summary_json = json.dumps(
+        [
+            {
+                "C": "State Treasurer",
+                "CH": ["Carol (DEM)", "Zero Summary (IND)"],
+                "V": [300, 0],
+                "P": ["DEM", "IND"],
+                "PR": 12,
+                "TP": 15,
+            }
+        ]
+    ).encode("utf-8")
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always", FutureWarning)
+        txt_df = parse_clarity_detail_txt(
+            detail_txt, source_r2_key="raw/clarity/mo/detail.txt", state_abbr="MO"
+        )
+        xls_df = parse_clarity_detail_xls(
+            _zip_bytes({"detail.xls": spreadsheetml}),
+            source_r2_key="raw/clarity/mo/detailxls.zip",
+            state_abbr="MO",
+        )
+        # UTF-16LE SpreadsheetML XML parses cleanly (P0-3c)
+        utf16_xls = spreadsheetml_str.replace('encoding="utf-8"', 'encoding="utf-16"').encode(
+            "utf-16"
+        )
+        xls_u16_df = parse_clarity_detail_xls(
+            _zip_bytes({"detail.xls": utf16_xls}),
+            source_r2_key="raw/clarity/mo/detailxls_u16.zip",
+            state_abbr="MO",
+        )
+        sum_df = parse_clarity_summary_json(
+            summary_json, source_r2_key="raw/clarity/mo/_summary.json", state_abbr="MO"
+        )
+
+        # Clarity tar bundle deduplicates per <eid>: detailxml > detailtxt > detailxls > summary
+        clarity_tar = _write_tar_gz(
+            tmp_path / "clarity_mo_2024_bundle.tar.gz",
+            {
+                "1000/detailxml.zip": _zip_bytes({"detail.xml": detail_xml}),
+                "1000/detailtxt.zip": _zip_bytes({"detail.txt": detail_txt.encode("utf-8")}),
+                "1001/current_ver.txt": b"42",
+                "1001/manifest.json": b"{}",
+                "1001/detailtxt.zip": _zip_bytes({"detail.txt": detail_txt.encode("utf-8")}),
+                "1001/detailxls.zip": _zip_bytes({"detail.xls": spreadsheetml}),
+                "1002/_summary.json": summary_json,
+            },
+        )
+        cres = unpack_clarity_tar_bundle(
+            clarity_tar,
+            source_r2_key="raw/tier11_highroi_clarity/clarity_mo_2024_bundle.tar.gz",
+            state_abbr="MO",
+            election_date="2024-11-05",
+        )
+
+    assert len(caught_warnings) == 0, [str(w.message) for w in caught_warnings]
+
+    # P0-2 assertions on detail_txt: exact choice_name, 0-vote preserved, Precinct grain.
+    assert int(txt_df["votes"].sum()) == 250
+    assert set(txt_df["choice_name"]) == {"Alice", "Bob", "Zero Cand"}
+    assert "(unspecified choice)" not in set(txt_df["choice_name"])
+    assert set(txt_df["vote_type"]) == {"election_day", "absentee_mail", "total"}
+    assert set(txt_df["jurisdiction_level"]) == {"precinct"}
+    assert set(txt_df["precinct_name"]) == {"Precinct 01"}
+    assert int(txt_df.loc[txt_df["choice_name"] == "Zero Cand", "votes"].sum()) == 0
+    assert bool((~txt_df["is_summary"]).all())
+
+    # P0-2 assertions on detail_xls (UTF-8 & UTF-16LE): exact choice_name, 0-vote preserved, county.
+    for xdf in (xls_df, xls_u16_df):
+        assert int(xdf["votes"].sum()) == 100
+        assert set(xdf["choice_name"]) == {"Alice", "Bob", "Zero Cand"}
+        assert set(xdf["jurisdiction_level"]) == {"county"}
+        assert set(xdf["jurisdiction_name"]) == {"Cole"}
+        assert int(xdf.loc[xdf["choice_name"] == "Zero Cand", "votes"].sum()) == 0
+
+    # P0-2 summary_json: statewide, is_summary=True, PR/TP populated, 0-vote preserved.
+    assert set(sum_df["choice_name"]) == {"Carol", "Zero Summary"}
+    assert set(sum_df["jurisdiction_level"]) == {"statewide"}
+    assert bool(sum_df["is_summary"].all())
+    assert int(sum_df["precincts_reported"].iloc[0]) == 12
+    assert int(sum_df["precincts_participating"].iloc[0]) == 15
+
+    # Dict-style Choices summary JSON with Votes=0 and PR=0 also preserves 0-vote rows & PR=0.
+    dict_sum_bytes = json.dumps(
         {
-            "1001/current_ver.txt": b"42",
-            "1001/manifest.json": b"{}",
-            "1001/detailtxt.zip": _zip_bytes({"detail.txt": detail_txt.encode("utf-8")}),
-            "1001/detailxls.zip": _zip_bytes({"detail.xls": spreadsheetml}),
-            "1002/_summary.json": json.dumps(
-                [{"C": "State Treasurer", "CH": ["Carol (DEM)"], "V": [300], "P": ["DEM"]}]
-            ).encode("utf-8"),
+            "Contests": [
+                {
+                    "Name": "Treasurer",
+                    "PR": 0,
+                    "TP": 15,
+                    "Choices": [
+                        {"Name": "Dana (DEM)", "Votes": 42},
+                        {"Name": "Zero Dict (REP)", "Votes": 0},
+                    ],
+                }
+            ]
+        }
+    ).encode("utf-8")
+    dict_sum_df = parse_clarity_summary_json(
+        dict_sum_bytes, source_r2_key="raw/clarity/mo/dict_summary.json", state_abbr="MO"
+    )
+    assert set(dict_sum_df["choice_name"]) == {"Dana", "Zero Dict"}
+    assert int(dict_sum_df.loc[dict_sum_df["choice_name"] == "Zero Dict", "votes"].sum()) == 0
+    assert int(dict_sum_df["precincts_reported"].iloc[0]) == 0
+    assert int(dict_sum_df["precincts_participating"].iloc[0]) == 15
+
+    # Bundle dedup: 1000 uses detailxml (120), 1001 uses detailtxt (250), 1002 uses summary (300).
+    assert cres["elections_ingested"] == 3
+    assert int(cres["enr_df"]["votes"].sum()) == 670
+    assert "(unspecified choice)" not in set(cres["enr_df"]["choice_name"])
+    assert any("1000/detailtxt.zip" in s["member"] for s in cres["skipped_members"])
+    assert any("1001/detailxls.zip" in s["member"] for s in cres["skipped_members"])
+
+
+def test_p0_3_xml_dtd_xxe_blocked_for_kml_detailxml_and_utf16_spreadsheetml(
+    tmp_path: Path,
+) -> None:
+    # (a) .kml.gz DTD entity bomb blocked BEFORE DuckDB Spatial / GDAL expat runs.
+    kml_bomb = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<!DOCTYPE kml [<!ENTITY bomb "AAAA">]>'
+        '<kml xmlns="http://www.opengis.net/kml/2.2">'
+        "<Document><Placemark><name>&bomb;</name>"
+        "<Point><coordinates>-105.93,35.68,0</coordinates></Point>"
+        "</Placemark></Document></kml>"
+    ).encode("utf-8")
+    kml_gz = tmp_path / "bomb.kml.gz"
+    kml_gz.write_bytes(gzip.compress(kml_bomb))
+    with pytest.raises(ValueError, match="unsafe_xml_entity_or_doctype_blocked"):
+        convert_gis_to_geojson_silver(kml_gz, source_r2_key="raw/nm/bomb.kml.gz")
+
+    # (b) detailxml.zip DTD entity bomb inside Clarity tar fails closed.
+    clarity_xml_bomb = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<!DOCTYPE ElectionResult [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        "<ElectionResult><ElectionName>&xxe;</ElectionName></ElectionResult>"
+    ).encode("utf-8")
+    bomb_tar = _write_tar_gz(
+        tmp_path / "clarity_bomb.tar.gz",
+        {"2001/detailxml.zip": _zip_bytes({"detail.xml": clarity_xml_bomb})},
+    )
+    with pytest.raises(ValueError, match="unsafe_xml_entity_or_doctype_blocked"):
+        unpack_clarity_tar_bundle(
+            bomb_tar,
+            source_r2_key="raw/tier11_highroi_clarity/clarity_bomb.tar.gz",
+            state_abbr="MO",
+        )
+
+    # (c) UTF-16LE DTD bomb masquerading as detail.xls fails closed.
+    xls_u16_bomb = (
+        '<?xml version="1.0" encoding="utf-16"?>'
+        '<!DOCTYPE Workbook [<!ENTITY xxe "bad">]>'
+        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"/>'
+    ).encode("utf-16")
+    with pytest.raises(ValueError, match="unsafe_xml_entity_or_doctype_blocked"):
+        parse_clarity_detail_xls(
+            _zip_bytes({"detail.xls": xls_u16_bomb}),
+            source_r2_key="raw/clarity/mo/u16_bomb.zip",
+            state_abbr="MO",
+        )
+
+
+def test_p0_1_and_p1_4_run_sqlite_family_e2e_audit_only_stale_slug_and_ssn_cvr(
+    tmp_path: Path,
+) -> None:
+    raw_db = tmp_path / "full_test.sqlite3"
+    conn = sqlite3.connect(raw_db)
+    try:
+        # Two clean tables sharing identical 24-char prefix (collision test!)
+        conn.execute(
+            "CREATE TABLE rcv_election_results_2024_round_a "
+            "(round_num INTEGER, cand TEXT, v INTEGER)"
+        )
+        conn.execute("INSERT INTO rcv_election_results_2024_round_a VALUES (1, 'Alice', 500)")
+        conn.execute(
+            "CREATE TABLE rcv_election_results_2024_round_b "
+            "(round_num INTEGER, cand TEXT, v INTEGER)"
+        )
+        conn.execute(
+            "INSERT INTO rcv_election_results_2024_round_b "
+            "VALUES (2, 'Alice', 600), (2, 'Bob', 400)"
+        )
+        # PII column table (blocked by pii_policy)
+        conn.execute("CREATE TABLE voters_pii (voter_id TEXT, ssn TEXT, precinct TEXT)")
+        conn.execute("INSERT INTO voters_pii VALUES ('V1', '000-00-0000', 'P1')")
+        # Benign column names containing SSN values (P1-4 SSN value scan!)
+        conn.execute("CREATE TABLE notes_with_ssn (note_id INTEGER, memo TEXT)")
+        conn.execute("INSERT INTO notes_with_ssn VALUES (1, 'ref 123-45-6789')")
+        # Ballot-level CVR table (P1-4 CVR block!)
+        conn.execute(
+            "CREATE TABLE raw_ballots "
+            "(cast_vote_record TEXT, ballot_style TEXT, precinct TEXT, president TEXT)"
+        )
+        conn.execute("INSERT INTO raw_ballots VALUES ('1', 'S1', 'P1', 'Alice')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    gz_bytes = gzip.compress(raw_db.read_bytes())
+    db_sha = hashlib.sha256(gz_bytes).hexdigest()
+    rk = "raw/ranked_vote/reports.sqlite3.gz"
+
+    class _MockR2:
+        def __init__(self, payloads: dict[str, bytes]) -> None:
+            self.payloads = payloads
+            self.downloads = 0
+
+        def download_to_file(self, key: str, dest: Path) -> None:
+            self.downloads += 1
+            dest.write_bytes(self.payloads[key])
+
+    client = _MockR2({rk: gz_bytes})
+    stage_dir = tmp_path / "stage_sqlite"
+    stage_dir.mkdir()
+    row = {
+        "r2_key": rk,
+        "sha256": db_sha,
+        "stored_bytes": len(gz_bytes),
+        "source_group": "ranked_vote",
+        "route": "sqlite",
+        "detected_format": "sqlite",
+        "vendor_hint": "sqlite_structured",
+        "license_class": "public_domain_state",
+    }
+
+    rep1 = run_sqlite_family(
+        [row],
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=False,
+    )
+    assert rep1["processed_files"] == 1
+    assert rep1["pii_blocked_tables"] == 2
+    assert len(rep1["artifacts"]) == 2
+    emitted_keys = {a["silver_r2_key"] for a in rep1["artifacts"]}
+    assert len(emitted_keys) == 2  # Distinct slugs despite shared 24-char prefix!
+    assert client.downloads == 1
+
+    # Blind audit passes cleanly on staged SQLite Silver outputs.
+    audit_rep = audit_silver_directory(stage_dir)
+    assert audit_rep["p0_failures"] == []
+    assert audit_rep["p1_warnings"] == []
+
+    # Second run with only_stale=True reuses fresh Parquets without re-downloading.
+    rep2 = run_sqlite_family(
+        [row],
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+    )
+    assert rep2["processed_files"] == 1
+    assert rep2["resumed_files"] == 1
+    assert len(rep2["artifacts"]) == 2
+    assert client.downloads == 1
+
+
+def test_p1_1_zip_gz_end_to_end_json_cvr_pdf_and_census(tmp_path: Path) -> None:
+    class _MockR2:
+        def __init__(self, payloads: dict[str, bytes]) -> None:
+            self.payloads = payloads
+
+        def download_to_file(self, key: str, dest: Path) -> None:
+            dest.write_bytes(self.payloads[key])
+
+    # 1. Dominion CVR .zip.gz with ElectionEventManifest.json populates election year &
+    #    jurisdiction (even when R2 key has no year) and strips ImageMask paths.
+    dom_ev_manifest = json.dumps(
+        {
+            "List": [
+                {
+                    "Description": "San Francisco Municipal 2025",
+                    "Jurisdiction": "San Francisco County, California",
+                    "ElectionDate": "2025-09-16",
+                }
+            ]
+        }
+    ).encode("utf-8")
+    dom_cvr = json.dumps(
+        {
+            "Version": "5.10.1",
+            "Sessions": [
+                {
+                    "CountingGroupId": "Mail",
+                    "ImageMask": r"D:\NAS\San Francisco\2025\0001.tif",
+                    "Original": {
+                        "PrecinctPortionId": "Pct 10",
+                        "Cards": [
+                            {
+                                "Contests": [
+                                    {
+                                        "Id": "Mayor",
+                                        "Marks": [{"CandidateId": "Alice", "IsVote": True}],
+                                    }
+                                ]
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+    ).encode("utf-8")
+    cvr_zip_gz = gzip.compress(
+        _zip_bytes({"ElectionEventManifest.json": dom_ev_manifest, "CvrExport_0.json": dom_cvr})
+    )
+
+    # 2. EnhancedVoting json_zip inside .zip.gz -> emits ENR Parquet!
+    ev_json = json.dumps(
+        {
+            "election": {"name": "2024 General", "electionDate": "2024-11-05"},
+            "results": {
+                "ballotItems": [
+                    {
+                        "id": "C1",
+                        "name": "Governor",
+                        "ballotOptions": [
+                            {
+                                "id": "O1",
+                                "name": "Alice",
+                                "voteCount": 120,
+                                "groupResults": [{"groupName": "Election Day", "voteCount": 120}],
+                            }
+                        ],
+                    }
+                ]
+            },
+        }
+    ).encode("utf-8")
+    ev_zip_gz = gzip.compress(_zip_bytes({"export.json": ev_json}))
+
+    # 3. Census CD/PL .zip.gz -> streams via DuckDB!
+    geo_fields = ["PLST", "AK", "040", "00", "00", "", "", "0000001"] + [""] * 89
+    census_zip_gz = gzip.compress(
+        _zip_bytes({"akgeo2020.pl": ("|".join(geo_fields) + "\n").encode()})
+    )
+
+    # Direct standalone .zip.gz helper checks (before _process_one_archive unwraps).
+    direct_cvr_path = tmp_path / "direct_dom_cvr.zip.gz"
+    direct_cvr_path.write_bytes(cvr_zip_gz)
+    assert _read_dominion_event_meta_from_zip(direct_cvr_path) == (
+        "2025",
+        "San Francisco County, California",
+    )
+    assert sniff_cvr_zip_vendor_format(direct_cvr_path) == "dominion_json_cvr"
+    assert sniff_cvr_zip_vendor_format(cvr_zip_gz) == "dominion_json_cvr"
+
+    direct_ev_path = tmp_path / "direct_ev.zip.gz"
+    direct_ev_path.write_bytes(ev_zip_gz)
+    direct_ev_df = _try_parse_enhancedvoting_zip_enr(
+        direct_ev_path,
+        source_r2_key="raw/ga/direct_ev.zip.gz",
+        source_sha256="b" * 64,
+        source_trust="official_or_primary",
+    )
+    assert direct_ev_df is not None and int(direct_ev_df["votes"].sum()) == 120
+
+    direct_census_path = tmp_path / "direct_ak2020.pl.zip.gz"
+    direct_census_path.write_bytes(census_zip_gz)
+    direct_cen_out = tmp_path / "direct_census_out" / "tabular"
+    direct_segs, _ = emit_census_cd_pl_zip_parquets(
+        direct_census_path,
+        out_dir=direct_cen_out,
+        file_prefix="direct_ak",
+        silver_dir_prefix="silver/v1/tabular",
+        source_r2_key="raw/census/ak2020.pl.zip.gz",
+        source_sha256="c" * 64,
+        source_urls=["r2://test-bucket/raw/census/ak2020.pl.zip.gz"],
+        raw_sha256={"raw/census/ak2020.pl.zip.gz": "c" * 64},
+    )
+    assert len(direct_segs) == 1
+
+    # 4. Minimal valid text PDF inside .zip.gz -> extract_pdf_bundle_archive handles .zip.gz!
+    minimal_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+        b"4 0 obj << /Length 44 >> stream\n"
+        b"BT /F1 12 Tf 72 720 Td (Hello Election) Tj ET\nendstream endobj\n"
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+        b"xref\n0 6\n0000000000 65535 f \n"
+        b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
+    )
+    pdf_zip_gz_path = tmp_path / "recap_pdfs.zip.gz"
+    pdf_zip_gz_path.write_bytes(gzip.compress(_zip_bytes({"report.pdf": minimal_pdf})))
+    pdf_out = extract_pdf_bundle_archive(
+        pdf_zip_gz_path,
+        source_r2_key="raw/test/recap_pdfs.zip.gz",
+    )
+    assert isinstance(pdf_out, dict)
+    assert len(pdf_out["results"]) + len(pdf_out["skipped"]) >= 1
+
+    # No year in rk_cvr so election_label == "2025" and jurisdiction_name prove manifest read!
+    rk_cvr = "raw/sf/sf_cvr_export.zip.gz"
+    rk_ev = "raw/ga/ga_ev_results.zip.gz"
+    rk_cen = "raw/census/ak2020.pl.zip.gz"
+    client = _MockR2({rk_cvr: cvr_zip_gz, rk_ev: ev_zip_gz, rk_cen: census_zip_gz})
+    stage_dir = tmp_path / "stage_zip_gz"
+    stage_dir.mkdir()
+
+    for rk_i, payload_i, grp_i, expected_fam in (
+        (rk_cvr, cvr_zip_gz, "sf_cvr", "cvr_canonical"),
+        (rk_ev, ev_zip_gz, "ga_ev", "enr"),
+        (rk_cen, census_zip_gz, "census_pl", "tabular"),
+    ):
+        res_i = _process_one_archive(
+            "zip_gz",
+            {
+                "r2_key": rk_i,
+                "sha256": hashlib.sha256(payload_i).hexdigest(),
+                "stored_bytes": len(payload_i),
+                "source_group": grp_i,
+                "route": "unmapped",
+                "license_class": "public_domain_state",
+            },
+            client=client,  # type: ignore[arg-type]
+            stage_dir=stage_dir,
+            extra_quarantine={},
+            max_bytes=50 * 1024 * 1024,
+            upload=False,
+            keep_local=True,
+            resume=False,
+            bucket="test-bucket",
+            resumed_pdf_keys=set(),
+            eavs_data_dir=None,
+            corpora_root=None,
+            max_pdf_pages=20,
+            min_free_gib=0.1,
+        )
+        assert res_i["status"] == "ok", res_i
+        assert any(fam == expected_fam for fam, _ in res_i["outputs"])
+        if rk_i == rk_cvr:
+            cvr_pq = stage_dir / res_i["outputs"][0][1]["silver_r2_key"]
+            cdf = pd.read_parquet(cvr_pq)
+            assert set(cdf["election_label"]) == {"2025"}
+            assert set(cdf["jurisdiction_name"]) == {"San Francisco County, California"}
+            assert "NAS" not in cdf.to_json(orient="records")
+
+
+def test_p1_2_gis_zip_traversal_tar_cumulative_cap_and_regex_precision(tmp_path: Path) -> None:
+    # 1. GIS ZIP with ../evil.kml fails closed (NEVER strips '..' and ingests!).
+    evil_kml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<kml xmlns="http://www.opengis.net/kml/2.2">'
+        "<Document><Placemark><name>Evil</name>"
+        "<Point><coordinates>-105.93,35.68,0</coordinates></Point>"
+        "</Placemark></Document></kml>"
+    ).encode("utf-8")
+    evil_gis_zip = tmp_path / "evil_gis.zip"
+    evil_gis_zip.write_bytes(_zip_bytes({"../evil.kml": evil_kml}))
+    with pytest.raises(ValueError, match="Unsafe archive member path"):
+        convert_gis_to_geojson_silver(evil_gis_zip, source_r2_key="raw/nm/evil_gis.zip")
+
+    # 2. Cumulative uncompressed byte caps enforced across tar members.
+    big_csv_1 = ("county,office,candidate,votes\n" + ("Ada,Mayor,Alice,10\n" * 60)).encode("utf-8")
+    big_csv_2 = ("county,office,candidate,votes\n" + ("Boise,Mayor,Bob,20\n" * 60)).encode("utf-8")
+    oe_cap_tar = _write_tar_gz(
+        tmp_path / "oe_cap.tar.gz",
+        {"a.csv.gz": gzip.compress(big_csv_1), "b.csv.gz": gzip.compress(big_csv_2)},
+    )
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        unpack_openelections_tar_bundle(
+            oe_cap_tar,
+            source_r2_key="raw/oe/oe_ms_2025.tar.gz",
+            max_total_bytes=1200,
+        )
+
+    el_line = _make_el155_line("5130262", 1, True, 1, "ALICE (DEM)", "MAYOR") + "\n"
+    el_blob = ("VOTR.    B/I     CANDIDATES RECEIVING A VOTE\n" + el_line * 40).encode("utf-8")
+    el_cap_tar = _write_tar_gz(
+        tmp_path / "el_cap.tar",
+        {"a.zip": _zip_bytes({"EL155_a.txt": el_blob, "EL155_b.txt": el_blob})},
+    )
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        unpack_el155_tar_bundle(
+            el_cap_tar,
+            source_r2_key="raw/tier29a_sc_el155_all/el_cap.tar",
+            max_total_bytes=2000,
+        )
+
+    # Clarity tar cumulative cap across nested detailtxt.zip members.
+    big_clarity_txt = (
+        "Governor\n"
+        "                    Alice (DEM)\n"
+        "Precinct            Election Day\n" + ("Precinct 01         100\n" * 60)
+    ).encode("utf-8")
+    clarity_cap_tar = _write_tar_gz(
+        tmp_path / "clarity_cap.tar.gz",
+        {
+            "100/detailtxt.zip": _zip_bytes({"detail.txt": big_clarity_txt}),
+            "101/detailtxt.zip": _zip_bytes({"detail.txt": big_clarity_txt}),
         },
     )
-    cres = unpack_clarity_tar_bundle(
-        clarity_tar,
-        source_r2_key="raw/tier11_highroi_clarity/clarity_mo_2024_bundle.tar.gz",
-        state_abbr="MO",
+    with pytest.raises(ValueError, match="decompression_limit_exceeded"):
+        unpack_clarity_tar_bundle(
+            clarity_cap_tar,
+            source_r2_key="raw/tier11_highroi_clarity/clarity_cap.tar.gz",
+            state_abbr="MO",
+            max_total_bytes=2000,
+        )
+
+    # 3. _WINDOWS_IMAGE_MASK_PATH_RE strips space-containing NAS paths without eating trailing text.
+    assert (
+        strip_windows_image_mask_paths(r"clean C:\NAS\San Francisco\2024\0001.tif trailing_ok")
+        == "clean trailing_ok"
     )
-    assert cres["elections_ingested"] == 2
-    # 250 from 1001/detailtxt.zip (detailxls.zip deduped!) + 300 from 1002/_summary.json = 550.
-    assert int(cres["enr_df"]["votes"].sum()) == 550
-    assert any("1001/detailxls.zip" in s["member"] for s in cres["skipped_members"])
+    assert strip_windows_image_mask_paths(r"foo C:\NAS\0001.tif see note.txt") == "foo see note.txt"
+    assert strip_windows_image_mask_paths(r"D:\NAS\ElectionImages\card1.tif") == ""
+
+
+def test_p1_3_disjoint_runner_ownership_across_all_w2a_cohorts(tmp_path: Path) -> None:
+    """Prove normalize_r2_silver and normalize_r2_archives selection sets are 100% disjoint."""
+    silver_routes = set(ALL_FAMILIES) | {"clarity_xml", "json_enr"}
+    cohort_rows = [
+        {
+            "r2_key": "raw/ranked_vote/reports.sqlite3.gz",
+            "route": "sqlite",
+            "detected_format": "sqlite",
+        },
+        {
+            "r2_key": "raw/ranked_vote/stale_reports.sqlite3.gz",
+            "route": "tabular",
+            "detected_format": "csv",
+        },
+        {
+            "r2_key": "raw/nm/nm_santafe_drop_boxes.kml.gz",
+            "route": "geojson",
+            "detected_format": "kml",
+        },
+        {"r2_key": "raw/nm/stale_santafe.kml.gz", "route": "unmapped", "detected_format": "xml"},
+        {
+            "r2_key": "raw/sf/sf_cvr_export_final.zip.gz",
+            "route": "unmapped",
+            "detected_format": "zip",
+        },
+        {
+            "r2_key": "raw/tier29a_sc_el155_all/sc_2011.tar",
+            "route": "tar_bundle",
+            "detected_format": "tar",
+        },
+        {
+            "r2_key": "raw/tier11_highroi_clarity/clarity_mo.tar.gz",
+            "route": "tar_bundle",
+            "detected_format": "tar.gz",
+        },
+        {"r2_key": "raw/oe/oe_ms_2025.tar.gz", "route": "tar_bundle", "detected_format": "tar.gz"},
+        {
+            "r2_key": "raw/fetched-tier-bc/tier2_ky/ky_recap_pdfs_2022G_h2b.tar.gz",
+            "route": "tar_bundle",
+            "detected_format": "tar.gz",
+        },
+        {
+            "r2_key": "raw/ne/ne_totalvote_results.xml.gz",
+            "route": "unmapped",
+            "detected_format": "xml",
+        },
+        {"r2_key": "raw/wi/precincts.gpkg.gz", "route": "geojson", "detected_format": "gpkg"},
+        {
+            "r2_key": "raw/wi/unmapped_precincts.gpkg.gz",
+            "route": "unmapped",
+            "detected_format": "gpkg",
+        },
+        {
+            "r2_key": "raw/co/adams_2024g_cvr_redacted.xlsx",
+            "route": "excel",
+            "detected_format": "xlsx",
+        },
+    ]
+    silver_claimed: set[str] = set()
+    archive_claimed: set[str] = set()
+    for row in cohort_rows:
+        rk = row["r2_key"]
+        if _effective_silver_route(row) in silver_routes:
+            silver_claimed.add(rk)
+        if classify_catalog_row_kind(row) is not None:
+            archive_claimed.add(rk)
+
+    assert silver_claimed & archive_claimed == set()
+    assert silver_claimed | archive_claimed == {r["r2_key"] for r in cohort_rows}
+    assert "raw/ranked_vote/reports.sqlite3.gz" in silver_claimed
+    assert "raw/nm/nm_santafe_drop_boxes.kml.gz" in silver_claimed
+    assert "raw/sf/sf_cvr_export_final.zip.gz" in archive_claimed
+    assert "raw/tier29a_sc_el155_all/sc_2011.tar" in archive_claimed
+    assert "raw/tier11_highroi_clarity/clarity_mo.tar.gz" in archive_claimed
+    assert "raw/oe/oe_ms_2025.tar.gz" in archive_claimed
+
+    # End-to-end verification that designated single owner normalize_r2_silver.run_geojson_family
+    # parses .kml.gz cleanly into staged Silver GeoJSON Parquet.
+    kml_payload = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<kml xmlns="http://www.opengis.net/kml/2.2">'
+        "<Document><Placemark><name>Santa Fe Box</name>"
+        "<Point><coordinates>-105.9378,35.6870,0</coordinates></Point>"
+        "</Placemark></Document></kml>"
+    ).encode("utf-8")
+    kml_gz_bytes = gzip.compress(kml_payload)
+    kml_rk = "raw/nm/nm_santafe_drop_boxes.kml.gz"
+
+    class _KmlR2:
+        def download_to_file(self, key: str, dest: Path) -> None:
+            assert key == kml_rk
+            dest.write_bytes(kml_gz_bytes)
+
+    kml_stage = tmp_path / "stage_kml"
+    kml_stage.mkdir()
+    geo_rep = run_geojson_family(
+        [
+            {
+                "r2_key": kml_rk,
+                "sha256": hashlib.sha256(kml_gz_bytes).hexdigest(),
+                "stored_bytes": len(kml_gz_bytes),
+                "source_group": "nm_drop_boxes",
+                "route": "geojson",
+                "detected_format": "kml",
+                "license_class": "public_domain_state",
+            }
+        ],
+        client=_KmlR2(),  # type: ignore[arg-type]
+        stage_dir=kml_stage,
+        max_bytes=50 * 1024 * 1024,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=False,
+    )
+    assert geo_rep["processed_files"] == 1
+    assert len(geo_rep["artifacts"]) == 1
+    geo_pq = kml_stage / geo_rep["artifacts"][0]["silver_r2_key"]
+    gdf = pd.read_parquet(geo_pq)
+    assert len(gdf) == 1
 
 
 def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Path) -> None:
@@ -846,13 +1491,13 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
     assert acs_df.iloc[0]["geo_name"] == "Alaska"
     assert acs_df.iloc[0]["measure_type"] == "estimate"
 
-    # 2. VRA Sec203 ZIP streams via DuckDB without loading into pandas RAM.
+    # 2. VRA Sec203 ZIP streams via DuckDB (including quoted header with embedded comma).
     sec203_zip = tmp_path / "Sec203_PUF_2021_12_01.zip"
     sec203_zip.write_bytes(
         _zip_bytes(
             {
                 "sect203_All_Areas.csv": (
-                    b"state_abbr,area_name,cvap_total\nCA,Los Angeles,5000000\n"
+                    b'"state,code",area_name,cvap_total\nCA,Los Angeles,5000000\n'
                 ),
                 "readme.pdf": b"%PDF-1.4\n",
             }
@@ -876,7 +1521,7 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
     pq_file = stage_dir / vra_outs[0][1]["silver_r2_key"]
     assert pq.read_metadata(pq_file).num_rows == 1
 
-    # 3. Archive CLI kind classification + fail-closed skips.
+    # 3. Archive CLI kind classification + disjointness (.kml.gz & .sqlite3.gz owned by silver).
     assert (
         classify_catalog_row_kind(
             {"r2_key": "raw/sf/sf_cvr_export_final.zip.gz", "route": "unmapped"}
@@ -887,13 +1532,13 @@ def test_acs_20191_seq0178_and_vra_sec203_streaming_and_cli_guards(tmp_path: Pat
         classify_catalog_row_kind(
             {"r2_key": "raw/nm/nm_santafe_drop_boxes.kml.gz", "route": "unmapped"}
         )
-        == "kml_gz"
+        is None
     )
     assert (
         classify_catalog_row_kind(
             {"r2_key": "raw/ranked_vote/reports.sqlite3.gz", "route": "sqlite"}
         )
-        == "sqlite_gz"
+        is None
     )
     assert (
         classify_catalog_row_kind(

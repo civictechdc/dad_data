@@ -82,6 +82,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 )
 from r2_silver_intake.intake.adapters.tabular import (
     ACS_20191_SEQ0178_23_HEADERS,
+    MAX_DECOMPRESSED_XML_BYTES,
     _decode_and_guard_xml_bytes,
     _looks_like_delimited_text_bytes,
     _looks_like_non_tabular_text_header,
@@ -90,6 +91,7 @@ from r2_silver_intake.intake.adapters.tabular import (
     is_headerless_first_row,
     normalize_empty_strings_to_null,
     parse_acs_20191_seq0178_csv,
+    prepare_xml_text_for_et,
     read_excel_workbook_calamine,
 )
 from r2_silver_intake.intake.oracle import detect_pii_zip_members, extract_election_years
@@ -487,17 +489,82 @@ def _validate_archive_member_path(dest_dir: Path, member_name: str) -> None:
         raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
 
 
-def _decompress_member_bytes(raw: bytes) -> bytes:
-    """Decompress gzip or bzip2 member bytes when magic bytes match."""
+MAX_GIS_UNCOMPRESSED_BYTES: int = 512 * 1024 * 1024  # 512 MiB
+MAX_TAR_BUNDLE_TOTAL_BYTES: int = 1024 * 1024 * 1024  # 1 GiB cumulative tar cap
+
+
+def _read_stream_bounded(
+    src_fh: Any,
+    *,
+    max_bytes: int,
+    context: str = "",
+) -> bytes:
+    """Read a binary stream in bounded 1 MiB chunks, failing closed above ``max_bytes``."""
+    if max_bytes <= 0:
+        raise ValueError(f"decompression_limit_exceeded({context}): budget exhausted")
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = src_fh.read(min(1 << 20, max_bytes - total + 1))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"decompression_limit_exceeded({context}): > {max_bytes}")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _copy_stream_bounded(
+    src_fh: Any,
+    dst_fh: Any,
+    *,
+    max_bytes: int,
+    context: str = "",
+    error_prefix: str = "decompression_limit_exceeded",
+) -> int:
+    """Copy binary stream to ``dst_fh`` bounded by ``max_bytes``; return bytes written."""
+    if max_bytes <= 0:
+        raise ValueError(f"{error_prefix}({context}): budget exhausted")
+    written = 0
+    while True:
+        chunk = src_fh.read(min(1 << 20, max_bytes - written + 1))
+        if not chunk:
+            break
+        written += len(chunk)
+        if written > max_bytes:
+            raise ValueError(f"{error_prefix}({context}): > {max_bytes}")
+        dst_fh.write(chunk)
+    return written
+
+
+def _decompress_member_bytes(
+    raw: bytes,
+    *,
+    max_bytes: int = 256 * 1024 * 1024,
+    context: str = "",
+) -> bytes:
+    """Stream-decompress gzip or bzip2 member bytes bounded by ``max_bytes``."""
     if raw[:2] == b"\x1f\x8b":
-        return gzip.decompress(raw)
+        with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as gzf:
+            return _read_stream_bounded(gzf, max_bytes=max_bytes, context=context or "gzip_member")
     if raw[:3] == b"BZh":
-        return bz2.decompress(raw)
+        with bz2.BZ2File(io.BytesIO(raw), mode="rb") as bzf:
+            return _read_stream_bounded(bzf, max_bytes=max_bytes, context=context or "bz2_member")
+    if len(raw) > max_bytes:
+        raise ValueError(f"decompression_limit_exceeded({context}): {len(raw)} > {max_bytes}")
     return raw
 
 
-def _write_stream_to_safe_path(src_fh: Any, dest_dir: Path, member_name: str) -> Path:
-    """Stream an open archive member file handle safely inside ``dest_dir``."""
+def _write_stream_to_safe_path(
+    src_fh: Any,
+    dest_dir: Path,
+    member_name: str,
+    *,
+    max_bytes: int = 1024 * 1024 * 1024,
+) -> Path:
+    """Validate path safety and stream an archive member boundedly inside ``dest_dir``."""
+    _validate_archive_member_path(dest_dir, member_name)
     rel = _safe_rel_path(member_name)
     out = (dest_dir / rel).resolve()
     root = dest_dir.resolve()
@@ -505,7 +572,7 @@ def _write_stream_to_safe_path(src_fh: Any, dest_dir: Path, member_name: str) ->
         raise ValueError(f"Unsafe archive member path blocked: {member_name!r}")
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("wb") as dst:
-        shutil.copyfileobj(src_fh, dst, length=1 << 20)
+        _copy_stream_bounded(src_fh, dst, max_bytes=max_bytes, context=member_name)
     return out
 
 
@@ -1716,6 +1783,19 @@ def _convert_single_gis_file_duckdb(
     timeout: float = 180.0,
 ) -> pd.DataFrame:
     """Read one ``.gpkg``, ``.shp``, ``.kml``, or ``.fgb`` file via DuckDB spatial CLI."""
+    if file_path.suffix.lower() == ".kml":
+        with file_path.open("rb") as kfh:
+            kml_raw = _read_stream_bounded(
+                kfh,
+                max_bytes=MAX_DECOMPRESSED_XML_BYTES,
+                context=source_r2_key or file_path.name,
+            )
+        _decode_and_guard_xml_bytes(
+            kml_raw,
+            source_r2_key=source_r2_key or file_path.name,
+            max_decompressed_bytes=MAX_DECOMPRESSED_XML_BYTES,
+        )
+
     duckdb_bin = shutil.which("duckdb")
     if not duckdb_bin:
         raise RuntimeError("duckdb CLI not found on PATH.")
@@ -1970,13 +2050,18 @@ def convert_gis_to_geojson_silver(
             )
         return parse_geojson_features(obj, source_r2_key=source_r2_key, source_sha256=source_sha256)
 
-    # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz, .zip.gz) via temp decompression.
+    # Handle gzipped GIS payloads (.gpkg.gz, .kml.gz, .fgb.gz, .zip.gz) via bounded temp unpack.
     if low.endswith(".gz"):
         inner_name = p.name[:-3] or "layer.gpkg"
         with tempfile.TemporaryDirectory(prefix="gis_gz_") as td:
             inner_path = Path(td) / _safe_rel_path(inner_name).name
             with gzip.open(p, "rb") as gzf, inner_path.open("wb") as out_fh:
-                shutil.copyfileobj(gzf, out_fh, length=1 << 20)
+                _copy_stream_bounded(
+                    gzf,
+                    out_fh,
+                    max_bytes=MAX_GIS_UNCOMPRESSED_BYTES,
+                    context=source_r2_key or p.name,
+                )
             if inner_path.suffix.lower() in (".zip", ".geojson"):
                 return convert_gis_to_geojson_silver(
                     inner_path,
@@ -2020,11 +2105,14 @@ def convert_gis_to_geojson_silver(
                 ".geojson.gz",
             )
             extracted_targets: list[Path] = []
+            remaining_bytes = MAX_GIS_UNCOMPRESSED_BYTES
             for m in clean_members:
+                _validate_archive_member_path(td_root, m)
                 if not m.lower().endswith(gis_exts):
                     continue
                 with zf.open(m, "r") as zfh:
-                    ep = _write_stream_to_safe_path(zfh, td_root, m)
+                    ep = _write_stream_to_safe_path(zfh, td_root, m, max_bytes=remaining_bytes)
+                remaining_bytes -= ep.stat().st_size
                 ep_low = ep.name.lower()
                 if ep_low.endswith(
                     (
@@ -3393,7 +3481,7 @@ def stream_census_cd_pl_zip_duckdb(
     skipped: list[dict[str, str]] = []
     zip_congress_vintage = _infer_census_congress_vintage(source_r2_key)
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with open_zip_or_zip_gz(zip_path) as eff_zip_path, zipfile.ZipFile(eff_zip_path, "r") as zf:
         all_clean = [m for m in zf.namelist() if not is_macos_junk_member(m)]
         zip_pii = detect_pii_zip_members(all_clean)
         if zip_pii:
@@ -3859,7 +3947,13 @@ def unpack_tabular_zip(
                                 None,
                             )
                             if geo_cand is not None:
-                                geo_bytes = zf.read(geo_cand)
+                                _validate_archive_member_path(td_root, geo_cand)
+                                with zf.open(geo_cand, "r") as gfh:
+                                    geo_bytes = _read_stream_bounded(
+                                        gfh,
+                                        max_bytes=MAX_TAR_MEMBER_BYTES,
+                                        context=geo_cand,
+                                    )
                         acs_df = parse_acs_20191_seq0178_csv(
                             raw_bytes,
                             member_name=name,
@@ -4330,7 +4424,7 @@ def extract_pdf_bundle_archive(
     skipped: list[dict[str, str]] = []
 
     low = archive_path.name.lower()
-    is_zip = low.endswith(".zip")
+    is_zip = low.endswith((".zip", ".zip.gz"))
 
     with tempfile.TemporaryDirectory(prefix="pdf_bundle_mem_") as td:
         td_root = Path(td)
@@ -4379,7 +4473,10 @@ def extract_pdf_bundle_archive(
             results.append(res)
 
         if is_zip:
-            with zipfile.ZipFile(archive_path, "r") as zf:
+            with (
+                open_zip_or_zip_gz(archive_path) as eff_zip,
+                zipfile.ZipFile(eff_zip, "r") as zf,
+            ):
                 clean_names = [m for m in zf.namelist() if not is_macos_junk_member(m)]
                 zip_pii = detect_pii_zip_members(clean_names)
                 if zip_pii:
@@ -4439,19 +4536,14 @@ def open_zip_or_zip_gz(
         if not inner_name.lower().endswith(".zip"):
             inner_name = f"{inner_name}.zip"
         out_path = Path(td) / _safe_rel_path(inner_name).name
-        written = 0
         with gzip.open(p, "rb") as gzf, out_path.open("wb") as out_fh:
-            while True:
-                chunk = gzf.read(1 << 20)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > max_uncompressed_bytes:
-                    raise ValueError(
-                        f"zip_gz_decompression_limit_exceeded({p.name}): "
-                        f"{written} > {max_uncompressed_bytes}"
-                    )
-                out_fh.write(chunk)
+            _copy_stream_bounded(
+                gzf,
+                out_fh,
+                max_bytes=max_uncompressed_bytes,
+                context=p.name,
+                error_prefix="zip_gz_decompression_limit_exceeded",
+            )
         yield out_path
 
 
@@ -4692,11 +4784,13 @@ def unpack_el155_tar_bundle(
     cycle: int = 0,
     source_trust: str = "official_or_primary",
     reconciled_vs_official: bool = False,
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Unpack ES&S iVotronic EL155 tar / tar.gz bundles (including nested ZIPs).
 
     Skips ``EL152`` event logs, ``EL30``/``EL45``/``EL68`` reports, and empty /
-    ``invalid_empty_payload`` archives cleanly while asserting exact vote conservation.
+    ``invalid_empty_payload`` archives cleanly while enforcing cumulative byte caps and
+    exact vote conservation.
     """
     p = Path(tar_path)
     eff_jur = _format_jurisdiction(county_or_jurisdiction, state_abbr)
@@ -4705,6 +4799,7 @@ def unpack_el155_tar_bundle(
     skipped_members: list[dict[str, str]] = []
     members_ingested = 0
     total_marks = 0
+    cumulative_bytes = 0
 
     if not p.is_file() or p.stat().st_size == 0:
         return {
@@ -4716,14 +4811,20 @@ def unpack_el155_tar_bundle(
         }
 
     def _consume_text_bytes(member_label: str, raw_b: bytes) -> None:
-        nonlocal members_ingested, total_marks
+        nonlocal members_ingested, total_marks, cumulative_bytes
         if _is_el155_non_ballot_log_name(member_label):
             skipped_members.append({"member": member_label, "reason": "non_ballot_el_log"})
             return
         if not raw_b:
             skipped_members.append({"member": member_label, "reason": "empty_member"})
             return
-        raw_dec = _decompress_member_bytes(raw_b)
+        rem = max_total_bytes - cumulative_bytes
+        raw_dec = _decompress_member_bytes(
+            raw_b,
+            max_bytes=min(MAX_TAR_MEMBER_BYTES, rem),
+            context=member_label,
+        )
+        cumulative_bytes += len(raw_dec)
         txt = decode_text_bytes(raw_dec)
         if not is_ivotronic_el155_text(txt):
             skipped_members.append({"member": member_label, "reason": "non_el155_text"})
@@ -4778,7 +4879,10 @@ def unpack_el155_tar_bundle(
             fh = tf.extractfile(member)
             if fh is None:
                 continue
-            raw_m = fh.read()
+            rem_tar = max_total_bytes - cumulative_bytes
+            raw_m = _read_stream_bounded(
+                fh, max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_tar), context=mname
+            )
             base_low = mname.replace("\\", "/").rsplit("/", 1)[-1].lower()
             if base_low.endswith(".zip") or raw_m[:4] in (b"PK\x03\x04", b"PK00"):
                 try:
@@ -4799,7 +4903,14 @@ def unpack_el155_tar_bundle(
                                     {"member": full_label, "reason": "non_ballot_artifact"}
                                 )
                                 continue
-                            _consume_text_bytes(full_label, nzf.read(inner))
+                            rem_zip = max_total_bytes - cumulative_bytes
+                            with nzf.open(inner, "r") as nfh:
+                                inner_raw = _read_stream_bounded(
+                                    nfh,
+                                    max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_zip),
+                                    context=full_label,
+                                )
+                            _consume_text_bytes(full_label, inner_raw)
                 except zipfile.BadZipFile:
                     skipped_members.append({"member": mname, "reason": "bad_nested_zip"})
                 continue
@@ -4894,6 +5005,58 @@ def _normalize_clarity_vote_type(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", low).strip("_") or "total"
 
 
+def _is_clarity_txt_subheader_line(line: str) -> tuple[str, list[tuple[int, int, str]]] | None:
+    """Return ``(unit_kind, spans)`` if ``line`` is a Clarity unit/vote-type subheader row."""
+    m_unit = _CLARITY_TXT_UNIT_HDR_RE.match(line.lstrip())
+    if m_unit is None:
+        return None
+    spans = _split_fixed_or_multispace_spans(line)
+    if len(spans) < 2:
+        return None
+    # Distinguish subheader labels ("Precinct  Election Day  Absentee") from data rows
+    # ("Precinct 01  100  50"): subheader columns after col 0 are never integer counts.
+    if any(_opt_int(tok) is not None for _, _, tok in spans[1:]):
+        return None
+    return (m_unit.group(1).strip().lower(), spans)
+
+
+def _extract_clarity_zip_member(
+    raw_bytes: bytes,
+    *,
+    exts: tuple[str, ...],
+    max_bytes: int,
+    context: str,
+) -> bytes | None:
+    """Safely validate and boundedly read the first matching Clarity nested ZIP member."""
+    try:
+        with (
+            zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf,
+            tempfile.TemporaryDirectory(prefix="clarity_zip_chk_") as td_chk,
+        ):
+            td_root = Path(td_chk)
+            target = next(
+                (
+                    n
+                    for n in zf.namelist()
+                    if not n.endswith("/")
+                    and not is_macos_junk_member(n)
+                    and n.lower().endswith(exts)
+                ),
+                None,
+            )
+            if target is None:
+                return None
+            _validate_archive_member_path(td_root, target)
+            with zf.open(target, "r") as mfh:
+                return _read_stream_bounded(
+                    mfh,
+                    max_bytes=max_bytes,
+                    context=f"{context}::{target}",
+                )
+    except zipfile.BadZipFile:
+        return None
+
+
 def parse_clarity_detail_txt(
     raw_bytes_or_text: bytes | str,
     *,
@@ -4902,6 +5065,7 @@ def parse_clarity_detail_txt(
     election_date: str = "",
     source_trust: str = "official_or_primary",
     source_sha256: str = "",
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
 ) -> pd.DataFrame:
     """Parse Clarity fixed-width ``detail.txt`` reports into canonical ENR rows.
 
@@ -4913,11 +5077,15 @@ def parse_clarity_detail_txt(
     if isinstance(raw_bytes_or_text, (bytes, bytearray)):
         raw_b = bytes(raw_bytes_or_text)
         if raw_b[:4] in (b"PK\x03\x04", b"PK00"):
-            with zipfile.ZipFile(io.BytesIO(raw_b), "r") as zf:
-                txt_name = next((n for n in zf.namelist() if n.lower().endswith(".txt")), None)
-                if txt_name is None:
-                    return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
-                raw_b = zf.read(txt_name)
+            extracted = _extract_clarity_zip_member(
+                raw_b,
+                exts=(".txt",),
+                max_bytes=max_member_bytes,
+                context=source_r2_key,
+            )
+            if extracted is None:
+                return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+            raw_b = extracted
         text = decode_text_bytes(raw_b)
     else:
         text = str(raw_bytes_or_text)
@@ -4932,13 +5100,12 @@ def parse_clarity_detail_txt(
 
     while i < n_lines:
         ln = lines[i]
-        m_unit = _CLARITY_TXT_UNIT_HDR_RE.match(ln.lstrip())
-        if m_unit is None:
+        hdr_match = _is_clarity_txt_subheader_line(ln)
+        if hdr_match is None:
             i += 1
             continue
 
-        unit_kind = m_unit.group(1).strip().lower()
-        jur_level = _infer_jurisdiction_level(unit_kind)
+        unit_kind, sub_spans = hdr_match
 
         # Look backward for candidate header line and contest title line.
         cand_line = ""
@@ -4959,7 +5126,6 @@ def parse_clarity_detail_txt(
             i += 1
             continue
 
-        sub_spans = _split_fixed_or_multispace_spans(ln)
         cand_spans = _split_fixed_or_multispace_spans(cand_line)
         if len(sub_spans) < 2 or not cand_spans:
             i += 1
@@ -5020,7 +5186,7 @@ def parse_clarity_detail_txt(
             if re.match(r"^\s*totals?\s*:?", dln, re.IGNORECASE):
                 j += 1
                 break
-            if _CLARITY_TXT_UNIT_HDR_RE.match(dln.lstrip()):
+            if _is_clarity_txt_subheader_line(dln) is not None:
                 break
 
             u0_start, u0_end, _ = col_bounds[0]
@@ -5038,6 +5204,9 @@ def parse_clarity_detail_txt(
                     unit_name = ms_parts[0]
                     row_vals = ms_parts[: len(col_bounds)]
 
+            jur_level, jur_name, prec_name = _resolve_clarity_unit_fields(
+                unit_kind, unit_name, state_abbr
+            )
             for col_idx, cname_raw, vtype in active_cols:
                 if col_idx >= len(row_vals):
                     continue
@@ -5046,41 +5215,129 @@ def parse_clarity_detail_txt(
                     continue
                 cand_clean, party = _split_trailing_party(cname_raw)
                 records.append(
-                    {
-                        "source_r2_key": source_r2_key,
-                        "source_sha256": source_sha256,
-                        "vendor": "clarity_detail_txt",
-                        "state_abbr": state_abbr.upper(),
-                        "election_date": election_date,
-                        "election_name": "",
-                        "jurisdiction_level": jur_level,
-                        "jurisdiction_name": unit_name,
-                        "contest_name": contest_name,
-                        "candidate_name": cand_clean or cname_raw,
-                        "party": party,
-                        "vote_type": vtype,
-                        "votes": int(votes_val),
-                        "precincts_reporting": None,
-                        "precincts_total": None,
-                        "source_trust": source_trust,
-                    }
+                    _build_clarity_enr_row(
+                        vendor="clarity_detail_txt",
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        election_date=election_date,
+                        state_abbr=state_abbr,
+                        jurisdiction_name=jur_name,
+                        precinct_name=prec_name,
+                        contest_name=contest_name,
+                        choice_name=cand_clean or cname_raw,
+                        party=party,
+                        vote_type=vtype,
+                        votes=int(votes_val),
+                        jurisdiction_level=jur_level,
+                        is_summary=False,
+                    )
                 )
             j += 1
         i = j
 
     if not records:
         return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
-    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+    return finalize_enr_frame(records)
+
+
+def _resolve_clarity_unit_fields(
+    unit_kind: str,
+    unit_name: str,
+    state_abbr: str,
+) -> tuple[str, str, str]:
+    """Map Clarity unit kind + label to ``(jurisdiction_level, jurisdiction_name, precinct)``."""
+    uk = (unit_kind or "").strip().lower()
+    st = (state_abbr or "").strip().upper()
+    if uk == "precinct":
+        return ("precinct", st, unit_name)
+    if uk in ("county", "parish"):
+        return ("county", unit_name, "")
+    if uk in ("municipality", "ward", "town", "city"):
+        return ("local", unit_name, "")
+    return (_infer_jurisdiction_level(unit_name, state_abbr=st), unit_name, "")
+
+
+def _build_clarity_enr_row(
+    *,
+    vendor: str,
+    source_r2_key: str,
+    source_sha256: str,
+    source_trust: str,
+    election_date: str,
+    state_abbr: str,
+    jurisdiction_name: str,
+    precinct_name: str,
+    contest_name: str,
+    choice_name: str,
+    party: str,
+    vote_type: str,
+    votes: int,
+    jurisdiction_level: str,
+    is_summary: bool,
+    precincts_participating: int | None = None,
+    precincts_reported: int | None = None,
+) -> dict[str, Any]:
+    """Build a complete 24-column canonical ENR dict matching ``ELECTION_RESULTS_COLUMNS``."""
+    return {
+        "vendor": vendor,
+        "source_r2_key": source_r2_key,
+        "source_sha256": source_sha256,
+        "source_trust": source_trust,
+        "election_name": "",
+        "election_date": election_date,
+        "state_abbr": state_abbr.upper(),
+        "jurisdiction_name": jurisdiction_name,
+        "precinct_name": precinct_name,
+        "contest_id": "",
+        "contest_name": contest_name,
+        "contest_type": "",
+        "vote_for": None,
+        "choice_id": "",
+        "choice_name": choice_name,
+        "party": party,
+        "vote_type": vote_type,
+        "votes": int(votes),
+        "precincts_participating": precincts_participating,
+        "precincts_reported": precincts_reported,
+        "vendor_total_votes": None,
+        "is_virtual_precinct": False,
+        "jurisdiction_level": jurisdiction_level,
+        "is_summary": bool(is_summary),
+    }
+
+
+def _payload_looks_like_spreadsheetml_xml(payload: bytes) -> bool:
+    """Detect UTF-8 or UTF-16LE/BE (BOM or BOM-less) SpreadsheetML XML or XML DTDs."""
+    if not payload:
+        return False
+    head = payload[:512]
+    stripped_utf8 = head.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped_utf8.startswith(
+        (b"<?xml", b"<Workbook", b"<s:Workbook", b"<ss:Workbook", b"<!DOCTYPE", b"<!ENTITY")
+    ):
+        return True
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        decoded = head.decode("utf-16", errors="ignore").lstrip("\ufeff \t\r\n")
+    else:
+        u16_enc = detect_bomless_utf16(head)
+        if u16_enc is None:
+            return False
+        decoded = head.decode(u16_enc, errors="ignore").lstrip("\ufeff \t\r\n")
+    return decoded.startswith(
+        ("<?xml", "<Workbook", "<s:Workbook", "<ss:Workbook", "<!DOCTYPE", "<!ENTITY")
+    )
 
 
 def _parse_spreadsheetml_xml_sheets(
     raw_bytes: bytes, *, source_r2_key: str
 ) -> dict[str, list[list[str]]]:
-    """Parse Excel 2003 SpreadsheetML XML (``<Workbook><Worksheet>``) with DTD/XXE guard."""
+    """Parse Excel 2003 SpreadsheetML XML (UTF-8 or UTF-16) with DTD/XXE guard."""
     text = _decode_and_guard_xml_bytes(raw_bytes, source_r2_key=source_r2_key)
     if not text:
         return {}
-    root = ET.fromstring(text)
+    parse_text = prepare_xml_text_for_et(text)
+    root = ET.fromstring(parse_text)
     sheets: dict[str, list[list[str]]] = {}
     for ws in root.iter():
         if ws.tag.rsplit("}", 1)[-1] != "Worksheet":
@@ -5130,27 +5387,25 @@ def parse_clarity_detail_xls(
     election_date: str = "",
     source_trust: str = "official_or_primary",
     source_sha256: str = "",
+    max_member_bytes: int = MAX_TAR_MEMBER_BYTES,
 ) -> pd.DataFrame:
     """Parse Clarity ``detail.xls`` (SpreadsheetML XML or OLE2/OOXML via calamine)."""
     if not raw_bytes:
         return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
     payload = raw_bytes
     if payload[:4] in (b"PK\x03\x04", b"PK00") and b"xl/workbook.xml" not in payload[:8192]:
-        try:
-            with zipfile.ZipFile(io.BytesIO(payload), "r") as zf:
-                xls_name = next(
-                    (n for n in zf.namelist() if n.lower().endswith((".xls", ".xlsx"))),
-                    None,
-                )
-                if xls_name is None:
-                    return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
-                payload = zf.read(xls_name)
-        except zipfile.BadZipFile:
+        extracted = _extract_clarity_zip_member(
+            payload,
+            exts=(".xls", ".xlsx"),
+            max_bytes=max_member_bytes,
+            context=source_r2_key,
+        )
+        if extracted is None:
             return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+        payload = extracted
 
-    head = payload[:512].lstrip(b"\xef\xbb\xbf \t\r\n")
     sheets: dict[str, list[list[str]]] = {}
-    if head.startswith((b"<?xml", b"<Workbook", b"<s:Workbook", b"<ss:Workbook")):
+    if _payload_looks_like_spreadsheetml_xml(payload):
         sheets = _parse_spreadsheetml_xml_sheets(payload, source_r2_key=source_r2_key)
     else:
         with tempfile.TemporaryDirectory(prefix="clarity_xls_") as td:
@@ -5191,7 +5446,8 @@ def parse_clarity_detail_xls(
         sub_row = srows[hdr_idx]
         cand_row = srows[hdr_idx - 1]
         contest_name = next((c for c in srows[0] if c), sname)
-        jur_level = _infer_jurisdiction_level(sub_row[0])
+        m_u = _CLARITY_TXT_UNIT_HDR_RE.match(sub_row[0].strip())
+        unit_kind = m_u.group(1).strip().lower() if m_u else sub_row[0].strip().lower()
 
         width = max(len(sub_row), len(cand_row))
         ff_cand: list[str] = []
@@ -5229,6 +5485,9 @@ def parse_clarity_detail_xls(
             unit_name = drow[0].strip()
             if re.match(r"^totals?\s*:?$", unit_name, re.IGNORECASE):
                 continue
+            jur_level, jur_name, prec_name = _resolve_clarity_unit_fields(
+                unit_kind, unit_name, state_abbr
+            )
             for ci, cname_raw, vtype in active_cols:
                 if ci >= len(drow):
                     continue
@@ -5237,29 +5496,28 @@ def parse_clarity_detail_xls(
                     continue
                 cand_clean, party = _split_trailing_party(cname_raw)
                 records.append(
-                    {
-                        "source_r2_key": source_r2_key,
-                        "source_sha256": source_sha256,
-                        "vendor": "clarity_detail_xls",
-                        "state_abbr": state_abbr.upper(),
-                        "election_date": election_date,
-                        "election_name": "",
-                        "jurisdiction_level": jur_level,
-                        "jurisdiction_name": unit_name,
-                        "contest_name": contest_name,
-                        "candidate_name": cand_clean or cname_raw,
-                        "party": party,
-                        "vote_type": vtype,
-                        "votes": int(votes_val),
-                        "precincts_reporting": None,
-                        "precincts_total": None,
-                        "source_trust": source_trust,
-                    }
+                    _build_clarity_enr_row(
+                        vendor="clarity_detail_xls",
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        election_date=election_date,
+                        state_abbr=state_abbr,
+                        jurisdiction_name=jur_name,
+                        precinct_name=prec_name,
+                        contest_name=contest_name,
+                        choice_name=cand_clean or cname_raw,
+                        party=party,
+                        vote_type=vtype,
+                        votes=int(votes_val),
+                        jurisdiction_level=jur_level,
+                        is_summary=False,
+                    )
                 )
 
     if not records:
         return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
-    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+    return finalize_enr_frame(records)
 
 
 def parse_clarity_summary_json(
@@ -5296,35 +5554,47 @@ def parse_clarity_summary_json(
         choices = item.get("CH") or item.get("Choices") or item.get("candidates") or []
         votes = item.get("V") or item.get("Votes") or []
         parties = item.get("P") or item.get("Parties") or []
-        prec_rep = _opt_int(item.get("PR") or item.get("PrecinctsReporting"))
-        prec_tot = _opt_int(item.get("TP") or item.get("TotalPrecincts"))
+        raw_pr = item.get("PR")
+        if raw_pr is None:
+            raw_pr = item.get("PrecinctsReporting")
+        prec_rep = _opt_int(raw_pr)
+        raw_tp = item.get("TP")
+        if raw_tp is None:
+            raw_tp = item.get("TotalPrecincts")
+        prec_tot = _opt_int(raw_tp)
         if isinstance(choices, list) and choices and isinstance(choices[0], dict):
             for ch in choices:
                 cand = str(ch.get("Name") or ch.get("name") or ch.get("candidate") or "").strip()
-                v_int = _opt_int(ch.get("Votes") or ch.get("votes") or ch.get("TotalVotes"))
+                v_raw = ch.get("Votes")
+                if v_raw is None:
+                    v_raw = ch.get("votes")
+                if v_raw is None:
+                    v_raw = ch.get("TotalVotes")
+                v_int = _opt_int(v_raw)
                 if not cand or v_int is None:
                     continue
                 cand_clean, p_trail = _split_trailing_party(cand)
                 party = str(ch.get("Party") or ch.get("party") or p_trail or "").strip()
                 records.append(
-                    {
-                        "source_r2_key": source_r2_key,
-                        "source_sha256": source_sha256,
-                        "vendor": "clarity_summary_json",
-                        "state_abbr": state_abbr.upper(),
-                        "election_date": election_date,
-                        "election_name": "",
-                        "jurisdiction_level": "state",
-                        "jurisdiction_name": state_abbr.upper() or "Statewide",
-                        "contest_name": cname,
-                        "candidate_name": cand_clean or cand,
-                        "party": party,
-                        "vote_type": "total",
-                        "votes": int(v_int),
-                        "precincts_reporting": prec_rep,
-                        "precincts_total": prec_tot,
-                        "source_trust": source_trust,
-                    }
+                    _build_clarity_enr_row(
+                        vendor="clarity_summary_json",
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        election_date=election_date,
+                        state_abbr=state_abbr,
+                        jurisdiction_name=state_abbr.upper() or "Statewide",
+                        precinct_name="",
+                        contest_name=cname,
+                        choice_name=cand_clean or cand,
+                        party=party,
+                        vote_type="total",
+                        votes=int(v_int),
+                        jurisdiction_level="statewide",
+                        is_summary=True,
+                        precincts_participating=prec_tot,
+                        precincts_reported=prec_rep,
+                    )
                 )
         elif isinstance(choices, list) and isinstance(votes, list):
             for idx_ch, cand_raw in enumerate(choices):
@@ -5339,29 +5609,73 @@ def parse_clarity_summary_json(
                     else p_trail
                 )
                 records.append(
-                    {
-                        "source_r2_key": source_r2_key,
-                        "source_sha256": source_sha256,
-                        "vendor": "clarity_summary_json",
-                        "state_abbr": state_abbr.upper(),
-                        "election_date": election_date,
-                        "election_name": "",
-                        "jurisdiction_level": "state",
-                        "jurisdiction_name": state_abbr.upper() or "Statewide",
-                        "contest_name": cname,
-                        "candidate_name": cand_clean or cand,
-                        "party": p_val,
-                        "vote_type": "total",
-                        "votes": int(v_int),
-                        "precincts_reporting": prec_rep,
-                        "precincts_total": prec_tot,
-                        "source_trust": source_trust,
-                    }
+                    _build_clarity_enr_row(
+                        vendor="clarity_summary_json",
+                        source_r2_key=source_r2_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                        election_date=election_date,
+                        state_abbr=state_abbr,
+                        jurisdiction_name=state_abbr.upper() or "Statewide",
+                        precinct_name="",
+                        contest_name=cname,
+                        choice_name=cand_clean or cand,
+                        party=p_val,
+                        vote_type="total",
+                        votes=int(v_int),
+                        jurisdiction_level="statewide",
+                        is_summary=True,
+                        precincts_participating=prec_tot,
+                        precincts_reported=prec_rep,
+                    )
                 )
 
     if not records:
         return pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
-    return finalize_enr_frame(pd.DataFrame(records, columns=list(ELECTION_RESULTS_COLUMNS)))
+    return finalize_enr_frame(records)
+
+
+def _guard_clarity_detail_xml_payload(
+    raw_bytes: bytes,
+    *,
+    source_r2_key: str,
+    max_bytes: int = MAX_DECOMPRESSED_XML_BYTES,
+) -> bytes:
+    """Validate Clarity ``detail.xml`` or ``detailxml.zip`` against DTD/XXE and zip bombs."""
+    if raw_bytes[:4] in (b"PK\x03\x04", b"PK00"):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            xml_names = [
+                n
+                for n in zf.namelist()
+                if not n.endswith("/")
+                and not is_macos_junk_member(n)
+                and n.lower().endswith(".xml")
+            ]
+            if not xml_names:
+                return b""
+            first_xml: bytes = b""
+            remaining = max_bytes
+            with tempfile.TemporaryDirectory(prefix="clarity_xml_chk_") as td_chk:
+                td_root = Path(td_chk)
+                for idx_x, xname in enumerate(xml_names):
+                    _validate_archive_member_path(td_root, xname)
+                    with zf.open(xname, "r") as xfh:
+                        xbytes = _read_stream_bounded(
+                            xfh, max_bytes=remaining, context=f"{source_r2_key}::{xname}"
+                        )
+                    remaining -= len(xbytes)
+                    _decode_and_guard_xml_bytes(
+                        xbytes,
+                        source_r2_key=f"{source_r2_key}::{xname}",
+                        max_decompressed_bytes=max_bytes,
+                    )
+                    if idx_x == 0:
+                        first_xml = xbytes
+            return first_xml
+    _decode_and_guard_xml_bytes(
+        raw_bytes, source_r2_key=source_r2_key, max_decompressed_bytes=max_bytes
+    )
+    return raw_bytes
 
 
 def unpack_clarity_tar_bundle(
@@ -5372,6 +5686,7 @@ def unpack_clarity_tar_bundle(
     state_abbr: str = "",
     election_date: str = "",
     source_trust: str = "official_or_primary",
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Unpack Clarity tar/tar.gz bundles with nested ``<eid>`` ZIPs and ``_summary.json``.
 
@@ -5442,6 +5757,7 @@ def unpack_clarity_tar_bundle(
             parent_dir = norm.rsplit("/", 1)[0] if "/" in norm else "__root__"
             by_eid[parent_dir].append((_PRIORITY[kind_tok], kind_tok, member.name, member))
 
+        cumulative_bytes = 0
         for eid_dir, candidates in sorted(by_eid.items()):
             candidates.sort(key=lambda t: (t[0], t[2]))
             ingested_this_eid = False
@@ -5454,46 +5770,106 @@ def unpack_clarity_tar_bundle(
                 fh = tf.extractfile(minfo)
                 if fh is None:
                     continue
-                raw_m = fh.read()
+                rem_budget = max_total_bytes - cumulative_bytes
+                raw_m = _read_stream_bounded(
+                    fh,
+                    max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_budget),
+                    context=mname,
+                )
                 mem_key = f"{source_r2_key}::{mname}"
                 try:
                     if kind_tok == "detailxml":
-                        part = parse_clarity_detail_xml(
+                        safe_xml = _guard_clarity_detail_xml_payload(
                             raw_m,
                             source_r2_key=mem_key,
-                            state_abbr=state_abbr,
-                            election_date=election_date,
-                            source_trust=source_trust,
-                            source_sha256=source_sha256,
+                            max_bytes=min(MAX_DECOMPRESSED_XML_BYTES, rem_budget),
                         )
+                        cumulative_bytes += max(len(raw_m), len(safe_xml))
+                        if not safe_xml:
+                            part = pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                        else:
+                            part = parse_clarity_detail_xml(
+                                safe_xml,
+                                source_r2_key=mem_key,
+                                state_abbr=state_abbr,
+                                source_trust=source_trust,
+                                source_sha256=source_sha256,
+                            )
+                            if election_date and not part.empty:
+                                blank_dt = part["election_date"].fillna("").astype(str).eq("")
+                                if blank_dt.any():
+                                    part.loc[blank_dt, "election_date"] = election_date
                     elif kind_tok == "detailtxt":
-                        part = parse_clarity_detail_txt(
-                            raw_m,
-                            source_r2_key=mem_key,
-                            state_abbr=state_abbr,
-                            election_date=election_date,
-                            source_trust=source_trust,
-                            source_sha256=source_sha256,
-                        )
+                        eff_txt: bytes | None = raw_m
+                        if raw_m[:4] in (b"PK\x03\x04", b"PK00"):
+                            eff_txt = _extract_clarity_zip_member(
+                                raw_m,
+                                exts=(".txt",),
+                                max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_budget),
+                                context=mem_key,
+                            )
+                        cumulative_bytes += max(len(raw_m), len(eff_txt or b""))
+                        if eff_txt is None:
+                            part = pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                        else:
+                            part = parse_clarity_detail_txt(
+                                eff_txt,
+                                source_r2_key=mem_key,
+                                state_abbr=state_abbr,
+                                election_date=election_date,
+                                source_trust=source_trust,
+                                source_sha256=source_sha256,
+                            )
                     elif kind_tok == "detailxls":
-                        part = parse_clarity_detail_xls(
-                            raw_m,
-                            source_r2_key=mem_key,
-                            state_abbr=state_abbr,
-                            election_date=election_date,
-                            source_trust=source_trust,
-                            source_sha256=source_sha256,
-                        )
+                        eff_xls: bytes | None = raw_m
+                        if (
+                            raw_m[:4] in (b"PK\x03\x04", b"PK00")
+                            and b"xl/workbook.xml" not in raw_m[:8192]
+                        ):
+                            eff_xls = _extract_clarity_zip_member(
+                                raw_m,
+                                exts=(".xls", ".xlsx"),
+                                max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_budget),
+                                context=mem_key,
+                            )
+                        cumulative_bytes += max(len(raw_m), len(eff_xls or b""))
+                        if eff_xls is None:
+                            part = pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                        else:
+                            part = parse_clarity_detail_xls(
+                                eff_xls,
+                                source_r2_key=mem_key,
+                                state_abbr=state_abbr,
+                                election_date=election_date,
+                                source_trust=source_trust,
+                                source_sha256=source_sha256,
+                            )
                     elif kind_tok == "summary_csv":
-                        part = parse_clarity_summary_csv(
-                            raw_m,
-                            source_r2_key=mem_key,
-                            state_abbr=state_abbr,
-                            election_date=election_date,
-                            source_trust=source_trust,
-                            source_sha256=source_sha256,
-                        )
+                        eff_csv: bytes | None = raw_m
+                        if raw_m[:4] in (b"PK\x03\x04", b"PK00"):
+                            eff_csv = _extract_clarity_zip_member(
+                                raw_m,
+                                exts=(".csv",),
+                                max_bytes=min(MAX_TAR_MEMBER_BYTES, rem_budget),
+                                context=mem_key,
+                            )
+                        cumulative_bytes += max(len(raw_m), len(eff_csv or b""))
+                        if eff_csv is None:
+                            part = pd.DataFrame(columns=list(ELECTION_RESULTS_COLUMNS))
+                        else:
+                            part = parse_clarity_summary_csv(
+                                eff_csv,
+                                source_r2_key=mem_key,
+                                state_abbr=state_abbr,
+                                source_trust=source_trust,
+                                source_sha256=source_sha256,
+                            )
+                            if election_date and not part.empty:
+                                blank_dt = part["election_date"].fillna("").astype(str).eq("")
+                                if blank_dt.any():
+                                    part.loc[blank_dt, "election_date"] = election_date
                     else:
+                        cumulative_bytes += len(raw_m)
                         part = parse_clarity_summary_json(
                             raw_m,
                             source_r2_key=mem_key,
@@ -5503,7 +5879,14 @@ def unpack_clarity_tar_bundle(
                             source_sha256=source_sha256,
                         )
                 except ValueError as exc:
-                    if "unsafe_xml" in str(exc):
+                    if any(
+                        tok in str(exc)
+                        for tok in (
+                            "unsafe_xml",
+                            "decompression_limit_exceeded",
+                            "Unsafe archive member path",
+                        )
+                    ):
                         raise
                     skipped_members.append(
                         {"member": mname, "reason": sanitize_preview_text(str(exc))[:100]}
@@ -5579,11 +5962,13 @@ def unpack_openelections_tar_bundle(
     source_r2_key: str,
     source_sha256: str = "",
     source_trust: str = "open_academic_civic",
+    max_total_bytes: int = MAX_TAR_BUNDLE_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Unpack compact OpenElections CSV tar bundles (skipping ``.md``, gating ``oe_sources_*``).
 
     Explicitly tags summary rows (``Ballots Cast``, ``Registered Voters``, ``Over Votes``,
-    ``Under Votes``) with ``is_summary_row=True`` and enforces PII column gating fail-closed.
+    ``Under Votes``) with ``is_summary_row=True`` and enforces cumulative byte caps and
+    PII column gating fail-closed.
     """
     if is_gated_oe_sources_tar(source_r2_key):
         raise ValueError(f"oe_sources_mega_tar_gated: refusing {source_r2_key!r}")
@@ -5593,6 +5978,7 @@ def unpack_openelections_tar_bundle(
     pii_blocked: list[str] = []
     skipped_members: list[dict[str, str]] = []
     members_ingested = 0
+    cumulative_bytes = 0
 
     with tarfile.open(p, "r:*") as tf, tempfile.TemporaryDirectory(prefix="oe_tar_") as td:
         td_root = Path(td)
@@ -5615,7 +6001,16 @@ def unpack_openelections_tar_bundle(
             fh = tf.extractfile(member)
             if fh is None:
                 continue
-            raw_b = _decompress_member_bytes(fh.read())
+            rem = max_total_bytes - cumulative_bytes
+            raw_m = _read_stream_bounded(
+                fh, max_bytes=min(MAX_TAR_MEMBER_BYTES, rem), context=member.name
+            )
+            raw_b = _decompress_member_bytes(
+                raw_m,
+                max_bytes=min(MAX_TAR_MEMBER_BYTES, rem),
+                context=member.name,
+            )
+            cumulative_bytes += len(raw_b)
             text = decode_text_bytes(raw_b)
             if not text.strip():
                 skipped_members.append({"member": member.name, "reason": "empty_csv"})
@@ -5722,19 +6117,14 @@ def unpack_sqlite_gz_to_frames(
             db_path = (td_root / "payload.sqlite3").resolve()
             if db_path.parent != td_root:
                 raise ValueError("Unsafe SQLite temp extraction path")
-            written = 0
             with gzip.open(p, "rb") as gzf, db_path.open("wb") as out_fh:
-                while True:
-                    chunk = gzf.read(1 << 20)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > max_decompressed_bytes:
-                        raise ValueError(
-                            f"sqlite_decompression_limit_exceeded({source_r2_key}): "
-                            f"{written} > {max_decompressed_bytes}"
-                        )
-                    out_fh.write(chunk)
+                _copy_stream_bounded(
+                    gzf,
+                    out_fh,
+                    max_bytes=max_decompressed_bytes,
+                    context=source_r2_key,
+                    error_prefix="sqlite_decompression_limit_exceeded",
+                )
         else:
             if p.stat().st_size > max_decompressed_bytes:
                 raise ValueError(
@@ -5806,6 +6196,18 @@ def unpack_sqlite_gz_to_frames(
                 df.columns = [
                     normalize_col_name(str(c)) or f"col_{i}" for i, c in enumerate(df.columns)
                 ]
+                if _dataframe_has_ssn_values(df):
+                    pii_blocked_tables.append(
+                        {
+                            "table": tname,
+                            "reason": "pii_ssn_value_gate",
+                            "blocked_columns": [],
+                        }
+                    )
+                    continue
+                if is_ballot_level_cvr_dataframe(df):
+                    skipped_tables.append({"table": tname, "reason": "ballot_level_cvr_blocked"})
+                    continue
                 df, _ = sanitize_dataframe_for_silver(df, pii_dec, context=table_key)
                 df = normalize_empty_strings_to_null(df)
                 df["_source_r2_key"] = source_r2_key

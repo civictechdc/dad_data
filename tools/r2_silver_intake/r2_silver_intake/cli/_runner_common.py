@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import ExitStack
 import csv
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,8 +33,11 @@ from r2_silver_intake.common import (
     verify_parquet_receipt,
 )
 from r2_silver_intake.intake.adapters.archive_unpacker import (
+    MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
+    _decompress_member_bytes,
     _extract_source_crs_from_meta,
     census_segment_column_names,
+    open_zip_or_zip_gz,
     read_zip_member_head_bytes,
     stream_census_cd_pl_zip_duckdb,
 )
@@ -2132,13 +2136,20 @@ def sniff_cvr_zip_vendor_format(
     """Re-sniff CVR archive member contents at intake time (ignores stale ``vendor_hint``)."""
     import zipfile
 
-    zf_ctx = (
-        zipfile.ZipFile(io.BytesIO(zip_path_or_bytes), "r")
-        if isinstance(zip_path_or_bytes, (bytes, bytearray))
-        else zipfile.ZipFile(zip_path_or_bytes, "r")
-    )
     try:
-        with zf_ctx as zf:
+        with ExitStack() as stack:
+            if isinstance(zip_path_or_bytes, (bytes, bytearray)):
+                raw_z = bytes(zip_path_or_bytes)
+                if raw_z[:2] == b"\x1f\x8b":
+                    raw_z = _decompress_member_bytes(
+                        raw_z,
+                        max_bytes=MAX_ZIP_GZ_UNCOMPRESSED_BYTES,
+                        context="sniff_cvr_zip",
+                    )
+                zf = stack.enter_context(zipfile.ZipFile(io.BytesIO(raw_z), "r"))
+            else:
+                eff_zip = stack.enter_context(open_zip_or_zip_gz(Path(zip_path_or_bytes)))
+                zf = stack.enter_context(zipfile.ZipFile(eff_zip, "r"))
             names = [
                 n
                 for n in zf.namelist()
@@ -2191,7 +2202,7 @@ def sniff_cvr_zip_vendor_format(
                         continue
             if any(n.endswith(".json") for n in low_names):
                 return "dominion_json_cvr"
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, OSError, ValueError):
         pass
     return "ess_cvr_csv"
 

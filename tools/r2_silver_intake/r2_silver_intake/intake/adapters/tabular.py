@@ -3894,6 +3894,17 @@ def _decode_and_guard_xml_bytes(
     return text.strip()
 
 
+_UTF16_XML_DECL_RE = re.compile(
+    r'^(<\?xml\b[^>]*?encoding=["\'])utf-16(?:le|be)?(["\'][^>]*?\?>)',
+    re.IGNORECASE,
+)
+
+
+def prepare_xml_text_for_et(text: str) -> str:
+    """Normalize UTF-16 XML encoding declaration after decoding to Python ``str``."""
+    return _UTF16_XML_DECL_RE.sub(r"\1utf-8\2", text, count=1)
+
+
 def parse_dotnet_dataset_xml_bytes(
     raw_bytes: bytes,
     *,
@@ -3920,14 +3931,7 @@ def parse_dotnet_dataset_xml_bytes(
     if not text:
         return pd.DataFrame()
 
-    # Strip UTF-16 XML encoding declaration after decoding to Python str so ET.fromstring parses.
-    parse_text = re.sub(
-        r'^(<\?xml\b[^>]*?encoding=["\'])utf-16(?:le|be)?(["\'][^>]*?\?>)',
-        r"\1utf-8\2",
-        text,
-        count=1,
-        flags=re.IGNORECASE,
-    )
+    parse_text = prepare_xml_text_for_et(text)
     try:
         root = ET.fromstring(parse_text)
     except ET.ParseError as exc:
