@@ -20,6 +20,8 @@ function lastYear(years: string | undefined): number | null {
   return Number(years?.match(/\d{4}/g)?.at(-1)) || null;
 }
 
+const longDate = (day?: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+
 export function MethodPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getMethod>> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export function MethodPage() {
   ];
 
   const test = data.checkTest;
+  const own = data.stateFiles;
   const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
   const kinds = [
@@ -185,9 +188,15 @@ export function MethodPage() {
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
               {test
-                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' })}), the checks caught ${test.caught}. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`
+                ? `To test them, we put ${test.planted} made-up mistakes into a copy of the survey. In the newest test (${longDate(test.date)}), the checks caught ${test.caught}. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`
                 : 'Some numbers on this site are wrong without a mark.'}
             </li>
+            {own && (
+              <li>
+                <strong className="text-[var(--ink)]">We could compare only a few states with their own files.</strong>{' '}
+                {`${own.states} publish counts of voters or ballots by county, for some of the elections from ${own.first_year} to ${own.last_year}. Of ${n(Number(own.compared))} survey numbers without a mark that we compared with them on ${longDate(own.date)}, ${n(Number(own.fit))} are within 5%. We read the other ${n(Number(own.compared) - Number(own.fit))} one by one. For most of them, the state's file is the wrong one, or it counts on another day. The offices may have sent the same mistake to both, and other states may do better or worse.`}
+              </li>
+            )}
             <li>
               <strong className="text-[var(--ink)]">A number without a mark isn’t proven right.</strong> It only fits
               everything we could compare it with. We have most to compare for registered voters and ballots cast, such as

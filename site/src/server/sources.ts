@@ -20,4 +20,6 @@ export const loadCertifiedResults = () => loadCsvFile('fec_president.csv');
 export const loadSurveyFiles = () => loadCsvFile('survey_files.csv');
 /** How many planted mistakes the survey checks caught, newest test last. */
 export const loadCheckTests = () => loadCsvFile('check_tests.csv');
+/** How many of the survey's numbers fit the counts that some states publish themselves, newest comparison last. */
+export const loadStateFiles = () => loadCsvFile('state_files.csv');
 export const loadEricTimeline = () => loadCsvFile('eric_membership_timeline.csv');

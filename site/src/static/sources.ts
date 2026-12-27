@@ -3,6 +3,7 @@
 
 import correctionsCsv from '../../../answers/assets/corrections.csv?raw';
 import checkTestsCsv from '../../../answers/assets/check_tests.csv?raw';
+import stateFilesCsv from '../../../answers/assets/state_files.csv?raw';
 import countyDistrictsCsv from '../data/county_districts.csv?raw';
 import ericCsv from '../data/eric_membership_timeline.csv?raw';
 import certifiedCsv from '../data/fec_president.csv?raw';
@@ -30,6 +31,7 @@ export const loadCountyDistricts = () => parseCsv(countyDistrictsCsv);
 export const loadCertifiedResults = () => parseCsv(certifiedCsv);
 export const loadSurveyFiles = () => parseCsv(surveyFilesCsv);
 export const loadCheckTests = () => parseCsv(checkTestsCsv);
+export const loadStateFiles = () => parseCsv(stateFilesCsv);
 export const loadEricTimeline = () => parseCsv(ericCsv);
 
 type Row = Record<string, unknown>;
