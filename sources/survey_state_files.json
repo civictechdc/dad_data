@@ -1,0 +1,202 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_state_files",
+  "version": "1.0.0",
+  "name": "Survey numbers next to the states' own files",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters and ballots cast that counties gave to the federal election survey, next to the count that their state publishes itself. All our other checks compare the survey with itself. This one shows how far that can be trusted: how many numbers without a mark a second source confirms, and whether our marks are right.",
+    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, New Jersey and Washington. Both counts can come from the same voter list, so a mistake in that list shows in both. States count on another day than the counties, so a difference of up to 5% counts as a fit. Where they differ, the state's file can be the one that is wrong."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_state_files",
+      "name": "survey_state_files",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_state_files.sql",
+            "from": [
+              "al_voters_by_race",
+              "al_turnout_by_race",
+              "ca_registration",
+              "co_registration",
+              "nj_turnout_county",
+              "wa_ballot_reconciliation",
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "state_files_fit",
+          "description": "Every number without a mark is within 5% of the state's own count. Where the survey is right all the same, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE NOT fits AND NOT marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "marked_numbers_miss_the_state_files",
+          "description": "A number that we mark is not one that the state's own count confirms.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE fits AND marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "every_state_file_is_used",
+          "description": "Each state's file finds its counties in the survey.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT f.state_file FROM (VALUES ('al_voters_by_race'), ('al_turnout_by_race'), ('ca_registration'), ('co_registration'), ('nj_turnout_county'), ('wa_ballot_reconciliation')) AS f(state_file) LEFT JOIN ${object} n ON n.state_file = f.state_file GROUP BY f.state_file HAVING count(n.question) < 60) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`regist_tot` (all registered voters), `regist_actv` (active voters) or `turnout_tot` (ballots cast).",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "survey_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the office gave to the survey.",
+          "required": true
+        },
+        {
+          "name": "state_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the state's own file says.",
+          "required": true
+        },
+        {
+          "name": "state_file",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The table that holds the state's file.",
+          "required": true
+        },
+        {
+          "name": "difference",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How much larger the survey's number is, as a share of the state's. Negative if it is smaller.",
+          "required": true
+        },
+        {
+          "name": "fits",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the two are within 5% of each other.",
+          "required": true
+        },
+        {
+          "name": "marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether our list of corrections marks the survey's number.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether survey_answers.csv says why the difference is no mistake of the survey, or why the mark is right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

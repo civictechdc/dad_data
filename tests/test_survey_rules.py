@@ -935,3 +935,83 @@ def test_a_figure_in_the_evidence_is_the_filed_number(told, found):
 def test_a_state_total_in_the_evidence_is_the_sum_of_the_filed_numbers(total, found):
     evidence = f"Too many. The state's total of {total} is left out too."
     assert wrong_errata("state_totals_are_as_filed", evidence) == found
+
+
+@pytest.mark.parametrize(
+    ("change", "mark", "answer", "misfits", "mistaken_marks"),
+    [
+        ("SELECT 1", None, None, [], []),
+        # Four percent apart can be another day of counting. Seven percent can't.
+        (
+            "UPDATE survey_numbers SET number = 960 WHERE eavs_row_id LIKE '%BIBB%'",
+            None,
+            None,
+            [],
+            [],
+        ),
+        (
+            "UPDATE survey_numbers SET number = 930 WHERE eavs_row_id LIKE '%BIBB%'",
+            None,
+            None,
+            ["BIBB"],
+            [],
+        ),
+        (
+            "UPDATE survey_numbers SET number = 930 WHERE eavs_row_id LIKE '%BIBB%'",
+            "BIBB",
+            None,
+            [],
+            [],
+        ),
+        (
+            "UPDATE survey_numbers SET number = 930 WHERE eavs_row_id LIKE '%BIBB%'",
+            None,
+            "2020",
+            [],
+            [],
+        ),
+        # A reason for another year doesn't count.
+        (
+            "UPDATE survey_numbers SET number = 930 WHERE eavs_row_id LIKE '%BIBB%'",
+            None,
+            "2018",
+            ["BIBB"],
+            [],
+        ),
+        # The state's own file confirms the number that we marked.
+        ("SELECT 1", "BIBB", None, [], ["BIBB"]),
+    ],
+)
+def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, mistaken_marks):
+    con = duckdb.connect()
+    con.execute(
+        """
+        CREATE TABLE survey_numbers AS SELECT '2020|AL|' || fips || '00000|' || name || '|1' AS eavs_row_id, 'turnout_tot' AS question, 1000.0 AS number
+          FROM (VALUES ('01001', 'AUTAUGA'), ('01007', 'BIBB')) AS counties (fips, name);
+        CREATE TABLE al_turnout_by_race AS SELECT 'AL' AS "State_Abbr", 2020 AS "Year", fips AS county_fips_2022, 1000 AS ballots_cast
+          FROM (VALUES ('01001'), ('01007')) AS counties (fips);
+        CREATE TABLE survey_answers AS SELECT 'state_files_fit.turnout_tot' AS rule, 'AL' AS "State_Abbr", '01007' AS place_id, $1 AS years""",
+        [answer],
+    )
+    for table in (
+        "al_voters_by_race",
+        "ca_registration",
+        "co_registration",
+        "nj_turnout_county",
+        "wa_ballot_reconciliation",
+    ):
+        con.execute(f"""CREATE TABLE {table} ("State_Abbr" VARCHAR, "Year" BIGINT, county_fips_2022 VARCHAR, election_type VARCHAR,
+          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT)""")
+    con.execute(change)
+    con.execute(
+        "CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE $1 IS NULL OR eavs_row_id NOT LIKE '%|' || $1 || '|%'",
+        [mark],
+    )
+    con.execute(
+        f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
+    )
+    found = [
+        [row[0].split("|")[3] for row in wrong_rows(con, "survey_state_files", rule)]
+        for rule in (0, 1)
+    ]
+    assert found == [misfits, mistaken_marks]
