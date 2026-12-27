@@ -12,6 +12,7 @@ import openpyxl
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from r2_silver_intake.cli import R2ObjectInfo, StreamVerificationResult
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
@@ -2008,3 +2009,391 @@ def test_cvr_summary_filename_and_ssrs_header_guards(tmp_path: Path) -> None:
     assert not ess_df.empty
     assert int(ess_df["votes"].sum()) == 2
     assert set(ess_df["selection_name"]) == {"Alice", "Bob"}
+
+
+def test_is_non_cvr_summary_member_dots_camelcase_and_cvr_guards() -> None:
+    from r2_silver_intake.intake.adapters.archive_unpacker import _is_non_cvr_summary_member
+
+    for summary_name in (
+        "Precinct.Results.csv",
+        "reports/statement.of.votes.csv",
+        "SummaryReport.csv",
+        "CanvassResults2020.xlsx",
+        "DetailedVoteTotals.csv.gz",
+        "Cumulative.Results-7-30-2020.xlsx",
+        "HTTPSSummaryReport.csv",
+    ):
+        assert _is_non_cvr_summary_member(summary_name) is True, summary_name
+
+    for cvr_name in (
+        "CVR_Precinct_Results.csv",
+        "Cast_Vote_Record_Precinct_Results.csv",
+        "CastVoteRecord_Precinct.Results.csv",
+        "Precinct_Results_CVR_2020.csv",
+        "Cast Vote Record Export.csv",
+    ):
+        assert _is_non_cvr_summary_member(cvr_name) is False, cvr_name
+
+
+def test_spreadsheetml_col_index_has_distinct_constant() -> None:
+    from r2_silver_intake.intake.adapters import archive_unpacker as au
+
+    assert hasattr(au, "_MAX_SPREADSHEETML_COL_INDEX")
+    assert hasattr(au, "_MAX_SPREADSHEETML_MERGE_ACROSS")
+    assert au._MAX_SPREADSHEETML_COL_INDEX == 16_384
+    assert au._MAX_SPREADSHEETML_MERGE_ACROSS == 16_384
+
+    xml_payload = (
+        '<?xml version="1.0"?>'
+        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"'
+        ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
+        '<Worksheet ss:Name="Test"><Table>'
+        '<Row><Cell ss:Index="3"><Data ss:Type="String">Alice</Data></Cell>'
+        '<Cell><Data ss:Type="Number">42</Data></Cell></Row>'
+        "</Table></Worksheet></Workbook>"
+    ).encode("utf-8")
+    sheets = au._parse_spreadsheetml_xml_sheets(xml_payload, source_r2_key="raw/test/detail.xls")
+    assert sheets["Test"] == [["", "", "Alice", "42"]]
+
+
+def test_non_cvr_summary_zip_separated_from_empty_cvr_zip(tmp_path: Path) -> None:
+    import zipfile
+
+    from r2_silver_intake.cli.build_raw_invalid_inventory import (
+        build_raw_invalid_inventory,
+        classify_error_reason,
+    )
+    from r2_silver_intake.cli.normalize_r2_archives import run_archive_normalization
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        classify_empty_cvr_zip_reason,
+        inspect_and_classify_zip,
+    )
+
+    titus_zip = tmp_path / "Titus__Titus_lots_of_files.zip"
+    with zipfile.ZipFile(titus_zip, "w") as zf:
+        zf.writestr("Canvass Results-11-17-2020.csv", "Precinct,Choice,Votes\n1,Alice,10\n")
+        zf.writestr("Precinct.Results.csv", "Precinct,Choice,Votes\n1,Alice,10\n")
+        zf.writestr("Cumulative Results-7-30-2020.xlsx", b"placeholder")
+        zf.writestr("Audit Log.pdf", b"%PDF-1.4")
+
+    empty_zip = tmp_path / "Empty__empty_cvr.zip"
+    with zipfile.ZipFile(empty_zip, "w") as zf:
+        zf.writestr("README.md", "No ballot records here\n")
+
+    mixed_ssrs_zip = tmp_path / "Mixed__ssrs.zip"
+    with zipfile.ZipFile(mixed_ssrs_zip, "w") as zf:
+        zf.writestr("SummaryReport.csv", "Contest,Choice,Votes\nPres,Alice,5\n")
+        zf.writestr(
+            "export.csv",
+            "tbContestName,Textbox55,VotingTypeName4,ChoiceName,ID1__VotesP\nPres,a,b,Alice,1\n",
+        )
+
+    titus_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Titus__Titus_lots_of_files.zip"
+    empty_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Empty__empty_cvr.zip"
+    mixed_key = "raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Mixed__ssrs.zip"
+
+    assert inspect_and_classify_zip(titus_zip, r2_key=titus_key)["kind"] == "non_cvr_summary_zip"
+    assert inspect_and_classify_zip(mixed_ssrs_zip, r2_key=mixed_key)["kind"] == (
+        "non_cvr_summary_zip"
+    )
+    assert classify_empty_cvr_zip_reason(titus_zip) == "non_cvr_summary_zip"
+    assert classify_empty_cvr_zip_reason(mixed_ssrs_zip) == "non_cvr_summary_zip"
+    assert classify_empty_cvr_zip_reason(empty_zip) == "empty_cvr_zip"
+
+    assert classify_error_reason(titus_key, "non_cvr_summary_zip")[0] == "invalid_mislabeled"
+    assert classify_error_reason(empty_key, "empty_cvr_zip")[0] == "invalid_empty_payload"
+
+    local_map = {titus_key: titus_zip, mixed_key: mixed_ssrs_zip}
+
+    # Verify run_archive_normalization emits non_cvr_summary_zip via monkeypatched resolver.
+    import r2_silver_intake.cli.normalize_r2_archives as arch_mod
+
+    orig_resolve = arch_mod.resolve_local_asset_path
+    try:
+        arch_mod.resolve_local_asset_path = lambda rk, **_: local_map.get(rk)  # type: ignore[assignment]
+        arch_cat = run_archive_normalization(
+            [
+                {
+                    "r2_key": titus_key,
+                    "route": "unmapped",
+                    "declared_ext": ".zip",
+                    "detected_format": "zip",
+                    "stored_bytes": titus_zip.stat().st_size,
+                    "license_class": "",
+                },
+                {
+                    "r2_key": mixed_key,
+                    "route": "unmapped",
+                    "declared_ext": ".zip",
+                    "detected_format": "zip",
+                    "stored_bytes": mixed_ssrs_zip.stat().st_size,
+                    "license_class": "",
+                },
+            ],
+            client=None,
+            stage_dir=tmp_path / "stage_arch",
+            kinds=("zip",),
+            workers=1,
+        )
+    finally:
+        arch_mod.resolve_local_asset_path = orig_resolve
+
+    assert arch_cat["zip_class_counts"]["non_cvr_summary_zip"] == 2
+    assert arch_cat["skipped_reasons"]["non_cvr_summary_zip"] == 2
+    assert "empty_cvr_zip" not in arch_cat["skipped_reasons"]
+
+    sc_path = tmp_path / "schema_catalog.parquet"
+    pd.DataFrame(
+        [
+            {
+                "r2_key": titus_key,
+                "route": "cvr_canonical",
+                "detected_format": "zip",
+                "stored_bytes": titus_zip.stat().st_size,
+            },
+            {
+                "r2_key": empty_key,
+                "route": "cvr_canonical",
+                "detected_format": "zip",
+                "stored_bytes": empty_zip.stat().st_size,
+            },
+        ]
+    ).to_parquet(sc_path, index=False)
+    wave_path = tmp_path / "wave_arch.json"
+    wave_path.write_text(
+        json.dumps(
+            {
+                **arch_cat,
+                "skipped_sample": [
+                    *arch_cat["skipped_sample"],
+                    {"r2_key": empty_key, "reason": "empty_cvr_zip"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    inv_df, _ = build_raw_invalid_inventory(
+        schema_catalog_path=sc_path,
+        silver_root=tmp_path / "empty_silver_1",
+        wave_catalog_paths=[wave_path],
+    )
+    by_key = dict(zip(inv_df["r2_key"], inv_df["data_validity_status"], strict=True))
+    assert by_key[titus_key] == "invalid_mislabeled"
+    assert by_key[empty_key] == "invalid_empty_payload"
+
+
+def test_archive_errors_uncapped_and_inventory_dedups_kerr_corrupt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from r2_silver_intake.cli.build_raw_invalid_inventory import (
+        WaveCatalogEvidence,
+        _ingest_wave_catalog_doc,
+        build_raw_invalid_inventory,
+    )
+    import r2_silver_intake.cli.normalize_r2_archives as arch_mod
+
+    kerr_keys = [
+        f"raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/Kerr__corrupt_{i}.zip" for i in range(3)
+    ]
+    rows: list[dict[str, Any]] = [
+        {
+            "r2_key": f"raw/misc/benign_skip_{i}.zip",
+            "route": "unmapped",
+            "declared_ext": ".zip",
+            "detected_format": "zip",
+            "stored_bytes": 100,
+            "license_class": "",
+        }
+        for i in range(55)
+    ]
+    rows.extend(
+        {
+            "r2_key": rk,
+            "route": "unmapped",
+            "declared_ext": ".zip",
+            "detected_format": "zip",
+            "stored_bytes": 100,
+            "license_class": "",
+        }
+        for rk in kerr_keys
+    )
+    rows.append(
+        {
+            "r2_key": "raw/misc/pii_late.zip",
+            "route": "unmapped",
+            "declared_ext": ".zip",
+            "detected_format": "zip",
+            "stored_bytes": 100,
+            "license_class": "",
+        }
+    )
+
+    def _fake_process(_kind: str, row: dict[str, Any], **_: Any) -> dict[str, Any]:
+        rk = str(row["r2_key"])
+        if "Kerr__corrupt_" in rk:
+            return {
+                "r2_key": rk,
+                "kind": "zip",
+                "zip_class": "",
+                "status": "skipped",
+                "reason": "parse_err:BadZipFile: File is not a zip file",
+            }
+        if rk.endswith("pii_late.zip"):
+            return {
+                "r2_key": rk,
+                "kind": "zip",
+                "zip_class": "tabular_zip",
+                "status": "skipped",
+                "reason": "pii_col_gate",
+                "pii_blocked_count": 1,
+            }
+        return {
+            "r2_key": rk,
+            "kind": "zip",
+            "zip_class": "other_unparsed",
+            "status": "skipped",
+            "reason": "other_unparsed_zip",
+        }
+
+    monkeypatch.setattr(arch_mod, "_process_one_archive", _fake_process)
+    cat = arch_mod.run_archive_normalization(
+        rows,
+        client=None,
+        stage_dir=tmp_path / "stage_err",
+        kinds=("zip",),
+        workers=1,
+    )
+    assert len(cat["skipped_sample"]) == 50
+    error_keys = [e["r2_key"] for e in cat["errors"]]
+    assert error_keys == [*kerr_keys, "raw/misc/pii_late.zip"]
+
+    # Include one Kerr key inside skipped_sample as well to verify zero double-counting.
+    wave_doc = {
+        **cat,
+        "skipped_sample": [cat["errors"][0], *cat["skipped_sample"][:49]],
+    }
+    ev = WaveCatalogEvidence()
+    _ingest_wave_catalog_doc(wave_doc, "arch_cat.json", ev)
+    for rk in kerr_keys:
+        assert len(ev.observations_by_key[rk]) == 1
+
+    sc_path = tmp_path / "sc_err.parquet"
+    pd.DataFrame(
+        [
+            {
+                "r2_key": rk,
+                "route": "cvr_canonical",
+                "detected_format": "zip",
+                "stored_bytes": 1234,
+            }
+            for rk in kerr_keys
+        ]
+    ).to_parquet(sc_path, index=False)
+    wave_path = tmp_path / "wave_err.json"
+    wave_path.write_text(json.dumps(wave_doc), encoding="utf-8")
+
+    inv_df, ledger = build_raw_invalid_inventory(
+        schema_catalog_path=sc_path,
+        silver_root=tmp_path / "empty_silver_2",
+        wave_catalog_paths=[wave_path],
+    )
+    assert len(inv_df) == 3
+    assert set(inv_df["data_validity_status"]) == {"invalid_corrupt_or_truncated"}
+    assert ledger["summary"]["counts_by_status"]["invalid_corrupt_or_truncated"] == 3
+
+
+def test_normalize_enr_concat_has_no_pandas_future_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import warnings
+
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.enr import ELECTION_RESULTS_COLUMNS
+
+    def _make_enr_df(rk: str, *, all_na_nullable: bool) -> pd.DataFrame:
+        return pd.DataFrame(
+            [
+                {
+                    "vendor": "clarity",
+                    "source_r2_key": rk,
+                    "source_sha256": "a" * 64,
+                    "source_trust": "official_or_primary",
+                    "election_name": "General",
+                    "election_date": "2024-11-05",
+                    "state_abbr": "TX",
+                    "jurisdiction_name": "Example County",
+                    "precinct_name": "P1",
+                    "contest_id": "1",
+                    "contest_name": "President",
+                    "contest_type": "federal",
+                    "vote_for": None if all_na_nullable else 1,
+                    "choice_id": "c1",
+                    "choice_name": "Alice",
+                    "party": "DEM",
+                    "vote_type": "total",
+                    "votes": 10,
+                    "precincts_participating": None if all_na_nullable else 5,
+                    "precincts_reported": None if all_na_nullable else 5,
+                    "vendor_total_votes": None if all_na_nullable else 10,
+                    "is_virtual_precinct": False,
+                    "jurisdiction_level": "county",
+                    "is_summary": None if all_na_nullable else False,
+                }
+            ],
+            columns=list(ELECTION_RESULTS_COLUMNS),
+        )
+
+    calls = 0
+
+    def _fake_parse_xml(raw: bytes, *, source_r2_key: str, **_: Any) -> pd.DataFrame:
+        nonlocal calls
+        calls += 1
+        return _make_enr_df(source_r2_key, all_na_nullable=(calls == 1))
+
+    class _FakeClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            dest.write_bytes(b"<ElectionResult/>")
+
+    monkeypatch.setattr(norm_mod, "parse_clarity_detail_xml", _fake_parse_xml)
+    rows = [
+        {
+            "r2_key": "raw/enr/a_detail.xml",
+            "route": "enr",
+            "vendor_hint": "clarity_xml",
+            "sha256": "1" * 64,
+            "stored_bytes": 17,
+            "license_class": "",
+        },
+        {
+            "r2_key": "raw/enr/b_detail.xml",
+            "route": "enr",
+            "vendor_hint": "clarity_xml",
+            "sha256": "2" * 64,
+            "stored_bytes": 17,
+            "license_class": "",
+        },
+    ]
+    enr_stage = tmp_path / "stage_enr"
+    enr_stage.mkdir(parents=True, exist_ok=True)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        res = norm_mod.run_enr_family(
+            rows,
+            client=_FakeClient(),  # type: ignore[arg-type]
+            stage_dir=enr_stage,
+            max_bytes=10_000_000,
+            upload=False,
+            keep_local=True,
+            extra_quarantine={},
+        )
+    assert res["processed_files"] == 2
+    concat_warnings = [
+        str(w.message)
+        for w in caught
+        if issubclass(w.category, FutureWarning) and "concat" in str(w.message).lower()
+    ]
+    assert concat_warnings == []
