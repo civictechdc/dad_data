@@ -71,6 +71,7 @@ CANONICAL_KEEPERS: tuple[str, ...] = (
         "Eu_Claire__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR.xlsx"
     ),
     "raw/fetched-tier-bc/votedatabase_cvr_mirror/nv/2024__clark__cvr_Clark_2024.zip",
+    "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_glenn_2024_cvr.zip",
 )
 
 NON_QUARANTINED_KEYS: tuple[str, ...] = (
@@ -90,7 +91,7 @@ NON_QUARANTINED_KEYS: tuple[str, ...] = (
 
 def test_proven_inner_duplicates_quarantined_via_oracle_and_registry() -> None:
     assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 60
-    assert len(KNOWN_MIRROR_INNER_DUPLICATES) == 18
+    assert len(KNOWN_MIRROR_INNER_DUPLICATES) == 20
     assert not (set(KNOWN_MIRROR_INNER_DUPLICATES) & set(CANONICAL_KEEPERS))
 
     for rk, (verdict, action, note) in KNOWN_MIRROR_INNER_DUPLICATES.items():
@@ -314,3 +315,57 @@ def test_j04_grand_traverse_and_combined_state_dups_fail_closed_in_audit_and_enc
                 f["gate"] == "mislabel_or_manual_quarantine_leak" and blocked in f.get("keys", [])
                 for f in rep["p0_failures"]
             ), (vis, blocked, rep["p0_failures"])
+
+
+def test_glenn_ca_2024_triple_count_quarantined_keeper_allowed(tmp_path) -> None:
+    import pandas as pd
+
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.intake.adapters.cvr_canonical import assert_cvr_source_allowed
+
+    keeper = "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_glenn_2024_cvr.zip"
+    dup_zip = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_cvr_export_20250109.zip"
+    dup_tar = "raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz"
+
+    assert keeper not in KNOWN_MIRROR_INNER_DUPLICATES
+    assert lookup_mirror_quarantine_or_remap(keeper) == (None, None)
+    assert_cvr_source_allowed(keeper)
+
+    for dup in (dup_zip, dup_tar):
+        assert dup in KNOWN_MIRROR_INNER_DUPLICATES
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(dup)
+        assert q_entry is not None
+        assert q_entry[:2] == ("EXACT_INNER_DUPLICATE", "quarantine_dedup_inner_hash")
+        assert remap_dir is None
+        try:
+            assert_cvr_source_allowed(dup)
+        except ValueError:
+            pass
+        else:  # pragma: no cover - defensive assertion
+            raise AssertionError(f"Expected ValueError from assert_cvr_source_allowed({dup})")
+
+    for vis in ("public", "private"):
+        for idx, blocked in enumerate(
+            (dup_zip, dup_tar, f"{dup_zip}.part000", f"{dup_tar}::CvrExport_0.json")
+        ):
+            sdir = tmp_path / f"glenn_audit_{vis}_{idx}" / "cvr_canonical"
+            sdir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"source_r2_key": [blocked], "votes": [1]}).to_parquet(
+                sdir / "leaked.parquet", index=False
+            )
+            rep = audit_silver_directory(sdir.parent, sample_size=5, seed=42, visibility=vis)
+            assert rep["verdict"] == "FAIL", (vis, blocked, rep)
+            assert any(
+                f["gate"] == "mislabel_or_manual_quarantine_leak" and blocked in f.get("keys", [])
+                for f in rep["p0_failures"]
+            ), (vis, blocked, rep["p0_failures"])
+
+        keeper_dir = tmp_path / f"glenn_keeper_{vis}" / "cvr_canonical"
+        keeper_dir.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame({"source_r2_key": [keeper], "votes": [1]}).to_parquet(
+            keeper_dir / "keeper.parquet", index=False
+        )
+        k_rep = audit_silver_directory(keeper_dir.parent, sample_size=5, seed=42, visibility=vis)
+        assert not any(
+            f["gate"] == "mislabel_or_manual_quarantine_leak" for f in k_rep["p0_failures"]
+        ), (vis, k_rep["p0_failures"])

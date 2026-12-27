@@ -1331,12 +1331,40 @@ _CLEARBALLOT_SIDECAR_RE = re.compile(
     r"(?:^|\.|__)(?:parties|precincts|choices|contests)(?:_\d+_?)?\.csv(?:\.(?:gz|bz2))?$",
     re.IGNORECASE,
 )
-_DOMINION_MANIFEST_OR_CONFIG_RE = re.compile(
-    r"^(?:(?:contest|candidate|precinct(?:portion)?|countinggroup|ballottype(?:contest)?|"
-    r"electionevent|district(?:type|precinctportion)?|outstackcondition|party|tabulator)manifest|"
-    r"configuration)\.json$",
-    re.IGNORECASE,
+DOMINION_MANIFEST_FILENAMES: tuple[str, ...] = (
+    "districtprecinctportionmanifest.json",
+    "ballottypecontestmanifest.json",
+    "precinctportionmanifest.json",
+    "outstackconditionmanifest.json",
+    "countinggroupmanifest.json",
+    "electioneventmanifest.json",
+    "candidatemanifest.json",
+    "ballottypemanifest.json",
+    "districttypemanifest.json",
+    "contestmanifest.json",
+    "precinctmanifest.json",
+    "tabulatormanifest.json",
+    "districtmanifest.json",
+    "partymanifest.json",
+    "configuration.json",
 )
+
+
+def extract_dominion_manifest_name(name: str) -> str | None:
+    """Return canonical lowercased Dominion manifest/config filename, or None."""
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    if base.endswith((".gz", ".bz2")):
+        base = base.rsplit(".", 1)[0]
+    if "__" in base:
+        base = base.rsplit("__", 1)[-1]
+    if not base:
+        return None
+    for canonical in DOMINION_MANIFEST_FILENAMES:
+        if base == canonical:
+            return canonical
+        if base.endswith(f"_{canonical}") and len(base) > len(canonical) + 1:
+            return canonical
+    return None
 
 
 def is_clearballot_sidecar_member(name: str) -> bool:
@@ -1347,12 +1375,7 @@ def is_clearballot_sidecar_member(name: str) -> bool:
 
 def is_dominion_manifest_or_config_key(name: str) -> bool:
     """Return True for standalone Dominion ``*Manifest.json(.gz)`` or ``Configuration.json``."""
-    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
-    if base.endswith((".gz", ".bz2")):
-        base = base.rsplit(".", 1)[0]
-    if "__" in base:
-        base = base.rsplit("__", 1)[-1]
-    return bool(base and _DOMINION_MANIFEST_OR_CONFIG_RE.match(base))
+    return extract_dominion_manifest_name(name) is not None
 
 
 _CONTINUATION_HEADER_RE = re.compile(
@@ -2473,6 +2496,47 @@ _SSRS_LAYOUT_HEADER_RE = re.compile(
     r"^(?:textbox\d+$|votingtypename\d+$|id\d+__votes)",
     re.IGNORECASE,
 )
+_HEX16_RE = re.compile(r"^[0-9a-f]{16}$")
+_ESS_BR_HEADER_GUARD_TOKENS = frozenset(
+    {
+        "contest",
+        "contestname",
+        "race",
+        "racename",
+        "candidate",
+        "candidatename",
+        "choice",
+        "choicename",
+        "selection",
+        "selectionname",
+        "precinct",
+        "precinctname",
+        "isvote",
+    }
+)
+
+
+def _is_hart_jbc_plaintext_lines(non_empty: Sequence[str]) -> bool:
+    """Detect line-wrapped plain-text Hart InterCivic JBC reports lacking CSV/TSV headers."""
+    if not non_empty:
+        return False
+    head5 = non_empty[:5]
+    # Any strong comma/tab/semicolon CSV/TSV header (>=3 columns) in lines 0..4 rules this out.
+    for ln in head5:
+        for delim in (",", "\t", ";"):
+            try:
+                if len(next(csv.reader([ln], delimiter=delim), ())) >= 3:
+                    return False
+            except csv.Error:
+                if ln.count(delim) >= 2:
+                    return False
+    norm_head5 = " ".join(_normalize_cell_ws(ln).lower() for ln in head5)
+    if "device cast vote records" not in norm_head5:
+        return False
+    norm_head12 = " ".join(_normalize_cell_ws(ln).lower() for ln in non_empty[:12])
+    return "contest title candidate/option" in norm_head12 or (
+        "polling place:" in norm_head12 and "total cvrs:" in norm_head12
+    )
 
 
 def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
@@ -2720,6 +2784,35 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
             gems_hits += 1
     if gems_hits >= min(2, len(rows[:6])) and gems_hits >= 1:
         return True
+
+    # 18. Headerless ES&S Ballot Review CSV logs (e.g., Dallas_br_br.csv, Lake_br.csv)
+    non_empty_rows = [r for r in rows if any(_normalize_cell_ws(c) for c in r)]
+    if len(non_empty_rows) >= 3:
+        top3_norms = [
+            {_norm_header_key(c) for c in r if _normalize_cell_ws(c)} for r in non_empty_rows[:3]
+        ]
+        if not any(ns & _ESS_BR_HEADER_GUARD_TOKENS for ns in top3_norms):
+            br_hits = 0
+            for r in non_empty_rows[:5]:
+                if not (8 <= len(r) <= 18):
+                    continue
+                cells = [_normalize_cell_ws(c) for c in r]
+                if not any(_HEX16_RE.fullmatch(c) for c in cells):
+                    continue
+                cells_low = [c.lower() for c in cells]
+                has_marker = (
+                    any(c in ("not reviewed", "reviewed", "expressvote") for c in cells_low)
+                    or any(c.startswith(("ds200 -", "ds450 -", "ds850 -")) for c in cells_low)
+                    or (
+                        cells_low[0].isdigit()
+                        and any(c in ("valid", "rejected") for c in cells_low)
+                        and any(c in ("y", "n") for c in cells_low)
+                    )
+                )
+                if has_marker:
+                    br_hits += 1
+            if br_hits >= 3:
+                return True
     return False
 
 
@@ -2729,6 +2822,8 @@ def is_non_cvr_summary_or_log_csv(lines: Sequence[str], *, delimiter: str = "") 
     non_empty = [ln[:16_384] for ln in lines_slice if ln.strip()]
     if not non_empty:
         return False
+    if _is_hart_jbc_plaintext_lines(non_empty):
+        return True
     sample_phys = non_empty[:12]
     eff_delim = delimiter or _detect_delimiter(sample_phys)
     try:
@@ -2769,6 +2864,8 @@ def sniff_cvr_vendor_and_delimiter(lines: Sequence[str], *, r2_key: str = "") ->
     if not sample_phys:
         return "ess_cvr_csv", ","
     eff_delim = _detect_delimiter(sample_phys)
+    if _is_hart_jbc_plaintext_lines(sample_phys):
+        return "non_cvr_summary", eff_delim
 
     # Parse logical rows directly across multiline quoted headers (e.g. El Dorado spans 272 lines).
     head_rows = list(itertools.islice(_iter_logical_csv_rows(lines, eff_delim), 12))
@@ -2835,7 +2932,9 @@ def aggregate_cvr_delimited_lines(
             head_rows, stream = _peek_logical_csv_rows(stream_raw, eff_delim, max_logical_rows=12)
         if not head_rows:
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-        if is_non_cvr_summary_or_log_rows(head_rows):
+        if (
+            not delimiter and _is_hart_jbc_plaintext_lines(sample_phys)
+        ) or is_non_cvr_summary_or_log_rows(head_rows):
             vfmt = "non_cvr_summary"
         elif is_hart_tx_5col_headerless_rows(head_rows):
             vfmt = "hart_tx_5col_csv"
@@ -4443,8 +4542,8 @@ def load_dominion_manifest_bundle_from_mapping(
     ev_jur = ""
 
     for name, raw in named_bytes.items():
-        base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
-        if not base:
+        suffix_name = extract_dominion_manifest_name(name)
+        if suffix_name is None:
             continue
         payload = raw
         if payload[:2] == b"\x1f\x8b":
@@ -4457,11 +4556,6 @@ def load_dominion_manifest_bundle_from_mapping(
                 payload = bz2.decompress(payload)
             except OSError:
                 continue
-        if base.endswith(".gz"):
-            base = base[:-3]
-        elif base.endswith(".bz2"):
-            base = base[:-4]
-        suffix_name = base.rsplit("__", 1)[-1] if "__" in base else base
         if suffix_name == "contestmanifest.json":
             _merge_dominion_manifest_bytes(payload, contests)
         elif suffix_name == "candidatemanifest.json":
@@ -4493,6 +4587,7 @@ def load_dominion_manifest_bundle_from_zip(
     contests: dict[str, str] = {}
     candidates: dict[str, str] = {}
     precincts: dict[str, str] = {}
+    fallback_precincts: dict[str, str] = {}
     groups: dict[str, str] = {}
     ev_label = ""
     ev_jur = ""
@@ -4510,23 +4605,28 @@ def load_dominion_manifest_bundle_from_zip(
         base = _member_basename_lower(mname)
         if nl.endswith("/") or nl.startswith("__macosx/") or base.startswith("._"):
             continue
-        if base == "contestmanifest.json":
+        suffix_name = extract_dominion_manifest_name(mname)
+        if suffix_name == "contestmanifest.json":
             raw = _safe_read_manifest(mname)
             if raw is not None:
                 _merge_dominion_manifest_bytes(raw, contests)
-        elif base == "candidatemanifest.json":
+        elif suffix_name == "candidatemanifest.json":
             raw = _safe_read_manifest(mname)
             if raw is not None:
                 _merge_dominion_manifest_bytes(raw, candidates)
-        elif base == "precinctportionmanifest.json":
+        elif suffix_name == "precinctportionmanifest.json":
             raw = _safe_read_manifest(mname)
             if raw is not None:
                 _merge_dominion_manifest_bytes(raw, precincts)
-        elif base in ("countinggroupmanifest.json", "ballottypemanifest.json"):
+        elif suffix_name == "precinctmanifest.json":
+            raw = _safe_read_manifest(mname)
+            if raw is not None:
+                _merge_dominion_manifest_bytes(raw, fallback_precincts)
+        elif suffix_name in ("countinggroupmanifest.json", "ballottypemanifest.json"):
             raw = _safe_read_manifest(mname)
             if raw is not None:
                 _merge_dominion_manifest_bytes(raw, groups)
-        elif base == "electioneventmanifest.json" and not ev_label:
+        elif suffix_name == "electioneventmanifest.json" and not ev_label:
             raw = _safe_read_manifest(mname)
             if raw is not None:
                 ev_label, ev_jur = parse_dominion_election_event_manifest(raw)
@@ -4565,6 +4665,9 @@ def load_dominion_manifest_bundle_from_zip(
                     ev_jur = nej
             except (KeyError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
                 continue
+
+    for k, v in fallback_precincts.items():
+        precincts.setdefault(k, v)
 
     return (contests, candidates, precincts, groups), (ev_label, ev_jur)
 

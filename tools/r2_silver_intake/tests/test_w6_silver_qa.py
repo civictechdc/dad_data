@@ -2940,3 +2940,384 @@ def test_j05_ess_ballot_review_log_guard_and_error_telemetry(
     assert_no_private_leaks(stale_rep, label="p16_stale_cvr_report")
     assert stale_rep["skipped_reasons"].get("parse_err") == 1
     assert [e["r2_key"] for e in stale_rep["errors"]] == ["raw/ess/boom.csv"]
+
+
+def test_dominion_manifest_tar_bundle_and_prefix_names(tmp_path: Path) -> None:
+    """Tar bundles decode bare and single-underscore Dominion JSON manifests from raw bytes."""
+    import bz2
+    import gzip
+    import io
+    import json
+    import tarfile
+    import zipfile
+
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        extract_dominion_manifest_name,
+        is_dominion_manifest_or_config_key,
+        load_dominion_manifest_bundle_from_mapping,
+        load_dominion_manifest_bundle_from_zip,
+    )
+
+    assert extract_dominion_manifest_name("ContestManifest.json") == "contestmanifest.json"
+    assert (
+        extract_dominion_manifest_name("nj/pre2024__camden__CandidateManifest.json.gz")
+        == "candidatemanifest.json"
+    )
+    assert (
+        extract_dominion_manifest_name("Walworth2025/Walworth2025_ContestManifest.json")
+        == "contestmanifest.json"
+    )
+    assert (
+        extract_dominion_manifest_name("Walworth2025_BallotTypeContestManifest.json")
+        == "ballottypecontestmanifest.json"
+    )
+    assert (
+        extract_dominion_manifest_name("Walworth2025_DistrictPrecinctPortionManifest.json.bz2")
+        == "districtprecinctportionmanifest.json"
+    )
+    for non_manifest in (
+        "_manifest.json",
+        "_bundle_manifest.json",
+        "_ContestManifest.json",
+        "graph/ca-graph-manifest.json",
+        "foo__",
+        "",
+    ):
+        assert extract_dominion_manifest_name(non_manifest) is None, non_manifest
+        assert is_dominion_manifest_or_config_key(non_manifest) is False, non_manifest
+        assert norm_mod._dominion_manifest_suffix_name(non_manifest) == "", non_manifest
+
+    cvr_payload = json.dumps(
+        {
+            "Sessions": [
+                {
+                    "CountingGroupId": 1,
+                    "Original": {
+                        "PrecinctPortionId": 5,
+                        "Contests": [
+                            {"Id": 10, "Marks": [{"CandidateId": 101, "IsVote": True}]},
+                        ],
+                    },
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    # 1. Bare manifest filenames (including gzipped and bz2 manifests) inside a tar bundle.
+    bare_tar = tmp_path / "dominion_bare.tar.gz"
+    bare_members = {
+        "ContestManifest.json": json.dumps(
+            {"List": [{"Id": 10, "Description": "President of the United States"}]}
+        ).encode("utf-8"),
+        "CandidateManifest.json.gz": gzip.compress(
+            json.dumps({"List": [{"Id": 101, "Description": "Alice Candidate"}]}).encode("utf-8")
+        ),
+        "PrecinctPortionManifest.json.bz2": bz2.compress(
+            json.dumps({"List": [{"Id": 5, "Description": "Ward 1 Precinct 2"}]}).encode("utf-8")
+        ),
+        "CountingGroupManifest.json": json.dumps(
+            {"List": [{"Id": 1, "Description": "Absentee Mail"}]}
+        ).encode("utf-8"),
+        "ElectionEventManifest.json": json.dumps(
+            {
+                "List": [
+                    {
+                        "ElectionDate": "2024-11-05T00:00:00",
+                        "Jurisdiction": "Example County, WI",
+                    }
+                ]
+            }
+        ).encode("utf-8"),
+        "CvrExport_0.json": cvr_payload,
+    }
+    with tarfile.open(bare_tar, "w:gz") as tf:
+        for name, data in bare_members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    bare_df, bare_skip = norm_mod._aggregate_cvr_tar_bundle(
+        bare_tar,
+        source_r2_key="raw/wi/dominion_bare.tar.gz",
+        source_sha256="a" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert bare_skip == ""
+    assert bare_df is not None and int(bare_df["votes"].sum()) == 1
+    row_b = bare_df.iloc[0]
+    assert row_b["contest_name"] == "President of the United States"
+    assert row_b["selection_name"] == "Alice Candidate"
+    assert row_b["precinct_name"] == "Ward 1 Precinct 2"
+    assert row_b["ballot_type"] == "Absentee Mail"
+    assert row_b["election_label"] == "2024"
+    assert row_b["jurisdiction_name"] == "Example County, WI"
+
+    # 2. Single-underscore prefixed manifests (incl. BallotTypeContestManifest + PrecinctManifest).
+    prefixed_tar = tmp_path / "walworth_prefixed.tar.gz"
+    prefixed_members = {
+        "Walworth2025/Walworth2025_ContestManifest.json": json.dumps(
+            {"List": [{"Id": 10, "Description": "County Executive"}]}
+        ).encode("utf-8"),
+        "Walworth2025/Walworth2025_BallotTypeContestManifest.json": json.dumps(
+            {"List": [{"Id": 999, "Description": "SHOULD_NOT_OVERRIDE_CONTEST"}]}
+        ).encode("utf-8"),
+        "Walworth2025/Walworth2025_CandidateManifest.json": json.dumps(
+            {"List": [{"Id": 101, "Description": "Bob Candidate"}]}
+        ).encode("utf-8"),
+        "Walworth2025/Walworth2025_PrecinctManifest.json": json.dumps(
+            {"List": [{"Id": 5, "Description": "City of Elkhorn Ward 1"}]}
+        ).encode("utf-8"),
+        "Walworth2025/Walworth2025_CountingGroupManifest.json": json.dumps(
+            {"List": [{"Id": 1, "Description": "Election Day"}]}
+        ).encode("utf-8"),
+        "Walworth2025/Walworth2025_CvrExport_0.json": cvr_payload,
+    }
+    with tarfile.open(prefixed_tar, "w:gz") as tf:
+        for name, data in prefixed_members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    pref_df, pref_skip = norm_mod._aggregate_cvr_tar_bundle(
+        prefixed_tar,
+        source_r2_key="raw/wi/walworth_prefixed.tar.gz",
+        source_sha256="b" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert pref_skip == ""
+    assert pref_df is not None and int(pref_df["votes"].sum()) == 1
+    row_p = pref_df.iloc[0]
+    assert row_p["contest_name"] == "County Executive"
+    assert row_p["selection_name"] == "Bob Candidate"
+    assert row_p["precinct_name"] == "City of Elkhorn Ward 1"
+    assert row_p["ballot_type"] == "Election Day"
+    assert "999" not in row_p["contest_name"]
+    assert row_p["contest_name"] != "10"
+    assert row_p["selection_name"] != "101"
+
+    # 3. ZIP manifest loader also handles single-underscore prefixes and precinctmanifest fallback.
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        for name, data in prefixed_members.items():
+            zf.writestr(name, data)
+    with zipfile.ZipFile(io.BytesIO(zbuf.getvalue()), "r") as zf:
+        (zc, zcand, zp, zcg), _ = load_dominion_manifest_bundle_from_zip(zf)
+    assert zc == {"10": "County Executive"}
+    assert zcand == {"101": "Bob Candidate"}
+    assert zp == {"5": "City of Elkhorn Ward 1"}
+    assert zcg == {"1": "Election Day"}
+
+    # 4. Passing a parsed dict instead of raw bytes fails loudly rather than silently returning {}.
+    with pytest.raises(KeyError):
+        load_dominion_manifest_bundle_from_mapping(
+            {"contestmanifest.json": {"List": []}}  # type: ignore[dict-item]
+        )
+
+
+def test_hart_jbc_plaintext_report_rejected_and_controls(tmp_path: Path) -> None:
+    """Line-wrapped plain-text Hart JBC reports are rejected without affecting delimited CVRs."""
+    import io
+    import tarfile
+
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        aggregate_cvr_delimited_lines,
+        is_non_cvr_summary_or_log_csv,
+        sniff_cvr_vendor_and_delimiter,
+    )
+
+    harrison_lines = [
+        "Device Cast Vote Records - JBC - C025DA\n",
+        "Nov 3 2020 Election Day\n",
+        "Polling Place: Airport Total CVRs:  6\n",
+        "Precinct: 11-CITY 7\n",
+        "Party: NP\n",
+        "Contest Title Candidate/Option\n",
+        "Donald J. Trump|Michael \n",
+        "R. Pence\n",
+        "Joseph R. Biden|Kamala \n",
+        "D. Harris\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(harrison_lines) is True
+    assert sniff_cvr_vendor_and_delimiter(harrison_lines)[0] == "non_cvr_summary"
+    assert aggregate_cvr_delimited_lines(
+        harrison_lines, source_r2_key="raw/tx/Harrison_CVR_txt_001.txt"
+    ).empty
+    assert aggregate_cvr_delimited_lines(
+        iter(harrison_lines), source_r2_key="raw/tx/Harrison_CVR_txt_001.txt"
+    ).empty
+
+    # Alternate trigger: polling place + total cvrs without Contest Title Candidate/Option
+    harrison_alt = [
+        "Device Cast Vote Records - JBC - C025DA\n",
+        "Nov 3, 2020 Election Day\n",
+        "Polling Place: Courthouse Total CVRs: 12\n",
+        "Precinct: 01\n",
+        "President\n",
+        "Alice Candidate\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(harrison_alt) is True
+
+    # Tar bundle skips Harrison JBC plain-text report cleanly.
+    jbc_tar = tmp_path / "harrison_jbc.tar.gz"
+    jbc_bytes = "".join(harrison_lines).encode("utf-8")
+    with tarfile.open(jbc_tar, "w:gz") as tf:
+        info = tarfile.TarInfo("Harrison_CVR_txt_001.txt")
+        info.size = len(jbc_bytes)
+        tf.addfile(info, io.BytesIO(jbc_bytes))
+    jbc_df, jbc_skip = norm_mod._aggregate_cvr_tar_bundle(
+        jbc_tar,
+        source_r2_key="raw/tx/harrison_jbc.tar.gz",
+        source_sha256="c" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert jbc_df is None
+    assert jbc_skip == "empty_tar_cvr"
+
+    # Positive controls: valid structured CSV and TSV CVRs never flagged.
+    valid_csv = [
+        "Cast Vote Record,Precinct,President,Governor\n",
+        "1,Pct 1,Alice,Carol\n",
+        "2,Pct 1,Bob,Dan\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(valid_csv) is False
+    valid_banner_csv = [
+        "Device Cast Vote Records\n",
+        "Cast Vote Record,Precinct,President,Governor\n",
+        "Polling Place: Airport Total CVRs: 2\n",
+        "1,Pct 1,Alice,Carol\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(valid_banner_csv) is False
+    valid_tsv = [
+        "Device Cast Vote Records\n",
+        "Cast Vote Record\tPrecinct\tPresident\tGovernor\n",
+        "1\tPct 1\tAlice\tCarol\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(valid_tsv) is False
+
+
+def test_headerless_ess_ballot_review_logs_rejected_and_controls(tmp_path: Path) -> None:
+    """Headerless Dallas_br_br.csv and Lake_br.csv are skipped while real CVRs keep parsing."""
+    import io
+    import tarfile
+
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        is_non_cvr_summary_or_log_csv,
+        is_non_cvr_summary_or_log_rows,
+    )
+
+    dallas_lines = [
+        "1,EV Vote Center - 81,Not Reviewed,Undervote,,,N,4523-6453,"
+        "EV In-Person,00082a8d156c06e1\n",
+        "2,EV Vote Center - 81,Reviewed,Write-in,,,Y,4523-6453,EV In-Person,00082a8d156c06e2\n",
+        "3,EV Vote Center - 82,Not Reviewed,Overvote,,,N,4523-6454,Election Day,00082a8d156c06e3\n",
+        "4,EV Vote Center - 82,Not Reviewed,Undervote,,,N,4523-6454,"
+        "Election Day,00082a8d156c06e4\n",
+    ]
+    lake_br_lines = [
+        "ExpressVote,Antioch Senior Center,300,Antioch 6,0006,Antioch 6,Valid,180947,"
+        "d8a03a62f46328b0,DS200 - 0315380904,,,0,0,\n",
+        "ExpressVote,Antioch Senior Center,300,Antioch 6,0006,Antioch 6,Valid,180948,"
+        "d8a03a62f46328b1,DS200 - 0315380904,,,0,0,\n",
+        "ExpressVote,Antioch Senior Center,300,Antioch 6,0006,Antioch 6,Valid,180949,"
+        "d8a03a62f46328b2,DS450 - 0315380905,,,0,0,\n",
+        "DS200,Antioch Senior Center,300,Antioch 6,0006,Antioch 6,Valid,180950,"
+        "d8a03a62f46328b3,DS850 - 0315380906,,,0,0,\n",
+    ]
+    digits_valid_yn_lines = [
+        "101,Center A,Status,Note,Valid,Y,Group,00082a8d156c06f1\n",
+        "102,Center A,Status,Note,Rejected,N,Group,00082a8d156c06f2\n",
+        "103,Center A,Status,Note,Valid,Y,Group,00082a8d156c06f3\n",
+    ]
+    for sample in (dallas_lines, lake_br_lines, digits_valid_yn_lines):
+        assert is_non_cvr_summary_or_log_csv(sample) is True
+        assert is_non_cvr_summary_or_log_rows([ln.strip().split(",") for ln in sample]) is True
+
+    # Tar bundle containing Lake_br.csv AND a valid precinct CVR skips Lake_br.csv only.
+    real_lake_cvr = (
+        "Cast Vote Record,Precinct,President of the United States\n"
+        "1,Antioch 6,Alice Candidate\n"
+        "2,Antioch 6,Alice Candidate\n"
+        "3,Antioch 6,Bob Candidate\n"
+    ).encode("utf-8")
+    lake_br_bytes = "".join(lake_br_lines).encode("utf-8")
+    lake_tar = tmp_path / "lake_bundle.tar.gz"
+    with tarfile.open(lake_tar, "w:gz") as tf:
+        for name, data in (
+            ("Lake_br.csv", lake_br_bytes),
+            ("Lake_GE2020_TV_Pct_001.csv", real_lake_cvr),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    lake_df, lake_skip = norm_mod._aggregate_cvr_tar_bundle(
+        lake_tar,
+        source_r2_key="raw/il/lake_bundle.tar.gz",
+        source_sha256="d" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert lake_skip == ""
+    assert lake_df is not None
+    assert int(lake_df["votes"].sum()) == 3
+    assert set(lake_df["contest_name"]) == {"President of the United States"}
+    assert set(lake_df["selection_name"]) == {"Alice Candidate", "Bob Candidate"}
+    assert all("Lake_br.csv" not in str(k) for k in lake_df["source_r2_key"])
+
+    # Positive controls: valid Hart 5-col, tidy-long, Dominion-long, Dominion 4-row,
+    # ClearBallot 1-row, and ES&S headered flat CVR (even with 16-char hex IDs) return False.
+    hart_5col_rows = [
+        ["Mayor", "Alice", "", "9/14/2022  1:57:19PM", "Page -1 of 1"],
+        ["Mayor", "Bob", "", "9/14/2022  1:57:19PM", "Page -1 of 1"],
+        ["Mayor", "Alice", "", "9/14/2022  1:57:19PM", "Page -1 of 1"],
+    ]
+    tidy_long_rows = [
+        ["BallotID", "Precinct", "Contest", "Candidate", "HexId", "Status", "Flag", "Tab"],
+        ["1", "P1", "Mayor", "Alice", "00082a8d156c06e1", "Not Reviewed", "N", "DS200 - 1"],
+        ["2", "P1", "Mayor", "Bob", "00082a8d156c06e2", "Not Reviewed", "N", "DS200 - 1"],
+        ["3", "P1", "Mayor", "Alice", "00082a8d156c06e3", "Not Reviewed", "N", "DS200 - 1"],
+    ]
+    dominion_4row_rows = [
+        ["County General 2024", "5.17.17.1", "", "", "", "", "", ""],
+        ["", "", "", "", "President", "President", "Mayor", "Mayor"],
+        ["", "", "", "", "Alice", "Bob", "Carol", "Dan"],
+        ["CvrNumber", "TabulatorNum", "BatchId", "Precinct", "", "", "", ""],
+        ["1", "1", "1", "P1", "1", "0", "1", "0"],
+    ]
+    clearballot_rows = [
+        [
+            "RowNumber",
+            "BoxID",
+            "BallotType",
+            "Precinct",
+            "Choice_1_1:President:Alice",
+            "Choice_1_2:President:Bob",
+            "Scanner",
+            "HexId",
+        ],
+        ["1", "10", "Mail", "P1", "1", "0", "DS200 - 1", "00082a8d156c06e1"],
+        ["2", "10", "Mail", "P1", "0", "1", "DS200 - 1", "00082a8d156c06e2"],
+        ["3", "10", "Mail", "P1", "1", "0", "DS200 - 1", "00082a8d156c06e3"],
+    ]
+    ess_headered_rows = [
+        [
+            "Cast Vote Record",
+            "Precinct",
+            "Ballot Style",
+            "Tabulator CVR",
+            "Review Status",
+            "Flag",
+            "President",
+            "Governor",
+        ],
+        ["1", "P1", "S1", "00082a8d156c06e1", "Not Reviewed", "N", "Alice", "Carol"],
+        ["2", "P1", "S1", "00082a8d156c06e2", "Reviewed", "Y", "Bob", "Dan"],
+        ["3", "P1", "S1", "00082a8d156c06e3", "Not Reviewed", "N", "Alice", "Carol"],
+    ]
+    for valid_rows in (
+        hart_5col_rows,
+        tidy_long_rows,
+        dominion_4row_rows,
+        clearballot_rows,
+        ess_headered_rows,
+    ):
+        assert is_non_cvr_summary_or_log_rows(valid_rows) is False, valid_rows[0]

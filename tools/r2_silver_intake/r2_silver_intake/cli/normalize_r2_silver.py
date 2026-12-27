@@ -11,6 +11,7 @@ mislabel quarantine, and vote-conservation gates, writes ZSTD Silver Parquets wi
 from __future__ import annotations
 
 import argparse
+import bz2
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -19,6 +20,7 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
+import logging
 from pathlib import Path
 import re
 import sys
@@ -85,6 +87,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     apply_clearballot_precinct_crosswalk,
     assert_cvr_source_allowed,
     decode_text_bytes,
+    extract_dominion_manifest_name,
     is_clearballot_sidecar_member,
     is_dominion_manifest_or_config_key,
     is_excel_payload_bytes,
@@ -648,6 +651,9 @@ def _stream_extract_tar_member_capped(
     return written
 
 
+_LOG = logging.getLogger(__name__)
+
+
 def _isolate_cross_state_remap_slug(
     base_slug: str,
     remap_dir: RemapDirective | None,
@@ -689,7 +695,7 @@ def _aggregate_cvr_tar_bundle(
     saw_pdf = False
     saw_structured = False
     total_extracted = 0
-    manifest_raw: dict[str, dict[str, Any]] = {}
+    manifest_raw: dict[str, bytes] = {}
     member_entries: list[tuple[str, Path]] = []
 
     with tempfile.TemporaryDirectory(prefix="cvr_tar_") as td:
@@ -743,11 +749,21 @@ def _aggregate_cvr_tar_bundle(
                     if dm_name in _DOMINION_SIBLING_MANIFEST_FILENAMES:
                         try:
                             raw_m = dest.read_bytes()
-                            obj = json.loads(decode_text_bytes(_gunzip_if_needed(raw_m)))
+                            decoded_m = (
+                                bz2.decompress(raw_m)
+                                if raw_m[:3] == b"BZh"
+                                else _gunzip_if_needed(raw_m)
+                            )
+                            obj = json.loads(decode_text_bytes(decoded_m))
                             if isinstance(obj, dict):
-                                manifest_raw[dm_name] = obj
-                        except Exception:
-                            pass
+                                manifest_raw[dm_name] = raw_m
+                        except (OSError, ValueError, UnicodeDecodeError) as exc:
+                            _LOG.warning(
+                                "Skipping invalid Dominion manifest %s in %s: %s",
+                                mname,
+                                source_r2_key,
+                                redact_error(exc),
+                            )
                     continue
                 member_entries.append((mname, dest))
 
@@ -763,8 +779,12 @@ def _aggregate_cvr_tar_bundle(
                     (bundle_c, bundle_cand, bundle_p, bundle_cg),
                     (bundle_label, bundle_jur),
                 ) = load_dominion_manifest_bundle_from_mapping(manifest_raw)
-            except Exception:
-                pass
+            except (ValueError, OSError) as exc:
+                _LOG.warning(
+                    "Failed to decode Dominion manifest bundle for %s: %s",
+                    source_r2_key,
+                    redact_error(exc),
+                )
 
         for mname, dest in member_entries:
             ml = mname.lower()
@@ -2819,10 +2839,7 @@ def _expected_clearballot_sidecar_shas_for_stale_check(
 
 
 def _dominion_manifest_suffix_name(r2_key: str) -> str:
-    base = (r2_key or "").rsplit("/", 1)[-1].strip().lower()
-    if base.endswith(".gz"):
-        base = base[:-3]
-    return base.rsplit("__", 1)[-1] if "__" in base else base
+    return extract_dominion_manifest_name(r2_key) or ""
 
 
 def run_cvr_family(

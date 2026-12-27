@@ -725,6 +725,24 @@ KNOWN_MIRROR_INNER_DUPLICATES: dict[str, tuple[str, str, str]] = {
             "nv/2024__clark__cvr_Clark_2024.zip (jurisdiction_name='NV')."
         ),
     ),
+    ("raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_cvr_export_20250109.zip"): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact raw SHA-256 778dbafee66477eb duplicate (261/261 members; "
+            "8,541 rows / 217,595 votes) of canonical keeper "
+            "tier4_serp_ca/cvr_mirror/ca_glenn_2024_cvr.zip."
+        ),
+    ),
+    ("raw/fetched-tier-bc/votedatabase_cvr_mirror/ca/2024_glenn_json_bundle.tar.gz"): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact 261/261 inner-member SHA-256 duplicate tar bundle "
+            "(8,541 rows / 217,595 votes) of canonical keeper "
+            "tier4_serp_ca/cvr_mirror/ca_glenn_2024_cvr.zip."
+        ),
+    ),
 }
 
 KNOWN_ENCRYPTED_ARCHIVE_KEYS: dict[str, tuple[str, str, str]] = {

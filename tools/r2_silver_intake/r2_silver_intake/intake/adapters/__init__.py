@@ -3,6 +3,7 @@
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    DOMINION_MANIFEST_FILENAMES,
     accumulate_dominion_json_cvr_into,
     accumulate_nist_or_hart_xml_into,
     aggregate_cvr_zip_bytes,
@@ -13,6 +14,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
+    extract_dominion_manifest_name,
     finalize_dominion_json_counts,
     finalize_nist_or_hart_xml_counts,
     is_clearballot_sidecar_member,
@@ -50,6 +52,7 @@ from r2_silver_intake.intake.adapters.pdf_tables import (
 __all__ = [
     "CVR_CANONICAL_ARROW_SCHEMA",
     "CVR_CANONICAL_COLUMNS",
+    "DOMINION_MANIFEST_FILENAMES",
     "ELECTION_RESULTS_ARROW_SCHEMA",
     "ELECTION_RESULTS_COLUMNS",
     "GEOJSON_FEATURES_ARROW_SCHEMA",
@@ -69,6 +72,7 @@ __all__ = [
     "aggregate_macomb_jsonl_cvr",
     "aggregate_nist_or_hart_xml",
     "assert_cvr_source_allowed",
+    "extract_dominion_manifest_name",
     "extract_pdf_document",
     "finalize_dominion_json_counts",
     "finalize_nist_or_hart_xml_counts",
