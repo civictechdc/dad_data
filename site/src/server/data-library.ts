@@ -41,7 +41,8 @@ function topicName(slug: string): string {
 }
 
 function summarize(d: CatalogDatasetMeta): TableSummary {
-  const singleFileUrl = d.files.length === 1 ? d.files[0]!.url : null;
+  const fileCount = d.files.length > 0 ? d.files.length : (d.fileCount ?? 0);
+  const singleFileUrl = fileCount === 1 ? (d.files[0]?.url ?? d.url ?? null) : null;
   return {
     alias: d.alias,
     name: d.name,
@@ -58,7 +59,7 @@ function summarize(d: CatalogDatasetMeta): TableSummary {
     years: d.years,
     origin: tableOriginLabel(d),
     warnings: tableWarnings(d),
-    fileCount: d.files.length,
+    fileCount,
     parquetUrl: singleFileUrl,
     ddkViewerUrl: ddkDatasetUrl(d.alias),
   };

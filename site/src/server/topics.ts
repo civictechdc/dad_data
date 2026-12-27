@@ -374,21 +374,25 @@ export const WAIT_TIME_COMPANION_TABLES = [
   'nc-2020-2026-early-vote-site-daily',
 ];
 
+const TERRITORIES = ['AS', 'GU', 'MP', 'PR', 'VI'];
+
 interface ScopedCompanion {
   alias: string;
   /** When set, show only for these states so narrow panels never appear under unrelated states. */
   states?: string[];
-  /** When set, omit for jurisdictions missing from the table (e.g., D.C. in COVI). */
+  /** When set, omit for jurisdictions missing from the table (e.g., D.C. or territories). */
   excludeStates?: string[];
+  /** When set for a state, restrict county-level display strictly to these 5-digit county FIPS codes. */
+  countiesByState?: Record<string, string[]>;
 }
 
 const STATE_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'transparency-scorecard-state' },
   { alias: 'verified-voting-dre-audit-2024-state' },
-  { alias: 'law-in-force-elections' },
-  { alias: 'covi-raw-statutory-1996-2024', excludeStates: ['DC'] },
-  { alias: 'courtlistener-purcell-citations' },
-  { alias: 'verified-voting-audit-recount-laws' },
+  { alias: 'law-in-force-elections', excludeStates: TERRITORIES },
+  { alias: 'covi-raw-statutory-1996-2024', excludeStates: ['DC', ...TERRITORIES] },
+  { alias: 'courtlistener-purcell-citations', excludeStates: ['AS'] },
+  { alias: 'verified-voting-audit-recount-laws', excludeStates: ['AS', 'GU', 'MP', 'PR'] },
   { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD', 'VA'] },
   { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
   { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'] },
@@ -405,23 +409,39 @@ const COUNTY_SCOPED_COMPANIONS: ScopedCompanion[] = [
   { alias: 'usps-spm-county-rollup' },
   { alias: 'verified-voting-dre-audit-2024-jurisdiction' },
   { alias: 'transparency-scorecard-jurisdiction' },
-  { alias: 'polling-wait-times-mrp-county' },
-  { alias: 'county-election-budgets-harmonized' },
-  { alias: 'chen-2016-county-wait-times' },
-  { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD', 'VA'] },
+  { alias: 'polling-wait-times-mrp-county', excludeStates: TERRITORIES },
+  {
+    alias: 'county-election-budgets-harmonized',
+    excludeStates: ['AK', 'DC', 'DE', 'MA', 'ME', 'NH', 'RI', 'VT', ...TERRITORIES],
+  },
+  {
+    alias: 'chen-2016-county-wait-times',
+    excludeStates: ['AK', 'CO', 'HI', 'OR', 'WA', ...TERRITORIES],
+  },
+  // VA rows in the ERIC panel are statewide only (county_fips_2022 = NULL).
+  { alias: 'eric-exit-multistate-panel-2009-2026', states: ['CO', 'FL', 'MD'] },
   { alias: 'mail-lifecycle-birdie-disparities-k11', states: ['FL', 'NC', 'SC'] },
   { alias: 'nc-mail-arrival-county-race-k11', states: ['NC'] },
   { alias: 'tx-sb1-mail-rejections-county', states: ['TX'] },
   { alias: 'wa-signature-late-rejections', states: ['WA'] },
-  { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'] },
+  // Live Parquet covers all 100 NC counties, but only Washoe County (32031) in NV.
+  { alias: 'sentinel-voter-churn-k11', states: ['NC', 'NV'], countiesByState: { NV: ['32031'] } },
 ];
 
-function matchingAliases(list: ScopedCompanion[], stateAbbr: string): string[] {
+function matchingAliases(list: ScopedCompanion[], stateAbbr: string, countyFips?: string): string[] {
   const abbr = stateAbbr.toUpperCase();
+  const normalizedFips = countyFips ? countyFips.padStart(5, '0') : undefined;
   return list
-    .filter((entry) => (!entry.states || entry.states.includes(abbr)) && (!entry.excludeStates || !entry.excludeStates.includes(abbr)))
+    .filter((entry) => {
+      if (entry.states && !entry.states.includes(abbr)) return false;
+      if (entry.excludeStates && entry.excludeStates.includes(abbr)) return false;
+      const allowedCounties = entry.countiesByState?.[abbr];
+      if (allowedCounties && (!normalizedFips || !allowedCounties.includes(normalizedFips))) return false;
+      return true;
+    })
     .map((entry) => entry.alias);
 }
 
 export const companionAliasesForState = (stateAbbr: string): string[] => matchingAliases(STATE_SCOPED_COMPANIONS, stateAbbr);
-export const companionAliasesForCounty = (stateAbbr: string): string[] => matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr);
+export const companionAliasesForCounty = (stateAbbr: string, countyFips?: string): string[] =>
+  matchingAliases(COUNTY_SCOPED_COMPANIONS, stateAbbr, countyFips);

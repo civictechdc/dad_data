@@ -429,8 +429,8 @@ export function CountyPage() {
         <CompanionDatasets
           id="county-companion-tables"
           tables={data.companionTables}
-          heading="More tables covering this county"
-          intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records. Check each table's coverage notes before comparing."
+          heading={`More tables for ${data.stateName} counties`}
+          intro="Mail exposure, equipment checks, reporting scores, budgets and wait-time records that cover part or all of this state. Not every table includes every county — check each table's coverage notes before comparing."
         />
 
         <section aria-labelledby="county-next-heading" className="border-t border-[var(--line)] pt-8">

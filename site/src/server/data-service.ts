@@ -2595,7 +2595,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     rules: stateDetail?.rules ?? [],
     changeLog: stateDetail?.changeLog ?? [],
     courtCaseTotal: stateDetail?.courtCaseTotal ?? 0,
-    companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr)),
+    companionTables: companionTablesFor(store.catalog, companionAliasesForCounty(rec.stateAbbr, fips)),
     errata: countyErrata,
   };
 }

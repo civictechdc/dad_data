@@ -55,6 +55,8 @@ export interface CatalogDatasetMeta {
   subjects: string[];
   /** Most tables are one file. A few are split by state. */
   files: Array<{ name: string; url: string; rows: number; sizeBytes: number }>;
+  /** Preserved in stripped static-build catalogs so browser-computed summaries keep exact shard counts. */
+  fileCount?: number;
   url: string | null;
 }
 

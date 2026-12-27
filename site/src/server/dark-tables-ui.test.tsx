@@ -249,12 +249,30 @@ test('State and county companion lists scope narrow multi-state tables honestly 
   assert.ok(!companionAliasesForState('OH').includes('eric-exit-multistate-panel-2009-2026'));
   assert.ok(companionAliasesForState('DC').includes('law-in-force-elections'));
   assert.ok(!companionAliasesForState('DC').includes('covi-raw-statutory-1996-2024'));
+  assert.ok(!companionAliasesForState('PR').includes('law-in-force-elections'));
+  assert.ok(!companionAliasesForState('PR').includes('covi-raw-statutory-1996-2024'));
+  assert.ok(!companionAliasesForState('PR').includes('verified-voting-audit-recount-laws'));
+  assert.ok(companionAliasesForState('VI').includes('verified-voting-audit-recount-laws'));
+  assert.ok(companionAliasesForState('PR').includes('courtlistener-purcell-citations'));
+  assert.ok(!companionAliasesForState('AS').includes('courtlistener-purcell-citations'));
   assert.ok(companionAliasesForState('TX').includes('tx-sb1-mail-rejections-county'));
   assert.ok(!companionAliasesForState('NC').includes('tx-sb1-mail-rejections-county'));
   assert.ok(companionAliasesForState('NC').includes('nc-mail-arrival-county-race-k11'));
   assert.ok(companionAliasesForState('WA').includes('wa-signature-late-rejections'));
-  assert.ok(companionAliasesForCounty('FL').includes('mail-lifecycle-birdie-disparities-k11'));
-  assert.ok(!companionAliasesForCounty('OH').includes('mail-lifecycle-birdie-disparities-k11'));
+  assert.ok(companionAliasesForCounty('FL', '12086').includes('mail-lifecycle-birdie-disparities-k11'));
+  assert.ok(!companionAliasesForCounty('OH', '39049').includes('mail-lifecycle-birdie-disparities-k11'));
+  // County-level scoping matches live Parquet grain
+  assert.ok(!companionAliasesForCounty('AK', '02020').includes('county-election-budgets-harmonized'));
+  assert.ok(!companionAliasesForCounty('MA', '25017').includes('county-election-budgets-harmonized'));
+  assert.ok(!companionAliasesForCounty('PR', '72127').includes('county-election-budgets-harmonized'));
+  assert.ok(!companionAliasesForCounty('PR', '72127').includes('polling-wait-times-mrp-county'));
+  assert.ok(!companionAliasesForCounty('AK', '02020').includes('chen-2016-county-wait-times'));
+  assert.ok(!companionAliasesForCounty('CO', '08031').includes('chen-2016-county-wait-times'));
+  assert.ok(!companionAliasesForCounty('VA', '51059').includes('eric-exit-multistate-panel-2009-2026'));
+  assert.ok(companionAliasesForCounty('CO', '08031').includes('eric-exit-multistate-panel-2009-2026'));
+  assert.ok(companionAliasesForCounty('NV', '32031').includes('sentinel-voter-churn-k11'));
+  assert.ok(!companionAliasesForCounty('NV', '32003').includes('sentinel-voter-churn-k11'));
+  assert.ok(companionAliasesForCounty('NC', '37183').includes('sentinel-voter-churn-k11'));
 
   const catalog = makeCatalog(
     [
@@ -264,7 +282,7 @@ test('State and county companion lists scope narrow multi-state tables honestly 
         ...companionAliasesForState('CO'),
         ...companionAliasesForState('TX'),
         ...companionAliasesForState('NC'),
-        ...companionAliasesForCounty('NC'),
+        ...companionAliasesForCounty('NC', '37183'),
       ]),
     ].map((alias) =>
       makeDataset({
@@ -318,6 +336,69 @@ test('State and county companion lists scope narrow multi-state tables honestly 
     assert.match(html, /chen-2016-county-wait-times/);
     assert.match(html, /ddk\.spicygov\.ai\/dataset\?catalog=eavs-clc&amp;dataset=chen-2016-county-wait-times/);
   });
+});
+
+test('Stripped static catalogs preserve single-file Parquet links and multi-shard counts, and CompanionDatasets preserves k<11 + BISG + more notes', () => {
+  const strippedCatalog = makeCatalog([
+    makeDataset({
+      alias: 'single-static',
+      name: 'Single Static Table',
+      layer: 'source',
+      subjects: ['data-transparency'],
+      files: [],
+      fileCount: 1,
+      url: 'https://dad.spicygov.ai/data/objects/test/single-static.parquet',
+    }),
+    makeDataset({
+      alias: 'multi-static',
+      name: 'Multi Static Table',
+      layer: 'linked',
+      subjects: ['precincts-redistricting'],
+      files: [],
+      fileCount: 51,
+      url: 'https://dad.spicygov.ai/data/objects/test/shard0.parquet',
+    }),
+    makeDataset({
+      alias: 'legacy-static',
+      name: 'Legacy Static Table',
+      layer: 'source',
+      subjects: ['data-transparency'],
+      files: [],
+      url: 'https://dad.spicygov.ai/data/objects/test/unknown.parquet',
+    }),
+    makeDataset({
+      alias: 'mail-lifecycle-birdie-disparities-k11',
+      name: 'Mail ballots rejected, late or fixed, by race',
+      layer: 'linked',
+      subjects: ['mail-voting-usps'],
+      warnings: [
+        'Only North Carolina, Florida and South Carolina are covered.',
+        'No modeled race estimates (such as BISG or BIRDiE) are included; every group uses self-reported race from state voter files.',
+        'Groups under 11 people are hidden, so the visible groups may not add up to the total.',
+        'Florida figures come from presidential primaries.',
+      ],
+    }),
+  ]);
+  const lib = buildDataLibrary(strippedCatalog);
+  const single = lib.tables.find((t) => t.alias === 'single-static')!;
+  assert.equal(single.fileCount, 1);
+  assert.equal(single.parquetUrl, 'https://dad.spicygov.ai/data/objects/test/single-static.parquet');
+
+  const multi = lib.tables.find((t) => t.alias === 'multi-static')!;
+  assert.equal(multi.fileCount, 51);
+  assert.equal(multi.parquetUrl, null);
+
+  const legacy = lib.tables.find((t) => t.alias === 'legacy-static')!;
+  assert.equal(legacy.fileCount, 0);
+  assert.equal(legacy.parquetUrl, null);
+
+  const k11 = lib.tables.find((t) => t.alias === 'mail-lifecycle-birdie-disparities-k11')!;
+  const html = renderAt(<CompanionDatasets tables={[k11]} heading="Race disclosures" />);
+  assert.match(html, /No modeled race estimates \(such as BISG or BIRDiE\)/);
+  assert.match(html, /Groups under 11 people are hidden/);
+  assert.match(html, /\+1 more note/);
+  assert.match(html, /\/data\/mail-lifecycle-birdie-disparities-k11#limits-heading/);
+  assert.doesNotMatch(html, /line-clamp-3/);
 });
 
 test('MethodPage links transparency scorecards when present in data.datasets', () => {

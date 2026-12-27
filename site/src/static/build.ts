@@ -206,7 +206,10 @@ async function saveTables(buildId: string): Promise<void> {
   const { tableMap: _, ...catalog } = await getDdkCatalog();
   await write(
     catalogFile(buildId),
-    JSON.stringify({ ...catalog, datasets: catalog.datasets.map((d) => ({ ...d, columnDetails: [], files: [] })) }),
+    JSON.stringify({
+      ...catalog,
+      datasets: catalog.datasets.map((d) => ({ ...d, columnDetails: [], files: [], fileCount: d.files.length })),
+    }),
   );
 }
 

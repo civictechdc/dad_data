@@ -117,13 +117,17 @@ export function formatFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1000))} KB`;
 }
 
-/** Keeps the first plain-English caveat plus any high-stakes methodological warning visible on cards. */
+const CRITICAL_WARNING =
+  /BISG|BIRDiE|under 11|hidden|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names|D\.C\. isn't included/i;
+
+/** Keeps the first plain-English caveat plus critical privacy and methodology warnings visible on cards. */
 function cardWarnings(warnings: string[]): { shown: string[]; more: number } {
   if (warnings.length === 0) return { shown: [], more: 0 };
-  const critical = warnings
-    .slice(1)
-    .find((w) => /BISG|BIRDiE|not (?:statistical-)?model|Confidential|Don't compare 2024|guessed from names/i.test(w));
-  const shown = critical ? [warnings[0]!, critical] : [warnings[0]!];
+  const shown = [warnings[0]!];
+  for (const w of warnings.slice(1)) {
+    if (CRITICAL_WARNING.test(w)) shown.push(w);
+    if (shown.length === 3) break;
+  }
   return { shown, more: Math.max(0, warnings.length - shown.length) };
 }
 
@@ -256,7 +260,7 @@ export function CompanionDatasets({
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {tables.map((t) => {
-          const { shown } = cardWarnings(t.warnings);
+          const { shown, more } = cardWarnings(t.warnings);
           return (
             <article key={t.alias} className="dd-card p-4 sm:p-5 flex flex-col justify-between gap-2 min-w-0">
               <div className="min-w-0">
@@ -278,8 +282,16 @@ export function CompanionDatasets({
                 )}
                 <p className="text-[14px] text-[var(--ink-soft)] m-0 line-clamp-2 break-words">{t.description}</p>
                 {shown.length > 0 && (
-                  <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5 line-clamp-3 break-words">
+                  <p className="text-[13px] text-[var(--ink-muted)] m-0 mt-1.5 break-words">
                     <span className="font-semibold text-[var(--ink-soft)]">Watch for:</span> {shown.join(' ')}
+                    {more > 0 && (
+                      <>
+                        {' '}
+                        <Link to={`/data/${t.alias}#limits-heading`} className="text-[var(--blue)] hover:underline whitespace-nowrap">
+                          +{more} more note{more === 1 ? '' : 's'}
+                        </Link>
+                      </>
+                    )}
                   </p>
                 )}
               </div>

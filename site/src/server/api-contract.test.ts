@@ -311,6 +311,27 @@ test('Explore JSON & CSV, Wait Times, Method, and Search endpoints return valid 
   assert.equal(dcState.status, 200);
   assert.ok(!dcState.body.companionTables.some((t: any) => t.alias === 'covi-raw-statutory-1996-2024'));
 
+  const vaState = await getJson('/api/places/state/va?year=2024');
+  assert.equal(vaState.status, 200);
+  assert.ok(vaState.body.companionTables.some((t: any) => t.alias === 'eric-exit-multistate-panel-2009-2026'));
+
+  const fairfax = await getJson('/api/places/county/51059?year=2024');
+  assert.equal(fairfax.status, 200);
+  assert.ok(!fairfax.body.companionTables.some((t: any) => t.alias === 'eric-exit-multistate-panel-2009-2026'));
+
+  const washoe = await getJson('/api/places/county/32031?year=2024');
+  assert.equal(washoe.status, 200);
+  assert.ok(washoe.body.companionTables.some((t: any) => t.alias === 'sentinel-voter-churn-k11'));
+
+  const clark = await getJson('/api/places/county/32003?year=2024');
+  assert.equal(clark.status, 200);
+  assert.ok(!clark.body.companionTables.some((t: any) => t.alias === 'sentinel-voter-churn-k11'));
+
+  const anchorage = await getJson('/api/places/county/02020?year=2024');
+  assert.equal(anchorage.status, 200);
+  assert.ok(!anchorage.body.companionTables.some((t: any) => t.alias === 'county-election-budgets-harmonized'));
+  assert.ok(!anchorage.body.companionTables.some((t: any) => t.alias === 'chen-2016-county-wait-times'));
+
   const fultonCounty = await getJson('/api/places/county/13121?year=2024');
   assert.equal(fultonCounty.status, 200);
   assert.ok(fultonCounty.body.companionTables.some((t: any) => t.alias === 'usps-rto-county-exposure-2026'));
