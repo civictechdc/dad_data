@@ -1328,7 +1328,17 @@ def parse_cvr_zip(
                     continue
                 base = _member_basename_lower(name)
                 base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-                if "manifest" in base and base_no_comp.endswith(".json"):
+                if (
+                    "manifest" in base
+                    or base_no_comp
+                    in (
+                        "configuration.csv",
+                        "configuration.json",
+                        "configuration.tsv",
+                        "configuration.xlsx",
+                        "configuration.xls",
+                    )
+                ) and base_no_comp.endswith((".json", ".csv", ".tsv", ".txt", ".xlsx", ".xls")):
                     continue
                 if any(
                     base_no_comp.endswith(skip_ext)
@@ -1590,6 +1600,18 @@ def parse_rcv_tar_xz(
                 continue
 
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+            if (
+                "manifest" in base
+                or base_no_comp
+                in (
+                    "configuration.csv",
+                    "configuration.json",
+                    "configuration.tsv",
+                    "configuration.xlsx",
+                    "configuration.xls",
+                )
+            ) and base_no_comp.endswith((".json", ".csv", ".tsv", ".txt", ".xlsx", ".xls")):
+                continue
             if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
                 fh = tf.extractfile(member)
                 if fh is None:

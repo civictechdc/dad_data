@@ -536,6 +536,108 @@ _KNOWN_ENCRYPTED_ARCHIVE_BASENAMES: dict[str, tuple[str, str, str]] = {
     key.rsplit("/", 1)[-1]: entry for key, entry in KNOWN_ENCRYPTED_ARCHIVE_KEYS.items()
 }
 
+KNOWN_OPAQUE_UUID_ENR_KEYS: dict[str, tuple[str, str, str]] = {
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260106_232c8b44_2026_january_special_election_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260203_d70c4503_2026_special_runoff_election_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260303_55355810_2026_special_general_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260303_7f77a178_2026_preferential_primary_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260331_b412bdef_2026_primary_runoff_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260602_4dfe2063_special_primary_house_44_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260630_fefa84d5_special_primary_runoff_house_44_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260804_e7ecbe00_special_general_house_44_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/tier18_greedy_2026_terr/ar_tally_enr/"
+        "ar_20260818_4b025e66_2026_primary_special_election_FullDataFile.json.gz"
+    ): (
+        "OPAQUE_UUID_ENR",
+        "quarantine_opaque_uuid_enr",
+        (
+            "AR Tally ENR payload contains opaque UUIDs only (ContestID/ChoiceID/PartyID/"
+            "VoteTypeID) with no ContestName/Name and no sibling lookup manifest in ar_tally_enr/."
+        ),
+    ),
+}
+
 KNOWN_MANUAL_REVIEW_GATES: dict[str, tuple[str, str, str]] = {
     "raw/fetched-tier-bc/votedatabase_cvr_mirror/vt/Hubbardton_File_4.zip": (
         "PII_REVIEW_REQUIRED",
@@ -777,6 +879,9 @@ def lookup_mirror_quarantine_or_remap(
     enc = lookup_known_encrypted_archive_entry(r2_key)
     if enc is not None:
         return (enc, None)
+    opaque_enr = lookup_known_mirror_entry(r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
+    if opaque_enr is not None:
+        return (opaque_enr, None)
     if ov is not None and ov.format == "encrypted_archive_skip":
         return (("ENCRYPTED_ARCHIVE", "quarantine_encrypted_archive", ov.reason), None)
     return (None, None)
@@ -826,6 +931,7 @@ def evaluate_mirror_batch(
                 lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
                 or lookup_known_mirror_entry(rec.r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
                 or lookup_known_encrypted_archive_entry(rec.r2_key)
+                or lookup_known_mirror_entry(rec.r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
             )
             gate = lookup_known_mirror_entry(rec.r2_key, KNOWN_MANUAL_REVIEW_GATES)
             if known is not None:
