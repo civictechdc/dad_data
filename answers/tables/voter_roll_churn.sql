@@ -5,18 +5,23 @@ WITH changes AS (
          CAST(CAST(last_date AS DATE) - CAST(first_date AS DATE) AS BIGINT) AS days
   FROM voter_list_changes
   WHERE change <> 'new_registrant'
-), panel AS (
+), panel_raw AS (
   SELECT cycle, county_fips_2022, max(days) AS days, max(first_date) AS t0, max(last_date) AS t1, min(license) AS license,
-         -- Use the exact same removed/dropped numerator and denominator definition as race_rates, with two-sided k >= 11.
-         CASE WHEN NOT bool_or(is_hidden) FILTER (WHERE race = 'ALL')
-                   AND count(voters) FILTER (WHERE race = 'ALL') = count(*) FILTER (WHERE race = 'ALL')
-                   AND sum(voters) FILTER (WHERE race = 'ALL') >= 11
-                   AND (coalesce(sum(voters) FILTER (WHERE race = 'ALL' AND (change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file')), 0.0) = 0
-                        OR sum(voters) FILTER (WHERE race = 'ALL' AND (change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file')) >= 11)
-              THEN coalesce(sum(voters) FILTER (WHERE race = 'ALL' AND (change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file')), 0.0)
-                   / sum(voters) FILTER (WHERE race = 'ALL') END AS churn_rate
+         bool_or(is_hidden) FILTER (WHERE race = 'ALL') AS all_hidden,
+         count(voters) FILTER (WHERE race = 'ALL') = count(*) FILTER (WHERE race = 'ALL') AS all_complete,
+         sum(voters) FILTER (WHERE race = 'ALL') AS all_voters,
+         coalesce(sum(voters) FILTER (WHERE race = 'ALL' AND (change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file')), 0.0) AS all_removed
   FROM changes
   GROUP BY cycle, county_fips_2022
+), panel AS (
+  SELECT cycle, county_fips_2022, days, t0, t1, license,
+         -- Use the exact same removed/dropped numerator and denominator definition as race_rates, with two-sided k >= 11
+         -- (suppressing both small removed counts and small retained complements).
+         CASE WHEN NOT all_hidden AND all_complete AND all_voters >= 11
+                   AND (all_removed = 0 OR all_removed >= 11)
+                   AND (all_voters - all_removed = 0 OR all_voters - all_removed >= 11)
+              THEN all_removed / all_voters END AS churn_rate
+  FROM panel_raw
 ), race_rates AS (
   SELECT cycle, county_fips_2022, race,
          coalesce(sum(voters) FILTER (WHERE change LIKE '%_to_removed' OR change LIKE '%_to_dropped_from_file'), 0.0) AS removed,
@@ -27,7 +32,9 @@ WITH changes AS (
   GROUP BY cycle, county_fips_2022, race
 ), race_screened AS (
   SELECT *,
-         raw_suppressed OR voters IS NULL OR voters < 11 OR (removed > 0 AND removed < 11) AS is_suppressed
+         raw_suppressed OR voters IS NULL OR voters < 11
+           OR (removed > 0 AND removed < 11)
+           OR (voters - removed > 0 AND voters - removed < 11) AS is_suppressed
   FROM race_rates
 ), gaps AS (
   SELECT cycle, county_fips_2022,

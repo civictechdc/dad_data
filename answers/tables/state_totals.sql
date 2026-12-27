@@ -16,8 +16,8 @@ WITH totals AS (
          -- Empty when no jurisdiction answered the question.
          CASE WHEN count(drenovvpat_use) > 0 THEN count(*) FILTER (WHERE drenovvpat_use > 0) END AS paperless_dre,
          CASE WHEN count(epb_use) > 0 THEN count(*) FILTER (WHERE epb_use > 0) END AS electronic_poll_books,
-         bool_or(filed_no_ballots) AND count(turnout_tot) = 0 AND bool_or(regexp_like('turnout_tot', wrong_state)) IS NOT TRUE AS is_turnout_all_zero,
-         bool_or(filed_no_voters) AND count(regist_tot) = 0 AND bool_or(regexp_like('regist_tot', wrong_state)) IS NOT TRUE AS is_regist_all_zero
+         bool_or(filed_no_ballots) AND count(turnout_tot) = 0 AND bool_or(regexp_like('turnout_tot', wrong_state) OR regexp_like('turnout_tot', wrong_row_size)) IS NOT TRUE AS is_turnout_all_zero,
+         bool_or(filed_no_voters) AND count(regist_tot) = 0 AND bool_or(regexp_like('regist_tot', wrong_state) OR regexp_like('regist_tot', wrong_row_size)) IS NOT TRUE AS is_regist_all_zero
   FROM state_rows
   GROUP BY "Year", "State_Abbr"
 ), official_states AS (
@@ -35,7 +35,8 @@ SELECT t.* EXCEPT (turnout_tot, is_turnout_all_zero, rate_ballots, rate_voters),
        t.is_turnout_all_zero AND o.turnout_tot IS NULL AS is_turnout_all_zero,
        r."Year" IS NOT NULL AS has_state_rates, r.cvap_est,
        unless(r.registration_rate IS NULL, share(t.regist_tot, r.cvap_est)) AS registration_rate,
-       unless(n.published > 0 AND r.turnout_rate IS NULL OR coalesce(o.turnout_tot, t.turnout_tot) IS NULL OR t.regist_tot IS NULL, share(t.rate_ballots, t.rate_voters)) AS turnout_rate,
+       unless(n.published > 0 AND r.turnout_rate IS NULL OR coalesce(o.turnout_tot, t.turnout_tot) IS NULL OR t.regist_tot IS NULL,
+              CASE WHEN o.turnout_tot IS NOT NULL THEN share(o.turnout_tot, t.regist_tot) ELSE share(t.rate_ballots, t.rate_voters) END) AS turnout_rate,
        r.turnout_rate_coverage_share,
        unless(r.turnout_rate_cvap IS NULL, share(coalesce(o.turnout_tot, t.turnout_tot), r.cvap_est)) AS turnout_rate_cvap,
        r.turnout_rate_cvap_coverage_share,

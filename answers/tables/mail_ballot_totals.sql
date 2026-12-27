@@ -74,7 +74,7 @@ SELECT f."Year", f.election_id, f.election_date, 'FL', f.county_fips_2022, f.cou
        NULL, NULL, NULL, NULL, f.outstanding, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
        NOT EXISTS (SELECT 1 FROM florida_eavs fe WHERE fe."Year" = f."Year")
 FROM florida f
-WHERE NOT EXISTS (SELECT 1 FROM florida_eavs e WHERE e."Year" = f."Year" AND e.election_id = f.election_id)
+WHERE NOT EXISTS (SELECT 1 FROM florida_eavs e WHERE e."Year" = f."Year" AND (e.election_id = f.election_id OR e.election_date = f.election_date))
 UNION ALL
 -- CA VoteCal does not report flagged-for-cure ballots separately from final rejections.
 SELECT c."Year", concat(c."Year", '_', c.election), CAST(e.election_date AS VARCHAR), 'CA', c.county_fips_2022, upper(c.county_name),

@@ -38,8 +38,8 @@ def answer_tables(*surveys: list[dict]) -> duckdb.DuckDBPyConnection:
           regist_tot_jump_flag BOOLEAN, county_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
         CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
-          "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, action VARCHAR,
-          columns VARCHAR, correct_value DOUBLE);
+          "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR,
+          action VARCHAR, columns VARCHAR, correct_value DOUBLE);
         CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
           registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
           turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE)""")
@@ -340,7 +340,6 @@ def test_an_inconsistent_number_is_listed_as_filed_with_its_evidence():
         CREATE TABLE timeseries_details ({details});
         INSERT INTO timeseries_details (eavs_row_id) SELECT eavs_row_id FROM timeseries;
         ALTER TABLE corrections ADD COLUMN erratum_id VARCHAR;
-        ALTER TABLE corrections ADD COLUMN cause VARCHAR;
         CREATE TABLE upstream_errata (erratum_id VARCHAR, basis VARCHAR, evidence_summary VARCHAR);
         INSERT INTO upstream_errata VALUES ('A', 'judgment', 'Too few.'), ('B', 'contradiction', 'Another count.');
         INSERT INTO corrections ("Year", "State_Abbr", "Jurisdiction_Name", level, action, columns,
@@ -605,6 +604,8 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
         CREATE TABLE florida_mail_ballots AS SELECT * FROM (VALUES
           (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 10.0),
           (2024, '50900', '11/05/2024', '12086', 'MIAMI-DADE', 'Provided', 5.0),
+          (2024, '50899', '03/19/2024', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 3.0),
+          (2024, '50899', '03/19/2024', '12086', 'MIAMI-DADE', 'Provided', 1.0),
           (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Voted Vote-by-Mail', 4.0),
           (2027, '50901', '01/26/2027', '12086', 'MIAMI-DADE', 'Provided', 2.0)
         ) t("Year", election_number, election_date, county_fips_2022, county_name, stat_type, grand_total);
@@ -649,14 +650,16 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
     """).fetchone()
     assert ga == (52.0, 6.0, 2.0)
 
-    con.execute(f"CREATE TABLE mail_ballot_totals AS {answer_sql('mail_ballot_totals')}")
-    # FL 2024 uses eavs_geo_bridge FIPS 12086 (not raw left(FIPSCode, 5)='99999').
+    # DuckDB uses \N backreferences in regexp_replace whereas DataFusion uses $N.
+    mbt_sql = answer_sql("mail_ballot_totals").replace("'$3-$1-$2'", r"'\3-\1-\2'")
+    con.execute(f"CREATE TABLE mail_ballot_totals AS {mbt_sql}")
+    # FL 2024 uses eavs_geo_bridge FIPS 12086, suppresses same-date general snapshot 50900, and keeps distinct-date special 50899 as secondary.
     fl_rows = con.execute("""
         SELECT election_id, county_fips_2022, is_primary_cycle_row
         FROM mail_ballot_totals WHERE "State_Abbr" = 'FL' ORDER BY election_id
     """).fetchall()
     assert fl_rows == [
-        ("2024_fl_daily_50900", "12086", False),
+        ("2024_fl_daily_50899", "12086", False),
         ("2024_general", "12086", True),
         ("2027_fl_daily_50901", "12086", True),
     ]
@@ -682,14 +685,21 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
     assert con.execute(
         "SELECT count(*) FROM mail_lifecycle_funnel_7state WHERE NOT funnel_identity_ok"
     ).fetchone() == (0,)
+    assert con.execute(
+        'SELECT election_id FROM mail_lifecycle_funnel_7state WHERE "State_Abbr" = \'FL\' AND "Year" = 2024 ORDER BY election_id'
+    ).fetchall() == [("2024_fl_daily_50899",), ("2024_general",)]
 
-    # state_mail_ballots: NC pending cure != rejected; ME RNC returned not rejected; GA sent skips rejected apps & in-person.
+    # state_mail_ballots: NC pending/curable != rejected while received-after-deadline & not-cured are rejected;
+    # ME RNC returned not rejected; GA sent skips rejected apps & in-person.
     con.execute("""
         CREATE TABLE nc_mail AS SELECT * FROM (VALUES
           (2024, '37183', 'MAIL', 'ACCEPTED', 50.0),
           (2024, '37183', 'MAIL', 'PENDING CURE', 4.0),
           (2024, '37183', 'MAIL', 'RETURNED AFTER DEADLINE', 2.0),
-          (2024, '37183', 'MAIL', 'RECEIVED', 3.0)
+          (2024, '37183', 'MAIL', 'RECEIVED', 3.0),
+          (2024, '37183', 'MAIL', 'RECEIVED AFTER DEADLINE', 5.0),
+          (2024, '37183', 'MAIL', 'RETURNED - CURABLE', 6.0),
+          (2024, '37183', 'MAIL', 'NOT CURED', 7.0)
         ) t("Year", county_fips_2022, request, status, ballots);
         CREATE TABLE pennsylvania_mail_requests AS SELECT 2024 AS "Year", '42101' AS county_fips_2022, 80.0 AS returned WHERE false;
         CREATE TABLE nv_mail AS SELECT 2024 AS "Year", '32031' AS county_fips_2022, 1.0 AS sent, 1.0 AS returned, 1.0 AS accepted, 0.0 AS rejected, 0.0 AS cured WHERE false;
@@ -713,7 +723,7 @@ def test_mail_ballots_by_status_totals_state_mail_and_town_reports() -> None:
             FROM state_mail_ballots
         """).fetchall()
     }
-    assert sm["nc_absentee"] == (59.0, 59.0, 50.0, 2.0)
+    assert sm["nc_absentee"] == (77.0, 77.0, 50.0, 14.0)
     assert sm["me_absentee"] == (108.0, 108.0, 100.0, 3.0)
     assert sm["ga_absentee"] == (52.0, None, 50.0, 2.0)
 
@@ -759,7 +769,9 @@ def test_voter_roll_churn_two_sided_k11_and_complementary_suppression() -> None:
           (2026, '37003', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
           (2026, '37005', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
           (2026, '37007', NULL, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
-          (2026, '37009', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0)
+          (2026, '37009', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37011', 0.1, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0),
+          (2026, '37013', NULL, 0.05, 0.09, 1.0, 0.01, false, 'sentinel_roll_panel', 'active_eric', 365.0)
         ) t("Year", county_fips_2022, removal_rate, expected_rate, modeled_rate, unusual_score, reason_mix_score, is_unusual, source, eric_status, days);
         CREATE TABLE voter_list_changes AS SELECT * FROM (VALUES
           -- 37001: (50, 0) WHITE and (50, 11) BLACK -> kept, gap = +22.0 pp
@@ -783,7 +795,14 @@ def test_voter_roll_churn_two_sided_k11_and_complementary_suppression() -> None:
           ('37009', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 39.0, 0.78, false, 'NC'),
           ('37009', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 11.0, 0.22, false, 'NC'),
           ('37009', '2025-01-01', '2026-01-01', 'HISPANIC', 'active_to_active', 45.0, 0.9, false, 'NC'),
-          ('37009', '2025-01-01', '2026-01-01', 'HISPANIC', 'active_to_removed', 5.0, 0.1, false, 'NC')
+          ('37009', '2025-01-01', '2026-01-01', 'HISPANIC', 'active_to_removed', 5.0, 0.1, false, 'NC'),
+          -- 37011: (15, 12) BLACK -> upper-tail complement (3 retained < 11) suppressed
+          ('37011', '2025-01-01', '2026-01-01', 'WHITE', 'active_to_active', 50.0, 1.0, false, 'NC'),
+          ('37011', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_active', 3.0, 0.2, false, 'NC'),
+          ('37011', '2025-01-01', '2026-01-01', 'BLACK', 'active_to_removed', 12.0, 0.8, false, 'NC'),
+          -- 37013: (15, 12) ALL -> panel.churn_rate upper-tail complement suppressed
+          ('37013', '2025-01-01', '2026-01-01', 'ALL', 'active_to_active', 3.0, 0.2, false, 'NC'),
+          ('37013', '2025-01-01', '2026-01-01', 'ALL', 'active_to_removed', 12.0, 0.8, false, 'NC')
         ) t(county_fips_2022, first_date, last_date, race, change, voters, share, is_hidden, license);
     """)
     con.execute(f"CREATE TABLE churn AS {answer_sql('voter_roll_churn')}")
@@ -800,13 +819,15 @@ def test_voter_roll_churn_two_sided_k11_and_complementary_suppression() -> None:
     assert rows["37005"] == (0.1, None, None, None)
     assert rows["37007"][0] == pytest.approx(0.12)
     assert rows["37009"] == (0.1, None, None, None)
+    assert rows["37011"] == (0.1, None, None, None)
+    assert rows["37013"] == (None, None, None, None)
 
 
 def test_state_totals_applies_state_total_set_overrides() -> None:
-    con = answer_tables([{"place": "18001", "turnout_tot": 100, "regist_tot": 200}])
+    con = answer_tables([{"place": "18001", "turnout_tot": 100, "regist_tot": 3000000}])
     con.execute('UPDATE timeseries SET "Year" = 2018, "State_Abbr" = \'IN\'')
     con.execute(
-        "INSERT INTO corrections VALUES (2018, 'IN', NULL, NULL, 'IN', 'state_total', 'set', 'turnout_tot', 2308258)"
+        "INSERT INTO corrections VALUES (2018, 'IN', NULL, NULL, 'IN', 'state_total', 'size', 'set', 'turnout_tot', 2308258)"
     )
     con.execute(
         "INSERT INTO state_rates VALUES (2018, 'IN', 5000000, 0.5, 0.5, 1.0, 0.5, 1.0, 0.5)"
@@ -814,12 +835,113 @@ def test_state_totals_applies_state_total_set_overrides() -> None:
     for name in ("jurisdictions", "state_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(
-        "SELECT turnout_tot, round(turnout_rate_cvap, 6), is_turnout_all_zero FROM state_totals"
+        "SELECT turnout_tot, round(turnout_rate, 6), round(turnout_rate_cvap, 6), is_turnout_all_zero FROM state_totals"
     ).fetchone() == (
         2308258.0,
+        round(2308258.0 / 3000000.0, 6),
         round(2308258.0 / 5000000.0, 6),
         False,
     )
+    # Also holds when underlying state_rows turnout_tot is blanked.
+    con.execute(
+        "INSERT INTO corrections VALUES (2018, 'IN', NULL, '18001', '18001', 'row', 'size', 'blank', 'turnout_tot', NULL)"
+    )
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    assert con.execute(
+        "SELECT turnout_tot, round(turnout_rate, 6), is_turnout_all_zero FROM state_totals"
+    ).fetchone() == (2308258.0, round(2308258.0 / 3000000.0, 6), False)
+
+
+def test_jurisdictions_routes_row_size_rows_county_total_and_bedford_51515() -> None:
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("CREATE MACRO code(x) AS lower(trim(x))")
+    add_functions(con, "unless", "share", "few_answered", "total_of")
+    kinds = {"number": "DOUBLE", "year": "INTEGER"}
+    columns = answers.SOURCES["timeseries"]["columns"].items()
+    con.execute(f"""
+        CREATE TABLE timeseries ({", ".join(f'"{c}" {kinds.get(k, "VARCHAR")}' for c, k in columns)});
+        CREATE TABLE eavs_geo_bridge (eavs_row_id VARCHAR, canonical_geo_id VARCHAR, geo_resolution VARCHAR,
+          regist_tot_jump_flag BOOLEAN, county_fips_2020 VARCHAR, county_fips_2022 VARCHAR);
+        CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN);
+        CREATE TABLE corrections ("Year" INTEGER, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR,
+          "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, cause VARCHAR,
+          action VARCHAR, columns VARCHAR, correct_value DOUBLE);
+        CREATE TABLE state_rates ("Year" INTEGER, "State_Abbr" VARCHAR, cvap_est DOUBLE,
+          registration_rate DOUBLE, turnout_rate DOUBLE, turnout_rate_coverage_share DOUBLE,
+          turnout_rate_cvap DOUBLE, turnout_rate_cvap_coverage_share DOUBLE, active_registration_rate DOUBLE);
+        CREATE TABLE office_errors ("Year" INTEGER, "State_Abbr" VARCHAR, fips_10_digit VARCHAR,
+          any_error BOOLEAN, registration_error BOOLEAN);
+        INSERT INTO timeseries (eavs_row_id, "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", regist_tot, turnout_tot) VALUES
+          -- UT 2016: cause='size' row blank must leave both county_rows and state_rows/state_totals.
+          ('2016|UT|49009', 2016, 'UT', '4900900000', 'DAGGETT COUNTY', 1000, 900),
+          ('2016|UT|49011', 2016, 'UT', '4901100000', 'DAVIS COUNTY', 10000, 7000),
+          -- VT 2024: cause='rows' swap blanks in county_rows but stays in state_rows/state_totals.
+          ('2024|VT|5000724175', 2024, 'VT', '5000724175', 'ESSEX TOWN', 5000, 3000),
+          ('2024|VT|5000724400', 2024, 'VT', '5000724400', 'ESSEX JUNCTION', 4000, 2500),
+          -- IL 2008: county_total blank suppresses Cook+Chicago in county_rows, keeps Chicago in state_rows.
+          ('2008|IL|17031', 2008, 'IL', '1703100000', 'COOK COUNTY', 100000, 70000),
+          ('2008|IL|17140', 2008, 'IL', '1714000000', 'CHICAGO CITY', 90000, 60000),
+          -- VA 2012: Bedford City (51515, NULL FIPSCode) row blank does not blank parent Bedford County (51019).
+          ('2012|VA|51515', 2012, 'VA', NULL, 'BEDFORD CITY', 4000, 3000),
+          ('2012|VA|51019', 2012, 'VA', '5101900000', 'BEDFORD COUNTY', 50000, 35000);
+        INSERT INTO eavs_geo_bridge VALUES
+          ('2016|UT|49009', '49009', 'county', false, '49009', '49009'),
+          ('2016|UT|49011', '49011', 'county', false, '49011', '49011'),
+          ('2024|VT|5000724175', '5000724175', 'municipality_single_county', false, '50007', '50007'),
+          ('2024|VT|5000724400', '5000724400', 'municipality_single_county', false, '50007', '50007'),
+          ('2008|IL|17031', '17031', 'county', false, '17031', '17031'),
+          ('2008|IL|17140', '1714000000', 'municipal_board', false, '17031', '17031'),
+          ('2012|VA|51515', '51515', 'county', false, '51515', '51019'),
+          ('2012|VA|51019', '51019', 'county', false, '51019', '51019');
+        INSERT INTO corrections VALUES
+          (2016, 'UT', '4900900000', 'DAGGETT COUNTY', '49009', 'row', 'size', 'blank', 'turnout_tot', NULL),
+          (2024, 'VT', '5000724175', 'ESSEX TOWN', '5000724175', 'row', 'rows', 'blank', 'turnout_tot', NULL),
+          (2008, 'IL', NULL, NULL, '17031', 'county_total', 'size', 'blank', 'turnout_tot', NULL),
+          (2012, 'VA', NULL, 'BEDFORD CITY', '51515', 'row', 'size', 'blank', 'regist_tot', NULL);
+    """)
+    for name in ("jurisdictions", "county_rows", "state_rows", "state_totals"):
+        con.execute(f"CREATE TABLE {name} AS {answer_sql(name)}")
+    cr = {
+        r[0]: (r[1], r[2])
+        for r in con.execute(
+            "SELECT eavs_row_id, regist_tot, turnout_tot FROM county_rows"
+        ).fetchall()
+    }
+    assert cr["2016|UT|49009"] == (1000.0, None)
+    assert cr["2024|VT|5000724175"] == (5000.0, None)
+    assert cr["2008|IL|17031"] == (100000.0, None)
+    assert cr["2008|IL|17140"] == (90000.0, None)
+    assert cr["2012|VA|51515"] == (None, 3000.0)
+    assert cr["2012|VA|51019"] == (50000.0, 35000.0)
+    sr = {
+        r[0]: (r[1], r[2])
+        for r in con.execute(
+            "SELECT eavs_row_id, regist_tot, turnout_tot FROM state_rows"
+        ).fetchall()
+    }
+    assert sr["2016|UT|49009"] == (1000.0, None)
+    assert sr["2024|VT|5000724175"] == (5000.0, 3000.0)
+    assert sr["2008|IL|17140"] == (90000.0, 60000.0)
+    assert sr["2012|VA|51515"] == (None, 3000.0)
+    assert sr["2012|VA|51019"] == (50000.0, 35000.0)
+    st = {
+        r[0]: (r[1], r[2])
+        for r in con.execute(
+            'SELECT "State_Abbr", turnout_tot, is_turnout_all_zero FROM state_totals'
+        ).fetchall()
+    }
+    assert st["UT"] == (7000.0, False)
+    assert st["VT"] == (5500.0, False)
+    assert st["IL"] == (130000.0, False)
+    # All-zero state with cause='size' blank must not report is_turnout_all_zero=True.
+    con.execute("UPDATE timeseries SET turnout_tot = 0 WHERE \"State_Abbr\" = 'UT'")
+    for name in ("jurisdictions", "state_rows", "state_totals"):
+        con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
+    assert con.execute(
+        "SELECT is_turnout_all_zero FROM state_totals WHERE \"State_Abbr\" = 'UT'"
+    ).fetchone() == (False,)
 
 
 def test_county_rows_applies_town_and_bedford_51515_without_leaking_siblings() -> None:
@@ -953,19 +1075,53 @@ def test_medsl_2024_contract_dedups_and_quarantines_la() -> None:
           ('IN', '18141', 'SOUTH BEND 130202', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 591),
           ('IN', '18063', '1229-Washington 29', 'US PRESIDENT', 'GEN', false, 'CHASE OLIVER', 'ABSENTEE', 55),
           ('IN', '18063', '1229-Washington 29', 'US PRESIDENT', 'GEN', false, 'CHASE OLIVER', 'ABSENTEE', 2),
+          ('IN', '18063', '1229-Washington 29', 'US PRESIDENT', 'GEN', false, 'CHASE OLIVER', NULL, 4),
+          ('NJ', '34003', 'Allendale 2', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', NULL, 20),
+          ('AK', NULL, '01-001', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 100),
+          ('MO', NULL, 'KC Ward 1', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 200),
+          ('GA', NULL, '130202', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 50),
+          ('RI', NULL, 'Statewide', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 30),
           ('LA', '22051', '00 001', 'US PRESIDENT', 'GEN', false, 'KAMALA D HARRIS', 'TOTAL', 99)
         ) t(state_po, county_fips, precinct, office, stage, special, candidate, mode, votes);
     """)
     kept = con.execute(
-        f"SELECT state_po, county_fips, precinct, candidate, votes FROM raw WHERE {where} ORDER BY 1, 2, 3, 4"
+        f"SELECT state_po, county_fips, precinct, candidate, votes FROM raw WHERE {where} ORDER BY 1, 2 NULLS LAST, 3, 4 NULLS LAST, 5"
     ).fetchall()
     assert kept == [
+        ("AK", None, "01-001", "KAMALA D HARRIS", 100),
+        ("GA", None, "130202", "KAMALA D HARRIS", 50),
         ("IN", "18063", "1229-Washington 29", "CHASE OLIVER", 2),
+        ("IN", "18063", "1229-Washington 29", "CHASE OLIVER", 4),
         ("IN", "18141", "SOUTH BEND 130202", "KAMALA D HARRIS", 591),
+        ("MO", None, "KC Ward 1", "KAMALA D HARRIS", 200),
         ("NJ", "34003", "Allendale 1", "KAMALA D HARRIS", 350),
+        ("NJ", "34003", "Allendale 2", "KAMALA D HARRIS", 20),
         ("NJ", "34015", "Deptford Twp", "KAMALA D HARRIS", 8659),
         ("OR", "41005", "131", "KAMALA D HARRIS", 3750),
+        ("RI", None, "Statewide", "KAMALA D HARRIS", 30),
     ]
+
+
+def test_unlinked_errata_do_not_claim_corrections_csv() -> None:
+    import csv
+
+    corr_ids = {
+        r["erratum_id"]
+        for r in csv.DictReader((answers.ROOT / "answers" / "assets" / "corrections.csv").open())
+    }
+    errata = list(
+        csv.DictReader((answers.ROOT / "answers" / "assets" / "upstream_errata.csv").open())
+    )
+    bad = [
+        r["erratum_id"]
+        for r in errata
+        if r["erratum_id"] not in corr_ids
+        and (
+            "answers/assets/corrections.csv" in r["pipeline_handling"]
+            or "corrections.csv) leave out" in r["pipeline_handling"]
+        )
+    ]
+    assert bad == []
 
 
 def test_nv_ballots_vote_for_guard_and_split_cities_tie_breaker() -> None:

@@ -125,6 +125,10 @@ WITH worker_ratios AS (
 ), wrong_rows AS (
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
   FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
+), wrong_row_sizes AS (
+  -- Intra-state row swaps (cause='rows') still sum to the right state total; size errors (cause='size') do not.
+  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
+  FROM wrong WHERE level = 'row' AND cause = 'size' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), wrong_counties AS (
   -- Only explicit county_total blanks suppress the whole county; row-level blanks (including town/board rows and 51515 Bedford City) are applied via wrong_row.
   SELECT "Year", canonical_geo_id AS county, string_agg(names, '|') AS names
@@ -139,11 +143,14 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, rs.names AS wrong_row_size, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND r."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND r."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
+LEFT JOIN wrong_row_sizes rs
+  ON rs."Year" IS NOT DISTINCT FROM p."Year" AND rs."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
+ AND rs."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND rs."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
 LEFT JOIN official o
   ON o."Year" IS NOT DISTINCT FROM p."Year" AND o."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND o."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND o."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
