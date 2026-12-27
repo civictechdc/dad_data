@@ -145,6 +145,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     finalize_dominion_json_counts,
     finalize_nist_or_hart_xml_counts,
     is_cvr_lookup_member,
+    is_excel_payload_bytes,
     load_candidacy_id_lookup,
 )
 from r2_silver_intake.intake.adapters.geojson import (
@@ -176,6 +177,7 @@ from r2_silver_intake.intake.adapters.tabular import (
 from r2_silver_intake.intake.oracle import (
     KNOWN_DUPLICATE_MIRROR_KEYS,
     KNOWN_MANUAL_REVIEW_GATES,
+    KNOWN_MIRROR_INNER_DUPLICATES,
     KNOWN_MISLABELED_MIRROR_KEYS,
     extract_election_years,
     lookup_known_encrypted_archive_entry,
@@ -657,6 +659,9 @@ def _always_excluded_reason(
     dup_entry = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
     if dup_entry is not None:
         return f"known_duplicate:{dup_entry[0]}"
+    inner_dup_entry = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
+    if inner_dup_entry is not None:
+        return f"known_duplicate:{inner_dup_entry[0]}"
     enc_entry = lookup_known_encrypted_archive_entry(r2_key)
     if enc_entry is not None:
         return f"known_encrypted:{enc_entry[0]}"
@@ -664,7 +669,13 @@ def _always_excluded_reason(
         return "quarantine_mislabel"
     if any(
         tok in q_low
-        for tok in ("mislabeled_", "empty_or_corrupt", "duplicate_mirror_cvr", "encrypted_archive")
+        for tok in (
+            "mislabeled_",
+            "empty_or_corrupt",
+            "duplicate_mirror_cvr",
+            "exact_inner_duplicate",
+            "encrypted_archive",
+        )
     ):
         return f"quarantine_reason:{q_reason}"
     if extra_quarantine.get(r2_key) in _MISLABEL_AUDIT_VERDICTS:
@@ -837,6 +848,10 @@ def select_private_enclave_targets(
             dup_entry := lookup_known_mirror_entry(base_key, KNOWN_DUPLICATE_MIRROR_KEYS)
         ) is not None:
             hard_excl = f"known_duplicate:{dup_entry[0]}"
+        elif (
+            inner_dup_entry := lookup_known_mirror_entry(base_key, KNOWN_MIRROR_INNER_DUPLICATES)
+        ) is not None:
+            hard_excl = f"known_duplicate:{inner_dup_entry[0]}"
         elif (enc_entry := lookup_known_encrypted_archive_entry(base_key)) is not None:
             hard_excl = f"known_encrypted:{enc_entry[0]}"
         elif extra_q.get(base_key) in _MISLABEL_AUDIT_VERDICTS:
@@ -2536,15 +2551,27 @@ def _parse_private_cvr_zip(
                         tmp_member = _write_stream_to_safe_path(
                             zfh, tmp_root, f"cvr_xls_{depth}_{idx}{Path(base).suffix}"
                         )
-                    part = aggregate_ess_xlsx_cvr(
-                        tmp_member,
-                        source_r2_key=source_r2_key,
-                        source_sha256=source_sha256,
-                        source_trust=source_trust,
-                        jurisdiction_name=state_abbr,
-                        election_label=eff_label,
-                        reconciled_vs_official=False,
-                    )
+                    with tmp_member.open("rb") as mfh:
+                        member_head8 = mfh.read(8)
+                    if is_excel_payload_bytes(member_head8, r2_key=name):
+                        part = aggregate_ess_xlsx_cvr(
+                            tmp_member,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=state_abbr,
+                            election_label=eff_label,
+                            reconciled_vs_official=False,
+                        )
+                    else:
+                        part = _aggregate_private_cvr_delimited_file(
+                            tmp_member,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=state_abbr,
+                            election_label=eff_label,
+                        )
                 elif base_no_comp.endswith(".xml"):
                     raw_xml = zf.read(name)
                     if raw_xml[:2] == b"\x1f\x8b":

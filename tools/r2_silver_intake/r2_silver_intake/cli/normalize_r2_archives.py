@@ -2627,7 +2627,7 @@ def _is_error_or_pii_skip_reason(reason: str) -> bool:
     return (
         prefix.startswith(("parse_err", "pii_", "pdf_pii"))
         or prefix.endswith(("_err", "_error"))
-        or prefix in {"error", "exception", "corrupt", "failed"}
+        or prefix in {"error", "exception", "corrupt", "failed", "non_cvr_summary_zip"}
     )
 
 

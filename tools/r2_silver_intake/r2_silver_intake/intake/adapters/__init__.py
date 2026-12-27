@@ -17,6 +17,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     finalize_nist_or_hart_xml_counts,
     is_clearballot_sidecar_member,
     is_dominion_manifest_or_config_key,
+    is_excel_payload_bytes,
     load_dominion_manifest_bundle_from_mapping,
 )
 from r2_silver_intake.intake.adapters.enr import (
@@ -74,6 +75,7 @@ __all__ = [
     "infer_pdf_doc_category",
     "is_clearballot_sidecar_member",
     "is_dominion_manifest_or_config_key",
+    "is_excel_payload_bytes",
     "load_dominion_manifest_bundle_from_mapping",
     "parse_az_cdn_json",
     "parse_clarity_detail_xml",

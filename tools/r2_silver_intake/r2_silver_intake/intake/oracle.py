@@ -457,6 +457,18 @@ KNOWN_MISLABELED_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
             "Andrews__CVRAndrewsTexas.xlsx)."
         ),
     ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__grand_traverse__Grand_Traverse_Nov_2020_Cast_Vote_Records_File.csv.gz"
+    ): (
+        "MISLABELED_STATE_AND_CYCLE",
+        "quarantine_mislabel",
+        (
+            "Path claims MI Grand Traverse Nov 2020, but payload header is "
+            "'Fayette 2022 05 24 Gen Prim' (Georgia GOP primary US Senate: "
+            "Gary W. Black, Herschel Walker, Brian Kemp, Raphael Warnock)."
+        ),
+    ),
 }
 
 KNOWN_DUPLICATE_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
@@ -668,6 +680,39 @@ KNOWN_MIRROR_INNER_DUPLICATES: dict[str, tuple[str, str, str]] = {
             "Exact outer+inner duplicate (inner SHA 97a7c2232395526b, 145/145 members; "
             "2,712 rows / 52,290 votes) of canonical keeper "
             "oh/pre2024__adams__Adams_OH_CVR_Export_20220908094818.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/il/"
+        "Pike__03Nov2020_IL_General_Clinton_CVR-7-7-2022.xlsx"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact raw SHA-256 95cc3387 duplicate (2,329 rows / 294,148 votes) of "
+            "canonical keeper il/Clinton__03Nov2020_IL_General_Clinton_CVR-7-7-2022.xlsx."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Orr__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR_1_.xlsx"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact raw SHA-256 accc76ce duplicate (1,417 rows / 410,057 votes) of "
+            "canonical keeper wi/Eu_Claire__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR.xlsx."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Orr__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR_3_.xlsx"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact raw SHA-256 accc76ce triplicate (1,417 rows / 410,057 votes) of "
+            "canonical keeper wi/Eu_Claire__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR.xlsx."
         ),
     ),
 }

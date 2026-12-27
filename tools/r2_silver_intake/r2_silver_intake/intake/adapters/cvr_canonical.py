@@ -219,6 +219,8 @@ _META_COLS = frozenset(
         "poll place",
         "poll place id",
         "machine",
+        "scanner",
+        "card",
         "sheet",
         "version",
         "count",
@@ -234,6 +236,9 @@ _META_COLS = frozenset(
         "precinct styles",
         "original ballot exception",
         "remaining ballot exception",
+        "write-in type",
+        "write in type",
+        "writein type",
         "results report",
         "choice per audit board",
         "choice_per_audit_board",
@@ -469,6 +474,38 @@ def _unwrap_excel_formula(val: str) -> str:
 def _normalize_cvr_mark_value(val: str) -> str:
     """Unwrap Excel formula wrappers and strip Dominion 5.19+ optical mark-density suffixes."""
     return _DOMINION_MARK_DENSITY_RE.sub("", _unwrap_excel_formula(val)).strip()
+
+
+_NON_EXCEL_DETECTED_FORMATS: frozenset[str] = frozenset(
+    {"csv", "tsv", "txt", "json", "jsonl", "ndjson", "xml", "gz", "tar", "tar.gz", "parquet"}
+)
+
+
+def is_excel_payload_bytes(
+    head8: bytes,
+    *,
+    detected_format: str = "",
+    r2_key: str = "",
+) -> bool:
+    """Return True only when payload magic bytes (or empty-head fallback) indicate Excel.
+
+    Real OOXML workbooks (``.xlsx``/``.xlsm``) begin with ZIP signatures ``PK\\x03\\x04`` or
+    ``PK\\x05\\x06``, and legacy OLE2 BIFF workbooks (``.xls``) begin with
+    ``\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1``. Misnamed CSV/text payloads (e.g.,
+    ``co_teller_*.xlsx`` beginning with ``b"2024 Tel"``) return ``False`` so callers route
+    them to delimited CVR parsing instead of failing inside ``calamine``.
+    """
+    _ = r2_key  # reserved for caller diagnostics; never dispatch on suffix alone
+    if head8[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+        return True
+    if head8[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return True
+    fmt = (detected_format or "").strip().lower()
+    if fmt in _NON_EXCEL_DETECTED_FORMATS:
+        return False
+    if head8:
+        return False
+    return fmt in ("xlsx", "xls", "xlsm")
 
 
 def is_cvr_meta_column(name: str) -> bool:
@@ -2481,6 +2518,19 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
         if {"recordtype", "consensus"} <= norm_set:
             return True
         if any(k.endswith("countysummaryreport") for k in norm_set):
+            return True
+        # ES&S Ballot Review exception/status logs carry a 5-line banner (e.g.
+        # Ballots,,, / TableViewPageablePanel3,,,) placing the header around row 5,
+        # and contain only CVR metadata columns (zero contest columns).
+        if (
+            "castvoterecord" in norm_set
+            and (
+                "ballotstatus" in norm_set
+                or "tabulatorcvr" in norm_set
+                or "originalballotexception" in norm_set
+            )
+            and all(is_cvr_meta_column(c) for c in r if _normalize_cell_ws(c))
+        ):
             return True
 
         if idx >= 3:

@@ -2397,3 +2397,377 @@ def test_normalize_enr_concat_has_no_pandas_future_warning(
         if issubclass(w.category, FutureWarning) and "concat" in str(w.message).lower()
     ]
     assert concat_warnings == []
+
+
+def test_j03_is_excel_payload_bytes_and_magic_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import zipfile
+
+    import r2_silver_intake.cli.normalize_r2_private_enclave as enclave_mod
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters import is_excel_payload_bytes as exported_helper
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        parse_clarity_detail_xls,
+        parse_cvr_path,
+        parse_cvr_zip,
+    )
+    from r2_silver_intake.intake.adapters.cvr_canonical import is_excel_payload_bytes
+
+    assert exported_helper is is_excel_payload_bytes
+    assert is_excel_payload_bytes(b"PK\x03\x04\x14\x00\x00\x00", detected_format="csv") is True
+    assert is_excel_payload_bytes(b"PK\x05\x06\x00\x00\x00\x00", detected_format="csv") is True
+    assert is_excel_payload_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", detected_format="") is True
+    assert (
+        is_excel_payload_bytes(
+            b"2024 Tel",
+            detected_format="csv",
+            r2_key="co_teller_2024_pres_primary_cvr.xlsx",
+        )
+        is False
+    )
+    assert (
+        is_excel_payload_bytes(
+            b"2024 Tel",
+            detected_format="xlsx",
+            r2_key="co_teller_2024_pres_primary_cvr.xlsx",
+        )
+        is False
+    )
+    for fmt in (
+        "csv",
+        "tsv",
+        "txt",
+        "json",
+        "jsonl",
+        "ndjson",
+        "xml",
+        "gz",
+        "tar",
+        "tar.gz",
+        "parquet",
+    ):
+        assert is_excel_payload_bytes(b"", detected_format=fmt, r2_key="x.xlsx") is False
+    assert is_excel_payload_bytes(b"", detected_format="xlsx", r2_key="x.xlsx") is True
+    assert is_excel_payload_bytes(b"", detected_format="xls", r2_key="x.xls") is True
+    assert is_excel_payload_bytes(b"", detected_format="xlsm", r2_key="x.xlsm") is True
+    assert is_excel_payload_bytes(b"", detected_format="", r2_key="x.xlsx") is False
+
+    # 1. run_cvr_family routes CSV-as-.xlsx to delimited parser (even with stale fmt='xlsx'),
+    #    real PK\x03\x04 .xlsx to aggregate_ess_xlsx_cvr, and real .zip to aggregate_cvr_zip_bytes.
+    csv_cvr_bytes = (
+        "2024 Teller County Presidential Primary\n"
+        "Cast Vote Record,Batch,Ballot Style,Precinct,President\n"
+        "1,B1,S1,P1,Alice\n"
+        "2,B1,S1,P1,Bob\n"
+    ).encode("utf-8")
+    xlsx_called: list[str] = []
+    zip_called: list[str] = []
+
+    def _fake_xlsx(path: Path, *, source_r2_key: str, **_: Any) -> pd.DataFrame:
+        xlsx_called.append(source_r2_key)
+        return pd.DataFrame()
+
+    def _fake_zip(raw: bytes, *, source_r2_key: str, **_: Any) -> pd.DataFrame:
+        zip_called.append(source_r2_key)
+        return pd.DataFrame()
+
+    class _FakeClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            if key.endswith("co_teller_csv.xlsx") or key.endswith("co_teller_stale.xlsx"):
+                dest.write_bytes(csv_cvr_bytes)
+            elif key.endswith("real.xlsx"):
+                dest.write_bytes(b"PK\x03\x04" + b"\x00" * 32)
+            elif key.endswith("bundle.zip"):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    zf.writestr("cvr.csv", csv_cvr_bytes.decode("utf-8"))
+                dest.write_bytes(buf.getvalue())
+
+    monkeypatch.setattr(norm_mod, "aggregate_ess_xlsx_cvr", _fake_xlsx)
+    monkeypatch.setattr(norm_mod, "aggregate_cvr_zip_bytes", _fake_zip)
+    cvr_rows = [
+        {
+            "r2_key": "raw/co/co_teller_csv.xlsx",
+            "route": "cvr_canonical",
+            "detected_format": "csv",
+            "stored_bytes": len(csv_cvr_bytes),
+        },
+        {
+            "r2_key": "raw/co/co_teller_stale.xlsx",
+            "route": "cvr_canonical",
+            "detected_format": "xlsx",
+            "stored_bytes": len(csv_cvr_bytes),
+        },
+        {
+            "r2_key": "raw/co/real.xlsx",
+            "route": "cvr_canonical",
+            "detected_format": "xlsx",
+            "stored_bytes": 36,
+        },
+        {
+            "r2_key": "raw/co/bundle.zip",
+            "route": "cvr_canonical",
+            "detected_format": "zip",
+            "stored_bytes": 200,
+        },
+    ]
+    stage_j03 = tmp_path / "stage_j03"
+    stage_j03.mkdir(parents=True, exist_ok=True)
+    res = norm_mod.run_cvr_family(
+        cvr_rows,
+        client=_FakeClient(),  # type: ignore[arg-type]
+        stage_dir=stage_j03,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert xlsx_called == ["raw/co/real.xlsx"]
+    assert zip_called == ["raw/co/bundle.zip"]
+    assert res["processed_files"] == 2
+    assert res["total_votes_aggregated"] == 4
+
+    # 2. parse_cvr_path & parse_cvr_zip parse CSV-as-.xlsx member cleanly.
+    plain_csv_xlsx = tmp_path / "co_teller_2024_pres_primary_cvr.xlsx"
+    plain_csv_xlsx.write_bytes(
+        (
+            "Cast Vote Record,Batch,Ballot Style,Precinct,President\n"
+            "1,B1,S1,P1,Alice\n"
+            "2,B1,S1,P1,Bob\n"
+        ).encode("utf-8")
+    )
+    direct_df = parse_cvr_path(plain_csv_xlsx, source_r2_key="raw/co/teller.xlsx")
+    assert int(direct_df["votes"].sum()) == 2
+
+    zpath = tmp_path / "csv_as_xlsx_member.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("co_teller_2024_pres_primary_cvr.xlsx", plain_csv_xlsx.read_bytes())
+    zdf = parse_cvr_zip(zpath, source_r2_key="raw/co/csv_as_xlsx_member.zip")
+    assert int(zdf["votes"].sum()) == 2
+
+    # 3. Private enclave ZIP member check routes CSV-as-.xlsx to delimited parser
+    #    and real .xlsx to calamine.
+    priv_xlsx_calls: list[str] = []
+    priv_delim_calls: list[str] = []
+
+    def _fake_priv_xlsx(path: Path, **_: Any) -> pd.DataFrame:
+        priv_xlsx_calls.append(path.name)
+        return pd.DataFrame()
+
+    def _fake_priv_delim(path: Path, **_: Any) -> pd.DataFrame:
+        priv_delim_calls.append(path.name)
+        return pd.DataFrame()
+
+    monkeypatch.setattr(enclave_mod, "aggregate_ess_xlsx_cvr", _fake_priv_xlsx)
+    monkeypatch.setattr(enclave_mod, "_aggregate_private_cvr_delimited_file", _fake_priv_delim)
+    priv_zip = tmp_path / "priv_mixed.zip"
+    with zipfile.ZipFile(priv_zip, "w") as zf:
+        zf.writestr("fake_csv.xlsx", plain_csv_xlsx.read_bytes())
+        zf.writestr("real_ooxml.xlsx", b"PK\x03\x04" + b"\x00" * 16)
+    priv_tmp = tmp_path / "priv_tmp"
+    priv_tmp.mkdir(parents=True, exist_ok=True)
+    enclave_mod._parse_private_cvr_zip(
+        priv_zip,
+        source_r2_key="raw/priv/priv_mixed.zip",
+        source_sha256="b" * 64,
+        state_abbr="CO",
+        cycle=2024,
+        source_trust="unverified_third_party_mirror",
+        tmp_root=priv_tmp,
+    )
+    assert len(priv_delim_calls) == 1
+    assert len(priv_xlsx_calls) == 1
+
+    # 4. SpreadsheetML <s:Workbook> dispatch inside .xls remains intact (bypasses calamine).
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _payload_looks_like_spreadsheetml_xml,
+    )
+
+    sml = (
+        '<?xml version="1.0"?>'
+        '<s:Workbook xmlns:s="urn:schemas-microsoft-com:office:spreadsheet">'
+        '<s:Worksheet s:Name="Registered Voters"><s:Table>'
+        '<s:Row><s:Cell><s:Data s:Type="String">County</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">TestCo</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">42</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet></s:Workbook>"
+    ).encode("utf-8")
+    assert _payload_looks_like_spreadsheetml_xml(sml) is True
+    sml_df = parse_clarity_detail_xls(sml, source_r2_key="raw/ga/detail.xls")
+    assert isinstance(sml_df, pd.DataFrame)
+
+
+def test_j05_ess_ballot_review_log_guard_and_error_telemetry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from r2_silver_intake.cli.build_raw_invalid_inventory import (
+        WaveCatalogEvidence,
+        _ingest_wave_catalog_doc,
+        classify_error_reason,
+    )
+    import r2_silver_intake.cli.normalize_r2_archives as arch_mod
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        is_cvr_meta_column,
+        is_non_cvr_summary_or_log_csv,
+    )
+
+    for meta_col in (
+        "Cast Vote Record",
+        "Batch",
+        "Ballot Status",
+        "Original Ballot Exception",
+        "Remaining Ballot Exception",
+        "Write-in Type",
+        "Results Report",
+        "Ballot Style",
+        "Reporting Group",
+        "Tabulator CVR",
+        "Type",
+        "Poll Place",
+        "Poll Place ID",
+        "Precinct",
+        "Precinct ID",
+        "Machine",
+        "Scanner",
+        "Card",
+    ):
+        assert is_cvr_meta_column(meta_col) is True, meta_col
+    assert is_cvr_meta_column("President of the United States") is False
+
+    # Positive: 5-line ES&S Ballot Review banner + metadata-only header at idx=5
+    ess_exception_log = [
+        "Ballots,,,,,,,,,,,,,,,\n",
+        "County General Election,,,,,,,,,,,,,,,\n",
+        "Generated 11/10/2020,,,,,,,,,,,,,,,\n",
+        "Report Filter: Exceptions,,,,,,,,,,,,,,,\n",
+        "TableViewPageablePanel3,,,,,,,,,,,,,,,\n",
+        (
+            "Cast Vote Record,Batch,Ballot Status,Original Ballot Exception,"
+            "Remaining Ballot Exception,Write-in Type,Results Report,Ballot Style,"
+            "Reporting Group,Tabulator CVR,Type,Poll Place,Poll Place ID,Precinct,"
+            "Precinct ID,Machine\n"
+        ),
+        "1001,1,Accepted,Blank,,None,Official,Style 1,Election Day,1,Paper,P1,1,Pct 1,1,M1\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(ess_exception_log) is True
+
+    # Negative control: genuine ES&S flat CVR with a contest column MUST return False
+    real_ess_cvr = [
+        "Cast Vote Record,Batch,Ballot Style,Tabulator CVR,President of the United States\n",
+        "1,1,Style 1,1,Alice\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(real_ess_cvr) is False
+    real_ess_cvr_banner = [
+        "Ballots,,,,\n",
+        "County General Election,,,,\n",
+        "Generated 11/10/2020,,,,\n",
+        "Header,,,,\n",
+        "TableViewPageablePanel3,,,,\n",
+        "Cast Vote Record,Batch,Ballot Style,Tabulator CVR,President of the United States\n",
+        "1,1,Style 1,1,Alice\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(real_ess_cvr_banner) is False
+
+    # Uncapped non_cvr_summary_zip in normalize_r2_archives["errors"]
+    assert arch_mod._is_error_or_pii_skip_reason("non_cvr_summary_zip") is True
+    rows = [
+        {
+            "r2_key": f"raw/misc/benign_{i}.zip",
+            "route": "unmapped",
+            "declared_ext": ".zip",
+            "detected_format": "zip",
+            "stored_bytes": 100,
+            "license_class": "",
+        }
+        for i in range(55)
+    ] + [
+        {
+            "r2_key": "raw/misc/late_summary_only.zip",
+            "route": "unmapped",
+            "declared_ext": ".zip",
+            "detected_format": "zip",
+            "stored_bytes": 100,
+            "license_class": "",
+        }
+    ]
+
+    def _fake_archive(_kind: str, row: dict[str, Any], **_: Any) -> dict[str, Any]:
+        rk = str(row["r2_key"])
+        if rk.endswith("late_summary_only.zip"):
+            return {
+                "r2_key": rk,
+                "kind": "zip",
+                "zip_class": "non_cvr_summary_zip",
+                "status": "skipped",
+                "reason": "non_cvr_summary_zip",
+            }
+        return {
+            "r2_key": rk,
+            "kind": "zip",
+            "zip_class": "other_unparsed",
+            "status": "skipped",
+            "reason": "other_unparsed_zip",
+        }
+
+    monkeypatch.setattr(arch_mod, "_process_one_archive", _fake_archive)
+    cat = arch_mod.run_archive_normalization(
+        rows,
+        client=None,
+        stage_dir=tmp_path / "stage_j05_arch",
+        kinds=("zip",),
+        workers=1,
+    )
+    assert len(cat["skipped_sample"]) == 50
+    assert [e["r2_key"] for e in cat["errors"]] == ["raw/misc/late_summary_only.zip"]
+
+    # run_cvr_family emits full skipped list under "errors" and inventory ingests it
+    class _FakeCvrClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            dest.write_text("".join(ess_exception_log), encoding="utf-8")
+
+    stage_j05_cvr = tmp_path / "stage_j05_cvr"
+    stage_j05_cvr.mkdir(parents=True, exist_ok=True)
+    cvr_rep = norm_mod.run_cvr_family(
+        [
+            {
+                "r2_key": "raw/ess/ballot_review_log.csv",
+                "route": "cvr_canonical",
+                "detected_format": "csv",
+                "stored_bytes": 256,
+            }
+        ],
+        client=_FakeCvrClient(),  # type: ignore[arg-type]
+        stage_dir=stage_j05_cvr,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert cvr_rep["errors"] == [
+        {"r2_key": "raw/ess/ballot_review_log.csv", "reason": "non_cvr_summary_or_log"}
+    ]
+    ev = WaveCatalogEvidence()
+    _ingest_wave_catalog_doc(
+        {"schema_version": "eavs_silver.v1", "families": {"cvr_canonical": cvr_rep}},
+        "silver_catalog.json",
+        ev,
+    )
+    assert len(ev.observations_by_key["raw/ess/ballot_review_log.csv"]) == 1
+    assert ev.observations_by_key["raw/ess/ballot_review_log.csv"][0].status == "invalid_mislabeled"
+
+    # classify_error_reason mappings
+    assert classify_error_reason("raw/a.csv", "non_cvr_summary_or_log")[0] == "invalid_mislabeled"
+    assert (
+        classify_error_reason("raw/b.tar.gz", "tar_pdf_deferred")[0]
+        == "unverified_rind_or_deferred"
+    )

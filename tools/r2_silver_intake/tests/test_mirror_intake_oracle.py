@@ -52,7 +52,7 @@ def test_known_seven_mislabels_and_manual_gates_fail_closed() -> None:
         for key in (*KNOWN_MISLABELED_MIRROR_KEYS, *KNOWN_MANUAL_REVIEW_GATES)
     ]
     assert len(KNOWN_MISLABELED_MIRROR_KEYS) >= 7
-    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 59
+    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 60
     verdicts = {v.r2_key: v for v in evaluate_mirror_batch(records)}
     for key, (expected_verdict, expected_action, _) in KNOWN_MISLABELED_MIRROR_KEYS.items():
         v = verdicts[key]

@@ -292,7 +292,7 @@ def test_hardening_unclosed_quote_two_commas_and_float_matrix() -> None:
 
 
 def test_oracle_quarantines_bexar_cvr_exact_keys_only() -> None:
-    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 59
+    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 60
     for key in (_BEXAR_CSV_KEY, _BEXAR_XLSX_KEY):
         assert key in KNOWN_MISLABELED_MIRROR_KEYS
         verdict, action, note = KNOWN_MISLABELED_MIRROR_KEYS[key]

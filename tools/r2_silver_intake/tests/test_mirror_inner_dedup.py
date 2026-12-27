@@ -62,6 +62,14 @@ CANONICAL_KEEPERS: tuple[str, ...] = (
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/oh/"
         "pre2024__adams__Adams_OH_CVR_Export_20220908094818.zip"
     ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/il/"
+        "Clinton__03Nov2020_IL_General_Clinton_CVR-7-7-2022.xlsx"
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Eu_Claire__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR.xlsx"
+    ),
 )
 
 NON_QUARANTINED_KEYS: tuple[str, ...] = (
@@ -83,8 +91,8 @@ NON_QUARANTINED_KEYS: tuple[str, ...] = (
 
 
 def test_proven_inner_duplicates_quarantined_via_oracle_and_registry() -> None:
-    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 59
-    assert len(KNOWN_MIRROR_INNER_DUPLICATES) == 14
+    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 60
+    assert len(KNOWN_MIRROR_INNER_DUPLICATES) == 17
     assert not (set(KNOWN_MIRROR_INNER_DUPLICATES) & set(CANONICAL_KEEPERS))
 
     for rk, (verdict, action, note) in KNOWN_MIRROR_INNER_DUPLICATES.items():
@@ -154,3 +162,92 @@ def test_part_suffix_fallback_quarantines_duplicate_but_not_keeper() -> None:
     )
     q_keeper, _ = lookup_mirror_quarantine_or_remap(keeper_part)
     assert q_keeper is None
+
+
+def test_j04_grand_traverse_and_combined_state_dups_fail_closed_in_audit_and_enclave(
+    tmp_path,
+) -> None:
+    import pandas as pd
+
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.cli.normalize_r2_private_enclave import (
+        _always_excluded_reason,
+        select_private_enclave_targets,
+    )
+    from r2_silver_intake.intake.adapters.cvr_canonical import assert_cvr_source_allowed
+
+    gt_key = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__grand_traverse__Grand_Traverse_Nov_2020_Cast_Vote_Records_File.csv.gz"
+    )
+    pike_dup = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/il/"
+        "Pike__03Nov2020_IL_General_Clinton_CVR-7-7-2022.xlsx"
+    )
+    orr1_dup = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Orr__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR_1_.xlsx"
+    )
+    orr3_dup = (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/"
+        "Orr__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR_3_.xlsx"
+    )
+    assert KNOWN_MISLABELED_MIRROR_KEYS[gt_key][:2] == (
+        "MISLABELED_STATE_AND_CYCLE",
+        "quarantine_mislabel",
+    )
+    for dup_key in (pike_dup, orr1_dup, orr3_dup):
+        assert dup_key in KNOWN_MIRROR_INNER_DUPLICATES
+
+    # 1. Fail closed in CVR gate and private enclave single + chunked selectors.
+    for blocked in (gt_key, pike_dup, orr1_dup, orr3_dup):
+        try:
+            assert_cvr_source_allowed(blocked)
+        except ValueError:
+            pass
+        else:  # pragma: no cover - defensive assertion
+            raise AssertionError(f"Expected ValueError from assert_cvr_source_allowed({blocked})")
+
+        row = {
+            "r2_key": blocked,
+            "route": "quarantine_pii_restricted",
+            "license_class": "private_restricted",
+            "stored_bytes": 1000,
+        }
+        excl = _always_excluded_reason(blocked, row, extra_quarantine={}, skip_keys=set())
+        assert excl.startswith(("known_mislabeled:", "known_duplicate:")), (blocked, excl)
+
+        chunk_row = {**row, "r2_key": f"{blocked}.part000"}
+        chunks, singles, excluded = select_private_enclave_targets([row, chunk_row])
+        assert chunks == []
+        assert singles == []
+        assert len(excluded) == 2
+        assert all(
+            str(e["reason"]).startswith(("known_mislabeled:", "known_duplicate:")) for e in excluded
+        )
+
+    # Reason-only inner duplicate flag also fails closed in _always_excluded_reason.
+    assert (
+        _always_excluded_reason(
+            "raw/custom/unlisted.zip",
+            {"quarantine_reason": "EXACT_INNER_DUPLICATE"},
+            extra_quarantine={},
+            skip_keys=set(),
+        )
+        == "quarantine_reason:EXACT_INNER_DUPLICATE"
+    )
+
+    # 2. Gate-2 audit catches planted leaks for BOTH public and private visibility.
+    for vis in ("public", "private"):
+        for idx, blocked in enumerate((gt_key, pike_dup, orr1_dup, orr3_dup)):
+            sdir = tmp_path / f"audit_{vis}_{idx}" / "cvr_canonical"
+            sdir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"source_r2_key": [blocked], "votes": [1]}).to_parquet(
+                sdir / "leaked.parquet", index=False
+            )
+            rep = audit_silver_directory(sdir.parent, sample_size=5, seed=42, visibility=vis)
+            assert rep["verdict"] == "FAIL", (vis, blocked, rep)
+            assert any(
+                f["gate"] == "mislabel_or_manual_quarantine_leak" and blocked in f.get("keys", [])
+                for f in rep["p0_failures"]
+            ), (vis, blocked, rep["p0_failures"])

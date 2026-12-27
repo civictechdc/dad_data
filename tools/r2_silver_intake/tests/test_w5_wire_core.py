@@ -274,8 +274,8 @@ _ENCRYPTED_ZIP_KEYS = (
 
 
 def test_oracle_or_duplicates_primary_preservation_and_encrypted_zips() -> None:
-    # Existing KNOWN_MISLABELED_MIRROR_KEYS count updated for Bexar__CVR.{csv.gz,xlsx} (57 -> 59)
-    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 59
+    # KNOWN_MISLABELED_MIRROR_KEYS: Bexar__CVR.{csv.gz,xlsx} (57->59) & Grand Traverse (59->60)
+    assert len(KNOWN_MISLABELED_MIRROR_KEYS) == 60
     assert set(KNOWN_DUPLICATE_MIRROR_KEYS) == set(_OR_DUP_KEYS)
     assert set(KNOWN_ENCRYPTED_ARCHIVE_KEYS) == set(_ENCRYPTED_ZIP_KEYS)
 

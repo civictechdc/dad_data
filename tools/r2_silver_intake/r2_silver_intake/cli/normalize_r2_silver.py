@@ -87,6 +87,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     decode_text_bytes,
     is_clearballot_sidecar_member,
     is_dominion_manifest_or_config_key,
+    is_excel_payload_bytes,
     is_non_cvr_summary_or_log_csv,
     load_clearballot_precincts_csv,
     load_dominion_manifest_bundle_from_mapping,
@@ -3039,10 +3040,12 @@ def run_cvr_family(
                             source_trust="official_or_primary",
                         )
                     elif (
-                        fmt in ("xlsx", "xls")
-                        or rk_low.endswith((".xlsx", ".xls"))
-                        or head8 == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-                    ):
+                        (
+                            fmt in ("xlsx", "xls", "xlsm")
+                            or rk_low.endswith((".xlsx", ".xls", ".xlsm"))
+                        )
+                        and is_excel_payload_bytes(head8, detected_format=fmt, r2_key=rk)
+                    ) or head8 == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
                         df = aggregate_ess_xlsx_cvr(
                             raw_path,
                             source_r2_key=rk,
@@ -3287,6 +3290,7 @@ def run_cvr_family(
         "total_votes_aggregated": total_votes_summed,
         "artifacts": artifacts,
         "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
+        "errors": list(skipped),
     }
 
 

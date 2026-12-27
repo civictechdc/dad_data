@@ -54,6 +54,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     has_dominion_version_header_cue,
     is_cvr_meta_column,
     is_dominion_4row_header_lines,
+    is_excel_payload_bytes,
     is_non_cvr_summary_or_log_csv,
     is_votekit_non_cvr_member,
     load_dominion_manifest_bundle_from_zip,
@@ -1255,8 +1256,11 @@ def parse_cvr_path(
     with p.open("rb") as fh:
         magic = fh.read(8)
 
-    # 2. Excel workbooks (.xlsx / .xls)
-    if low_name.endswith((".xlsx", ".xls")) or magic[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+    # 2. Excel workbooks (.xlsx / .xls / .xlsm) — require magic bytes before calamine
+    if (
+        low_name.endswith((".xlsx", ".xls", ".xlsm"))
+        and is_excel_payload_bytes(magic, r2_key=source_r2_key)
+    ) or magic[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         df = aggregate_ess_xlsx_cvr(
             p,
             source_r2_key=source_r2_key,

@@ -166,6 +166,7 @@ _DEFERRED_MARKERS = (
     "exceeds_max_file_mib",
     "other_unparsed_zip",
     "skipped_members",
+    "tar_pdf_deferred",
 )
 
 
@@ -337,6 +338,7 @@ def classify_error_reason(
             "wrong_state",
             "wrong_cycle",
             "non_cvr_summary_zip",
+            "non_cvr_summary_or_log",
         )
     ):
         return "invalid_mislabeled", clean or "mislabeled_raw_file"
