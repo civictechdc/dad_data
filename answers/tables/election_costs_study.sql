@@ -56,8 +56,8 @@ WITH general AS (
   FROM joined
 )
 SELECT "Year", "State_Abbr", county_fips_2022, total AS mohr_total_expenditure, offices AS mohr_reporting_jurisdiction_count,
-       CASE WHEN per_ballot > 0 AND per_ballot <= 500 AND is_partial IS NOT TRUE AND NOT turnout_error THEN per_ballot END AS mohr_cost_per_ballot,
-       CASE WHEN per_voter >= 0 AND is_partial IS NOT TRUE THEN per_voter END AS mohr_cost_per_registered_voter,
+       CASE WHEN total >= 500 AND per_ballot >= 0.25 AND per_ballot <= 500 AND is_partial IS FALSE AND NOT turnout_error THEN per_ballot END AS mohr_cost_per_ballot,
+       CASE WHEN total >= 500 AND per_voter >= 0.25 AND is_partial IS FALSE THEN per_voter END AS mohr_cost_per_registered_voter,
        is_partial AS mohr_is_partial_county,
        unless(parts_disagree, operating) AS mohr_operating_total, unless(parts_disagree, capital) AS mohr_capital_total
 FROM tested

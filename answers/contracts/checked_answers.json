@@ -6,8 +6,9 @@
   "name": "Reasons for numbers that look wrong in the answer tables",
   "status": "active",
   "description": {
-    "purpose": "Why a row that a rule names is right, or how it is settled. Kept in answers/checked_answers.csv."
+    "purpose": "Why a row that a rule names is right, or how it is settled. Kept in answers/checked_answers.csv. answers.py builds it only for validation; it is not published."
   },
+  "customProperties": [{"vendor": "ddk", "property": "publish", "value": false}],
   "schema": [
     {
       "id": "checked_answers",

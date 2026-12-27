@@ -20,18 +20,32 @@ WITH weeks AS (
   WHERE near_election OR NOT year_has_election_weeks
   GROUP BY "Year", county_fips_2022
 ), area_scores AS (
-  SELECT "Year", zcta3, avg(on_time_pct) AS on_time, avg(on_time_plus1_pct) AS on_time_plus1, avg(avg_days_to_deliver) AS days
+  SELECT "Year", zcta3,
+         avg(on_time_pct) FILTER (WHERE is_election_mail) AS election_on_time,
+         avg(on_time_plus1_pct) FILTER (WHERE is_election_mail) AS election_on_time_plus1,
+         avg(avg_days_to_deliver) FILTER (WHERE is_election_mail) AS election_days,
+         avg(on_time_pct) FILTER (WHERE is_election_mail IS NOT TRUE) AS other_on_time,
+         avg(on_time_plus1_pct) FILTER (WHERE is_election_mail IS NOT TRUE) AS other_on_time_plus1,
+         avg(avg_days_to_deliver) FILTER (WHERE is_election_mail IS NOT TRUE) AS other_days
   FROM (
-    SELECT *, code(mail_class) = 'election_mail' AS is_election_mail, bool_or(code(mail_class) = 'election_mail') OVER (PARTITION BY "Year") AS year_has_election_mail
+    SELECT *,
+           coalesce(regexp_like(upper(week), 'W4[1-4]$'), false) AS near_election,
+           bool_or(coalesce(regexp_like(upper(week), 'W4[1-4]$'), false)) OVER (PARTITION BY "Year") AS year_has_election_weeks,
+           code(mail_class) = 'election_mail' AS is_election_mail,
+           bool_or(code(mail_class) = 'election_mail') OVER (PARTITION BY "Year") AS year_has_election_mail
     FROM usps_spm_zcta3
   ) u
-  WHERE is_election_mail OR year_has_election_mail IS NOT TRUE
+  WHERE (near_election OR NOT year_has_election_weeks)
+    AND (is_election_mail OR year_has_election_mail IS NOT TRUE)
   GROUP BY "Year", zcta3
 ), averaged AS (
   SELECT s."Year", a.county_fips_2022, count(DISTINCT s.zcta3) AS areas,
-         sum(s.on_time * a.people) / sum(a.people) FILTER (WHERE s.on_time IS NOT NULL) AS on_time,
-         sum(s.on_time_plus1 * a.people) / sum(a.people) FILTER (WHERE s.on_time_plus1 IS NOT NULL) AS on_time_plus1,
-         sum(s.days * a.people) / sum(a.people) FILTER (WHERE s.days IS NOT NULL) AS days
+         sum(s.election_on_time * a.people) / sum(a.people) FILTER (WHERE s.election_on_time IS NOT NULL) AS election_on_time,
+         sum(s.election_on_time_plus1 * a.people) / sum(a.people) FILTER (WHERE s.election_on_time_plus1 IS NOT NULL) AS election_on_time_plus1,
+         sum(s.election_days * a.people) / sum(a.people) FILTER (WHERE s.election_days IS NOT NULL) AS election_days,
+         sum(s.other_on_time * a.people) / sum(a.people) FILTER (WHERE s.other_on_time IS NOT NULL) AS other_on_time,
+         sum(s.other_on_time_plus1 * a.people) / sum(a.people) FILTER (WHERE s.other_on_time_plus1 IS NOT NULL) AS other_on_time_plus1,
+         sum(s.other_days * a.people) / sum(a.people) FILTER (WHERE s.other_days IS NOT NULL) AS other_days
   FROM area_scores s
   JOIN zip3_counties a ON a.zip3 = s.zcta3
   LEFT ANTI JOIN scores c ON c."Year" = s."Year" AND c.county_fips_2022 = a.county_fips_2022
@@ -44,7 +58,11 @@ WITH weeks AS (
          coalesce(election_days, other_days) AS usps_spm_avg_days_to_deliver
   FROM scores
   UNION ALL
-  SELECT "Year", county_fips_2022, areas, on_time AS election_on_time, days AS election_days, on_time, on_time_plus1, days FROM averaged
+  SELECT "Year", county_fips_2022, areas, election_on_time, election_days,
+         coalesce(election_on_time, other_on_time),
+         coalesce(election_on_time_plus1, other_on_time_plus1),
+         coalesce(election_days, other_days)
+  FROM averaged
 ), closed AS (
   SELECT y."Year", z.county_fips_2022, count(*) AS offices
   FROM suspended_post_offices s

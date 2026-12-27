@@ -3,10 +3,11 @@
   "kind": "DataContract",
   "id": "urn:dad-data:contract:polling_wait_times_mrp_county",
   "version": "1.0.0",
-  "name": "How long people waited to vote, from a 2024 voter survey",
+  "name": "Direct 2024 SPAE polling wait times by county and state (no MRP model)",
   "status": "active",
   "description": {
-    "purpose": "How long people waited to vote in person in 2024, from a national survey of 200 voters in each state. It has the average for each state, and for each county where at least 10 people answered."
+    "purpose": "Direct weighted polling-place wait times from the 2024 MIT Survey of the Performance of American Elections (SPAE; ~200 voters per state), reported for each state and for counties where at least 10 respondents answered. The contract ID keeps '_mrp_' strictly for backward compatibility; no multilevel regression and poststratification (MRP) model is run.",
+    "limitations": "Direct survey estimates only (no MRP modeling, borrowing across counties, or credible intervals). Because SPAE samples roughly 200 voters per state and assigns ZIP-split respondents proportionally across counties, county estimates carry large sampling uncertainty; exact county counts of 1..9 respondents are suppressed to NULL (bucketed in spae_direct_wait_n_band='1_to_9'), estimates with valid_n < 10 are NULL, and values for 10 <= valid_n < 30 are flagged via spae_direct_wait_low_n_flag=true. Binomial SE/95% MOE columns for wait_over_30m_share are Wald approximations using least(effective_n, wait_valid_n) at county grain (when effective_n > 0) and wait_valid_n at state grain. Response spans are converted to midpoints (0, 5, 20, 45, 75 minutes)."
   },
   "schema": [
     {
@@ -20,12 +21,19 @@
         {"name": "Year", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/Year.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 1},
         {"name": "State_Abbr", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/State_Abbr.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "county_fips_2022", "authoritativeDefinitions": [{"type": "definition", "url": "../../shared/county_fips_2022.json"}], "required": true, "primaryKey": true, "primaryKeyPosition": 3},
-        {"name": "spae_direct_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "People in the county who told the survey how long they waited. Someone whose ZIP code lies in several counties counts in each by the share of the ZIP code's people who live there, and the sum is rounded.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "spae_direct_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "People in the county who told the survey how long they waited (ZIP-split apportioned and rounded). Exact counts of 1..9 are suppressed (left empty) to protect small-cell respondent counts; see spae_direct_wait_n_band.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_direct_wait_n_band", "logicalType": "string", "physicalType": "Utf8", "description": "Sample-size band for county wait respondents: '0', '1_to_9' (suppressed), '10_to_29' (high volatility), or '30_plus'.", "quality": [{"id": "spae_direct_wait_n_band:known", "type": "library", "metric": "invalidValues", "arguments": {"validValues": ["0", "10_to_29", "1_to_9", "30_plus"]}, "mustBe": 0}], "required": true},
+        {"name": "spae_direct_wait_low_n_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a published county wait estimate rests on 10..29 valid respondents (high sampling volatility; empty when suppressed or zero)."},
         {"name": "spae_direct_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "Their weighted average wait, in minutes. Each answer counts as 0, 5, 20, 45 or 75 minutes, for the five spans of time that the survey offers. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "spae_direct_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "Weighted share of them who waited more than 30 minutes, from 0 to 1. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "spae_direct_wait_over_30m_se", "logicalType": "number", "physicalType": "Float64", "description": "Approximate binomial standard error sqrt(p*(1-p)/n_eff) for spae_direct_wait_over_30m_share using least(effective_n, wait_valid_n) when effective_n > 0.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_direct_wait_over_30m_moe95", "logicalType": "number", "physicalType": "Float64", "description": "Approximate 95% Wald margin of error (1.96 * SE) for spae_direct_wait_over_30m_share.", "logicalTypeOptions": {"minimum": 0}},
         {"name": "spae_state_wait_valid_n", "logicalType": "integer", "physicalType": "Int64", "description": "People in the whole state who told the survey how long they waited.", "logicalTypeOptions": {"minimum": 0}, "required": true},
+        {"name": "spae_state_wait_low_n_flag", "logicalType": "boolean", "physicalType": "Boolean", "description": "True when a published state wait estimate rests on 10..29 valid respondents (high sampling volatility; empty when fewer than 10 people answered)."},
         {"name": "spae_state_wait_mean_minutes", "logicalType": "number", "physicalType": "Float64", "description": "The state's weighted average wait, in minutes, worked out in the same way. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0}},
-        {"name": "spae_state_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "Weighted share of voters in the state who waited more than 30 minutes, from 0 to 1. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}}
+        {"name": "spae_state_wait_over_30m_share", "logicalType": "number", "physicalType": "Float64", "description": "Weighted share of voters in the state who waited more than 30 minutes, from 0 to 1. Empty when fewer than 10 people answered.", "logicalTypeOptions": {"minimum": 0, "maximum": 1}},
+        {"name": "spae_state_wait_over_30m_se", "logicalType": "number", "physicalType": "Float64", "description": "Approximate SRS binomial standard error sqrt(p*(1-p)/wait_valid_n) for spae_state_wait_over_30m_share.", "logicalTypeOptions": {"minimum": 0}},
+        {"name": "spae_state_wait_over_30m_moe95", "logicalType": "number", "physicalType": "Float64", "description": "Approximate 95% Wald margin of error (1.96 * SE) for spae_state_wait_over_30m_share.", "logicalTypeOptions": {"minimum": 0}}
       ],
       "quality": [
         {
@@ -36,11 +44,18 @@
           "description": "Every county in the 50 states and DC."
         },
         {
+          "id": "small_n_suppressed",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE spae_direct_wait_valid_n BETWEEN 1 AND 9 OR (spae_direct_wait_n_band = '1_to_9' AND spae_direct_wait_valid_n IS NOT NULL)",
+          "mustBe": 0,
+          "description": "Exact county respondent counts of 1..9 are suppressed to NULL."
+        },
+        {
           "id": "few_waits",
           "type": "sql",
-          "query": "SELECT COUNT(*) FROM ${object} WHERE (spae_direct_wait_valid_n < 10 AND coalesce(spae_direct_wait_mean_minutes, spae_direct_wait_over_30m_share) IS NOT NULL) OR (spae_state_wait_valid_n < 10 AND coalesce(spae_state_wait_mean_minutes, spae_state_wait_over_30m_share) IS NOT NULL)",
+          "query": "SELECT COUNT(*) FROM ${object} WHERE (coalesce(spae_direct_wait_valid_n, 0) < 10 AND coalesce(spae_direct_wait_mean_minutes, spae_direct_wait_over_30m_share, spae_direct_wait_over_30m_se, spae_direct_wait_over_30m_moe95) IS NOT NULL) OR (spae_state_wait_valid_n < 10 AND coalesce(spae_state_wait_mean_minutes, spae_state_wait_over_30m_share, spae_state_wait_over_30m_se, spae_state_wait_over_30m_moe95) IS NOT NULL)",
           "mustBe": 0,
-          "description": "No average is about fewer than 10 people."
+          "description": "No average or uncertainty estimate is about fewer than 10 people."
         },
         {
           "id": "enough_waits",
