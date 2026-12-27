@@ -1601,3 +1601,250 @@ def test_parse_cvr_zip_skips_dominion_manifest_csv_sidecars(tmp_path: Path) -> N
     )
     assert df.empty
     assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
+
+
+def test_parse_rcv_tar_xz_skips_dominion_manifest_csv_sidecars(tmp_path: Path) -> None:
+    import io
+    import tarfile
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import parse_rcv_tar_xz
+
+    tpath = tmp_path / "ca_alameda_2024_rcv_manifests.tar.xz"
+    members = {
+        "Alameda/csv/PrecinctPortionManifest.csv": (
+            b"Description,Id,ExternalId,DistrictId\nPCT 1102,1,1102,193\nPCT 2160,2,2160,203\n"
+        ),
+        "Alameda/csv/Configuration.csv": b"Key,Value\nIncludeTabulatorFilter,1\n",
+        "Alameda/csv/CandidateManifest.csv.gz": __import__("gzip").compress(
+            b"Description,Id,ContestId,PartyId\nAlice,10,1,1\n"
+        ),
+    }
+    with tarfile.open(tpath, "w:xz") as tf:
+        for mname, payload in members.items():
+            ti = tarfile.TarInfo(name=mname)
+            ti.size = len(payload)
+            tf.addfile(ti, io.BytesIO(payload))
+
+    df = parse_rcv_tar_xz(
+        tpath,
+        source_r2_key=(
+            "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_alameda_2024_rcv_manifests.tar.xz"
+        ),
+        source_sha256="d" * 64,
+        state_abbr="CA",
+        county_or_jurisdiction="Alameda",
+        cycle=2024,
+        source_trust="official_or_primary",
+    )
+    assert df.empty
+    assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
+
+
+def test_parse_private_cvr_zip_skips_dominion_manifest_csv_sidecars(tmp_path: Path) -> None:
+    import zipfile
+
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _parse_private_cvr_zip
+
+    zpath = tmp_path / "ca_alameda_2024_private_cvr_manifests.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr(
+            "Alameda County CVR manifests/csv/PrecinctPortionManifest.csv",
+            "Description,Id,ExternalId,DistrictId\nPCT 1102,1,1102,193\n",
+        )
+        zf.writestr(
+            "Alameda County CVR manifests/csv/Configuration.csv",
+            "Key,Value\nIncludeTabulatorFilter,1\n",
+        )
+        zf.writestr(
+            "Alameda County CVR manifests/csv/CandidateManifest.csv",
+            "Description,Id,ContestId,PartyId\nAlice,10,1,1\n",
+        )
+    df = _parse_private_cvr_zip(
+        zpath,
+        source_r2_key=(
+            "raw/fetched-tier-bc/tier4_serp_ca/cvr_mirror/ca_alameda_2024_private_cvr_manifests.zip"
+        ),
+        source_sha256="e" * 64,
+        state_abbr="CA",
+        cycle=2024,
+        source_trust="official_or_primary",
+        tmp_root=tmp_path / "work",
+    )
+    assert df.empty
+    assert list(df.columns) == list(CVR_CANONICAL_COLUMNS)
+
+
+def test_parse_clarity_detail_xls_spreadsheetml_merge_across_and_blank_col0() -> None:
+    import io
+    import zipfile
+
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _parse_spreadsheetml_xml_sheets,
+        parse_clarity_detail_xls,
+    )
+
+    xml_bytes = (
+        "<?xml version='1.0'?>"
+        "<?mso-application progid='Excel.Sheet'?>"
+        '<s:Workbook xmlns:s="urn:schemas-microsoft-com:office:spreadsheet">'
+        '<s:Worksheet s:Name="Table of Contents"><s:Table>'
+        '<s:Row><s:Cell s:MergeAcross="1">'
+        '<s:Data s:Type="String">Table of Contents</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Page</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Contest</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">3</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Electors of President</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">4</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Senator</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="Registered Voters"><s:Table>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Ballots Cast</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Bellevue Township, Precinct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2473</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1768</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="3"><s:Table>'
+        '<s:Row><s:Cell s:MergeAcross="4"><s:Data s:Type="String">'
+        "Electors of President and Vice-President of the United States ( 1)"
+        "</s:Data></s:Cell></s:Row>"
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">'
+        "Joseph R. Biden/Kamala D. Harris"
+        "</s:Data></s:Cell>"
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">'
+        "Donald J. Trump/Michael R. Pence"
+        "</s:Data></s:Cell>"
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Bellevue Township, Precinct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2473</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">294</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">152</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">446</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">441</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">850</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1291</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1737</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Total:</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2473</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">294</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">152</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">446</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">441</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">850</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1291</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1737</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="4"><s:Table>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Senator</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell s:Index="3" s:MergeAcross="2">'
+        '<s:Data s:Type="String">Alice</s:Data></s:Cell>'
+        '<s:Cell s:Index="7" s:MergeAcross="1">'
+        '<s:Data s:Type="String">Bob</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        "</s:Row>"
+        '<s:Row><s:Cell><s:Data s:Type="String">Pct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">500</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">10</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">20</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">30</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">500</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">5</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">7</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="17"><s:Table>'
+        '<s:Row><s:Cell s:MergeAcross="4">'
+        '<s:Data s:Type="String">County Commissioner 1st District ( 1)</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">Carol</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Pct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">500</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">40</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">60</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">100</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">100</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        "</s:Workbook>"
+    ).encode("utf-8")
+
+    # Verify MergeAcross + Index expansion directly.
+    sheets = _parse_spreadsheetml_xml_sheets(xml_bytes, source_r2_key="raw/mi/eaton.xls")
+    assert sheets["3"][1] == [
+        "",
+        "",
+        "Joseph R. Biden/Kamala D. Harris",
+        "",
+        "",
+        "Donald J. Trump/Michael R. Pence",
+        "",
+        "",
+        "",
+    ]
+    assert sheets["4"][1] == ["", "", "Alice", "", "", "", "Bob", ""]
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("detail.xls", xml_bytes)
+
+    df = parse_clarity_detail_xls(
+        zbuf.getvalue(),
+        source_r2_key="raw/mi/eaton_detailxls.zip",
+        state_abbr="MI",
+    )
+    assert not df.empty
+    assert set(df["jurisdiction_level"]) == {"precinct"}
+    assert set(df["precinct_name"]) == {"Bellevue Township, Precinct 1", "Pct 1"}
+    assert "Total:" not in set(df["precinct_name"])
+    assert set(df["contest_name"]) == {
+        "Electors of President and Vice-President of the United States ( 1)",
+        "Senator",
+        "County Commissioner 1st District ( 1)",
+    }
+
+    cc = df[df["contest_name"] == "County Commissioner 1st District ( 1)"]
+    assert int(cc["votes"].sum()) == 100
+
+    pres = df[df["contest_name"].str.startswith("Electors of President")]
+    biden = pres[pres["choice_name"] == "Joseph R. Biden/Kamala D. Harris"]
+    trump = pres[pres["choice_name"] == "Donald J. Trump/Michael R. Pence"]
+    assert dict(zip(biden["vote_type"], biden["votes"], strict=True)) == {
+        "absentee_mail": 294,
+        "election": 152,
+    }
+    assert int(biden["votes"].sum()) == 446
+    assert dict(zip(trump["vote_type"], trump["votes"], strict=True)) == {
+        "absentee_mail": 441,
+        "election": 850,
+    }
+    assert int(trump["votes"].sum()) == 1291
+    assert int(pres["votes"].sum()) == 1737
+
+    sen = df[df["contest_name"] == "Senator"]
+    assert int(sen.loc[sen["choice_name"] == "Alice", "votes"].sum()) == 30
+    assert int(sen.loc[sen["choice_name"] == "Bob", "votes"].sum()) == 12
