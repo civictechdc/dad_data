@@ -251,14 +251,18 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
     assert.ok(totalTables >= 90, `Expected at least 90 catalog tables, got ${totalTables}`);
     assert.equal(await tables.count(), totalTables);
     const firstCard = tables.first();
+    const firstAlias = await firstCard.getAttribute('data-table-card');
+    assert.ok(firstAlias, 'First table card must set data-table-card');
     assert.ok(
-      (await firstCard.locator('a[href^="/data/"]').count()) >= 1,
-      'First table card must link to its /data/<alias> detail page',
+      (await firstCard.locator(`a[href="/data/${firstAlias}"]`).count()) >= 1,
+      `First table card must link to /data/${firstAlias}`,
     );
     assert.equal(
-      await firstCard.locator('a[href^="https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset="]').count(),
+      await firstCard
+        .locator(`a[href="https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset=${encodeURIComponent(firstAlias)}"]`)
+        .count(),
       1,
-      'First table card must include a DDK viewer link',
+      `First table card must include a DDK viewer link for ${firstAlias}`,
     );
 
     const readyButton = page.getByRole('button', { name: /Ready to use/i });
@@ -407,6 +411,8 @@ test('E2E 12: The phone menu and search open over the page and close again', asy
       const heading = page.locator('main h1');
       await heading.waitFor({ timeout: 15_000 });
 
+      // Text moves a little when the site's fonts arrive, so measure after that.
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
       const name = await page.locator('header a:visible span', { hasText: 'Data and Democracy' }).boundingBox();
       assert.ok(name && name.height < 32, `The site's name must fit on one line at ${width}px`);
 
@@ -415,8 +421,6 @@ test('E2E 12: The phone menu and search open over the page and close again', asy
         ['Search', '#header-search-bar'],
       ]) {
         const opener = page.locator('header').getByRole('button', { name: button, exact: true });
-        // Text moves a little when the site's fonts arrive, so measure after that.
-        await page.evaluate(() => document.fonts.ready.then(() => undefined));
         const before = await heading.boundingBox();
         await opener.click();
         await page.locator(drawer).waitFor({ timeout: 5_000 });
