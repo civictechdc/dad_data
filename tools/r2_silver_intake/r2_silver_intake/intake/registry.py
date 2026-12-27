@@ -245,9 +245,10 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
             route="quarantine_mislabel",
             priority=30,
             description=(
-                "Mirror files flagged MISLABELED_*, DUPLICATE_*, NON_CVR_*, OPAQUE_UUID_ENR, "
-                "EMPTY_OR_CORRUPT, or ENCRYPTED_ARCHIVE by intake oracle (EMPTY_OR_CORRUPT and "
-                "ENCRYPTED_ARCHIVE always fail closed regardless of active override remaps)."
+                "Mirror files flagged MISLABELED_*, DUPLICATE_*, EXACT_INNER_DUPLICATE, NON_CVR_*, "
+                "OPAQUE_UUID_ENR, EMPTY_OR_CORRUPT, or ENCRYPTED_ARCHIVE by intake oracle "
+                "(EMPTY_OR_CORRUPT and ENCRYPTED_ARCHIVE always fail closed regardless of active "
+                "override remaps)."
             ),
             match_fn=lambda r: (
                 any(
@@ -266,6 +267,7 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                             "mislabeled_",
                             "duplicate_unresolved_dominion_json",
                             "duplicate_mirror_cvr",
+                            "exact_inner_duplicate",
                             "non_cvr_",
                             "unmapped_vsap_codebook",
                             "opaque_uuid_enr",

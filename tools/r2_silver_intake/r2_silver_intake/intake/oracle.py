@@ -510,6 +510,168 @@ KNOWN_DUPLICATE_MIRROR_KEYS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+KNOWN_MIRROR_INNER_DUPLICATES: dict[str, tuple[str, str, str]] = {
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/oh/Harden_CVRs_2019_to_2022.zip": (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact inner-member duplicate (repacked timestamps; inner SHA 2303bd42a09d52a1, "
+            "8/8 members; 15,472 rows / 490,264 votes) of canonical keeper "
+            "oh/pre2024__hardin__Hardin_2019_to_2022_CVR.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/oh/"
+        "Wyandot_OH_Nov2020_Nov2021_May2022.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA 3a149e88a1c5442d, 6/6 members; "
+            "4,134 rows / 307,165 votes) of canonical keeper "
+            "oh/pre2024__wyandot__Wyandot_OH_Nov2020_Nov2021_May2022.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/oh/"
+        "VanWert_OH_Nov2020_Nov2021_May2022_CVR.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA f91e7d85b0420379, 3/3 members; "
+            "7,220 rows / 512,567 votes) of canonical keeper "
+            "oh/pre2024__vanwert__VanWert_OH_Nov2020_Nov2021_May2022_CVR.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "san_luis_obispo__San_Luis_Obispo_CVRs_2020_and_June_2022_.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA 95576a0438f4ae44, 2/2 members; "
+            "30,814 rows / 4,781,436 votes) of canonical keeper "
+            "ca/pre2024__san_luis_obispo__San_Luis_Obispo_CVR_s_2020_and_June_2022.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "glenn__2022_Primary_CVR_Export_Glenn_2022.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA 4220d7b4448e3292, 159/159 members; "
+            "9,044 rows / 104,991 votes) of canonical keeper "
+            "ca/pre2024__glenn__2022_Primary_CVR_Export_Glenn_2022.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
+        "glenn__CVR_Export_20220518140049_2_.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA 8bc0ab48ceffd1e5, 283/283 members; "
+            "5,882 rows / 212,720 votes) of canonical keeper "
+            "ca/pre2024__glenn__Glenn_CVR_Export_20220518140049.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/mi/"
+        "Alger_County_MI_Aug_2022_Prim_json.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA e1054515f5910ac5, 16/16 members; "
+            "545 rows / 20,213 votes) of canonical keeper "
+            "mi/pre2024__alger__2022_august_primary__CVR_Export_20220817152738.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__charlevoix__CVR_Charlavoix_County_MI.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact inner-member duplicate (repacked timestamps, typo 'Charlavoix'; "
+            "inner SHA d95fbd9453626204, 16/16 members; 4,875 rows / 741,882 votes) of "
+            "canonical keeper mi/pre2024__charlevoix__CVR_Export_20220316153101.zip."
+        ),
+    ),
+    ("raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/pre2024__oceana__CVR_Export_Nov_2020_1.zip"): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact inner-member duplicate (repacked timestamps; inner SHA 58540a4c9bfc5f73, "
+            "16/16 members; 6,184 rows / 570,588 votes) of canonical keeper "
+            "mi/pre2024__oceana__CVR_Export_20220831120027.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__wayne__CVR_Export_20240422165853.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact inner-member duplicate (renamed CSV member, identical CRC32 147735cb; "
+            "inner SHA 87be0882290329dc, 285,503,243 B; 19,554 rows / 3,004,630 votes) of "
+            "canonical keeper mi/pre2024__wayne__CVR_Export_20220419122825.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/mi/"
+        "pre2024__manistee__CVR_Export_20220826160046_1.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact inner-member duplicate excluding 18 macOS __MACOSX/._* AppleDouble files "
+            "(inner SHA e8fea36ded47e6cd, 18/18 real members; 696 rows / 68,247 votes) of "
+            "canonical keeper mi/pre2024__manistee__CVR_Export_20220826160046.zip."
+        ),
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/wi/Green__CVR_Export_20220830100944.zip": (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact Dominion payload duplicate (14/15 manifests identical, SplitFilesPerBatch "
+            "diff only; sessions multiset SHA b30f0278454f5392, 7,715 sessions; "
+            "2,366 rows / 100,409 votes) of canonical keeper "
+            "wi/Green__CVR_Export_20220830100818.zip."
+        ),
+    ),
+    (
+        "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/nv/"
+        "Nevada_Douglas_County_Primary_2022_CVR_Export_THIRD_20220816161055.zip"
+    ): (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact Dominion payload duplicate (14/15 manifests identical, "
+            "IncludeOnlyPublishedResultContainers diff only; sessions multiset SHA "
+            "936abd5f98b4c9d9, 18,163 sessions; 14,685 rows / 196,599 votes) of canonical "
+            "keeper 2022_primaries/nv/"
+            "Nevada_Douglas_County_Primary_2022_CVR_Export_FIRST_20220816154915.zip."
+        ),
+    ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/oh/adams_ohio.zip": (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact outer+inner duplicate (inner SHA 97a7c2232395526b, 145/145 members; "
+            "2,712 rows / 52,290 votes) of canonical keeper "
+            "oh/pre2024__adams__Adams_OH_CVR_Export_20220908094818.zip."
+        ),
+    ),
+}
+
 KNOWN_ENCRYPTED_ARCHIVE_KEYS: dict[str, tuple[str, str, str]] = {
     (
         "raw/fetched-tier-bc/votedatabase_cvr_mirror/2022_primaries/ca/"
@@ -876,6 +1038,9 @@ def lookup_mirror_quarantine_or_remap(
     dup = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
     if dup is not None:
         return (dup, None)
+    inner_dup = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
+    if inner_dup is not None:
+        return (inner_dup, None)
     enc = lookup_known_encrypted_archive_entry(r2_key)
     if enc is not None:
         return (enc, None)
@@ -930,6 +1095,7 @@ def evaluate_mirror_batch(
             known = (
                 lookup_known_mirror_entry(rec.r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
                 or lookup_known_mirror_entry(rec.r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+                or lookup_known_mirror_entry(rec.r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
                 or lookup_known_encrypted_archive_entry(rec.r2_key)
                 or lookup_known_mirror_entry(rec.r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
             )
