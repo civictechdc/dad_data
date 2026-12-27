@@ -299,6 +299,12 @@ def test_a_publisher_that_refuses_programs_needs_a_file_saved_by_hand(tmp_path):
             {"by_hand": True, "format": "json", "next": "next", "sha256": "a" * 64},
             tmp_path,
         )
+    with pytest.raises(ValueError, match="multi-page"):
+        read.fetch(
+            "https://a.test/socrata",
+            {"by_hand": True, "format": "socrata", "group": {"x": "x"}, "sha256": "a" * 64},
+            tmp_path,
+        )
     with pytest.raises(ValueError, match="cannot refresh"):
         read.fetch(
             "https://a.test/x.zip",
@@ -768,6 +774,29 @@ def test_main_handles_empty_files_list(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(read, "CONTRACTS", tmp_path)
     read.main()
     assert json.loads(capsys.readouterr().out)["files"] == [{"path": str(tmp_path / "t_0.parquet"), "record": {"files": []}}]
+
+
+def test_stream_download_detects_html_stub_across_chunks(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        class ChunkedStream(httpx.SyncByteStream):
+            def __iter__(self):
+                yield b"\r\n"
+                yield b"<!DOC"
+                yield b"TYPE html><html><body>blocked</body></html>"
+
+        return httpx.Response(200, headers={"content-type": "application/octet-stream"}, stream=ChunkedStream())
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(read, "refuse_closed", lambda address: None)
+    monkeypatch.setattr(
+        read,
+        "_http_client",
+        lambda: httpx.Client(headers={"User-Agent": read.USER_AGENT}, transport=transport),
+    )
+    dest = tmp_path / "out.csv"
+    with pytest.raises(ValueError, match="HTML response stub"):
+        read._stream_download_to_file("https://open.test/data.csv", {"format": "csv"}, dest)
+    assert not dest.exists()
 
 
 def test_names_replace_a_header():

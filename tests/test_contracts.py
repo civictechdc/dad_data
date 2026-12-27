@@ -15,7 +15,7 @@ LEGACY_UNPINNED_BY_HAND = {
     "usps_facilities",
     "usps_letter_routes",
 }
-SYNTHESIZED_FORMATS = {"arcgis", "usaspending", "jsonapi"}
+SYNTHESIZED_FORMATS = {"arcgis", "usaspending", "jsonapi", "socrata"}
 
 
 def test_every_source_is_in_the_project_and_becomes_one_job():

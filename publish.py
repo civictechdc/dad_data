@@ -53,6 +53,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from answers import CONTRACTS, FINISHED, ROOT, contract_columns, contract_path, finished, wrong_rows
+from read import survey_inputs_digest as _survey_inputs_digest
 
 SETTINGS = json.loads((ROOT / "catalog.json").read_text())
 BUCKET = os.environ.get("R2_BUCKET_NAME", "rehearsal")
@@ -669,12 +670,28 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
 
     `read` holds the checksum of each published file that the answer tables were built from.
     """
-    released = {Path(member["url"]).name: member for group in members for member in group}
-    lines = [
-        f"the answer tables: {name} {digest}, not {released[name]['sha256']}"
-        for name, digest in sorted(read.items())
-        if name in released and digest != released[name]["sha256"]
-    ]
+    all_members = [member for group in members for member in group]
+    by_rel = {
+        f"{Path(member['url']).parent.name}/{Path(member['url']).name}": member
+        for member in all_members
+    }
+    name_counts = Counter(Path(member["url"]).name for member in all_members)
+    released = {
+        Path(member["url"]).name: member
+        for member in all_members
+        if name_counts[Path(member["url"]).name] == 1
+    }
+    lines: list[str] = []
+    for key, digest in sorted(read.items()):
+        if key in by_rel:
+            if digest != by_rel[key]["sha256"]:
+                lines.append(f"the answer tables: {key} {digest}, not {by_rel[key]['sha256']}")
+        elif name_counts[key] > 1:
+            lines.append(
+                f"the answer tables: {key} matches multiple released tables; qualify with parent folder"
+            )
+        elif key in released and digest != released[key]["sha256"]:
+            lines.append(f"the answer tables: {key} {digest}, not {released[key]['sha256']}")
     for path in sorted((ROOT / "sources").glob("*.json")):
         for server in json.loads(path.read_text()).get("servers", []):
             address = server.get("location", "")
@@ -692,28 +709,24 @@ def old_sources(members: Iterable[list[dict]], read: dict[str, str]) -> list[str
                 and read_cfg.get("sha256")
             ):
                 continue  # an explicitly sha256-pinned pre-correction raw copy of a table built here
-            current = released.get(Path(address).name, {"url": address})["url"]
+            rel_key = f"{Path(address).parent.name}/{Path(address).name}"
+            if rel_key in by_rel:
+                current = by_rel[rel_key]["url"]
+            elif name_counts[Path(address).name] > 1:
+                lines.append(
+                    f"{path.name}: {address} matches multiple released tables"
+                )
+                continue
+            else:
+                current = released.get(Path(address).name, {"url": address})["url"]
             if address.startswith(f"{SITE}/") and current != address:
                 lines.append(f"{path.name}: {address}, not {current}")
     return lines
 
 
 def survey_inputs_digest(survey: Path) -> str:
-    """Hash the survey file together with all local survey rules, assets, and contracts."""
-    digest = sha256()
-    files = [
-        survey,
-        ROOT / "answers" / "assets" / "corrections.csv",
-        ROOT / "answers" / "assets" / "upstream_errata.csv",
-        *sorted((ROOT / "sources").glob("survey_*.sql")),
-        *sorted((ROOT / "sources").glob("survey_*.json")),
-        *sorted((ROOT / "sources").glob("survey_*.csv")),
-        *sorted((ROOT / "sources").glob("split_cities.*")),
-    ]
-    for path in files:
-        if path.is_file():
-            digest.update(f"{path.name} ".encode() + path.read_bytes())
-    return digest.hexdigest()
+    """Hash the survey file's SHA-256 together with all local survey rules, assets, and contracts."""
+    return _survey_inputs_digest(sha256(survey.read_bytes()).hexdigest(), ROOT)
 
 
 def unchecked_survey(survey: Path, data: Path) -> list[str]:

@@ -457,7 +457,9 @@ def published_manifest() -> dict:
     resp = httpx.get(manifest_url, headers=headers, timeout=120, follow_redirects=True)
     resp.raise_for_status()
     expected_sha = manifest_info.get("sha256")
-    if expected_sha and sha256(resp.content).hexdigest() != expected_sha:
+    if not expected_sha:
+        raise ValueError(f"{PUBLISHED}: release_manifest omits sha256")
+    if sha256(resp.content).hexdigest() != expected_sha:
         raise ValueError(f"{manifest_url}: manifest sha256 mismatch against current.json")
     return resp.json()
 
@@ -645,7 +647,13 @@ def files_read(planned: dict) -> dict[str, str]:
         match = re.fullmatch(r"(.+)_file_\d+", table["name"])
         if match and match.group(1) in non_asset:
             paths.append(Path(table["path"]))
-    return {path.name: _file_sha256(path) for path in paths}
+    counts = Counter(path.name for path in paths)
+    return {
+        (f"{path.parent.name}/{path.name}" if counts[path.name] > 1 else path.name): _file_sha256(
+            path
+        )
+        for path in paths
+    }
 
 
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:

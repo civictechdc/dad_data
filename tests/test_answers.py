@@ -150,6 +150,44 @@ def test_published_cache_verifies_manifest_sha256_atomically(tmp_path, monkeypat
     answers.published_files.cache_clear()
 
 
+def test_files_read_qualifies_colliding_partition_basenames(tmp_path) -> None:
+    a = tmp_path / "precinct_crosswalk_2024" / "state=AL.parquet"
+    b = tmp_path / "precinct_block_weights_2024" / "state=AL.parquet"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    a.write_bytes(b"crosswalk-al")
+    b.write_bytes(b"weights-al")
+    inputs = [
+        {"name": "timeseries_file_0", "path": str(a)},
+        {"name": "state_rates_file_0", "path": str(b)},
+    ]
+    assert answers.files_read({"inputs": inputs}) == {
+        "precinct_crosswalk_2024/state=AL.parquet": sha256(b"crosswalk-al").hexdigest(),
+        "precinct_block_weights_2024/state=AL.parquet": sha256(b"weights-al").hexdigest(),
+    }
+
+
+def test_published_manifest_requires_sha256(monkeypatch) -> None:
+    import httpx
+
+    answers.published_manifest.cache_clear()
+    def fake_get(url, **kwargs):
+        if url.endswith("current.json"):
+            return httpx.Response(
+                200,
+                json={"release_id": "r1", "release_manifest": {"remote_key": "m.json"}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"logical_tables": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    try:
+        with pytest.raises(ValueError, match="omits sha256"):
+            answers.published_manifest()
+    finally:
+        answers.published_manifest.cache_clear()
+
+
 def test_recipe_includes_answers_ddk_and_limits() -> None:
     before = answers.recipe()
     assert len(before) == 64

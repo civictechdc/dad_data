@@ -44,7 +44,7 @@ jobs:
           if [ -d tools/survey_error_evidence ]; then
             cd tools/survey_error_evidence
             uv sync --locked
-            TMPDIR=/private/tmp uv run --locked pytest
+            uv run --locked pytest
           else
             echo "tools/survey_error_evidence not present yet (lands in Wave 1D)"
           fi

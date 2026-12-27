@@ -364,7 +364,10 @@ def _stream_download_to_file(address: str, read: dict, dest: Path) -> tuple[int,
         expected = _expected_length(response)
         digest = hashlib.sha256()
         size = 0
+        prefix = bytearray()
         checked_stub = False
+        content_type = response.headers.get("content-type", "")
+        fmt = read.get("format")
         fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
         tmp = Path(tmp_name)
         try:
@@ -373,16 +376,17 @@ def _stream_download_to_file(address: str, read: dict, dest: Path) -> tuple[int,
                     if not chunk:
                         continue
                     if not checked_stub:
-                        refuse_html_stub(
-                            str(response.url),
-                            chunk,
-                            response.headers.get("content-type", ""),
-                            read.get("format"),
-                        )
-                        checked_stub = True
+                        need = 2048 - len(prefix)
+                        if need > 0:
+                            prefix.extend(chunk[:need])
+                        if len(prefix) >= 2048:
+                            refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
+                            checked_stub = True
                     digest.update(chunk)
                     out.write(chunk)
                     size += len(chunk)
+            if not checked_stub and prefix:
+                refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
             if expected is not None and size != expected:
                 raise httpx.RemoteProtocolError(
                     f"{response.url}: expected {expected} bytes from Content-Length, got {size}"
@@ -1227,12 +1231,35 @@ def download_with_retries(address: str, read: dict) -> bytes:
     return download(address, read)
 
 
+SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_changed_values")
+
+
+def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
+    """Hash a survey file's SHA-256 with all local survey rules, assets, and contracts."""
+    base = root or Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    digest.update(f"survey_sha256 {survey_sha}\n".encode())
+    files = [
+        base / "answers" / "assets" / "corrections.csv",
+        base / "answers" / "assets" / "upstream_errata.csv",
+        *sorted((base / "sources").glob("survey_*.sql")),
+        *sorted((base / "sources").glob("survey_*.json")),
+        *sorted((base / "sources").glob("survey_*.csv")),
+        *sorted((base / "sources").glob("split_cities.*")),
+    ]
+    for path in files:
+        if path.is_file():
+            rel = path.relative_to(base).as_posix()
+            digest.update(f"{rel}\n".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
     """One address's file, and a record of the download. Kept until `refresh`."""
     if read.get("by_hand"):
         if not read.get("sha256"):
             raise ValueError(f"{address}: a by_hand source must pin `sha256`")
-        if read.get("format") in PAGED or "next" in read:
+        if read.get("format") in (*PAGED, "socrata") or "next" in read:
             raise ValueError(
                 f"{address}: by_hand is not allowed for synthesized multi-page format "
                 f"{read.get('format') or 'next'!r}"
@@ -1350,6 +1377,10 @@ def main() -> None:
         writer, records = None, []
         for address, read in files:
             raw, record = found[request(address, read)]
+            if file["table"] in SURVEY_INPUT_TABLES:
+                record = record | {
+                    "inputs_sha256": survey_inputs_digest(record["sha256"], CONTRACTS.parent)
+                }
             content = raw if read.get("format") in STREAMED else raw.read_bytes()
             table = raw_table(address, read, content)
             records.append(record)
