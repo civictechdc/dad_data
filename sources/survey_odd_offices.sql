@@ -205,12 +205,23 @@ namesake_fips AS (
     ('51059', '51600'), ('51067', '51620'), ('51159', '51760'), ('51161', '51770')
   ) AS pairs (fips_a, fips_b)
 ),
+death_low_baseline AS (
+  -- Skip state-years whose statewide median removals for death are below 0.65x two-year deaths
+  -- (e.g., partial-window 2006 submissions), where <0.45x is common rather than a swapped-down row.
+  SELECT "State_Abbr", "Year"
+  FROM death_ratios
+  WHERE deaths_2yr >= 100
+  GROUP BY "State_Abbr", "Year"
+  HAVING count(*) >= 5 AND median(remov_death / deaths_2yr) < 0.65
+),
 death_swaps AS (
   SELECT a.eavs_row_id AS a_id, a.remov_death AS a_num, a.deaths_2yr AS a_deaths,
     b.eavs_row_id AS b_id, b.remov_death AS b_num, b.deaths_2yr AS b_deaths
   FROM death_ratios a JOIN death_ratios b
     ON b."Year" = a."Year" AND b."State_Abbr" = a."State_Abbr" AND b.eavs_row_id <> a.eavs_row_id
-  WHERE a.deaths_2yr >= 100 AND b.deaths_2yr >= 100
+  LEFT JOIN death_low_baseline dlb ON dlb."State_Abbr" = a."State_Abbr" AND dlb."Year" = a."Year"
+  WHERE dlb."State_Abbr" IS NULL
+    AND a.deaths_2yr >= 100 AND b.deaths_2yr >= 100
     AND a.remov_death > 1.8 * a.deaths_2yr AND b.remov_death < 0.45 * b.deaths_2yr
     AND b.remov_death BETWEEN 0.5 * a.deaths_2yr AND 1.2 * a.deaths_2yr
     AND a.remov_death BETWEEN 0.5 * b.deaths_2yr AND 1.2 * b.deaths_2yr

@@ -1123,6 +1123,29 @@ def test_r19_rank3_county_deaths_bound_and_reciprocal_swap():
       INSERT INTO county_deaths VALUES ('29510', 2014, 3250), ('29510', 2016, 3250), ('29189', 2014, 11000), ('29189', 2016, 11000)"""
     assert ("remov_death_swapped", "remov_death") in found(state(stl), "survey_odd_offices")
 
+    # MO 2006 class: statewide median remov_death / deaths_2yr < 0.65 across >= 5 counties blocks false swaps.
+    low_base = """DELETE FROM survey_numbers WHERE place BETWEEN 1 AND 6;
+      DELETE FROM survey_place_codes WHERE split_part(eavs_row_id, '|', 3) IN ('00001','00002','00003','00004','00005','00006');
+      INSERT INTO survey_numbers SELECT place, "Year", question, eavs_row_id,
+        CASE WHEN place = 1 AND question = 'remov_death' AND "Year" = 2016 THEN 488
+             WHEN place = 1 AND question = 'remov_tot' AND "Year" = 2016 THEN 1537
+             WHEN place = 2 AND question = 'remov_death' AND "Year" = 2016 THEN 926
+             WHEN place = 2 AND question = 'remov_tot' AND "Year" = 2016 THEN 3082
+             WHEN place BETWEEN 3 AND 6 AND question = 'remov_death' AND "Year" = 2016 THEN 200
+             WHEN place BETWEEN 3 AND 6 AND question = 'remov_tot' AND "Year" = 2016 THEN 800
+             ELSE number END
+      FROM filed WHERE place BETWEEN 1 AND 6;
+      INSERT INTO survey_place_codes SELECT DISTINCT eavs_row_id,
+        '29' || lpad(CAST(place AS VARCHAR), 3, '0'), '29' || lpad(CAST(place AS VARCHAR), 3, '0')
+      FROM survey_numbers WHERE place BETWEEN 1 AND 6;
+      INSERT INTO county_deaths VALUES
+        ('29001', 2016, 601), ('29002', 2016, 247),
+        ('29003', 2016, 250), ('29004', 2016, 250),
+        ('29005', 2016, 250), ('29006', 2016, 250)"""
+    assert ("remov_death_swapped", "remov_death") not in found(
+        state(low_base), "survey_odd_offices"
+    )
+
 
 def test_r19_rank3_traded_answers_anchored_spread_and_demographic_tiebreaker():
     # Franklin MO 2024 class: remov_death has tight 0.10 spread, remov_moved volatile;
