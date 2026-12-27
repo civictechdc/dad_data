@@ -1,0 +1,755 @@
+{
+ "apiVersion": "v3.2.0",
+ "kind": "DataContract",
+ "id": "urn:dad-data:contract:nc_voter_statistics",
+ "version": "1.0.0",
+ "name": "Registered voters and ballots by county in North Carolina, 2004 to 2024",
+ "status": "active",
+ "description": {
+  "purpose": "Registered voters in each North Carolina county at each November election, and how many of them voted on Election Day, early, by mail or with a provisional ballot, from the State Board of Elections.",
+  "limitations": "Added up from the state's totals by precinct, age, race and party, which name no voter. The files come from voter records, so a ballot that a county never entered there is missing: Ashe County in 2006 has fewer voters here than votes for U.S. House. Vance County in 2006 has 42,070 voters here and 11,363 votes for state senator, so that number is wrong. Alleghany County in 2006 has no early ballots here."
+ },
+ "authoritativeDefinitions": [
+  {
+   "type": "canonicalUrl",
+   "url": "https://www.ncsbe.gov/results-data/voter-history-data"
+  }
+ ],
+ "servers": [
+  {
+   "server": "history-2004",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2004_11_02/history_stats_20041102.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "member": "history_stats_20041102.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2004
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2006",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2006_11_07/history_stats_20061107.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20061107.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2006
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2008",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2008_11_04/history_stats_20081104.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20081104.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2008
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2010",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2010_11_02/history_stats_20101102.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20101102.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2010
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2012",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2012_11_06/history_stats_20121106.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20121106.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2012
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2014",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2014_11_04/history_stats_20141104.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20141104.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2014
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2016",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2016_11_08/history_stats_20161108.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20161108.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2016
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2018",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2018_11_06/history_stats_20181106.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20181106.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2018
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2020",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2020_11_03/history_stats_20201103.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20201103.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2020
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2022",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2022_11_08/history_stats_20221108.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20221108.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2022
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "history-2024",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2024_11_05/history_stats_20241105.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "history_stats_20241105.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type",
+       "voting_method"
+      ],
+      "add": {
+       "year": 2024
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2004",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2004_11_02/voter_stats_20041102.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "member": "voter_stats_20041102.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2004
+      },
+      "delimiter": "\t"
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2006",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2006_11_07/voter_stats_20061107.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20061107.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2006
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2008",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2008_11_04/voter_stats_20081104.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20081104.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2008
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2010",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2010_11_02/voter_stats_20101102.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20101102.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2010
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2012",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2012_11_06/voter_stats_20121106.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20121106.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2012
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2014",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2014_11_04/voter_stats_20141104.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20141104.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2014
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2016",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2016_11_08/voter_stats_20161108.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20161108.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2016
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2018",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2018_11_06/voter_stats_20181106.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20181106.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2018
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2020",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2020_11_03/voter_stats_20201103.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20201103.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2020
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2022",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2022_11_08/voter_stats_20221108.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20221108.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2022
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "voter-2024",
+   "type": "api",
+   "location": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2024_11_05/voter_stats_20241105.zip",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "csv",
+      "delimiter": "\t",
+      "member": "voter_stats_20241105.txt",
+      "encoding": "latin1",
+      "columns": [
+       "county_desc",
+       "total_voters",
+       "stats_type"
+      ],
+      "add": {
+       "year": 2024
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "schema": [
+  {
+   "id": "nc_voter_statistics",
+   "name": "nc_voter_statistics",
+   "logicalType": "object",
+   "physicalType": "table",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "build",
+     "value": {
+      "join": {
+       "county": {
+        "state": "NC",
+        "name": "raw.county_desc"
+       }
+      },
+      "group": true
+     }
+    }
+   ],
+   "quality": [
+    {
+     "id": "every_county",
+     "description": "Each year has all 100 counties.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 100) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    },
+    {
+     "id": "ways_add_up",
+     "description": "The ways of voting add up to all ballots, so no code for a way of voting is unknown.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE \"Year\" >= 2006 AND ballots_cast <> election_day_ballots + coalesce(early_ballots, 0) + coalesce(mail_ballots, 0) + coalesce(provisional_ballots, 0)) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    }
+   ],
+   "properties": [
+    {
+     "name": "Year",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/Year.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 1
+    },
+    {
+     "name": "county_fips_2022",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_fips_2022.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 2
+    },
+    {
+     "name": "state_fips",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/state_fips.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "State_Abbr",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/State_Abbr.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "county_name",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_name.json"
+      }
+     ]
+    },
+    {
+     "name": "registered_voters",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/registered_voters.json"
+      }
+     ],
+     "required": true,
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE lower(trim(raw.stats_type)) = 'voter')"
+    },
+    {
+     "name": "ballots_cast",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "People whose voter record shows a ballot in this election, in any way of voting.",
+     "required": true,
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE lower(trim(raw.stats_type)) = 'history')"
+    },
+    {
+     "name": "election_day_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast at a polling place on Election Day, from the car (curbside) or as a transfer from another precinct included.",
+     "required": true,
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE upper(trim(raw.voting_method)) IN ('IN-PERSON', 'V', 'CURBSIDE', 'C', 'TRANSFER', 'T', 'LEGACY', 'N', 'A'))"
+    },
+    {
+     "name": "early_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast early in person, from the car included. Empty in 2004, when the state didn't tell them from ballots by mail.",
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE whole(raw.year) >= 2006 AND upper(trim(raw.voting_method)) IN ('ABS-1STOP', 'ABS-CURB', 'O', 'U', 'EV', 'EC'))"
+    },
+    {
+     "name": "mail_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast by mail. Empty in 2004.",
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE whole(raw.year) >= 2006 AND upper(trim(raw.voting_method)) IN ('ABS-MAIL', 'ABSENTEE', 'M'))"
+    },
+    {
+     "name": "provisional_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Provisional ballots that counted.",
+     "transformLogic": "sum(whole(raw.total_voters)) FILTER (WHERE upper(trim(raw.voting_method)) IN ('PROV', 'SPECPROV', 'P'))"
+    }
+   ]
+  }
+ ]
+}

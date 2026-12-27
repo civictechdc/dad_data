@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Pairs of questions in the federal election survey, added up by state and year. Its rules stop the build when a state gave one number for two questions, or when two counts of the same voters are far apart, until one of them has a correction or a reason.",
-    "limitations": "Looks at whole states, so it misses a single office that made the same mistake."
+    "limitations": "Looks at whole states, so it misses a single office that made the same mistake, unless it gave its ballots cast as its active voters."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
@@ -19,6 +19,7 @@
       "customProperties": [{"vendor": "ddk", "property": "build", "value": {"sql": "survey_two_answers.sql", "from": ["survey_counts", "survey_corrections", "survey_answers"]}}],
       "quality": [
         {"id": "own_answers", "description": "Half of a state's offices don't give one question's number again for another, such as ballots sent out and ballots sent back. The state filled one of the two in with the other.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, other_question, offices, same_offices, total, other_total FROM ${object} WHERE NOT answered AND NOT (question = 'mail_ret' AND other_question = 'mail_count' OR other_question = 'all_mail_voters' OR question = 'regist_actv') AND large_offices >= 8 AND 2 * same_offices >= large_offices) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
+        {"id": "active_voters_are_no_ballots", "description": "No office gives its ballots cast as its active voters, too. Above 100 that is hardly ever chance, because some active voters stay at home.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, other_question, offices, same_offices, largest_same, total, other_total FROM ${object} WHERE NOT answered AND question = 'regist_actv' AND largest_same > 100) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]},
         {"id": "same_voters_fit", "description": "Mail ballots counted, mail ballots sent back and voters by mail are within a third of each other, and a state's active voters are no fewer than its ballots. Otherwise one of the two counts holds other voters, such as early voters in person.", "type": "sql", "mustBe": 0, "query": "SELECT COUNT(*) FROM (SELECT \"Year\", \"State_Abbr\", question, other_question, offices, same_offices, total, other_total FROM ${object} WHERE NOT answered AND offices >= 8 AND (total > 1000 OR other_total > 1000) AND (question = 'mail_count' AND (4 * other_total < 3 * total OR 3 * other_total > 4 * total) OR question = 'mail_ret' AND 4 * other_total < 3 * total OR question = 'regist_actv' AND total > 0 AND other_total > total)) AS wrong_rows", "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}
       ],
       "properties": [
@@ -29,6 +30,7 @@
         {"name": "offices", "logicalType": "integer", "physicalType": "Int64", "description": "Offices that answered both, without the counts known to be wrong.", "required": true, "logicalTypeOptions": {"minimum": 1}},
         {"name": "large_offices", "logicalType": "integer", "physicalType": "Int64", "description": "Offices where both counts are above 20. Smaller ones can be equal by chance.", "required": true, "logicalTypeOptions": {"minimum": 0}},
         {"name": "same_offices", "logicalType": "integer", "physicalType": "Int64", "description": "Those of them that give the same number twice.", "required": true, "logicalTypeOptions": {"minimum": 0}},
+        {"name": "largest_same", "logicalType": "integer", "physicalType": "Int64", "description": "The largest number that an office gave for both. Empty where no office did."},
         {"name": "total", "logicalType": "integer", "physicalType": "Int64", "description": "The first count, added up over these offices.", "required": true},
         {"name": "other_total", "logicalType": "integer", "physicalType": "Int64", "description": "The second count, added up over these offices.", "required": true},
         {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether the state has a written reason for that year.", "required": true}

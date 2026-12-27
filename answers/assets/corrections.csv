@@ -16,7 +16,6 @@ WV_2006_PRESTON_REGIST_TOO_LOW,2006,WV,row,5407700000,PRESTON COUNTY,54077,size,
 WV_2006_PRESTON_REGIST_TOO_LOW,2006,WV,state_total,,,WV,size,blank,regist_*,
 VT_2008_WINHALL_REGIST_TOO_LOW,2008,VT,row,5000385075,WINHALL,5000385075,size,blank,regist_tot;regist_oth,
 VT_2008_WINHALL_REGIST_TOO_LOW,2008,VT,county_total,,,50003,size,blank,regist_tot;regist_inctv;regist_oth,
-IN_2010_SHELBY_REGIST_TOO_LOW,2010,IN,row,1814500000,SHELBY COUNTY,18145,size,blank,regist_tot;regist_actv;regist_inctv,
 ME_2010_NEW_CANADA_REGIST_TOO_LOW,2010,ME,row,2300348575,NEW CANADA,2300348575,size,blank,regist_tot;regist_actv,
 AR_2012_NEVADA_REGIST_TOO_HIGH,2012,AR,row,0509900000,NEVADA COUNTY,05099,size,blank,regist_tot;regist_actv;regist_inctv,
 CA_2012_SAN_BERNARDINO_YOLO_REGIST,2012,CA,row,0607100000,SAN BERNARDINO COUNTY,06071,size,blank,regist_tot;regist_inctv;regist_oth,
@@ -273,7 +272,6 @@ IL_2018_BALLOTS_DO_NOT_FIT,2018,IL,row,1704500000,EDGAR COUNTY,17045,size,blank,
 IL_2018_BALLOTS_DO_NOT_FIT,2018,IL,row,1714700000,PIATT COUNTY,17147,size,blank,turnout_tot;turnout_ed;turnout_ev,
 IL_2018_BALLOTS_DO_NOT_FIT,2018,IL,row,1717900000,TAZEWELL COUNTY,17179,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_prov,
 IL_2022_BALLOTS_DO_NOT_FIT,2022,IL,row,1711300000,MCLEAN COUNTY,17113,size,blank,turnout_tot,
-IN_2016_BALLOTS_DO_NOT_FIT,2016,IN,row,1815500000,SWITZERLAND COUNTY,18155,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
 IN_2018_EARLY_BALLOTS_TWICE,2018,IN,row,1814300000,SCOTT COUNTY,18143,size,set,turnout_tot,7920
 KS_2012_BALLOTS_DO_NOT_FIT,2012,KS,row,2009700000,KIOWA COUNTY,20097,size,blank,turnout_tot;turnout_ed;turnout_ev,
 KS_2012_BALLOTS_DO_NOT_FIT,2012,KS,row,2011500000,MARION COUNTY,20115,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_uocava,
@@ -296,8 +294,6 @@ MS_2006_BALLOTS_DO_NOT_FIT,2006,MS,row,2815500000,WEBSTER COUNTY,28155,size,blan
 MS_2008_BALLOTS_DO_NOT_FIT,2008,MS,row,2805500000,ISSAQUENA COUNTY,28055,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
 MS_2014_BALLOTS_DO_NOT_FIT,2014,MS,row,2807700000,LAWRENCE COUNTY,28077,size,blank,turnout_tot,
 MS_2020_BALLOTS_DO_NOT_FIT,2020,MS,row,2813300000,SUNFLOWER COUNTY,28133,size,blank,turnout_tot;turnout_ed,
-NC_2006_BALLOTS_DO_NOT_FIT,2006,NC,row,3704300000,CLAY COUNTY,37043,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
-NC_2006_BALLOTS_DO_NOT_FIT,2006,NC,row,3705100000,CUMBERLAND COUNTY,37051,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 NH_2004_BALLOTS_DO_NOT_FIT,2004,NH,row,3300905060,BENTON 00,3300905060,size,blank,turnout_tot,
 NH_2004_BALLOTS_DO_NOT_FIT,2004,NH,county_total,,,33009,size,blank,turnout_tot,
 NJ_2006_PRE2020_TURNOUT_ED_OMISSION,2006,NJ,row,3400300000,BERGEN COUNTY,34003,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov,
@@ -322,18 +318,28 @@ TX_2010_BALLOTS_DO_NOT_FIT,2010,TX,row,4821100000,HEMPHILL COUNTY,48211,size,bla
 TX_2014_BALLOTS_DO_NOT_FIT,2014,TX,row,4804300000,BREWSTER COUNTY,48043,size,blank,turnout_tot,
 TX_2014_BALLOTS_DO_NOT_FIT,2014,TX,row,4811500000,DAWSON COUNTY,48115,size,blank,turnout_tot;turnout_ed;turnout_allmail;turnout_ev,
 TX_2018_BALLOTS_DO_NOT_FIT,2018,TX,row,4833700000,MONTAGUE COUNTY,48337,size,blank,turnout_tot,
-UT_2006_BALLOTS_DO_NOT_FIT,2006,UT,row,4904100000,SEVIER COUNTY,49041,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
-UT_2008_BALLOTS_DO_NOT_FIT,2008,UT,row,4903300000,RICH COUNTY,49033,size,blank,turnout_tot;turnout_ev;turnout_ed;turnout_prov,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4900300000,BOX ELDER COUNTY,49003,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902100000,IRON COUNTY,49021,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902900000,MORGAN COUNTY,49029,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4903300000,RICH COUNTY,49033,size,blank,turnout_tot;turnout_ev;turnout_ed,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904300000,SUMMIT COUNTY,49043,size,blank,turnout_tot;turnout_prov;turnout_ev;turnout_ed,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904500000,TOOELE COUNTY,49045,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904700000,UINTAH COUNTY,49047,size,blank,turnout_tot;turnout_ed;turnout_prov;turnout_ev,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4905700000,WEBER COUNTY,49057,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
-UT_2016_BALLOTS_DO_NOT_FIT,2016,UT,row,4900900000,DAGGETT COUNTY,49009,size,blank,turnout_tot,
-UT_2016_BALLOTS_DO_NOT_FIT,2016,UT,row,4901500000,EMERY COUNTY,49015,size,blank,turnout_tot,
+UT_2006_BALLOTS_DO_NOT_FIT,2006,UT,row,4904100000,SEVIER COUNTY,49041,size,set,turnout_tot,5899
+UT_2006_BALLOTS_DO_NOT_FIT,2006,UT,row,4904100000,SEVIER COUNTY,49041,size,blank,turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
+UT_2008_BALLOTS_DO_NOT_FIT,2008,UT,row,4903300000,RICH COUNTY,49033,size,set,turnout_tot,1018
+UT_2008_BALLOTS_DO_NOT_FIT,2008,UT,row,4903300000,RICH COUNTY,49033,size,blank,turnout_ev;turnout_ed;turnout_prov,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4900300000,BOX ELDER COUNTY,49003,size,set,turnout_tot,10083
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4900300000,BOX ELDER COUNTY,49003,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902100000,IRON COUNTY,49021,size,set,turnout_tot,9160
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902100000,IRON COUNTY,49021,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902900000,MORGAN COUNTY,49029,size,set,turnout_tot,2845
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4902900000,MORGAN COUNTY,49029,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4903300000,RICH COUNTY,49033,size,set,turnout_tot,761
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4903300000,RICH COUNTY,49033,size,blank,turnout_ev;turnout_ed,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904300000,SUMMIT COUNTY,49043,size,set,turnout_tot,10918
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904300000,SUMMIT COUNTY,49043,size,blank,turnout_prov;turnout_ev;turnout_ed,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904500000,TOOELE COUNTY,49045,size,set,turnout_tot,11384
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904500000,TOOELE COUNTY,49045,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_prov;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904700000,UINTAH COUNTY,49047,size,set,turnout_tot,5813
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4904700000,UINTAH COUNTY,49047,size,blank,turnout_ed;turnout_prov;turnout_ev,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4905700000,WEBER COUNTY,49057,size,set,turnout_tot,37139
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,row,4905700000,WEBER COUNTY,49057,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2016_BALLOTS_DO_NOT_FIT,2016,UT,row,4900900000,DAGGETT COUNTY,49009,size,set,turnout_tot,484
+UT_2016_BALLOTS_DO_NOT_FIT,2016,UT,row,4901500000,EMERY COUNTY,49015,size,set,turnout_tot,4359
 VA_2006_BALLOTS_DO_NOT_FIT,2006,VA,row,5106100000,FAUQUIER COUNTY,51061,size,blank,turnout_tot;turnout_uocava;turnout_mail;turnout_prov,
 VA_2014_BALLOTS_DO_NOT_FIT,2014,VA,row,5104500000,CRAIG COUNTY,51045,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev,
 VT_2006_PRE2020_TURNOUT_PARTIAL,2006,VT,row,,ADDISON COUNTY,50001,size,blank,turnout_tot;turnout_prov,
@@ -376,7 +382,6 @@ KS_2012_BALLOTS_DO_NOT_FIT,2012,KS,state_total,,,KS,size,blank,turnout_tot;turno
 MS_2006_BALLOTS_DO_NOT_FIT,2006,MS,row,2815100000,WASHINGTON COUNTY,28151,size,blank,turnout_tot;turnout_ed,
 MS_2006_BALLOTS_DO_NOT_FIT,2006,MS,state_total,,,MS,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 MS_2014_BALLOTS_DO_NOT_FIT,2014,MS,state_total,,,MS,size,blank,turnout_tot,
-NC_2006_BALLOTS_DO_NOT_FIT,2006,NC,state_total,,,NC,size,blank,turnout_*,
 NJ_2006_PRE2020_TURNOUT_ED_OMISSION,2006,NJ,state_total,,,NJ,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov,
 NM_2006_BALLOTS_DO_NOT_FIT,2006,NM,state_total,,,NM,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 NM_2008_BALLOTS_DO_NOT_FIT,2008,NM,state_total,,,NM,size,blank,turnout_tot,
@@ -384,7 +389,8 @@ NM_2012_BALLOTS_DO_NOT_FIT,2012,NM,state_total,,,NM,size,blank,turnout_tot;turno
 PA_2006_BALLOTS_DO_NOT_FIT,2006,PA,state_total,,,PA,size,blank,turnout_tot;turnout_ed,
 SD_2006_BALLOTS_DO_NOT_FIT,2006,SD,state_total,,,SD,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_ev,
 SD_2016_BALLOTS_DO_NOT_FIT,2016,SD,state_total,,,SD,size,blank,turnout_tot;turnout_mail,
-UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,state_total,,,UT,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,state_total,,,UT,size,set,turnout_tot,577973
+UT_2014_BALLOTS_DO_NOT_FIT,2014,UT,state_total,,,UT,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
 VT_2006_PRE2020_TURNOUT_PARTIAL,2006,VT,state_total,,,VT,size,blank,turnout_tot;turnout_prov,
 WV_2006_BALLOTS_DO_NOT_FIT,2006,WV,state_total,,,WV,size,blank,turnout_*,
 WY_2006_BALLOTS_DO_NOT_FIT,2006,WY,state_total,,,WY,size,blank,turnout_*,
@@ -454,7 +460,6 @@ IL_2024_BALLOTS_VS_PRESIDENT,2024,IL,row,1705500000,FRANKLIN COUNTY,17055,size,b
 IL_2024_BALLOTS_VS_PRESIDENT,2024,IL,row,1710700000,LOGAN COUNTY,17107,size,blank,turnout_tot;turnout_ed;turnout_ev,
 KS_2020_BALLOTS_VS_PRESIDENT,2020,KS,row,2012300000,MITCHELL COUNTY,20123,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev,
 KS_2020_BALLOTS_VS_PRESIDENT,2020,KS,row,2014500000,PAWNEE COUNTY,20145,size,blank,turnout_tot,
-MD_2024_BALLOTS_VS_PRESIDENT,2024,MD,row,2401700000,CHARLES COUNTY,24017,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 MD_2024_ALL_NOTICES_UNDER_MOVED,2024,MD,row,2400100000,ALLEGANY COUNTY,24001,size,blank,confrsn_moved,
 MD_2024_ALL_NOTICES_UNDER_MOVED,2024,MD,row,2400300000,ANNE ARUNDEL COUNTY,24003,size,blank,confrsn_moved,
 MD_2024_ALL_NOTICES_UNDER_MOVED,2024,MD,row,2400500000,BALTIMORE COUNTY,24005,size,blank,confrsn_moved,
@@ -525,8 +530,10 @@ MO_2024_BALLOTS_VS_PRESIDENT,2024,MO,row,2921500000,TEXAS COUNTY,29215,size,blan
 MO_2024_BALLOTS_VS_PRESIDENT,2024,MO,state_total,,,MO,size,blank,turnout_tot;turnout_ed,
 MS_2024_BALLOTS_VS_PRESIDENT,2024,MS,row,2811300000,PIKE COUNTY,28113,size,blank,turnout_tot;turnout_ed,
 ND_2020_BALLOTS_VS_PRESIDENT,2020,ND,row,3808500000,SIOUX COUNTY,38085,size,blank,turnout_tot;turnout_ed;turnout_ev,
-NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3400100000,ATLANTIC COUNTY,34001,size,blank,turnout_tot;turnout_uocava;turnout_prov;turnout_allmail,
-NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3402900000,OCEAN COUNTY,34029,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_prov;turnout_allmail,
+NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3400100000,ATLANTIC COUNTY,34001,size,set,turnout_tot,143474
+NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3400100000,ATLANTIC COUNTY,34001,size,blank,turnout_uocava;turnout_prov;turnout_allmail,
+NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3402900000,OCEAN COUNTY,34029,size,set,turnout_tot,346059
+NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,row,3402900000,OCEAN COUNTY,34029,size,blank,turnout_ed;turnout_uocava;turnout_prov;turnout_allmail,
 NJ_2020_BALLOTS_VS_PRESIDENT,2020,NJ,state_total,,,NJ,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_prov;turnout_allmail,
 NY_2020_BALLOTS_VS_PRESIDENT,2020,NY,row,3604100000,HAMILTON COUNTY,36041,size,blank,turnout_tot;turnout_ed,
 NY_2020_BALLOTS_VS_PRESIDENT,2020,NY,row,3604300000,HERKIMER COUNTY,36043,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
@@ -1080,7 +1087,6 @@ ME_2004_ALL_VOTERS_ON_ELECTION_DAY,2004,ME,county_total,,,23029,size,blank,turno
 ME_2004_ALL_VOTERS_ON_ELECTION_DAY,2004,ME,county_total,,,23031,size,blank,turnout_ed,
 ME_2004_ALL_VOTERS_ON_ELECTION_DAY,2004,ME,state_total,,,ME,size,blank,turnout_ed,
 ME_2004_MAIL_ZERO_UNLIKE_OTHER_YEARS,2004,ME,row,2300379865,WALLAGRASS,2300379865,size,blank,mail_trans_tot;mail_ret,
-NE_2012_BALLOTS_COPY_REGIST,2012,NE,row,3103100000,CHERRY COUNTY,31031,size,blank,turnout_tot;turnout_ed;turnout_allmail,
 NE_2012_BALLOTS_COPY_REGIST,2012,NE,state_total,,,NE,size,blank,turnout_allmail,
 NY_2016_REGIST_COPIES_BALLOTS,2016,NY,row,3605900000,NASSAU COUNTY,36059,size,blank,regist_tot;regist_actv,
 OH_2004_BALLOTS_COPY_REGIST,2004,OH,row,3907900000,JACKSON COUNTY,39079,size,blank,turnout_tot;turnout_ed,
@@ -2039,15 +2045,12 @@ FL_2008_BALLOTS_FAR_FROM_VOTES,2008,FL,row,1207900000,MADISON COUNTY,12079,size,
 FL_2008_BALLOTS_FAR_FROM_VOTES,2008,FL,row,1211300000,SANTA ROSA COUNTY,12113,size,blank,turnout_tot;turnout_ed;turnout_ev,
 IL_2008_BALLOTS_FAR_FROM_VOTES,2008,IL,row,1702700000,CLINTON COUNTY,17027,size,blank,turnout_tot;turnout_ed;turnout_ev,
 IL_2008_BALLOTS_FAR_FROM_VOTES,2008,IL,row,1715300000,PULASKI COUNTY,17153,size,blank,turnout_tot;turnout_ed;turnout_ev,
-IN_2008_BALLOTS_FAR_FROM_VOTES,2008,IN,row,1801900000,CLARK COUNTY,18019,size,blank,turnout_tot;turnout_ed;turnout_mail,
-IN_2008_BALLOTS_FAR_FROM_VOTES,2008,IN,row,1804700000,FRANKLIN COUNTY,18047,size,blank,turnout_tot;turnout_ed;turnout_mail,
 KS_2008_BALLOTS_FAR_FROM_VOTES,2008,KS,row,2003100000,COFFEY COUNTY,20031,size,blank,turnout_tot,
 KS_2008_BALLOTS_FAR_FROM_VOTES,2008,KS,row,2008300000,HODGEMAN COUNTY,20083,size,blank,turnout_tot;turnout_ed,
 KS_2008_BALLOTS_FAR_FROM_VOTES,2008,KS,row,2013500000,NESS COUNTY,20135,size,blank,turnout_tot;turnout_ed;turnout_uocava,
 KS_2008_BALLOTS_FAR_FROM_VOTES,2008,KS,row,2015900000,RICE COUNTY,20159,size,blank,turnout_tot,
 KY_2008_BALLOTS_FAR_FROM_VOTES,2008,KY,row,2108500000,GRAYSON COUNTY,21085,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
 MS_2008_BALLOTS_FAR_FROM_VOTES,2008,MS,row,2816100000,YALOBUSHA COUNTY,28161,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov,
-NC_2008_BALLOTS_FAR_FROM_VOTES,2008,NC,row,3715700000,ROCKINGHAM COUNTY,37157,size,blank,turnout_tot;turnout_ed;turnout_ev,
 ND_2008_BALLOTS_FAR_FROM_VOTES,2008,ND,row,3801900000,CAVALIER COUNTY,38019,size,blank,turnout_tot;turnout_ed,
 ND_2008_BALLOTS_FAR_FROM_VOTES,2008,ND,row,3803100000,FOSTER COUNTY,38031,size,blank,turnout_tot;turnout_ed,
 ND_2008_BALLOTS_FAR_FROM_VOTES,2008,ND,row,3803700000,GRANT COUNTY,38037,size,blank,turnout_tot;turnout_ed,
@@ -2073,10 +2076,6 @@ MI_2012_BALLOTS_FAR_FROM_VOTES,2012,MI,row,2609500000,LUCE COUNTY,26095,size,bla
 MS_2012_BALLOTS_FAR_FROM_VOTES,2012,MS,row,2800500000,AMITE COUNTY,28005,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
 MS_2012_BALLOTS_FAR_FROM_VOTES,2012,MS,row,2803100000,COVINGTON COUNTY,28031,size,blank,turnout_tot;turnout_ed;turnout_mail,
 MS_2012_BALLOTS_FAR_FROM_VOTES,2012,MS,row,2808900000,MADISON COUNTY,28089,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
-NE_2012_BALLOTS_FAR_FROM_VOTES,2012,NE,row,3106500000,FURNAS COUNTY,31065,size,blank,turnout_tot;turnout_ed,
-NE_2012_BALLOTS_FAR_FROM_VOTES,2012,NE,row,3109300000,HOWARD COUNTY,31093,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_oth,
-NE_2012_BALLOTS_FAR_FROM_VOTES,2012,NE,row,3110700000,KNOX COUNTY,31107,size,blank,turnout_tot;turnout_ed;turnout_mail,
-NE_2012_BALLOTS_FAR_FROM_VOTES,2012,NE,row,3116100000,SHERIDAN COUNTY,31161,size,blank,turnout_tot;turnout_ed,
 NJ_2012_BALLOTS_FAR_FROM_VOTES,2012,NJ,row,3400300000,BERGEN COUNTY,34003,size,blank,turnout_ed;turnout_mail,
 NJ_2012_BALLOTS_FAR_FROM_VOTES,2012,NJ,row,3402900000,OCEAN COUNTY,34029,size,blank,turnout_ed;turnout_uocava;turnout_mail;turnout_prov,
 NJ_2012_BALLOTS_FAR_FROM_VOTES,2012,NJ,state_total,,,NJ,size,blank,turnout_ed;turnout_mail,
@@ -2087,28 +2086,22 @@ SD_2012_BALLOTS_FAR_FROM_VOTES,2012,SD,row,4604900000,FAULK COUNTY,46049,size,bl
 SD_2012_BALLOTS_FAR_FROM_VOTES,2012,SD,state_total,,,SD,size,blank,turnout_ed,
 TN_2012_BALLOTS_FAR_FROM_VOTES,2012,TN,row,4704100000,DEKALB COUNTY,47041,size,blank,turnout_tot;turnout_ed;turnout_ev,
 TN_2012_BALLOTS_FAR_FROM_VOTES,2012,TN,row,4707100000,HARDIN COUNTY,47071,size,blank,turnout_tot;turnout_ed;turnout_ev,
-UT_2012_BALLOTS_FAR_FROM_VOTES,2012,UT,row,4900700000,CARBON COUNTY,49007,size,blank,turnout_tot,
-UT_2012_BALLOTS_FAR_FROM_VOTES,2012,UT,row,4901700000,GARFIELD COUNTY,49017,size,blank,turnout_tot,
+UT_2012_BALLOTS_FAR_FROM_VOTES,2012,UT,row,4900700000,CARBON COUNTY,49007,size,set,turnout_tot,7724
+UT_2012_BALLOTS_FAR_FROM_VOTES,2012,UT,row,4901700000,GARFIELD COUNTY,49017,size,set,turnout_tot,2224
 AR_2016_BALLOTS_FAR_FROM_VOTES,2016,AR,row,0500300000,ASHLEY COUNTY,05003,size,blank,turnout_tot;turnout_ed;turnout_ev,
 AR_2016_BALLOTS_FAR_FROM_VOTES,2016,AR,row,0505900000,HOT SPRING COUNTY,05059,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_prov,
 AR_2016_BALLOTS_FAR_FROM_VOTES,2016,AR,row,0512100000,RANDOLPH COUNTY,05121,size,blank,turnout_tot,
 AZ_2016_BALLOTS_FAR_FROM_VOTES,2016,AZ,row,0402700000,YUMA COUNTY,04027,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 CO_2016_BALLOTS_FAR_FROM_VOTES,2016,CO,row,0809300000,PARK COUNTY,08093,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_allmail,
 GA_2016_BALLOTS_FAR_FROM_VOTES,2016,GA,row,1319700000,MARION COUNTY,13197,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
-ID_2016_BALLOTS_FAR_FROM_VOTES,2016,ID,row,1603300000,CLARK COUNTY,16033,size,blank,turnout_tot;turnout_ed,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1703700000,DE KALB COUNTY,17037,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1704700000,EDWARDS COUNTY,17047,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1712700000,MASSAC COUNTY,17127,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1714900000,PIKE COUNTY,17149,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1716900000,SCHUYLER COUNTY,17169,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 IL_2016_BALLOTS_FAR_FROM_VOTES,2016,IL,row,1717500000,STARK COUNTY,17175,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
-IN_2016_BALLOTS_FAR_FROM_VOTES,2016,IN,row,1802300000,CLINTON COUNTY,18023,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
-IN_2016_BALLOTS_FAR_FROM_VOTES,2016,IN,row,1802900000,DEARBORN COUNTY,18029,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail,
 MS_2016_BALLOTS_FAR_FROM_VOTES,2016,MS,row,2806300000,JEFFERSON COUNTY,28063,size,blank,turnout_tot;turnout_ed;turnout_uocava,
 MS_2016_BALLOTS_FAR_FROM_VOTES,2016,MS,row,2806500000,JEFFERSON DAVIS COUNTY,28065,size,blank,turnout_tot;turnout_ed;turnout_uocava,
-NE_2016_BALLOTS_FAR_FROM_VOTES,2016,NE,row,3105300000,DODGE COUNTY,31053,size,blank,turnout_tot;turnout_ed;turnout_uocava,
-NE_2016_BALLOTS_FAR_FROM_VOTES,2016,NE,row,3110300000,KEYA PAHA COUNTY,31103,size,blank,turnout_tot;turnout_ed;turnout_mail,
-NE_2016_BALLOTS_FAR_FROM_VOTES,2016,NE,row,3117500000,VALLEY COUNTY,31175,size,blank,turnout_tot;turnout_ed;turnout_mail,
 SD_2016_BALLOTS_FAR_FROM_VOTES,2016,SD,row,4602300000,CHARLES MIX COUNTY,46023,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_allmail;turnout_ev,
 SD_2016_BALLOTS_FAR_FROM_VOTES,2016,SD,state_total,,,SD,size,blank,turnout_allmail,
 TX_2016_BALLOTS_FAR_FROM_VOTES,2016,TX,row,4819700000,HARDEMAN COUNTY,48197,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev;turnout_allmail,
@@ -2120,7 +2113,8 @@ TX_2016_BALLOTS_FAR_FROM_VOTES,2016,TX,row,4849500000,WINKLER COUNTY,48495,size,
 TX_2016_BALLOTS_FAR_FROM_VOTES,2016,TX,row,4850100000,YOAKUM COUNTY,48501,size,blank,turnout_tot;turnout_ed;turnout_allmail;turnout_ev,
 TX_2016_BALLOTS_FAR_FROM_VOTES,2016,TX,row,4850700000,ZAVALA COUNTY,48507,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_allmail,
 VA_2016_BALLOTS_FAR_FROM_VOTES,2016,VA,row,5117300000,SMYTH COUNTY,51173,size,blank,turnout_tot;turnout_ed;turnout_prov,
-AL_2020_BALLOTS_FAR_FROM_VOTES,2020,AL,row,0107100000,JACKSON COUNTY,01071,size,blank,turnout_tot;turnout_ed;turnout_mail,
+AL_2020_BALLOTS_FAR_FROM_VOTES,2020,AL,row,0107100000,JACKSON COUNTY,01071,size,set,turnout_tot,23805
+AL_2020_BALLOTS_FAR_FROM_VOTES,2020,AL,row,0107100000,JACKSON COUNTY,01071,size,blank,turnout_ed;turnout_mail,
 AR_2020_BALLOTS_FAR_FROM_VOTES,2020,AR,row,0509300000,MISSISSIPPI COUNTY,05093,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_oth,
 CA_2020_BALLOTS_FAR_FROM_VOTES,2020,CA,row,0608900000,SHASTA COUNTY,06089,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev;turnout_allmail,
 IL_2020_BALLOTS_FAR_FROM_VOTES,2020,IL,row,1700700000,BOONE COUNTY,17007,size,blank,turnout_tot;turnout_ed;turnout_ev,
@@ -2171,10 +2165,10 @@ TX_2020_BALLOTS_FAR_FROM_VOTES,2020,TX,row,4842300000,SMITH COUNTY,48423,size,bl
 TX_2020_BALLOTS_FAR_FROM_VOTES,2020,TX,row,4843700000,SWISHER COUNTY,48437,size,blank,turnout_tot;turnout_ed;turnout_ev,
 TX_2020_BALLOTS_FAR_FROM_VOTES,2020,TX,row,4850500000,ZAPATA COUNTY,48505,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 TX_2020_BALLOTS_FAR_FROM_VOTES,2020,TX,row,4850700000,ZAVALA COUNTY,48507,size,blank,turnout_tot;turnout_ed;turnout_ev,
-UT_2020_BALLOTS_FAR_FROM_VOTES,2020,UT,row,4900500000,CACHE COUNTY,49005,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_allmail,
+UT_2020_BALLOTS_FAR_FROM_VOTES,2020,UT,row,4900500000,CACHE COUNTY,49005,size,set,turnout_tot,58905
+UT_2020_BALLOTS_FAR_FROM_VOTES,2020,UT,row,4900500000,CACHE COUNTY,49005,size,blank,turnout_ed;turnout_uocava;turnout_mail;turnout_allmail,
 AZ_2024_BALLOTS_FAR_FROM_VOTES,2024,AZ,row,0401900000,PIMA COUNTY,04019,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 AZ_2024_BALLOTS_FAR_FROM_VOTES,2024,AZ,state_total,,,AZ,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
-IN_2024_BALLOTS_FAR_FROM_VOTES,2024,IN,row,1801300000,BROWN COUNTY,18013,size,blank,turnout_tot;turnout_ed;turnout_ev,
 MI_2024_BALLOTS_FAR_FROM_VOTES,2024,MI,row,2613700000,OTSEGO COUNTY,26137,size,blank,turnout_tot;turnout_ed;turnout_ev,
 MI_2024_NO_FORMS_FROM_A_SOURCE,2024,MI,row,2600500000,ALLEGAN COUNTY,26005,size,blank,regtot_stagncy,
 MI_2024_NO_FORMS_FROM_A_SOURCE,2024,MI,row,2601700000,BAY COUNTY,26017,size,blank,regtot_nvra,
@@ -2705,8 +2699,6 @@ IL_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,IL,row,1704300000,DU PAGE COUNTY,17043,
 IL_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,IL,row,1711100000,MCHENRY COUNTY,17111,size,blank,turnout_tot;turnout_ed;turnout_ev,
 IL_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,IL,state_total,,,IL,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
 TX_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,TX,row,4818500000,GRIMES COUNTY,48185,size,blank,turnout_tot;turnout_ed;turnout_ev,
-ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1601500000,BOISE COUNTY,16015,size,blank,turnout_tot;turnout_ed;turnout_ev,
-ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1607100000,ONEIDA COUNTY,16071,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_allmail,
 NY_2022_BALLOTS_DO_NOT_FIT_MIDTERMS,2022,NY,row,3609100000,SARATOGA COUNTY,36091,size,blank,turnout_tot;turnout_ed;turnout_ev,
 AR_2022_BALLOTS_DO_NOT_FIT_MIDTERMS,2022,AR,row,0510700000,PHILLIPS COUNTY,05107,size,blank,turnout_tot;turnout_ed;turnout_ev,
 AR_2022_BALLOTS_DO_NOT_FIT_MIDTERMS,2022,AR,row,0512700000,SCOTT COUNTY,05127,size,blank,turnout_tot;turnout_ed;turnout_ev,
@@ -2720,8 +2712,10 @@ PA_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,PA,row,4205700000,FULTON COUNTY,42057,s
 TX_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,TX,row,4837100000,PECOS COUNTY,48371,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev,
 TX_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,TX,row,4846700000,VAN ZANDT COUNTY,48467,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_allmail;turnout_prov,
 TX_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,TX,row,4838700000,RED RIVER COUNTY,48387,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4905300000,WASHINGTON COUNTY,49053,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
-UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4900700000,CARBON COUNTY,49007,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4905300000,WASHINGTON COUNTY,49053,size,set,turnout_tot,30795
+UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4905300000,WASHINGTON COUNTY,49053,size,blank,turnout_ed;turnout_mail;turnout_prov;turnout_ev;turnout_allmail,
+UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4900700000,CARBON COUNTY,49007,size,set,turnout_tot,5896
+UT_2014_BALLOTS_DO_NOT_FIT_MIDTERMS,2014,UT,row,4900700000,CARBON COUNTY,49007,size,blank,turnout_ed;turnout_mail;turnout_ev;turnout_allmail,
 CA_2006_BALLOTS_DO_NOT_FIT_MIDTERMS,2006,CA,row,0605500000,NAPA COUNTY,06055,size,blank,turnout_tot;turnout_ed;turnout_prov,
 CA_2006_BALLOTS_DO_NOT_FIT_MIDTERMS,2006,CA,row,0605700000,NEVADA COUNTY,06057,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 CA_2006_BALLOTS_DO_NOT_FIT_MIDTERMS,2006,CA,row,0609500000,SOLANO COUNTY,06095,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov,
@@ -2745,8 +2739,6 @@ TX_2018_BALLOTS_LEFT_BLANK,2018,TX,state_total,,,TX,size,blank,turnout_*,
 KS_2022_BALLOTS_LEFT_BLANK,2022,KS,state_total,,,KS,size,blank,turnout_*,
 AR_2024_BALLOTS_LEFT_BLANK,2024,AR,state_total,,,AR,size,blank,turnout_*,
 UT_2024_BALLOTS_LEFT_BLANK,2024,UT,state_total,,,UT,size,blank,turnout_*,
-IN_2006_BALLOTS_TOTAL_TOO_LOW,2006,IN,state_total,,,IN,size,blank,turnout_*,
-MN_2006_BALLOTS_TOTAL_TOO_LOW,2006,MN,state_total,,,MN,size,blank,turnout_*,
 CA_2018_MAIL_REJECTED_NOT_VOTES,2018,CA,row,0600900000,CALAVERAS COUNTY,06009,size,blank,mail_rej_oth2;mail_rej_oth4,
 CA_2018_MAIL_REJECTED_NOT_VOTES,2018,CA,row,0601700000,EL DORADO COUNTY,06017,size,blank,mail_rej_oth2;mail_rej_oth4;mail_rej_oth1,
 CA_2018_MAIL_REJECTED_NOT_VOTES,2018,CA,row,0601900000,FRESNO COUNTY,06019,size,blank,mail_rej_oth2;mail_rej_oth4,
@@ -5386,7 +5378,6 @@ AR_2022_LOCAL_REGIST_DOES_NOT_FIT,2022,AR,row,0513700000,STONE COUNTY,05137,size
 IL_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,IL,row,1700700000,BOONE COUNTY,17007,size,blank,regist_tot;regist_actv;regist_inctv,
 IL_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,IL,row,1702100000,CHRISTIAN COUNTY,17021,size,blank,regist_tot,
 IL_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,IL,row,1710700000,LOGAN COUNTY,17107,size,blank,regist_tot;regist_actv,
-IN_2010_LOCAL_REGIST_DOES_NOT_FIT,2010,IN,row,1814300000,SCOTT COUNTY,18143,size,blank,regist_tot;regist_actv;regist_inctv,
 MS_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,MS,row,2806300000,JEFFERSON COUNTY,28063,size,blank,regist_tot;regist_actv;regist_inctv,
 MS_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,MS,row,2806500000,JEFFERSON DAVIS COUNTY,28065,size,blank,regist_tot;regist_actv,
 OH_2024_LOCAL_REGIST_DOES_NOT_FIT,2024,OH,row,3915700000,TUSCARAWAS COUNTY,39157,size,blank,regist_tot;regist_actv;regist_inctv,
@@ -5444,38 +5435,103 @@ CT_2010_SHARON_MAIL_TOO_HIGH,2010,CT,county_total,,,09160,size,blank,mail_count;
 CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,row,0900982870,WEST HAVEN TOWN,0900982870,size,set,turnout_tot,23123
 CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,row,0900982870,WEST HAVEN TOWN,0900982870,size,blank,turnout_ed,
 CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,county_total,,,09170,size,blank,turnout_ed,
-CT_2022_VOTERS_TRADED,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,size,blank,regist_tot;regist_actv;regist_inctv,
-CT_2022_VOTERS_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,regist_tot;regist_actv;regist_inctv,
-CT_2022_VOTERS_TRADED,2022,CT,county_total,,,09180,size,blank,regist_actv;regist_inctv;regist_tot,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,size,blank,sdr_tot;sdr_ed,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,sdr_tot;sdr_ed;turnout_oth,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,sdr_tot;sdr_ed;turnout_oth,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09110,size,blank,sdr_ed;sdr_tot,
-CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09180,size,blank,sdr_ed;sdr_tot,
-CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
-CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
-CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,county_total,,,09110,size,blank,sdr_ed;sdr_noed;sdr_tot,
+CT_2022_VOTERS_TRADED,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,rows,blank,regist_tot;regist_actv;regist_inctv,
+CT_2022_VOTERS_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,regist_tot;regist_actv;regist_inctv,
+CT_2022_VOTERS_TRADED,2022,CT,county_total,,,09180,rows,blank,regist_actv;regist_inctv;regist_tot,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,rows,blank,sdr_tot;sdr_ed,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,sdr_tot;sdr_ed;turnout_oth,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,sdr_tot;sdr_ed;turnout_oth,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09110,rows,blank,sdr_ed;sdr_tot,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09180,rows,blank,sdr_ed;sdr_tot,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,county_total,,,09110,rows,blank,sdr_ed;sdr_noed;sdr_tot,
 CT_2024_NO_SAME_DAY_VOTERS,2024,CT,row,0901521860,EASTFORD TOWN,0901521860,size,blank,sdr_tot;sdr_ed;regnew_polls;regtot_polls,
 CT_2024_NO_SAME_DAY_VOTERS,2024,CT,row,0900958300,OXFORD TOWN,0900958300,size,blank,sdr_tot;sdr_ed;regnew_polls;regtot_polls,
 CT_2024_REJECTED_ARE_NOT_COUNTED,2024,CT,row,0900901220,ANSONIA TOWN,0900901220,size,set,mail_rej_tot,13
 CT_2024_REJECTED_ARE_NOT_COUNTED,2024,CT,row,0900344700,MANCHESTER TOWN,0900344700,size,set,mail_rej_tot,33
-CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1,
-CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1,
-CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1,
-CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1,
-CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1;bmd_count1,
-CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1;bmd_count1,
-CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1;bmd_count1,
-CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1;bmd_count1,
-CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
-CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
-CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,county_total,,,09160,size,blank,precinct_tot;pollplace_ed_tot,
-CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
-CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
-CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,county_total,,,09160,size,blank,precinct_tot;pollplace_tot,
-CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;bmd_count1,
-CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;bmd_count1,
-CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,county_total,,,09160,size,blank,precinct_tot,
+CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,scanner_count1,
+CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,scanner_count1,
+CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,scanner_count1,
+CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,scanner_count1,
+CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,scanner_count1;bmd_count1,
+CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,scanner_count1;bmd_count1,
+CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,rows,blank,scanner_count1;bmd_count1,
+CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,rows,blank,scanner_count1;bmd_count1,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900532290,GOSHEN TOWN,0900532290,rows,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900332640,GRANBY TOWN,0900332640,rows,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,county_total,,,09160,rows,blank,precinct_tot;pollplace_ed_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900532290,GOSHEN TOWN,0900532290,rows,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900332640,GRANBY TOWN,0900332640,rows,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,county_total,,,09160,rows,blank,precinct_tot;pollplace_tot,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900532290,GOSHEN TOWN,0900532290,rows,blank,precinct_tot;scanner_count1;bmd_count1,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900332640,GRANBY TOWN,0900332640,rows,blank,precinct_tot;scanner_count1;bmd_count1,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,county_total,,,09160,rows,blank,precinct_tot,
+RI_2020_BALLOTS_TRADED,2020,RI,row,4400378440,WEST WARWICK TOWN,4400378440,rows,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+RI_2020_BALLOTS_TRADED,2020,RI,row,4400977000,WESTERLY TOWN,4400977000,rows,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+RI_2020_BALLOTS_TRADED,2020,RI,county_total,,,44003,rows,blank,turnout_ed;turnout_ev;turnout_mail;turnout_tot,
+RI_2020_BALLOTS_TRADED,2020,RI,county_total,,,44009,rows,blank,turnout_ed;turnout_ev;turnout_mail;turnout_tot,
+RI_2020_REJECTION_REASONS_ON_OTHER_ROWS,2020,RI,row,4400377720,WEST GREENWICH TOWN,4400377720,rows,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
+RI_2020_REJECTION_REASONS_ON_OTHER_ROWS,2020,RI,row,4400378440,WEST WARWICK TOWN,4400378440,rows,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
+RI_2020_REJECTION_REASONS_ON_OTHER_ROWS,2020,RI,row,4400977000,WESTERLY TOWN,4400977000,rows,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
+RI_2020_REJECTION_REASONS_ON_OTHER_ROWS,2020,RI,row,4400549960,NEWPORT CITY,4400549960,rows,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
+RI_2020_REJECTION_REASONS_ON_OTHER_ROWS,2020,RI,row,4400950500,NEW SHOREHAM TOWN,4400950500,rows,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
+TX_2012_PROVISIONAL_VOTERS_TRADED,2012,TX,row,4813900000,ELLIS COUNTY,48139,rows,blank,turnout_prov,
+TX_2012_PROVISIONAL_VOTERS_TRADED,2012,TX,row,4814100000,EL PASO COUNTY,48141,rows,blank,turnout_prov,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000145550,MONKTON,5000145550,size,set,turnout_tot,1177
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000145550,MONKTON,5000145550,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000174650,VERGENNES,5000174650,size,set,turnout_tot,1271
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000174650,VERGENNES,5000174650,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000176075,WALTHAM,5000176075,size,set,turnout_tot,270
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000176075,WALTHAM,5000176075,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000764300,SHELBURNE,5000764300,size,set,turnout_tot,4626
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000764300,SHELBURNE,5000764300,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000766175,SOUTH BURLINGTO,5000766175,size,set,turnout_tot,9934
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5000766175,SOUTH BURLINGTO,5000766175,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001161750,ST. ALBANS TOWN,5001161750,size,set,turnout_tot,3028
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001161750,ST. ALBANS TOWN,5001161750,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001367000,SOUTH HERO,5001367000,size,set,turnout_tot,1120
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001367000,SOUTH HERO,5001367000,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001933775,HOLLAND,5001933775,size,set,turnout_tot,279
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001933775,HOLLAND,5001933775,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001940525,LOWELL,5001940525,size,set,turnout_tot,350
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5001940525,LOWELL,5001940525,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002165275,SHREWSBURY,5002165275,size,set,turnout_tot,586
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002165275,SHREWSBURY,5002165275,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002303175,BARRE CITY,5002303175,size,set,turnout_tot,2841
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002303175,BARRE CITY,5002303175,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002763775,SHARON,5002763775,size,set,turnout_tot,684
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002763775,SHARON,5002763775,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002769550,SPRINGFIELD,5002769550,size,set,turnout_tot,3344
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,row,5002769550,SPRINGFIELD,5002769550,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,county_total,,,50027,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,county_total,,,50019,size,blank,turnout_ed,
+VT_2022_ELECTION_DAY_PARTLY_MISSING,2022,VT,county_total,,,50023,size,blank,turnout_ed,
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5001164600,SHELDON,5001164600,size,set,turnout_tot,707
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5001164600,SHELDON,5001164600,size,blank,turnout_ed,
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5001126500,FLETCHER,5001126500,size,set,turnout_tot,685
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5001126500,FLETCHER,5001126500,size,blank,mail_ret;mail_count;turnout_allmail,
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5000562200,ST. JOHNSBURY,5000562200,size,set,turnout_tot,2668
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,row,5000363550,SHAFTSBURY,5000363550,size,set,turnout_tot,1803
+VT_2022_MORE_BALLOTS_THAN_THE_STATE_COUNTED,2022,VT,county_total,,,50011,size,blank,mail_count;mail_ret;turnout_allmail,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5002303175,BARRE CITY,5002303175,size,set,turnout_tot,3780
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5002303175,BARRE CITY,5002303175,size,blank,turnout_ed,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5002355825,PLAINFIELD,5002355825,size,set,turnout_tot,810
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5002355825,PLAINFIELD,5002355825,size,blank,turnout_ed,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5000908725,BRIGHTON,5000908725,size,set,turnout_tot,655
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5000908725,BRIGHTON,5000908725,size,blank,turnout_ed,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5000304825,BENNINGTON,5000304825,size,set,turnout_tot,7247
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,row,5000304825,BENNINGTON,5000304825,size,blank,turnout_ed,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,county_total,,,50003,size,blank,turnout_ed,
+VT_2024_ELECTION_DAY_PARTLY_MISSING,2024,VT,county_total,,,50023,size,blank,turnout_ed,
+NH_2022_MAIL_VOTERS_COUNTED_TWICE,2022,NH,row,3300378180,WAKEFIELD 00,3300378180,size,blank,turnout_tot;turnout_ed,
+NH_2022_MAIL_VOTERS_COUNTED_TWICE,2022,NH,row,3300526500,FITZWILLIAM 00,3300526500,size,blank,turnout_tot;turnout_ed,
+NH_2022_MAIL_VOTERS_COUNTED_TWICE,2022,NH,row,3300730260,GORHAM 00,3300730260,size,blank,turnout_tot;turnout_ed,
+NH_2022_MAIL_VOTERS_COUNTED_TWICE,2022,NH,row,3300976740,THORNTON 00,3300976740,size,blank,turnout_tot;turnout_ed,
+NH_2022_MAIL_VOTERS_COUNTED_TWICE,2022,NH,county_total,,,33003,size,blank,turnout_ed;turnout_tot,
+NH_2022_FEWER_BALLOTS_THAN_VOTES,2022,NH,row,3301521380,EAST KINGSTON 00,3301521380,size,blank,turnout_tot;turnout_ed,
+NH_2024_FEWER_BALLOTS_THAN_VOTES,2024,NH,row,3301300660,ALLENSTOWN 00,3301300660,size,blank,turnout_tot;turnout_ed,
+NH_2024_FEWER_BALLOTS_THAN_VOTES,2024,NH,row,3300978740,WARREN 00,3300978740,size,blank,turnout_tot;turnout_ed,
 GA_2016_POLL_WORKERS_DO_NOT_FIT,2016,GA,row,1330500000,WAYNE COUNTY,13305,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
 IN_2016_POLL_WORKERS_DO_NOT_FIT,2016,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,pworker_tot,
 NM_2016_POLL_WORKERS_DO_NOT_FIT,2016,NM,row,3500900000,CURRY COUNTY,35009,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
@@ -8381,11 +8437,14 @@ TX_2008_WAYS_OF_VOTING_DO_NOT_FIT,2008,TX,row,4802700000,BELL COUNTY,48027,size,
 TX_2008_WAYS_OF_VOTING_DO_NOT_FIT,2008,TX,row,4830500000,LYNN COUNTY,48305,size,blank,turnout_ed;turnout_ev;turnout_mail,
 IL_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,IL,row,1711100000,MCHENRY COUNTY,17111,size,blank,turnout_ed;turnout_ev;turnout_mail,
 IL_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,IL,state_total,,,IL,size,blank,turnout_ed;turnout_ev;turnout_mail,
+UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4900700000,CARBON COUNTY,49007,size,blank,turnout_ed;turnout_ev;turnout_mail,
+UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4901500000,EMERY COUNTY,49015,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4902900000,MORGAN COUNTY,49029,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4903100000,PIUTE COUNTY,49031,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4903300000,RICH COUNTY,49033,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4903700000,SAN JUAN COUNTY,49037,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4904100000,SEVIER COUNTY,49041,size,blank,turnout_ed;turnout_ev;turnout_mail,
+UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,row,4905100000,WASATCH COUNTY,49051,size,blank,turnout_ed;turnout_ev;turnout_mail,
 UT_2012_WAYS_OF_VOTING_DO_NOT_FIT,2012,UT,state_total,,,UT,size,blank,turnout_ed;turnout_ev;turnout_mail,
 IN_2014_WAYS_OF_VOTING_DO_NOT_FIT,2014,IN,row,1811500000,OHIO COUNTY,18115,size,blank,turnout_ed;turnout_ev;turnout_mail,
 MS_2014_WAYS_OF_VOTING_DO_NOT_FIT,2014,MS,row,2810300000,NOXUBEE COUNTY,28103,size,blank,turnout_ed;turnout_ev;turnout_mail,
@@ -9702,7 +9761,7 @@ IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802100000,CLAY COUNTY,18021,size
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802300000,CLINTON COUNTY,18023,size,blank,mail_count,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802700000,DAVIESS COUNTY,18027,size,blank,mail_count;turnout_mail,
-IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802900000,DEARBORN COUNTY,18029,size,blank,mail_count,
+IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1802900000,DEARBORN COUNTY,18029,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1803100000,DECATUR COUNTY,18031,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1803300000,DEKALB COUNTY,18033,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1803500000,DELAWARE COUNTY,18035,size,blank,mail_count;turnout_mail,
@@ -9765,7 +9824,7 @@ IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1814700000,SPENCER COUNTY,18147,s
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1814900000,STARKE COUNTY,18149,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815100000,STEUBEN COUNTY,18151,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815300000,SULLIVAN COUNTY,18153,size,blank,mail_count;turnout_mail,
-IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815500000,SWITZERLAND COUNTY,18155,size,blank,mail_count,
+IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815500000,SWITZERLAND COUNTY,18155,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815700000,TIPPECANOE COUNTY,18157,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1815900000,TIPTON COUNTY,18159,size,blank,mail_count;turnout_mail,
 IN_2016_MAIL_INCLUDES_EARLY_VOTERS,2016,IN,row,1816100000,UNION COUNTY,18161,size,blank,mail_count;turnout_mail,
@@ -15216,50 +15275,6 @@ IL_2014_ACTIVE_VOTERS_DO_NOT_FIT,2014,IL,row,1709500000,KNOX COUNTY,17095,size,b
 TX_2016_ACTIVE_VOTERS_DO_NOT_FIT,2016,TX,row,4801100000,ARMSTRONG COUNTY,48011,size,blank,regist_actv,
 IN_2006_NOTICES_ABOVE_VOTERS,2006,IN,row,1800100000,ADAMS COUNTY,18001,size,blank,confnotc_nochange,
 IN_2006_NOTICES_ABOVE_VOTERS,2006,IN,state_total,,,IN,size,blank,confnotc_nochange,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1800100000,ADAMS COUNTY,18001,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1800500000,BARTHOLOMEW COUNTY,18005,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1800700000,BENTON COUNTY,18007,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1800900000,BLACKFORD COUNTY,18009,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1801300000,BROWN COUNTY,18013,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1801500000,CARROLL COUNTY,18015,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1801900000,CLARK COUNTY,18019,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1802100000,CLAY COUNTY,18021,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1803100000,DECATUR COUNTY,18031,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1803500000,DELAWARE COUNTY,18035,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1803700000,DUBOIS COUNTY,18037,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1804100000,FAYETTE COUNTY,18041,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1804500000,FOUNTAIN COUNTY,18045,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1804900000,FULTON COUNTY,18049,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1805100000,GIBSON COUNTY,18051,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1805300000,GRANT COUNTY,18053,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1805500000,GREENE COUNTY,18055,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1805900000,HANCOCK COUNTY,18059,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1807300000,JASPER COUNTY,18073,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1807500000,JAY COUNTY,18075,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1807700000,JEFFERSON COUNTY,18077,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1807900000,JENNINGS COUNTY,18079,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1808100000,JOHNSON COUNTY,18081,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1808300000,KNOX COUNTY,18083,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1808700000,LAGRANGE COUNTY,18087,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1809500000,MADISON COUNTY,18095,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1810300000,MIAMI COUNTY,18103,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1811100000,NEWTON COUNTY,18111,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1812100000,PARKE COUNTY,18121,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1812500000,PIKE COUNTY,18125,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1812900000,POSEY COUNTY,18129,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1813100000,PULASKI COUNTY,18131,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1813500000,RANDOLPH COUNTY,18135,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1813700000,RIPLEY COUNTY,18137,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1813900000,RUSH COUNTY,18139,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1814500000,SHELBY COUNTY,18145,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1815100000,STEUBEN COUNTY,18151,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1815900000,TIPTON COUNTY,18159,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1816100000,UNION COUNTY,18161,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1816500000,VERMILLION COUNTY,18165,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1816700000,VIGO COUNTY,18167,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1816900000,WABASH COUNTY,18169,size,blank,turnout_ed,
-IN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,IN,row,1817300000,WARRICK COUNTY,18173,size,blank,turnout_ed,
 TX_2008_NOTICES_ABOVE_VOTERS,2008,TX,row,4815500000,FOARD COUNTY,48155,size,blank,confnotc_unret,
 MD_2016_NOTICES_ABOVE_VOTERS,2016,MD,row,2403900000,SOMERSET COUNTY,24039,size,blank,confnotc_unret,
 TX_2018_NOTICES_ABOVE_VOTERS,2018,TX,row,4825700000,KAUFMAN COUNTY,48257,size,blank,confnotc_unret,
@@ -15272,9 +15287,6 @@ PA_2008_WAYS_OF_VOTING_DO_NOT_ADD_UP,2008,PA,row,4200500000,ARMSTRONG COUNTY,420
 PA_2008_WAYS_OF_VOTING_DO_NOT_ADD_UP,2008,PA,row,4203100000,CLARION COUNTY,42031,size,blank,turnout_ed,
 TX_2008_WAYS_OF_VOTING_DO_NOT_ADD_UP,2008,TX,row,4815700000,FORT BEND COUNTY,48157,size,blank,turnout_ed,
 IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1801700000,CASS COUNTY,18017,size,blank,turnout_ev,
-IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1806700000,HOWARD COUNTY,18067,size,blank,turnout_ed,
-IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1812300000,PERRY COUNTY,18123,size,blank,turnout_ed,
-IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1812700000,PORTER COUNTY,18127,size,blank,turnout_ed,
 IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1815700000,TIPPECANOE COUNTY,18157,size,blank,turnout_ev,
 IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,row,1817700000,WAYNE COUNTY,18177,size,blank,turnout_ev,
 IN_2010_WAYS_OF_VOTING_DO_NOT_ADD_UP,2010,IN,state_total,,,IN,size,blank,turnout_ev,
@@ -15683,9 +15695,9 @@ MT_2016_FERGUS_COPIED,2016,MT,row,3002700000,FERGUS COUNTY,30027,rows,blank,conf
 NE_2010_GARDEN_GARFIELD_COPIED,2010,NE,row,3106900000,GARDEN COUNTY,31069,rows,blank,confnotc_*;remov_*,
 NE_2010_GARDEN_GARFIELD_COPIED,2010,NE,row,3107100000,GARFIELD COUNTY,31071,rows,blank,confnotc_*;remov_*,
 VT_2008_PANTON_COPIED,2008,VT,row,5000153950,PANTON,5000153950,rows,blank,reg_*;regtot_*;regnew_*;confnotc_*;remov_*,
-VT_2008_PANTON_COPIED,2008,VT,county_total,,,50001,rows,blank,regnew_dmv;regnew_drives;regnew_inpers;regnew_mail;regnew_nvra;reg_tot;regtot_dmv;regtot_inpers;regtot_mail;regtot_nvra,
+VT_2008_PANTON_COPIED,2008,VT,county_total,,,50001,rows,blank,confnotc_invalid;confnotc_tot;confnotc_unret;regnew_dmv;regnew_drives;regnew_inpers;regnew_mail;regnew_nvra;reg_tot;regtot_dmv;regtot_inpers;regtot_mail;regtot_nvra;remov_death;remov_moved;remov_novote,
 IL_2016_PEORIA_COUNTY_COPIED,2016,IL,row,1714300000,PEORIA COUNTY,17143,rows,blank,regist_*;sdr_*;reg_*;regtot_*;regnew_*;regdup_*;regrej_*;confnotc_*;remov_*;turnout_*;mail_*;prov_*;pworker_*;precinct_*;pollplace_*;trans_tot;retrn_*;count_*;rej_*,
-IL_2016_PEORIA_COUNTY_COPIED,2016,IL,county_total,,,17143,rows,blank,regist_inctv,
+IL_2016_PEORIA_COUNTY_COPIED,2016,IL,county_total,,,17143,rows,blank,mail_count;mail_rej_tot;mail_ret;mail_trans_tot;pollplace_ev_eo;pollplace_ev_noneo;pollplace_ev_tot;pollplace_tot;precinct_tot;pworker_tot;reg_dup;reg_injurischng;reg_tot;reg_valid;regist_inctv;regtot_dmv;regtot_inpers;regtot_mail;regtot_nonnvra;regtot_nvra;regtot_online;remov_death;remov_moved;remov_oth1;remov_tot;retrn_tot;retrn_us;sdr_tot,
 IL_2006_CUMBERLAND_COPIED,2006,IL,row,1703500000,CUMBERLAND COUNTY,17035,rows,blank,turnout_*,
 SD_2006_MELLETTE_COPIED,2006,SD,row,4609500000,MELLETTE COUNTY,46095,rows,blank,reg_*;regtot_*;regnew_*;confnotc_*;remov_*;pworker_tot,
 SD_2018_POTTER_COPIED,2018,SD,row,4610700000,POTTER COUNTY,46107,rows,blank,regist_*,
@@ -15697,6 +15709,7 @@ FL_2016_SUWANNEE_OLD_NOTICES,2016,FL,row,1212100000,SUWANNEE COUNTY,12121,rows,b
 MT_2014_BROADWATER_OLD_NOTICES,2014,MT,row,3000700000,BROADWATER COUNTY,30007,rows,blank,confnotc_*,
 MT_2012_DEER_LODGE_OLD_NOTICES,2012,MT,row,3002300000,DEER LODGE COUNTY,30023,rows,blank,confnotc_*,
 VT_2014_HARDWICK_OLD_NOTICES,2014,VT,row,5000531825,HARDWICK,5000531825,rows,blank,confnotc_*,
+VT_2014_HARDWICK_OLD_NOTICES,2014,VT,county_total,,,50005,rows,blank,confnotc_invalid;confnotc_nochange;confnotc_tot;confnotc_udeliv;confnotc_unret,
 KS_2004_FEWER_BALLOTS_THAN_VOTES,2004,KS,row,2000700000,BARBER COUNTY,20007,size,blank,turnout_tot,
 KS_2004_FEWER_BALLOTS_THAN_VOTES,2004,KS,row,2002300000,CHEYENNE COUNTY,20023,size,blank,turnout_tot,
 KS_2004_FEWER_BALLOTS_THAN_VOTES,2004,KS,row,2009500000,KINGMAN COUNTY,20095,size,blank,turnout_tot,
@@ -15721,11 +15734,11 @@ MS_2012_FEWER_BALLOTS_THAN_VOTES,2012,MS,row,2812700000,SIMPSON COUNTY,28127,siz
 MS_2012_FEWER_BALLOTS_THAN_VOTES,2012,MS,row,2813700000,TATE COUNTY,28137,size,blank,turnout_tot,
 MS_2012_FEWER_BALLOTS_THAN_VOTES,2012,MS,row,2814900000,WARREN COUNTY,28149,size,blank,turnout_tot,
 MS_2012_FEWER_BALLOTS_THAN_VOTES,2012,MS,row,2815900000,WINSTON COUNTY,28159,size,blank,turnout_tot,
-UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4900300000,BOX ELDER COUNTY,49003,size,blank,turnout_tot,
-UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4902100000,IRON COUNTY,49021,size,blank,turnout_tot,
-UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4902500000,KANE COUNTY,49025,size,blank,turnout_tot,
-UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4903900000,SANPETE COUNTY,49039,size,blank,turnout_tot,
-UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4904500000,TOOELE COUNTY,49045,size,blank,turnout_tot,
+UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4900300000,BOX ELDER COUNTY,49003,size,set,turnout_tot,19525
+UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4902100000,IRON COUNTY,49021,size,set,turnout_tot,16932
+UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4902500000,KANE COUNTY,49025,size,set,turnout_tot,3448
+UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4903900000,SANPETE COUNTY,49039,size,set,turnout_tot,9655
+UT_2012_FEWER_BALLOTS_THAN_VOTES,2012,UT,row,4904500000,TOOELE COUNTY,49045,size,set,turnout_tot,19387
 AR_2016_FEWER_BALLOTS_THAN_VOTES,2016,AR,row,0512700000,SCOTT COUNTY,05127,size,blank,turnout_tot,
 IL_2016_FEWER_BALLOTS_THAN_VOTES,2016,IL,row,1701900000,CHAMPAIGN COUNTY,17019,size,blank,turnout_tot,
 IL_2016_FEWER_BALLOTS_THAN_VOTES,2016,IL,row,1707700000,JACKSON COUNTY,17077,size,blank,turnout_tot,
@@ -15740,8 +15753,8 @@ SC_2004_MORE_BALLOTS_THAN_VOTES,2004,SC,row,4507500000,ORANGEBURG COUNTY,45075,s
 TX_2004_MORE_BALLOTS_THAN_VOTES,2004,TX,row,4821700000,HILL COUNTY,48217,size,blank,turnout_tot,
 IL_2012_MORE_BALLOTS_THAN_VOTES,2012,IL,row,1703700000,DE KALB COUNTY,17037,size,blank,turnout_tot,
 IL_2012_MORE_BALLOTS_THAN_VOTES,2012,IL,row,1707900000,JASPER COUNTY,17079,size,blank,turnout_tot,
-UT_2012_MORE_BALLOTS_THAN_VOTES,2012,UT,row,4901500000,EMERY COUNTY,49015,size,blank,turnout_tot,
-UT_2012_MORE_BALLOTS_THAN_VOTES,2012,UT,row,4905100000,WASATCH COUNTY,49051,size,blank,turnout_tot,
+UT_2012_MORE_BALLOTS_THAN_VOTES,2012,UT,row,4901500000,EMERY COUNTY,49015,size,set,turnout_tot,4543
+UT_2012_MORE_BALLOTS_THAN_VOTES,2012,UT,row,4905100000,WASATCH COUNTY,49051,size,set,turnout_tot,9722
 UT_2012_MAIL_ZERO_UNLIKE_OTHER_YEARS,2012,UT,row,4905500000,WAYNE COUNTY,49055,size,blank,mail_ret;mail_count,
 DC_2008_BALLOTS_DIGIT_WRONG,2008,DC,row,1100100000,DISTRICT OF COLUMBIA,11001,size,blank,turnout_tot,
 HI_2006_HONOLULU_BALLOTS_TOO_HIGH,2006,HI,row,1500300000,HONOLULU COUNTY,15003,size,blank,turnout_tot;turnout_ed,
@@ -15760,7 +15773,6 @@ IL_2018_ROCK_ISLAND_OLD_YEAR,2018,IL,row,1716100000,ROCK ISLAND COUNTY,17161,row
 OK_2012_PUSHMATAHA_OLD_YEAR,2012,OK,row,4012700000,PUSHMATAHA COUNTY,40127,rows,blank,regist_*,
 SD_2024_BUFFALO_OLD_YEAR,2024,SD,row,4601700000,BUFFALO COUNTY,46017,rows,blank,regist_*,
 MA_2016_PETERSHAM_OLD_YEAR,2016,MA,row,2502753120,PETERSHAM TOWN,2502753120,rows,blank,regist_*,
-NC_2008_BALLOTS_BELOW_VOTES,2008,NC,row,3704900000,CRAVEN COUNTY,37049,size,blank,turnout_tot,
 GA_2012_BALLOTS_BELOW_VOTES,2012,GA,row,1324300000,RANDOLPH COUNTY,13243,size,blank,turnout_tot,
 KY_2012_BALLOTS_BELOW_VOTES,2012,KY,row,2119700000,POWELL COUNTY,21197,size,blank,turnout_tot,
 MS_2012_BALLOTS_BELOW_VOTES,2012,MS,row,2802900000,COPIAH COUNTY,28029,size,blank,turnout_tot,
@@ -15770,20 +15782,15 @@ MS_2012_BALLOTS_BELOW_VOTES,2012,MS,row,2812900000,SMITH COUNTY,28129,size,blank
 IL_2016_BALLOTS_BELOW_VOTES,2016,IL,row,1702900000,COLES COUNTY,17029,size,blank,turnout_tot,
 IL_2016_BALLOTS_BELOW_VOTES,2016,IL,row,1719300000,WHITE COUNTY,17193,size,blank,turnout_tot,
 VA_2016_BALLOTS_BELOW_VOTES,2016,VA,row,5117700000,SPOTSYLVANIA COUNTY,51177,size,blank,turnout_tot,
-ID_2004_BALLOTS_ABOVE_VOTES,2004,ID,row,1600300000,ADAMS COUNTY,16003,size,blank,turnout_tot,
 KS_2004_BALLOTS_ABOVE_VOTES,2004,KS,row,2014100000,OSBORNE COUNTY,20141,size,blank,turnout_tot,
 MS_2004_BALLOTS_ABOVE_VOTES,2004,MS,row,2802900000,COPIAH COUNTY,28029,size,blank,turnout_tot,
 MS_2004_BALLOTS_ABOVE_VOTES,2004,MS,row,2806300000,JEFFERSON COUNTY,28063,size,blank,turnout_tot,
 MS_2004_BALLOTS_ABOVE_VOTES,2004,MS,row,2811900000,QUITMAN COUNTY,28119,size,blank,turnout_tot,
 MO_2004_BALLOTS_ABOVE_VOTES,2004,MO,row,2922700000,WORTH COUNTY,29227,size,blank,turnout_tot,
-NE_2004_BALLOTS_ABOVE_VOTES,2004,NE,row,3115500000,SAUNDERS COUNTY,31155,size,blank,turnout_tot,
-NC_2004_BALLOTS_ABOVE_VOTES,2004,NC,row,3702300000,BURKE COUNTY,37023,size,blank,turnout_tot,
-NC_2004_BALLOTS_ABOVE_VOTES,2004,NC,row,3703100000,CARTERET COUNTY,37031,size,blank,turnout_tot,
 TX_2004_BALLOTS_ABOVE_VOTES,2004,TX,row,4802300000,BAYLOR COUNTY,48023,size,blank,turnout_tot,
 TX_2004_BALLOTS_ABOVE_VOTES,2004,TX,row,4807500000,CHILDRESS COUNTY,48075,size,blank,turnout_tot,
 TX_2008_BALLOTS_ABOVE_VOTES,2008,TX,row,4802500000,BEE COUNTY,48025,size,blank,turnout_tot,
 MS_2012_BALLOTS_ABOVE_VOTES,2012,MS,row,2814700000,WALTHALL COUNTY,28147,size,blank,turnout_tot,
-IN_2016_BALLOTS_ABOVE_VOTES,2016,IN,row,1812900000,POSEY COUNTY,18129,size,blank,turnout_tot,
 TX_2016_BALLOTS_ABOVE_VOTES,2016,TX,row,4816300000,FRIO COUNTY,48163,size,blank,turnout_tot,
 TX_2016_BALLOTS_ABOVE_VOTES,2016,TX,row,4820700000,HASKELL COUNTY,48207,size,blank,turnout_tot,
 IN_2004_ABSENTEE_BALLOTS_COUNTED_TWICE,2004,IN,row,1807100000,JACKSON COUNTY,18071,size,blank,turnout_tot;turnout_ed,
@@ -15800,6 +15807,8 @@ IL_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,IL,row,1717500000,STARK COUNTY,17175
 VA_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,VA,row,5107100000,GILES COUNTY,51071,size,blank,turnout_tot;turnout_ed,
 VA_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,VA,row,5119700000,WYTHE COUNTY,51197,size,blank,turnout_tot;turnout_ed,
 NE_2016_ABSENTEE_BALLOTS_COUNTED_TWICE,2016,NE,row,3115100000,SALINE COUNTY,31151,size,blank,turnout_tot;turnout_ed,
+NE_2016_ABSENTEE_BALLOTS_COUNTED_TWICE,2016,NE,row,3105300000,DODGE COUNTY,31053,size,blank,turnout_tot;turnout_ed,
+NE_2016_ABSENTEE_BALLOTS_COUNTED_TWICE,2016,NE,row,3117500000,VALLEY COUNTY,31175,size,blank,turnout_tot;turnout_ed,
 VA_2016_ABSENTEE_BALLOTS_COUNTED_TWICE,2016,VA,row,5108100000,GREENSVILLE COUNTY,51081,size,blank,turnout_tot;turnout_ed,
 IL_2004_VERMILION_INCLUDES_DANVILLE,2004,IL,row,1718300000,VERMILION COUNTY,17183,size,blank,turnout_tot,
 WI_2012_SUPERIOR_BALLOTS_TOO_LOW,2012,WI,row,78650,CITY OF SUPERIOR - DOUGLAS COUNTY,WI_78650,size,blank,turnout_tot,
@@ -17390,6 +17399,8 @@ IL_2010_REJECTED_FORMS_TRADED,2010,IL,row,1728326000,GALESBURG CITY,1728326000,r
 IL_2010_REJECTED_FORMS_TRADED,2010,IL,row,1765000000,ROCKFORD CITY,1765000000,rows,blank,reg_rej;reg_injurischng,
 IL_2010_REJECTED_FORMS_TRADED,2010,IL,row,,AURORA CITY,IL_BOARD_AURORA,rows,blank,reg_rej;reg_injurischng,
 IL_2010_REJECTED_FORMS_TRADED,2010,IL,row,,PEORIA CITY,IL_BOARD_PEORIA,rows,blank,reg_rej;reg_injurischng,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17089,rows,blank,reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17113,rows,blank,reg_injurischng;reg_rej,
 IL_2010_REJECTED_FORMS_TRADED,2010,IL,state_total,,,IL,rows,blank,reg_rej;reg_injurischng,
 IL_2006_LOCAL_REMOVALS_ZERO,2006,IL,row,1700100000,ADAMS COUNTY,17001,size,blank,remov_tot,
 IL_2006_LOCAL_REMOVALS_ZERO,2006,IL,row,1718900000,WASHINGTON COUNTY,17189,size,blank,remov_tot,
@@ -18341,7 +18352,6 @@ RI_2008_TOTAL_BELOW_ITS_PART,2008,RI,row,4400374300,WARWICK CITY,4400374300,size
 RI_2008_TOTAL_BELOW_ITS_PART,2008,RI,row,4400378440,WEST WARWICK TOWN,4400378440,size,blank,trans_us,
 RI_2008_TOTAL_BELOW_ITS_PART,2008,RI,row,4400557880,PORTSMOUTH TOWN,4400557880,size,blank,trans_tot;trans_us,
 RI_2008_TOTAL_BELOW_ITS_PART,2008,RI,county_total,,,44005,size,blank,trans_tot,
-RI_2020_TOTAL_BELOW_ITS_PART,2020,RI,row,4400950500,NEW SHOREHAM TOWN,4400950500,size,blank,prov_rej_tot,
 SD_2008_TOTAL_BELOW_ITS_PART,2008,SD,row,4611900000,SULLY COUNTY,46119,size,blank,mail_rej_tot,
 SD_2010_TOTAL_BELOW_ITS_PART,2010,SD,row,4609300000,MEADE COUNTY,46093,size,blank,retrn_tot,
 SD_2010_TOTAL_BELOW_ITS_PART,2010,SD,row,4600900000,BON HOMME COUNTY,46009,size,blank,mail_rej_tot;reg_tot,
@@ -18449,15 +18459,15 @@ UT_2006_TOTAL_BELOW_ITS_PART,2006,UT,row,4900100000,BEAVER COUNTY,49001,size,bla
 UT_2006_TOTAL_BELOW_ITS_PART,2006,UT,row,4902700000,MILLARD COUNTY,49027,size,blank,remov_novote,
 UT_2006_TOTAL_BELOW_ITS_PART,2006,UT,row,4905500000,WAYNE COUNTY,49055,size,blank,remov_novote,
 UT_2006_TOTAL_BELOW_ITS_PART,2006,UT,row,4902500000,KANE COUNTY,49025,size,blank,remov_tot;remov_novote,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4903900000,SANPETE COUNTY,49039,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4904100000,SEVIER COUNTY,49041,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4905500000,WAYNE COUNTY,49055,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901100000,DAVIS COUNTY,49011,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4900100000,BEAVER COUNTY,49001,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901700000,GARFIELD COUNTY,49017,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901900000,GRAND COUNTY,49019,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4900500000,CACHE COUNTY,49005,size,blank,turnout_tot,
-UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901300000,DUCHESNE COUNTY,49013,size,blank,turnout_tot,
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4903900000,SANPETE COUNTY,49039,size,set,turnout_tot,5882
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4904100000,SEVIER COUNTY,49041,size,set,turnout_tot,5008
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4905500000,WAYNE COUNTY,49055,size,set,turnout_tot,1186
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901100000,DAVIS COUNTY,49011,size,set,turnout_tot,65347
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4900100000,BEAVER COUNTY,49001,size,set,turnout_tot,1559
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901700000,GARFIELD COUNTY,49017,size,set,turnout_tot,1726
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901900000,GRAND COUNTY,49019,size,set,turnout_tot,3613
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4900500000,CACHE COUNTY,49005,size,set,turnout_tot,23543
+UT_2014_TOTAL_BELOW_ITS_PART,2014,UT,row,4901300000,DUCHESNE COUNTY,49013,size,set,turnout_tot,4024
 UT_2018_TOTAL_BELOW_ITS_PART,2018,UT,row,4901500000,EMERY COUNTY,49015,size,blank,prov_tot,
 UT_2018_TOTAL_BELOW_ITS_PART,2018,UT,row,4900700000,CARBON COUNTY,49007,size,blank,confnotc_tot;confnotc_udeliv;prov_tot,
 UT_2018_TOTAL_BELOW_ITS_PART,2018,UT,row,4905500000,WAYNE COUNTY,49055,size,blank,prov_tot,
@@ -27069,8 +27079,6 @@ MD_2020_PART_ABOVE_ITS_TOTAL,2020,MD,row,2401300000,CARROLL COUNTY,24013,size,bl
 MO_2020_PART_ABOVE_ITS_TOTAL,2020,MO,row,2915300000,OZARK COUNTY,29153,size,blank,confnotc_tot;confnotc_nochange,
 NY_2020_PART_ABOVE_ITS_TOTAL,2020,NY,row,3604300000,HERKIMER COUNTY,36043,size,blank,pworker_tot;pworker_ed;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_under18,
 NY_2020_PART_ABOVE_ITS_TOTAL,2020,NY,row,3606500000,ONEIDA COUNTY,36065,size,blank,pworker_tot;pworker_ed;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
-RI_2020_PART_ABOVE_ITS_TOTAL,2020,RI,row,4400950500,NEW SHOREHAM TOWN,4400950500,size,blank,prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate,
-RI_2020_PART_ABOVE_ITS_TOTAL,2020,RI,row,4400977000,WESTERLY TOWN,4400977000,size,blank,prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_tot,
 AL_2022_PART_ABOVE_ITS_TOTAL,2022,AL,row,0104100000,CRENSHAW COUNTY,01041,size,blank,remov_novote,
 AR_2022_PART_ABOVE_ITS_TOTAL,2022,AR,row,0507700000,LEE COUNTY,05077,size,blank,prov_rej_notreginstate,
 AR_2022_PART_ABOVE_ITS_TOTAL,2022,AR,row,0510300000,OUACHITA COUNTY,05103,size,blank,prov_rej_notreginstate,
@@ -29773,16 +29781,16 @@ WY_2004_NO_MAIL_BALLOT_REJECTED,2004,WY,row,5602500000,NATRONA COUNTY,56025,size
 WY_2004_NO_MAIL_BALLOT_REJECTED,2004,WY,row,5602900000,PARK COUNTY,56029,size,blank,mail_rej_tot,
 WY_2004_NO_MAIL_BALLOT_REJECTED,2004,WY,state_total,,,WY,size,blank,mail_rej_tot,
 CT_2008_NO_MAIL_BALLOT_REJECTED,2008,CT,row,0900371390,SOUTH WINDSOR TOWN,0900371390,size,blank,mail_rej_oth4;mail_rej_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900322070,EAST GRANBY TOWN,0900322070,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900722280,EAST HADDAM TOWN,0900722280,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900322630,EAST HARTFORD TOWN,0900322630,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0901123400,EAST LYME TOWN,0901123400,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900324800,EAST WINDSOR TOWN,0900324800,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900123890,EASTON TOWN,0900123890,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09110,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09120,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09130,size,blank,precinct_tot,
-CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09180,size,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900322070,EAST GRANBY TOWN,0900322070,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900722280,EAST HADDAM TOWN,0900722280,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900322630,EAST HARTFORD TOWN,0900322630,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0901123400,EAST LYME TOWN,0901123400,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900324800,EAST WINDSOR TOWN,0900324800,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,row,0900123890,EASTON TOWN,0900123890,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09110,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09120,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09130,rows,blank,precinct_tot,
+CT_2008_PRECINCTS_ONE_ROW_OFF,2008,CT,county_total,,,09180,rows,blank,precinct_tot,
 KY_2008_NO_MAIL_BALLOT_REJECTED,2008,KY,row,2123900000,WOODFORD COUNTY,21239,size,blank,mail_rej_death;mail_rej_late;mail_rej_missballot;mail_rej_multballot;mail_rej_noaddress;mail_rej_noapp;mail_rej_noeosign;mail_rej_nomatchsign;mail_rej_noreqdoc;mail_rej_novotersign;mail_rej_nowitnsign;mail_rej_oth1;mail_rej_oth2;mail_rej_oth4;mail_rej_othcounted;mail_rej_tot;mail_rej_unofenvel;mail_rej_unsealenvel,
 MA_2008_NO_MAIL_BALLOT_REJECTED,2008,MA,row,2501367000,SPRINGFIELD CITY,2501367000,size,blank,mail_rej_oth4;mail_rej_tot,
 MA_2008_NO_MAIL_BALLOT_REJECTED,2008,MA,row,2501701605,ARLINGTON TOWN,2501701605,size,blank,mail_rej_oth4;mail_rej_tot,
@@ -30700,7 +30708,7 @@ MT_2016_BOOTHS_COUNTED_AS_SCANNERS,2016,MT,row,3010900000,WIBAUX COUNTY,30109,si
 MT_2016_BOOTHS_COUNTED_AS_SCANNERS,2016,MT,row,3011100000,YELLOWSTONE COUNTY,30111,size,blank,scanner_count1,
 NC_2016_NO_MAIL_BALLOT_REJECTED,2016,NC,row,3710900000,LINCOLN COUNTY,37109,size,blank,mail_rej_death;mail_rej_late;mail_rej_missballot;mail_rej_nomatchsign;mail_rej_noreqdoc;mail_rej_novotersign;mail_rej_nowitnsign;mail_rej_oth1;mail_rej_oth4;mail_rej_othcounted;mail_rej_tot;mail_rej_unofenvel;mail_rej_unsealenvel,
 NC_2016_NO_MAIL_BALLOT_REJECTED,2016,NC,row,3709700000,IREDELL COUNTY,37097,size,blank,mail_rej_death;mail_rej_late;mail_rej_missballot;mail_rej_nomatchsign;mail_rej_noreqdoc;mail_rej_novotersign;mail_rej_nowitnsign;mail_rej_oth1;mail_rej_oth4;mail_rej_othcounted;mail_rej_tot;mail_rej_unofenvel;mail_rej_unsealenvel,
-NC_2016_TOTAL_LEAVES_OUT_OTHER_VOTERS,2016,NC,row,3718500000,WARREN COUNTY,37185,size,blank,turnout_tot,
+NC_2016_TOTAL_LEAVES_OUT_OTHER_VOTERS,2016,NC,row,3718500000,WARREN COUNTY,37185,size,set,turnout_tot,9883
 NC_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS,2016,NC,row,3700900000,ASHE COUNTY,37009,size,blank,pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
 NC_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS,2016,NC,row,3702700000,CALDWELL COUNTY,37027,size,blank,pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
 NC_2016_TOTAL_DOES_NOT_FIT_ITS_PARTS,2016,NC,row,3710700000,LENOIR COUNTY,37107,size,blank,pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
@@ -34415,7 +34423,6 @@ TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4844100000,TAYLOR COUNTY,48441,size
 TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4844300000,TERRELL COUNTY,48443,size,blank,turnout_tot;turnout_ed;turnout_mail,
 TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4806100000,CAMERON COUNTY,48061,size,blank,turnout_*,
 TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4826100000,KENEDY COUNTY,48261,size,blank,turnout_*,
-TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4828300000,LA SALLE COUNTY,48283,size,blank,turnout_tot;turnout_ed;turnout_mail,
 TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4832500000,MEDINA COUNTY,48325,size,blank,turnout_tot;turnout_ed,
 TX_2006_BALLOTS_DO_NOT_FIT_VOTES,2006,TX,row,4835500000,NUECES COUNTY,48355,size,blank,turnout_tot;turnout_ed,
 TX_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,TX,row,4845100000,TOM GREEN COUNTY,48451,size,blank,turnout_ed,
@@ -35345,9 +35352,6 @@ WV_2014_ZEROS_NEXT_TO_OTHER_ANSWERS,2014,WV,row,5406100000,MONONGALIA COUNTY,540
 WV_2014_ZEROS_NEXT_TO_OTHER_ANSWERS,2014,WV,row,5407100000,PENDLETON COUNTY,54071,size,blank,turnout_prov,
 WV_2014_ZEROS_NEXT_TO_OTHER_ANSWERS,2014,WV,row,5410100000,WEBSTER COUNTY,54101,size,blank,turnout_prov,
 WV_2014_ZEROS_NEXT_TO_OTHER_ANSWERS,2014,WV,row,5410500000,WIRT COUNTY,54105,size,blank,turnout_prov,
-RI_2020_PROVISIONAL_REASONS_INCOMPLETE,2020,RI,row,4400377720,WEST GREENWICH TOWN,4400377720,size,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
-RI_2020_PROVISIONAL_REASONS_INCOMPLETE,2020,RI,row,4400378440,WEST WARWICK TOWN,4400378440,size,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
-RI_2020_PROVISIONAL_REASONS_INCOMPLETE,2020,RI,row,4400549960,NEWPORT CITY,4400549960,size,blank,prov_rej_tot;prov_rej_alreadyvoted;prov_rej_id;prov_rej_notreginstate;prov_rej_wrongjuris;prov_rej_wrongprecinct,
 RI_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,RI,row,4400105140,BARRINGTON TOWN,4400105140,size,blank,scanner_count1,
 RI_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,RI,row,4400109280,BRISTOL TOWN,4400109280,size,blank,scanner_count1,
 RI_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,RI,row,4400173760,WARREN TOWN,4400173760,size,blank,scanner_count1,
@@ -35654,7 +35658,6 @@ ME_2008_MAIL_ZERO_UNLIKE_OTHER_YEARS,2008,ME,row,2301124950,FAYETTE,2301124950,s
 ME_2008_MAIL_ZERO_UNLIKE_OTHER_YEARS,2008,ME,row,2302549205,NEW PORTLAND,2302549205,size,blank,mail_trans_tot;mail_ret;mail_count;turnout_mail,
 ME_2008_MAIL_ZERO_UNLIKE_OTHER_YEARS,2008,ME,row,2302707870,BROOKS,2302707870,size,blank,mail_trans_tot;mail_ret;mail_count;turnout_mail,
 ME_2008_MAIL_ZERO_UNLIKE_OTHER_YEARS,2008,ME,row,2302936010,JONESPORT,2302936010,size,blank,mail_trans_tot;mail_ret;mail_count;turnout_mail,
-NC_2008_WAYS_MAKE_A_WRONG_TOTAL,2008,NC,row,3704900000,CRAVEN COUNTY,37049,size,blank,turnout_ed;turnout_ev,
 ND_2008_WAYS_MAKE_A_WRONG_TOTAL,2008,ND,row,3808500000,SIOUX COUNTY,38085,size,blank,turnout_ed,
 ND_2006_UNDELIVERABLE_AS_UNOFFICIAL_ENVELOPE,2006,ND,row,3801500000,BURLEIGH COUNTY,38015,size,blank,mail_rej_unofenvel,
 ND_2006_UNDELIVERABLE_AS_UNOFFICIAL_ENVELOPE,2006,ND,row,3808900000,STARK COUNTY,38089,size,blank,mail_rej_unofenvel,
@@ -36338,7 +36341,6 @@ TX_2012_ZEROS_IN_A_LIST,2012,TX,row,4839900000,RUNNELS COUNTY,48399,size,blank,f
 TX_2012_ZEROS_IN_A_LIST,2012,TX,row,4840300000,SABINE COUNTY,48403,size,blank,fwab_rec_tot,
 TX_2012_ZEROS_IN_A_LIST,2012,TX,row,4842900000,STEPHENS COUNTY,48429,size,blank,fwab_rec_tot,
 TX_2012_ZEROS_IN_A_LIST,2012,TX,state_total,,,TX,size,blank,fwab_rec_tot,
-TX_2012_PROVISIONAL_VOTERS_ABOVE_BALLOTS,2012,TX,row,4813900000,ELLIS COUNTY,48139,size,blank,turnout_prov,
 TX_2012_ZEROS_WHERE_THE_TOTAL_HAS_MORE,2012,TX,row,4808300000,COLEMAN COUNTY,48083,size,blank,regnew_inpers,
 TX_2012_ZEROS_WHERE_THE_TOTAL_HAS_MORE,2012,TX,row,4811900000,DELTA COUNTY,48119,size,blank,regnew_inpers,
 TX_2012_ZEROS_WHERE_THE_TOTAL_HAS_MORE,2012,TX,row,4816100000,FREESTONE COUNTY,48161,size,blank,regnew_inpers,
@@ -36448,11 +36450,11 @@ CO_2012_ZEROS_IN_A_LIST,2012,CO,row,0805500000,HUERFANO COUNTY,08055,size,blank,
 CO_2012_ZEROS_NEXT_TO_OTHER_ANSWERS,2012,CO,row,0812100000,WASHINGTON COUNTY,08121,size,blank,count_tot;count_oc;count_us,
 CO_2022_ZEROS_IN_A_LIST,2022,CO,row,0801500000,CHAFFEE COUNTY,08015,size,blank,rej_oc;rej_tot,
 CO_2022_ZEROS_IN_A_LIST,2022,CO,row,0807500000,LOGAN COUNTY,08075,size,blank,rej_tot;rej_us,
-CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0800900000,BACA COUNTY,08009,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
-CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801100000,BENT COUNTY,08011,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
-CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801300000,BOULDER COUNTY,08013,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
-CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801400000,BROOMFIELD COUNTY,08014,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
-CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801500000,CHAFFEE COUNTY,08015,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
+CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0800900000,BACA COUNTY,08009,rows,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
+CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801100000,BENT COUNTY,08011,rows,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
+CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801300000,BOULDER COUNTY,08013,rows,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
+CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801400000,BROOMFIELD COUNTY,08014,rows,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
+CO_2020_POLL_WORKERS_ONE_ROW_OFF,2020,CO,row,0801500000,CHAFFEE COUNTY,08015,rows,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70;pworker_ed;pworker_ev,
 OK_2010_ZEROS_IN_A_LIST,2010,OK,row,4010900000,OKLAHOMA COUNTY,40109,size,blank,fwab_count_tot;fwab_rej_tot,
 NM_2012_ZEROS_IN_A_LIST,2012,NM,row,3500100000,BERNALILLO COUNTY,35001,size,blank,fwab_count_tot;fwab_rej_tot,
 NM_2012_BOOTHS_COUNTED_AS_SCANNERS,2012,NM,row,3500100000,BERNALILLO COUNTY,35001,size,blank,scanner_count1,
@@ -36883,11 +36885,6 @@ ME_2006_MAIL_BALLOTS_TWICE,2006,ME,state_total,,,ME,size,blank,turnout_ed,
 ME_2012_ZEROS_NEXT_TO_OTHER_ANSWERS,2012,ME,row,2302524320,FAIRFIELD,2302524320,size,blank,turnout_prov,
 MI_2006_REMOVALS_BELOW_THEIR_REASONS,2006,MI,state_total,,,MI,size,blank,remov_death;remov_moved;remov_novote;remov_tot,
 MN_2006_REMOVALS_BELOW_THEIR_REASONS,2006,MN,state_total,,,MN,size,blank,remov_death;remov_novote,
-MN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,MN,row,2705100000,GRANT COUNTY,27051,size,blank,turnout_ed,
-MN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,MN,row,2706500000,KANABEC COUNTY,27065,size,blank,turnout_ed,
-MN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,MN,row,2708100000,LINCOLN COUNTY,27081,size,blank,turnout_ed,
-MN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,MN,row,2715100000,SWIFT COUNTY,27151,size,blank,turnout_ed,
-MN_2006_ALL_VOTERS_ON_ELECTION_DAY,2006,MN,row,2715500000,TRAVERSE COUNTY,27155,size,blank,turnout_ed,
 MN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,MN,row,2700100000,AITKIN COUNTY,27001,size,blank,scanner_count1,
 MN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,MN,row,2700300000,ANOKA COUNTY,27003,size,blank,scanner_count1,
 MN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,MN,row,2700500000,BECKER COUNTY,27005,size,blank,scanner_count1,
@@ -39097,9 +39094,6 @@ IN_2010_SOURCES_ABOVE_ALL_FORMS,2010,IN,row,1806500000,HENRY COUNTY,18065,size,b
 IN_2010_SOURCES_ABOVE_ALL_FORMS,2010,IN,row,1807500000,JAY COUNTY,18075,size,blank,regtot_dmv;regtot_drives,
 IN_2010_SOURCES_ABOVE_ALL_FORMS,2010,IN,row,1817100000,WARREN COUNTY,18171,size,blank,regtot_dmv,
 IN_2010_SOURCES_ABOVE_ALL_FORMS,2010,IN,row,1818100000,WHITE COUNTY,18181,size,blank,regtot_dmv;regtot_mail,
-IN_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev,
-IN_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,IN,row,1812300000,PERRY COUNTY,18123,size,blank,turnout_tot;turnout_uocava;turnout_mail;turnout_ev,
-IN_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,IN,row,1806700000,HOWARD COUNTY,18067,size,blank,turnout_tot;turnout_mail;turnout_ev,
 IN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,IN,row,1800700000,BENTON COUNTY,18007,size,blank,scanner_count1,
 IN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,IN,row,1801100000,BOONE COUNTY,18011,size,blank,scanner_count1,
 IN_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,IN,row,1801300000,BROWN COUNTY,18013,size,blank,scanner_count1,
@@ -39177,7 +39171,7 @@ MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,row,2921500000,TEXAS COUNTY,29215,size,bla
 MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,row,2921900000,WARREN COUNTY,29219,size,blank,reg_injurischng,
 MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,row,2938000000,KANSAS CITY CITY,2938000000,size,blank,reg_injurischng,
 MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,state_total,,,MO,size,blank,reg_outjurischng,
-MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,county_total,,,29095,size,blank,reg_injurischng;reg_valid,
+MO_2010_KINDS_ABOVE_ALL_FORMS,2010,MO,county_total,,,29095,size,blank,reg_injurischng;reg_outjurischng;reg_valid,
 MO_2010_NEW_FORMS_BELOW_THEIR_SOURCES,2010,MO,row,2904700000,CLAY COUNTY,29047,size,blank,regnew_dmv;regnew_nvra;regnew_online,
 MO_2010_NEW_FORMS_BELOW_THEIR_SOURCES,2010,MO,row,2907100000,FRANKLIN COUNTY,29071,size,blank,regnew_dmv;regnew_mail;regnew_nvra,
 MO_2010_NEW_FORMS_BELOW_THEIR_SOURCES,2010,MO,row,2907500000,GENTRY COUNTY,29075,size,blank,regnew_dmv,
@@ -40086,7 +40080,7 @@ MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,row,2922700000,WORTH COUNTY,29227,size,bla
 MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,row,2922900000,WRIGHT COUNTY,29229,size,blank,reg_injurischng;reg_valid,
 MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,row,2938000000,KANSAS CITY CITY,2938000000,size,blank,reg_injurischng,
 MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,row,2951000000,ST. LOUIS CITY,29510,size,blank,reg_injurischng;reg_valid,
-MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,county_total,,,29095,size,blank,reg_injurischng,
+MO_2012_KINDS_ABOVE_ALL_FORMS,2012,MO,county_total,,,29095,size,blank,reg_injurischng;reg_valid,
 MO_2012_PROVISIONAL_VOTERS_ABOVE_BALLOTS,2012,MO,row,2919700000,SCHUYLER COUNTY,29197,size,blank,turnout_prov,
 MO_2012_PROVISIONAL_VOTERS_ABOVE_BALLOTS,2012,MO,row,2920100000,SCOTT COUNTY,29201,size,blank,turnout_prov,
 MO_2012_BOOTHS_COUNTED_AS_SCANNERS,2012,MO,row,2900300000,ANDREW COUNTY,29003,size,blank,scanner_count1,
@@ -43019,3 +43013,396 @@ UT_2024_DROP_BOXES_COUNTED_TWICE,2024,UT,row,4905700000,WEBER COUNTY,49057,size,
 UT_2024_ZEROS_WHERE_THE_TOTAL_HAS_MORE,2024,UT,row,4900500000,CACHE COUNTY,49005,size,blank,trans_email_us,
 UT_2024_DROP_BOXES_ABOVE_ALL_BALLOTS,2024,UT,row,4904900000,UTAH COUNTY,49049,size,blank,mail_ret_dropbox_tot,
 UT_2024_DROP_BOXES_ABOVE_ALL_BALLOTS,2024,UT,state_total,,,UT,size,blank,mail_ret_dropbox_tot,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3701500000,BERTIE COUNTY,37015,size,set,turnout_tot,4049
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3701500000,BERTIE COUNTY,37015,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3702300000,BURKE COUNTY,37023,size,set,turnout_tot,21788
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3702300000,BURKE COUNTY,37023,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3703500000,CATAWBA COUNTY,37035,size,set,turnout_tot,34630
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3703500000,CATAWBA COUNTY,37035,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3704100000,CHOWAN COUNTY,37041,size,set,turnout_tot,2858
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3704100000,CHOWAN COUNTY,37041,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3704300000,CLAY COUNTY,37043,size,set,turnout_tot,4644
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3704300000,CLAY COUNTY,37043,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3705500000,DARE COUNTY,37055,size,set,turnout_tot,9796
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3705500000,DARE COUNTY,37055,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3706700000,FORSYTH COUNTY,37067,size,set,turnout_tot,72064
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3706700000,FORSYTH COUNTY,37067,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3707100000,GASTON COUNTY,37071,size,set,turnout_tot,37675
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3707100000,GASTON COUNTY,37071,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3712900000,NEW HANOVER COUNTY,37129,size,set,turnout_tot,44602
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3712900000,NEW HANOVER COUNTY,37129,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713100000,NORTHAMPTON COUNTY,37131,size,set,turnout_tot,5475
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713100000,NORTHAMPTON COUNTY,37131,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713300000,ONSLOW COUNTY,37133,size,set,turnout_tot,18899
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713300000,ONSLOW COUNTY,37133,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713500000,ORANGE COUNTY,37135,size,set,turnout_tot,34217
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3713500000,ORANGE COUNTY,37135,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715500000,ROBESON COUNTY,37155,size,set,turnout_tot,13421
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715500000,ROBESON COUNTY,37155,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715700000,ROCKINGHAM COUNTY,37157,size,set,turnout_tot,20363
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715700000,ROCKINGHAM COUNTY,37157,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715900000,ROWAN COUNTY,37159,size,set,turnout_tot,25901
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3715900000,ROWAN COUNTY,37159,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3716900000,STOKES COUNTY,37169,size,set,turnout_tot,12200
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3716900000,STOKES COUNTY,37169,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3718500000,WARREN COUNTY,37185,size,set,turnout_tot,4259
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,row,3718500000,WARREN COUNTY,37185,size,blank,turnout_ed,
+NC_2006_ABSENTEES_COUNTED_TWICE,2006,NC,state_total,,,NC,size,blank,turnout_ed,
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3705100000,CUMBERLAND COUNTY,37051,size,set,turnout_tot,47451
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3705100000,CUMBERLAND COUNTY,37051,size,blank,turnout_ed,
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3710100000,JOHNSTON COUNTY,37101,size,set,turnout_tot,30800
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3710100000,JOHNSTON COUNTY,37101,size,blank,turnout_ed,
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3712700000,NASH COUNTY,37127,size,set,turnout_tot,17465
+NC_2006_ELECTION_DAY_PARTLY_MISSING,2006,NC,row,3712700000,NASH COUNTY,37127,size,blank,turnout_ed,
+NC_2006_EARLY_VOTERS_MISSING_A_DIGIT,2006,NC,row,3703300000,CASWELL COUNTY,37033,size,set,turnout_tot,5106
+NC_2006_EARLY_VOTERS_MISSING_A_DIGIT,2006,NC,row,3703300000,CASWELL COUNTY,37033,size,blank,turnout_ev,
+NC_2006_MAIL_BALLOTS_AS_OVERSEAS,2006,NC,row,3716100000,RUTHERFORD COUNTY,37161,size,blank,turnout_uocava,
+NC_2006_MAIL_BALLOTS_TOO_LOW,2006,NC,row,3715100000,RANDOLPH COUNTY,37151,size,blank,turnout_mail,
+NC_2008_ELECTION_DAY_PARTLY_MISSING,2008,NC,row,3704900000,CRAVEN COUNTY,37049,size,set,turnout_tot,44881
+NC_2008_ELECTION_DAY_PARTLY_MISSING,2008,NC,row,3704900000,CRAVEN COUNTY,37049,size,blank,turnout_ed,
+NC_2008_ELECTION_DAY_TOO_HIGH,2008,NC,row,3715700000,ROCKINGHAM COUNTY,37157,size,set,turnout_tot,41845
+NC_2008_ELECTION_DAY_TOO_HIGH,2008,NC,row,3715700000,ROCKINGHAM COUNTY,37157,size,blank,turnout_ed,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1800100000,ADAMS COUNTY,18001,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1800300000,ALLEN COUNTY,18003,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1800500000,BARTHOLOMEW COUNTY,18005,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1800700000,BENTON COUNTY,18007,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1800900000,BLACKFORD COUNTY,18009,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1801100000,BOONE COUNTY,18011,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1801300000,BROWN COUNTY,18013,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1801500000,CARROLL COUNTY,18015,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1801700000,CASS COUNTY,18017,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1801900000,CLARK COUNTY,18019,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1802100000,CLAY COUNTY,18021,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1802300000,CLINTON COUNTY,18023,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1802700000,DAVIESS COUNTY,18027,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1802900000,DEARBORN COUNTY,18029,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1803100000,DECATUR COUNTY,18031,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1803300000,DEKALB COUNTY,18033,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1803500000,DELAWARE COUNTY,18035,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1803700000,DUBOIS COUNTY,18037,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1803900000,ELKHART COUNTY,18039,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1804100000,FAYETTE COUNTY,18041,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1804300000,FLOYD COUNTY,18043,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1804500000,FOUNTAIN COUNTY,18045,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1804700000,FRANKLIN COUNTY,18047,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1804900000,FULTON COUNTY,18049,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1805100000,GIBSON COUNTY,18051,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1805300000,GRANT COUNTY,18053,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1805500000,GREENE COUNTY,18055,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1805700000,HAMILTON COUNTY,18057,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1805900000,HANCOCK COUNTY,18059,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1806100000,HARRISON COUNTY,18061,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1806300000,HENDRICKS COUNTY,18063,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1806500000,HENRY COUNTY,18065,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1806700000,HOWARD COUNTY,18067,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1806900000,HUNTINGTON COUNTY,18069,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1807100000,JACKSON COUNTY,18071,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1807300000,JASPER COUNTY,18073,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1807500000,JAY COUNTY,18075,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1807700000,JEFFERSON COUNTY,18077,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1807900000,JENNINGS COUNTY,18079,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1808100000,JOHNSON COUNTY,18081,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1808300000,KNOX COUNTY,18083,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1808500000,KOSCIUSKO COUNTY,18085,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1808700000,LAGRANGE COUNTY,18087,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1808900000,LAKE COUNTY,18089,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1809100000,LAPORTE COUNTY,18091,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1809300000,LAWRENCE COUNTY,18093,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1809500000,MADISON COUNTY,18095,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1809700000,MARION COUNTY,18097,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1809900000,MARSHALL COUNTY,18099,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1810100000,MARTIN COUNTY,18101,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1810300000,MIAMI COUNTY,18103,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1810500000,MONROE COUNTY,18105,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1810700000,MONTGOMERY COUNTY,18107,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1810900000,MORGAN COUNTY,18109,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1811100000,NEWTON COUNTY,18111,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1811300000,NOBLE COUNTY,18113,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1811500000,OHIO COUNTY,18115,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1811700000,ORANGE COUNTY,18117,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1811900000,OWEN COUNTY,18119,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1812100000,PARKE COUNTY,18121,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1812300000,PERRY COUNTY,18123,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1812500000,PIKE COUNTY,18125,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1812700000,PORTER COUNTY,18127,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1812900000,POSEY COUNTY,18129,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1813100000,PULASKI COUNTY,18131,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1813300000,PUTNAM COUNTY,18133,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1813500000,RANDOLPH COUNTY,18135,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1813700000,RIPLEY COUNTY,18137,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1813900000,RUSH COUNTY,18139,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1814100000,ST. JOSEPH COUNTY,18141,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1814300000,SCOTT COUNTY,18143,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1814500000,SHELBY COUNTY,18145,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1814700000,SPENCER COUNTY,18147,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1814900000,STARKE COUNTY,18149,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1815100000,STEUBEN COUNTY,18151,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1815300000,SULLIVAN COUNTY,18153,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1815500000,SWITZERLAND COUNTY,18155,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1815700000,TIPPECANOE COUNTY,18157,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1815900000,TIPTON COUNTY,18159,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1816100000,UNION COUNTY,18161,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1816300000,VANDERBURGH COUNTY,18163,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1816500000,VERMILLION COUNTY,18165,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1816700000,VIGO COUNTY,18167,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1816900000,WABASH COUNTY,18169,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1817100000,WARREN COUNTY,18171,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1817300000,WARRICK COUNTY,18173,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1817500000,WASHINGTON COUNTY,18175,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1817700000,WAYNE COUNTY,18177,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1817900000,WELLS COUNTY,18179,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1818100000,WHITE COUNTY,18181,size,blank,turnout_tot,
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,row,1818300000,WHITLEY COUNTY,18183,size,blank,turnout_tot,
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2700100000,AITKIN COUNTY,27001,size,set,turnout_tot,8197
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2700300000,ANOKA COUNTY,27003,size,set,turnout_tot,133965
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2700500000,BECKER COUNTY,27005,size,set,turnout_tot,13481
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2700700000,BELTRAMI COUNTY,27007,size,set,turnout_tot,17139
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2700900000,BENTON COUNTY,27009,size,set,turnout_tot,14362
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2701100000,BIG STONE COUNTY,27011,size,set,turnout_tot,2785
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2701300000,BLUE EARTH COUNTY,27013,size,set,turnout_tot,25680
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2701500000,BROWN COUNTY,27015,size,set,turnout_tot,11753
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2701700000,CARLTON COUNTY,27017,size,set,turnout_tot,14259
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2701900000,CARVER COUNTY,27019,size,set,turnout_tot,36438
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2702100000,CASS COUNTY,27021,size,set,turnout_tot,12620
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2702300000,CHIPPEWA COUNTY,27023,size,set,turnout_tot,5541
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2702500000,CHISAGO COUNTY,27025,size,set,turnout_tot,22007
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2702700000,CLAY COUNTY,27027,size,set,turnout_tot,19685
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2702900000,CLEARWATER COUNTY,27029,size,set,turnout_tot,3843
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2703100000,COOK COUNTY,27031,size,set,turnout_tot,2924
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2703300000,COTTONWOOD COUNTY,27033,size,set,turnout_tot,5422
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2703500000,CROW WING COUNTY,27035,size,set,turnout_tot,27670
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2703700000,DAKOTA COUNTY,27037,size,set,turnout_tot,167465
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2703900000,DODGE COUNTY,27039,size,set,turnout_tot,7694
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2704100000,DOUGLAS COUNTY,27041,size,set,turnout_tot,16655
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2704300000,FARIBAULT COUNTY,27043,size,set,turnout_tot,7291
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2704500000,FILLMORE COUNTY,27045,size,set,turnout_tot,9426
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2704700000,FREEBORN COUNTY,27047,size,set,turnout_tot,15252
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2704900000,GOODHUE COUNTY,27049,size,set,turnout_tot,20326
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2705100000,GRANT COUNTY,27051,size,set,turnout_tot,3183
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2705300000,HENNEPIN COUNTY,27053,size,set,turnout_tot,494329
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2705500000,HOUSTON COUNTY,27055,size,set,turnout_tot,9154
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2705700000,HUBBARD COUNTY,27057,size,set,turnout_tot,9954
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2705900000,ISANTI COUNTY,27059,size,set,turnout_tot,14746
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2706100000,ITASCA COUNTY,27061,size,set,turnout_tot,19577
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2706300000,JACKSON COUNTY,27063,size,set,turnout_tot,5029
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2706500000,KANABEC COUNTY,27065,size,set,turnout_tot,6587
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2706700000,KANDIYOHI COUNTY,27067,size,set,turnout_tot,18054
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2706900000,KITTSON COUNTY,27069,size,set,turnout_tot,2207
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2707100000,KOOCHICHING COUNTY,27071,size,set,turnout_tot,5731
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2707300000,LAC QUI PARLE COUNTY,27073,size,set,turnout_tot,3941
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2707500000,LAKE COUNTY,27075,size,set,turnout_tot,6040
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2707700000,LAKE OF THE WOODS COUNTY,27077,size,set,turnout_tot,1961
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2707900000,LE SUEUR COUNTY,27079,size,set,turnout_tot,11565
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2708100000,LINCOLN COUNTY,27081,size,set,turnout_tot,2721
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2708300000,LYON COUNTY,27083,size,set,turnout_tot,9543
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2708500000,MCLEOD COUNTY,27085,size,set,turnout_tot,14762
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2708700000,MAHNOMEN COUNTY,27087,size,set,turnout_tot,2256
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2708900000,MARSHALL COUNTY,27089,size,set,turnout_tot,4474
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2709100000,MARTIN COUNTY,27091,size,set,turnout_tot,9069
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2709300000,MEEKER COUNTY,27093,size,set,turnout_tot,10546
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2709500000,MILLE LACS COUNTY,27095,size,set,turnout_tot,10397
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2709700000,MORRISON COUNTY,27097,size,set,turnout_tot,13869
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2709900000,MOWER COUNTY,27099,size,set,turnout_tot,16223
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2710100000,MURRAY COUNTY,27101,size,set,turnout_tot,4359
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2710300000,NICOLLET COUNTY,27103,size,set,turnout_tot,14492
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2710500000,NOBLES COUNTY,27105,size,set,turnout_tot,7657
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2710700000,NORMAN COUNTY,27107,size,set,turnout_tot,2936
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2710900000,OLMSTED COUNTY,27109,size,set,turnout_tot,56741
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2711100000,OTTER TAIL COUNTY,27111,size,set,turnout_tot,25290
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2711300000,PENNINGTON COUNTY,27113,size,set,turnout_tot,5209
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2711500000,PINE COUNTY,27115,size,set,turnout_tot,11310
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2711700000,PIPESTONE COUNTY,27117,size,set,turnout_tot,4249
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2711900000,POLK COUNTY,27119,size,set,turnout_tot,12155
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2712100000,POPE COUNTY,27121,size,set,turnout_tot,5928
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2712300000,RAMSEY COUNTY,27123,size,set,turnout_tot,209809
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2712500000,RED LAKE COUNTY,27125,size,set,turnout_tot,1937
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2712700000,REDWOOD COUNTY,27127,size,set,turnout_tot,6596
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2712900000,RENVILLE COUNTY,27129,size,set,turnout_tot,6820
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2713100000,RICE COUNTY,27131,size,set,turnout_tot,24579
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2713300000,ROCK COUNTY,27133,size,set,turnout_tot,4213
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2713500000,ROSEAU COUNTY,27135,size,set,turnout_tot,6439
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2713700000,ST. LOUIS COUNTY,27137,size,set,turnout_tot,90517
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2713900000,SCOTT COUNTY,27139,size,set,turnout_tot,47132
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2714100000,SHERBURNE COUNTY,27141,size,set,turnout_tot,32046
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2714300000,SIBLEY COUNTY,27143,size,set,turnout_tot,6397
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2714500000,STEARNS COUNTY,27145,size,set,turnout_tot,57589
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2714700000,STEELE COUNTY,27147,size,set,turnout_tot,15358
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2714900000,STEVENS COUNTY,27149,size,set,turnout_tot,4832
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2715300000,TODD COUNTY,27153,size,set,turnout_tot,10327
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2715500000,TRAVERSE COUNTY,27155,size,set,turnout_tot,1905
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2715700000,WABASHA COUNTY,27157,size,set,turnout_tot,9485
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2715900000,WADENA COUNTY,27159,size,set,turnout_tot,5974
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2716100000,WASECA COUNTY,27161,size,set,turnout_tot,8171
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2716300000,WASHINGTON COUNTY,27163,size,set,turnout_tot,104853
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2716500000,WATONWAN COUNTY,27165,size,set,turnout_tot,4609
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2716700000,WILKIN COUNTY,27167,size,set,turnout_tot,2830
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2716900000,WINONA COUNTY,27169,size,set,turnout_tot,19926
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2717100000,WRIGHT COUNTY,27171,size,set,turnout_tot,47727
+MN_2006_ABSENTEES_LEFT_OUT,2006,MN,row,2717300000,YELLOW MEDICINE COUNTY,27173,size,set,turnout_tot,4880
+IN_2006_ABSENTEES_LEFT_OUT,2006,IN,state_total,,,IN,size,blank,turnout_tot,
+IN_2010_REGISTERED_VOTERS_SLIPPED,2010,IN,row,1814300000,SCOTT COUNTY,18143,rows,blank,regist_tot;regist_actv;regist_inctv,
+IN_2010_REGISTERED_VOTERS_SLIPPED,2010,IN,row,1814500000,SHELBY COUNTY,18145,rows,blank,regist_tot;regist_actv;regist_inctv,
+IN_2010_REGISTERED_VOTERS_SLIPPED,2010,IN,row,1814700000,SPENCER COUNTY,18147,rows,blank,regist_tot;regist_actv;regist_inctv,
+IN_2008_ABSENTEES_COUNTED_TWICE,2008,IN,row,1801900000,CLARK COUNTY,18019,size,blank,turnout_tot;turnout_ed,
+IN_2008_ABSENTEES_COUNTED_TWICE,2008,IN,row,1804700000,FRANKLIN COUNTY,18047,size,blank,turnout_tot;turnout_ed,
+IN_2016_ABSENTEES_COUNTED_TWICE,2016,IN,row,1802900000,DEARBORN COUNTY,18029,size,blank,turnout_tot;turnout_ed,
+IN_2016_ABSENTEES_COUNTED_TWICE,2016,IN,row,1815500000,SWITZERLAND COUNTY,18155,size,blank,turnout_tot;turnout_ed,
+IN_2010_ABSENTEES_COUNTED_TWICE,2010,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,turnout_tot;turnout_ed,
+IN_2010_ABSENTEES_AS_ELECTION_DAY,2010,IN,row,1812300000,PERRY COUNTY,18123,size,set,turnout_tot,6926
+IN_2010_ABSENTEES_AS_ELECTION_DAY,2010,IN,row,1812300000,PERRY COUNTY,18123,size,blank,turnout_ed,
+IN_2010_ABSENTEES_AS_ELECTION_DAY,2010,IN,row,1806700000,HOWARD COUNTY,18067,size,set,turnout_tot,26233
+IN_2010_ABSENTEES_AS_ELECTION_DAY,2010,IN,row,1806700000,HOWARD COUNTY,18067,size,blank,turnout_ed,
+IN_2016_MAIL_BALLOTS_TOO_HIGH,2016,IN,row,1802300000,CLINTON COUNTY,18023,size,set,turnout_tot,12191
+IN_2016_MAIL_BALLOTS_TOO_HIGH,2016,IN,row,1802300000,CLINTON COUNTY,18023,size,blank,turnout_mail,
+IN_2016_MAIL_BALLOTS_TOO_HIGH,2016,IN,row,1812900000,POSEY COUNTY,18129,size,set,turnout_tot,12757
+IN_2018_EARLY_VOTERS_ON_ELECTION_DAY,2018,IN,row,1801900000,CLARK COUNTY,18019,size,blank,turnout_ed,
+IN_2018_EARLY_VOTERS_ON_ELECTION_DAY,2018,IN,row,1804700000,FRANKLIN COUNTY,18047,size,blank,turnout_ed,
+IN_2010_ABSENTEES_AS_ELECTION_DAY,2010,IN,row,1812700000,PORTER COUNTY,18127,size,blank,turnout_ed,
+MD_2024_EARLY_VOTERS_MISSING,2024,MD,row,2401700000,CHARLES COUNTY,24017,size,set,turnout_tot,92666
+MD_2024_EARLY_VOTERS_MISSING,2024,MD,row,2401700000,CHARLES COUNTY,24017,size,blank,turnout_ev,
+MD_2024_EARLY_VOTERS_MISSING,2024,MD,state_total,,,MD,size,blank,turnout_ev,
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3101100000,BOONE COUNTY,31011,size,set,turnout_tot,1848
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3101100000,BOONE COUNTY,31011,size,blank,turnout_mail;mail_count,
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3104500000,DAWES COUNTY,31045,size,set,turnout_tot,2718
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3104500000,DAWES COUNTY,31045,size,blank,turnout_mail;mail_count,
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3110300000,KEYA PAHA COUNTY,31103,size,set,turnout_tot,394
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3110300000,KEYA PAHA COUNTY,31103,size,blank,turnout_mail;mail_count,
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3112300000,MORRILL COUNTY,31123,size,set,turnout_tot,2003
+NE_2010_EARLY_BALLOTS_TOO_HIGH,2010,NE,row,3112300000,MORRILL COUNTY,31123,size,blank,turnout_mail;mail_count,
+NE_2012_BALLOTS_COPY_REGIST,2012,NE,row,3103100000,CHERRY COUNTY,31031,size,set,turnout_tot,3098
+NE_2012_BALLOTS_COPY_REGIST,2012,NE,row,3103100000,CHERRY COUNTY,31031,size,blank,turnout_allmail,
+NE_2012_EARLY_VOTERS_MISSING,2012,NE,row,3110700000,KNOX COUNTY,31107,size,set,turnout_tot,4094
+NE_2012_EARLY_VOTERS_MISSING,2012,NE,row,3110700000,KNOX COUNTY,31107,size,blank,turnout_mail;mail_count,
+NE_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,NE,row,3106500000,FURNAS COUNTY,31065,size,blank,turnout_tot;turnout_ed,
+NE_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,NE,row,3109300000,HOWARD COUNTY,31093,size,blank,turnout_tot;turnout_ed,
+NE_2012_ABSENTEE_BALLOTS_COUNTED_TWICE,2012,NE,row,3116100000,SHERIDAN COUNTY,31161,size,blank,turnout_tot;turnout_ed,
+NE_2014_EARLY_VOTERS_MISSING,2014,NE,row,3118100000,WEBSTER COUNTY,31181,size,set,turnout_tot,1318
+NE_2014_EARLY_VOTERS_MISSING,2014,NE,row,3118100000,WEBSTER COUNTY,31181,size,blank,turnout_mail;mail_count,
+NE_2016_ELECTION_DAY_TOO_HIGH,2016,NE,row,3110300000,KEYA PAHA COUNTY,31103,size,set,turnout_tot,523
+NE_2016_ELECTION_DAY_TOO_HIGH,2016,NE,row,3110300000,KEYA PAHA COUNTY,31103,size,blank,turnout_ed,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4803500000,BOSQUE COUNTY,48035,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4804300000,BREWSTER COUNTY,48043,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4807500000,CHILDRESS COUNTY,48075,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4810900000,CULBERSON COUNTY,48109,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4817900000,GRAY COUNTY,48179,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4826100000,KENEDY COUNTY,48261,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_uocava,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4828300000,LA SALLE COUNTY,48283,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4834300000,MORRIS COUNTY,48343,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4836300000,PALO PINTO COUNTY,48363,size,blank,turnout_tot;turnout_ed,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4844900000,TITUS COUNTY,48449,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4846700000,VAN ZANDT COUNTY,48467,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_prov,
+TX_2010_BALLOTS_DO_NOT_FIT_VOTES,2010,TX,row,4848300000,WHEELER COUNTY,48483,size,blank,turnout_tot,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4807900000,COCHRAN COUNTY,48079,size,blank,turnout_tot;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4809500000,CONCHO COUNTY,48095,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4813700000,EDWARDS COUNTY,48137,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4815300000,FLOYD COUNTY,48153,size,blank,turnout_tot,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4821900000,HOCKLEY COUNTY,48219,size,blank,turnout_tot,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4822100000,HOOD COUNTY,48221,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4822700000,HOWARD COUNTY,48227,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4826100000,KENEDY COUNTY,48261,size,blank,turnout_tot;turnout_ed;turnout_ev;turnout_mail,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4828300000,LA SALLE COUNTY,48283,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4831100000,MCMULLEN COUNTY,48311,size,blank,turnout_tot;turnout_ed;turnout_ev,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4834500000,MOTLEY COUNTY,48345,size,blank,turnout_tot,
+TX_2014_BALLOTS_DO_NOT_FIT_VOTES,2014,TX,row,4843300000,STONEWALL COUNTY,48433,size,blank,turnout_tot,
+TX_2018_ACTIVE_VOTERS_ARE_ALL_VOTERS,2018,TX,row,4823900000,JACKSON COUNTY,48239,size,blank,regist_tot;regist_actv,
+ID_2016_BALLOTS_FAR_FROM_VOTES,2016,ID,row,1603300000,CLARK COUNTY,16033,size,set,turnout_tot,296
+ID_2016_BALLOTS_FAR_FROM_VOTES,2016,ID,row,1603300000,CLARK COUNTY,16033,size,blank,turnout_ed,
+ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1601500000,BOISE COUNTY,16015,size,set,turnout_tot,3514
+ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1601500000,BOISE COUNTY,16015,size,blank,turnout_ed;turnout_ev,
+ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1607100000,ONEIDA COUNTY,16071,size,set,turnout_tot,1554
+ID_2018_BALLOTS_DO_NOT_FIT_MIDTERMS,2018,ID,row,1607100000,ONEIDA COUNTY,16071,size,blank,turnout_mail;mail_trans_tot;mail_ret;mail_count,
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4900300000,BOX ELDER COUNTY,49003,size,set,turnout_tot,13004
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4900300000,BOX ELDER COUNTY,49003,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_prov;turnout_uocava,
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4901900000,GRAND COUNTY,49019,size,set,turnout_tot,3013
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4901900000,GRAND COUNTY,49019,size,blank,turnout_ed;turnout_ev;turnout_mail,
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4903700000,SAN JUAN COUNTY,49037,size,set,turnout_tot,4052
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4903700000,SAN JUAN COUNTY,49037,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_prov;turnout_uocava,
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4903900000,SANPETE COUNTY,49039,size,set,turnout_tot,6677
+UT_2006_BALLOTS_LEFT_OUT,2006,UT,row,4903900000,SANPETE COUNTY,49039,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_uocava,
+UT_2008_BALLOTS_LEFT_OUT,2008,UT,row,4900700000,CARBON COUNTY,49007,size,set,turnout_tot,7913
+UT_2008_BALLOTS_LEFT_OUT,2008,UT,row,4900700000,CARBON COUNTY,49007,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+UT_2012_BALLOTS_DO_NOT_FIT_CANVASS,2012,UT,row,4902300000,JUAB COUNTY,49023,size,set,turnout_tot,4041
+UT_2012_BALLOTS_DO_NOT_FIT_CANVASS,2012,UT,row,4905300000,WASHINGTON COUNTY,49053,size,set,turnout_tot,54505
+UT_2014_BALLOTS_LEFT_OUT,2014,UT,row,4902500000,KANE COUNTY,49025,size,set,turnout_tot,1996
+UT_2014_BALLOTS_LEFT_OUT,2014,UT,row,4902700000,MILLARD COUNTY,49027,size,set,turnout_tot,3972
+UT_2014_BALLOTS_ZERO,2014,UT,row,4903700000,SAN JUAN COUNTY,49037,size,set,turnout_tot,4050
+UT_2014_BALLOTS_ZERO,2014,UT,row,4903700000,SAN JUAN COUNTY,49037,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_prov,
+UT_2016_BALLOTS_DO_NOT_FIT_CANVASS,2016,UT,row,4904500000,TOOELE COUNTY,49045,size,set,turnout_tot,22145
+UT_2020_BALLOTS_DO_NOT_FIT_CANVASS,2020,UT,row,4903700000,SAN JUAN COUNTY,49037,size,set,turnout_tot,6965
+UT_2020_BALLOTS_DO_NOT_FIT_CANVASS,2020,UT,row,4903700000,SAN JUAN COUNTY,49037,size,blank,turnout_ed;turnout_ev;turnout_mail;turnout_allmail;turnout_prov,
+ND_2014_BALLOTS_TYPO,2014,ND,row,3810100000,WARD COUNTY,38101,size,blank,turnout_tot;turnout_ed,
+ND_2014_BALLOTS_TYPO,2014,ND,state_total,,,ND,size,set,turnout_tot,255128
+IL_2004_VERMILION_INCLUDES_DANVILLE,2004,IL,county_total,,,17183,size,blank,turnout_tot,
+IL_2006_BALLOTS_DO_NOT_FIT,2006,IL,county_total,,,17113,size,blank,turnout_prov,
+IL_2006_FORMS_LEAVE_OUT_KINDS,2006,IL,county_total,,,17089,size,blank,reg_tot,
+IL_2006_REMOVALS_BELOW_THEIR_REASONS,2006,IL,county_total,,,17163,size,blank,remov_death;remov_moved;remov_novote;remov_tot;remov_voterreq,
+IL_2006_SOURCES_ABOVE_ALL_FORMS,2006,IL,county_total,,,17031,size,blank,regtot_dmv,
+IL_2006_SOURCE_REPEATS_THE_TOTAL,2006,IL,county_total,,,17163,size,blank,reg_tot,
+IL_2008_ELECTION_DAY_INCLUDES_EARLY,2008,IL,county_total,,,17095,size,blank,turnout_ed,
+IL_2008_ELECTION_DAY_INCLUDES_EARLY,2008,IL,county_total,,,17113,size,blank,turnout_ed,
+IL_2008_ELECTION_DAY_INCLUDES_EARLY,2008,IL,county_total,,,17201,size,blank,turnout_ed,
+IL_2008_FORMS_LEAVE_OUT_KINDS,2008,IL,county_total,,,17089,size,blank,reg_tot,
+IL_2008_KINDS_DO_NOT_FIT_ALL_FORMS,2008,IL,county_total,,,17095,size,blank,reg_injurischng;reg_tot;reg_valid,
+IL_2008_MAIL_REJECTED_IMPOSSIBLE,2008,IL,county_total,,,17163,size,blank,mail_rej_tot,
+IL_2008_PART_ABOVE_ITS_TOTAL,2008,IL,county_total,,,17089,size,blank,remov_tot,
+IL_2008_REMOVALS_BELOW_THEIR_REASONS,2008,IL,county_total,,,17163,size,blank,remov_death;remov_moved;remov_novote;remov_oth1;remov_tot;remov_voterreq,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17031,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17089,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17095,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17113,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17143,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17163,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17183,size,blank,sdr_tot,
+IL_2008_SAME_DAY_IS_EARLY_VOTERS,2008,IL,county_total,,,17201,size,blank,sdr_tot,
+IL_2008_SOURCES_ABOVE_ALL_FORMS,2008,IL,county_total,,,17163,size,blank,regtot_dmv;regtot_drives,
+IL_2008_TOTAL_BELOW_ITS_PART,2008,IL,county_total,,,17095,size,blank,mail_rej_late,
+IL_2008_TOTAL_BELOW_ITS_PART,2008,IL,county_total,,,17183,size,blank,mail_rej_noapp,
+IL_2010_ALL_VOTERS_ON_ELECTION_DAY,2010,IL,county_total,,,17095,size,blank,turnout_ed,
+IL_2010_ALL_VOTERS_ON_ELECTION_DAY,2010,IL,county_total,,,17183,size,blank,turnout_ed,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17031,rows,blank,reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17095,rows,blank,reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17143,rows,blank,reg_injurischng;reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17163,rows,blank,reg_injurischng;reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17183,rows,blank,reg_injurischng;reg_rej,
+IL_2010_REJECTED_FORMS_TRADED,2010,IL,county_total,,,17201,rows,blank,reg_rej,
+IL_2010_TOTAL_BELOW_ITS_SOURCE,2010,IL,county_total,,,17113,size,blank,reg_tot;regtot_dmv;regtot_inpers;regtot_mail;regtot_nonnvra;regtot_nvra;regtot_recruit,
+IL_2010_TOTAL_BELOW_ITS_SOURCE,2010,IL,county_total,,,17163,size,blank,reg_tot,
+IL_2014_ACTIVE_VOTERS_DO_NOT_FIT,2014,IL,county_total,,,17095,size,blank,regist_inctv,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17031,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17089,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17095,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17113,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17143,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17163,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17183,size,blank,mail_count;mail_ret,
+IL_2014_MAIL_RETURNS_PARTIAL,2014,IL,county_total,,,17201,size,blank,mail_count;mail_ret,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17089,size,blank,retrn_oc;retrn_us,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17113,size,blank,retrn_oc;retrn_us,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17143,size,blank,retrn_oc;retrn_us,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17163,size,blank,retrn_oc;retrn_us,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17183,size,blank,retrn_us,
+IL_2014_OVERSEAS_RETURNED_IS_SENT,2014,IL,county_total,,,17201,size,blank,retrn_oc;retrn_us,
+IL_2016_SOURCES_ABOVE_ALL_FORMS,2016,IL,county_total,,,17089,size,blank,regtot_dmv,
+IL_2018_KINDS_ABOVE_ALL_FORMS,2018,IL,county_total,,,17201,size,blank,reg_injurischng,
+IL_2018_ZEROS_IN_A_LIST,2018,IL,county_total,,,17095,size,blank,trans_email_tot,
+IL_2020_FORMS_SEEM_TO_LEAVE_OUT_CHANGES,2020,IL,county_total,,,17183,size,blank,reg_tot,
+IL_2022_BALLOTS_DO_NOT_FIT,2022,IL,county_total,,,17113,size,blank,turnout_tot,
+IL_2022_COOK_MAIL_ESTIMATES,2022,IL,county_total,,,17031,size,blank,mail_ret;mail_trans_tot,
+IL_2022_NOTICES_ABOVE_VOTERS,2022,IL,county_total,,,17095,size,blank,confnotc_unret,
+IL_2022_PARTS_ABOVE_TOTALS,2022,IL,county_total,,,17095,size,blank,confnotc_tot,
+IL_2022_REASONS_ONLY_FOR_REJECTED_BALLOTS,2022,IL,county_total,,,17113,size,blank,provrsn_mailnotsurrendered;provrsn_oth1,
+IL_2022_TOTAL_BELOW_ITS_SOURCE,2022,IL,county_total,,,17031,size,blank,reg_tot,
+IL_2024_MAIL_NUMBERS_DO_NOT_FIT,2024,IL,county_total,,,17163,size,blank,mail_count;mail_rej_death;mail_rej_late;mail_rej_missballot;mail_rej_multballot;mail_rej_nomatchsign;mail_rej_novotersign;mail_rej_oth1;mail_rej_othcounted;mail_rej_tot;mail_rej_unsealenvel;mail_ret;mail_trans_tot,
+IL_2024_ONE_KIND_ABOVE_ALL_FORMS,2024,IL,county_total,,,17201,size,blank,regnew_online;regtot_nonnvra;regtot_online;regupd_online,
+MO_2006_KINDS_ABOVE_ALL_FORMS,2006,MO,county_total,,,29095,size,blank,reg_valid,
+MO_2010_BOOTHS_COUNTED_AS_SCANNERS,2010,MO,county_total,,,29095,size,blank,scanner_count1,
+MO_2016_BOOTHS_COUNTED_AS_SCANNERS,2016,MO,county_total,,,29095,size,blank,scanner_count1,
+MO_2022_PARTS_ADD_UP_TO_MORE,2022,MO,county_total,,,29095,size,blank,pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
+MO_2022_TOTAL_BELOW_ITS_PART,2022,MO,county_total,,,29095,size,blank,confnotc_oth1,
+VA_2008_OVERSEAS_REJECTED_ABOVE_RETURNED,2008,VA,county_total,,,51019,size,blank,rej_oc;rej_tot;rej_us;retrn_oc;retrn_tot;retrn_us,
+VA_2008_REMOVALS_TOO_LOW,2008,VA,county_total,,,51019,size,blank,remov_convic;remov_moved;remov_novote;remov_oth1;remov_tot,
+VA_2008_UNANSWERED_ARE_ALL_NOTICES,2008,VA,county_total,,,51019,size,blank,confnotc_unret,
+VA_2010_MAIL_COUNTED_ABOVE_RETURNED,2010,VA,county_total,,,51019,size,blank,mail_count,
+VA_2012_POLLING_PLACES_TOO_FEW,2012,VA,county_total,,,51019,size,blank,pollplace_tot;precinct_tot,
+VA_2012_REMOVALS_COPY_2010,2012,VA,county_total,,,51019,size,blank,remov_convic;remov_death;remov_incomp;remov_moved;remov_novote;remov_oth1;remov_oth2;remov_oth3;remov_tot;remov_voterreq,

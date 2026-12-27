@@ -1,0 +1,520 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ri_votes_by_town",
+  "version": "1.0.0",
+  "name": "Votes by town and way of voting in Rhode Island, 2010 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Votes for president, governor and U.S. senator in each Rhode Island town at each November election, on Election Day, by mail and early in person, from the state's Board of Elections.",
+    "limitations": "Counts votes, not ballots: people who skipped the race are left out, usually 1% or 2% of all. Voters abroad whose ballots the state counts by congressional district are not in any town. The file puts early votes apart from 2020 on. The Board of Elections calls these files a courtesy, not the official record."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.ri.gov/election/results/2024/general_election/data/"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2010/general_election/data/rigen2010l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2010l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                58,
+                113
+              ],
+              "precinct": [
+                152,
+                181
+              ]
+            },
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2012/general_election/data/rigen2012l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2012l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                58,
+                113
+              ],
+              "precinct": [
+                152,
+                181
+              ]
+            },
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2014/general_election/data/rigen2014l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2014l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                58,
+                113
+              ],
+              "precinct": [
+                152,
+                181
+              ]
+            },
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2016/general_election/data/rigen2016l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2016l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                112,
+                167
+              ],
+              "precinct": [
+                206,
+                235
+              ]
+            },
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2018/general_election/data/rigen2018l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2018l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                112,
+                167
+              ],
+              "precinct": [
+                206,
+                235
+              ]
+            },
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2020/general_election/data/rigen2020l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2020l.asc",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                112,
+                167
+              ],
+              "precinct": [
+                206,
+                235
+              ]
+            },
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2022",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2022/general_election/data/rigen2022l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2022l.txt",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                112,
+                167
+              ],
+              "precinct": [
+                206,
+                235
+              ]
+            },
+            "add": {
+              "year": 2022
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2024",
+      "type": "api",
+      "location": "https://www.ri.gov/election/results/2024/general_election/data/rigen2024l.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "fixed",
+            "member": "rigen2024l.txt",
+            "encoding": "latin1",
+            "columns": {
+              "votes": [
+                12,
+                17
+              ],
+              "election_day": [
+                18,
+                23
+              ],
+              "mail": [
+                24,
+                29
+              ],
+              "early": [
+                30,
+                35
+              ],
+              "contest": [
+                112,
+                167
+              ],
+              "precinct": [
+                206,
+                235
+              ]
+            },
+            "add": {
+              "year": 2024
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "ri_votes_by_town",
+      "name": "ri_votes_by_town",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "where": "regexp_like(upper(trim(raw.contest)), '^(PRESIDENTIAL ELECTORS FOR:|GOVERNOR|SENATOR IN CONGRESS)$') AND NOT regexp_like(raw.precinct, '^(Federal|State) ')",
+            "group": true
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_town",
+          "description": "Each file has all 39 towns in every race.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", contest FROM ${object} GROUP BY \"Year\", contest HAVING count(*) <> 39) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "ways_add_up",
+          "description": "The ways of voting add up to all votes of the town.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE votes <> election_day_votes + mail_votes + coalesce(early_votes, 0)) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "transformLogic": "'RI'"
+        },
+        {
+          "name": "town_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The town or city, in capitals.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2,
+          "transformLogic": "upper(trim(regexp_replace(raw.precinct, '[ ]+([0-9]{4}|Limited|President).*$', '')))"
+        },
+        {
+          "name": "contest",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`president`, `governor` or `senator`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3,
+          "transformLogic": "CASE upper(trim(raw.contest)) WHEN 'GOVERNOR' THEN 'governor' WHEN 'SENATOR IN CONGRESS' THEN 'senator' ELSE 'president' END"
+        },
+        {
+          "name": "votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Votes for all candidates, write-ins included.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.votes))"
+        },
+        {
+          "name": "election_day_votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Those cast at a polling place on Election Day.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.election_day))"
+        },
+        {
+          "name": "mail_votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Those cast by mail. Before 2020 this includes emergency ballots cast early at the town hall.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.mail))"
+        },
+        {
+          "name": "early_votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Those cast early in person. Empty before 2020.",
+          "transformLogic": "sum(CASE WHEN whole(raw.year) >= 2020 THEN whole(raw.early) END)"
+        }
+      ]
+    }
+  ]
+}

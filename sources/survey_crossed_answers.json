@@ -1,0 +1,164 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_crossed_answers",
+  "version": "1.0.0",
+  "name": "Answers that stand at each other's office",
+  "status": "active",
+  "description": {
+    "purpose": "Two questions that nearly every office of a state answers with the same number, such as provisional ballots and voters with a provisional ballot. Where offices hold another office's number in one of the two, that list was joined to the wrong rows. In Rhode Island in 2020 one list was sorted as if names had no spaces, with \"Westerly\" before \"West Greenwich\", and the other wasn't.",
+    "limitations": "Shows that one of the two answers stands at the wrong office, not which one. Compares pairs of questions that at least 55% of a state's offices answer alike, and numbers of 20 or more that are at least a tenth off. One office with another's number can be chance, so that other office must hold a third one's number, or the first one's, too. A section in which no two questions ask the same thing can't be checked this way."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_crossed_answers",
+      "name": "survey_crossed_answers",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_crossed_answers.sql",
+            "from": [
+              "survey_numbers",
+              "survey_unmarked_numbers"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "no_list_on_other_rows",
+          "description": "No two offices of a state hold another office's number in one of two questions that the other offices answer alike, unless we mark one of their two answers.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, number, other_question, own_other_number, other_office_name, other_own_number FROM ${object} WHERE NOT marked) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question in which it gives `number`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Its answer, which is also the other office's answer to the other question.",
+          "required": true
+        },
+        {
+          "name": "other_question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The question that the state's offices usually answer with the same number.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3
+        },
+        {
+          "name": "own_other_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What this office gives there.",
+          "required": true
+        },
+        {
+          "name": "other_office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office that gives `number` there.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 4
+        },
+        {
+          "name": "other_own_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What that office gives to `question`.",
+          "required": true
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Offices of the state with a number of 5 or more in one of the two questions.",
+          "required": true
+        },
+        {
+          "name": "share_alike",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The share of these offices that answer both questions with the same number.",
+          "required": true
+        },
+        {
+          "name": "marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether our list of corrections marks one of the office's two answers.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

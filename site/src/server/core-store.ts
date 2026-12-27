@@ -850,7 +850,10 @@ function untraceable(store: CoreStore, stateAbbr: string, year: number): Readonl
 
 /** The state totals that conflict with other records, and why. */
 export function stateHeldBack(store: CoreStore, stateAbbr: string, year: number): HeldBack | null {
-  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), (kinds) =>
+  const offices = (store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []).filter((o) => o.size > 0);
+  const [first] = offices;
+  const everywhere = new Set([...(first?.heldInState ?? [])].filter((count) => offices.every((o) => o.heldInState.has(count) && !o.official.has(count))));
+  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), everywhere, (kinds) =>
     filedCounts(store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], kinds),
   );
 }

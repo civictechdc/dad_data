@@ -1,0 +1,239 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:town_votes_2022",
+  "version": "1.0.0",
+  "name": "Votes by town in four New England states, 2022",
+  "status": "active",
+  "description": {
+    "purpose": "Votes for governor and U.S. senator in November 2022 in each town of Maine, Massachusetts, New Hampshire and Vermont, from the MIT Election Data and Science Lab, which collects the states' own results.",
+    "limitations": "In Massachusetts and Vermont the results also count blank and spoiled ballots, so votes and blanks together are all ballots cast. In Maine and New Hampshire they hold votes alone. Maine counts the votes of some places without a town government at a town nearby, and lists others apart. The publisher's file has the votes of Old Town and Old Orchard Beach, Maine, under each other's code."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://github.com/MEDSL/2022-elections-official"
+    }
+  ],
+  "servers": [
+    {
+      "server": "ma",
+      "type": "api",
+      "location": "https://raw.githubusercontent.com/MEDSL/2022-elections-official/main/individual_states/2022-ma-local-precinct-general.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv",
+            "member": "ma22_cleaned.csv",
+            "columns": [
+              "state_po",
+              "jurisdiction_fips",
+              "jurisdiction_name",
+              "office",
+              "stage",
+              "special",
+              "candidate",
+              "votes"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "server": "me",
+      "type": "api",
+      "location": "https://raw.githubusercontent.com/MEDSL/2022-elections-official/main/individual_states/2022-me-local-precinct-general.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv",
+            "member": "me_final.csv",
+            "columns": [
+              "state_po",
+              "jurisdiction_fips",
+              "jurisdiction_name",
+              "office",
+              "stage",
+              "special",
+              "candidate",
+              "votes"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "server": "nh",
+      "type": "api",
+      "location": "https://raw.githubusercontent.com/MEDSL/2022-elections-official/main/individual_states/2022-nh-local-precinct-general.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv",
+            "member": "nh22_cleaned.csv",
+            "columns": [
+              "state_po",
+              "jurisdiction_fips",
+              "jurisdiction_name",
+              "office",
+              "stage",
+              "special",
+              "candidate",
+              "votes"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "server": "vt",
+      "type": "api",
+      "location": "https://raw.githubusercontent.com/MEDSL/2022-elections-official/main/individual_states/2022-vt-local-precinct-general.zip",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "csv",
+            "member": "vt22_cleaned.csv",
+            "columns": [
+              "state_po",
+              "jurisdiction_fips",
+              "jurisdiction_name",
+              "office",
+              "stage",
+              "special",
+              "candidate",
+              "votes"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "town_votes_2022",
+      "name": "town_votes_2022",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "where": "raw.office IN ('GOVERNOR', 'US SENATE') AND raw.stage = 'GEN' AND NOT yes(raw.special) AND regexp_like(raw.jurisdiction_fips, '^[0-9]{10}([.]0)?$') AND number(raw.votes) >= 0",
+            "group": true
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_state",
+          "description": "Each state has at least 95% of its towns.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT s.state FROM (VALUES ('MA', 351), ('ME', 450), ('NH', 245), ('VT', 247)) AS s(state, towns) LEFT JOIN ${object} t ON t.\"State_Abbr\" = s.state GROUP BY s.state, s.towns HAVING count(DISTINCT t.town_fips) < s.towns) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "both_races_have_the_same_ballots",
+          "description": "In Vermont every ballot holds both races, so votes and blanks add up to the same number in both.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT town_fips FROM ${object} WHERE \"State_Abbr\" = 'VT' GROUP BY town_fips HAVING max(votes + blank_votes) - min(votes + blank_votes) > 0.05 * max(votes + blank_votes) + 10) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1,
+          "transformLogic": "raw.state_po"
+        },
+        {
+          "name": "town_fips",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The town's ten-digit Census code.",
+          "required": true,
+          "logicalTypeOptions": {
+            "pattern": "^[0-9]{10}$"
+          },
+          "primaryKey": true,
+          "primaryKeyPosition": 2,
+          "transformLogic": "left(raw.jurisdiction_fips, 10)"
+        },
+        {
+          "name": "contest",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`governor` or `senator`.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 3,
+          "transformLogic": "CASE raw.office WHEN 'GOVERNOR' THEN 'governor' ELSE 'senator' END"
+        },
+        {
+          "name": "town_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The town, in capitals.",
+          "required": true,
+          "transformLogic": "min(raw.jurisdiction_name)"
+        },
+        {
+          "name": "votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Votes for all candidates, write-ins included.",
+          "required": true,
+          "transformLogic": "coalesce(sum(whole(raw.votes)) FILTER (WHERE NOT regexp_like(upper(raw.candidate), '^(BLANK.*|OVERVOTES|SPOILED)$')), 0)"
+        },
+        {
+          "name": "blank_votes",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Ballots that were blank, spoiled or marked twice in this race. Empty in Maine and New Hampshire, which don't publish them by town.",
+          "transformLogic": "sum(whole(raw.votes)) FILTER (WHERE regexp_like(upper(raw.candidate), '^(BLANK.*|OVERVOTES|SPOILED)$'))"
+        }
+      ]
+    }
+  ]
+}

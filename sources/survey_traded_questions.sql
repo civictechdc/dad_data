@@ -38,4 +38,7 @@ SELECT question, other_question, state_code AS "State_Abbr", CAST(filed_year AS 
     WHERE answer.rule = concat('questions_have_not_traded.', found.question) AND answer."State_Abbr" = found.state_code
       AND answer.years = found.filed_year
   ) AS answered
-FROM found WHERE offices >= 10 AND traded_miss < own_miss / 2 AND share_fitting_better >= 0.8
+FROM found
+WHERE ((offices >= 10 AND share_fitting_better >= 0.8)
+    OR (offices BETWEEN 1 AND 9 AND share_fitting_better = 1.0 AND own_miss >= 1.5))
+  AND traded_miss < own_miss / 2

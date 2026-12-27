@@ -1,0 +1,160 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_state_totals",
+  "version": "1.0.0",
+  "name": "A state's survey added up, next to the state's own total",
+  "status": "active",
+  "description": {
+    "purpose": "All ballots that a state's counties or towns gave to the federal election survey, added up, next to the number of ballots that the state counted. A typo in one large county shows here even where nobody publishes votes by county.",
+    "limitations": "Exempts legitimate zero-voter/zero-ballot unorganized townships (regist_tot = 0 AND turnout_tot = 0). Compares elections where unmarked+official offices cover >= 98% of known registered voters, and enforces a one-sided overcount bound (survey_ballots <= 1.02 * state_ballots) when partial reporting still exceeds the state total. The states' totals come from the Election Lab of the University of Florida. A difference of up to 2% counts as a fit, so small mistakes don't show, and two mistakes can cancel out."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://election.lab.ufl.edu/voter-turnout/"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_state_totals",
+      "name": "survey_state_totals",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_state_totals.sql",
+            "from": [
+              "uf_vep_turnout",
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers",
+              "survey_corrections"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "states_add_up",
+          "description": "All offices of a state together are within 2% of the ballots that the state counted. Where the survey is right all the same, or nothing tells which office is wrong, survey_answers.csv says so.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT \"State_Abbr\", \"Year\", offices, survey_ballots, state_ballots, difference FROM ${object} WHERE NOT fits AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "most_elections_are_compared",
+          "description": "At least 300 elections in a state can be compared.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT count(*) AS elections FROM ${object} HAVING count(*) < 300) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "offices",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "How many offices of the state are in the survey.",
+          "required": true
+        },
+        {
+          "name": "survey_ballots",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Ballots cast in all of them, added up.",
+          "required": true
+        },
+        {
+          "name": "state_ballots",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Ballots that the state counted.",
+          "required": true
+        },
+        {
+          "name": "difference",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The survey's sum minus the state's count.",
+          "required": true
+        },
+        {
+          "name": "fits",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the two are within 2% of each other.",
+          "required": true
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether survey_answers.csv explains the difference.",
+          "required": true
+        },
+        {
+          "name": "coverage_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Share of known registered voters covered by unmarked or official ballot counts (1.0 when complete; NULL when a missing office lacks voter weight)."
+        },
+        {
+          "name": "comparison_kind",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`full` (all offices covered), `partial_98pct` (>= 98% known-voter coverage), or `overcount_bound` (one-sided overcount check where partial sum > 1.02 * state_ballots).",
+          "required": true,
+          "logicalTypeOptions": {
+            "pattern": "^(full|partial_98pct|overcount_bound)$"
+          }
+        }
+      ]
+    }
+  ]
+}

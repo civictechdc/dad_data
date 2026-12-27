@@ -445,6 +445,21 @@ def test_retry_after_header_and_xml_dtd_guard_and_pii_across_formats():
     ]
 
 
+def test_a_site_that_asks_programs_to_stay_out_is_not_read(monkeypatch):
+    read.site_rules.cache_clear()
+    answers = {
+        "https://closed.test/robots.txt": httpx.Response(
+            200, text="User-agent: *\nDisallow: /data/*.zip"
+        ),
+        "https://none.test/robots.txt": httpx.Response(404, text="User-agent: *\nDisallow: /"),
+    }
+    monkeypatch.setattr(read.httpx, "get", lambda address, **_: answers[address])
+    read.refuse_closed("https://closed.test/other/x.zip")
+    read.refuse_closed("https://none.test/data/x.zip")
+    with pytest.raises(PermissionError, match="by_hand"):
+        read.download("https://closed.test/data/x.zip", {"format": "csv"})
+
+
 def test_federal_awards_are_read_page_by_page():
     how = {"format": "usaspending", "filters": {"program_numbers": ["90.401"]}, "columns": ["ID"]}
     pages = {1: ("A1", True), 2: ("B2", False)}
@@ -894,3 +909,15 @@ def test_a_table_on_a_web_page_is_found_by_its_first_column():
     assert read.raw_table("a", how, page).to_pylist() == [{"state": "New York", "score": "3/5"}]
     with pytest.raises(ValueError, match="0 tables start with 'City'"):
         read.raw_table("a", {**how, "table": "City"}, page)
+
+
+def test_a_table_on_a_web_page_can_lack_a_row_tag_and_have_wide_cells():
+    page = b"""<table><th></th><th colspan='2'>Voters</th></tr>
+        <tr><th>County</th><th>Registered</th><th>Voted</th></tr>
+        <tr><td>Ada</td><td>5</td><td>4</td></tr></table>"""
+    how = {"format": "html", "table": "", "names": ["county", "registered", "voted"]}
+    rows = read.raw_table("a", how, page).to_pylist()
+    assert [list(row.values()) for row in rows] == [
+        ["County", "Registered", "Voted"],
+        ["Ada", "5", "4"],
+    ]

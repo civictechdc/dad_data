@@ -654,7 +654,8 @@
       "State figures, such as lawsuits and people who can't vote because of a felony, are repeated on every county's row. Don't add them up.",
       "Only a few states record voters' race, so those columns are empty for most of the country.",
       "Turnout from the Census Bureau's survey runs high, because people tend to say they voted when they didn't.",
-      "Some background figures come from one recent year and are repeated for every election."
+      "Some background figures come from one recent year and are repeated for every election.",
+      "Louisiana's voters by race come from a copy that we saved on December 23, 2026, because the state's site asks programs to stay out."
     ],
     "publishers": [
       "eavs",
@@ -681,7 +682,8 @@
       "Counties don't follow district lines, so most figures are shared out by population. Use the low and high estimates, not only the middle one.",
       "Ballot records come from a few places that publish them. They don't represent the country.",
       "A ballot record counts each contest on a ballot, so its totals are higher than the number of voters.",
-      "Districts in the territories aren't included."
+      "Districts in the territories aren't included.",
+      "Clark County, Nevada's ballot records come from a copy that we saved on December 24, 2026, because the county's site asks programs to stay out."
     ],
     "publishers": [
       "eavs",
@@ -917,7 +919,8 @@
       "One case can appear in several trackers, so counting rows overstates the number of lawsuits.",
       "The trackers choose cases in their own way. Democracy Docket was founded by a lawyer whose firm brings many of these cases.",
       "The state is empty when a case covers several states or the whole country.",
-      "Democracy Docket doesn't allow its work to be republished without permission."
+      "Democracy Docket doesn't allow its work to be republished without permission.",
+      "The Federal Judicial Center's site asks programs not to read its case file, so we use a copy that we saved on December 24, 2026. Later cases from it are missing."
     ],
     "publishers": [
       "democracy_docket",
@@ -1213,7 +1216,8 @@
     "row_meaning": "One sending area and one receiving area, by first three ZIP Code digits.",
     "limitations": [
       "These are the Postal Service's targets, not the time that mail really took.",
-      "Areas are the first three digits of a ZIP Code, so a single town can differ."
+      "Areas are the first three digits of a ZIP Code, so a single town can differ.",
+      "The Postal Service's site asks programs to stay out, so this comes from a copy that we saved on December 24, 2026."
     ],
     "publishers": [
       "usps_standards"
@@ -1249,7 +1253,8 @@
   "usps_rto_county_exposure_2026": {
     "limitations": [
       "The figures show who may be affected. They don't measure delays.",
-      "ZIP Codes cross county lines, so county figures are estimates."
+      "ZIP Codes cross county lines, so county figures are estimates.",
+      "The expected delivery times come from a copy that we saved on December 24, 2026, because the Postal Service's site asks programs to stay out."
     ],
     "publishers": [
       "usps_routes",

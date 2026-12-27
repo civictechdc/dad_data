@@ -1,6 +1,7 @@
 -- How much of a state's or county's total comes from offices whose own count is known to be wrong. A count
--- that only sits on another office's row still belongs in the total, and so does one that the state's own
--- count takes the place of. A wrong count can be far too low, so it is also compared with what its office usually gives.
+-- that only sits on another office's row still belongs in the state's total. It belongs in the county's too
+-- where all offices that traded lie in that county. So does a count that the state's own count takes the place
+-- of. A wrong count can be far too low, so it is also compared with what its office usually gives.
 WITH answers AS (
   -- The questions that the public tables add up. A test compares them with answers/sources.json.
   SELECT eavs_row_id, CAST(split_part(eavs_row_id, '|', 1) AS BIGINT) AS "Year", split_part(eavs_row_id, '|', 2) AS "State_Abbr", question, number
@@ -23,35 +24,50 @@ WITH answers AS (
       'turnout_allmail', 'pollplace_ev_tot'
   )
 ),
+offices AS (
+  SELECT code.eavs_row_id, regexp_replace(code.eavs_row_id, '[|][0-9]+$', '') AS survey_row, coalesce(code.county_fips_2022, city.county_fips_2022) AS county_fips_2022
+  FROM survey_place_codes code LEFT JOIN split_cities city ON city.place_id = code.place_id AND city.is_main
+),
+traded_in_county AS (
+  SELECT correction.erratum_id, correction."Year"
+  FROM survey_corrections correction JOIN offices ON offices.survey_row = correction.survey_row
+  WHERE correction.level = 'row' AND correction.still_adds_up
+  GROUP BY correction.erratum_id, correction."Year"
+  HAVING count(DISTINCT offices.survey_row) > 1 AND count(offices.county_fips_2022) = count(*) AND count(DISTINCT offices.county_fips_2022) = 1
+),
 wrong AS (
-  SELECT survey_row, string_agg(wrong_columns, '|') AS wrong_columns,
-    bool_or(official_ballots IS NOT NULL) AS has_official_ballots,
-    bool_or(official_mail_rejected IS NOT NULL) AS has_official_mail_rejected
-  FROM survey_corrections WHERE level = 'row' AND NOT still_adds_up GROUP BY survey_row
+  SELECT correction.survey_row,
+    string_agg(correction.wrong_columns, '|') FILTER (WHERE NOT correction.still_adds_up) AS wrong_in_state,
+    string_agg(correction.wrong_columns, '|') FILTER (WHERE NOT correction.still_adds_up OR trade.erratum_id IS NULL) AS wrong_in_county,
+    bool_or(correction.official_ballots IS NOT NULL) AS has_official_ballots,
+    bool_or(correction.official_mail_rejected IS NOT NULL) AS has_official_mail_rejected
+  FROM survey_corrections correction
+  LEFT JOIN traded_in_county trade ON trade.erratum_id = correction.erratum_id AND trade."Year" = correction."Year"
+  WHERE correction.level = 'row' GROUP BY correction.survey_row
 ),
 left_out AS (
   SELECT "Year", place_id, string_agg(wrong_columns, '|') AS wrong_columns FROM survey_corrections
-  WHERE length(place_id) IN (2, 5) GROUP BY "Year", place_id
+  WHERE level IN ('county_total', 'state_total') GROUP BY "Year", place_id
 ),
 judged AS (
-  SELECT answers.eavs_row_id, answers."Year", answers."State_Abbr", coalesce(code.county_fips_2022, city.county_fips_2022) AS county_fips_2022, answers.question, answers.number,
-    wrong.survey_row IS NOT NULL AND CASE answers.question WHEN 'turnout_tot' THEN NOT wrong.has_official_ballots
-      WHEN 'mail_rej_tot' THEN NOT wrong.has_official_mail_rejected ELSE true END AS is_wrong
+  SELECT answers.eavs_row_id, answers."Year", answers."State_Abbr", offices.county_fips_2022, answers.question, answers.number,
+    CASE answers.question WHEN 'turnout_tot' THEN coalesce(wrong.has_official_ballots, false)
+      WHEN 'mail_rej_tot' THEN coalesce(wrong.has_official_mail_rejected, false) ELSE false END AS has_official_count,
+    coalesce(regexp_like(answers.question, wrong.wrong_in_state), false) AS wrong_in_state,
+    coalesce(regexp_like(answers.question, wrong.wrong_in_county), false) AS wrong_in_county
   FROM answers
-  JOIN survey_place_codes code ON code.eavs_row_id = answers.eavs_row_id
-  LEFT JOIN split_cities city ON city.place_id = code.place_id AND city.is_main
-  LEFT JOIN wrong ON wrong.survey_row = regexp_replace(answers.eavs_row_id, '[|][0-9]+$', '')
-    AND regexp_like(answers.question, wrong.wrong_columns)
+  JOIN offices ON offices.eavs_row_id = answers.eavs_row_id
+  LEFT JOIN wrong ON wrong.survey_row = offices.survey_row
   WHERE answers.number IS NOT NULL
 ),
-marked AS (
-  SELECT judged.*, CASE WHEN judged.is_wrong THEN greatest((judged.number + 0.5) * exp(usual.usual_size - usual.size) - 0.5 - judged.number, 0) END AS missing
-  FROM judged LEFT JOIN survey_usual_numbers usual ON usual.eavs_row_id = judged.eavs_row_id AND usual.question = judged.question
+parts AS (
+  SELECT eavs_row_id, "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, wrong_in_state AND NOT has_official_count AS is_wrong, wrong_in_state AND NOT has_official_count AS is_own_wrong FROM judged
+  UNION ALL
+  SELECT eavs_row_id, "Year", "State_Abbr", county_fips_2022, question, number, wrong_in_county AND NOT has_official_count, wrong_in_state AND NOT has_official_count AS is_own_wrong FROM judged WHERE county_fips_2022 IS NOT NULL
 ),
 totals AS (
-  SELECT "Year", "State_Abbr", "State_Abbr" AS place_id, question, number, is_wrong, missing FROM marked
-  UNION ALL
-  SELECT "Year", "State_Abbr", county_fips_2022, question, number, is_wrong, missing FROM marked WHERE county_fips_2022 IS NOT NULL
+  SELECT parts.*, CASE WHEN parts.is_wrong THEN greatest((parts.number + 0.5) * exp(usual.usual_size - usual.size) - 0.5 - parts.number, 0) END AS missing
+  FROM parts LEFT JOIN survey_usual_numbers usual ON usual.eavs_row_id = parts.eavs_row_id AND usual.question = parts.question
 )
 SELECT
   totals."Year",
@@ -63,7 +79,8 @@ SELECT
   CAST(sum(totals.number) AS BIGINT) AS total,
   CAST(coalesce(sum(totals.number) FILTER (WHERE totals.is_wrong), 0) AS BIGINT) AS wrong_total,
   CAST(coalesce(sum(totals.missing), 0) AS BIGINT) AS missing_total,
-  coalesce(bool_or(regexp_like(totals.question, left_out.wrong_columns)), false) AS is_left_out
+  coalesce(bool_or(regexp_like(totals.question, left_out.wrong_columns)), false)
+    OR (totals.place_id <> totals."State_Abbr" AND count(*) = 1 AND count(*) FILTER (WHERE totals.is_own_wrong) = 1) AS is_left_out
 FROM totals
 LEFT JOIN left_out ON left_out."Year" = totals."Year" AND left_out.place_id = totals.place_id
 GROUP BY totals."Year", totals.place_id, totals.question, totals."State_Abbr"

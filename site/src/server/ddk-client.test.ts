@@ -104,3 +104,31 @@ test('loadParquetTable and loadOptionalParquetTable fail closed on missing colum
   assert.ok(rows.length >= 51);
   assert.ok('State_Abbr' in rows[0]!);
 });
+
+test('A dropped connection and a busy storage are tried again, a missing file is not', async (t) => {
+  clearDdkCacheForTest();
+  const real = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = real;
+    clearDdkCacheForTest();
+  });
+  const failures = [new TypeError('terminated'), new Response('', { status: 503 })];
+  let asked = 0;
+  globalThis.fetch = async (url, init) => {
+    asked += 1;
+    const failure = failures.shift();
+    if (failure instanceof Error) throw failure;
+    return failure ?? real(url, init);
+  };
+  assert.ok((await getDdkCatalog()).datasets.length > 0);
+  assert.equal(asked, 5); // the pointer three times, then the two files it leads to
+
+  clearDdkCacheForTest();
+  asked = 0;
+  globalThis.fetch = async () => {
+    asked += 1;
+    return new Response('', { status: 404 });
+  };
+  await assert.rejects(getDdkCatalog(), /HTTP 404/);
+  assert.equal(asked, 1);
+});
