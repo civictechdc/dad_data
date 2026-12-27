@@ -342,6 +342,8 @@ export function heldBackForState(
   stateName: string,
   /** Totals where nothing shows which offices sent the wrong numbers. */
   unknown: ReadonlySet<HeldCount>,
+  /** Totals where every office sent a wrong number. */
+  everywhere: ReadonlySet<HeldCount>,
   lookUp: FiledLookup,
 ): HeldBack | null {
   const rules = rulesFor(year, stateAbbr).filter((r) => r.stateTotalWrong);
@@ -353,7 +355,9 @@ export function heldBackForState(
   const problem = (list: HeldCount[]) =>
     `Some local numbers in the federal survey file for ${year} are missing or so far off that they change ${stateName}'s total${list.length > 1 ? 's' : ''} of ${listOf(list.map((c) => COUNT_WORDS[c]))}.`;
   const counts = all.filter((c) => !replaced.includes(c));
-  const [lost, kept] = [counts.filter((c) => unknown.has(c)), counts.filter((c) => !unknown.has(c))];
+  const lost = counts.filter((c) => unknown.has(c));
+  const none = counts.filter((c) => everywhere.has(c) && !unknown.has(c));
+  const kept = counts.filter((c) => !unknown.has(c) && !everywhere.has(c));
   const names = (list: HeldCount[]) => listOf(list.map((c) => COUNT_WORDS[c]));
   const filed = lookUp(all);
   return {
@@ -365,6 +369,7 @@ export function heldBackForState(
       replaced.length ? `${problem(replaced)} ${officialCount(replaced)}` : '',
       counts.length ? `${problem(counts)} ${counts.some((c) => filed[c] !== undefined) ? `We show what the file adds up to, ${MARKED}.` : 'The file has no usable total.'}` : '',
       kept.length ? `Rates that use ${names(kept)} leave out the offices with missing or wrong numbers.` : '',
+      none.length ? `Every office's number of ${names(none)} is wrong, so we don't work out any rate from them.` : '',
       lost.length ? `Nothing shows which offices sent wrong numbers of ${names(lost)}, so we don't work out any rate from them.` : '',
     ]
       .filter(Boolean)

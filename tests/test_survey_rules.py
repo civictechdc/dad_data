@@ -258,6 +258,11 @@ TWO_ANSWERS = (HERE / "survey_two_answers.sql").read_text()
         ),
         ("UPDATE survey_counts SET mail_ret = 900", [("same_voters_fit", "mail_count")]),
         ("UPDATE survey_counts SET regist_actv = 1500", [("same_voters_fit", "turnout_tot")]),
+        # One office gives its ballots cast as its active voters.
+        (
+            "UPDATE survey_counts SET regist_actv = ballots WHERE number = 3",
+            [("active_voters_are_no_ballots", "turnout_tot")],
+        ),
         # Places that vote by mail alone count their voters under another question.
         ("UPDATE survey_counts SET turnout_allmail = turnout_mail, turnout_mail = NULL", []),
         # Each of these answers the first mistake above.

@@ -49,6 +49,7 @@ SELECT
   -- Small counts can be equal by chance.
   count(*) FILTER (WHERE one.number > 20 AND other.number > 20) AS large_offices,
   count(*) FILTER (WHERE one.number > 20 AND one.number = other.number) AS same_offices,
+  CAST(max(one.number) FILTER (WHERE one.number = other.number) AS BIGINT) AS largest_same,
   CAST(sum(one.number) AS BIGINT) AS total,
   CAST(sum(other.number) AS BIGINT) AS other_total,
   EXISTS (

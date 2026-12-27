@@ -8,7 +8,7 @@ import type { StateMeasureCompare } from './types.js';
 import { describe, loadUnusual, notInSummary, ofOffice, tellUnusual } from './unusual-numbers.js';
 import { filesNamed } from './compared.js';
 import { evidenceFor, evidenceInBrief } from './erratum-parts.js';
-import { COUNT_WORDS, HELD_BACK, heldBackForCounty, unexplainedInState } from './held-back.js';
+import { COUNT_WORDS, HELD_BACK, heldBackForCounty, heldBackForState, unexplainedInState } from './held-back.js';
 import { kindOf, type Missing } from './offices.js';
 import { loadErrata, loadOptionalParquetTable } from './sources.js';
 
@@ -521,4 +521,11 @@ test("A state's page explains every rate that it calls inconsistent", async () =
   assert.ok(mexico.towns!.length < 10);
   // One small county's mistake isn't why Michigan has no number of voters per poll worker.
   assert.equal((await getStateDetail('MI', 2020))!.inconsistent!.reasons.length, 1);
+});
+
+test('Where every office sent a wrong total, no rate is said to leave some of them out', () => {
+  const note = (everywhere: Set<'ballots'>) =>
+    heldBackForState(2006, 'IN', 'Indiana', new Set(), everywhere, () => ({ ballots: 1_549_749 }))!.note;
+  assert.match(note(new Set(['ballots'])), /Every office's number of ballots cast is wrong, so we don't work out any rate from them\.$/);
+  assert.match(note(new Set()), /leave out the offices with missing or wrong numbers\.$/);
 });
