@@ -4,8 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import rawRegistry from "../../../site/src/data/feeds.json";
 import schemaSql from "../schema.sql?raw";
+import wranglerConfigRaw from "../wrangler.jsonc?raw";
 import {
   type CanaryAuthEnv,
+  DEFAULT_FREE_TIER_MAX_SUBREQUESTS,
+  USER_AGENT,
+  assertDeployableWranglerConfig,
   handleFetchRequest,
   resolvePollTierMode,
   runPollTick,
@@ -1140,5 +1144,232 @@ describe("Tenex ElectionLink Mapbox HTML adapter", () => {
     expect(unkRecs[0]!.wait_category).toBeNull();
     expect(unkRecs[0]!.wait_minutes).toBeNull();
     expect(unkRecs[0]!.site_status).toBe("unknown");
+  });
+});
+
+describe("M-15 & m-02 poller hardening (orderByFields, truncation, subrequest budget, health isolation, UA, deploy UUID)", () => {
+  beforeEach(async () => {
+    await applySchema(env.WAIT_TIMES_DB);
+    await env.WAIT_TIMES_DB.prepare("DELETE FROM election_calendar").run();
+    await env.WAIT_TIMES_DB.prepare("DELETE FROM feed_health").run();
+    await env.WAIT_TIMES_DB.prepare("DELETE FROM poll_ticks").run();
+  });
+
+  it("sends civictechdc/dad_data User-Agent and deterministic orderByFields on paginated ArcGIS queries", async () => {
+    const adamsFeed = REGISTRY.feeds.find((f) => f.feed_id === "adams_co")!;
+    const spotsFeed = REGISTRY.feeds.find((f) => f.feed_id === "spotsylvania_va")!;
+    const seenUrls: string[] = [];
+    const seenUserAgents: string[] = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      const headers = new Headers(init?.headers);
+      seenUserAgents.push(headers.get("User-Agent") ?? "");
+      const parsed = new URL(url);
+      const offset = Number(parsed.searchParams.get("resultOffset") ?? "0");
+      if (url.includes("4PNQOtAivErR7nbT") && offset === 0) {
+        return Response.json({
+          features: [
+            {
+              attributes: { ObjectId: 1, facilityid: "AD-1", name: "Page 1 Site", waittime: 5 },
+              geometry: { x: -104.9389, y: 39.8267 },
+            },
+          ],
+          exceededTransferLimit: true,
+        });
+      }
+      return Response.json({
+        features: [
+          {
+            attributes: { ObjectId: 2, POLLINGID: "P-2", NAME: "Page 2 Site", facilityid: "AD-2", name: "Page 2 Site", waittime: 8, WaitTime: 8 },
+            geometry: { x: -104.9389, y: 39.8267 },
+          },
+        ],
+        exceededTransferLimit: false,
+      });
+    };
+
+    const res = await runPollTick(env, {
+      triggerMode: "manual_canary",
+      electionIdOverride: "m15_orderby_ua",
+      now: new Date("2026-11-03T12:00:00.000Z"),
+      feedsOverride: [adamsFeed, spotsFeed],
+      fetchFn: mockFetch,
+    });
+
+    expect(res.status).toBe("completed");
+    expect(res.feeds_succeeded).toBe(2);
+    expect(res.total_records).toBe(3);
+    expect(res.outcomes.every((o) => o.truncated === false)).toBe(true);
+
+    // Every request uses updated civictechdc/dad_data UA (never stale eavs_clc)
+    expect(USER_AGENT).toContain("civictechdc/dad_data");
+    expect(USER_AGENT).not.toContain("eavs_clc");
+    for (const ua of seenUserAgents) {
+      expect(ua).toBe(USER_AGENT);
+    }
+
+    // Paginated Adams queries pass ObjectId ASC; Spotsylvania passes ObjectID ASC
+    const adamsUrls = seenUrls.filter((u) => u.includes("4PNQOtAivErR7nbT"));
+    const spotsUrls = seenUrls.filter((u) => u.includes("Fs0uoy8dWAYsVfXh"));
+    expect(adamsUrls).toHaveLength(2);
+    expect(new URL(adamsUrls[0]!).searchParams.get("orderByFields")).toBe("ObjectId ASC");
+    expect(new URL(adamsUrls[1]!).searchParams.get("orderByFields")).toBe("ObjectId ASC");
+    expect(new URL(spotsUrls[0]!).searchParams.get("orderByFields")).toBe("ObjectID ASC");
+  });
+
+  it("emits truncated=true and fails closed when exceededTransferLimit persists on final ArcGIS page", async () => {
+    const adamsFeed = REGISTRY.feeds.find((f) => f.feed_id === "adams_co")!;
+    const spotsFeed = REGISTRY.feeds.find((f) => f.feed_id === "spotsylvania_va")!;
+    let adamsPages = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("4PNQOtAivErR7nbT")) {
+        adamsPages += 1;
+        return Response.json({
+          features: [
+            {
+              attributes: { ObjectId: adamsPages, facilityid: `AD-${adamsPages}`, name: `Site ${adamsPages}`, waittime: 10 },
+              geometry: { x: -104.9389, y: 39.8267 },
+            },
+          ],
+          exceededTransferLimit: true,
+        });
+      }
+      return Response.json({
+        features: [
+          {
+            attributes: { ObjectID: 1, POLLINGID: "SP-1", NAME: "Healthy Sibling", WaitTime: 4 },
+            geometry: { x: -77.661162, y: 38.049807 },
+          },
+        ],
+        exceededTransferLimit: false,
+      });
+    };
+
+    const res = await runPollTick(env, {
+      triggerMode: "manual_canary",
+      electionIdOverride: "m15_truncated",
+      now: new Date("2026-11-03T12:10:00.000Z"),
+      feedsOverride: [adamsFeed, spotsFeed],
+      fetchFn: mockFetch,
+    });
+
+    expect(adamsPages).toBe(5);
+    expect(res.status).toBe("completed");
+    expect(res.feeds_succeeded).toBe(1);
+    expect(res.feeds_failed).toBe(1);
+    expect(res.total_records).toBe(1);
+
+    const adamsOut = res.outcomes.find((o) => o.feed_id === "adams_co")!;
+    expect(adamsOut.ok).toBe(false);
+    expect(adamsOut.truncated).toBe(true);
+    expect(adamsOut.error).toContain("truncated");
+    expect(adamsOut.error).toContain("exceededTransferLimit");
+
+    const spotsOut = res.outcomes.find((o) => o.feed_id === "spotsylvania_va")!;
+    expect(spotsOut.ok).toBe(true);
+    expect(spotsOut.truncated).toBe(false);
+  });
+
+  it("enforces tick-level subrequest budget <= 40 on free_staging_canary even when all 10 feeds paginate", async () => {
+    expect(DEFAULT_FREE_TIER_MAX_SUBREQUESTS).toBeLessThanOrEqual(40);
+    let totalFetches = 0;
+
+    // All 10 free-tier ArcGIS feeds try to paginate 5 pages (would be 50 fetches without budget!).
+    const mockFetch: typeof fetch = async () => {
+      totalFetches += 1;
+      return Response.json({
+        features: [
+          {
+            attributes: { ObjectId: totalFetches, facilityid: `F-${totalFetches}`, name: `Site ${totalFetches}`, waittime: 5 },
+            geometry: { x: -104.9389, y: 39.8267 },
+          },
+        ],
+        exceededTransferLimit: true,
+      });
+    };
+
+    const res = await runPollTick(
+      { ...env, POLL_TIER_MODE: "free_staging_canary" },
+      {
+        triggerMode: "manual_canary",
+        electionIdOverride: "m15_subrequest_cap",
+        now: new Date("2026-11-03T12:20:00.000Z"),
+        feedsOverride: REGISTRY.feeds.slice(0, 10),
+        fetchFn: mockFetch,
+      },
+    );
+
+    expect(res.status).toBe("completed");
+    expect(totalFetches).toBeLessThanOrEqual(40);
+    expect(res.subrequests_used).toBe(totalFetches);
+    expect(res.outcomes.some((o) => o.truncated && o.error?.includes("subrequest budget"))).toBe(true);
+  });
+
+  it("isolates persistFeedHealth D1 batch failure so poll_ticks still records the committed R2 bundle", async () => {
+    const now = new Date("2026-11-03T12:30:00.000Z");
+    const electionId = "m15_health_isolated";
+    const expectedKey = buildTickR2Key(electionId, now);
+    const singleFeed = [REGISTRY.feeds.find((f) => f.feed_id === "adams_co")!];
+
+    const realDb = env.WAIT_TIMES_DB;
+    const flakyHealthDb = {
+      prepare: (sql: string) => realDb.prepare(sql),
+      async batch() {
+        throw new Error("Simulated D1 batch failure in persistFeedHealth");
+      },
+    } as unknown as D1Database;
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await runPollTick(
+        { ...env, WAIT_TIMES_DB: flakyHealthDb },
+        {
+          triggerMode: "manual_canary",
+          electionIdOverride: electionId,
+          now,
+          feedsOverride: singleFeed,
+          fetchFn: async () =>
+            Response.json({
+              features: [
+                {
+                  attributes: { ObjectId: 1, facilityid: "ISO-1", name: "Isolated Site", waittime: 7 },
+                  geometry: { x: -104.9389, y: 39.8267 },
+                },
+              ],
+            }),
+        },
+      );
+
+      expect(res.status).toBe("completed");
+      expect(res.r2_key).toBe(expectedKey);
+      expect(res.total_records).toBe(1);
+
+      const tickRow = await realDb
+        .prepare("SELECT r2_key, total_records FROM poll_ticks WHERE r2_key = ?1")
+        .bind(expectedKey)
+        .first<{ r2_key: string; total_records: number }>();
+      expect(tickRow).toEqual({ r2_key: expectedKey, total_records: 1 });
+      expect(
+        errSpy.mock.calls.some((args) => String(args[0]).includes("persist_feed_health_error")),
+      ).toBe(true);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it("guards deploy config against placeholder zero D1 UUID in wrangler.jsonc", () => {
+    expect(() => assertDeployableWranglerConfig(wranglerConfigRaw)).toThrow(
+      /placeholder or invalid database_id/i,
+    );
+
+    const validConfig = wranglerConfigRaw.replace(
+      "00000000-0000-0000-0000-000000000000",
+      "12345678-9abc-4def-8123-456789abcdef",
+    );
+    expect(() => assertDeployableWranglerConfig(validConfig)).not.toThrow();
   });
 });

@@ -8,6 +8,8 @@
     "types": "wrangler types --include-runtime=false",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check:deploy": "node scripts/check-deploy-config.mjs",
+    "deploy": "npm run check:deploy && wrangler deploy",
     "dev": "wrangler dev"
   },
   "devDependencies": {
