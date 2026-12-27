@@ -33,21 +33,31 @@ function sanitizeRows(rows: RawRow[]): RawRow[] {
   });
 }
 
-async function fetchJson<T>(url: string, timeoutMs = 20_000): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json', 'User-Agent': 'DataAndDemocracy-EAVS/1.0' },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} fetching ${url}`);
+const RETRY_WAITS_MS = [500, 3_000];
+
+/** One file, whole. Asks again when the connection drops part way or the storage is too busy. */
+async function download(url: string, timeoutMs: number, accept = '*/*'): Promise<ArrayBuffer> {
+  for (let attempt = 0; ; attempt++) {
+    const wait = RETRY_WAITS_MS[attempt];
+    try {
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { Accept: accept, 'User-Agent': 'DataAndDemocracy-EAVS/1.0' },
+      });
+      if (res.ok) return await res.arrayBuffer();
+      if (wait === undefined || (res.status !== 429 && res.status < 500)) {
+        throw new Error(`HTTP ${res.status} fetching ${url}`);
+      }
+    } catch (error) {
+      // Node throws a TypeError for a connection that failed or dropped.
+      if (wait === undefined || !(error instanceof TypeError)) throw error;
     }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timer);
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
+}
+
+async function fetchJson<T>(url: string, timeoutMs = 20_000): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await download(url, timeoutMs, 'application/json'))) as T;
 }
 
 export async function getDdkCatalog(): Promise<DdkCatalogState> {
@@ -220,52 +230,39 @@ export async function loadParquetTable<T extends RawRow = RawRow>(
     if (!info || !info.url) {
       throw new Error(`Table "${tableName}" not found in active DDK release manifest`);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    try {
-      const res = await fetch(info.url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'DataAndDemocracy-EAVS/1.0' },
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} downloading ${tableName}`);
-      }
-      const buffer = await res.arrayBuffer();
-      const meta = parquetMetadata(buffer);
-      const schemaColumns = meta.schema.map((s) => s.name);
-      const safeColumns = validateParquetColumns(tableName, schemaColumns, columns, options);
-      if (columns && columns.length > 0 && safeColumns && safeColumns.length === 0) {
-        const emptyRows = Array.from({ length: Number(meta.num_rows) }, () => ({}));
-        tableCache.set(cacheKey, { fetchedAt: Date.now(), rows: emptyRows, columns: [] });
-        return emptyRows;
-      }
-      const rawRows = (await parquetReadObjects({
-        file: buffer,
-        compressors,
-        ...(safeColumns && safeColumns.length > 0
-          ? { columns: [...new Set([...safeColumns, ...correctionColumns(tableName).filter((c) => schemaColumns.includes(c))])] }
-          : {}),
-      })) as RawRow[];
-      const read = sanitizeRows(rawRows);
-      for (const c of correctTable(tableName, read)) {
-        console.warn(`Correction to ${tableName} no longer matches, so remove it:`, JSON.stringify(c.key));
-      }
-      const allRows = safeColumns?.length
-        ? read.map((r) => Object.fromEntries(safeColumns.map((c) => [c, r[c]])))
-        : read;
-      const { year, questions } = options ?? {};
-      const clean = allRows.filter(
-        (r) => (year === undefined || Number(r.Year) === year) && (!questions || questions.includes(String(r.question))),
-      );
-      const savedColumns =
-        safeColumns && safeColumns.length > 0
-          ? safeColumns
-          : Object.keys(clean[0] ?? {});
-      tableCache.set(cacheKey, { fetchedAt: Date.now(), rows: clean, columns: savedColumns });
-      return clean;
-    } finally {
-      clearTimeout(timer);
+    const buffer = await download(info.url, 30_000);
+    const meta = parquetMetadata(buffer);
+    const schemaColumns = meta.schema.map((s) => s.name);
+    const safeColumns = validateParquetColumns(tableName, schemaColumns, columns, options);
+    if (columns && columns.length > 0 && safeColumns && safeColumns.length === 0) {
+      const emptyRows = Array.from({ length: Number(meta.num_rows) }, () => ({}));
+      tableCache.set(cacheKey, { fetchedAt: Date.now(), rows: emptyRows, columns: [] });
+      return emptyRows;
     }
+    const rawRows = (await parquetReadObjects({
+      file: buffer,
+      compressors,
+      ...(safeColumns && safeColumns.length > 0
+        ? { columns: [...new Set([...safeColumns, ...correctionColumns(tableName).filter((c) => schemaColumns.includes(c))])] }
+        : {}),
+    })) as RawRow[];
+    const read = sanitizeRows(rawRows);
+    for (const c of correctTable(tableName, read)) {
+      console.warn(`Correction to ${tableName} no longer matches, so remove it:`, JSON.stringify(c.key));
+    }
+    const allRows = safeColumns?.length
+      ? read.map((r) => Object.fromEntries(safeColumns.map((c) => [c, r[c]])))
+      : read;
+    const { year, questions } = options ?? {};
+    const clean = allRows.filter(
+      (r) => (year === undefined || Number(r.Year) === year) && (!questions || questions.includes(String(r.question))),
+    );
+    const savedColumns =
+      safeColumns && safeColumns.length > 0
+        ? safeColumns
+        : Object.keys(clean[0] ?? {});
+    tableCache.set(cacheKey, { fetchedAt: Date.now(), rows: clean, columns: savedColumns });
+    return clean;
   })();
 
   tableInFlight.set(cacheKey, promise);
