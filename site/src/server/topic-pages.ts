@@ -287,32 +287,55 @@ const WAYS_TOLERANCE = 0.05;
 async function waysPeopleVoted(store: CoreStore, year: number) {
   const rows = (
     await loadParquetTable<Row>('timeseries', [
-      'Year', 'State_Abbr', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava',
+      'Year', 'State_Abbr', 'FIPSCode', 'Jurisdiction_Name', 'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'turnout_allmail', 'turnout_prov', 'turnout_uocava', 'turnout_oth',
     ])
   ).filter((r) => Number(r.Year) === year && is50StateOrDc(store, str(r.State_Abbr)));
+  const officeByRow = new Map<string, (typeof store.officesByStateYear extends Map<string, infer V> ? V : never)[number]>();
+  for (const st of store.statesByAbbr.values()) {
+    if (st.isTerritory) continue;
+    for (const o of store.officesByStateYear.get(`${year}:${st.abbr}`) ?? []) officeByRow.set(o.surveyRow, o);
+  }
   const count = (r: Row, ...keys: string[]) => keys.reduce((total, k) => total + Math.max(0, cleanNumeric(r[k]) ?? 0), 0);
-  const all = rows.reduce((total, r) => total + count(r, 'turnout_tot'), 0);
+  const totalOf = (r: Row) => {
+    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    if (o?.heldInState.has('ballots')) return 0;
+    return o?.ballots ?? count(r, 'turnout_tot');
+  };
+  const usable = rows.filter((r) => {
+    const o = officeByRow.get(`${year}|${str(r.State_Abbr).toUpperCase()}|${str(r.FIPSCode) || 'NA'}|${str(r.Jurisdiction_Name)}`);
+    if (!o) return true;
+    return (
+      !o.heldInState.has('ballots') &&
+      !o.heldInState.has('election_day') &&
+      !o.heldInState.has('early_voting') &&
+      !o.heldInState.has('mail_returned') &&
+      !o.heldInState.has('mail')
+    );
+  });
+  const all = usable.reduce((total, r) => total + totalOf(r), 0);
 
   const ways = [
     { label: 'In person on Election Day', keys: ['turnout_ed'] },
     { label: 'In person before Election Day', keys: ['turnout_ev'] },
     { label: 'By mail', keys: ['turnout_mail', 'turnout_allmail'] },
     { label: 'Backup, military and overseas ballots', keys: ['turnout_prov', 'turnout_uocava'] },
+    { label: 'Other ways', keys: ['turnout_oth'] },
   ];
   const everyWay = ways.flatMap((w) => w.keys);
-  const complete = rows.filter((r) => {
-    const total = count(r, 'turnout_tot');
+  const complete = usable.filter((r) => {
+    const total = totalOf(r);
     return total > 0 && Math.abs(count(r, ...everyWay) / total - 1) <= WAYS_TOLERANCE;
   });
   const counted = complete.reduce((total, r) => total + count(r, ...everyWay), 0);
   const inStates = new Set(complete.map((r) => str(r.State_Abbr)));
   const bars = ways
     .map((w) => ({ label: w.label, value: counted > 0 ? complete.reduce((total, r) => total + count(r, ...w.keys), 0) / counted : 0 }))
+    .filter((w) => w.value > 0)
     .sort((a, b) => b.value - a.value)
     .map((w) => ({ ...w, formatted: `${Math.round(w.value * 100)}%` }));
   return {
     bars: counted > 0 ? bars : [],
-    covered: all > 0 ? complete.reduce((total, r) => total + count(r, 'turnout_tot'), 0) / all : 0,
+    covered: all > 0 ? complete.reduce((total, r) => total + totalOf(r), 0) / all : 0,
     leftOut: [...new Set(rows.map((r) => str(r.State_Abbr)))].filter((s) => !inStates.has(s)).map((s) => store.statesByAbbr.get(s)?.name ?? s).sort(),
   };
 }
@@ -403,7 +426,18 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
       const national = stateValues(store, 'turnout_rate');
       const typical = computeQuantiles(national.map((s) => s.value))?.median ?? null;
       const skipped = stateValues(store, 'no_president_vote_rate');
-      const cast = t.counties.reduce((sum, c) => sum + (c.turnoutTot ?? 0), 0);
+      const ballotStates = [...store.statesByAbbr.values()].filter((s) => !s.isTerritory);
+      let cast = 0;
+      let statesReporting = 0;
+      for (const st of ballotStates) {
+        const offices = (store.officesByStateYear.get(`${t.yr}:${st.abbr}`) ?? []).filter(
+          (o) => !o.heldInState.has('ballots') && o.ballots !== null,
+        );
+        if (offices.length > 0) {
+          statesReporting += 1;
+          for (const o of offices) cast += o.ballots ?? 0;
+        }
+      }
       return {
         ...base,
         intro:
@@ -415,8 +449,8 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
           {
             label: 'Ballots cast',
             value: formatCompactNumber(cast),
-            detail: `In ${n(t.counties.filter((c) => c.turnoutTot !== null).length)} counties that reported, ${t.yr}`,
-            technical: `${n(cast)} (EAVS ${SURVEY_ITEM_YEAR} F1a)`,
+            detail: `Across ${n(statesReporting)} states and D.C. offices that reported (including Alaska and UOCAVA-only reports), ${t.yr}`,
+            technical: `${n(cast)} (officesByStateYear EAVS ${SURVEY_ITEM_YEAR} F1a, excluding inconsistent totals)`,
           },
           {
             label: 'Typical turnout',
@@ -549,8 +583,8 @@ async function newTopicSpec(store: CoreStore, slug: string, t: Totals): Promise<
           {
             label: 'Court records on voting',
             value: n(store.purcellCases.length),
-            detail: 'From four lists that overlap, so some cases appear twice. Some are not about elections.',
-            technical: 'purcell-litigation-cases',
+            detail: 'Combined across four overlapping court lists, with duplicates and non-election cases removed.',
+            technical: 'purcell-litigation-cases (oncePerLawsuit)',
           },
           {
             label: 'Cases on timing',

@@ -8,20 +8,9 @@ import type {
   StateTileDatum,
   TimeSeriesPoint,
 } from '../../server/types';
+import { formatMeasureValue } from '../../server/analytics';
 import { chartHeight, labelFits, logTicks, rangeTicks, useChartWidth, zeroAxis } from '../chart-scale';
 import { SortableTable } from './SortableTable';
-
-function formatAxisVal(v: number, unit: string): string {
-  if (unit === 'percent' || unit === 'score') {
-    const pct = v * 100;
-    return pct >= 10 ? `${pct.toFixed(0)}%` : `${pct.toFixed(1)}%`;
-  }
-  if (unit === 'per1k') return `${v.toFixed(1)}`;
-  if (unit === 'minutes') return `${v.toFixed(0)}m`;
-  if (unit === 'dollars') return `$${v.toFixed(0)}`;
-  if (unit === 'points') return `${(v * 100).toFixed(1)}`;
-  return `${Math.round(v)}`;
-}
 
 /** A mark on an axis, with only the decimals that its step needs. */
 function formatTick(v: number, unit: string): string {
@@ -228,14 +217,14 @@ export function BandChart({
               <tr key={pt.year}>
                 <td className="font-mono-data font-medium">{pt.year}</td>
                 <td className="font-mono-data font-semibold text-[var(--orange-deep)]">
-                  {pt.value !== null ? formatAxisVal(pt.value, unit) : 'No usable number'}
+                  {pt.value !== null ? formatMeasureValue(pt.value, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data">
-                  {pt.peerMedian !== null ? formatAxisVal(pt.peerMedian, unit) : '—'}
+                  {pt.peerMedian !== null ? formatMeasureValue(pt.peerMedian, unit) : '—'}
                 </td>
                 <td className="font-mono-data text-[var(--ink-muted)]">
                   {pt.peerP25 !== null && pt.peerP75 !== null
-                    ? `${formatAxisVal(pt.peerP25, unit)} – ${formatAxisVal(pt.peerP75, unit)}`
+                    ? `${formatMeasureValue(pt.peerP25, unit)} – ${formatMeasureValue(pt.peerP75, unit)}`
                     : '—'}
                 </td>
                 <td className="font-mono-data text-[var(--ink-muted)]">
@@ -414,10 +403,10 @@ export function BeforeAfterChart({
               <tr key={p.year}>
                 <td className="font-mono-data font-medium">{p.year}</td>
                 <td className="font-mono-data font-semibold text-[var(--orange-deep)]">
-                  {p.groupA !== null ? formatAxisVal(p.groupA, unit) : 'No usable number'}
+                  {p.groupA !== null ? formatMeasureValue(p.groupA, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data font-semibold text-[var(--blue-deep)]">
-                  {p.groupB !== null ? formatAxisVal(p.groupB, unit) : 'No usable number'}
+                  {p.groupB !== null ? formatMeasureValue(p.groupB, unit) : 'No usable number'}
                 </td>
                 <td className="font-mono-data text-[var(--ink-muted)]">
                   {p.groupACount} / {p.groupBCount}
@@ -761,32 +750,49 @@ export function ReportingBarsChart({
 // ============================================================================
 export function MeasureRangeBar({
   value,
+  low,
+  high,
   peerMedian,
   peerP25,
   peerP75,
   status,
 }: {
   value: number | null;
+  low?: number | null;
+  high?: number | null;
   peerMedian: number | null;
   peerP25: number | null;
   peerP75: number | null;
   status: PeerStatus;
 }) {
-  if (value === null || peerMedian === null) {
+  const hasBounds = low != null && high != null;
+  const hasValue = value !== null;
+  if ((!hasValue && !hasBounds) || peerMedian === null) {
     return (
       <div className="h-6 flex items-center">
         <div className="w-full h-2 rounded border border-dashed border-[var(--ink-muted)]" />
       </div>
     );
   }
-  const hi = Math.max(value, peerP75 ?? peerMedian, peerMedian * 1.5, 0.001) * 1.15;
-  const pct = (v: number) => `${Math.max(2, Math.min(98, (v / hi) * 100))}%`;
+  const hi =
+    Math.max(
+      hasValue ? value : 0,
+      hasBounds ? Math.max(low, high) : 0,
+      peerP75 ?? peerMedian,
+      peerMedian * 1.5,
+      0.001,
+    ) * 1.15;
+  const pctNum = (v: number) => Math.max(2, Math.min(98, (v / hi) * 100));
+  const pct = (v: number) => `${pctNum(v)}%`;
   const dotColor =
     status === 'higher'
       ? 'var(--orange)'
       : status === 'lower'
         ? 'var(--blue)'
         : 'var(--ink)';
+
+  const boundLo = hasBounds ? Math.min(low, high) : null;
+  const boundHi = hasBounds ? Math.max(low, high) : null;
 
   return (
     <div className="relative h-6 flex items-center" aria-hidden="true">
@@ -804,10 +810,33 @@ export function MeasureRangeBar({
           className="absolute -top-1 w-[2px] h-3.5 bg-[var(--ink-muted)]"
           style={{ left: pct(peerMedian) }}
         />
-        <div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-xs"
-          style={{ left: pct(value), backgroundColor: dotColor }}
-        />
+        {boundLo !== null && boundHi !== null && (
+          <>
+            <div
+              data-testid="manski-range-bar"
+              className="absolute top-1/2 -translate-y-1/2 h-2 rounded-full opacity-80"
+              style={{
+                left: pct(boundLo),
+                width: `max(6px, ${Math.abs(pctNum(boundHi) - pctNum(boundLo))}%)`,
+                backgroundColor: dotColor,
+              }}
+            />
+            <div
+              className="absolute top-1/2 -translate-y-1/2 w-[2px] h-3.5 rounded-full"
+              style={{ left: pct(boundLo), backgroundColor: dotColor }}
+            />
+            <div
+              className="absolute top-1/2 -translate-y-1/2 w-[2px] h-3.5 rounded-full"
+              style={{ left: pct(boundHi), backgroundColor: dotColor }}
+            />
+          </>
+        )}
+        {hasValue && (
+          <div
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-xs"
+            style={{ left: pct(value), backgroundColor: dotColor }}
+          />
+        )}
       </div>
     </div>
   );
@@ -836,8 +865,8 @@ export function ScatterPlot({
   }>;
   xLabel: string;
   yLabel: string;
-  yUnit: string;
-  xUnit: string;
+  yUnit: MeasureUnit;
+  xUnit: MeasureUnit | 'log10';
   pagePath: (point: { id: string; stateAbbr: string; countyFips: string | null }) => string;
 }) {
   const [selected, setSelected] = useState<(typeof points)[number] | null>(null);
@@ -898,10 +927,10 @@ export function ScatterPlot({
               <Link to={pagePath(selected)} className="font-semibold text-[var(--blue)] underline">
                 {selected.name}
               </Link>
-              : {formatAxisVal(selected.y, yUnit)}
+              : {formatMeasureValue(selected.y, yUnit)}
             </span>
           ) : (
-            <span className="text-[var(--ink-muted)]">Select a point to see the place</span>
+            <span className="text-[var(--ink-muted)]">Select a point to see the place (or switch to Table view)</span>
           )}
         </div>
       </div>
@@ -950,9 +979,19 @@ export function ScatterPlot({
               fillOpacity={isSel ? 1 : pt.status === 'higher' ? 0.85 : 0.45}
               stroke={isSel ? '#16181d' : '#ffffff'}
               strokeWidth={isSel ? 2 : 0.7}
-              className="cursor-pointer"
+              className="cursor-pointer focus:outline-2 focus:outline-[var(--ink)]"
+              tabIndex={0}
+              role="button"
+              aria-label={`${pt.name}: ${formatMeasureValue(pt.y, yUnit)}`}
               onMouseEnter={() => setSelected(pt)}
+              onFocus={() => setSelected(pt)}
               onClick={() => setSelected(pt)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelected(pt);
+                }
+              }}
             />
           );
         })}

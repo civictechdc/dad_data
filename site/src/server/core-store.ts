@@ -141,7 +141,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Voters / poll worker',
     unit: 'ratio',
     topicSlug: 'machines',
-    description: 'People who voted in person, on Election Day or early, for each poll worker. For a state, this is its middle county.',
+    description: 'People who voted in person, on Election Day or early, for each poll worker. For a state, this is its middle county (or middle city or town in states where towns run elections).',
     formula: 'In-person voters, Election Day and early ÷ Total poll workers ((F1b + F1f) ÷ D7a)',
     eavsItems: 'D7a, F1b, F1f',
     source: 'Federal election survey (EAVS)',
@@ -210,7 +210,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     unit: 'dollars',
     topicSlug: 'money',
     description:
-      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high.',
+      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high. For a state, this is its middle county.',
     formula: '(Four years of election spending ÷ 4) ÷ Active registered voters',
     eavsItems: 'State and county budgets, A1b',
     source: 'State-published county budgets',
@@ -801,13 +801,21 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
     const surveyTotal = offices.reduce((sum, o) => sum + (surveyNumber(o, 'ballots') ?? 0), 0);
     const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== surveyTotal;
-    if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('inconsistent');
+    const stateHeld = stateHeldBack(store, stateAbbr, year);
+    if (!outside && wrongCounts(stateHeld).has('ballots')) return noMetric('inconsistent');
     if (m1?.uf_vep_turnout_rate != null) {
-      const [ours, eligible] = [cleanNumeric(m1.eavs_turnout_tot), cleanNumeric(m1.uf_vep)];
-      if (!outside && offices.some((o) => o.official.has('ballots')) && ours && eligible) return published(ours / eligible, ours, eligible);
-      return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), cleanNumeric(m1.uf_vep));
+      const eligible = cleanNumeric(m1.uf_vep);
+      const officialBallots =
+        stateHeld?.official?.ballots ??
+        (offices.some((o) => o.official.has('ballots')) ? cleanNumeric(m1.eavs_turnout_tot) : null);
+      if (!outside && officialBallots && eligible) return published(officialBallots / eligible, officialBallots, eligible);
+      return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), eligible);
     }
-    return published(cleanNumeric(m1?.eavs_turnout_rate_cvap), cleanNumeric(m1?.eavs_turnout_tot), cleanNumeric(m1?.eavs_cvap_est));
+    return published(
+      cleanNumeric(m1?.eavs_turnout_rate_cvap),
+      stateHeld?.official?.ballots ?? cleanNumeric(m1?.eavs_turnout_tot),
+      cleanNumeric(m1?.eavs_cvap_est),
+    );
   }
   if (key === 'no_president_vote_rate') {
     const [blank, votes] = [cleanNumeric(m1?.medsl_pres_residual_votes), cleanNumeric(m1?.medsl_pres_total_votes)];

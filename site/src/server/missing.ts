@@ -9,6 +9,8 @@ import { isRateKey, kindOf, MIN_FULL_COVERAGE, RATES, type Count, type Metric, t
 
 export const MISSING_LABEL: Record<Missing, string> = {
   not_reported: 'No number',
+  not_applicable: 'Does not apply',
+  not_available: 'Not available',
   inconsistent: INCONSISTENT,
   worked_out: 'Not a real count',
   mismatch: "Doesn't add up",
@@ -53,6 +55,16 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
   switch (missing) {
     case 'not_reported':
       return isSurvey(key) ? { label, sentence: `The federal survey has no number for this from ${place} in ${year}.` } : { label: 'No number', sentence: `We have no number for ${year}.` };
+    case 'not_applicable':
+      return {
+        label,
+        sentence: `This question does not apply to ${place} in ${year} (for example, registration or removal items where registration is not required, or drop boxes where state law does not allow them). It is kept separate from zero and from “not available”.`,
+      };
+    case 'not_available':
+      return {
+        label,
+        sentence: `${place} marked this as “not available” in the ${year} federal survey. It is kept separate from zero and from questions that do not apply.`,
+      };
     case 'inconsistent':
       return {
         label,

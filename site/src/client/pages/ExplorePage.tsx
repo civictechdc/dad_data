@@ -200,6 +200,10 @@ export function ExplorePage() {
     const next = nextSort({ key: sortBy, dir: sortDir }, col, col !== 'name');
     setParam({ sortBy: next.key, sortDir: next.dir });
   };
+  const showsWilsonCI =
+    data !== null &&
+    (data.measureUnit === 'percent' ||
+      data.rows.some((r) => r.wilsonLow !== null && r.wilsonHigh !== null));
 
   return (
     <div className="py-10">
@@ -460,7 +464,11 @@ export function ExplorePage() {
                               <SortHeader label={data.compareWithLabel} dir={sortBy === 'compareValue' ? sortDir : null} onSort={() => toggleSort('compareValue')} />
                             )}
                             <SortHeader label="Status" dir={sortBy === 'status' ? sortDir : null} onSort={() => toggleSort('status')} />
-                            <SortHeader label="Margin of error (95%)" dir={sortBy === 'margin' ? sortDir : null} onSort={() => toggleSort('margin')} />
+                            <SortHeader
+                              label={showsWilsonCI ? 'Margin of error (95%)' : 'Distance from typical (z)'}
+                              dir={sortBy === 'margin' ? sortDir : null}
+                              onSort={() => toggleSort('margin')}
+                            />
                             <SortHeader label="Reporting score" dir={sortBy === 'reportingPct' ? sortDir : null} onSort={() => toggleSort('reportingPct')} />
                           </tr>
                         </thead>

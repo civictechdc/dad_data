@@ -59,11 +59,50 @@ export function getStateGrainBadge(s: {
   return null;
 }
 
-const EAVS_SENTINELS = new Set([-99, -88, -77, -66, -999, -888, -777, -9999]);
+export const EAVS_NOT_APPLICABLE_CODES: ReadonlySet<number> = new Set([-88, -888]);
+export const EAVS_NOT_AVAILABLE_CODES: ReadonlySet<number> = new Set([-99, -999, -9999]);
+export const EAVS_VALID_SKIP_CODES: ReadonlySet<number> = new Set([-77, -777]);
+export const EAVS_NOT_ASKED_CODES: ReadonlySet<number> = new Set([-66]);
+const EAVS_SENTINELS = new Set([
+  ...EAVS_NOT_AVAILABLE_CODES,
+  ...EAVS_NOT_APPLICABLE_CODES,
+  ...EAVS_VALID_SKIP_CODES,
+  ...EAVS_NOT_ASKED_CODES,
+]);
+
+export type EavsSentinelKind =
+  | 'not_applicable'
+  | 'not_available'
+  | 'valid_skip'
+  | 'not_asked';
+
+export const EAVS_SENTINEL_LABELS: Readonly<Record<EavsSentinelKind, string>> = {
+  not_applicable: 'Does not apply',
+  not_available: 'Not available',
+  valid_skip: 'Valid skip',
+  not_asked: 'Not asked',
+};
+
+/**
+ * Classifies an EAVS negative missingness code without conflating -88 ("does not apply"),
+ * -99 ("not available"), -77 ("valid skip"), -66 ("not asked"), or genuine 0.
+ */
+export function classifyEavsSentinel(value: unknown): EavsSentinelKind | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'bigint' ? Number(value) : Number(value);
+  if (!Number.isFinite(num)) return null;
+  if (EAVS_NOT_APPLICABLE_CODES.has(num)) return 'not_applicable';
+  if (EAVS_NOT_AVAILABLE_CODES.has(num)) return 'not_available';
+  if (EAVS_VALID_SKIP_CODES.has(num)) return 'valid_skip';
+  if (EAVS_NOT_ASKED_CODES.has(num)) return 'not_asked';
+  return null;
+}
 
 /**
  * Normalizes raw Parquet numeric values (including BigInt) and treats EAVS
- * negative sentinel codes (-99, -88, -77) and NaN/null as missing (null).
+ * negative sentinel codes (-99, -88, -77, -66) and NaN/null as missing (null).
+ * Signed delta fields (allowNegative: true) bypass EAVS sentinel masking so
+ * real negative changes like -88% or -99% are preserved.
  * Blank is never zero.
  */
 export function cleanNumeric(
@@ -73,7 +112,7 @@ export function cleanNumeric(
   if (value === null || value === undefined || value === '') return null;
   const num = typeof value === 'bigint' ? Number(value) : Number(value);
   if (!Number.isFinite(num)) return null;
-  if (EAVS_SENTINELS.has(num)) return null;
+  if (!opts.allowNegative && EAVS_SENTINELS.has(num)) return null;
   if (!opts.allowNegative && num < 0) return null;
   if (opts.maxRate !== undefined && num > opts.maxRate) return null;
   return num;
