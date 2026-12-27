@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { formatMeasureValue, formatWilsonCI } from '../../server/analytics';
 import { countyPath } from '../../places';
 import { PlaceText } from '../components/PlaceText';
 import { usePageTitle } from '../site';
@@ -23,12 +24,18 @@ const VERDICTS: Record<CheckVerdict, { label: string; bg: string; fg: string }> 
   no_data: { label: 'No data', bg: 'var(--neutral-tag)', fg: 'var(--ink-soft)' },
 };
 
-export function FindingDetailPage() {
+export function FindingDetailPage({
+  initialData = null,
+  initialShowNumbers = false,
+}: {
+  initialData?: FindingDetail | null;
+  initialShowNumbers?: boolean;
+} = {}) {
   const { id = '' } = useParams();
-  const [finding, setFinding] = useState<FindingDetail | null>(null);
+  const [finding, setFinding] = useState<FindingDetail | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
-  const [showNumbers, setShowNumbers] = useState(false);
+  const [showNumbers, setShowNumbers] = useState(initialShowNumbers);
 
   usePageTitle(finding?.title ?? null);
 
@@ -124,9 +131,7 @@ export function FindingDetailPage() {
                 <div className="eyebrow">{isPlace ? 'Typical similar county' : 'Compared with'}</div>
                 <div className="font-mono-data text-[20px] font-semibold text-[var(--ink)] mt-1">
                   {finding.peerMedian !== null
-                    ? finding.measureUnit === 'percent' || finding.measureUnit === 'score'
-                      ? `${(finding.peerMedian * 100).toFixed(2)}%`
-                      : finding.peerMedian.toFixed(1)
+                    ? formatMeasureValue(finding.peerMedian, finding.measureUnit)
                     : '—'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
@@ -134,15 +139,24 @@ export function FindingDetailPage() {
                 </div>
               </div>
               <div>
-                <div className="eyebrow">Margin of error</div>
+                <div className="eyebrow">
+                  {finding.wilsonCI ? 'Margin of error' : finding.zScore !== null ? 'Distance from typical' : 'Margin of error'}
+                </div>
                 <div className="font-mono-data text-[16px] font-semibold text-[var(--ink)] mt-1">
-                  {finding.formattedWilsonCI ??
-                    (finding.wilsonCI
-                      ? `${(finding.wilsonCI.low * 100).toFixed(2)}% – ${(finding.wilsonCI.high * 100).toFixed(2)}%`
-                      : 'Not calculated')}
+                  {finding.wilsonCI
+                    ? (finding.formattedWilsonCI ?? formatWilsonCI(finding.wilsonCI, finding.measureUnit))
+                    : finding.zScore !== null
+                      ? `z = ${finding.zScore.toFixed(2)}`
+                      : 'Not calculated'}
                 </div>
                 <div className="font-mono-data text-[12px] text-[var(--ink-muted)]">
-                  {finding.zScore !== null ? `95% Wilson interval, robust z = ${finding.zScore.toFixed(2)}` : 'This compares medians of states'}
+                  {finding.wilsonCI
+                    ? finding.zScore !== null
+                      ? `95% Wilson interval, robust z = ${finding.zScore.toFixed(2)}`
+                      : '95% Wilson interval'
+                    : finding.zScore !== null
+                      ? 'Robust z score vs. peer group'
+                      : 'This compares medians of states'}
                 </div>
               </div>
               <div>

@@ -20,8 +20,23 @@ function lastYear(years: string | undefined): number | null {
   return Number(years?.match(/\d{4}/g)?.at(-1)) || null;
 }
 
-export function MethodPage() {
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.getMethod>> | null>(null);
+/** Parses an optional numeric string, returning null when missing or non-finite. */
+function finiteNumber(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function basisLabel(basis: string | undefined): string {
+  if (basis === 'contradiction') return 'Contradiction';
+  if (basis === 'judgment') return 'Judgment call';
+  return 'Not specified';
+}
+
+const longDate = (day?: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
+
+export function MethodPage({ initialData = null }: { initialData?: Awaited<ReturnType<typeof api.getMethod>> | null } = {}) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.getMethod>> | null>(initialData);
   const [error, setError] = useState<string | null>(null);
   const latest = useLatest();
   usePageTitle('How we know');
@@ -70,6 +85,7 @@ export function MethodPage() {
   ];
 
   const test = data.checkTest;
+  const own = data.stateFiles;
   const judged = data.errata.filter((e) => e.basis === 'judgment').length;
   const listed = new Map(data.datasets.map((d) => [d.alias, d.rows]));
   const kinds = [
@@ -90,7 +106,8 @@ export function MethodPage() {
     },
   ];
 
-  const citation = `${SITE_NAME}. Data release ${data.catalogVersion}. ${window.location.origin}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const citation = `${SITE_NAME}. Data release ${data.catalogVersion}.${origin ? ` ${origin}` : ''}`;
   const apiExamples = [
     { path: '/api/findings', what: 'Every finding, with its checks' },
     { path: `/api/explore?measure=mail_rejection_rate&level=county&year=${data.latestYear}`, what: 'One measure for every county' },
@@ -185,17 +202,64 @@ export function MethodPage() {
             <li>
               <strong className="text-[var(--ink)]">Our checks miss some mistakes.</strong>{' '}
               {(() => {
-                const planted = Number(test?.planted);
-                const caught = Number(test?.caught);
-                if (!test || !Number.isFinite(planted) || planted <= 0 || !Number.isFinite(caught)) {
+                const planted = finiteNumber(test?.planted);
+                const caught = finiteNumber(test?.caught);
+                if (!test || planted === null || caught === null) {
                   return 'Some numbers on this site are wrong without a mark.';
                 }
-                const pct = Math.round((caught / planted) * 100);
-                const missed = Math.max(0, planted - caught);
-                const testedOn = new Date(`${test.date}T00:00:00Z`).toLocaleDateString('en-US', { dateStyle: 'long', timeZone: 'UTC' });
-                return `To test them, we put ${planted} made-up mistakes into a copy of the survey. In the newest test (${testedOn}), the checks caught ${caught} of ${planted} (${pct}%), so ${missed} slipped through. That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`;
+                const weighted = finiteNumber(test.voter_weighted_recall);
+                const unweighted = finiteNumber(test.unweighted_recall);
+                const small = finiteNumber(test.small_recall);
+                const medium = finiteNumber(test.medium_recall);
+                const large = finiteNumber(test.large_recall);
+                const shockCases = finiteNumber(test.shock_cases);
+                const shockFp = finiteNumber(test.shock_false_positives);
+                const shockCtrl = finiteNumber(test.shock_control_caught);
+                const pct = (v: number) => `${Math.round(v * 100)}%`;
+                const details: string[] = [];
+                if (weighted !== null) details.push(`${pct(weighted)} weighted by voters`);
+                if (unweighted !== null) details.push(`${pct(unweighted)} unweighted`);
+                if (small !== null && medium !== null && large !== null) {
+                  details.push(`${pct(small)} small, ${pct(medium)} medium and ${pct(large)} large offices`);
+                }
+                const shockNote =
+                  shockCases !== null && shockFp !== null
+                    ? ` On a separate 2020 pandemic mail-surge test (${n(shockCases)} offices), ${n(shockFp)} were falsely marked as mistakes${shockCtrl !== null ? ` (while catching ${n(shockCtrl)} non-2020 positive controls)` : ''}.`
+                    : '';
+                return `To test them on a fixed holdout set${test.seed ? ` (seed ${test.seed})` : ''}, we put ${n(planted)} made-up mistakes into a copy of the survey. In the newest test${test.date ? ` (${longDate(test.date)})` : ''}, the checks caught ${n(caught)}${details.length ? ` (${details.join('; ')})` : ''}.${shockNote} That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`;
               })()}
             </li>
+            {own && (() => {
+              const comparedBefore = finiteNumber(own.compared_before) ?? finiteNumber(own.compared);
+              const fit = finiteNumber(own.fit);
+              const reviewedKept =
+                finiteNumber(own.reviewed_kept) ??
+                (comparedBefore !== null && fit !== null ? comparedBefore - fit : null);
+              const newlyMarked = finiteNumber(own.newly_marked);
+              const retracted = finiteNumber(own.retracted_to_clean) ?? finiteNumber(own.marks_taken_back);
+              const reattributed = finiteNumber(own.reattributed_or_set);
+              const summaryParts: string[] = [];
+              if (fit !== null) summaryParts.push(`${n(fit)} are within 5%, or 10 or fewer apart`);
+              if (reviewedKept !== null) summaryParts.push(`${n(reviewedKept)} were reviewed one by one and kept`);
+              if (newlyMarked !== null) summaryParts.push(`${n(newlyMarked)} were newly marked as inconsistent`);
+              const markUpdates: string[] = [];
+              if (retracted !== null) markUpdates.push(`take back ${n(retracted)} marks cleanly`);
+              if (reattributed !== null) {
+                markUpdates.push(`re-attribute or replace ${n(reattributed)} marks with official counts`);
+              }
+              return (
+                <li>
+                  <strong className="text-[var(--ink)]">We could compare only some states with their own files.</strong>{' '}
+                  {`${own.states} publish counts of voters or ballots by county or town, for some of the elections from ${own.first_year} to ${own.last_year}.`}
+                  {comparedBefore !== null && summaryParts.length > 0
+                    ? ` Of ${n(comparedBefore)} survey numbers without a mark before this comparison${own.date ? ` on ${longDate(own.date)}` : ''}, ${summaryParts.join(', ')}.`
+                    : ''}
+                  {" For some differences, the state's file is the wrong one, or it counts differently. For the rest, we can't tell which of the two is wrong."}
+                  {markUpdates.length > 0 ? ` The comparison also led us to ${markUpdates.join(', and to ')}.` : ''}
+                  {' The offices may have sent the same mistake to both, and other states may do better or worse.'}
+                </li>
+              );
+            })()}
             <li>
               <strong className="text-[var(--ink)]">A number without a mark isn’t proven right.</strong> It only fits
               everything we could compare it with. We have most to compare for registered voters and ballots cast, such as
@@ -270,7 +334,8 @@ export function MethodPage() {
               columns={[
                 { label: 'Year', value: (row) => lastYear(row.years) },
                 { label: 'State', value: (row) => row.state_abbr || null },
-                { label: 'What is wrong', value: (row) => row.evidence_summary || row.pipeline_handling || null },
+                { label: 'Basis', value: (row) => basisLabel(row.basis) },
+                { label: 'Why it is marked', value: (row) => row.evidence_summary || row.pipeline_handling || null },
                 { label: 'Survey item', value: (row) => row.affected_columns || row.erratum_id || null },
               ]}
               rows={data.errata}
@@ -287,6 +352,9 @@ export function MethodPage() {
                     ) : (
                       'All'
                     )}
+                  </td>
+                  <td className="text-[13px] whitespace-nowrap text-[var(--ink-soft)]">
+                    {basisLabel(row.basis)}
                   </td>
                   <td className="text-[14px] text-[var(--ink-soft)]">
                     {row.evidence_summary || row.pipeline_handling || 'No description'}

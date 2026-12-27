@@ -6,7 +6,7 @@ import type { ApiResult } from '../server/api-routes';
 import type { SearchIndex } from '../server/search';
 import { fits, savedAnswer } from '../static/files';
 
-export const IS_STATIC = import.meta.env.MODE === 'static';
+export const IS_STATIC = import.meta.env?.MODE === 'static';
 
 async function fromServer<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { Accept: 'application/json' } });

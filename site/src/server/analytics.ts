@@ -101,6 +101,8 @@ export function classifyEavsSentinel(value: unknown): EavsSentinelKind | null {
 /**
  * Normalizes raw Parquet numeric values (including BigInt) and treats EAVS
  * negative sentinel codes (-99, -88, -77, -66) and NaN/null as missing (null).
+ * Signed delta fields (allowNegative: true) bypass EAVS sentinel masking so
+ * real negative changes like -88% or -99% are preserved.
  * Blank is never zero.
  */
 export function cleanNumeric(
@@ -110,7 +112,7 @@ export function cleanNumeric(
   if (value === null || value === undefined || value === '') return null;
   const num = typeof value === 'bigint' ? Number(value) : Number(value);
   if (!Number.isFinite(num)) return null;
-  if (EAVS_SENTINELS.has(num)) return null;
+  if (!opts.allowNegative && EAVS_SENTINELS.has(num)) return null;
   if (!opts.allowNegative && num < 0) return null;
   if (opts.maxRate !== undefined && num > opts.maxRate) return null;
   return num;

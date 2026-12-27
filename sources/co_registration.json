@@ -1,0 +1,312 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:co_registration",
+  "version": "1.0.0",
+  "name": "Colorado registered voters by county, 2010 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many active and inactive voters each Colorado county had on December 1 of each election year from 2010 to 2024.",
+    "limitations": "Many voters became active or inactive between the election and December 1 of 2010 and 2012. The total changed little. From 2016 on it includes teenagers who registered before they could vote."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/VoterRegNumbers.html"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2010/NovemberStatistics.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2012/NovemberStatistics.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2014/NovemberStatistics.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2016/NovemberStatistics.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2018/NovemberStatistics.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2020/NovemberStatistics.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2022",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2022/NovemberStatistics.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2022
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2024",
+      "type": "api",
+      "location": "https://www.sos.state.co.us/pubs/elections/VoterRegNumbers/2024/20241201statistics.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Status",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2024
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "co_registration",
+      "name": "co_registration",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "county": {
+                "state": "CO",
+                "name": "raw.county"
+              }
+            },
+            "where": "lower(raw.county) NOT LIKE '%total%' AND whole(raw.total) IS NOT NULL"
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "Each year must have all 64 counties.",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", count(DISTINCT county_fips_2022) AS counties FROM ${object} GROUP BY ALL HAVING count(DISTINCT county_fips_2022) <> 64) AS wrong_rows",
+          "mustBe": 0,
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1,
+          "description": "The year of the count."
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "state_fips",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/state_fips.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_name",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_name.json"
+            }
+          ]
+        },
+        {
+          "name": "registered_voters",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/registered_voters.json"
+            }
+          ],
+          "required": true,
+          "transformLogic": "whole(raw.total)"
+        },
+        {
+          "name": "active_voters",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Active voters.",
+          "required": true,
+          "transformLogic": "whole(raw.active)"
+        },
+        {
+          "name": "inactive_voters",
+          "logicalType": "integer",
+          "physicalType": "Int64",
+          "description": "Inactive voters: they are still registered, but the county could not confirm their address.",
+          "required": true,
+          "transformLogic": "whole(raw.inactive)"
+        }
+      ]
+    }
+  ]
+}

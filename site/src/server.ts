@@ -230,7 +230,23 @@ export async function createApp(options?: { attachFrontend?: boolean }) {
     });
   });
 
+const MAX_ELECTION_CALENDAR_ENTRIES = 100;
+
   app.post('/api/election-calendar', (req: Request, res: Response) => {
+    const configuredSecret = getConfiguredCanarySecret();
+    if (configuredSecret === null) {
+      res.status(503).json({
+        error: 'Election calendar endpoint disabled: MANUAL_CANARY_TOKEN secret not configured',
+      });
+      return;
+    }
+    const authHeader = req.header('Authorization') ?? '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const authorized = token.length > 0 && timingSafeEqualStrings(token, configuredSecret);
+    if (!authorized) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
     const body = (req.body ?? {}) as {
       election_id?: string;
       is_active?: boolean;
@@ -249,22 +265,34 @@ export async function createApp(options?: { attachFrontend?: boolean }) {
       });
       return;
     }
-    if (Number.isNaN(Date.parse(windowStart)) || Number.isNaN(Date.parse(windowEnd))) {
+    const startMs = Date.parse(windowStart);
+    const endMs = Date.parse(windowEnd);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
       res.status(400).json({
         error: 'window_start_utc and window_end_utc must be valid ISO timestamps.',
       });
       return;
     }
-    if (windowStart > windowEnd) {
+    if (startMs > endMs) {
       res.status(400).json({ error: 'window_start_utc must be <= window_end_utc.' });
+      return;
+    }
+    const cappedId = electionId.slice(0, 64);
+    if (
+      !mockStore.electionCalendar.has(cappedId) &&
+      mockStore.electionCalendar.size >= MAX_ELECTION_CALENDAR_ENTRIES
+    ) {
+      res.status(429).json({
+        error: `Election calendar limit reached (${MAX_ELECTION_CALENDAR_ENTRIES} entries).`,
+      });
       return;
     }
 
     const row = mockStore.upsertElectionWindow({
-      election_id: electionId.slice(0, 64),
+      election_id: cappedId,
       is_active: Boolean(body.is_active),
-      window_start_utc: new Date(windowStart).toISOString(),
-      window_end_utc: new Date(windowEnd).toISOString(),
+      window_start_utc: new Date(startMs).toISOString(),
+      window_end_utc: new Date(endMs).toISOString(),
       notes: typeof body.notes === 'string' ? body.notes.slice(0, 200) : null,
     });
     res.status(201).json(row);

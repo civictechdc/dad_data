@@ -11,9 +11,9 @@ import {
   type SurveyWait,
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
-import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
+import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
-import { addUp, filedCounts, isChecked, isRateKey, kindOf, mainReason, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, kindOf, mainReason, MIN_COVERAGE, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -141,7 +141,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Voters / poll worker',
     unit: 'ratio',
     topicSlug: 'machines',
-    description: 'People who voted in person, on Election Day or early, for each poll worker. For a state, this is its middle county.',
+    description: 'People who voted in person, on Election Day or early, for each poll worker. For a state, this is its middle county (or middle city or town in states where towns run elections).',
     formula: 'In-person voters, Election Day and early ÷ Total poll workers ((F1b + F1f) ÷ D7a)',
     eavsItems: 'D7a, F1b, F1f',
     source: 'Federal election survey (EAVS)',
@@ -210,7 +210,7 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     unit: 'dollars',
     topicSlug: 'money',
     description:
-      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high.',
+      'What local offices spent on elections in a year, for each active registered voter. It is averaged over four years, because buying machines makes one year look high. For a state, this is its middle county.',
     formula: '(Four years of election spending ÷ 4) ÷ Active registered voters',
     eavsItems: 'State and county budgets, A1b',
     source: 'State-published county budgets',
@@ -541,7 +541,7 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     const [rate, counts] = [key as keyof typeof TOWN_RATES, townCounts(v)];
     const [value, numerator, denominator] = [v[TOWN_RATES[rate]], counts[RATES[rate].part], counts[RATES[rate].whole]];
     if (value !== null) return { value, numerator: numerator!, denominator: denominator!, coverage: 1, missing: null };
-    const held = new Set(v.heldBack?.counts);
+    const held = wrongCounts(v.heldBack);
     const missing = whyUnusable(counts, rate, held) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch');
     return { ...noMetric(missing), ...(missing === 'incomplete' && !held.has(kindOf(RATES[rate].part)) && { filed: numerator! }) };
   }
@@ -810,13 +810,23 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     // The outside count of ballots is sometimes the survey's own total, so it can be wrong in the same way.
     // That total comes from the offices, since the answer tables leave a wrong one blank.
     const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-    const surveyTotal = offices.some((o) => o.official.has('ballots')) ? null : offices.reduce((sum, o) => sum + (o.ballots ?? 0), 0);
+    const surveyTotal = offices.reduce((sum, o) => sum + (surveyNumber(o, 'ballots') ?? 0), 0);
     const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== surveyTotal;
-    if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('inconsistent');
+    const stateHeld = stateHeldBack(store, stateAbbr, year);
+    if (!outside && wrongCounts(stateHeld).has('ballots')) return noMetric('inconsistent');
     if (m1?.uf_vep_turnout_rate != null) {
-      return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), cleanNumeric(m1.uf_vep));
+      const eligible = cleanNumeric(m1.uf_vep);
+      const officialBallots =
+        stateHeld?.official?.ballots ??
+        (offices.some((o) => o.official.has('ballots')) ? cleanNumeric(m1.eavs_turnout_tot) : null);
+      if (!outside && officialBallots && eligible) return published(officialBallots / eligible, officialBallots, eligible);
+      return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), eligible);
     }
-    return published(cleanNumeric(m1?.eavs_turnout_rate_cvap), cleanNumeric(m1?.eavs_turnout_tot), cleanNumeric(m1?.eavs_cvap_est));
+    return published(
+      cleanNumeric(m1?.eavs_turnout_rate_cvap),
+      stateHeld?.official?.ballots ?? cleanNumeric(m1?.eavs_turnout_tot),
+      cleanNumeric(m1?.eavs_cvap_est),
+    );
   }
   if (key === 'no_president_vote_rate') {
     const [blank, votes] = [cleanNumeric(m1?.medsl_pres_residual_votes), cleanNumeric(m1?.medsl_pres_total_votes)];
@@ -851,7 +861,10 @@ function untraceable(store: CoreStore, stateAbbr: string, year: number): Readonl
 
 /** The state totals that conflict with other records, and why. */
 export function stateHeldBack(store: CoreStore, stateAbbr: string, year: number): HeldBack | null {
-  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), (kinds) =>
+  const offices = (store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []).filter((o) => o.size > 0);
+  const [first] = offices;
+  const everywhere = new Set([...(first?.heldInState ?? [])].filter((count) => offices.every((o) => o.heldInState.has(count) && !o.official.has(count))));
+  return heldBackForState(year, stateAbbr, store.statesByAbbr.get(stateAbbr)?.name ?? stateAbbr, untraceable(store, stateAbbr, year), everywhere, (kinds) =>
     filedCounts(store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [], kinds),
   );
 }

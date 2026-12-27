@@ -9,8 +9,11 @@
 -- Mail ballots are compared with the state's own count for the county, where we have its file. The two agree within
 -- about one percent in most counties. Where they don't, the state's file can be the one that is wrong.
 WITH died AS (
-  -- The two years before the election stand for the time since the last survey. The Bureau has no count by county for 2010, so the years around it do.
-  SELECT county_fips, "Year", 2 * deaths AS people FROM county_deaths
+  -- Sum the two survey-cycle endpoint years (avoiding doubling a single-year mortality spike such as 2020 COVID).
+  -- The Bureau has no count by county for 2010, so 2008 and 2012 stand in.
+  SELECT cur.county_fips, cur."Year", coalesce(cur.deaths + prev.deaths, 2 * cur.deaths) AS people
+  FROM county_deaths cur
+  LEFT JOIN county_deaths prev ON prev.county_fips = cur.county_fips AND prev."Year" = cur."Year" - 2
   UNION ALL
   SELECT county_fips, 2010, sum(deaths) FROM county_deaths WHERE "Year" IN (2008, 2012) GROUP BY county_fips HAVING count(*) = 2
 ), counties AS (
@@ -18,30 +21,46 @@ WITH died AS (
   SELECT eavs_row_id, county_fips_2022, CASE WHEN "Year" >= 2022 THEN county_fips_2022 ELSE county_fips_2020 END AS county_fips,
          count(*) OVER (PARTITION BY "Year", county_fips_2022) = 1 AS is_only_office
   FROM jurisdictions
-), deaths AS (
-  -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
-  SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, j.remov_death AS number,
-         'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
-           || with_commas(CAST(died.people AS BIGINT)) || ' people died '
-           || CASE WHEN counties.is_only_office THEN 'there' ELSE 'in the whole county' END || ', by the Census Bureau''s estimates.' AS evidence
+), deaths_history AS (
+  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name,
+         j.remov_death, j.remov_tot,
+         lag(j.remov_death) OVER (PARTITION BY j."State_Abbr", coalesce(j.canonical_geo_id, j.eavs_row_id) ORDER BY j."Year") AS prior_remov_death
   FROM jurisdictions j
   JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+), deaths AS (
+  -- `jurisdictions` holds no number that the office's other reasons for removals contradict.
+  SELECT j.eavs_row_id, 'remov_death' AS question, j."Year", j."State_Abbr", j.place_id, j.place_name, j.remov_death AS number,
+         'The office took ' || with_commas(j.remov_death) || ' voters off its list because they died. In the two years before, about '
+           || with_commas(CAST(died.people AS BIGINT)) || ' people died '
+           || CASE WHEN counties.is_only_office THEN 'there' ELSE 'in the whole county' END || ', by the Census Bureau''s estimates.'
+           || CASE WHEN j.remov_death > 2 * died.people + 20 AND pd.people >= 100 AND j.prior_remov_death IS NOT NULL AND j.prior_remov_death < 0.4 * pd.people
+                   THEN ' The office removed fewer than 40% of its county''s deaths in the prior cycle, so this may be a catch-up purge.'
+                   ELSE '' END AS evidence
+  FROM deaths_history j
   JOIN counties ON counties.eavs_row_id = j.eavs_row_id
   JOIN died ON died.county_fips = counties.county_fips AND died."Year" = j."Year"
+  LEFT JOIN died pd ON pd.county_fips = counties.county_fips AND pd."Year" = j."Year" - 2
   WHERE (j.remov_death > 2 * died.people + 20 OR (counties.is_only_office AND died.people >= 100 AND 10 * j.remov_death < died.people)) AND coalesce(j.remov_tot, j.remov_death) >= j.remov_death
 ), mail AS (
-  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, t."Jurisdiction_Name" AS place_name, s.state_admin_mail_source AS source,
-         -- The office's voters by mail and in person make up all its ballots, and the state has another number of mail ballots. Then the state's file is off.
+  SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.canonical_geo_id AS place_id, j.place_name, s.state_admin_mail_source AS source,
+         -- The office's voters by mail and in person make up nearly all its ballots, and the state's number of mail ballots
+         -- is much further from that. Then the state's file is off.
          coalesce(abs(j.mail_count - s.state_admin_mail_accepted) > 0.1 * s.state_admin_mail_accepted
            AND abs(coalesce(j.turnout_mail, 0) + coalesce(j.turnout_allmail, 0) - j.mail_count) <= 0.1 * j.mail_count
-           AND abs(j.turnout_tot - coalesce(j.turnout_ed, 0) - coalesce(j.turnout_ev, 0) - coalesce(j.turnout_mail, 0) - coalesce(j.turnout_allmail, 0)) <= 0.03 * j.turnout_tot, false) AS state_is_off,
+           AND 10 * abs(j.not_in_person - j.mail_count) <= j.turnout_tot
+           AND 3 * abs(j.not_in_person - j.mail_count) < abs(j.not_in_person - s.state_admin_mail_accepted), false) AS state_is_off,
          unnest(make_array(
            named_struct('question', 'mail_trans_tot', 'words', 'sent', 'number', j.mail_trans_tot, 'official', s.state_admin_mail_sent),
            named_struct('question', 'mail_ret', 'words', 'that came back', 'number', j.mail_ret, 'official', s.state_admin_mail_returned),
            named_struct('question', 'mail_count', 'words', 'counted', 'number', j.mail_count, 'official', s.state_admin_mail_accepted),
            named_struct('question', 'mail_rej_tot', 'words', 'rejected', 'number', j.mail_rej_tot, 'official', s.state_admin_mail_rejected))) AS ballots
-  FROM jurisdictions j
-  JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+  FROM (
+    SELECT j.*, t."Jurisdiction_Name" AS place_name,
+           j.turnout_tot - coalesce(j.turnout_ed, 0) - coalesce(j.turnout_ev, 0) - coalesce(d.turnout_prov, 0) - coalesce(d.turnout_uocava, 0) AS not_in_person
+    FROM jurisdictions j
+    JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
+    JOIN timeseries_details d ON d.eavs_row_id = j.eavs_row_id
+  ) j
   JOIN counties ON counties.eavs_row_id = j.eavs_row_id AND counties.is_only_office
   JOIN state_mail_ballots s ON s."Year" = j."Year" AND s.county_fips_2022 = counties.county_fips_2022
 ), state_counts AS (
@@ -156,6 +175,8 @@ WITH died AS (
   SELECT *, 'far_from_deaths' AS reason FROM deaths
   UNION ALL
   SELECT *, 'far_from_state_count' FROM state_counts
+  UNION ALL
+  SELECT *, 'active_voters_near_ballots' FROM few_active_voters
 ), by_rule AS (
   SELECT coalesce(d.eavs_row_id, f.eavs_row_id) AS eavs_row_id, coalesce(d.question, f.question) AS question, coalesce(d."Year", f."Year") AS "Year",
          coalesce(d."State_Abbr", f."State_Abbr") AS "State_Abbr", coalesce(d.place_id, f.place_id) AS place_id, coalesce(d.place_name, f.place_name) AS place_name,

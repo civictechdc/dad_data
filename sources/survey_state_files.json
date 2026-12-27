@@ -1,0 +1,244 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:survey_state_files",
+  "version": "1.0.0",
+  "name": "Survey numbers next to the states' own files",
+  "status": "active",
+  "description": {
+    "purpose": "Registered voters, ballots cast and, in two states, some ways of voting that counties and towns gave to the federal election survey, next to the count that their state publishes itself. All our other checks compare the survey with itself. This one shows how far that can be trusted: how many numbers without a mark a second source confirms, and whether our marks are right.",
+    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington. Each file carries a comparison_grade (`exact_canvass`, `snapshot_offset`, or `same_vrs_export`). Both counts can come from the same voter list, so a mistake in that list shows in both. States count on another day than the counties, so a difference of up to min(5%, 1,000), or of 10 or fewer, counts as a fit. Only `exact_canvass` files can trigger automatic retraction review; pre-SDR/preregistrant snapshot offsets and shared VRS exports are excluded from automatic retraction. Where they differ, the state's file can be the one that is wrong."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.eac.gov/research-and-data/studies-and-reports"
+    }
+  ],
+  "schema": [
+    {
+      "id": "survey_state_files",
+      "name": "survey_state_files",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "sql": "survey_state_files.sql",
+            "from": [
+              "al_voters_by_race",
+              "al_turnout_by_race",
+              "ca_registration",
+              "co_registration",
+              "ct_statement_of_vote",
+              "id_turnout_county",
+              "in_turnout_county",
+              "md_turnout_county",
+              "mn_voters_2006",
+              "nc_voter_statistics",
+              "ne_turnout_county",
+              "nj_turnout_county",
+              "tx_votes_county",
+              "ut_turnout_county",
+              "wa_ballot_reconciliation",
+              "survey_numbers",
+              "survey_unmarked_numbers",
+              "survey_answers",
+              "survey_corrections"
+            ]
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "state_files_fit",
+          "description": "Every number without a mark is within min(5%, 1,000) of the state's own count, or 10 or fewer apart. Where the survey is right all the same, survey_answers.csv says why.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE NOT fits AND NOT marked AND NOT answered) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "marked_numbers_miss_the_state_files",
+          "description": "A number that we mark is not one that an exact_canvass state file confirms. Snapshot-offset files (e.g. CA/CO/MN/MD) and shared VRS exports are excluded from automatic retraction. Where we use the state's own count instead, a small mistake can be marked too.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE fits AND marked AND NOT answered AND official_number IS NULL AND comparison_grade = 'exact_canvass') AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "official_counts_are_the_states",
+          "description": "An official count that we use in place of the survey's number is the one in the state's own file.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, official_number, state_number, state_file FROM ${object} WHERE official_number <> state_number) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "every_state_file_is_used",
+          "description": "Each state's file finds its counties or towns in the survey.",
+          "type": "sql",
+          "mustBe": 0,
+          "query": "SELECT COUNT(*) FROM (SELECT f.state_file FROM (VALUES ('al_voters_by_race'), ('al_turnout_by_race'), ('ca_registration'), ('co_registration'), ('ct_statement_of_vote'), ('id_turnout_county'), ('in_turnout_county'), ('md_turnout_county'), ('mn_voters_2006'), ('nc_voter_statistics'), ('ne_turnout_county'), ('nj_turnout_county'), ('tx_votes_county'), ('ut_turnout_county'), ('wa_ballot_reconciliation')) AS f(state_file) LEFT JOIN ${object} n ON n.state_file = f.state_file GROUP BY f.state_file HAVING count(n.question) < 60) AS wrong_rows",
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "eavs_row_id",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "One office in one year.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "question",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`regist_tot` (all registered voters), `regist_actv` (active voters), `turnout_tot` (ballots cast) or `mail_count` (mail ballots counted).",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "office_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The office's name in the survey.",
+          "required": true
+        },
+        {
+          "name": "survey_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the office gave to the survey.",
+          "required": true
+        },
+        {
+          "name": "state_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "What the state's own file says.",
+          "required": true
+        },
+        {
+          "name": "state_file",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The table that holds the state's file.",
+          "required": true
+        },
+        {
+          "name": "comparison_grade",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Comparability grade: `exact_canvass`, `snapshot_offset` (pre-SDR/preregistrant/live-list offset), or `same_vrs_export` (shared VRS upstream error risk).",
+          "required": true,
+          "logicalTypeOptions": {
+            "pattern": "^(exact_canvass|snapshot_offset|same_vrs_export)$"
+          }
+        },
+        {
+          "name": "difference",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "How much larger the survey's number is, as a share of the state's. Negative if it is smaller.",
+          "required": true
+        },
+        {
+          "name": "fits",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether the two are within min(5%, 1,000) of each other, or 10 or fewer apart.",
+          "required": true
+        },
+        {
+          "name": "marked",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether our list of corrections marks the survey's number.",
+          "required": true
+        },
+        {
+          "name": "official_number",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "The state's own count of ballots that we use in place of the survey's number, where we do."
+        },
+        {
+          "name": "answered",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether survey_answers.csv says why the difference is no mistake of the survey, or why the mark is right.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# Evidence for errors in the federal election survey
+
+`evidence.py` builds a spreadsheet that shows where wrong numbers in the Election Administration and Voting Survey come from: which ones the government's joining scripts made, which are already in the files of a single year, and which were filed that way. Its first tab explains the others.
+
+## Run it
+
+Download these files from the U.S. Election Assistance Commission and unpack the second:
+
+- [EAVS_Time_Series_2004_2024.xlsx](https://www.eac.gov/sites/default/files/2026-09/EAVS_Time_Series_2004_2024.xlsx) (136 MB)
+- [Files_for_Replication_Analysis.zip](https://www.eac.gov/sites/default/files/2026-09/Files_for_Replication_Analysis.zip) (117 MB), the joining scripts and their inputs
+
+The list of moved rows is [`eavs/assets/moved_rows.csv`](https://github.com/mikewolfd/eavs_clc/blob/76fff60/eavs/assets/moved_rows.csv) in eavs_clc.
+
+```sh
+uv run --directory tools/survey_error_evidence python evidence.py \
+  EAVS_Time_Series_2004_2024.xlsx "Files for Replication Analysis/Input Data" \
+  moved_rows.csv survey_error_evidence.xlsx
+```
+
+Run unit tests:
+
+```sh
+TMPDIR=/private/tmp uv run --directory tools/survey_error_evidence --locked pytest -v
+```
+
+It takes about a minute and a half and prints the main counts.
+
+## What it can't show
+
+Tabs 5 to 7 name the office that a number most likely belongs to. That is worked out from other years or other questions. No state or office has confirmed it.

@@ -355,7 +355,11 @@ REGGIE_STATE_PRESETS: dict[str, dict[str, Any]] = {
             "I": "INACTIVE",
             "R": "REMOVED",
             "D": "REMOVED",
-            "S": "ACTIVE",
+            # NC SBE status 'S' (Temporary — e.g. overseas/military or unverified temporary
+            # registrants) maps to OTHER by default so strict active-voter denominators are not
+            # inflated (N-08). Opt in explicitly via resolve_state_preset("reggie_nc",
+            # include_nc_temporary_as_active=True) or --include-nc-temporary-as-active.
+            "S": "OTHER",
         },
         "party_map": {"DEM": "DEM", "REP": "REP", "UNA": "UNA"},
     },
@@ -740,14 +744,27 @@ def list_reggie_presets() -> list[str]:
     return sorted(REGGIE_STATE_PRESETS.keys())
 
 
-def resolve_state_preset(preset_name: str) -> dict[str, Any]:
-    """Return a copy of a built-in reggie state preset dict with verified county_code_map."""
+def resolve_state_preset(
+    preset_name: str,
+    *,
+    include_nc_temporary_as_active: bool = False,
+) -> dict[str, Any]:
+    """Return a copy of a built-in reggie state preset dict with verified county_code_map.
+
+    For ``reggie_nc``, NC SBE status ``"S"`` (Temporary) defaults to ``"OTHER"`` to preserve
+    strict active-voter denominators; pass ``include_nc_temporary_as_active=True`` to opt in
+    to mapping ``"S"`` -> ``"ACTIVE"``.
+    """
     key = str(preset_name).strip().lower()
     if key not in REGGIE_STATE_PRESETS:
         raise KeyError(
             f"Unknown reggie state preset {preset_name!r}; available={list_reggie_presets()}"
         )
     out = dict(REGGIE_STATE_PRESETS[key])
+    if "status_map" in out and isinstance(out["status_map"], dict):
+        out["status_map"] = dict(out["status_map"])
+    if key == "reggie_nc" and include_nc_temporary_as_active:
+        out["status_map"]["S"] = "ACTIVE"
     abbr = str(out.get("state_abbr") or "").strip().upper()
     if abbr in STATE_COUNTY_CODE_MAPS:
         out["county_code_map"] = dict(STATE_COUNTY_CODE_MAPS[abbr])

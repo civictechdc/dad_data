@@ -9,7 +9,7 @@ import { MISSING_LABEL, partialNote, showMetric, whyMissing } from './missing.js
 import { noMetric, RATES, type RateKey } from './offices.js';
 import { loadCountyDistricts, loadParquetTable } from './sources.js';
 import { capitalize } from './narrative.js';
-import type { DistrictDetailResponse, DistrictMeasure, DistrictSummary, MeasureUnit, PeerStatus } from './types.js';
+import type { DistrictDetailResponse, DistrictMeasure, DistrictSummary, MeasureUnit, PeerStatus, QuantileSummary } from './types.js';
 
 /** The Congress whose lines the ZIP code and county lists use. Another Congress's districts can't be matched to them. */
 export const MATCHED_CONGRESS = 120;
@@ -44,10 +44,18 @@ interface RollupRow {
   laterLines: boolean;
 }
 
+interface DistrictDistribution {
+  all: Array<number | null>;
+  everyone: QuantileSummary | null;
+}
+
 interface DistrictStore {
   congress: number;
   byGeoid: Map<string, DistrictSummary>;
   rollups: RollupRow[];
+  rollupsByGeoid: Map<string, RollupRow[]>;
+  rollupsByYearMetric: Map<string, RollupRow[]>;
+  distributionCache: Map<string, DistrictDistribution>;
   /** One entry for each county's part of each district. */
   parts: CountyPart[];
   partsByGeoid: Map<string, CountyPart[]>;
@@ -90,7 +98,7 @@ async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
     return m ? [Number(m[1])] : [];
   });
   if (congressNums.length === 0) {
-    return { congress: 0, byGeoid: new Map(), rollups: [], parts: [], partsByGeoid: new Map() };
+    return { congress: 0, byGeoid: new Map(), rollups: [], rollupsByGeoid: new Map(), rollupsByYearMetric: new Map(), distributionCache: new Map(), parts: [], partsByGeoid: new Map() };
   }
   const congress = Math.max(...congressNums);
   const [names, rollup] = await Promise.all([
@@ -136,8 +144,32 @@ async function loadDistricts(store: CoreStore): Promise<DistrictStore> {
     }));
   const parts = congress === MATCHED_CONGRESS ? await loadCountyParts() : [];
   const partsByGeoid = new Map<string, CountyPart[]>();
-  for (const part of parts) partsByGeoid.set(part.geoid, [...(partsByGeoid.get(part.geoid) ?? []), part]);
-  return { congress, byGeoid, rollups, parts, partsByGeoid };
+  for (const part of parts) {
+    let list = partsByGeoid.get(part.geoid);
+    if (!list) {
+      list = [];
+      partsByGeoid.set(part.geoid, list);
+    }
+    list.push(part);
+  }
+  const rollupsByGeoid = new Map<string, RollupRow[]>();
+  const rollupsByYearMetric = new Map<string, RollupRow[]>();
+  for (const r of rollups) {
+    let gList = rollupsByGeoid.get(r.geoid);
+    if (!gList) {
+      gList = [];
+      rollupsByGeoid.set(r.geoid, gList);
+    }
+    gList.push(r);
+    const ymKey = `${r.year}:${r.metric}`;
+    let ymList = rollupsByYearMetric.get(ymKey);
+    if (!ymList) {
+      ymList = [];
+      rollupsByYearMetric.set(ymKey, ymList);
+    }
+    ymList.push(r);
+  }
+  return { congress, byGeoid, rollups, rollupsByGeoid, rollupsByYearMetric, distributionCache: new Map(), parts, partsByGeoid };
 }
 
 const cache = new WeakMap<CoreStore, Promise<DistrictStore>>();
@@ -206,6 +238,18 @@ function blankBallotsIn(store: CoreStore, ds: DistrictStore, row: RollupRow): bo
   });
 }
 
+function districtDistribution(store: CoreStore, ds: DistrictStore, year: number, metric: string, key: RateKey): DistrictDistribution {
+  const cacheKey = `${year}:${metric}:${key}`;
+  const cached = ds.distributionCache.get(cacheKey);
+  if (cached) return cached;
+  const all = (ds.rollupsByYearMetric.get(`${year}:${metric}`) ?? [])
+    .filter((r) => !wrongCountsIn(store, ds, r.geoid, year, key).length && !blankBallotsIn(store, ds, r))
+    .map((r) => r.exact ?? r.estimate);
+  const dist: DistrictDistribution = { all, everyone: computeQuantiles(all) };
+  ds.distributionCache.set(cacheKey, dist);
+  return dist;
+}
+
 export async function buildDistrictDetail(
   store: CoreStore,
   stateAbbr: string,
@@ -217,14 +261,13 @@ export async function buildDistrictDetail(
   const district = neighbors.find((d) => d.code === code.toLowerCase());
   if (!district) return null;
 
-  const own = ds.rollups.filter((r) => r.geoid === district.geoid && (r.exact ?? r.estimate) !== null);
+  const own = (ds.rollupsByGeoid.get(district.geoid) ?? []).filter((r) => (r.exact ?? r.estimate) !== null);
   const availableYears = [...new Set(own.map((r) => r.year))].sort((a, b) => b - a);
   const year = yearParam && availableYears.includes(yearParam) ? yearParam : (availableYears[0] ?? store.latestYear);
   const now = own.filter((r) => r.year === year);
   const pct = (v: number | null) => formatMeasureValue(v, 'percent');
 
-  const counties = ds.parts
-    .filter((p) => p.geoid === district.geoid)
+  const counties = (ds.partsByGeoid.get(district.geoid) ?? [])
     .map(({ fips, shareOfDistrict, shareOfCounty }) => {
       const rec = store.countyYearMap.get(`${year}:${fips}`);
       const metric = (key: RateKey) => (rec ? getMetricFromCounty(rec, key) : noMetric('not_reported'));
@@ -253,11 +296,7 @@ export async function buildDistrictDetail(
     const state = wholeState ? computeStateMetric(store, district.stateAbbr, year, m.key) : null;
     const wrong = wholeState ? [] : wrongCountsIn(store, ds, district.geoid, year, m.key);
     const row = wholeState || wrong.length ? undefined : now.find((r) => r.metric === m.metric && !blankBallotsIn(store, ds, r));
-    const all = ds.rollups
-      .filter((r) => r.year === year && r.metric === m.metric && !wrongCountsIn(store, ds, r.geoid, year, m.key).length)
-      .filter((r) => !blankBallotsIn(store, ds, r))
-      .map((r) => r.exact ?? r.estimate);
-    const everyone = computeQuantiles(all);
+    const { all, everyone } = districtDistribution(store, ds, year, m.metric, m.key);
     const exact = state ? state.value : (row?.exact ?? null);
     const isExact = exact !== null;
     const width = !isExact && row && row.low !== null && row.high !== null ? row.high - row.low : 0;

@@ -68,7 +68,7 @@ WHERE NOT EXISTS (SELECT 1 FROM counted c WHERE c."State_Abbr" = 'PA' AND c."Yea
 UNION ALL
 SELECT * FROM florida_eavs
 UNION ALL
--- FL EAVS takes precedence over daily snapshots if (Year, election_id) collides; same-year specials stay secondary.
+-- FL EAVS takes precedence over daily snapshots if (Year, election_id or election_date) collides; same-year specials stay secondary.
 SELECT f."Year", f.election_id, f.election_date, 'FL', f.county_fips_2022, f.county_name, 'mail_combined_unsplit', 'no_excuse_absentee',
        'county_admin_aggregate', concat('fl_daily_vbm_ev_', f.election_number), f.voted + f.outstanding, f.voted + f.outstanding AS issued, f.voted + f.outstanding AS mailed, f.voted, NULL, NULL, NULL,
        NULL, NULL, NULL, NULL, f.outstanding, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,

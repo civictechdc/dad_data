@@ -291,7 +291,7 @@ test('Latest check_tests.csv recall caveat, honest direct-SPAE wait copy, and Cl
   });
 });
 
-test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps partial_intra_county distinct from partial_dropped_mcds_material', async () => {
+test('Inline partialCoverage propagates cleanly (PA 2022 84.66% within 80%-95% band) and keeps partial_intra_county distinct from partial_dropped_mcds_material', async () => {
   const store = buildCoreStoreFromTables({
     dimStates: [
       { State_Abbr: 'PA', state_fips: '42', state_full: 'Pennsylvania', is_territory: false },
@@ -316,8 +316,8 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
       { Year: 2022, State_Abbr: 'WI', county_fips_2022: '55079', is_partial_county_reporting: true, dropped_muni_voter_share: 0.155, county_rollup_completeness_tier: 'partial_dropped_mcds_material', eavs_mail_ret: 40000, eavs_mail_rej_tot: 200, eavs_mail_rejection_rate: 0.005, is_statistical_county_rollup: true },
     ],
     timeseries: [
-      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4200300000', county_fips: '42003', regist_tot: 253400, mail_ret: null, mail_rej_tot: null },
-      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4210100000', county_fips: '42101', regist_tot: 746600, mail_ret: 100000, mail_rej_tot: 1500 },
+      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4200300000', county_fips: '42003', regist_tot: 153400, mail_ret: null, mail_rej_tot: null },
+      { Year: 2022, State_Abbr: 'PA', FIPSCode: '4210100000', county_fips: '42101', regist_tot: 846600, mail_ret: 100000, mail_rej_tot: 1500 },
       { Year: 2022, State_Abbr: 'IL', FIPSCode: '1703100000', county_fips: '17031', regist_tot: 3100000, mail_ret: 100000, mail_rej_tot: 1000 },
       { Year: 2022, State_Abbr: 'WI', FIPSCode: '5507900000', county_fips: '55079', regist_tot: 500000, mail_ret: 40000, mail_rej_tot: 200 },
     ],
@@ -327,12 +327,12 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
 
   await withCoreStoreForTest(store, async () => {
     const metric = computeStateMetric(store, 'PA', 2022, 'mail_rejection_rate');
-    assert.ok(Math.abs(metric.coverage - 0.7466) < 1e-6);
+    assert.ok(Math.abs(metric.coverage - 0.8466) < 1e-6);
 
     const pa = (await getStateDetail('PA', 2022))!;
     const mail = pa.measures.find((m) => m.key === 'mail_rejection_rate')!;
-    assert.ok(Math.abs((mail.partialCoverage ?? 0) - 0.7466) < 1e-6);
-    assert.match(mail.coverageNote ?? '', /about 75% of the voters in Pennsylvania/);
+    assert.ok(Math.abs((mail.partialCoverage ?? 0) - 0.8466) < 1e-6);
+    assert.match(mail.coverageNote ?? '', /about 85% of the voters in Pennsylvania/);
 
     const measureHtml = renderInRouter(
       React.createElement(MeasureList, {
@@ -342,12 +342,12 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
         view: { level: 'state', year: 2022 },
       }),
     );
-    assert.match(measureHtml, /Covers ~75% of voters/);
-    assert.match(measureHtml, /~75% covered/);
+    assert.match(measureHtml, /Covers ~85% of voters/);
+    assert.match(measureHtml, /~85% covered/);
 
     const bandHtml = renderInRouter(
       React.createElement(BandChart, {
-        series: [{ year: 2022, value: 0.015, peerMedian: 0.012, peerP25: 0.008, peerP75: 0.02, partialCoverage: 0.7466, coverageNote: mail.coverageNote }],
+        series: [{ year: 2022, value: 0.015, peerMedian: 0.012, peerP25: 0.008, peerP75: 0.02, partialCoverage: 0.8466, coverageNote: mail.coverageNote }],
         placeLabel: 'Pennsylvania',
         peerLabel: 'Other states',
         unit: 'percent',
@@ -355,7 +355,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
       }),
     );
     assert.match(bandHtml, /Under 95% of voters covered/);
-    assert.match(bandHtml, /Covers ~75% of voters/);
+    assert.match(bandHtml, /Covers ~85% of voters/);
 
     const rangeHtml = renderInRouter(
       React.createElement(MeasureRangeBar, {
@@ -364,15 +364,15 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
         peerP25: 0.008,
         peerP75: 0.02,
         status: 'typical',
-        partialCoverage: 0.7466,
+        partialCoverage: 0.8466,
         coverageNote: mail.coverageNote,
       }),
     );
-    assert.match(rangeHtml, /about 75% of the voters in Pennsylvania/);
+    assert.match(rangeHtml, /about 85% of the voters in Pennsylvania/);
 
     const explore = await getExploreData({ measure: 'mail_rejection_rate', level: 'state', year: 2022 });
     const paRow = explore.rows.find((r) => r.id === 'PA')!;
-    assert.ok(Math.abs((paRow.partialCoverage ?? 0) - 0.7466) < 1e-6);
+    assert.ok(Math.abs((paRow.partialCoverage ?? 0) - 0.8466) < 1e-6);
     const scatterHtml = renderInRouter(
       React.createElement(ScatterPlot, {
         points: explore.scatterPoints,
@@ -384,7 +384,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
       }),
     );
     assert.match(scatterHtml, /Under 95% covered/);
-    assert.match(scatterHtml, /Covers ~75% of voters/);
+    assert.match(scatterHtml, /Covers ~85% of voters/);
 
     const tileHtml = renderInRouter(
       React.createElement(StateTileMap, {
@@ -392,7 +392,7 @@ test('Inline partialCoverage propagates cleanly (PA 2022 74.66%) and keeps parti
         measureLabel: 'Mail ballots rejected (2022)',
       }),
     );
-    assert.match(tileHtml, /from offices with 75% of its voters/);
+    assert.match(tileHtml, /from offices with 85% of its voters/);
     assert.match(tileHtml, /\* Under 95% of voters covered/);
     assert.match(tileHtml, />PA\*<\/span>/);
     assert.match(tileHtml, /border:2px dashed/);
@@ -597,8 +597,8 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
       ]),
     ],
     timeseries: [
-      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 75000, mail_ret: 6000, mail_rej_tot: 900 },
-      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300002', county_fips: '42003', regist_tot: 25000, mail_ret: null, mail_rej_tot: null },
+      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 85000, mail_ret: 6000, mail_rej_tot: 900 },
+      { Year: 2024, State_Abbr: 'PA', FIPSCode: '4200300002', county_fips: '42003', regist_tot: 15000, mail_ret: null, mail_rej_tot: null },
       { Year: 2020, State_Abbr: 'PA', FIPSCode: '4200300001', county_fips: '42003', regist_tot: 95000, mail_ret: 5000, mail_rej_tot: 100 },
       ...peerCounties.flatMap((p) => [
         { Year: 2024, State_Abbr: 'PA', FIPSCode: `${p.fips}00000`, county_fips: p.fips, regist_tot: p.regist, mail_ret: p.mailRet, mail_rej_tot: p.mailRej },
@@ -612,8 +612,8 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
   const mailFinding = findings.find((f) => f.countyFips === '42003' && f.questionSlug === 'mail');
   assert.ok(mailFinding, 'expected place finding for 42003 mail rejection');
   const pt2024 = mailFinding.series.find((s) => s.year === 2024)!;
-  assert.ok(Math.abs((pt2024.partialCoverage ?? 0) - 0.75) < 1e-6);
-  assert.match(pt2024.coverageNote ?? '', /about 75% of the voters in/);
+  assert.ok(Math.abs((pt2024.partialCoverage ?? 0) - 0.85) < 1e-6);
+  assert.match(pt2024.coverageNote ?? '', /about 85% of the voters in/);
   const bandHtml = renderInRouter(
     React.createElement(BandChart, {
       series: mailFinding.series,
@@ -624,7 +624,7 @@ test('P1 #1: buildFindings populates partialCoverage and coverageNote end-to-end
     }),
   );
   assert.match(bandHtml, /Under 95% of voters covered/);
-  assert.match(bandHtml, /Covers ~75% of voters/);
+  assert.match(bandHtml, /Covers ~85% of voters/);
 });
 
 test('P1 #4: mainReason, whyNoWorkerRate, all-mail -99 precedence, early-voting workers, and middleOf denominator', () => {

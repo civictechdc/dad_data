@@ -19,7 +19,6 @@ import type {
   ZipAreaResponse,
   ZipPlace,
   TownDetailResponse,
-  VcuListResponse,
 } from '../server/types';
 import { fetchJson } from './transport';
 
@@ -99,8 +98,40 @@ export interface WaitTimesPayload {
 }
 
 export interface MethodPayload {
-  /** The newest test of the survey checks: how many planted mistakes they caught. */
-  checkTest: { date?: string; planted?: string; caught?: string } | null;
+  /** The newest deterministic holdout test of the survey checks, plus a real 2020 shock test. */
+  checkTest: {
+    date?: string;
+    seed?: string;
+    planted?: string;
+    caught?: string;
+    unweighted_recall?: string;
+    voter_weighted_recall?: string;
+    small_recall?: string;
+    medium_recall?: string;
+    large_recall?: string;
+    shock_cases?: string;
+    shock_false_positives?: string;
+    shock_fp_rate?: string;
+    shock_control_caught?: string;
+  } | null;
+  /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
+  stateFiles: {
+    date?: string;
+    states?: string;
+    first_year?: string;
+    last_year?: string;
+    compared?: string;
+    compared_before?: string;
+    fit?: string;
+    reviewed_kept?: string;
+    newly_marked?: string;
+    retracted_to_clean?: string;
+    reattributed_or_set?: string;
+    blank_to_set?: string;
+    reattributed_erratum_id?: string;
+    reattributed_columns_on_row?: string;
+    marks_taken_back?: string;
+  } | null;
   catalogVersion: string;
   activeReleaseId: string;
   releaseManifestUrl: string;
@@ -260,22 +291,6 @@ export const api = {
 
   getTown: (id: string, year?: number) =>
     fetchJson<TownDetailResponse>(`/api/places/town/${encodeURIComponent(id)}${year ? `?year=${year}` : ''}`),
-  getStateVcus(stateAbbr: string, year?: number, county?: string): Promise<VcuListResponse> {
-    const sp = new URLSearchParams();
-    if (year !== undefined) sp.set('year', String(year));
-    if (county) sp.set('county', county);
-    const qs = sp.toString();
-    return fetchJson<VcuListResponse>(`/api/places/state/${encodeURIComponent(stateAbbr)}/vcus${qs ? `?${qs}` : ''}`);
-  },
-
-  getVcus(params: { state?: string; county?: string; year?: number } = {}): Promise<VcuListResponse> {
-    const sp = new URLSearchParams();
-    if (params.state) sp.set('state', params.state);
-    if (params.county) sp.set('county', params.county);
-    if (params.year !== undefined) sp.set('year', String(params.year));
-    const qs = sp.toString();
-    return fetchJson<VcuListResponse>(`/api/vcu${qs ? `?${qs}` : ''}`);
-  },
 
   getExplore(params: ExploreQueryParams): Promise<ExploreResponse> {
     const sp = new URLSearchParams();

@@ -3,13 +3,25 @@ WITH typical AS (
   -- The state's typical office that year, so that a year with more of everything stays comparable.
   SELECT question, "State_Abbr", "Year", median(ln(number + 0.5)) AS size
   FROM usable_numbers WHERE number > 0 GROUP BY question, "State_Abbr", "Year" HAVING count(*) >= 10
+), national_typical AS (
+  -- Fallback for small jurisdictions (< 10 offices: AK, DC, DE, HI, territories, or sparse questions).
+  SELECT question, "Year", median(ln(number + 0.5)) AS size
+  FROM usable_numbers WHERE number > 0 GROUP BY question, "Year" HAVING count(*) >= 10
 ), sized AS (
-  SELECT n.*, ln(n.number + 0.5) - t.size AS size
+  SELECT n.*, ln(n.number + 0.5) - coalesce(t.size, nt.size, 0.0) AS size,
+         (t.size IS NOT NULL OR nt.size IS NOT NULL) AS has_year_typical
   FROM usable_numbers n
-  JOIN typical t ON t.question = n.question AND t."State_Abbr" = n."State_Abbr" AND t."Year" = n."Year"
+  LEFT JOIN typical t ON t.question = n.question AND t."State_Abbr" = n."State_Abbr" AND t."Year" = n."Year"
+  LEFT JOIN national_typical nt ON nt.question = n.question AND nt."Year" = n."Year"
 ), offices AS (
-  SELECT question, "State_Abbr", office_code, count(*) AS surveys, array_sort(array_agg(size)) AS sizes, array_sort(array_agg(number)) AS counts
-  FROM sized GROUP BY question, "State_Abbr", office_code HAVING count(*) >= 6
+  -- National/state year medians already normalize presidential vs midterm levels (cycle_group = -1).
+  -- When neither exists, group by election type (Year % 4) with a >= 4 survey floor so midterms (5 cycles 2006..2022) remain checkable.
+  SELECT question, "State_Abbr", office_code,
+         CASE WHEN has_year_typical THEN -1 ELSE "Year" % 4 END AS cycle_group,
+         count(*) AS surveys, array_sort(array_agg(size)) AS sizes, array_sort(array_agg(number)) AS counts
+  FROM sized
+  GROUP BY question, "State_Abbr", office_code, CASE WHEN has_year_typical THEN -1 ELSE "Year" % 4 END
+  HAVING count(*) >= CASE WHEN CASE WHEN has_year_typical THEN -1 ELSE "Year" % 4 END = -1 THEN 6 ELSE 4 END
 ), compared AS (
   -- Only a number at either end can be far from all the others. The others are then the rest of the sorted list.
   SELECT s.*, o.surveys, o.sizes, o.counts,
@@ -18,6 +30,7 @@ WITH typical AS (
          CAST(floor(o.surveys / 2.0) AS BIGINT) AS lower_place, CAST(floor((o.surveys - 1) / 2.0) AS BIGINT) + 1 AS upper_place
   FROM sized s
   JOIN offices o ON o.question = s.question AND o."State_Abbr" = s."State_Abbr" AND o.office_code = s.office_code
+    AND o.cycle_group = CASE WHEN s.has_year_typical THEN -1 ELSE s."Year" % 4 END
 ), others AS (
   SELECT *,
          counts[1 + below] AS lowest_other, counts[surveys - 1 + below] AS highest_other,

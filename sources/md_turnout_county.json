@@ -1,0 +1,487 @@
+{
+ "apiVersion": "v3.2.0",
+ "kind": "DataContract",
+ "id": "urn:dad-data:contract:md_turnout_county",
+ "version": "1.0.0",
+ "name": "Ballots by county and way of voting in Maryland, 2016 to 2024",
+ "status": "active",
+ "description": {
+  "purpose": "Ballots counted in each Maryland county, and in Baltimore City, at the general elections of November 2016 to 2024, by way of voting, from the State Board of Elections' reports of accepted ballots.",
+  "limitations": "The Board updates the reports of 2022 and 2024 from the current voter list, so their numbers can still change by a few ballots. Ballots by mail include those of voters abroad, which the federal survey counts apart."
+ },
+ "authoritativeDefinitions": [
+  {
+   "type": "canonicalUrl",
+   "url": "https://elections.maryland.gov/press_room/prior_releases.html"
+  }
+ ],
+ "servers": [
+  {
+   "server": "2016",
+   "type": "api",
+   "location": "https://elections.maryland.gov/elections/archive/2016/turnout/general/Official%20Accepted%20Turnout.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": "all",
+      "columns": {
+       "county": [
+        0,
+        120
+       ],
+       "early": [
+        120,
+        168
+       ],
+       "early_share": [
+        168,
+        215
+       ],
+       "election_day": [
+        215,
+        264
+       ],
+       "election_day_share": [
+        264,
+        310
+       ],
+       "mail": [
+        310,
+        362
+       ],
+       "mail_share": [
+        362,
+        412
+       ],
+       "provisional": [
+        412,
+        464
+       ],
+       "provisional_share": [
+        464,
+        506
+       ],
+       "total": [
+        506,
+        600
+       ]
+      },
+      "add": {
+       "year": 2016
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2018",
+   "type": "api",
+   "location": "https://elections.maryland.gov/elections/archive/2018/turnout/general/Official%20Accepted%20Turnout.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": "all",
+      "columns": {
+       "county": [
+        0,
+        120
+       ],
+       "early": [
+        120,
+        168
+       ],
+       "early_share": [
+        168,
+        215
+       ],
+       "election_day": [
+        215,
+        264
+       ],
+       "election_day_share": [
+        264,
+        310
+       ],
+       "mail": [
+        310,
+        362
+       ],
+       "mail_share": [
+        362,
+        412
+       ],
+       "provisional": [
+        412,
+        464
+       ],
+       "provisional_share": [
+        464,
+        506
+       ],
+       "total": [
+        506,
+        600
+       ]
+      },
+      "add": {
+       "year": 2018
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2020",
+   "type": "api",
+   "location": "https://elections.maryland.gov/press_room/2020_stats/Official%20Accepted%20Turnout.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": "all",
+      "columns": {
+       "county": [
+        0,
+        120
+       ],
+       "early": [
+        120,
+        168
+       ],
+       "early_share": [
+        168,
+        215
+       ],
+       "election_day": [
+        215,
+        264
+       ],
+       "election_day_share": [
+        264,
+        310
+       ],
+       "mail": [
+        310,
+        362
+       ],
+       "mail_share": [
+        362,
+        412
+       ],
+       "provisional": [
+        412,
+        464
+       ],
+       "provisional_share": [
+        464,
+        506
+       ],
+       "total": [
+        506,
+        600
+       ]
+      },
+      "add": {
+       "year": 2020
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2022",
+   "type": "api",
+   "location": "https://elections.maryland.gov/press_room/2022_stats/GG22/Updated-Official_Votes_Accepted_By_County_And_Canvass.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": "all",
+      "columns": {
+       "county": [
+        0,
+        155
+       ],
+       "early": [
+        155,
+        198
+       ],
+       "early_share": [
+        198,
+        240
+       ],
+       "election_day": [
+        240,
+        290
+       ],
+       "election_day_share": [
+        290,
+        330
+       ],
+       "mail": [
+        330,
+        373
+       ],
+       "mail_share": [
+        373,
+        415
+       ],
+       "provisional": [
+        415,
+        467
+       ],
+       "provisional_share": [
+        467,
+        508
+       ],
+       "total": [
+        508,
+        600
+       ]
+      },
+      "add": {
+       "year": 2022
+      }
+     }
+    }
+   ]
+  },
+  {
+   "server": "2024",
+   "type": "api",
+   "location": "https://elections.maryland.gov/press_room/2024_stats/PG24/Updated-Official_Votes_Accepted_By_County_And_Canvass.pdf",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "read",
+     "value": {
+      "format": "pdf",
+      "page": "all",
+      "columns": {
+       "county": [
+        0,
+        155
+       ],
+       "early": [
+        155,
+        198
+       ],
+       "early_share": [
+        198,
+        240
+       ],
+       "election_day": [
+        240,
+        290
+       ],
+       "election_day_share": [
+        290,
+        330
+       ],
+       "mail": [
+        330,
+        373
+       ],
+       "mail_share": [
+        373,
+        415
+       ],
+       "provisional": [
+        415,
+        467
+       ],
+       "provisional_share": [
+        467,
+        508
+       ],
+       "total": [
+        508,
+        600
+       ]
+      },
+      "add": {
+       "year": 2024
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "schema": [
+  {
+   "id": "md_turnout_county",
+   "name": "md_turnout_county",
+   "logicalType": "object",
+   "physicalType": "table",
+   "customProperties": [
+    {
+     "vendor": "ddk",
+     "property": "build",
+     "value": {
+      "join": {
+       "county": {
+        "state": "MD",
+        "name": "replace(raw.county, 'Saint ', 'St. ')"
+       }
+      },
+      "where": "regexp_like(raw.total, '^[0-9,]+$') AND strpos(raw.early_share, '%') > 0 AND trim(raw.county) <> '' AND raw.county <> 'Statewide'"
+     }
+    }
+   ],
+   "quality": [
+    {
+     "id": "every_county",
+     "description": "Each year has all 23 counties and Baltimore City.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(*) <> 24) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    },
+    {
+     "id": "ways_add_up",
+     "description": "The four ways of voting add up to all ballots.",
+     "type": "sql",
+     "mustBe": 0,
+     "query": "SELECT COUNT(*) FROM (SELECT 1 FROM ${object} WHERE ballots_cast <> election_day_ballots + early_ballots + mail_ballots + provisional_ballots) AS wrong_rows",
+     "customProperties": [
+      {
+       "vendor": "ddk",
+       "property": "wrongRows",
+       "value": {
+        "from": []
+       }
+      }
+     ]
+    }
+   ],
+   "properties": [
+    {
+     "name": "Year",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/Year.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 1
+    },
+    {
+     "name": "county_fips_2022",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_fips_2022.json"
+      }
+     ],
+     "required": true,
+     "primaryKey": true,
+     "primaryKeyPosition": 2
+    },
+    {
+     "name": "state_fips",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/state_fips.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "State_Abbr",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/State_Abbr.json"
+      }
+     ],
+     "required": true
+    },
+    {
+     "name": "county_name",
+     "authoritativeDefinitions": [
+      {
+       "type": "definition",
+       "url": "../shared/county_name.json"
+      }
+     ]
+    },
+    {
+     "name": "ballots_cast",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "All ballots counted.",
+     "required": true,
+     "transformLogic": "whole(raw.total)"
+    },
+    {
+     "name": "election_day_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast at a polling place on Election Day.",
+     "required": true,
+     "transformLogic": "whole(raw.election_day)"
+    },
+    {
+     "name": "early_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Those cast early in person.",
+     "required": true,
+     "transformLogic": "whole(raw.early)"
+    },
+    {
+     "name": "mail_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Counted ballots sent by mail or left in a drop box, those of voters abroad included.",
+     "required": true,
+     "transformLogic": "whole(raw.mail)"
+    },
+    {
+     "name": "provisional_ballots",
+     "logicalType": "integer",
+     "logicalTypeOptions": {
+      "minimum": 0
+     },
+     "physicalType": "Int64",
+     "description": "Provisional ballots counted.",
+     "required": true,
+     "transformLogic": "whole(raw.provisional)"
+    }
+   ]
+  }
+ ]
+}

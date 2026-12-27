@@ -160,23 +160,40 @@ def _run_pure_duckdb_fellegi_sunter_backend(
     con.execute(
         """
         INSERT INTO prob_candidate_pairs (t0_uid, t1_uid, match_prob)
-        WITH blocked AS (
+        WITH blocked_pairs AS (
+            -- Hash-joinable Pass 1: exact (county_fips_2022, birth_year_int)
             SELECT
                 a.row_uid AS t0_uid,
-                b.row_uid AS t1_uid,
+                b.row_uid AS t1_uid
+            FROM link_unmatched_t0 a
+            JOIN link_unmatched_t1 b
+              ON a.county_fips_2022 = b.county_fips_2022
+             AND a.birth_year_int = b.birth_year_int
+            WHERE a.birth_year_int IS NOT NULL
+            UNION
+            -- Hash-joinable Pass 2: exact (county_fips_2022, last_prefix3)
+            SELECT
+                a.row_uid AS t0_uid,
+                b.row_uid AS t1_uid
+            FROM link_unmatched_t0 a
+            JOIN link_unmatched_t1 b
+              ON a.county_fips_2022 = b.county_fips_2022
+             AND a.last_prefix3 = b.last_prefix3
+            WHERE a.last_prefix3 <> ''
+        ),
+        blocked AS (
+            SELECT
+                bp.t0_uid,
+                bp.t1_uid,
                 jaro_winkler_similarity(a.first_name_norm, b.first_name_norm) AS jw_first,
                 jaro_winkler_similarity(a.last_name_norm, b.last_name_norm) AS jw_last,
                 a.birth_year_int AS by_a,
                 b.birth_year_int AS by_b,
                 a.zip5_norm AS z_a,
                 b.zip5_norm AS z_b
-            FROM link_unmatched_t0 a
-            JOIN link_unmatched_t1 b
-              ON a.county_fips_2022 = b.county_fips_2022
-             AND (
-                 (a.birth_year_int IS NOT NULL AND a.birth_year_int = b.birth_year_int)
-                 OR (a.last_prefix3 <> '' AND a.last_prefix3 = b.last_prefix3)
-             )
+            FROM blocked_pairs bp
+            JOIN link_unmatched_t0 a ON a.row_uid = bp.t0_uid
+            JOIN link_unmatched_t1 b ON b.row_uid = bp.t1_uid
         ),
         scored AS (
             SELECT
@@ -314,6 +331,7 @@ def build_probabilistic_link_table(
     n_u1 = int(con.execute("SELECT COUNT(*) FROM link_unmatched_t1").fetchone()[0])
     effective_backend = linkage_engine
     primary_error: BaseException | None = None
+    prob_n = 0
 
     try:
         if n_u0 > 0 and n_u1 > 0:
@@ -336,36 +354,71 @@ def build_probabilistic_link_table(
                 _run_pure_duckdb_fellegi_sunter_backend(con, match_threshold=match_threshold)
                 effective_backend = "fellegi_sunter_duckdb"
 
-        # Deterministic 1-to-1 greedy match selection by highest match_prob
-        cand_rows = con.execute(
+        # Deterministic 1-to-1 greedy match selection executed strictly inside DuckDB SQL
+        # (zero Python .fetchall() materialization and zero executemany).
+        # Iterative mutual-best (rn0 = 1 AND rn1 = 1) under total order
+        # (match_prob DESC, t0_uid ASC, t1_uid ASC) is exact-equivalent to sequential greedy.
+        con.execute("DROP TABLE IF EXISTS prob_remaining_pairs")
+        con.execute("DROP TABLE IF EXISTS prob_step_accepted")
+        con.execute(
             """
-            SELECT t0_uid, t1_uid, match_prob
+            CREATE TEMP TABLE prob_remaining_pairs AS
+            SELECT
+                t0_uid,
+                t1_uid,
+                MAX(match_prob) AS match_prob
             FROM prob_candidate_pairs
-            ORDER BY match_prob DESC, t0_uid ASC, t1_uid ASC
+            GROUP BY 1, 2
             """
-        ).fetchall()
-        used_t0: set[int] = set()
-        used_t1: set[int] = set()
-        accepted: list[tuple[int, int]] = []
-        for u0, u1, _prob in cand_rows:
-            i0, i1 = int(u0), int(u1)
-            if i0 in used_t0 or i1 in used_t1:
-                continue
-            used_t0.add(i0)
-            used_t1.add(i1)
-            accepted.append((i0, i1))
-
-        if accepted:
-            con.executemany(
-                "INSERT INTO resolved_links (t0_uid, t1_uid) VALUES (?, ?)",
-                accepted,
+        )
+        while True:
+            con.execute("DROP TABLE IF EXISTS prob_step_accepted")
+            con.execute(
+                """
+                CREATE TEMP TABLE prob_step_accepted AS
+                SELECT t0_uid, t1_uid
+                FROM (
+                    SELECT
+                        t0_uid,
+                        t1_uid,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY t0_uid
+                            ORDER BY match_prob DESC, t1_uid ASC
+                        ) AS rn0,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY t1_uid
+                            ORDER BY match_prob DESC, t0_uid ASC
+                        ) AS rn1
+                    FROM prob_remaining_pairs
+                )
+                WHERE rn0 = 1 AND rn1 = 1
+                """
             )
+            step_n = int(con.execute("SELECT COUNT(*) FROM prob_step_accepted").fetchone()[0])
+            if step_n == 0:
+                break
+            con.execute(
+                """
+                INSERT INTO resolved_links (t0_uid, t1_uid)
+                SELECT t0_uid, t1_uid FROM prob_step_accepted
+                """
+            )
+            con.execute(
+                """
+                DELETE FROM prob_remaining_pairs
+                WHERE t0_uid IN (SELECT t0_uid FROM prob_step_accepted)
+                   OR t1_uid IN (SELECT t1_uid FROM prob_step_accepted)
+                """
+            )
+            prob_n += step_n
     except BaseException as exc:
         primary_error = exc
         raise
     finally:
         # Immediately destroy all name/DOB/ZIP staging tables AND any __splink__* temp objects
         # so direct callers keeping `con` open never retain intermediate PII or Splink internals.
+        con.execute("DROP TABLE IF EXISTS prob_step_accepted")
+        con.execute("DROP TABLE IF EXISTS prob_remaining_pairs")
         con.execute("DROP TABLE IF EXISTS prob_candidate_pairs")
         con.execute("DROP TABLE IF EXISTS link_unmatched_t0")
         con.execute("DROP TABLE IF EXISTS link_unmatched_t1")
@@ -404,7 +457,6 @@ def build_probabilistic_link_table(
                 raise RuntimeError(msg) from primary_error
             raise RuntimeError(msg)
 
-    prob_n = len(accepted) if (n_u0 > 0 and n_u1 > 0) else 0
     return ProbabilisticLinkageSummary(
         requested_engine=linkage_engine,
         effective_backend=effective_backend,

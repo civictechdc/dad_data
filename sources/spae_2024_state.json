@@ -7,11 +7,11 @@
   "status": "active",
   "description": {
     "purpose": "How long people waited to vote, and whether they had trouble, from a survey of 200 people in each state.",
-    "limitations": "What people said, not what records show. Dataverse asks for a name and an email before it gives the file, so it has to be downloaded in a browser. The file has a row for each person. Only totals are kept, and the birth year in it is never read."
+    "limitations": "What people said, not what records show. Dataverse asks for a name and an email before it gives the file, so it has to be downloaded in a browser as dataverse_files.zip (containing lowercase mitu0051_output.tab, SHA-256 34970f415a3e77bc57ed72792921527616b8d863c9451a836ad5d074d0c6f1c1; the uppercase MITU0051_OUTPUT.tab truncates column names). The file has a row for each person. Only totals are kept, and the birth year in it is never read."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://doi.org/10.7910/DVN/GWBAP5"}],
   "servers": [
-    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputstate", "q5", "q9", "q12", "q39"], "add": {"year": 2024}}}]}
+    {"server": "answers", "type": "api", "location": "https://dataverse.harvard.edu/api/access/dataset/:persistentId/?persistentId=doi:10.7910/DVN/GWBAP5", "customProperties": [{"vendor": "ddk", "property": "read", "value": {"by_hand": true, "sha256": "de0dcca10c841a098a753d4331f5f06f0ef97ac29d0fbea676666feefbe6aec9", "format": "csv", "member": "mitu0051_output.tab", "delimiter": "\t", "quote": false, "not_personal": ["birthyr"], "columns": ["weight_stacked", "inputstate", "q5", "q9", "q12", "q39"], "add": {"year": 2024}}}]}
   ],
   "schema": [
     {

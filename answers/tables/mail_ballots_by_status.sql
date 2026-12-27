@@ -64,6 +64,7 @@ WITH nevada AS (
          CASE WHEN upper(status) <> 'CANCELLED' THEN 'none'
               WHEN regexp_like(upper(reason), 'UNDELIVERABLE|UND BATCH') THEN 'undeliverable'
               WHEN regexp_like(upper(reason), 'REPLACED|LABEL CANCELLED|VOTER CANCELLED') THEN 'spoiled'
+              WHEN regexp_like(upper(reason), 'AFTER DEADLINE|NO SIGNATURE|NO SECRECY ENVELOPE|INCORRECT DATE|NO DATE|NO ID|VOTE CHALLENGED') THEN 'rejected'
               ELSE 'cancelled_other' END AS cancellation, reason
   FROM pa_mail_ballots_by_status
 ), state_ballots AS (
@@ -94,10 +95,10 @@ WITH nevada AS (
          status = 'S' OR (status = 'C' AND NOT regexp_like(reason, 'UNDELIVERED|SURRENDER')), CAST(NULL AS BOOLEAN), status = 'I', NULL, false, mail_defect(reason)
   FROM georgia
   UNION ALL
-  -- PA SURE records cancelled reasons without distinguishing adjudicated ballot rejections.
+  -- PA SURE records cancelled reasons; only explicit rejection tokens count as rejected, not CANC - OTHER.
   SELECT 'PA', "Year", county_fips_2022, county_name, 'mail_combined_unsplit', concat('pa_sure_mail_status_reasons_', "Year", 'g'),
-         ballots, true, NOT was_declined, status = 'VOTE RECORDED', CAST(NULL AS BOOLEAN), CAST(NULL AS BOOLEAN), NULL, NULL,
-         status = 'VOTE RECORDED', CAST(NULL AS BOOLEAN), cancellation = 'undeliverable', cancellation = 'spoiled', cancellation = 'cancelled_other', status = 'PENDING', NULL, NULL, mail_defect(reason)
+         ballots, true, NOT was_declined, status = 'VOTE RECORDED' OR cancellation = 'rejected', cancellation = 'rejected', CAST(NULL AS BOOLEAN), NULL, NULL,
+         status = 'VOTE RECORDED', cancellation = 'rejected', cancellation = 'undeliverable', cancellation = 'spoiled', cancellation = 'cancelled_other', status = 'PENDING', NULL, NULL, mail_defect(reason)
   FROM pennsylvania
 )
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, CASE WHEN mail_channel = 'drop box' THEN 'domestic_mail' ELSE mail_channel END AS mail_channel,

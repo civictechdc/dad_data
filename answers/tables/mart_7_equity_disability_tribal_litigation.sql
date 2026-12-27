@@ -13,6 +13,7 @@ SELECT c.*,
        v.ep_disabl AS svi_ep_disabl, v.ep_limeng AS svi_ep_limeng, v.ep_noint AS svi_ep_noint, v.svi_year AS svi_vintage_year,
        b.adult_disability_rate AS acs_b18101_adult_disability_rate,
        b.senior_65plus_disability_rate AS acs_b18101_senior_65plus_disability_rate,
+       -- acs_s1810_adult_disability_share intentionally mirrors acs_b18101_adult_disability_rate (same ACS 18+ definition).
        b.adult_disability_rate AS acs_s1810_adult_disability_share,
        d.ambulatory_difficulty_18plus_share AS acs_s1810_ambulatory_18plus_share,
        d.vision_difficulty_18plus_share AS acs_s1810_vision_18plus_share,
@@ -28,8 +29,17 @@ SELECT c.*,
        CASE WHEN c."Year" >= 2022 THEN t.aian_cvap_share END AS aian_cvap_share,
        CASE WHEN c."Year" >= 2022 THEN t.aiannh_tract_cvap_share END AS aiannh_tract_cvap_share,
        CASE WHEN c."Year" >= 2022 THEN t.total_cvap_est END AS tribal_total_cvap_est,
-       -- Note: during the 2027-2029 SPD 15 transition window (spd15_mixed_1997_2024), 5-year ACS/CVAP lags annual adoption.
-       CASE WHEN c."Year" >= 2027 THEN 'spd15_2024' ELSE 'spd15_1997' END AS race_schema_vintage,
+       -- Derive OMB SPD 15 race/ethnicity schema vintage from attached 5-year CVAP source metadata.
+       CASE
+         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[1] AS BIGINT) >= 2027
+           THEN 'spd15_2024'
+         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[2] AS BIGINT) >= 2027
+           THEN 'spd15_2024_mixed_5yr'
+         WHEN TRY_CAST(regexp_match(k.county_cvap_5yr_vintage, '^(\d{4})-(\d{4})$')[2] AS BIGINT) <= 2026
+           THEN 'spd15_1997'
+         WHEN c."Year" >= 2027 THEN 'spd15_2024_mixed_5yr'
+         ELSE 'spd15_1997'
+       END AS race_schema_vintage,
        g.low_response_score_pop_wtd AS pdb_low_response_score_pop_wtd,
        g.self_response_rate_cen_2020 AS pdb_self_response_rate_cen_2020,
        g.pct_rural_pop_cen_2020 AS pdb_pct_rural_pop_cen_2020, g.med_hhd_inc_acs_20_24 AS pdb_med_hhd_inc,
