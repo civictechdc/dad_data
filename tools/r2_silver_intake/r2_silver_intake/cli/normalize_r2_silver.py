@@ -554,6 +554,7 @@ _HARD_BLOCK_QUARANTINE_TOKENS: tuple[str, ...] = (
     "ocr",
     "probe_error",
     "empty_or_corrupt",
+    "exact_inner_duplicate",
 )
 
 
@@ -799,30 +800,69 @@ def _aggregate_cvr_tar_bundle(
                     extra_quarantine_keys=extra_quarantine_keys,
                     enforce_license_gate=enforce_license_gate,
                 )
-            elif ml.endswith((".xlsx", ".xls")):
+            elif ml.endswith((".xlsx", ".xls", ".xlsm")):
                 saw_structured = True
-                try:
-                    peek_sheets = read_excel_workbook_calamine(dest)
-                except Exception:
-                    peek_sheets = {}
-                for sdf in peek_sheets.values():
-                    if _member_headers_contain_pii(
-                        list(sdf.columns), source_r2_key=source_r2_key, member_name=mname
-                    ):
-                        return None, "pii_member_blocked"
-                    for _, srow in sdf.head(4).iterrows():
+                with dest.open("rb") as mfh:
+                    member_head8 = mfh.read(8)
+                if is_excel_payload_bytes(member_head8, r2_key=mname):
+                    try:
+                        peek_sheets = read_excel_workbook_calamine(dest)
+                    except Exception:
+                        peek_sheets = {}
+                    for sdf in peek_sheets.values():
                         if _member_headers_contain_pii(
-                            [str(v) for v in srow.tolist()],
-                            source_r2_key=source_r2_key,
-                            member_name=mname,
+                            list(sdf.columns), source_r2_key=source_r2_key, member_name=mname
                         ):
                             return None, "pii_member_blocked"
-                mdf = aggregate_ess_xlsx_cvr(
-                    dest,
-                    source_r2_key=mem_key,
-                    source_sha256=source_sha256,
-                    source_trust=source_trust,
-                )
+                        for _, srow in sdf.head(4).iterrows():
+                            if _member_headers_contain_pii(
+                                [str(v) for v in srow.tolist()],
+                                source_r2_key=source_r2_key,
+                                member_name=mname,
+                            ):
+                                return None, "pii_member_blocked"
+                    mdf = aggregate_ess_xlsx_cvr(
+                        dest,
+                        source_r2_key=mem_key,
+                        source_sha256=source_sha256,
+                        source_trust=source_trust,
+                    )
+                else:
+                    raw_m = dest.read_bytes()
+                    raw_m = _gunzip_if_needed(raw_m) if raw_m[:2] == b"\x1f\x8b" else raw_m
+                    lines = decode_text_bytes(raw_m).splitlines(keepends=True)
+                    if is_non_cvr_summary_or_log_csv(lines):
+                        continue
+                    vfmt, sniff_delim = sniff_cvr_format_from_lines(lines, r2_key=mem_key)
+                    if vfmt == "non_cvr_summary":
+                        continue
+                    head_lines = [ln for ln in lines[:12] if ln.strip()][:5]
+                    delim_chk = sniff_delim or ","
+                    for hln in head_lines:
+                        try:
+                            h_fields = next(csv.reader([hln], delimiter=delim_chk), [])
+                        except csv.Error:
+                            h_fields = hln.split(delim_chk)
+                        if _member_headers_contain_pii(
+                            h_fields, source_r2_key=source_r2_key, member_name=mname
+                        ):
+                            return None, "pii_member_blocked"
+                    if vfmt == "dominion_csv_4row":
+                        mdf = aggregate_dominion_4row_csv(
+                            lines,
+                            source_r2_key=mem_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            delimiter=sniff_delim,
+                        )
+                    else:
+                        mdf = aggregate_cvr_delimited_lines(
+                            lines,
+                            source_r2_key=mem_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            delimiter=sniff_delim,
+                        )
             elif ml.endswith((".json", ".json.gz")):
                 saw_structured = True
                 raw_j = dest.read_bytes()
@@ -973,6 +1013,48 @@ _PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS: tuple[str, ...] = (
 )
 
 
+_CVR_ERROR_TELEMETRY_EXACT: frozenset[str] = frozenset(
+    {
+        "error",
+        "exception",
+        "corrupt",
+        "failed",
+        "non_cvr_summary_zip",
+        "non_cvr_summary_or_log",
+        "empty_cvr",
+        "tar_pdf_deferred",
+        "empty_tar_cvr",
+        "exceeds_max_file_mib",
+        "cvr_gate",
+    }
+)
+
+
+def _is_cvr_error_telemetry_reason(reason: str) -> bool:
+    """Return True for CVR skip reasons emitted into ``families.cvr_canonical.errors``."""
+    prefix = str(reason or "").strip().lower().split(":", 1)[0]
+    if not prefix:
+        return False
+    return (
+        prefix.startswith(("parse_err", "pii_", "pdf_pii"))
+        or prefix.endswith(("_err", "_error"))
+        or prefix in _CVR_ERROR_TELEMETRY_EXACT
+    )
+
+
+def _sanitize_public_skip_reason(reason: str) -> str:
+    """Scrub host paths, private tokens, and secrets from public catalog/receipt skip reasons."""
+    clean_reason = redact_error(reason, max_len=160)
+    low = clean_reason.lower()
+    if any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS):
+        return "blocked_private_policy"
+    if find_forbidden_tokens(clean_reason):
+        clean_reason = clean_reason.split(":", 1)[0].strip() or "redacted_runtime_error"
+        if find_forbidden_tokens(clean_reason):
+            return "redacted_runtime_error"
+    return clean_reason
+
+
 def _record_excluded_input(
     excluded_shas: dict[str, str],
     excluded_reasons: dict[str, str],
@@ -984,16 +1066,8 @@ def _record_excluded_input(
     sha = str(row.get("sha256") or "").strip().lower()
     if not rk or not sha:
         return
-    clean_reason = redact_error(reason, max_len=160)
-    low = clean_reason.lower()
-    if any(tok in low for tok in _PUBLIC_FORBIDDEN_EXCL_REASON_TOKENS):
-        clean_reason = "blocked_private_policy"
-    elif find_forbidden_tokens(clean_reason):
-        clean_reason = clean_reason.split(":", 1)[0].strip() or "redacted_runtime_error"
-        if find_forbidden_tokens(clean_reason):
-            clean_reason = "redacted_runtime_error"
     excluded_shas[rk] = sha
-    excluded_reasons[rk] = clean_reason
+    excluded_reasons[rk] = _sanitize_public_skip_reason(reason)
 
 
 def _disjoint_excluded(
@@ -2862,11 +2936,24 @@ def run_cvr_family(
                 parser_version=adapter_parser_version("cvr_canonical"),
                 visibility="public",
             ):
+                rec_path = out_pq.with_name(out_pq.name + ".sha256.json")
+                if rec_path.is_file():
+                    try:
+                        rec_doc = json.loads(rec_path.read_text(encoding="utf-8"))
+                        excl_reasons = rec_doc.get("excluded_input_reasons")
+                        if isinstance(excl_reasons, Mapping):
+                            for e_rk, e_reason in sorted(excl_reasons.items()):
+                                e_rk_s = str(e_rk or "").strip()
+                                e_rsn_s = _sanitize_public_skip_reason(str(e_reason or ""))
+                                if e_rk_s and e_rsn_s:
+                                    skipped.append({"r2_key": e_rk_s, "reason": e_rsn_s})
+                    except Exception:
+                        pass
                 artifacts.append(
                     _upload_silver_pair(
                         client,
                         out_pq,
-                        out_pq.with_name(out_pq.name + ".sha256.json"),
+                        rec_path,
                         silver_key,
                         upload=False,
                         keep_local=True,
@@ -3028,6 +3115,8 @@ def run_cvr_family(
                     raw_bytes = raw_path.read_bytes()
                     if not sha:
                         sha = hashlib.sha256(raw_bytes).hexdigest()
+                    if not raw_bytes:
+                        return rk, sha, None, "empty_cvr", None, {}
                     head4 = raw_bytes[:4]
                     head8 = raw_bytes[:8]
                     rk_low = rk.lower()
@@ -3207,12 +3296,13 @@ def run_cvr_family(
                 results_iter, key=lambda x: x[0]
             ):
                 if df is None:
-                    skipped.append({"r2_key": rk, "reason": skip_reason})
+                    clean_skip_reason = _sanitize_public_skip_reason(skip_reason)
+                    skipped.append({"r2_key": rk, "reason": clean_skip_reason})
                     _record_excluded_input(
                         grp_excl_shas,
                         grp_excl_reasons,
                         {"r2_key": rk, "sha256": sha},
-                        skip_reason,
+                        clean_skip_reason,
                     )
                     continue
                 if remap_dir is not None:
@@ -3290,7 +3380,11 @@ def run_cvr_family(
         "total_votes_aggregated": total_votes_summed,
         "artifacts": artifacts,
         "skipped_reasons": dict(Counter(s["reason"].split(":", 1)[0] for s in skipped)),
-        "errors": list(skipped),
+        "errors": [
+            {"r2_key": s["r2_key"], "reason": _sanitize_public_skip_reason(str(s["reason"]))}
+            for s in skipped
+            if _is_cvr_error_telemetry_reason(str(s.get("reason") or ""))
+        ],
     }
 
 

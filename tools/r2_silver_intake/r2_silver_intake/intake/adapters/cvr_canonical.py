@@ -239,6 +239,7 @@ _META_COLS = frozenset(
         "write-in type",
         "write in type",
         "writein type",
+        "write_in_type",
         "results report",
         "choice per audit board",
         "choice_per_audit_board",
@@ -377,6 +378,7 @@ CVR_META_CONTEST_RE = re.compile(
     r"valid[\s_]?interpretation|"
     r"number[\s_]?of[\s_]?ballot[\s_]?cards[\s_]?audited|"
     r"(?:original|remaining)[\s_]?ballot[\s_]?exception|"
+    r"write[\s_\-]?in[\s_\-]?type|"
     r"results[\s_]?report|"
     r"votes[\s_]?for[\s_]?winner|"
     r"time[\s_]?of[\s_]?submission|"
@@ -476,36 +478,26 @@ def _normalize_cvr_mark_value(val: str) -> str:
     return _DOMINION_MARK_DENSITY_RE.sub("", _unwrap_excel_formula(val)).strip()
 
 
-_NON_EXCEL_DETECTED_FORMATS: frozenset[str] = frozenset(
-    {"csv", "tsv", "txt", "json", "jsonl", "ndjson", "xml", "gz", "tar", "tar.gz", "parquet"}
-)
-
-
 def is_excel_payload_bytes(
     head8: bytes,
     *,
     detected_format: str = "",
     r2_key: str = "",
 ) -> bool:
-    """Return True only when payload magic bytes (or empty-head fallback) indicate Excel.
+    """Return True only when payload magic bytes indicate an Excel workbook.
 
-    Real OOXML workbooks (``.xlsx``/``.xlsm``) begin with ZIP signatures ``PK\\x03\\x04`` or
-    ``PK\\x05\\x06``, and legacy OLE2 BIFF workbooks (``.xls``) begin with
-    ``\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1``. Misnamed CSV/text payloads (e.g.,
-    ``co_teller_*.xlsx`` beginning with ``b"2024 Tel"``) return ``False`` so callers route
-    them to delimited CVR parsing instead of failing inside ``calamine``.
+    Real OOXML workbooks (``.xlsx``/``.xlsm``/``.xlsb``/``.ods``) begin with local ZIP file
+    header ``PK\\x03\\x04``, and legacy OLE2 BIFF workbooks (``.xls``) begin with
+    ``\\xd0\\xcf\\x11\\xe0\\xa1\\xb1\\x1a\\xe1``. Empty payloads and misnamed CSV/text payloads
+    (e.g., ``co_teller_*.xlsx`` beginning with ``b"2024 Tel"``) return ``False`` so callers
+    route them away from ``calamine``.
     """
-    _ = r2_key  # reserved for caller diagnostics; never dispatch on suffix alone
-    if head8[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
-        return True
-    if head8[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        return True
-    fmt = (detected_format or "").strip().lower()
-    if fmt in _NON_EXCEL_DETECTED_FORMATS:
+    _ = (detected_format, r2_key)
+    if not head8:
         return False
-    if head8:
-        return False
-    return fmt in ("xlsx", "xls", "xlsm")
+    if head8[:4] == b"PK\x03\x04":
+        return True
+    return head8[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
 def is_cvr_meta_column(name: str) -> bool:
@@ -548,6 +540,7 @@ _HARD_CVR_QUARANTINE_TOKENS: tuple[str, ...] = (
     "empty_or_corrupt",
     "encrypted_archive",
     "duplicate_",
+    "exact_inner_duplicate",
     "non_cvr_",
     "pii",
     "ocr",
@@ -2522,6 +2515,9 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
         # ES&S Ballot Review exception/status logs carry a 5-line banner (e.g.
         # Ballots,,, / TableViewPageablePanel3,,,) placing the header around row 5,
         # and contain only CVR metadata columns (zero contest columns).
+        # Guard against valid tidy-long, Dominion-long, Dominion 4-row (incl.
+        # nonpartisan trailing-blank rows), and ClearBallot 2-row CVR headers,
+        # because _META_COLS also contains long-format keys such as Contest/Candidate.
         if (
             "castvoterecord" in norm_set
             and (
@@ -2529,9 +2525,39 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
                 or "tabulatorcvr" in norm_set
                 or "originalballotexception" in norm_set
             )
+            and not is_tidy_long_cvr_header(r)
+            and not is_dominion_long_header(r)
+            and not (
+                norm_set
+                & {
+                    "contest",
+                    "contestname",
+                    "race",
+                    "racename",
+                    "candidate",
+                    "candidatename",
+                    "choice",
+                    "choicename",
+                    "selection",
+                    "selectionname",
+                    "isvote",
+                }
+            )
+            and _extract_dominion_4row_header_block(rows, allow_tail=False) is None
+            and not is_clearballot_2row_header_rows(rows)
             and all(is_cvr_meta_column(c) for c in r if _normalize_cell_ws(c))
         ):
-            return True
+            last_non_empty = max(
+                (i for i, c in enumerate(r) if _normalize_cell_ws(c)),
+                default=-1,
+            )
+            has_sibling_cols_past_meta = last_non_empty >= 0 and any(
+                any(_normalize_cell_ws(c) for c in other_r[last_non_empty + 1 :])
+                for other_i, other_r in enumerate(rows[:12])
+                if other_i != idx and len(other_r) > last_non_empty + 1
+            )
+            if not has_sibling_cols_past_meta:
+                return True
 
         if idx >= 3:
             continue
@@ -4640,6 +4666,41 @@ def aggregate_cvr_zip_bytes(
                     candidacy_lookup.update(load_candidacy_id_lookup(zf.read(name)))
                 except (ValueError, json.JSONDecodeError, OSError, UnicodeDecodeError):
                     continue
+
+        def _append_delimited_member(raw_member: bytes) -> None:
+            try:
+                text = decode_text_bytes(raw_member)
+                lines = text.splitlines(keepends=True)
+            except (ValueError, OSError, EOFError):
+                return
+            try:
+                if vendor_format == "dominion_csv_4row" and _sheet_looks_dominion_4row(lines):
+                    frames.append(
+                        aggregate_dominion_4row_csv(
+                            lines,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=jurisdiction_name,
+                            election_label=election_label,
+                            reconciled_vs_official=reconciled_vs_official,
+                        )
+                    )
+                else:
+                    frames.append(
+                        aggregate_cvr_delimited_lines(
+                            lines,
+                            source_r2_key=source_r2_key,
+                            source_sha256=source_sha256,
+                            source_trust=source_trust,
+                            jurisdiction_name=jurisdiction_name,
+                            election_label=election_label,
+                            reconciled_vs_official=reconciled_vs_official,
+                        )
+                    )
+            except ValueError:
+                return
+
         for name in zf.namelist():
             nl = name.replace("\\", "/").lower()
             base = _member_basename_lower(name)
@@ -4695,25 +4756,51 @@ def aggregate_cvr_zip_bytes(
                 except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
                     continue
                 continue
-            if nl.endswith((".xlsx", ".xls", ".xlsm", ".xlsb", ".ods")):
-                suffix = Path(nl).suffix
-                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
-                    tf.write(zf.read(name))
-                    tmp_xlsx = Path(tf.name)
+            if nl.endswith(
+                (
+                    ".xlsx",
+                    ".xls",
+                    ".xlsm",
+                    ".xlsb",
+                    ".ods",
+                    ".xlsx.gz",
+                    ".xls.gz",
+                    ".xlsm.gz",
+                    ".xlsx.bz2",
+                    ".xls.bz2",
+                    ".xlsm.bz2",
+                )
+            ):
                 try:
-                    frames.append(
-                        aggregate_ess_xlsx_cvr(
-                            tmp_xlsx,
-                            source_r2_key=source_r2_key,
-                            source_sha256=source_sha256,
-                            source_trust=source_trust,
-                            jurisdiction_name=jurisdiction_name,
-                            election_label=election_label,
-                            reconciled_vs_official=reconciled_vs_official,
+                    raw_member = zf.read(name)
+                    if nl.endswith(".gz") or raw_member[:2] == b"\x1f\x8b":
+                        raw_member = gzip.decompress(raw_member)
+                    elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
+                        raw_member = bz2.decompress(raw_member)
+                except (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile):
+                    continue
+                if is_excel_payload_bytes(raw_member[:8], r2_key=name):
+                    base_excel = re.sub(r"\.(?:gz|bz2)$", "", nl)
+                    suffix = Path(base_excel).suffix
+                    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+                        tf.write(raw_member)
+                        tmp_xlsx = Path(tf.name)
+                    try:
+                        frames.append(
+                            aggregate_ess_xlsx_cvr(
+                                tmp_xlsx,
+                                source_r2_key=source_r2_key,
+                                source_sha256=source_sha256,
+                                source_trust=source_trust,
+                                jurisdiction_name=jurisdiction_name,
+                                election_label=election_label,
+                                reconciled_vs_official=reconciled_vs_official,
+                            )
                         )
-                    )
-                finally:
-                    tmp_xlsx.unlink(missing_ok=True)
+                    finally:
+                        tmp_xlsx.unlink(missing_ok=True)
+                else:
+                    _append_delimited_member(raw_member)
             elif vendor_format == "hart_or_nist_xml" and nl.endswith(
                 (".xml", ".xml.gz", ".xml.bz2")
             ):
@@ -4784,37 +4871,9 @@ def aggregate_cvr_zip_bytes(
                         raw_member = gzip.decompress(raw_member)
                     elif nl.endswith(".bz2") or raw_member[:3] == b"BZh":
                         raw_member = bz2.decompress(raw_member)
-                    text = decode_text_bytes(raw_member)
-                    lines = text.splitlines(keepends=True)
                 except (ValueError, OSError, EOFError):
                     continue
-                try:
-                    if vendor_format == "dominion_csv_4row" and _sheet_looks_dominion_4row(lines):
-                        frames.append(
-                            aggregate_dominion_4row_csv(
-                                lines,
-                                source_r2_key=source_r2_key,
-                                source_sha256=source_sha256,
-                                source_trust=source_trust,
-                                jurisdiction_name=jurisdiction_name,
-                                election_label=election_label,
-                                reconciled_vs_official=reconciled_vs_official,
-                            )
-                        )
-                    else:
-                        frames.append(
-                            aggregate_cvr_delimited_lines(
-                                lines,
-                                source_r2_key=source_r2_key,
-                                source_sha256=source_sha256,
-                                source_trust=source_trust,
-                                jurisdiction_name=jurisdiction_name,
-                                election_label=election_label,
-                                reconciled_vs_official=reconciled_vs_official,
-                            )
-                        )
-                except ValueError:
-                    continue
+                _append_delimited_member(raw_member)
     if xml_counts:
         frames.append(
             finalize_nist_or_hart_xml_counts(

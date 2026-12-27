@@ -256,6 +256,7 @@ def default_adapter_specs(*, enforce_license_gate: bool = True) -> tuple[Adapter
                     for tok in (
                         "empty_or_corrupt",
                         "encrypted_archive",
+                        "exact_inner_duplicate",
                     )
                 )
                 or (
@@ -493,6 +494,7 @@ def should_suppress_remap_route(record: dict[str, object]) -> bool:
         or "probe_error" in q_reason
         or "empty_or_corrupt" in q_reason
         or "encrypted_archive" in q_reason
+        or "exact_inner_duplicate" in q_reason
         or "ocr_required" in q_reason
         or (det == "pdf" and vhint == "pdf_scanned_needs_ocr")
     )

@@ -111,6 +111,7 @@ _EMPTY_PAYLOAD_MARKERS = (
     "empty_parsed_enr",
     "empty_cvr",
     "empty_table",
+    "empty_tar_cvr",
     "empty_rcv",
     "empty_gis",
     "empty_json_zip",
@@ -339,6 +340,7 @@ def classify_error_reason(
             "wrong_cycle",
             "non_cvr_summary_zip",
             "non_cvr_summary_or_log",
+            "non_cvr_summary_banner_sheet",
         )
     ):
         return "invalid_mislabeled", clean or "mislabeled_raw_file"

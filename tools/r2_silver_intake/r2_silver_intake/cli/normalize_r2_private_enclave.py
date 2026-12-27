@@ -654,8 +654,9 @@ def _always_excluded_reason(
         return "control_or_cache_prefix"
     if route in ("skip_already_parquet", "skip_control_plane"):
         return route
-    if r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
-        return f"known_mislabeled:{KNOWN_MISLABELED_MIRROR_KEYS[r2_key][0]}"
+    mislabel_entry = lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
+    if mislabel_entry is not None:
+        return f"known_mislabeled:{mislabel_entry[0]}"
     dup_entry = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
     if dup_entry is not None:
         return f"known_duplicate:{dup_entry[0]}"
@@ -842,8 +843,10 @@ def select_private_enclave_targets(
         hard_excl = ""
         if base_key in skip_set:
             hard_excl = "explicit_skip_key"
-        elif base_key in KNOWN_MISLABELED_MIRROR_KEYS:
-            hard_excl = f"known_mislabeled:{KNOWN_MISLABELED_MIRROR_KEYS[base_key][0]}"
+        elif (
+            mislabel_entry := lookup_known_mirror_entry(base_key, KNOWN_MISLABELED_MIRROR_KEYS)
+        ) is not None:
+            hard_excl = f"known_mislabeled:{mislabel_entry[0]}"
         elif (
             dup_entry := lookup_known_mirror_entry(base_key, KNOWN_DUPLICATE_MIRROR_KEYS)
         ) is not None:
@@ -2546,11 +2549,21 @@ def _parse_private_cvr_zip(
                         default_contest_name=Path(name).stem,
                         reconciled_vs_official=False,
                     )
-                elif low.endswith((".xlsx", ".xls")):
-                    with zf.open(name, "r") as zfh:
-                        tmp_member = _write_stream_to_safe_path(
-                            zfh, tmp_root, f"cvr_xls_{depth}_{idx}{Path(base).suffix}"
-                        )
+                elif base_no_comp.endswith((".xlsx", ".xls", ".xlsm")):
+                    member_suffix = Path(base_no_comp).suffix or ".xlsx"
+                    if low.endswith((".gz", ".bz2")):
+                        raw_x = zf.read(name)
+                        if raw_x[:2] == b"\x1f\x8b":
+                            raw_x = gzip.decompress(raw_x)
+                        elif raw_x[:3] == b"BZh":
+                            raw_x = bz2.decompress(raw_x)
+                        tmp_member = tmp_root / f"cvr_xls_{depth}_{idx}{member_suffix}"
+                        tmp_member.write_bytes(raw_x)
+                    else:
+                        with zf.open(name, "r") as zfh:
+                            tmp_member = _write_stream_to_safe_path(
+                                zfh, tmp_root, f"cvr_xls_{depth}_{idx}{member_suffix}"
+                            )
                     with tmp_member.open("rb") as mfh:
                         member_head8 = mfh.read(8)
                     if is_excel_payload_bytes(member_head8, r2_key=name):

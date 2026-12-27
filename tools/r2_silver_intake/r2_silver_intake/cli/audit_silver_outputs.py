@@ -64,6 +64,7 @@ from r2_silver_intake.intake.oracle import (
     lookup_known_encrypted_archive_entry,
     lookup_known_mirror_entry,
     lookup_mirror_quarantine_or_remap,
+    strip_part_suffix,
 )
 from r2_silver_intake.intake.overrides import (
     IntakeOverride,
@@ -2291,21 +2292,24 @@ def _inspect_one_parquet(
                 }
             )
         blocked_candidates = sorted(
-            (part_key_set & blocked_keys)
-            | {rk for rk in part_key_set if lookup_known_encrypted_archive_entry(rk) is not None}
+            rk
+            for rk in part_key_set
+            if (rk_base := strip_part_suffix(rk.split("::", 1)[0])) in blocked_keys
+            or lookup_known_encrypted_archive_entry(rk_base) is not None
         )
         leaked_q = [
             rk
             for rk in blocked_candidates
             if not (
-                rk not in hard_blocked_extra_keys
-                and lookup_known_mirror_entry(rk, KNOWN_DUPLICATE_MIRROR_KEYS) is None
-                and lookup_known_mirror_entry(rk, KNOWN_MIRROR_INNER_DUPLICATES) is None
-                and lookup_known_mirror_entry(rk, KNOWN_OPAQUE_UUID_ENR_KEYS) is None
-                and lookup_known_encrypted_archive_entry(rk) is None
+                (rk_base := strip_part_suffix(rk.split("::", 1)[0])) not in hard_blocked_extra_keys
+                and rk not in hard_blocked_extra_keys
+                and lookup_known_mirror_entry(rk_base, KNOWN_DUPLICATE_MIRROR_KEYS) is None
+                and lookup_known_mirror_entry(rk_base, KNOWN_MIRROR_INNER_DUPLICATES) is None
+                and lookup_known_mirror_entry(rk_base, KNOWN_OPAQUE_UUID_ENR_KEYS) is None
+                and lookup_known_encrypted_archive_entry(rk_base) is None
                 and (
-                    _verified_s1_remap_directive(rk, receipt, overrides) is not None
-                    or _is_verified_la_vsap_codebook_receipt(rk, receipt)
+                    _verified_s1_remap_directive(rk_base, receipt, overrides) is not None
+                    or _is_verified_la_vsap_codebook_receipt(rk_base, receipt)
                 )
             )
         ]

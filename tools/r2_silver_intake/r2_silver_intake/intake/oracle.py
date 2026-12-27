@@ -715,6 +715,16 @@ KNOWN_MIRROR_INNER_DUPLICATES: dict[str, tuple[str, str, str]] = {
             "canonical keeper wi/Eu_Claire__Sue_McDonald_-_CastVoteRecord11032020_EC_ORR.xlsx."
         ),
     ),
+    "raw/fetched-tier-bc/votedatabase_cvr_mirror/nv/2024__clark__cvr.csv.gz": (
+        "EXACT_INNER_DUPLICATE",
+        "quarantine_dedup_inner_hash",
+        (
+            "Exact line-identical duplicate on lines 1..1,033,288 after stripping 226 trailing "
+            "commas on line 0 (133,247/133,247 canonical rows & 23,947,485 votes match 100%; "
+            "empty jurisdiction_name='') of canonical keeper "
+            "nv/2024__clark__cvr_Clark_2024.zip (jurisdiction_name='NV')."
+        ),
+    ),
 }
 
 KNOWN_ENCRYPTED_ARCHIVE_KEYS: dict[str, tuple[str, str, str]] = {
@@ -1045,15 +1055,29 @@ def lookup_mirror_quarantine_or_remap(
 ) -> tuple[tuple[str, str, str] | None, RemapDirective | None]:
     """Resolve an R2 key to either a fail-closed quarantine entry or an audited S1 remap.
 
-    Manual review gates (``KNOWN_MANUAL_REVIEW_GATES``) ALWAYS fail closed and cannot be
-    bypassed by remaps. Otherwise, an explicit ``IntakeOverride`` carrying any ``remap_*``
-    field returns ``(None, RemapDirective(...))`` even when ``r2_key`` remains recorded in
-    ``KNOWN_MISLABELED_MIRROR_KEYS`` for historical lineage. Non-overridden mislabels and
-    cross-folder/unresolved duplicates continue returning ``(quarantine_tuple, None)``.
+    Manual review gates (``KNOWN_MANUAL_REVIEW_GATES``), duplicates
+    (``KNOWN_DUPLICATE_MIRROR_KEYS`` and ``KNOWN_MIRROR_INNER_DUPLICATES``), encrypted archives
+    (``KNOWN_ENCRYPTED_ARCHIVE_KEYS``), and opaque UUID ENR payloads
+    (``KNOWN_OPAQUE_UUID_ENR_KEYS``) ALWAYS fail closed and cannot be bypassed by remaps.
+    Otherwise, an explicit ``IntakeOverride`` carrying any ``remap_*`` field returns
+    ``(None, RemapDirective(...))`` even when ``r2_key`` remains recorded in
+    ``KNOWN_MISLABELED_MIRROR_KEYS`` for historical lineage.
     """
     gate = lookup_known_mirror_entry(r2_key, KNOWN_MANUAL_REVIEW_GATES)
     if gate is not None:
         return (gate, None)
+    dup = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
+    if dup is not None:
+        return (dup, None)
+    inner_dup = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
+    if inner_dup is not None:
+        return (inner_dup, None)
+    enc = lookup_known_encrypted_archive_entry(r2_key)
+    if enc is not None:
+        return (enc, None)
+    opaque_enr = lookup_known_mirror_entry(r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
+    if opaque_enr is not None:
+        return (opaque_enr, None)
 
     active_overrides = _get_default_overrides() if overrides is None else overrides
     ov = match_intake_override(r2_key, active_overrides)
@@ -1080,18 +1104,6 @@ def lookup_mirror_quarantine_or_remap(
     known = lookup_known_mirror_entry(r2_key, KNOWN_MISLABELED_MIRROR_KEYS)
     if known is not None:
         return (known, None)
-    dup = lookup_known_mirror_entry(r2_key, KNOWN_DUPLICATE_MIRROR_KEYS)
-    if dup is not None:
-        return (dup, None)
-    inner_dup = lookup_known_mirror_entry(r2_key, KNOWN_MIRROR_INNER_DUPLICATES)
-    if inner_dup is not None:
-        return (inner_dup, None)
-    enc = lookup_known_encrypted_archive_entry(r2_key)
-    if enc is not None:
-        return (enc, None)
-    opaque_enr = lookup_known_mirror_entry(r2_key, KNOWN_OPAQUE_UUID_ENR_KEYS)
-    if opaque_enr is not None:
-        return (opaque_enr, None)
     if ov is not None and ov.format == "encrypted_archive_skip":
         return (("ENCRYPTED_ARCHIVE", "quarantine_encrypted_archive", ov.reason), None)
     return (None, None)

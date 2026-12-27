@@ -2403,7 +2403,9 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import gzip
     import io
+    import tarfile
     import zipfile
 
     import r2_silver_intake.cli.normalize_r2_private_enclave as enclave_mod
@@ -2414,11 +2416,14 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
         parse_cvr_path,
         parse_cvr_zip,
     )
-    from r2_silver_intake.intake.adapters.cvr_canonical import is_excel_payload_bytes
+    from r2_silver_intake.intake.adapters.cvr_canonical import (
+        aggregate_cvr_zip_bytes,
+        is_excel_payload_bytes,
+    )
 
     assert exported_helper is is_excel_payload_bytes
     assert is_excel_payload_bytes(b"PK\x03\x04\x14\x00\x00\x00", detected_format="csv") is True
-    assert is_excel_payload_bytes(b"PK\x05\x06\x00\x00\x00\x00", detected_format="csv") is True
+    assert is_excel_payload_bytes(b"PK\x05\x06\x00\x00\x00\x00", detected_format="xlsx") is False
     assert is_excel_payload_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", detected_format="") is True
     assert (
         is_excel_payload_bytes(
@@ -2448,12 +2453,12 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
         "tar",
         "tar.gz",
         "parquet",
+        "xlsx",
+        "xls",
+        "xlsm",
+        "",
     ):
         assert is_excel_payload_bytes(b"", detected_format=fmt, r2_key="x.xlsx") is False
-    assert is_excel_payload_bytes(b"", detected_format="xlsx", r2_key="x.xlsx") is True
-    assert is_excel_payload_bytes(b"", detected_format="xls", r2_key="x.xls") is True
-    assert is_excel_payload_bytes(b"", detected_format="xlsm", r2_key="x.xlsm") is True
-    assert is_excel_payload_bytes(b"", detected_format="", r2_key="x.xlsx") is False
 
     # 1. run_cvr_family routes CSV-as-.xlsx to delimited parser (even with stale fmt='xlsx'),
     #    real PK\x03\x04 .xlsx to aggregate_ess_xlsx_cvr, and real .zip to aggregate_cvr_zip_bytes.
@@ -2482,6 +2487,8 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
                 dest.write_bytes(csv_cvr_bytes)
             elif key.endswith("real.xlsx"):
                 dest.write_bytes(b"PK\x03\x04" + b"\x00" * 32)
+            elif key.endswith("empty.xlsx"):
+                dest.write_bytes(b"")
             elif key.endswith("bundle.zip"):
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w") as zf:
@@ -2502,6 +2509,12 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
             "route": "cvr_canonical",
             "detected_format": "xlsx",
             "stored_bytes": len(csv_cvr_bytes),
+        },
+        {
+            "r2_key": "raw/co/empty.xlsx",
+            "route": "cvr_canonical",
+            "detected_format": "xlsx",
+            "stored_bytes": 0,
         },
         {
             "r2_key": "raw/co/real.xlsx",
@@ -2531,6 +2544,7 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
     assert zip_called == ["raw/co/bundle.zip"]
     assert res["processed_files"] == 2
     assert res["total_votes_aggregated"] == 4
+    assert {"r2_key": "raw/co/empty.xlsx", "reason": "empty_cvr"} in res["errors"]
 
     # 2. parse_cvr_path & parse_cvr_zip parse CSV-as-.xlsx member cleanly.
     plain_csv_xlsx = tmp_path / "co_teller_2024_pres_primary_cvr.xlsx"
@@ -2550,8 +2564,47 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
     zdf = parse_cvr_zip(zpath, source_r2_key="raw/co/csv_as_xlsx_member.zip")
     assert int(zdf["votes"].sum()) == 2
 
-    # 3. Private enclave ZIP member check routes CSV-as-.xlsx to delimited parser
-    #    and real .xlsx to calamine.
+    # 2b. aggregate_cvr_zip_bytes & _aggregate_cvr_tar_bundle route CSV-as-.xlsx to delimited
+    #     CVR parsing while preserving PII header checks inside TAR bundles.
+    cz_df = aggregate_cvr_zip_bytes(
+        zpath.read_bytes(),
+        source_r2_key="raw/co/csv_as_xlsx_member.zip",
+        vendor_format="ess_flat_csv",
+    )
+    assert int(cz_df["votes"].sum()) == 2
+
+    tar_path = tmp_path / "csv_as_xlsx.tar.gz"
+    csv_payload = plain_csv_xlsx.read_bytes()
+    with tarfile.open(tar_path, "w:gz") as tf:
+        info = tarfile.TarInfo("co_teller_2024_pres_primary_cvr.xlsx")
+        info.size = len(csv_payload)
+        tf.addfile(info, io.BytesIO(csv_payload))
+    tar_df, tar_skip = norm_mod._aggregate_cvr_tar_bundle(
+        tar_path,
+        source_r2_key="raw/co/csv_as_xlsx.tar.gz",
+        source_sha256="c" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert tar_skip == ""
+    assert tar_df is not None and int(tar_df["votes"].sum()) == 2
+
+    pii_tar_path = tmp_path / "pii_csv_as_xlsx.tar.gz"
+    pii_payload = b"VoterName,SSN,Cast Vote Record,President\nJane Doe,123-45-6789,1,Alice\n"
+    with tarfile.open(pii_tar_path, "w:gz") as tf:
+        info = tarfile.TarInfo("bad_pii.xlsx")
+        info.size = len(pii_payload)
+        tf.addfile(info, io.BytesIO(pii_payload))
+    pii_df, pii_skip = norm_mod._aggregate_cvr_tar_bundle(
+        pii_tar_path,
+        source_r2_key="raw/co/pii_csv_as_xlsx.tar.gz",
+        source_sha256="d" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert pii_df is None
+    assert pii_skip == "pii_member_blocked"
+
+    # 3. Private enclave ZIP member check routes CSV-as-.xlsx (incl. .xlsx.gz) to delimited
+    #    parser and real .xlsx to calamine.
     priv_xlsx_calls: list[str] = []
     priv_delim_calls: list[str] = []
 
@@ -2568,6 +2621,7 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
     priv_zip = tmp_path / "priv_mixed.zip"
     with zipfile.ZipFile(priv_zip, "w") as zf:
         zf.writestr("fake_csv.xlsx", plain_csv_xlsx.read_bytes())
+        zf.writestr("fake_csv_gz.xlsx.gz", gzip.compress(plain_csv_xlsx.read_bytes()))
         zf.writestr("real_ooxml.xlsx", b"PK\x03\x04" + b"\x00" * 16)
     priv_tmp = tmp_path / "priv_tmp"
     priv_tmp.mkdir(parents=True, exist_ok=True)
@@ -2580,7 +2634,7 @@ def test_j03_is_excel_payload_bytes_and_magic_dispatch(
         source_trust="unverified_third_party_mirror",
         tmp_root=priv_tmp,
     )
-    assert len(priv_delim_calls) == 1
+    assert len(priv_delim_calls) == 2
     assert len(priv_xlsx_calls) == 1
 
     # 4. SpreadsheetML <s:Workbook> dispatch inside .xls remains intact (bypasses calamine).
@@ -2626,6 +2680,7 @@ def test_j05_ess_ballot_review_log_guard_and_error_telemetry(
         "Original Ballot Exception",
         "Remaining Ballot Exception",
         "Write-in Type",
+        "write_in_type",
         "Results Report",
         "Ballot Style",
         "Reporting Group",
@@ -2675,6 +2730,26 @@ def test_j05_ess_ballot_review_log_guard_and_error_telemetry(
         "1,1,Style 1,1,Alice\n",
     ]
     assert is_non_cvr_summary_or_log_csv(real_ess_cvr_banner) is False
+
+    # Negative controls: valid tidy-long, Dominion-long, and nonpartisan 4-row Dominion CVRs
+    tidy_long_cvr = [
+        "Cast Vote Record,Batch,Ballot Status,Precinct,Contest,Candidate\n",
+        "1,B1,Accepted,P1,President,Alice\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(tidy_long_cvr) is False
+    dominion_long_cvr = [
+        "Cast Vote Record,Tabulator CVR,Precinct,Contest Name,Choice Name,IsVote\n",
+        "1,10,P1,President,Alice,1\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(dominion_long_cvr) is False
+    nonpartisan_dom_4row = [
+        "General Election 2024,5.17.17.1,,,,,,\n",
+        ",,,,Measure 1 (Vote For=1),Measure 1 (Vote For=1),Measure 2 (Vote For=1),\n",
+        ",,,,Yes,No,Approve,Reject\n",
+        "Cast Vote Record,Tabulator CVR,Batch,Precinct,,,,\n",
+        "1,1,1,P1,1,0,1,0\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(nonpartisan_dom_4row) is False
 
     # Uncapped non_cvr_summary_zip in normalize_r2_archives["errors"]
     assert arch_mod._is_error_or_pii_skip_reason("non_cvr_summary_zip") is True
@@ -2768,6 +2843,100 @@ def test_j05_ess_ballot_review_log_guard_and_error_telemetry(
     # classify_error_reason mappings
     assert classify_error_reason("raw/a.csv", "non_cvr_summary_or_log")[0] == "invalid_mislabeled"
     assert (
+        classify_error_reason("raw/a2.xlsx", "non_cvr_summary_banner_sheet")[0]
+        == "invalid_mislabeled"
+    )
+    assert classify_error_reason("raw/c.tar.gz", "empty_tar_cvr")[0] == "invalid_empty_payload"
+    assert (
         classify_error_reason("raw/b.tar.gz", "tar_pdf_deferred")[0]
         == "unverified_rind_or_deferred"
     )
+
+    # P0-1 regression: parse_err containing a private host path is redacted in run_cvr_family()
+    # ["errors"] so assert_no_private_leaks passes, and routine sidecar/superseded skips are
+    # excluded from ["errors"].
+    from r2_silver_intake.cli import assert_no_private_leaks
+
+    class _LeakExcClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            if key.endswith("boom.csv"):
+                raise FileNotFoundError("/private/tmp/secret/cvr_1_0.bin")
+            dest.write_text("".join(real_ess_cvr), encoding="utf-8")
+
+    stage_p01 = tmp_path / "stage_p01"
+    stage_p01.mkdir(parents=True, exist_ok=True)
+    p01_rep = norm_mod.run_cvr_family(
+        [
+            {
+                "r2_key": "raw/ess/boom.csv",
+                "route": "cvr_canonical",
+                "detected_format": "csv",
+                "sha256": "1" * 64,
+                "stored_bytes": 100,
+            },
+            {
+                "r2_key": "raw/ess/ContestManifest.json",
+                "route": "cvr_canonical",
+                "detected_format": "json",
+                "sha256": "2" * 64,
+                "stored_bytes": 100,
+            },
+            {
+                "r2_key": "raw/ess/good_cvr.csv",
+                "route": "cvr_canonical",
+                "detected_format": "csv",
+                "sha256": "3" * 64,
+                "stored_bytes": 100,
+            },
+        ],
+        client=_LeakExcClient(),  # type: ignore[arg-type]
+        stage_dir=stage_p01,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+    )
+    assert_no_private_leaks(p01_rep, label="p01_cvr_report")
+    assert p01_rep["skipped_reasons"]["dominion_manifest_sidecar"] == 1
+    assert [e["r2_key"] for e in p01_rep["errors"]] == ["raw/ess/boom.csv"]
+    assert "<REDACTED>" in p01_rep["errors"][0]["reason"]
+    assert "parse_err:" in p01_rep["errors"][0]["reason"]
+
+    # P1-6 regression: only_stale=True hydrates excluded_input_reasons from fresh receipt!
+    stale_rep = norm_mod.run_cvr_family(
+        [
+            {
+                "r2_key": "raw/ess/boom.csv",
+                "route": "cvr_canonical",
+                "detected_format": "csv",
+                "sha256": "1" * 64,
+                "stored_bytes": 100,
+            },
+            {
+                "r2_key": "raw/ess/ContestManifest.json",
+                "route": "cvr_canonical",
+                "detected_format": "json",
+                "sha256": "2" * 64,
+                "stored_bytes": 100,
+            },
+            {
+                "r2_key": "raw/ess/good_cvr.csv",
+                "route": "cvr_canonical",
+                "detected_format": "csv",
+                "sha256": "3" * 64,
+                "stored_bytes": 100,
+            },
+        ],
+        client=_LeakExcClient(),  # type: ignore[arg-type]
+        stage_dir=stage_p01,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        only_stale=True,
+    )
+    assert_no_private_leaks(stale_rep, label="p16_stale_cvr_report")
+    assert stale_rep["skipped_reasons"].get("parse_err") == 1
+    assert [e["r2_key"] for e in stale_rep["errors"]] == ["raw/ess/boom.csv"]
