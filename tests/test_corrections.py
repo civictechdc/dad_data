@@ -243,14 +243,15 @@ def test_survey_answers_have_typed_category_and_doubtful_rows_join():
     with (ROOT / "sources" / "survey_answers.csv").open(newline="", encoding="utf-8") as handle:
         answers = list(csv.DictReader(handle))
     doubtful = read("doubtful_numbers.csv")
-    dn_office = {(r["Year"], r["State_Abbr"], r["FIPSCode"][:5]) for r in doubtful if r["eavs_row_id"]}
+    dn_office = {
+        (r["Year"], r["State_Abbr"], r["FIPSCode"][:5]) for r in doubtful if r["eavs_row_id"]
+    }
     dn_state = {(r["Year"], r["State_Abbr"]) for r in doubtful if not r["eavs_row_id"]}
     for row in answers:
         assert row["category"] in allowed, row
         if row["category"] == "doubtful_logged":
-            joined = (
-                (row["year"], row["state_abbr"], row["place_id"][:5]) in dn_office
-                or (row["place_id"] == "all" and (row["year"], row["state_abbr"]) in dn_state)
+            joined = (row["year"], row["state_abbr"], row["place_id"][:5]) in dn_office or (
+                row["place_id"] == "all" and (row["year"], row["state_abbr"]) in dn_state
             )
             assert joined, row
 

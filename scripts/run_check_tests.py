@@ -29,11 +29,56 @@ STRATA = (
 # Spread the 60 holdout offices across 6 synthetic multi-office states (<= 1 planted error per (state, year, question))
 # so independent office errors never trip the statewide-change suppressors against each other.
 STATE_CODES = (
-    "AL", "AR", "AZ", "CA", "CO", "CT", "DE", "FL", "GA", "IA",
-    "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI",
-    "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM",
-    "NV", "NY", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN",
-    "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY", "AK", "HI",
+    "AL",
+    "AR",
+    "AZ",
+    "CA",
+    "CO",
+    "CT",
+    "DE",
+    "FL",
+    "GA",
+    "IA",
+    "ID",
+    "IL",
+    "IN",
+    "KS",
+    "KY",
+    "LA",
+    "MA",
+    "MD",
+    "ME",
+    "MI",
+    "MN",
+    "MO",
+    "MS",
+    "MT",
+    "NC",
+    "ND",
+    "NE",
+    "NH",
+    "NJ",
+    "NM",
+    "NV",
+    "NY",
+    "OH",
+    "OK",
+    "OR",
+    "PA",
+    "RI",
+    "SC",
+    "SD",
+    "TN",
+    "TX",
+    "UT",
+    "VA",
+    "VT",
+    "WA",
+    "WI",
+    "WV",
+    "WY",
+    "AK",
+    "HI",
 )
 SHOCK_YEAR = 2020
 CONTROL_SHOCK_YEAR = 2016
@@ -83,7 +128,9 @@ def _duck_sql(path: Path) -> str:
 def _survey_columns() -> tuple[list[str], list[str]]:
     asrc = json.loads((ROOT / "answers" / "sources.json").read_text(encoding="utf-8"))
     ts_cols = sorted(
-        c for c, t in asrc["timeseries"]["columns"].items() if t == "number" and c not in SKIP_SURVEY_COLS
+        c
+        for c, t in asrc["timeseries"]["columns"].items()
+        if t == "number" and c not in SKIP_SURVEY_COLS
     )
     det_cols = sorted(
         c
@@ -257,9 +304,7 @@ def _prepare_tables(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(
         "CREATE OR REPLACE TABLE jurisdictions AS SELECT *, regist_tot AS voters FROM base_rows"
     )
-    con.execute(
-        "CREATE OR REPLACE TABLE timeseries_details AS SELECT eavs_row_id FROM base_rows"
-    )
+    con.execute("CREATE OR REPLACE TABLE timeseries_details AS SELECT eavs_row_id FROM base_rows")
     con.execute(
         "CREATE OR REPLACE TABLE survey_inconsistent_numbers (level VARCHAR, eavs_row_id VARCHAR, question VARCHAR)"
     )
@@ -312,9 +357,21 @@ def _run_unusual_states(con: duckdb.DuckDBPyConnection) -> list[tuple[str, int, 
     """Compile and execute the real `unusual_states.sql` against the synthetic panel."""
     _prepare_tables(con)
     panel_cols = [
-        "regist_tot", "regist_actv", "regist_inctv", "turnout_tot", "turnout_ed",
-        "turnout_ev", "turnout_mail", "turnout_allmail", "mail_trans_tot", "mail_ret",
-        "mail_count", "mail_rej_tot", "remov_death", "remov_convic", "pollplace_ed_tot",
+        "regist_tot",
+        "regist_actv",
+        "regist_inctv",
+        "turnout_tot",
+        "turnout_ed",
+        "turnout_ev",
+        "turnout_mail",
+        "turnout_allmail",
+        "mail_trans_tot",
+        "mail_ret",
+        "mail_count",
+        "mail_rej_tot",
+        "remov_death",
+        "remov_convic",
+        "pollplace_ed_tot",
         "sdr_tot",
     ]
     ts_expand = ", ".join(f"named_struct('question', '{c}', 'number', j.{c})" for c in panel_cols)
@@ -349,10 +406,7 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
         p
         for p in planted
         if (f"{p.office_idx}-{p.year}", p.question) in flagged
-        or (
-            p.kind == "active_copy"
-            and (f"{p.office_idx}-{p.year}", "turnout_tot") in flagged
-        )
+        or (p.kind == "active_copy" and (f"{p.office_idx}-{p.year}", "turnout_tot") in flagged)
     ]
     total_voters = sum(p.voters for p in planted)
     caught_voters = sum(p.voters for p in caught_items)

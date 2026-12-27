@@ -1302,7 +1302,11 @@ def test_state_file_comparison_grade_gates_auto_retraction(table, state, col, sh
     )
     for t in state_tables:
         con.execute(_source_table_ddl(t))
-    question = "turnout_tot" if col == "ballots_cast" else ("regist_actv" if table == "ca_registration" else "regist_tot")
+    question = (
+        "turnout_tot"
+        if col == "ballots_cast"
+        else ("regist_actv" if table == "ca_registration" else "regist_tot")
+    )
     con.execute(
         f'INSERT INTO {table} ("State_Abbr", "Year", county_fips_2022, {col}) VALUES (?, 2020, ?, 1000)',
         [state, "01001"],
@@ -1312,7 +1316,9 @@ def test_state_file_comparison_grade_gates_auto_retraction(table, state, col, sh
         [f"2020|{state}|0100100000|TEST|1", question],
     )
     con.execute("CREATE TABLE survey_unmarked_numbers (eavs_row_id VARCHAR, question VARCHAR)")
-    con.execute("CREATE TABLE survey_answers (rule VARCHAR, \"State_Abbr\" VARCHAR, place_id VARCHAR, years VARCHAR)")
+    con.execute(
+        'CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)'
+    )
     con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
     con.execute(
         f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
@@ -1323,25 +1329,45 @@ def test_state_file_comparison_grade_gates_auto_retraction(table, state, col, sh
 def test_large_county_state_file_tolerance_is_capped_at_1000():
     con = duckdb.connect()
     state_tables = (
-        "al_voters_by_race", "al_turnout_by_race", "ca_registration", "co_registration",
-        "id_turnout_county", "in_turnout_county", "md_turnout_county", "mn_voters_2006",
-        "nc_voter_statistics", "ne_turnout_county", "nj_turnout_county", "tx_votes_county",
-        "ut_turnout_county", "wa_ballot_reconciliation", "ct_statement_of_vote",
+        "al_voters_by_race",
+        "al_turnout_by_race",
+        "ca_registration",
+        "co_registration",
+        "id_turnout_county",
+        "in_turnout_county",
+        "md_turnout_county",
+        "mn_voters_2006",
+        "nc_voter_statistics",
+        "ne_turnout_county",
+        "nj_turnout_county",
+        "tx_votes_county",
+        "ut_turnout_county",
+        "wa_ballot_reconciliation",
+        "ct_statement_of_vote",
     )
     for t in state_tables:
         con.execute(_source_table_ddl(t))
-    con.execute("INSERT INTO al_turnout_by_race (\"State_Abbr\", \"Year\", county_fips_2022, ballots_cast) VALUES ('AL', 2020, '01001', 100000)")
-    con.execute("CREATE TABLE survey_numbers AS SELECT '2020|AL|0100100000|BIG|1' AS eavs_row_id, 'turnout_tot' AS question, 96000.0 AS number")
+    con.execute(
+        "INSERT INTO al_turnout_by_race (\"State_Abbr\", \"Year\", county_fips_2022, ballots_cast) VALUES ('AL', 2020, '01001', 100000)"
+    )
+    con.execute(
+        "CREATE TABLE survey_numbers AS SELECT '2020|AL|0100100000|BIG|1' AS eavs_row_id, 'turnout_tot' AS question, 96000.0 AS number"
+    )
     con.execute("CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers")
-    con.execute("CREATE TABLE survey_answers (rule VARCHAR, \"State_Abbr\" VARCHAR, place_id VARCHAR, years VARCHAR)")
+    con.execute(
+        'CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)'
+    )
     con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
-    con.execute(f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}")
+    con.execute(
+        f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
+    )
     assert len(wrong_rows(con, "survey_state_files", 0)) == 1
 
 
 def test_state_totals_exempts_zero_townships_and_allows_98pct_coverage():
     con = duckdb.connect()
-    con.execute("""
+    con.execute(
+        """
         CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
           ('2024|NH|3300100001|BIG|1', 'regist_tot', 100000.0),
           ('2024|NH|3300100001|BIG|1', 'turnout_tot', 70000.0),
@@ -1354,8 +1380,12 @@ def test_state_totals_exempts_zero_townships_and_allows_98pct_coverage():
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR);
         CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT);
         CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE number > 0;
-        CREATE TABLE survey_state_totals AS """ + (HERE / "survey_state_totals.sql").read_text())
-    row = con.execute("SELECT comparison_kind, fits, round(coverage_share, 4) FROM survey_state_totals").fetchone()
+        CREATE TABLE survey_state_totals AS """
+        + (HERE / "survey_state_totals.sql").read_text()
+    )
+    row = con.execute(
+        "SELECT comparison_kind, fits, round(coverage_share, 4) FROM survey_state_totals"
+    ).fetchone()
     assert row == ("partial_98pct", True, round(100000.0 / 100500.0, 4))
 
 
@@ -1385,7 +1415,8 @@ def test_check_tests_harness_is_deterministic():
 
 def test_state_totals_uses_turnout_weight_when_regist_tot_is_zero():
     con = duckdb.connect()
-    con.execute("""
+    con.execute(
+        """
         CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
           ('2006|ND|3801700000|CASS|1', 'regist_tot', 0.0),
           ('2006|ND|3801700000|CASS|1', 'turnout_tot', 50000.0),
@@ -1396,19 +1427,26 @@ def test_state_totals_uses_turnout_weight_when_regist_tot_is_zero():
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR);
         CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT);
         CREATE TABLE survey_unmarked_numbers AS SELECT * FROM survey_numbers WHERE eavs_row_id LIKE '%BURLEIGH%';
-        CREATE TABLE survey_state_totals AS """ + (HERE / "survey_state_totals.sql").read_text())
+        CREATE TABLE survey_state_totals AS """
+        + (HERE / "survey_state_totals.sql").read_text()
+    )
     assert con.execute("SELECT count(*) FROM survey_state_totals").fetchone()[0] == 0
 
 
 def test_single_office_county_with_trade_and_own_error_marks_own_error_left_out():
     con = survey(
-        [{"place": "0100100000", "ballots": 5000, "prov_tot": 200}, {"place": "0100300000", "ballots": 5000, "prov_tot": 200}],
+        [
+            {"place": "0100100000", "ballots": 5000, "prov_tot": 200},
+            {"place": "0100300000", "ballots": 5000, "prov_tot": 200},
+        ],
         [
             ("2024|AL|0100100000|OFFICE", "row", "01001", "^(prov_tot)$"),
             ("2024|AL|0100100000|OFFICE", "row", "01001", "^(turnout_tot)$"),
         ],
     )
-    con.execute("UPDATE survey_corrections SET still_adds_up = true WHERE wrong_columns = '^(prov_tot)$'")
+    con.execute(
+        "UPDATE survey_corrections SET still_adds_up = true WHERE wrong_columns = '^(prov_tot)$'"
+    )
     con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
     rows = {
         (place, q): left_out
@@ -1446,23 +1484,66 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
     con.execute("CREATE MACRO unless(cond, x) AS CASE WHEN cond THEN NULL ELSE x END")
-    con.execute("CREATE MACRO total_of(total, part) AS CASE WHEN total = 0 AND part > 0 THEN NULL ELSE total END")
-    jsql = (HERE.parent / "answers" / "tables" / "jurisdictions.sql").read_text()
-    jsql = jsql.replace("last_value(own_voters) IGNORE NULLS", "last_value(own_voters IGNORE NULLS)").replace(
-        "first_value(own_voters) IGNORE NULLS", "first_value(own_voters IGNORE NULLS)"
+    con.execute(
+        "CREATE MACRO total_of(total, part) AS CASE WHEN total = 0 AND part > 0 THEN NULL ELSE total END"
     )
+    jsql = (HERE.parent / "answers" / "tables" / "jurisdictions.sql").read_text()
+    jsql = jsql.replace(
+        "last_value(own_voters) IGNORE NULLS", "last_value(own_voters IGNORE NULLS)"
+    ).replace("first_value(own_voters) IGNORE NULLS", "first_value(own_voters IGNORE NULLS)")
     ts_cols = [
-        "regist_tot", "regist_actv", "regist_inctv", "turnout_tot", "turnout_ed", "turnout_ev",
-        "turnout_mail", "turnout_allmail", "remov_tot", "remov_moved", "remov_death", "remov_convic",
-        "remov_novote", "confnotc_tot", "confnotc_udeliv", "confnotc_unret", "confnotc_nochange",
-        "confnotc_update", "mail_trans_tot", "mail_ret", "mail_count", "mail_rej_tot", "mail_rej_late",
-        "mail_rej_postmark", "mail_rej_novotersign", "mail_rej_nomatchsign", "mail_rej_nowitnsign",
-        "mail_rej_noeosign", "mail_rej_unofenvel", "mail_rej_missballot", "mail_rej_nosecrenvel",
-        "mail_rej_multballot", "mail_rej_unsealenvel", "mail_rej_noaddress", "mail_rej_noreqdoc",
-        "prov_tot", "prov_countfull", "prov_countpart", "prov_rej", "prov_oth",
-        "pworker_tot", "pworker_ed", "pworker_ev", "precinct_tot", "pollplace_ed_tot", "pollplace_tot",
+        "regist_tot",
+        "regist_actv",
+        "regist_inctv",
+        "turnout_tot",
+        "turnout_ed",
+        "turnout_ev",
+        "turnout_mail",
+        "turnout_allmail",
+        "remov_tot",
+        "remov_moved",
+        "remov_death",
+        "remov_convic",
+        "remov_novote",
+        "confnotc_tot",
+        "confnotc_udeliv",
+        "confnotc_unret",
+        "confnotc_nochange",
+        "confnotc_update",
+        "mail_trans_tot",
+        "mail_ret",
+        "mail_count",
+        "mail_rej_tot",
+        "mail_rej_late",
+        "mail_rej_postmark",
+        "mail_rej_novotersign",
+        "mail_rej_nomatchsign",
+        "mail_rej_nowitnsign",
+        "mail_rej_noeosign",
+        "mail_rej_unofenvel",
+        "mail_rej_missballot",
+        "mail_rej_nosecrenvel",
+        "mail_rej_multballot",
+        "mail_rej_unsealenvel",
+        "mail_rej_noaddress",
+        "mail_rej_noreqdoc",
+        "prov_tot",
+        "prov_countfull",
+        "prov_countpart",
+        "prov_rej",
+        "prov_oth",
+        "pworker_tot",
+        "pworker_ed",
+        "pworker_ev",
+        "precinct_tot",
+        "pollplace_ed_tot",
+        "pollplace_tot",
     ]
-    null_cols = ", ".join(f"CAST(NULL AS DOUBLE) AS {c}" for c in ts_cols if c not in ("regist_tot", "regist_actv", "turnout_tot"))
+    null_cols = ", ".join(
+        f"CAST(NULL AS DOUBLE) AS {c}"
+        for c in ts_cols
+        if c not in ("regist_tot", "regist_actv", "turnout_tot")
+    )
     con.execute(f"""
         CREATE TABLE timeseries AS SELECT * FROM (VALUES
           ('2006|ND|3801700000|CASS|1', 2006, 'ND', '3801700000', 'CASS COUNTY', '38017', 0.0, 0.0, 50000.0),
@@ -1476,11 +1557,11 @@ def test_nd_2006_zero_registration_keeps_turnout_voters_and_flags_zero_ballots()
         CREATE TABLE corrections ("Year" BIGINT, "State_Abbr" VARCHAR, "FIPSCode" VARCHAR, "Jurisdiction_Name" VARCHAR, canonical_geo_id VARCHAR, level VARCHAR, action VARCHAR, columns VARCHAR, correct_value DOUBLE);
         CREATE TABLE jurisdictions AS {jsql}
     """)
-    rows = dict(
-        (r[0], (r[1], r[2], r[3]))
+    rows = {
+        r[0]: (r[1], r[2], r[3])
         for r in con.execute(
             'SELECT "FIPSCode", voters, turnout_tot, ballots_unanswered FROM jurisdictions'
         ).fetchall()
-    )
+    }
     assert rows["3801700000"] == (50000.0, 50000.0, False)
     assert rows["3800100000"][2] is True
