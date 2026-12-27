@@ -2980,6 +2980,8 @@ def test_dominion_manifest_tar_bundle_and_prefix_names(tmp_path: Path) -> None:
         "_manifest.json",
         "_bundle_manifest.json",
         "_ContestManifest.json",
+        "._ContestManifest.json",
+        "./._Walworth2025_ContestManifest.json",
         "graph/ca-graph-manifest.json",
         "foo__",
         "",
@@ -3112,6 +3114,86 @@ def test_dominion_manifest_tar_bundle_and_prefix_names(tmp_path: Path) -> None:
             {"contestmanifest.json": {"List": []}}  # type: ignore[dict-item]
         )
 
+    # 5. ZIP manifest loader decompresses .bz2 and .gz prefixed manifests (incl. ElectionEvent).
+    zbuf_bz2 = io.BytesIO()
+    with zipfile.ZipFile(zbuf_bz2, "w") as zf:
+        zf.writestr(
+            "Walworth2025_ContestManifest.json.bz2",
+            bz2.compress(
+                json.dumps({"List": [{"Id": 10, "Description": "County Clerk"}]}).encode("utf-8")
+            ),
+        )
+        zf.writestr(
+            "Walworth2025_ElectionEventManifest.json.bz2",
+            bz2.compress(
+                json.dumps(
+                    {
+                        "List": [
+                            {
+                                "ElectionDate": "2025-04-01T00:00:00",
+                                "Jurisdiction": "Walworth County, WI",
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            ),
+        )
+        zf.writestr(
+            "Walworth2025_CandidateManifest.json.gz",
+            gzip.compress(
+                json.dumps({"List": [{"Id": 101, "Description": "Carol Clerk"}]}).encode("utf-8")
+            ),
+        )
+    with zipfile.ZipFile(io.BytesIO(zbuf_bz2.getvalue()), "r") as zf:
+        (bz_c, bz_cand, _, _), (bz_label, bz_jur) = load_dominion_manifest_bundle_from_zip(zf)
+    assert bz_c == {"10": "County Clerk"}
+    assert bz_cand == {"101": "Carol Clerk"}
+    assert (bz_label, bz_jur) == ("2025", "Walworth County, WI")
+
+    # 6. Truncated .gz/.bz2 manifests skip cleanly without raising EOFError or zlib.error.
+    trunc_gz = gzip.compress(
+        json.dumps({"List": [{"Id": 10, "Description": "Truncated"}]}).encode("utf-8")
+    )[:-10]
+    trunc_bz2 = bz2.compress(
+        json.dumps({"List": [{"Id": 10, "Description": "Truncated"}]}).encode("utf-8")
+    )[:-10]
+    (tc, tcand, _, _), _ = load_dominion_manifest_bundle_from_mapping(
+        {
+            "ContestManifest.json.gz": trunc_gz,
+            "ElectionEventManifest.json.bz2": trunc_bz2,
+            "CandidateManifest.json": json.dumps(
+                {"List": [{"Id": 101, "Description": "Surviving Candidate"}]}
+            ).encode("utf-8"),
+        }
+    )
+    assert tc == {}
+    assert tcand == {"101": "Surviving Candidate"}
+
+    trunc_tar = tmp_path / "dominion_trunc_gz.tar.gz"
+    with tarfile.open(trunc_tar, "w:gz") as tf:
+        for name, data in (
+            ("ContestManifest.json.gz", trunc_gz),
+            (
+                "CandidateManifest.json",
+                json.dumps({"List": [{"Id": 101, "Description": "Surviving Candidate"}]}).encode(
+                    "utf-8"
+                ),
+            ),
+            ("CvrExport_0.json", cvr_payload),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    trunc_df, trunc_skip = norm_mod._aggregate_cvr_tar_bundle(
+        trunc_tar,
+        source_r2_key="raw/wi/dominion_trunc_gz.tar.gz",
+        source_sha256="e" * 64,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert trunc_skip == ""
+    assert trunc_df is not None and int(trunc_df["votes"].sum()) == 1
+    assert trunc_df.iloc[0]["selection_name"] == "Surviving Candidate"
+
 
 def test_hart_jbc_plaintext_report_rejected_and_controls(tmp_path: Path) -> None:
     """Line-wrapped plain-text Hart JBC reports are rejected without affecting delimited CVRs."""
@@ -3145,6 +3227,23 @@ def test_hart_jbc_plaintext_report_rejected_and_controls(tmp_path: Path) -> None
     assert aggregate_cvr_delimited_lines(
         iter(harrison_lines), source_r2_key="raw/tx/Harrison_CVR_txt_001.txt"
     ).empty
+    assert aggregate_cvr_delimited_lines(
+        iter(harrison_lines), source_r2_key="raw/tx/Harrison_CVR_txt_001.txt", delimiter=","
+    ).empty
+
+    # Single 2-comma date line in head5 must not defeat Hart JBC plain-text detection.
+    harrison_date_commas = [
+        "Device Cast Vote Records - JBC - C025DA\n",
+        "Tuesday, Nov 3, 2020\n",
+        "Polling Place: Airport Total CVRs:  6\n",
+        "Precinct: 11-CITY 7\n",
+        "Party: NP\n",
+        "Contest Title Candidate/Option\n",
+        "Donald J. Trump|Michael \n",
+        "R. Pence\n",
+    ]
+    assert is_non_cvr_summary_or_log_csv(harrison_date_commas) is True
+    assert sniff_cvr_vendor_and_delimiter(harrison_date_commas)[0] == "non_cvr_summary"
 
     # Alternate trigger: polling place + total cvrs without Contest Title Candidate/Option
     harrison_alt = [
@@ -3313,11 +3412,207 @@ def test_headerless_ess_ballot_review_logs_rejected_and_controls(tmp_path: Path)
         ["2", "P1", "S1", "00082a8d156c06e2", "Reviewed", "Y", "Bob", "Dan"],
         ["3", "P1", "S1", "00082a8d156c06e3", "Not Reviewed", "N", "Alice", "Carol"],
     ]
+    ess_headered_9col_rows = [
+        [
+            "Cast Vote Record",
+            "Tabulator",
+            "Ballot Style",
+            "Machine",
+            "BallotHash",
+            "President",
+            "Governor",
+            "Mayor",
+            "Sheriff",
+        ],
+        [
+            "1",
+            "DS200 - 0315380904",
+            "S1",
+            "M1",
+            "00082a8d156c06e1",
+            "Alice",
+            "Carol",
+            "Eve",
+            "Grace",
+        ],
+        [
+            "2",
+            "DS200 - 0315380904",
+            "S1",
+            "M1",
+            "00082a8d156c06e2",
+            "Bob",
+            "Dan",
+            "Frank",
+            "Heidi",
+        ],
+        [
+            "3",
+            "DS200 - 0315380904",
+            "S1",
+            "M1",
+            "00082a8d156c06e3",
+            "Alice",
+            "Carol",
+            "Eve",
+            "Grace",
+        ],
+    ]
     for valid_rows in (
         hart_5col_rows,
         tidy_long_rows,
         dominion_4row_rows,
         clearballot_rows,
         ess_headered_rows,
+        ess_headered_9col_rows,
     ):
         assert is_non_cvr_summary_or_log_rows(valid_rows) is False, valid_rows[0]
+
+
+def test_dominion_sibling_manifests_isolated_by_prefix_and_conflict_guard(
+    tmp_path: Path,
+) -> None:
+    """Single-underscore sibling manifests in one directory never bleed across counties."""
+    import gzip
+    import json
+
+    import r2_silver_intake.cli.normalize_r2_silver as norm_mod
+    from r2_silver_intake.intake.adapters.cvr_canonical import extract_dominion_manifest_prefix
+
+    assert extract_dominion_manifest_prefix("._ContestManifest.json") is None
+    assert extract_dominion_manifest_prefix("./._Walworth2025_ContestManifest.json") is None
+    assert extract_dominion_manifest_prefix(
+        "tier29e_final_pickups/ga/vdb_Georgia_Coffee_ContestManifest.json.gz"
+    ) == ("vdb_georgia_coffee", "contestmanifest.json")
+
+    base_dir = "raw/fetched-tier-bc/tier29e_final_pickups/ga"
+    cvr_raw = gzip.compress(
+        json.dumps(
+            {
+                "Sessions": [
+                    {
+                        "CountingGroupId": 1,
+                        "Original": {
+                            "PrecinctPortionId": 5,
+                            "Contests": [
+                                {"Id": 10, "Marks": [{"CandidateId": 101, "IsVote": True}]}
+                            ],
+                        },
+                    }
+                ]
+            }
+        ).encode("utf-8")
+    )
+    payloads: dict[str, bytes] = {
+        f"{base_dir}/vdb_Georgia_Coffee_CvrExport_0.json.gz": cvr_raw,
+        f"{base_dir}/vdb_Georgia_Hancock_CvrExport_0.json.gz": cvr_raw,
+        f"{base_dir}/vdb_Georgia_Sutter_CvrExport_0.json.gz": cvr_raw,
+        f"{base_dir}/vdb_Georgia_Coffee_ContestManifest.json.gz": gzip.compress(
+            json.dumps({"List": [{"Id": 10, "Description": "Coffee County Commission"}]}).encode(
+                "utf-8"
+            )
+        ),
+        f"{base_dir}/vdb_Georgia_Coffee_CandidateManifest.json.gz": gzip.compress(
+            json.dumps({"List": [{"Id": 101, "Description": "Coffee Candidate"}]}).encode("utf-8")
+        ),
+        f"{base_dir}/vdb_Georgia_Hancock_ContestManifest.json.gz": gzip.compress(
+            json.dumps({"List": [{"Id": 10, "Description": "Hancock County Commission"}]}).encode(
+                "utf-8"
+            )
+        ),
+        f"{base_dir}/vdb_Georgia_Hancock_CandidateManifest.json.gz": gzip.compress(
+            json.dumps({"List": [{"Id": 101, "Description": "Hancock Candidate"}]}).encode("utf-8")
+        ),
+    }
+
+    class _FakeGaClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            dest.write_bytes(payloads[key])
+
+    rows = [
+        {
+            "r2_key": k,
+            "route": "cvr_canonical",
+            "detected_format": "json",
+            "sha256": f"{i:064x}",
+            "stored_bytes": len(v),
+        }
+        for i, (k, v) in enumerate(payloads.items(), start=1)
+    ]
+
+    stage_iso = tmp_path / "stage_ga_iso"
+    stage_iso.mkdir(parents=True, exist_ok=True)
+    iso_rep = norm_mod.run_cvr_family(
+        rows,
+        client=_FakeGaClient(),  # type: ignore[arg-type]
+        stage_dir=stage_iso,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        catalog_rows=rows,
+    )
+    pq_files = [stage_iso / art["silver_r2_key"] for art in iso_rep["artifacts"]]
+    assert pq_files
+    combined = pd.concat([pd.read_parquet(p) for p in pq_files], ignore_index=True)
+
+    coffee = combined[combined["source_r2_key"].str.contains("Coffee_CvrExport")]
+    hancock = combined[combined["source_r2_key"].str.contains("Hancock_CvrExport")]
+    sutter = combined[combined["source_r2_key"].str.contains("Sutter_CvrExport")]
+    assert not coffee.empty and not hancock.empty and not sutter.empty
+    assert set(coffee["contest_name"]) == {"Coffee County Commission"}
+    assert set(coffee["selection_name"]) == {"Coffee Candidate"}
+    assert set(hancock["contest_name"]) == {"Hancock County Commission"}
+    assert set(hancock["selection_name"]) == {"Hancock Candidate"}
+    assert set(sutter["contest_name"]) == {"10"}
+    assert set(sutter["selection_name"]) == {"101"}
+
+    # Fail-closed conflict guard: conflicting bare ContestManifest.json.gz drops contestmanifest
+    # rather than silently overwriting Coffee with another manifest.
+    conflict_key = f"{base_dir}/ContestManifest.json.gz"
+    payloads_conflict = {
+        **payloads,
+        conflict_key: gzip.compress(
+            json.dumps({"List": [{"Id": 10, "Description": "Conflicting Bare Contest"}]}).encode(
+                "utf-8"
+            )
+        ),
+    }
+    rows_conflict = [
+        *rows,
+        {
+            "r2_key": conflict_key,
+            "route": "cvr_canonical",
+            "detected_format": "json",
+            "sha256": f"{99:064x}",
+            "stored_bytes": len(payloads_conflict[conflict_key]),
+        },
+    ]
+
+    class _FakeGaConflictClient:
+        bucket = "dad-spicygov-raw"
+
+        def download_to_file(self, key: str, dest: Path, **_: Any) -> None:
+            dest.write_bytes(payloads_conflict[key])
+
+    stage_conflict = tmp_path / "stage_ga_conflict"
+    stage_conflict.mkdir(parents=True, exist_ok=True)
+    cf_rep = norm_mod.run_cvr_family(
+        rows_conflict,
+        client=_FakeGaConflictClient(),  # type: ignore[arg-type]
+        stage_dir=stage_conflict,
+        max_bytes=10_000_000,
+        upload=False,
+        keep_local=True,
+        extra_quarantine={},
+        catalog_rows=rows_conflict,
+    )
+    cf_files = [stage_conflict / art["silver_r2_key"] for art in cf_rep["artifacts"]]
+    assert cf_files
+    cf_df = pd.concat([pd.read_parquet(p) for p in cf_files], ignore_index=True)
+    coffee_cf = cf_df[cf_df["source_r2_key"].str.contains("Coffee_CvrExport")]
+    assert not coffee_cf.empty
+    assert set(coffee_cf["contest_name"]) == {"10"}
+    assert set(coffee_cf["selection_name"]) == {"Coffee Candidate"}

@@ -1350,21 +1350,43 @@ DOMINION_MANIFEST_FILENAMES: tuple[str, ...] = (
 )
 
 
-def extract_dominion_manifest_name(name: str) -> str | None:
-    """Return canonical lowercased Dominion manifest/config filename, or None."""
+def extract_dominion_manifest_prefix(name: str) -> tuple[str, str] | None:
+    """Return ``(stem_prefix, canonical_name)`` for a Dominion manifest/config file, or None.
+
+    Strips directory path, trailing ``.gz``/``.bz2``, lowercases, and rejects macOS AppleDouble
+    (``._*``) files. Preserves the dataset prefix before ``__<canonical>`` or ``_<canonical>``
+    (returning ``""`` for bare ``<canonical>``).
+    """
     base = (name or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+    if not base or base.startswith("._"):
+        return None
     if base.endswith((".gz", ".bz2")):
         base = base.rsplit(".", 1)[0]
-    if "__" in base:
-        base = base.rsplit("__", 1)[-1]
     if not base:
+        return None
+    if "__" in base:
+        prefix, tail = base.rsplit("__", 1)
+        if not tail:
+            return None
+        for canonical in DOMINION_MANIFEST_FILENAMES:
+            if tail == canonical:
+                return prefix, canonical
+            if tail.endswith(f"_{canonical}") and len(tail) > len(canonical) + 1:
+                inner_prefix = tail[: -(len(canonical) + 1)]
+                return f"{prefix}__{inner_prefix}" if prefix else inner_prefix, canonical
         return None
     for canonical in DOMINION_MANIFEST_FILENAMES:
         if base == canonical:
-            return canonical
+            return "", canonical
         if base.endswith(f"_{canonical}") and len(base) > len(canonical) + 1:
-            return canonical
+            return base[: -(len(canonical) + 1)], canonical
     return None
+
+
+def extract_dominion_manifest_name(name: str) -> str | None:
+    """Return canonical lowercased Dominion manifest/config filename, or None."""
+    parsed = extract_dominion_manifest_prefix(name)
+    return parsed[1] if parsed is not None else None
 
 
 def is_clearballot_sidecar_member(name: str) -> bool:
@@ -2511,7 +2533,19 @@ _ESS_BR_HEADER_GUARD_TOKENS = frozenset(
         "selectionname",
         "precinct",
         "precinctname",
+        "precinctportion",
+        "precinctid",
+        "precinctsplit",
         "isvote",
+        "castvoterecord",
+        "ballotstyle",
+        "cvrnumber",
+        "tabulatornum",
+        "batchid",
+        "rownumber",
+        "boxid",
+        "ballotid",
+        "ballottype",
     }
 )
 
@@ -2521,15 +2555,19 @@ def _is_hart_jbc_plaintext_lines(non_empty: Sequence[str]) -> bool:
     if not non_empty:
         return False
     head5 = non_empty[:5]
-    # Any strong comma/tab/semicolon CSV/TSV header (>=3 columns) in lines 0..4 rules this out.
-    for ln in head5:
-        for delim in (",", "\t", ";"):
+    # Require >=2 lines with >=3 parsed columns for the same ,/\t/; delimiter to treat as CSV/TSV
+    # so a single 2-comma date/address line (e.g. "Tuesday, Nov 3, 2020") cannot defeat detection.
+    for delim in (",", "\t", ";"):
+        wide_lines = 0
+        for ln in head5:
             try:
                 if len(next(csv.reader([ln], delimiter=delim), ())) >= 3:
-                    return False
+                    wide_lines += 1
             except csv.Error:
                 if ln.count(delim) >= 2:
-                    return False
+                    wide_lines += 1
+        if wide_lines >= 2:
+            return False
     norm_head5 = " ".join(_normalize_cell_ws(ln).lower() for ln in head5)
     if "device cast vote records" not in norm_head5:
         return False
@@ -2791,7 +2829,10 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
         top3_norms = [
             {_norm_header_key(c) for c in r if _normalize_cell_ws(c)} for r in non_empty_rows[:3]
         ]
-        if not any(ns & _ESS_BR_HEADER_GUARD_TOKENS for ns in top3_norms):
+        if not any(
+            (ns & _ESS_BR_HEADER_GUARD_TOKENS) or any("precinct" in tok for tok in ns)
+            for ns in top3_norms
+        ):
             br_hits = 0
             for r in non_empty_rows[:5]:
                 if not (8 <= len(r) <= 18):
@@ -2913,28 +2954,24 @@ def aggregate_cvr_delimited_lines(
         eff_delim = delimiter or sniff_delim
         stream: Iterable[str] = lines
     else:
-        # Streaming iterator: buffer raw physical lines FIRST, detect delimiter on raw lines
-        # (never ",".join(r)!), then parse head_rows with eff_delim before sniffing vfmt.
-        if delimiter:
-            eff_delim = delimiter
-            head_rows, stream = _peek_logical_csv_rows(lines, eff_delim, max_logical_rows=12)
-        else:
-            raw_buf: list[str] = []
-            for ln in lines:
-                raw_buf.append(ln)
-                if sum(1 for x in raw_buf if x.strip()) >= 12 or len(raw_buf) >= 32:
-                    break
-            if not raw_buf:
-                return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-            sample_phys = [ln[:16_384] for ln in raw_buf if ln.strip()][:12]
-            eff_delim = _detect_delimiter(sample_phys) if sample_phys else ","
-            stream_raw = itertools.chain(raw_buf, lines)
-            head_rows, stream = _peek_logical_csv_rows(stream_raw, eff_delim, max_logical_rows=12)
+        # Streaming iterator: buffer raw physical lines FIRST, guard plain-text Hart JBC
+        # unconditionally (even when delimiter is passed explicitly), then detect delimiter.
+        raw_buf: list[str] = []
+        for ln in lines:
+            raw_buf.append(ln)
+            if sum(1 for x in raw_buf if x.strip()) >= 12 or len(raw_buf) >= 32:
+                break
+        if not raw_buf:
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        sample_phys = [ln[:16_384] for ln in raw_buf if ln.strip()][:12]
+        if _is_hart_jbc_plaintext_lines(sample_phys):
+            return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
+        eff_delim = delimiter or (_detect_delimiter(sample_phys) if sample_phys else ",")
+        stream_raw = itertools.chain(raw_buf, lines)
+        head_rows, stream = _peek_logical_csv_rows(stream_raw, eff_delim, max_logical_rows=12)
         if not head_rows:
             return pd.DataFrame(columns=list(CVR_CANONICAL_COLUMNS))
-        if (
-            not delimiter and _is_hart_jbc_plaintext_lines(sample_phys)
-        ) or is_non_cvr_summary_or_log_rows(head_rows):
+        if is_non_cvr_summary_or_log_rows(head_rows):
             vfmt = "non_cvr_summary"
         elif is_hart_tx_5col_headerless_rows(head_rows):
             vfmt = "hart_tx_5col_csv"
@@ -3608,14 +3645,15 @@ def parse_dominion_election_event_manifest(
     """
     try:
         if isinstance(payload, (bytes, bytearray)):
-            if payload[:2] == b"\x1f\x8b":
-                payload = gzip.decompress(payload)
-            doc: Any = json.loads(payload.decode("utf-8-sig", errors="replace"))
+            decompressed = _decompress_manifest_bytes(bytes(payload))
+            if decompressed is None:
+                return "", ""
+            doc: Any = json.loads(decompressed.decode("utf-8-sig", errors="replace"))
         elif isinstance(payload, str):
             doc = json.loads(payload)
         else:
             doc = payload
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, OSError, EOFError, zlib.error):
         return "", ""
 
     if isinstance(doc, dict):
@@ -4513,15 +4551,28 @@ def is_votekit_non_cvr_member(member_path: str) -> bool:
     )
 
 
-def _merge_dominion_manifest_bytes(raw_bytes: bytes, target: dict[str, str]) -> None:
-    if raw_bytes[:2] == b"\x1f\x8b":
+def _decompress_manifest_bytes(raw: bytes) -> bytes | None:
+    """Decompress optional gzip/bz2 Dominion manifest bytes; return None if corrupt."""
+    if raw[:2] == b"\x1f\x8b":
         try:
-            raw_bytes = gzip.decompress(raw_bytes)
-        except OSError:
-            return
+            return gzip.decompress(raw)
+        except (OSError, EOFError, zlib.error):
+            return None
+    if raw[:3] == b"BZh":
+        try:
+            return bz2.decompress(raw)
+        except (OSError, EOFError, ValueError):
+            return None
+    return raw
+
+
+def _merge_dominion_manifest_bytes(raw_bytes: bytes, target: dict[str, str]) -> None:
+    decompressed = _decompress_manifest_bytes(raw_bytes)
+    if decompressed is None:
+        return
     try:
-        doc = json.loads(raw_bytes.decode("utf-8-sig", errors="replace"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        doc = json.loads(decompressed.decode("utf-8-sig", errors="replace"))
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
         return
     items = doc.get("List") if isinstance(doc, dict) else (doc if isinstance(doc, list) else [])
     for it in items or ():
@@ -4545,17 +4596,9 @@ def load_dominion_manifest_bundle_from_mapping(
         suffix_name = extract_dominion_manifest_name(name)
         if suffix_name is None:
             continue
-        payload = raw
-        if payload[:2] == b"\x1f\x8b":
-            try:
-                payload = gzip.decompress(payload)
-            except OSError:
-                continue
-        elif payload[:3] == b"BZh":
-            try:
-                payload = bz2.decompress(payload)
-            except OSError:
-                continue
+        payload = _decompress_manifest_bytes(raw)
+        if payload is None:
+            continue
         if suffix_name == "contestmanifest.json":
             _merge_dominion_manifest_bytes(payload, contests)
         elif suffix_name == "candidatemanifest.json":

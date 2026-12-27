@@ -88,6 +88,7 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     assert_cvr_source_allowed,
     decode_text_bytes,
     extract_dominion_manifest_name,
+    extract_dominion_manifest_prefix,
     is_clearballot_sidecar_member,
     is_dominion_manifest_or_config_key,
     is_excel_payload_bytes,
@@ -757,7 +758,13 @@ def _aggregate_cvr_tar_bundle(
                             obj = json.loads(decode_text_bytes(decoded_m))
                             if isinstance(obj, dict):
                                 manifest_raw[dm_name] = raw_m
-                        except (OSError, ValueError, UnicodeDecodeError) as exc:
+                        except (
+                            OSError,
+                            EOFError,
+                            zlib.error,
+                            ValueError,
+                            UnicodeDecodeError,
+                        ) as exc:
                             _LOG.warning(
                                 "Skipping invalid Dominion manifest %s in %s: %s",
                                 mname,
@@ -779,7 +786,7 @@ def _aggregate_cvr_tar_bundle(
                     (bundle_c, bundle_cand, bundle_p, bundle_cg),
                     (bundle_label, bundle_jur),
                 ) = load_dominion_manifest_bundle_from_mapping(manifest_raw)
-            except (ValueError, OSError) as exc:
+            except (OSError, EOFError, zlib.error, ValueError) as exc:
                 _LOG.warning(
                     "Failed to decode Dominion manifest bundle for %s: %s",
                     source_r2_key,
@@ -2999,8 +3006,47 @@ def run_cvr_family(
                 dir_rows = manifest_rows_by_dir.get(parent_dir)
                 if not dir_rows:
                     return ({}, {}, {}, {}), ("", "")
-                cvr_stem = fname.rsplit("__", 1)[0] if "__" in fname else ""
-                cache_key = f"{parent_dir}/{cvr_stem}__" if cvr_stem else f"{parent_dir}/"
+                cvr_fname = fname.lower()
+                cvr_has_dunder = "__" in cvr_fname
+                cvr_stem = cvr_fname.rsplit("__", 1)[0] if cvr_has_dunder else ""
+                matched_by_dm: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                for mrow in dir_rows:
+                    mrk = str(mrow["r2_key"])
+                    m_fname = mrk.rsplit("/", 1)[-1].lower()
+                    parsed = extract_dominion_manifest_prefix(mrk)
+                    if parsed is None:
+                        continue
+                    mrk_prefix, dm_name = parsed
+                    if "__" in m_fname:
+                        mrk_stem = m_fname.rsplit("__", 1)[0]
+                        if not cvr_has_dunder or cvr_stem != mrk_stem:
+                            continue
+                    elif mrk_prefix:
+                        if not cvr_fname.startswith(f"{mrk_prefix}_"):
+                            continue
+                    else:
+                        if cvr_has_dunder:
+                            continue
+                    matched_by_dm[dm_name].append(mrow)
+                if not matched_by_dm:
+                    return ({}, {}, {}, {}), ("", "")
+                selected_rows: list[tuple[str, dict[str, Any]]] = []
+                for dm_name, candidates in sorted(matched_by_dm.items()):
+                    if len(candidates) > 1:
+                        _LOG.warning(
+                            "Ambiguous sibling Dominion manifest %s for %s in %s; dropping %d "
+                            "conflicting matches",
+                            dm_name,
+                            cvr_rk,
+                            parent_dir,
+                            len(candidates),
+                        )
+                        continue
+                    mrow = candidates[0]
+                    selected_rows.append((str(mrow["r2_key"]), mrow))
+                if not selected_rows:
+                    return ({}, {}, {}, {}), ("", "")
+                cache_key = f"{parent_dir}|{','.join(sorted(mrk for mrk, _ in selected_rows))}"
                 with sib_manifest_lock:
                     cached = sib_manifest_cache.get(cache_key)
                     if cached is not None:
@@ -3008,12 +3054,7 @@ def run_cvr_family(
                     named_bytes: dict[str, bytes] = {}
                     with tempfile.TemporaryDirectory(dir=tmp_root, prefix="dom_manifest_") as mdir:
                         mdir_p = Path(mdir)
-                        for m_idx, mrow in enumerate(dir_rows):
-                            mrk = str(mrow["r2_key"])
-                            m_fname = mrk.rsplit("/", 1)[-1]
-                            mrk_stem = m_fname.rsplit("__", 1)[0] if "__" in m_fname else ""
-                            if mrk_stem != cvr_stem:
-                                continue
+                        for m_idx, (mrk, mrow) in enumerate(selected_rows):
                             m_dest = mdir_p / f"m_{m_idx}.json.gz"
                             try:
                                 _fetch_or_reuse_raw(
