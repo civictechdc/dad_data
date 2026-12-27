@@ -1790,6 +1790,60 @@ def test_parse_clarity_detail_xls_spreadsheetml_merge_across_and_blank_col0() ->
         '<s:Cell><s:Data s:Type="Number">100</s:Data></s:Cell>'
         '<s:Cell><s:Data s:Type="Number">100</s:Data></s:Cell></s:Row>'
         "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="15"><s:Table>'
+        '<s:Row><s:Cell s:MergeAcross="4">'
+        '<s:Data s:Type="String">Treasurer ( 1)</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">Bob Robinson</s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">Unassigned write-ins</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Bellevue Township, Precinct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2473</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">200</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">292</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">492</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">3</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">495</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
+        '<s:Worksheet s:Name="34"><s:Table>'
+        '<s:Row><s:Cell s:MergeAcross="4">'
+        '<s:Data s:Type="String">Treasurer ( 1)</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">Sharon L. Coltson</s:Data></s:Cell>'
+        '<s:Cell s:MergeAcross="2"><s:Data s:Type="String">Unassigned write-ins</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String"></s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String"></s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Registered Voters</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Absentee</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Election</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total Votes</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="String">Total</s:Data></s:Cell></s:Row>'
+        '<s:Row><s:Cell><s:Data s:Type="String">Bellevue Township, Precinct 1</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">2473</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">500</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">886</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1386</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">0</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">4</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">4</s:Data></s:Cell>'
+        '<s:Cell><s:Data s:Type="Number">1390</s:Data></s:Cell></s:Row>'
+        "</s:Table></s:Worksheet>"
         "</s:Workbook>"
     ).encode("utf-8")
 
@@ -1825,6 +1879,18 @@ def test_parse_clarity_detail_xls_spreadsheetml_merge_across_and_blank_col0() ->
         "Electors of President and Vice-President of the United States ( 1)",
         "Senator",
         "County Commissioner 1st District ( 1)",
+        "Treasurer ( 1)",
+    }
+
+    treas = df[df["contest_name"] == "Treasurer ( 1)"]
+    assert set(treas["contest_id"]) == {"15", "34"}
+    assert not df["choice_id"].str.contains("#dup", na=False).any()
+    assert int(treas.loc[treas["contest_id"] == "15", "votes"].sum()) == 495
+    assert int(treas.loc[treas["contest_id"] == "34", "votes"].sum()) == 1390
+    # Blank subheader cell inside sheet 15 must not emit a bogus vote_type="total" row.
+    assert set(treas.loc[treas["contest_id"] == "15", "vote_type"]) == {
+        "absentee_mail",
+        "election",
     }
 
     cc = df[df["contest_name"] == "County Commissioner 1st District ( 1)"]

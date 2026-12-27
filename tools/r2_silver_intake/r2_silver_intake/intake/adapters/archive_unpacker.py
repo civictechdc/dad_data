@@ -5207,7 +5207,7 @@ def parse_clarity_detail_txt(
         for col_idx in range(1, len(col_bounds)):
             ss, _ns, slabel = col_bounds[col_idx]
             s_low = slabel.lower()
-            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
             owner_cand = ""
             for cs, next_cs, clabel in cand_intervals:
@@ -5331,6 +5331,7 @@ def _build_clarity_enr_row(
     votes: int,
     jurisdiction_level: str,
     is_summary: bool,
+    contest_id: str = "",
     precincts_participating: int | None = None,
     precincts_reported: int | None = None,
 ) -> dict[str, Any]:
@@ -5345,7 +5346,7 @@ def _build_clarity_enr_row(
         "state_abbr": state_abbr.upper(),
         "jurisdiction_name": jurisdiction_name,
         "precinct_name": precinct_name,
-        "contest_id": "",
+        "contest_id": contest_id,
         "contest_name": contest_name,
         "contest_type": "",
         "vote_for": None,
@@ -5452,7 +5453,10 @@ def _parse_spreadsheetml_xml_sheets(
                         ma = _opt_int(av)
                         if ma is not None and 0 < ma <= _MAX_SPREADSHEETML_MERGE_ACROSS:
                             merge_across = ma
-                if idx_attr is not None and idx_attr - 1 > col_cursor:
+                if (
+                    idx_attr is not None
+                    and col_cursor < idx_attr - 1 <= _MAX_SPREADSHEETML_MERGE_ACROSS
+                ):
                     row_cells.extend([""] * (idx_attr - 1 - col_cursor))
                     col_cursor = idx_attr - 1
                 data_txt = ""
@@ -5558,7 +5562,7 @@ def parse_clarity_detail_xls(
             cname = ff_cand[ci] if ci < len(ff_cand) else ""
             if not cname or cname.lower() in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
-            if s_low in _CLARITY_SUMMARY_COL_TOKENS:
+            if not s_low or s_low in _CLARITY_SUMMARY_COL_TOKENS:
                 continue
             if s_low == "total" and not cand_cell and cname in cand_cols:
                 continue
@@ -5600,6 +5604,7 @@ def parse_clarity_detail_xls(
                         state_abbr=state_abbr,
                         jurisdiction_name=jur_name,
                         precinct_name=prec_name,
+                        contest_id=sname.strip(),
                         contest_name=contest_name,
                         choice_name=cand_clean or cname_raw,
                         party=party,
