@@ -1094,7 +1094,7 @@ def test_b09_m20_m22_mail_lifecycle_statuses_filters_and_precedence() -> None:
         """).fetchall()
     }
     assert smb["ga_absentee"] == (52.0, None, 50.0, 2.0)
-    assert smb["me_absentee"] == (112.0, 112.0, 100.0, 3.0)
+    assert smb["me_absentee"] == (112.0, 108.0, 100.0, 3.0)
     assert smb["nc_absentee"] == (57.0, 53.0, 50.0, 3.0)
 
 
@@ -1104,7 +1104,7 @@ def test_b10_voter_roll_churn_two_sided_k11_and_complementary_marginals() -> Non
         CREATE TABLE voter_removal_scores AS SELECT * FROM (VALUES
           (2026, '37001', NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0),
           (2026, '37003', NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0),
-          (2026, '37005', NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0),
+          (2026, '37005', 0.95::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0),
           (2026, '37007', NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, NULL::DOUBLE, false, 'sentinel_roll_panel', 'never_eric', 30.0)
         ) t("Year", county_fips_2022, removal_rate, expected_rate, modeled_rate, unusual_score, reason_mix_score, is_unusual, source, eric_status, days);
         CREATE TABLE voter_list_changes (first_date VARCHAR, last_date VARCHAR, county_fips_2022 VARCHAR,

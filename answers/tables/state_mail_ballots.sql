@@ -63,7 +63,9 @@ WITH north_carolina AS (
                    OR (upper(coalesce(issued_type, '')) = 'MV' AND upper(coalesce(rec_type, '')) = '')
               THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
          CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
-                   AND regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|REJ|RNC)$|ACC|REJ')
+                   AND (regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|RNC)$|ACC')
+                        OR (upper(coalesce(ballot_status, '')) = 'REJ'
+                            AND upper(coalesce(rejection_reason, '')) NOT IN ('BRU', 'VIP', 'SBR', 'LDB')))
               THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
          CASE WHEN upper(coalesce(rec_type, '')) IN ('MA', 'EL')
                    AND regexp_like(upper(ballot_status), '^(ACT|ACU|ACH)$|ACC')
