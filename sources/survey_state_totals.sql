@@ -23,7 +23,7 @@ given AS (
          END AS ballots,
          CASE
            WHEN offices.regist_tot = 0 AND coalesce(offices.raw_turnout_tot, 0) = 0 THEN 0.0
-           ELSE coalesce(offices.regist_tot, nullif(offices.raw_turnout_tot, 0))
+           ELSE coalesce(nullif(offices.regist_tot, 0), nullif(offices.raw_turnout_tot, 0))
          END AS weight
   FROM offices
   LEFT JOIN official ON official.survey_row = regexp_replace(offices.eavs_row_id, '[|][0-9]+$', '')

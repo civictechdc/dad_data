@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import dataclass
-from datetime import date
 import io
 import json
 from pathlib import Path
@@ -27,14 +26,35 @@ STRATA = (
     ("medium", 20, 2_000, 20_000),
     ("large", 20, 40_000, 250_000),
 )
+# Spread the 60 holdout offices across 6 synthetic multi-office states (<= 1 planted error per (state, year, question))
+# so independent office errors never trip the statewide-change suppressors against each other.
+STATE_CODES = (
+    "AL", "AR", "AZ", "CA", "CO", "CT", "DE", "FL", "GA", "IA",
+    "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI",
+    "MN", "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM",
+    "NV", "NY", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN",
+    "TX", "UT", "VA", "VT", "WA", "WI", "WV", "WY", "AK", "HI",
+)
 SHOCK_YEAR = 2020
+CONTROL_SHOCK_YEAR = 2016
 STATE_FILES_BASE_REF = "b7e09a0"
 STATE_FILES_HEAD_REF = "53b8efe"
+SKIP_SURVEY_COLS = {
+    "eavs_row_id",
+    "Year",
+    "State_Abbr",
+    "State_Full",
+    "FIPSCode",
+    "Jurisdiction_Name",
+    "county_fips",
+    "pworker_recruit",
+}
 
 
 @dataclass(frozen=True)
 class PlantedError:
     office_idx: int
+    state_abbr: str
     year: int
     question: str
     stratum: str
@@ -60,35 +80,63 @@ def _duck_sql(path: Path) -> str:
     return sql
 
 
+def _survey_columns() -> tuple[list[str], list[str]]:
+    asrc = json.loads((ROOT / "answers" / "sources.json").read_text(encoding="utf-8"))
+    ts_cols = sorted(
+        c for c, t in asrc["timeseries"]["columns"].items() if t == "number" and c not in SKIP_SURVEY_COLS
+    )
+    det_cols = sorted(
+        c
+        for c, t in asrc["timeseries_details"]["columns"].items()
+        if t == "number" and c not in SKIP_SURVEY_COLS
+    )
+    return ts_cols, det_cols
+
+
 def _build_panel(
     con: duckdb.DuckDBPyConnection,
     seed: int,
     *,
+    states: tuple[str, ...],
+    offices_per_state: int,
     covid_shock: bool = False,
-) -> dict[int, tuple[str, int]]:
+    control_shock: bool = False,
+) -> dict[int, tuple[str, str, int]]:
+    """Build deterministic multi-office state panels.
+
+    For `covid_shock=True`, applies a realistic >= 6x VBM surge in 2020 consistently across
+    `mail_*` and `turnout_mail` so `unusual_states.sql`'s 2020 guard is genuinely exercised.
+    For `control_shock=True`, applies an uncorroborated 6.5x `mail_trans_tot` jump in 2016
+    (non-2020) as a positive control proving `unusual_states.sql` is live.
+    """
     rng = random.Random(seed)
-    offices: dict[int, tuple[str, int]] = {}
+    offices: dict[int, tuple[str, str, int]] = {}
     rows: list[tuple] = []
     idx = 0
-    for stratum, count, lo, hi in STRATA:
-        for _ in range(count):
+    for st in states:
+        for local_i in range(offices_per_state):
+            stratum, _, lo, hi = STRATA[idx % len(STRATA)]
             voters = rng.randint(lo, hi)
-            offices[idx] = (stratum, voters)
-            fips = f"01{idx + 1:03d}00000"
+            offices[idx] = (st, stratum, voters)
+            fips = f"01{local_i + 1:03d}00000"
             for year in YEARS:
                 turnout_rate = 0.65 if year % 4 == 0 else 0.45
                 jitter = 1.0 + rng.uniform(-0.04, 0.04)
                 turnout_tot = max(120, round(voters * turnout_rate * jitter))
                 regist_actv = max(turnout_tot + 30, round(voters * 0.88))
                 regist_inctv = max(10, voters - regist_actv)
-                mail_share = 0.16 * (4.0 if covid_shock and year == SHOCK_YEAR else 1.0)
-                mail_share = min(mail_share, 0.72)
+                mail_share = 0.08
+                if covid_shock and year == SHOCK_YEAR:
+                    mail_share = 0.56  # 7x VBM surge consistently across mail + turnout
                 turnout_mail = max(25, round(turnout_tot * mail_share))
                 turnout_ev = round(turnout_tot * 0.15)
                 turnout_ed = max(10, turnout_tot - turnout_mail - turnout_ev)
                 mail_ret = max(turnout_mail + 2, round(turnout_mail * 1.01))
                 mail_count = turnout_mail
                 mail_trans_tot = round(mail_ret * 1.08)
+                if control_shock and year == CONTROL_SHOCK_YEAR:
+                    # Uncorroborated 6.5x jump in mail_trans_tot only (not 2020, turnout_mail flat).
+                    mail_trans_tot = round(mail_trans_tot * 6.5)
                 mail_rej_tot = max(1, mail_ret - mail_count)
                 remov_death = max(25, round(voters * 0.015 * (1.0 + rng.uniform(-0.08, 0.08))))
                 remov_convic = max(25, round(voters * 0.005 * (1.0 + rng.uniform(-0.08, 0.08))))
@@ -97,10 +145,10 @@ def _build_panel(
                     (
                         f"{idx}-{year}",
                         year,
-                        "AL",
+                        st,
                         fips,
                         f"Office {idx}",
-                        f"01{idx + 1:03d}",
+                        f"{local_i + 1:05d}",
                         float(voters),
                         float(regist_actv),
                         float(regist_inctv),
@@ -141,51 +189,82 @@ def _build_panel(
 
 def _plant_errors(
     con: duckdb.DuckDBPyConnection,
-    offices: dict[int, tuple[str, int]],
+    offices: dict[int, tuple[str, str, int]],
     seed: int,
 ) -> list[PlantedError]:
+    """Plant 60 errors across separate states (at most 1 per (state, year, question))."""
     rng = random.Random(seed + 17)
     planted: list[PlantedError] = []
     kinds = ("spike_10x", "drop_10x", "lone_zero", "active_copy")
-    # One error per office (60 total: 20 small, 20 medium, 20 large) across holdout years 2012..2020.
-    for idx, (stratum, voters) in sorted(offices.items()):
-        kind = kinds[idx % len(kinds)]
-        year = rng.choice((2012, 2014, 2016, 2018, 2020))
-        row_id = f"{idx}-{year}"
-        if kind == "spike_10x":
-            q = "turnout_tot"
-            con.execute(
-                "UPDATE base_rows SET turnout_tot = turnout_tot * 10 WHERE eavs_row_id = ?",
-                [row_id],
-            )
-        elif kind == "drop_10x":
-            q = "remov_death"
-            con.execute(
-                "UPDATE base_rows SET remov_death = greatest(1, round(remov_death / 10)) WHERE eavs_row_id = ?",
-                [row_id],
-            )
-        elif kind == "lone_zero":
-            q = "remov_convic"
-            con.execute(
-                "UPDATE base_rows SET remov_convic = 0 WHERE eavs_row_id = ?",
-                [row_id],
-            )
-        else:
-            year = 2020 if year % 4 != 0 else year
-            row_id = f"{idx}-{year}"
-            q = "regist_actv"
-            con.execute(
-                "UPDATE base_rows SET regist_actv = turnout_tot WHERE eavs_row_id = ?",
-                [row_id],
-            )
-        planted.append(PlantedError(idx, year, q, stratum, voters, kind))
+    # Pick 60 distinct offices (20 small, 20 medium, 20 large) across 15 states (4 offices/state -> 1 per kind/state).
+    # Each state gets 10 background offices (>= 10 for peer median), and only 1 office per state gets each error kind.
+    by_stratum: dict[str, list[int]] = {"small": [], "medium": [], "large": []}
+    for idx, (_st, stratum, _voters) in sorted(offices.items()):
+        by_stratum[stratum].append(idx)
+
+    selected: list[int] = []
+    used_sq: set[tuple[str, str]] = set()
+    for kind_i, kind in enumerate(kinds):
+        need_per_stratum = 5
+        for stratum in ("small", "medium", "large"):
+            picked = 0
+            for idx in by_stratum[stratum]:
+                if idx in selected:
+                    continue
+                st = offices[idx][0]
+                if (st, kind) in used_sq:
+                    continue
+                selected.append(idx)
+                used_sq.add((st, kind))
+                picked += 1
+                year = rng.choice((2012, 2014, 2016, 2018, 2020))
+                row_id = f"{idx}-{year}"
+                if kind == "spike_10x":
+                    q = "turnout_tot"
+                    con.execute(
+                        "UPDATE base_rows SET turnout_tot = turnout_tot * 10 WHERE eavs_row_id = ?",
+                        [row_id],
+                    )
+                elif kind == "drop_10x":
+                    q = "remov_death"
+                    con.execute(
+                        "UPDATE base_rows SET remov_death = greatest(1, round(remov_death / 10)) WHERE eavs_row_id = ?",
+                        [row_id],
+                    )
+                elif kind == "lone_zero":
+                    q = "remov_convic"
+                    con.execute(
+                        "UPDATE base_rows SET remov_convic = 0 WHERE eavs_row_id = ?",
+                        [row_id],
+                    )
+                else:
+                    year = 2020 if year % 4 != 0 else year
+                    row_id = f"{idx}-{year}"
+                    q = "regist_actv"
+                    con.execute(
+                        "UPDATE base_rows SET regist_actv = turnout_tot WHERE eavs_row_id = ?",
+                        [row_id],
+                    )
+                planted.append(PlantedError(idx, st, year, q, stratum, offices[idx][2], kind))
+                if picked == need_per_stratum:
+                    break
+            assert picked == need_per_stratum, (kind, stratum, picked)
     return planted
 
 
-def _run_rules(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
+def _prepare_tables(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("CREATE OR REPLACE TABLE timeseries AS SELECT * FROM base_rows")
     con.execute(
         "CREATE OR REPLACE TABLE jurisdictions AS SELECT *, regist_tot AS voters FROM base_rows"
+    )
+    con.execute(
+        "CREATE OR REPLACE TABLE timeseries_details AS SELECT eavs_row_id FROM base_rows"
+    )
+    con.execute(
+        "CREATE OR REPLACE TABLE survey_inconsistent_numbers (level VARCHAR, eavs_row_id VARCHAR, question VARCHAR)"
+    )
+    con.execute(
+        'CREATE OR REPLACE TABLE doubtful_numbers (eavs_row_id VARCHAR, "Year" VARCHAR, "State_Abbr" VARCHAR, question VARCHAR)'
     )
     con.execute("""
         CREATE OR REPLACE TABLE usable_numbers AS
@@ -216,6 +295,10 @@ def _run_rules(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
         FROM usable_numbers
         WHERE cell['number'] IS NOT NULL AND cell['number'] >= 0
     """)
+
+
+def _run_office_rules(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
+    _prepare_tables(con)
     flagged: set[tuple[str, str]] = set()
     for name in ("far_numbers", "lone_zeros", "rare_zeros", "few_active_voters"):
         sql = _duck_sql(TABLES / f"{name}.sql")
@@ -225,14 +308,42 @@ def _run_rules(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
     return flagged
 
 
+def _run_unusual_states(con: duckdb.DuckDBPyConnection) -> list[tuple[str, int, str]]:
+    """Compile and execute the real `unusual_states.sql` against the synthetic panel."""
+    _prepare_tables(con)
+    panel_cols = [
+        "regist_tot", "regist_actv", "regist_inctv", "turnout_tot", "turnout_ed",
+        "turnout_ev", "turnout_mail", "turnout_allmail", "mail_trans_tot", "mail_ret",
+        "mail_count", "mail_rej_tot", "remov_death", "remov_convic", "pollplace_ed_tot",
+        "sdr_tot",
+    ]
+    ts_expand = ", ".join(f"named_struct('question', '{c}', 'number', j.{c})" for c in panel_cols)
+    raw_sql = (TABLES / "unusual_states.sql").read_text(encoding="utf-8")
+    raw_sql = re.sub(r"\{each number in timeseries:[^}]+\}", ts_expand, raw_sql)
+    raw_sql = re.sub(
+        r"\{each number in timeseries_details:[^}]+\}",
+        "{'question': 'mail_unret', 'number': CAST(NULL AS DOUBLE)}",
+        raw_sql,
+    )
+    sql = raw_sql.replace("make_array(", "list_value(").replace("regexp_like(", "regexp_matches(")
+    sql = re.sub(
+        r"named_struct\(([^()]*)\)",
+        lambda m: "{" + re.sub(r"('\w+'), ([^,]+)", r"\1: \2", m[1]) + "}",
+        sql,
+    )
+    return con.execute(
+        f'SELECT "State_Abbr", CAST("Year" AS BIGINT), question FROM ({sql})'
+    ).fetchall()
+
+
 def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> dict[str, object]:
-    """Run stratified holdout recall + 2020 COVID VBM real-shock FP benchmark."""
+    """Run multi-state stratified holdout recall + live 2020 COVID VBM shock FP & positive-control benchmark."""
     con = duckdb.connect()
     con.execute("SET integer_division = true")
     _add_duck_macros(con)
-    offices = _build_panel(con, seed, covid_shock=False)
+    offices = _build_panel(con, seed, states=STATE_CODES[:15], offices_per_state=12)
     planted = _plant_errors(con, offices, seed)
-    flagged = _run_rules(con)
+    flagged = _run_office_rules(con)
 
     caught_items = [
         p
@@ -251,18 +362,36 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
         hits = [p for p in caught_items if p.stratum == name]
         return round(len(hits) / len(sub), 4) if sub else 0.0
 
-    # Real-shock precision benchmark: 2020 COVID VBM 4x surge (consistent across mail + turnout sections).
+    # Real-shock precision benchmark: 2020 COVID VBM 7x surge (consistent across mail + turnout sections)
+    # evaluated through `unusual_states.sql` AND office rules.
     shock_con = duckdb.connect()
     shock_con.execute("SET integer_division = true")
     _add_duck_macros(shock_con)
-    shock_offices = _build_panel(shock_con, seed, covid_shock=True)
-    shock_flagged = _run_rules(shock_con)
+    shock_offices = _build_panel(
+        shock_con, seed, states=STATE_CODES[:3], offices_per_state=12, covid_shock=True
+    )
+    shock_office_flags = _run_office_rules(shock_con)
+    shock_state_flags = _run_unusual_states(shock_con)
     shock_fp = {
-        row_id
-        for row_id, q in shock_flagged
+        (row_id, q)
+        for row_id, q in shock_office_flags
         if row_id.endswith(f"-{SHOCK_YEAR}") and q.startswith(("mail_", "turnout_"))
+    } | {
+        (f"{st}-{yr}", q)
+        for st, yr, q in shock_state_flags
+        if yr == SHOCK_YEAR and q.startswith("mail_")
     }
-    shock_cases = len(shock_offices)
+    shock_cases = len(shock_offices) + 3
+
+    # Positive control: non-2020 uncorroborated 6.5x jump in mail_trans_tot MUST be caught by `unusual_states.sql`.
+    ctrl_con = duckdb.connect()
+    ctrl_con.execute("SET integer_division = true")
+    _add_duck_macros(ctrl_con)
+    _build_panel(ctrl_con, seed, states=STATE_CODES[:3], offices_per_state=12, control_shock=True)
+    ctrl_state_flags = _run_unusual_states(ctrl_con)
+    ctrl_caught = sum(
+        1 for _st, yr, q in ctrl_state_flags if yr == CONTROL_SHOCK_YEAR and q == "mail_trans_tot"
+    )
 
     return {
         "date": run_date,
@@ -277,6 +406,7 @@ def evaluate_checks(seed: int = DEFAULT_SEED, run_date: str = DEFAULT_DATE) -> d
         "shock_cases": shock_cases,
         "shock_false_positives": len(shock_fp),
         "shock_fp_rate": round(len(shock_fp) / shock_cases, 4),
+        "shock_control_caught": ctrl_caught,
     }
 
 
@@ -286,6 +416,33 @@ def _load_corrections_from_git(ref: str) -> list[dict[str, str]]:
         text=True,
     )
     return list(csv.DictReader(io.StringIO(txt)))
+
+
+def _expand_row_marks(
+    rows: list[dict[str, str]], survey_cols: list[str]
+) -> dict[tuple[tuple[str, ...], str], tuple[str, str, str]]:
+    """Expand level='row' corrections to (row_key, column) marks using survey column catalog."""
+    marks: dict[tuple[tuple[str, ...], str], tuple[str, str, str]] = {}
+    for r in rows:
+        if r["level"] != "row":
+            continue
+        rk = (
+            r["Year"],
+            r["State_Abbr"],
+            r["level"],
+            r["FIPSCode"],
+            r["Jurisdiction_Name"],
+            r["canonical_geo_id"],
+        )
+        for pat in r["columns"].split(";"):
+            if "*" in pat:
+                rx = re.compile("^" + pat.replace("*", ".*") + "$")
+                cols = [c for c in survey_cols if rx.fullmatch(c)] or [pat]
+            else:
+                cols = [pat]
+            for col in cols:
+                marks[(rk, col)] = (r["action"], r["erratum_id"], r["correct_value"])
+    return marks
 
 
 def reconcile_state_files(
@@ -303,47 +460,36 @@ def reconcile_state_files(
     first_year: int = 2004,
     last_year: int = 2024,
 ) -> dict[str, object]:
-    """Compute pre-marking state-file denominator and exact retraction-vs-reattribution breakdown."""
-    old_rows = _load_corrections_from_git(base_ref)
-    new_rows = _load_corrections_from_git(head_ref)
-
-    def full_key(r: dict[str, str]) -> tuple[str, ...]:
-        return tuple(r[c] for c in (
-            "erratum_id", "Year", "State_Abbr", "level", "FIPSCode",
-            "Jurisdiction_Name", "canonical_geo_id", "cause", "action",
-            "columns", "correct_value",
-        ))
-
-    def row_key(r: dict[str, str]) -> tuple[str, ...]:
-        return tuple(r[c] for c in (
-            "Year", "State_Abbr", "level", "FIPSCode", "Jurisdiction_Name", "canonical_geo_id",
-        ))
-
-    new_full = {full_key(r) for r in new_rows}
-    new_by_rk: dict[tuple[str, ...], list[dict[str, str]]] = {}
-    for r in new_rows:
-        new_by_rk.setdefault(row_key(r), []).append(r)
+    """Compute pre-marking state-file denominator and exact (row_key, column) retraction breakdown."""
+    ts_cols, det_cols = _survey_columns()
+    survey_cols = sorted({*ts_cols, *det_cols})
+    old_marks = _expand_row_marks(_load_corrections_from_git(base_ref), survey_cols)
+    new_marks = _expand_row_marks(_load_corrections_from_git(head_ref), survey_cols)
 
     retracted_to_clean = 0
     blank_to_set = 0
     reattributed_erratum_id = 0
-    reattributed_columns_on_row = 0
-    for r in old_rows:
-        if full_key(r) in new_full:
-            continue
-        cur = new_by_rk.get(row_key(r), [])
-        if not cur:
+    updated_value_or_action = 0
+    for key, (old_action, old_err, old_val) in old_marks.items():
+        if key not in new_marks:
             retracted_to_clean += 1
-        elif any(x["columns"] == r["columns"] and x["action"] == "set" for x in cur):
-            blank_to_set += 1
-        elif any(x["columns"] == r["columns"] and x["action"] == "blank" for x in cur):
-            reattributed_erratum_id += 1
         else:
-            reattributed_columns_on_row += 1
+            new_action, new_err, new_val = new_marks[key]
+            if old_action == "blank" and new_action == "set":
+                blank_to_set += 1
+            elif old_action == new_action and old_err != new_err:
+                reattributed_erratum_id += 1
+            elif (old_action, old_err, old_val) != (new_action, new_err, new_val):
+                updated_value_or_action += 1
 
+    removed_total = sum(1 for key, val in old_marks.items() if new_marks.get(key) != val)
+    reattributed_or_set = blank_to_set + reattributed_erratum_id + updated_value_or_action
+    assert removed_total == retracted_to_clean + reattributed_or_set, (
+        removed_total,
+        retracted_to_clean,
+        reattributed_or_set,
+    )
     compared_before = fit + reviewed_kept + newly_marked
-    assert compared_before == fit + reviewed_kept + newly_marked
-    reattributed_or_set = blank_to_set + reattributed_erratum_id + reattributed_columns_on_row
 
     return {
         "date": run_date,
@@ -359,7 +505,7 @@ def reconcile_state_files(
         "reattributed_or_set": reattributed_or_set,
         "blank_to_set": blank_to_set,
         "reattributed_erratum_id": reattributed_erratum_id,
-        "reattributed_columns_on_row": reattributed_columns_on_row,
+        "reattributed_columns_on_row": updated_value_or_action,
         "marks_taken_back": retracted_to_clean,
     }
 

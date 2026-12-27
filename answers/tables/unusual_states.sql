@@ -24,11 +24,11 @@ WITH state_cells AS (
 ), split_questions AS (
   -- The form of 2024 asks for two or three numbers where the older ones asked for one. Automatic registrations were part of those
   -- at the motor vehicle office, forms from polling places part of those in person, ballots by fax or online often stood under email,
-  -- and address updates were split into in-jurisdiction and cross-jurisdiction changes (plus duplicate removals and 2022 mail-rejection breaks).
-  SELECT replace(replace(replace(regexp_replace(regexp_replace(question, '_(fax|online)_', '_email_'), '_(in|out)jurischng$', '_updt'), '_automatic', '_dmv'), '_polls', '_inpers'), 'remov_duplicate', 'remov_oth1') AS question,
+  -- and address updates were split into in-jurisdiction and cross-jurisdiction changes.
+  SELECT replace(replace(regexp_replace(regexp_replace(question, '_(fax|online)_', '_email_'), '_(in|out)jurischng$', '_updt'), '_automatic', '_dmv'), '_polls', '_inpers') AS question,
          "State_Abbr", "Year", sum(number) AS number
   FROM state_sums
-  WHERE regexp_like(question, '^(trans|retrn|count)_(fax|online)_|^reg(tot|new|dup|rej)_(automatic|polls)$|^reg_(in|out)jurischng$|^remov_duplicate$')
+  WHERE regexp_like(question, '^(trans|retrn|count)_(fax|online)_|^reg(tot|new|dup|rej)_(automatic|polls)$|^reg_(in|out)jurischng$')
   GROUP BY 1, "State_Abbr", "Year"
 ), state_neighbors AS (
   -- The surveys right before and after, or the last two before. That way one survey near 0 doesn't hide another one.

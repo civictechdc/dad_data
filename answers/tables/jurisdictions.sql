@@ -98,11 +98,11 @@ WITH worker_ratios AS (
              mail_rej_unsealenvel, mail_rej_noaddress, mail_rej_noreqdoc)) AS mail_rej_tot,
            total_of(prov_tot, greatest(prov_countfull, prov_countpart, prov_rej, prov_oth)) AS prov_tot,
            total_of(pworker_tot, greatest(pworker_ed, pworker_ev)) AS pworker_tot),
-         filed_no_ballots AND (turnout_tot IS NULL OR regist_tot IS NULL OR regist_tot >= 30) IS TRUE AS ballots_unanswered,
+         filed_no_ballots AND (turnout_tot IS NULL OR "State_Abbr" = 'ND' OR regist_tot IS NULL OR regist_tot >= 30) IS TRUE AS ballots_unanswered,
          coalesce(greatest(turnout_mail, turnout_ed, turnout_ev, turnout_allmail), 0) <= 0 AS no_kinds
   FROM asked
 ), sized AS (
-  SELECT *, coalesce(regist_tot, regist_actv, turnout_tot) AS own_voters,
+  SELECT *, coalesce(nullif(regist_tot, 0), nullif(regist_actv, 0), turnout_tot) AS own_voters,
          regexp_replace("Jurisdiction_Name", '^(TOWN|VILLAGE|CITY) OF ', '') AS bare_name
   FROM answered
 ), weighed AS (
