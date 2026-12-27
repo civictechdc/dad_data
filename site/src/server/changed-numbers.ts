@@ -194,9 +194,9 @@ function ofTotals(store: CoreStore, changes: Changes, offices: readonly Office[]
       if (before !== null) filed = (filed ?? 0) + before;
     }
     if (!changed.length || used === filed) return [];
-    // Where the other changes only traded numbers, the state's own counts alone make the difference.
-    const [ownCounts, others] = [true, false].map((isOwn) => changed.filter(([o]) => o.official.has(kindOf(count)) === isOwn)) as [typeof changed, typeof changed];
-    const isTrade = others.reduce((sum, [, c]) => sum + (c.number ?? 0) - (c.filed ?? 0), 0) === 0;
+    // Where the other changes only traded numbers, the state's own counts alone make the difference. An office can have both.
+    const ownCounts = changed.filter(([office]) => office.official.has(kindOf(count)));
+    const isTrade = changed.reduce((sum, [office, c]) => sum + ((office.official.has(kindOf(count)) ? surveyNumber(office, count) : c.number) ?? 0) - (c.filed ?? 0), 0) === 0;
     for (const [office, c] of ownCounts.length && isTrade ? ownCounts : changed) {
       reasons.push(...c.reasons);
       for (const table of c.tables) behind[table].add(office);

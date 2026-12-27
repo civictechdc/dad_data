@@ -391,6 +391,13 @@ test('A state with its own total shows no total in between, and names every plac
   for (const name of ['Cache County', 'Iron County', 'Utah County', 'Washington County']) assert.ok(utah.towns!.some((t) => t.name === name), name);
 });
 
+test('Offices that only traded numbers are no reason for a changed total, even if one of them has a count of its own', async () => {
+  const vermont = await getStateDetail('VT', 2020);
+  const box = [vermont!.inconsistent, vermont!.changed].find((b) => b?.numbers.some((n) => n.label === 'Ballots cast'))!;
+  assert.match(box.note, /We use the state's own count for 4 offices in Vermont, which changes this total\./);
+  assert.doesNotMatch(box.note, /We changed numbers/);
+});
+
 test('A town with the state\'s own count of ballots gets its rates from it', async () => {
   const store = await getCoreStore();
   const town = store.vcuByStateYear.get('2022:VT')!.find((t) => t.heldBack?.official?.ballots && t.registeredVoters)!;
