@@ -162,8 +162,8 @@ mail_compliant AS (
 mail_swap_pairs AS (
   SELECT mp.eavs_row_id, mp."State_Abbr", mp."Year", mp.turnout_mail, mp.mail_count,
     mp.turnout_mail - mp.mail_count AS diff,
-    row_number() OVER (PARTITION BY mp."Year", mp."State_Abbr" ORDER BY regexp_replace(mp.office_name, '[^A-Z0-9]', '', 'g'), mp.office_code) AS name_line,
-    row_number() OVER (PARTITION BY mp."Year", mp."State_Abbr" ORDER BY mp.office_code, mp.office_name) AS code_line
+    CAST(row_number() OVER (PARTITION BY mp."Year", mp."State_Abbr" ORDER BY regexp_replace(mp.office_name, '[^A-Z0-9]', '', 'g'), mp.office_code) AS BIGINT) AS name_line,
+    CAST(row_number() OVER (PARTITION BY mp."Year", mp."State_Abbr" ORDER BY mp.office_code, mp.office_name) AS BIGINT) AS code_line
   FROM mail_agree_pairs mp JOIN mail_compliant mc ON mc."State_Abbr" = mp."State_Abbr" AND mc."Year" = mp."Year"
 ),
 -- Two-year county deaths (2010 interpolated from 2008 and 2012 because Census omitted 2010 by county).
@@ -190,8 +190,8 @@ death_ratios AS (
     lag(rd.number) OVER (PARTITION BY sc.county_fips_2022 ORDER BY sc."Year") AS prior_remov_death,
     lag(died.deaths_2yr) OVER (PARTITION BY sc.county_fips_2022 ORDER BY sc."Year") AS prior_deaths_2yr,
     lag(sc."Year") OVER (PARTITION BY sc.county_fips_2022 ORDER BY sc."Year") AS prior_year,
-    row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY regexp_replace(sc.office_name, '[^A-Z0-9]', '', 'g'), sc.office_code) AS name_line,
-    row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY sc.office_code, sc.office_name) AS code_line
+    CAST(row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY regexp_replace(sc.office_name, '[^A-Z0-9]', '', 'g'), sc.office_code) AS BIGINT) AS name_line,
+    CAST(row_number() OVER (PARTITION BY sc."Year", sc."State_Abbr" ORDER BY sc.office_code, sc.office_name) AS BIGINT) AS code_line
   FROM single_counties sc
   JOIN died ON died.county_fips = sc.county_fips_2022 AND died."Year" = sc."Year"
   JOIN numbers rd ON rd.eavs_row_id = sc.eavs_row_id AND rd.question = 'remov_death'
@@ -206,13 +206,16 @@ namesake_fips AS (
   ) AS pairs (fips_a, fips_b)
 ),
 death_low_baseline AS (
-  -- Skip state-years whose statewide median removals for death are below 0.65x two-year deaths
-  -- (e.g., partial-window 2006 submissions), where <0.45x is common rather than a swapped-down row.
-  SELECT "State_Abbr", "Year"
-  FROM death_ratios
-  WHERE deaths_2yr >= 100
-  GROUP BY "State_Abbr", "Year"
-  HAVING count(*) >= 5 AND median(remov_death / deaths_2yr) < 0.65
+  -- Skip state-years where at least 20% of counties (deaths_2yr >= 100, >= 5 counties) report
+  -- remov_death below 0.45x two-year deaths (e.g., partial-window 2006 MO/NM submissions),
+  -- using a window-free scan so DataFusion stays comfortably inside the 4 GB spill pool.
+  SELECT sc."State_Abbr", sc."Year"
+  FROM single_counties sc
+  JOIN died ON died.county_fips = sc.county_fips_2022 AND died."Year" = sc."Year"
+  JOIN numbers rd ON rd.eavs_row_id = sc.eavs_row_id AND rd.question = 'remov_death'
+  WHERE died.deaths_2yr >= 100
+  GROUP BY sc."State_Abbr", sc."Year"
+  HAVING count(*) >= 5 AND 5 * count(CASE WHEN rd.number < 0.45 * died.deaths_2yr THEN 1 END) >= count(*)
 ),
 death_swaps AS (
   SELECT a.eavs_row_id AS a_id, a.remov_death AS a_num, a.deaths_2yr AS a_deaths,

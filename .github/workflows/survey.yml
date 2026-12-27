@@ -11,6 +11,8 @@ on:
       - sources/city_counties.json
       - answers/assets/corrections.csv
       - answers/assets/upstream_errata.csv
+      - sources/county_deaths.json
+      - sources/county_moves.json
       - sources/al_turnout_by_race.json
       - sources/al_voters_by_race.json
       - sources/census_places.json

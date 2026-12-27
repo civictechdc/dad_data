@@ -1123,7 +1123,7 @@ def test_r19_rank3_county_deaths_bound_and_reciprocal_swap():
       INSERT INTO county_deaths VALUES ('29510', 2014, 3250), ('29510', 2016, 3250), ('29189', 2014, 11000), ('29189', 2016, 11000)"""
     assert ("remov_death_swapped", "remov_death") in found(state(stl), "survey_odd_offices")
 
-    # MO 2006 class: statewide median remov_death / deaths_2yr < 0.65 across >= 5 counties blocks false swaps.
+    # MO 2006 class: >= 20% of counties (n >= 5) with remov_death < 0.45 * deaths_2yr blocks false swaps.
     low_base = """DELETE FROM survey_numbers WHERE place BETWEEN 1 AND 6;
       DELETE FROM survey_place_codes WHERE split_part(eavs_row_id, '|', 3) IN ('00001','00002','00003','00004','00005','00006');
       INSERT INTO survey_numbers SELECT place, "Year", question, eavs_row_id,
@@ -1144,6 +1144,31 @@ def test_r19_rank3_county_deaths_bound_and_reciprocal_swap():
         ('29005', 2016, 250), ('29006', 2016, 250)"""
     assert ("remov_death_swapped", "remov_death") not in found(
         state(low_base), "survey_odd_offices"
+    )
+
+    # Healthy >= 5-county state-year (< 20% below 0.45x, even with median ~0.60) MUST retain true swaps.
+    healthy_swap = """DELETE FROM survey_numbers WHERE place BETWEEN 1 AND 10;
+      DELETE FROM survey_place_codes WHERE split_part(eavs_row_id, '|', 3) IN ('00001','00002','00003','00004','00005','00006','00007','00008','00009','00010');
+      INSERT INTO survey_numbers SELECT place, "Year", question, eavs_row_id,
+        CASE WHEN place = 1 AND question = 'remov_death' AND "Year" = 2016 THEN 950
+             WHEN place = 1 AND question = 'remov_tot' AND "Year" = 2016 THEN 3200
+             WHEN place = 2 AND question = 'remov_death' AND "Year" = 2016 THEN 380
+             WHEN place = 2 AND question = 'remov_tot' AND "Year" = 2016 THEN 1600
+             WHEN place BETWEEN 3 AND 10 AND question = 'remov_death' AND "Year" = 2016 THEN 300
+             WHEN place BETWEEN 3 AND 10 AND question = 'remov_tot' AND "Year" = 2016 THEN 1000
+             ELSE number END
+      FROM filed WHERE place BETWEEN 1 AND 10;
+      INSERT INTO survey_place_codes SELECT DISTINCT eavs_row_id,
+        '29' || lpad(CAST(place AS VARCHAR), 3, '0'), '29' || lpad(CAST(place AS VARCHAR), 3, '0')
+      FROM survey_numbers WHERE place BETWEEN 1 AND 10;
+      INSERT INTO county_deaths VALUES
+        ('29001', 2016, 250), ('29002', 2016, 500),
+        ('29003', 2016, 250), ('29004', 2016, 250),
+        ('29005', 2016, 250), ('29006', 2016, 250),
+        ('29007', 2016, 250), ('29008', 2016, 250),
+        ('29009', 2016, 250), ('29010', 2016, 250)"""
+    assert ("remov_death_swapped", "remov_death") in found(
+        state(healthy_swap), "survey_odd_offices"
     )
 
 

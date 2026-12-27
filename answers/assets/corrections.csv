@@ -43406,3 +43406,5 @@ VA_2008_UNANSWERED_ARE_ALL_NOTICES,2008,VA,county_total,,,51019,size,blank,confn
 VA_2010_MAIL_COUNTED_ABOVE_RETURNED,2010,VA,county_total,,,51019,size,blank,mail_count,
 VA_2012_POLLING_PLACES_TOO_FEW,2012,VA,county_total,,,51019,size,blank,pollplace_tot;precinct_tot,
 VA_2012_REMOVALS_COPY_2010,2012,VA,county_total,,,51019,size,blank,remov_convic;remov_death;remov_incomp;remov_moved;remov_novote;remov_oth1;remov_oth2;remov_oth3;remov_tot;remov_voterreq,
+KS_2010_KIOWA_REMOVALS_FILED_AS_DEATH,2010,KS,row,2009700000,KIOWA COUNTY,20097,size,blank,remov_death,
+IL_2008_MARSHALL_DEATH_REMOVALS_TOO_HIGH,2008,IL,row,1712300000,MARSHALL COUNTY,17123,size,blank,remov_death,
