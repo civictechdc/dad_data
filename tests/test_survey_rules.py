@@ -481,7 +481,7 @@ def survey(
         CREATE TABLE survey_place_codes (eavs_row_id VARCHAR, place_id VARCHAR, county_fips_2022 VARCHAR);
         CREATE TABLE survey_corrections (survey_row VARCHAR, level VARCHAR, place_id VARCHAR,
           wrong_columns VARCHAR, "Year" INTEGER DEFAULT 2024, still_adds_up BOOLEAN DEFAULT false,
-          official_ballots INTEGER, official_mail_rejected INTEGER);
+          official_ballots INTEGER, official_mail_rejected INTEGER, erratum_id VARCHAR DEFAULT 'A');
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE split_cities (place_id VARCHAR, county_fips_2022 VARCHAR, is_main BOOLEAN,
           total_is_off BOOLEAN);
@@ -575,6 +575,26 @@ def test_a_total_whose_offices_are_mostly_wrong_is_found():
     assert [row[1] for row in sorted(wrong_rows(con, "survey_totals"))] == ["01003", "AL"]
 
 
+@pytest.mark.parametrize(
+    ("other", "counties"),
+    [("0100300200", []), ("0100100100", ["01001", "01003"]), (None, ["01003"])],
+)
+def test_a_count_on_another_office_s_row_is_wrong_in_a_county_that_the_other_is_not_in(
+    other, counties
+):
+    con = survey(
+        TOWNS,
+        [
+            (f"2024|AL|{place}|OFFICE", "row", place, "^(turnout_tot)$")
+            for place in ("0100300100", other)
+            if place
+        ],
+    )
+    con.execute("UPDATE survey_corrections SET still_adds_up = true")
+    con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
+    assert [row[1] for row in sorted(wrong_rows(con, "survey_totals"))] == counties
+
+
 def test_every_sum_that_we_publish_is_checked():
     sources = json.loads((HERE.parent / "answers" / "sources.json").read_text())
     published = {
@@ -596,10 +616,9 @@ def test_a_city_in_two_counties_is_part_of_its_main_one():
     assert wrong_rows(con, "survey_totals") == [(2024, "01003", "turnout_tot", 1, 500, 0, 5_000)]
 
 
-@pytest.mark.parametrize("right", ["still_adds_up = true", "official_ballots = 510"])
-def test_a_count_that_is_put_right_is_still_part_of_the_total(right):
+def test_a_count_that_is_put_right_is_still_part_of_the_total():
     con = survey(TOWNS, [WRONG_TOWN])
-    con.execute(f"UPDATE survey_corrections SET {right}")
+    con.execute("UPDATE survey_corrections SET official_ballots = 510")
     con.execute(f"CREATE TABLE survey_totals AS {TOTALS}")
     assert wrong_rows(con, "survey_totals") == []
 
