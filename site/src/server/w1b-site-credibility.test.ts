@@ -113,10 +113,30 @@ test('B-07: -88 and statutory ND/drop-box-prohibited rules map to not_applicable
   assert.equal(whyUnusable(ndOffice!, 'purge_rate', undefined, undefined, ndOffice), 'not_applicable');
   assert.equal(whyUnusable(ndOffice!, 'dropboxes_per_100k', undefined, undefined, ndOffice), 'not_applicable');
   assert.equal(whyUnusable(txOffice!, 'dropboxes_per_100k', undefined, undefined, txOffice), 'not_applicable');
+
+  // Prohibited drop-box state with mixed 0 and >0 misreported counties must NOT truncate denominator.
+  const arLawMap = new Map<string, Record<string, any>>([
+    ['2022:AR', { tpm_drop_boxes: 'prohibited' }],
+  ]);
+  const arOffices = readOffices(
+    [
+      { Year: 2022, State_Abbr: 'AR', FIPSCode: '0500100000', Jurisdiction_Name: 'Arkansas', county_fips: '05001', regist_actv: 1_000_000, dropbox_tot: 0 },
+      { Year: 2022, State_Abbr: 'AR', FIPSCode: '0500300000', Jurisdiction_Name: 'Ashley', county_fips: '05003', regist_actv: 50_000, dropbox_tot: 2 },
+    ],
+    new Map(),
+    [],
+    arLawMap,
+  );
+  const arDropboxes = addUp(arOffices, 'dropboxes_per_100k', 'state');
+  assert.equal(arDropboxes.value, null);
+  assert.equal(arDropboxes.denominator, null);
+  assert.equal(arDropboxes.missing, 'not_applicable');
 });
 
-test('M-09: MIN_COVERAGE is 0.80 and suppresses <80% coverage states', () => {
+test('M-09: MIN_COVERAGE is 0.80, suppresses <80% coverage states, and few_offices copy matches 80%', () => {
   assert.equal(MIN_COVERAGE, 0.8);
+  assert.match(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than 80% of the voters in Illinois/i);
+  assert.doesNotMatch(whyMissing('few_offices', 'mail_rejection_rate', 2024, 'Illinois').sentence, /less than half/i);
   const reporting = makeOffice({ size: 620, mailReturned: 100, mailRejected: 2 });
   const missing = makeOffice({ size: 380, mailReturned: null, mailRejected: null });
   const res = addUp([reporting, missing], 'mail_rejection_rate', 'state');

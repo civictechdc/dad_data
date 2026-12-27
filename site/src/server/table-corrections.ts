@@ -130,7 +130,14 @@ export function correctTable(table: string, rows: Row[]): TableCorrection[] {
       return false;
     }
     const wrong = found.filter((r) => c.columns.every((column, i) => text(r[column]) === c.was![i]));
-    for (const r of wrong) Object.assign(r, values);
+    if (wrong.length > 0) {
+      for (const r of wrong) Object.assign(r, values);
+      // Drop any index that keys on a mutated column so chained corrections see updated rows.
+      const mutated = new Set(c.columns);
+      for (const [sig, entry] of indexes) {
+        if (entry.cols.some((col) => mutated.has(col))) indexes.delete(sig);
+      }
+    }
     return wrong.length === 0;
   });
 }

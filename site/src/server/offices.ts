@@ -253,8 +253,7 @@ export function whyUnusable(
     return 'inconsistent';
   }
   const [n, of] = [c[part], c[whole]];
-  if (sentinels?.notApplicable?.has(part) && (n == null || n === 0)) return 'not_applicable';
-  if (of == null && sentinels?.notApplicable?.has(whole)) return 'not_applicable';
+  if (sentinels?.notApplicable?.has(part) || sentinels?.notApplicable?.has(whole)) return 'not_applicable';
   if (of === 0) return n ? 'mismatch' : 'none_to_count';
   if (n == null) return sentinels?.notAvailable?.has(part) ? 'not_available' : 'not_reported';
   if (of == null) return 'incomplete';

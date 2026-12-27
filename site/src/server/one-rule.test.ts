@@ -41,7 +41,7 @@ test("every state rate is the sum of its usable offices, with both counts from t
     for (const key of RATE_KEYS) {
       const m = computeStateMetric(store, abbr, year, key);
       if (m.value === null) continue;
-      const used = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected) === null);
+      const used = offices.filter((o) => whyUnusable(o, key, o.heldInState, o.rejected, { notApplicable: o.notApplicable, notAvailable: o.notAvailable }) === null);
       const sum = (count: 'part' | 'whole') => used.reduce((total, o) => total + o[RATES[key][count]]!, 0);
       assert.deepEqual([m.numerator, m.denominator], [sum('part'), sum('whole')], `${where} ${key}`);
       assert.ok(m.coverage >= MIN_COVERAGE, `${where} ${key}`);
@@ -238,15 +238,24 @@ test('the map, the ranking, the download and the state page give one number', as
 });
 
 test('rates of ballots from abroad leave out the offices whose counts are inconsistent', async () => {
-  const offices = store.officesByStateYear.get('2024:NJ')!;
-  const bergen = offices.find((o) => /^BERGEN/i.test(o.name))!;
+  const njOffices = store.officesByStateYear.get('2024:NJ')!;
+  const bergen = njOffices.find((o) => /^BERGEN/i.test(o.name))!;
   assert.ok(bergen.heldInState.has('abroad_returned'));
-  const kept = offices.filter((o) => !o.heldInState.has('abroad_returned') && !o.heldInState.has('abroad_rejected') && o.abroadRejected != null);
-  const rate = computeStateMetric(store, 'NJ', 2024, 'uocava_rejection_rate');
-  assert.equal(rate.denominator, kept.reduce((sum, o) => sum + (o.abroadReturned ?? 0), 0));
-  assert.ok(rate.coverage < 1);
+  const njRate = computeStateMetric(store, 'NJ', 2024, 'uocava_rejection_rate');
+  assert.equal(njRate.value, null);
+  assert.equal(njRate.missing, 'inconsistent');
+  assert.ok(njRate.coverage < MIN_COVERAGE);
   // The county's page has no such rate, so there is nothing to mark on it.
   assert.doesNotMatch(JSON.stringify((await getCountyDetail(bergen.countyFips!, 2024))!.heldBack ?? {}), /abroad|overseas/);
+
+  // Verify the kept-denominator sum on a >= 80% coverage state with held-back abroad counts.
+  const flOffices = store.officesByStateYear.get('2024:FL')!;
+  const flHeld = flOffices.filter((o) => o.heldInState.has('abroad_returned') || o.heldInState.has('abroad_rejected'));
+  assert.ok(flHeld.length > 0, 'FL 2024 should have held-back abroad counts');
+  const flKept = flOffices.filter((o) => whyUnusable(o, 'uocava_rejection_rate', o.heldInState, o.rejected, { notApplicable: o.notApplicable, notAvailable: o.notAvailable }) === null);
+  const flRate = computeStateMetric(store, 'FL', 2024, 'uocava_rejection_rate');
+  assert.ok(flRate.value !== null && flRate.coverage >= MIN_COVERAGE && flRate.coverage < 1);
+  assert.equal(flRate.denominator, flKept.reduce((sum, o) => sum + (o.abroadReturned ?? 0), 0));
 });
 
 test('"Higher than most" means the same on a district page', async () => {
