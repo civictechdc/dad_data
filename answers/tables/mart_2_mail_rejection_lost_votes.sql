@@ -53,7 +53,7 @@ WITH rates AS (
          coalesce(state_admin_mail_returned, state_admin_mail_sent) AS state_whole,
          coalesce(state_admin_mail_sent, state_admin_mail_returned, state_admin_mail_accepted, state_admin_mail_rejected,
                   state_admin_mail_cured) IS NOT NULL AS has_state_admin_mail_detail,
-         rate_is_partial IS TRUE OR array_has_any(partly, make_array(
+         excluded_share > 0 OR rate_is_partial IS TRUE OR array_has_any(partly, make_array(
            'mail_trans_tot', 'mail_ret', 'mail_count', 'mail_rej_tot', 'mail_rej_late', 'mail_rej_novotersign',
            'mail_rej_nomatchsign', 'mail_cure_tot', 'mail_cure_count', 'mail_cure_rej', 'turnout_mail')) AS is_partly
   FROM joined
@@ -66,7 +66,7 @@ WITH rates AS (
 SELECT * EXCEPT (state_admin_mail_source, state_admin_mail_channel),
        is_partly OR dropped_muni_voter_share > 0 AS is_partial_county_reporting,
        county_completeness(dropped_muni_voter_share, is_partly) AS county_rollup_completeness_tier,
-       0.0 AS excluded_errata_voter_share,
+       excluded_share AS excluded_errata_voter_share,
        unless(hide_return, return_rate) AS eavs_mail_return_rate,
        unless(is_impossible OR (is_over_sent AND NOT counted_as_sent) OR zero_mail_rejections, rejection_rate) AS eavs_mail_rejection_rate,
        unless(hide_return, unreturned) AS eavs_unreturned_mail_count,

@@ -102,9 +102,12 @@ def clean(column: str, rule: str, kind: pa.DataType) -> str:
         return f"CASE WHEN regexp_like({code}, '^[A-Z]{{2}}$') THEN {code} END"
     if rule == "county":
         digits = f"regexp_replace(regexp_replace(trim({text}), '\\.0$', ''), '\\D', '', 'g')"
+        padded = f"lpad({digits}, 5, '0')"
         return (
-            f"CASE WHEN length({digits}) BETWEEN 1 AND 5 THEN lpad({digits}, 5, '0') "
-            f"WHEN length({digits}) = 10 THEN left({digits}, 5) END"
+            f"CASE WHEN length({digits}) BETWEEN 1 AND 5 AND left({padded}, 2) <> '00' "
+            f"THEN {padded} "
+            f"WHEN length({digits}) = 10 AND right({digits}, 5) = '00000' AND left({digits}, 2) <> '00' "
+            f"THEN left({digits}, 5) END"
         )
     if rule == "text":
         return f"nullif(trim({text}), '')"
@@ -175,6 +178,23 @@ def literal(value: str) -> str:
 
 
 @cache
+def source_sha256_pin(name: str) -> str | None:
+    """The pinned SHA-256 declared in `sources/<name>.json`, if present."""
+    path = ROOT / "sources" / f"{name}.json"
+    if not path.is_file():
+        return None
+    for server in json.loads(path.read_text()).get("servers", []):
+        for prop in server.get("customProperties", []):
+            if (
+                prop.get("vendor") == "ddk"
+                and prop.get("property") == "read"
+                and (digest := prop.get("value", {}).get("sha256"))
+            ):
+                return str(digest)
+    return None
+
+
+@cache
 def corrections(name: str) -> list[tuple[str, dict[str, str], str]]:
     """What `table_corrections.csv` fixes in a table: the wrong rows, the new values, the line.
 
@@ -187,9 +207,18 @@ def corrections(name: str) -> list[tuple[str, dict[str, str], str]]:
     for line in lines[lines["table"] == name].itertuples():
         columns = line.column.split(";")
         was, value = line.was.split(";"), line.value.split(";")
-        held = [
-            f'"{c}" IS NOT DISTINCT FROM {literal(v)}' for c, v in zip(columns, was, strict=True)
-        ]
+        held = []
+        for c, v in zip(columns, was, strict=True):
+            if v.startswith("sha256:"):
+                expected = v.removeprefix("sha256:")
+                pinned = source_sha256_pin(name)
+                if pinned != expected:
+                    raise ValueError(
+                        f"table_corrections.csv hash mismatch for {name}: expected {expected}, pinned {pinned}"
+                    )
+                held.append(f'"{c}" IS NOT NULL')
+            else:
+                held.append(f'"{c}" IS NOT DISTINCT FROM {literal(v)}')
         new = {c: literal(v) for c, v in zip(columns, value, strict=True)}
         keys = [key.split("=") for key in line.key.split(";")]
         for values in product(*(listed.split("|") for _, listed in keys)):

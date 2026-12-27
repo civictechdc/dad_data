@@ -29,18 +29,30 @@ WITH north_carolina AS (
   UNION ALL SELECT 'or_multnomah', 'or_multnomah_returns', "Year", county_fips_2022, NULL, NULL, returned, NULL, NULL, NULL FROM or_mail
   UNION ALL SELECT 'nc_absentee', 'mail_incl_uocava', "Year", county_fips_2022, NULL, ballots,
          CASE WHEN is_returned THEN ballots ELSE 0.0 END, CASE WHEN is_accepted THEN ballots ELSE 0.0 END,
-         CASE WHEN is_returned AND NOT is_accepted THEN ballots ELSE 0.0 END,
+         CASE WHEN is_rejected THEN ballots ELSE 0.0 END,
          CASE WHEN is_accepted AND status LIKE '%CURED%' THEN ballots ELSE 0.0 END
   FROM (
     SELECT *, status LIKE 'ACCEPTED%' AS is_accepted,
-           status LIKE 'ACCEPTED%' OR NOT (status IN ('', 'UNKNOWN', 'PENDING', 'NOT RETURNED')
-             OR regexp_like(status, 'UNDELIVERABLE|SPOILED|CANCELLED|CANCELED|NOT VOTED|DUPLICATE')) AS is_returned
-    FROM north_carolina
+           is_returned_flag AS is_returned,
+           -- Exclude pending/cure-pending/review rows rather than treating every non-accepted return as rejected.
+           is_returned_flag AND NOT (status LIKE 'ACCEPTED%')
+             AND NOT regexp_like(status, 'PENDING|UNDER REVIEW|SPOILED-EV|SPOILED - EV|^(BALLOT )?RECEIVED(\s*-\s*(PENDING|UNDER REVIEW))?$')
+             AND regexp_like(status, 'REJECTED|DISAPPROVED|NOT ACCEPTED|AFTER DEADLINE|LATE|SIGNATURE|WITNESS|ASSISTANT|ENVELOPE|PHOTO ID|NO ID|ID NOT PROVIDED|ID EXCEPTION|NOTARIZ|NOTARY|AFFIDAVIT|NO TIME FOR CURE|NOT CURED|UNCURED|CURE REJECTED|NONCOMPLIANT|E-TRANSMISSION|CONFLICT|WRONG VOTER|DECEASED|FELON|MOVED|INELIGIBLE|FAILED VERIFICATION|NOT REGISTERED') AS is_rejected
+    FROM (
+      SELECT *, status LIKE 'ACCEPTED%' OR NOT (status IN ('', 'UNKNOWN', 'PENDING', 'NOT RETURNED')
+               OR regexp_like(status, 'UNDELIVERABLE|SPOILED|CANCELLED|CANCELED|NOT VOTED|DUPLICATE|APPLICATION REJECTED')) AS is_returned_flag
+      FROM north_carolina
+    ) nc_flags
   ) n
-  UNION ALL SELECT 'ga_absentee', 'ga_absentee_summary', "Year", county_fips_2022, NULL, coalesce(voter_count, 0.0), NULL,
+  UNION ALL SELECT 'ga_absentee', 'ga_absentee_summary', "Year", county_fips_2022, NULL,
+         CASE WHEN NOT (upper(coalesce(ballot_status, '')) = ''
+                        AND regexp_like(upper(coalesce(status_reason, '')), 'APPLICATION REJECTED|CURE PENDING'))
+              THEN coalesce(voter_count, 0.0) ELSE 0.0 END, NULL,
          CASE WHEN regexp_like(upper(ballot_status), 'ACCEPT|^A$') THEN coalesce(voter_count, 0.0) ELSE 0.0 END,
          CASE WHEN regexp_like(upper(ballot_status), 'REJECT|^R$') THEN coalesce(voter_count, 0.0) ELSE 0.0 END, NULL
-  FROM georgia_mail_ballots WHERE county_fips_2022 IS NOT NULL
+  FROM georgia_mail_ballots
+  WHERE county_fips_2022 IS NOT NULL
+    AND (ballot_style IS NULL OR upper(ballot_style) IN ('ABSENTEE BY MAIL', 'ELECTRONIC BALLOT DELIVERY'))
   UNION ALL SELECT 'oh_absentee', 'oh_absentee_summary', "Year", county_fips_2022, NULL,
          CAST(is_sent AS INT) * ballots, CAST(is_returned AS INT) * ballots, NULL, NULL, NULL
   FROM oh_mail
@@ -49,7 +61,7 @@ WITH north_carolina AS (
   UNION ALL SELECT 'me_absentee', 'me_absentee_summary', "Year", county_fips_2022, NULL, coalesce(ballot_count, 0.0),
          CASE WHEN regexp_like(upper(ballot_status), '^(ACT|ACU|ACH|REJ|RNC)$|ACC|REJ') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
          CASE WHEN regexp_like(upper(ballot_status), '^(ACT|ACU|ACH)$|ACC') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END,
-         CASE WHEN regexp_like(upper(ballot_status), 'REJ|^RNC$') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END, NULL
+         CASE WHEN regexp_like(upper(ballot_status), 'REJ') THEN coalesce(ballot_count, 0.0) ELSE 0.0 END, NULL
   FROM maine_ballots_by_county WHERE county_fips_2022 IS NOT NULL
   UNION ALL SELECT 'wa_sos', 'wa_sos_all_mail_reconciliation', "Year", county_fips_2022, election, NULL, returned, accepted, rejected, NULL
   FROM wa_mail

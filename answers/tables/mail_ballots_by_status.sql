@@ -31,10 +31,13 @@ WITH nevada AS (
          channel AS mail_channel, 'universal_mail' AS issuance_regime, 'ballot_level_panel' AS source_granularity,
          concat('nv_washoe_mail_panel_', election) AS source_dataset_id, 1.0 AS ballots, true AS is_requested, true AS is_issued, was_mailed AS is_mailed,
          NOT voted_in_person AND status IN ('Accepted', 'Rejected', 'Signature Cure Needed', 'Contact County Clerk', 'Returned', 'Received', 'Under Review') AS is_returned,
-         NOT voted_in_person AND was_flagged AS is_flagged, NOT voted_in_person AND status = 'Accepted' AND coalesce(cure_status, '') = 'CURED' AS is_cured,
+         NOT voted_in_person AND was_flagged AS is_flagged,
+         NOT voted_in_person AND status IN ('Signature Cure Needed', 'Contact County Clerk') AS is_cure_pending,
+         NOT voted_in_person AND status = 'Accepted' AND coalesce(cure_status, '') = 'CURED' AS is_cured,
          voted_in_person AS is_substituted, NOT voted_in_person AND status = 'Accepted' AS is_counted,
-         NOT voted_in_person AND status IN ('Rejected', 'Signature Cure Needed', 'Contact County Clerk') AS is_rejected,
+         NOT voted_in_person AND status = 'Rejected' AS is_rejected,
          NOT voted_in_person AND status = 'Returned Undeliverable' AS is_undeliverable, NOT voted_in_person AND status = 'Canceled' AS is_spoiled,
+         CAST(NULL AS BOOLEAN) AS is_cancelled_other,
          CAST(NULL AS BOOLEAN) AS is_outstanding, false AS is_excluded_dropbox, false AS is_excluded_uocava, mail_defect(status_reason) AS defect,
          days, CASE WHEN CAST(ballot_returned_date - ballot_mail_date AS BIGINT) BETWEEN 0 AND 180 THEN CAST(ballot_returned_date - ballot_mail_date AS BIGINT) END AS days_out
   FROM nevada_channels
@@ -48,7 +51,7 @@ WITH nevada AS (
   FROM maine_ballots_by_county
 ), maine_ballots AS (
   SELECT m.*, regexp_replace(c.county_name, '(?i) County$', '') AS county_name, returned_by IN ('MA', 'EL') AS came_back,
-         returned_by IN ('MA', 'EL') AND status IN ('REJ', 'RNC') AND reason NOT IN ('BRU', 'VIP', 'SBR', 'LDB') AS was_rejected
+         returned_by IN ('MA', 'EL') AND status = 'REJ' AND reason NOT IN ('BRU', 'VIP', 'SBR', 'LDB') AS was_rejected
   FROM maine m
   LEFT JOIN dim_county_2022 c ON c.county_fips_2022 = m.county_fips_2022
 ), georgia AS (
@@ -61,14 +64,17 @@ WITH nevada AS (
          CASE WHEN upper(status) <> 'CANCELLED' THEN 'none'
               WHEN regexp_like(upper(reason), 'UNDELIVERABLE|UND BATCH') THEN 'undeliverable'
               WHEN regexp_like(upper(reason), 'REPLACED|LABEL CANCELLED|VOTER CANCELLED') THEN 'spoiled'
-              ELSE 'rejected' END AS cancellation, reason
+              ELSE 'cancelled_other' END AS cancellation, reason
   FROM pa_mail_ballots_by_status
 ), state_ballots AS (
   SELECT 'ME' AS "State_Abbr", "Year", county_fips_2022, county_name, CASE WHEN is_uocava THEN 'uocava_mail' ELSE 'domestic_mail' END AS mail_channel,
          concat('me_absentee_summary_', "Year", 'g') AS source_dataset_id, ballots, true AS is_requested, true AS is_issued,
-         came_back AND status IN ('ACT', 'ACU', 'ACH') OR was_rejected AS is_returned,
-         came_back AND status IN ('ACU', 'ACH', 'RNC') OR was_rejected AS is_flagged, came_back AND status = 'ACU' AS is_cured, reason = 'VIP' AS is_substituted,
+         came_back AND status IN ('ACT', 'ACU', 'ACH', 'RNC') OR was_rejected AS is_returned,
+         came_back AND status IN ('ACU', 'ACH', 'RNC') OR was_rejected AS is_flagged,
+         CAST(NULL AS BOOLEAN) AS is_cure_pending,
+         came_back AND status = 'ACU' AS is_cured, reason = 'VIP' AS is_substituted,
          came_back AND status IN ('ACT', 'ACU', 'ACH') AS is_counted, was_rejected AS is_rejected, reason = 'BRU' AS is_undeliverable, reason IN ('SBR', 'LDB') AS is_spoiled,
+         CAST(NULL AS BOOLEAN) AS is_cancelled_other,
          NOT came_back AND reason IN ('BND', 'VDR', '') AS is_outstanding, false AS is_excluded_dropbox, false AS is_excluded_uocava,
          CASE WHEN reason IN ('RAD', 'BND') THEN 'late' WHEN reason = 'SNR' THEN 'signature' WHEN reason = 'ENS' THEN 'unsigned'
               WHEN reason IN ('CBI', 'CNC') THEN 'envelope' ELSE 'other' END AS defect
@@ -77,33 +83,35 @@ WITH nevada AS (
   UNION ALL
   -- Drop box and overseas ballots, which are counted next to domestic mail but not in it.
   SELECT 'ME', "Year", county_fips_2022, county_name, 'domestic_mail', concat('me_absentee_summary_', "Year", 'g'), ballots,
-         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, returned_by = 'DB', is_uocava AND returned_by <> '', NULL
+         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, returned_by = 'DB', is_uocava AND returned_by <> '', NULL
   FROM maine_ballots
   WHERE returned_by = 'DB' OR (is_uocava AND returned_by IN ('MA', 'EL', 'DV', 'IF', 'TP'))
   UNION ALL
   SELECT 'GA', "Year", county_fips_2022, county_name, CASE WHEN is_uocava THEN 'uocava_mail' ELSE 'domestic_mail' END, concat('ga_absentee_', "Year", 'g_county_summary'),
-         ballots, true, NOT (status = '' AND regexp_like(reason, 'APPLICATION REJECTED|CURE PENDING')), status IN ('A', 'R'), status = 'R', NULL,
+         ballots, true, NOT (status = '' AND regexp_like(reason, 'APPLICATION REJECTED|CURE PENDING')), status IN ('A', 'R'), status = 'R',
+         status = '' AND regexp_like(reason, 'CURE PENDING'), NULL,
          status = 'C' AND reason LIKE '%SURRENDER%', status = 'A', status = 'R', status = 'C' AND reason LIKE '%UNDELIVERED%',
-         status = 'S' OR (status = 'C' AND NOT regexp_like(reason, 'UNDELIVERED|SURRENDER')), status = 'I', NULL, false, mail_defect(reason)
+         status = 'S' OR (status = 'C' AND NOT regexp_like(reason, 'UNDELIVERED|SURRENDER')), CAST(NULL AS BOOLEAN), status = 'I', NULL, false, mail_defect(reason)
   FROM georgia
   UNION ALL
+  -- PA SURE records cancelled reasons without distinguishing adjudicated ballot rejections.
   SELECT 'PA', "Year", county_fips_2022, county_name, 'mail_combined_unsplit', concat('pa_sure_mail_status_reasons_', "Year", 'g'),
-         ballots, true, NOT was_declined, status = 'VOTE RECORDED' OR cancellation = 'rejected', cancellation = 'rejected', NULL, NULL,
-         status = 'VOTE RECORDED', cancellation = 'rejected', cancellation = 'undeliverable', cancellation = 'spoiled', status = 'PENDING', NULL, NULL, mail_defect(reason)
+         ballots, true, NOT was_declined, status = 'VOTE RECORDED', CAST(NULL AS BOOLEAN), CAST(NULL AS BOOLEAN), NULL, NULL,
+         status = 'VOTE RECORDED', CAST(NULL AS BOOLEAN), cancellation = 'undeliverable', cancellation = 'spoiled', cancellation = 'cancelled_other', status = 'PENDING', NULL, NULL, mail_defect(reason)
   FROM pennsylvania
 )
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, CASE WHEN mail_channel = 'drop box' THEN 'domestic_mail' ELSE mail_channel END AS mail_channel,
-       issuance_regime, source_granularity, source_dataset_id, ballots, is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cured, is_substituted, is_counted,
-       is_rejected, is_undeliverable, is_spoiled, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, CASE WHEN is_returned THEN days END AS days, CASE WHEN is_returned AND days IS NOT NULL THEN days_out END AS days_out
+       issuance_regime, source_granularity, source_dataset_id, ballots, is_requested, is_issued, is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted, is_counted,
+       is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, CASE WHEN is_returned THEN days END AS days, CASE WHEN is_returned AND days IS NOT NULL THEN days_out END AS days_out
 FROM nevada_ballots
 WHERE mail_channel <> 'drop box'
 UNION ALL
 SELECT "State_Abbr", "Year", election_id, election_date, county_fips_2022, county_name, 'domestic_mail', issuance_regime, source_granularity, source_dataset_id, ballots,
-       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, mail_channel = 'drop box', mail_channel = 'uocava_mail', NULL, NULL, NULL
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, mail_channel = 'drop box', mail_channel = 'uocava_mail', NULL, NULL, NULL
 FROM nevada_ballots
 WHERE mail_channel = 'drop box' OR (mail_channel = 'uocava_mail' AND is_returned)
 UNION ALL
 SELECT "State_Abbr", "Year", concat("Year", '_general'), CAST(election_day("Year") AS VARCHAR), county_fips_2022, upper(coalesce(county_name, 'STATEWIDE_UNASSIGNED')), mail_channel,
-       'no_excuse_absentee', 'county_admin_aggregate', source_dataset_id, ballots, is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cured, is_substituted,
-       is_counted, is_rejected, is_undeliverable, is_spoiled, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL
+       'no_excuse_absentee', 'county_admin_aggregate', source_dataset_id, ballots, is_requested, is_issued, is_issued AS is_mailed, is_returned, is_flagged, is_cure_pending, is_cured, is_substituted,
+       is_counted, is_rejected, is_undeliverable, is_spoiled, is_cancelled_other, is_outstanding, is_excluded_dropbox, is_excluded_uocava, defect, NULL, NULL
 FROM state_ballots

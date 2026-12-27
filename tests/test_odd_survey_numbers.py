@@ -399,3 +399,25 @@ def test_a_state_counts_its_voters_one_way(offices, in_offices, in_states):
     assert {
         line for line in found(con, "survey_odd_states") if line[0] == "total_without_inactive"
     } == in_states
+
+
+def test_nd_and_sdr_turnout_above_registered_are_allowed():
+    # Double turnout_tot relative to regist_tot so 10 * turnout >= 11 * regist + 200.
+    non_sdr = state(
+        f"UPDATE survey_numbers SET number = (SELECT 2 * number FROM filed WHERE {OFFICE} = 'regist_tot') WHERE {OFFICE} = 'turnout_tot'"
+    )
+    assert ("above_its_limit", "turnout_tot") in found(non_sdr, "survey_odd_offices")
+
+    # Same-day registrants explaining the excess clear the limit.
+    sdr = state(
+        f"UPDATE survey_numbers SET number = (SELECT 2 * number FROM filed WHERE {OFFICE} = 'regist_tot') WHERE {OFFICE} = 'turnout_tot'; "
+        f"INSERT INTO survey_numbers SELECT place, \"Year\", 'sdr_tot', eavs_row_id, number FROM filed WHERE {OFFICE} = 'regist_tot'"
+    )
+    assert ("above_its_limit", "turnout_tot") not in found(sdr, "survey_odd_offices")
+
+    # North Dakota has no voter registration, so turnout_tot > regist_tot is valid.
+    nd = state(
+        f"UPDATE survey_numbers SET number = (SELECT 2 * number FROM filed WHERE {OFFICE} = 'regist_tot') WHERE {OFFICE} = 'turnout_tot'; "
+        "UPDATE survey_numbers SET eavs_row_id = replace(eavs_row_id, '|AL|', '|ND|')"
+    )
+    assert ("above_its_limit", "turnout_tot") not in found(nd, "survey_odd_offices")

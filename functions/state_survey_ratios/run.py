@@ -28,10 +28,10 @@ def without_partial_counts(result, survey):
             continue
         answered = voters.where(survey[name].notna(), 0).groupby([survey[key] for key in KEYS])
         share = answered.sum() / voters.groupby([survey[key] for key in KEYS]).sum()
-        # A state without any count of voters can't be judged.
+        # Fail closed when a state has zero or missing total voters (never treat NaN share as 100%).
         behind = pd.Series(
             pd.MultiIndex.from_frame(result[KEYS]).map(share), index=result.index
-        ).fillna(1)
+        ).fillna(0)
         result[name] = result[name].where(behind >= MIN_ANSWERED)
     return result
 

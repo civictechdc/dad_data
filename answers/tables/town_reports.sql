@@ -34,7 +34,8 @@ WITH maine AS (
     named_struct('measure', 'ma_sec_mail_ballots_mailed', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_mailed END),
     named_struct('measure', 'ma_sec_mail_ballots_returned', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_returned END),
     named_struct('measure', 'ma_sec_mail_ballots_accepted', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_accepted ELSE mail_ballots_cast END),
-    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', CASE WHEN "Year" <> 2020 THEN mail_ballots_rejected ELSE mail_ballots_returned - mail_ballots_accepted END))
+    -- 2020 reports rejected mail ballots directly; returned minus accepted is distorted by early in-person ballots.
+    named_struct('measure', 'ma_sec_mail_ballots_rejected', 'value', mail_ballots_rejected))
   FROM ma_turnout
   UNION ALL
   -- Wisconsin reports in odd years for the election the year after.
@@ -50,7 +51,7 @@ WITH maine AS (
   UNION ALL
   SELECT "Year", 'ME', NULL, NULL, municipality, NULL, make_array(
     named_struct('measure', 'me_absentee_ballots_accepted', 'value', CASE WHEN status IN ('ACT', 'ACU', 'ACH') THEN coalesce(ballots, 0.0) ELSE 0.0 END),
-    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN status IN ('REJ', 'RNC') THEN coalesce(ballots, 0.0) ELSE 0.0 END))
+    named_struct('measure', 'me_absentee_ballots_rejected', 'value', CASE WHEN status = 'REJ' THEN coalesce(ballots, 0.0) ELSE 0.0 END))
   FROM maine
   UNION ALL
   -- Wisconsin's names start with the county, as in ADAMS | CITY OF WISCONSIN DELLS.
