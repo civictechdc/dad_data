@@ -474,6 +474,34 @@ def _is_cvr_manifest_or_config_member(member_name: str) -> bool:
     )
 
 
+_NON_CVR_SUMMARY_NAME_MARKERS: tuple[str, ...] = (
+    "canvass results",
+    "cumulative results",
+    "precinct results",
+    "detailed vote totals",
+    "summary report",
+    "statement of votes",
+)
+_NON_CVR_SUMMARY_MEMBER_EXTS: tuple[str, ...] = (
+    ".csv",
+    ".tsv",
+    ".xlsx",
+    ".xls",
+)
+
+
+def _is_non_cvr_summary_member(member_name: str) -> bool:
+    """Return True for election-summary tabular/spreadsheet members lacking CVR markers."""
+    base = _member_basename_lower(member_name)
+    base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
+    if not base_no_comp.endswith(_NON_CVR_SUMMARY_MEMBER_EXTS):
+        return False
+    if "cvr" in base_no_comp or "cast vote" in base_no_comp:
+        return False
+    norm_name = re.sub(r"[_\-\s]+", " ", base_no_comp)
+    return any(m in norm_name for m in _NON_CVR_SUMMARY_NAME_MARKERS)
+
+
 def is_macos_junk_member(member_name: str) -> bool:
     """Return True for archive directories, ``__MACOSX/`` forks, and AppleDouble ``._*`` files."""
     if not member_name or member_name.endswith("/"):
@@ -1356,7 +1384,7 @@ def parse_cvr_zip(
                     continue
                 base = _member_basename_lower(name)
                 base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-                if _is_cvr_manifest_or_config_member(name):
+                if _is_cvr_manifest_or_config_member(name) or _is_non_cvr_summary_member(name):
                     continue
                 if any(
                     base_no_comp.endswith(skip_ext)
@@ -1618,7 +1646,9 @@ def parse_rcv_tar_xz(
                 continue
 
             base_no_comp = re.sub(r"\.(?:gz|bz2)$", "", base)
-            if _is_cvr_manifest_or_config_member(member.name):
+            if _is_cvr_manifest_or_config_member(member.name) or _is_non_cvr_summary_member(
+                member.name
+            ):
                 continue
             if any(base_no_comp.endswith(ext) for ext in PREFLIB_EXTS):
                 fh = tf.extractfile(member)

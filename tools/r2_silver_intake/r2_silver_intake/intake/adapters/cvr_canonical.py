@@ -2439,6 +2439,12 @@ _FIXED_WIDTH_HEADER_GUARD_TOKENS = _SUMMARY_BALLOT_ID_TOKENS | frozenset(
 )
 
 
+_SSRS_LAYOUT_HEADER_RE = re.compile(
+    r"^(?:textbox\d+$|votingtypename\d+$|id\d+__votes)",
+    re.IGNORECASE,
+)
+
+
 def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
     """Detect non-CVR summary, ENR, GEMS precinct tally, adjudication log, and RLA sheets."""
     if not rows:
@@ -2592,6 +2598,14 @@ def is_non_cvr_summary_or_log_rows(rows: Sequence[Sequence[str]]) -> bool:
                 {"countynumber", "precinctname"} <= norm_set
                 and bool(norm_set & _COOKE_PCT_HEADER_TOKENS)
             )
+        ):
+            return True
+        # 17. SSRS / Hart election-summary report headers (e.g., Titus TX reports)
+        raw_hdr_lows = [_normalize_cell_ws(c).lower() for c in r if _normalize_cell_ws(c)]
+        if any(_SSRS_LAYOUT_HEADER_RE.match(tok) for tok in raw_hdr_lows):
+            return True
+        if not has_ballot_id and bool(
+            norm_set & {"precinctreporting", "choicepartynames", "totalundervotes"}
         ):
             return True
 

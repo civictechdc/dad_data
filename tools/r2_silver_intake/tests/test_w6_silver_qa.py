@@ -1914,3 +1914,97 @@ def test_parse_clarity_detail_xls_spreadsheetml_merge_across_and_blank_col0() ->
     sen = df[df["contest_name"] == "Senator"]
     assert int(sen.loc[sen["choice_name"] == "Alice", "votes"].sum()) == 30
     assert int(sen.loc[sen["choice_name"] == "Bob", "votes"].sum()) == 12
+
+
+def test_cvr_summary_filename_and_ssrs_header_guards(tmp_path: Path) -> None:
+    import zipfile
+
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _parse_private_cvr_zip
+    from r2_silver_intake.intake.adapters.archive_unpacker import (
+        _is_non_cvr_summary_member,
+        parse_cvr_zip,
+    )
+    from r2_silver_intake.intake.adapters.cvr_canonical import is_non_cvr_summary_or_log_csv
+
+    # (a) Filename guard catches summary reports (incl. compressed) but spares CVR-named files.
+    assert _is_non_cvr_summary_member("Canvass Results-11-17-2020.csv")
+    assert _is_non_cvr_summary_member("reports/Cumulative Results-7-30-2020.xlsx")
+    assert _is_non_cvr_summary_member("Detailed vote totals-5-14-2021.CSV.gz")
+    assert _is_non_cvr_summary_member("Precinct_Results_2020.csv")
+    assert not _is_non_cvr_summary_member("Precinct_Results_CVR_2020.csv")
+    assert not _is_non_cvr_summary_member("Cast Vote Record Export.csv")
+
+    summary_zip = tmp_path / "titus_like_summary.zip"
+    with zipfile.ZipFile(summary_zip, "w") as zf:
+        zf.writestr(
+            "Canvass Results-11-17-2020.csv",
+            "Precinct,Choice,Votes,VotingTypeName3\n1,Alice,80,Early Voting\n",
+        )
+        zf.writestr(
+            "Cumulative Results-7-30-2020.xlsx",
+            b"not-needed-skipped-by-name",
+        )
+        zf.writestr(
+            "export.csv",
+            "tbContestName,Textbox55,VotingTypeName4,ChoiceName,ID1__VotesP\n"
+            "President,Absentee,Early,Alice,50.0%\n",
+        )
+    for got in (
+        parse_cvr_zip(
+            summary_zip,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/titus_like.zip",
+            source_sha256="f" * 64,
+            state_abbr="TX",
+            county_or_jurisdiction="Titus",
+            cycle=2020,
+            source_trust="unverified_third_party_mirror",
+        ),
+        _parse_private_cvr_zip(
+            summary_zip,
+            source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/titus_like.zip",
+            source_sha256="f" * 64,
+            state_abbr="TX",
+            cycle=2020,
+            source_trust="unverified_third_party_mirror",
+            tmp_root=tmp_path / "work",
+        ),
+    ):
+        assert got.empty
+        assert list(got.columns) == list(CVR_CANONICAL_COLUMNS)
+
+    # (b) Header-level SSRS / summary tokens block generic filenames even without ballot IDs.
+    assert is_non_cvr_summary_or_log_csv(
+        ["tbContestName,Textbox55,VotingTypeName4,ChoiceName,ID1__VotesP\n", "Pres,a,b,Alice,1\n"]
+    )
+    assert is_non_cvr_summary_or_log_csv(
+        [
+            "#FormatVersion 1\n",
+            "#Precinct,Precinct ID,Precinct Reporting,Choice Name,Total Undervotes\n",
+            "1,1,Partially Reporting,Alice,0\n",
+        ]
+    )
+    assert is_non_cvr_summary_or_log_csv(
+        ["Contest,ChoiceName,ChoicePartyNames,Votes\n", "Pres,Alice,DEM,10\n"]
+    )
+
+    # (c) Positive control: legitimate ES&S flat CVR CSV still parses cleanly.
+    ess_zip = tmp_path / "ess_real_cvr.zip"
+    with zipfile.ZipFile(ess_zip, "w") as zf:
+        zf.writestr(
+            "Cast Vote Record Export.csv",
+            "Cast Vote Record,Precinct,Ballot Style,President\n"
+            "1,Precinct 1,Style A,Alice\n"
+            "2,Precinct 1,Style A,Bob\n",
+        )
+    ess_df = parse_cvr_zip(
+        ess_zip,
+        source_r2_key="raw/fetched-tier-bc/votedatabase_cvr_mirror/tx/ess_real_cvr.zip",
+        source_sha256="1" * 64,
+        state_abbr="TX",
+        county_or_jurisdiction="Example",
+        cycle=2020,
+        source_trust="unverified_third_party_mirror",
+    )
+    assert not ess_df.empty
+    assert int(ess_df["votes"].sum()) == 2
+    assert set(ess_df["selection_name"]) == {"Alice", "Bob"}
