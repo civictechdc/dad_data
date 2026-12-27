@@ -130,6 +130,7 @@
     {"name": "al_voters_by_race", "contractId": "urn:dad-data:contract:al_voters_by_race", "version": "1.0.0"},
     {"name": "ca_registration", "contractId": "urn:dad-data:contract:ca_registration", "version": "1.0.0"},
     {"name": "co_registration", "contractId": "urn:dad-data:contract:co_registration", "version": "1.0.0"},
+    {"name": "ct_statement_of_vote", "contractId": "urn:dad-data:contract:ct_statement_of_vote", "version": "1.0.0"},
     {"name": "al_turnout_by_race", "contractId": "urn:dad-data:contract:al_turnout_by_race", "version": "1.0.0"},
     {"name": "fec_president_2024", "contractId": "urn:dad-data:contract:fec_president_2024", "version": "1.0.0"},
     {"name": "fec_congress_2022", "contractId": "urn:dad-data:contract:fec_congress_2022", "version": "1.0.0"},

@@ -1,0 +1,580 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ct_statement_of_vote",
+  "version": "1.0.0",
+  "name": "Connecticut voters, ballots and absentee ballots by town, 2010 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "Active voters, people who voted and absentee ballots in each Connecticut town, from the state's official book of each November election, the Statement of Vote.",
+    "limitations": "Covers 2010, 2012, 2014, 2020, 2022 and 2024. The books of 2004, 2006, 2008 and 2018 are pictures of pages without text, and the book of 2016 has no such table. The book of 2020 leaves out New Canaan and North Branford. The books hold a few mistakes of their own: in 2022 Bethlehem, Deep River and Salisbury have wrong numbers of people who voted."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://portal.ct.gov/sots/election-services/statement-of-vote-pdfs/general-elections-statement-of-vote-1922"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/2010sovpdf.pdf?rev=3495059e5c27427faa908e102f7f1348&hash=1D6406E85ED073E16A6DEE6113A1FC2E",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              260,
+              264
+            ],
+            "columns": {
+              "town": [
+                0,
+                140
+              ],
+              "names_on_list": [
+                140,
+                200
+              ],
+              "voted": [
+                200,
+                290
+              ],
+              "share": [
+                290,
+                355
+              ],
+              "mail_received": [
+                355,
+                430
+              ],
+              "mail_rejected": [
+                430,
+                497
+              ],
+              "mail_counted": [
+                497,
+                570
+              ]
+            },
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/2012statementofvotebookpdf.pdf?rev=0d9de0974e144408a2c9df9e491f0e40&hash=248B5D1045C17789BB458F4861A5C327",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              163,
+              167
+            ],
+            "columns": {
+              "town": [
+                0,
+                140
+              ],
+              "names_on_list": [
+                140,
+                200
+              ],
+              "voted": [
+                200,
+                290
+              ],
+              "share": [
+                290,
+                355
+              ],
+              "mail_received": [
+                355,
+                430
+              ],
+              "mail_rejected": [
+                430,
+                497
+              ],
+              "mail_counted": [
+                497,
+                570
+              ]
+            },
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2014",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/2014sovpdf.pdf?rev=239bfc456f774ae8b8f589d8f9d95335&hash=594B6B74A22E2B8C02FD88B46FD36209",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              251,
+              255
+            ],
+            "columns": {
+              "town": [
+                0,
+                205
+              ],
+              "names_on_list": [
+                205,
+                250
+              ],
+              "voted": [
+                250,
+                320
+              ],
+              "share": [
+                320,
+                380
+              ],
+              "mail_received": [
+                380,
+                445
+              ],
+              "mail_rejected": [
+                445,
+                500
+              ],
+              "mail_counted": [
+                500,
+                565
+              ]
+            },
+            "add": {
+              "year": 2014
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/2020-sov.pdf?rev=9c36d3e7edc540c098a4340a591050d1&hash=ECC69F0C09E2EA6BE7D4D9D129B8503B",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              105,
+              111
+            ],
+            "turned": true,
+            "columns": {
+              "town": [
+                20,
+                130
+              ],
+              "names_on_list": [
+                130,
+                188
+              ],
+              "voted": [
+                188,
+                243
+              ],
+              "share": [
+                243,
+                318
+              ],
+              "mail_received": [
+                318,
+                383
+              ],
+              "mail_rejected": [
+                383,
+                442
+              ],
+              "mail_counted": [
+                442,
+                517
+              ],
+              "same_day_received": [
+                517,
+                581
+              ],
+              "same_day_rejected": [
+                581,
+                658
+              ],
+              "same_day_counted": [
+                658,
+                722
+              ]
+            },
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2022",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/sov_2022.pdf?rev=bd44699d83014c248e5fc0fdd9f7b607&hash=1E619763C6230F03883B2126377E9D9C",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              114,
+              122
+            ],
+            "columns": {
+              "town": [
+                0,
+                130
+              ],
+              "names_on_list": [
+                130,
+                190
+              ],
+              "voted": [
+                190,
+                275
+              ],
+              "share": [
+                275,
+                355
+              ],
+              "mail_received": [
+                355,
+                440
+              ],
+              "mail_rejected": [
+                440,
+                507
+              ],
+              "mail_counted": [
+                507,
+                587
+              ],
+              "same_day_received": [
+                587,
+                651
+              ],
+              "same_day_rejected": [
+                651,
+                710
+              ],
+              "same_day_counted": [
+                710,
+                780
+              ]
+            },
+            "add": {
+              "year": 2022
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2024",
+      "type": "api",
+      "location": "https://portal.ct.gov/-/media/sots/electionservices/statementofvote_pdfs/2024_statement_of_vote.pdf?rev=65d3101748fe4a4788e746a1cb651968&hash=C90841418D8BB4517705495F605CFD73",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "pdf",
+            "page": [
+              157,
+              162
+            ],
+            "columns": {
+              "town": [
+                0,
+                150
+              ],
+              "names_on_list": [
+                150,
+                190
+              ],
+              "voted": [
+                190,
+                245
+              ],
+              "share": [
+                245,
+                300
+              ],
+              "mail_received": [
+                300,
+                350
+              ],
+              "mail_rejected": [
+                350,
+                392
+              ],
+              "mail_counted": [
+                392,
+                435
+              ],
+              "early_received": [
+                435,
+                480
+              ],
+              "early_rejected": [
+                480,
+                532
+              ],
+              "early_counted": [
+                532,
+                580
+              ],
+              "same_day_received": [
+                580,
+                625
+              ],
+              "same_day_rejected": [
+                625,
+                670
+              ],
+              "same_day_counted": [
+                670,
+                710
+              ]
+            },
+            "add": {
+              "year": 2024
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "ct_statement_of_vote",
+      "name": "ct_statement_of_vote",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "ct_town_name": {
+                "name": "replace(upper(regexp_replace(raw.town, ' (CD [0-9]|[(][0-9][a-z]+ CD[)])$', '')), 'MILLFORD', 'MILFORD')"
+              }
+            },
+            "where": "raw.share IS NOT NULL AND ct_town.town_name IS NOT NULL",
+            "group": true
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_town",
+          "description": "Each book lists all 169 towns. The book of 2020 leaves out New Canaan and North Branford.",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\" FROM ${object} GROUP BY \"Year\" HAVING count(DISTINCT town_fips_2020) <> CASE \"Year\" WHEN 2020 THEN 167 ELSE 169 END) AS wrong_rows",
+          "mustBe": 0,
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "fits_the_books_total",
+          "description": "The towns add up to the statewide total that the book prints.",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT town.\"Year\" FROM ${object} town JOIN (VALUES (2010, 2024924, 1163320, 65680), (2012, 2112159, 1560640, 148745), (2014, 1972385, 1096556, 54939), (2020, 2309907, 1839714, 657523), (2022, 2252216, 1297811, 151324), (2024, 2348545, 1788954, 118362)) AS book (year, active, cast_total, mail) ON book.year = town.\"Year\" GROUP BY town.\"Year\", book.active, book.cast_total, book.mail HAVING sum(town.active_voters) <> book.active OR sum(town.ballots_cast) <> book.cast_total OR sum(town.mail_ballots_counted) <> book.mail) AS wrong_rows",
+          "mustBe": 0,
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        },
+        {
+          "id": "no_more_ballots_than_voters",
+          "description": "No town counted more ballots than it has names on the voter list.",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT * FROM ${object} WHERE ballots_cast > active_voters) AS wrong_rows",
+          "mustBe": 0,
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1
+        },
+        {
+          "name": "town_fips_2020",
+          "logicalType": "string",
+          "logicalTypeOptions": {
+            "pattern": "^09[0-9]{8}$"
+          },
+          "physicalType": "Utf8",
+          "description": "The town's ten-digit Census code before 2022, which the federal survey uses too.",
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2,
+          "transformLogic": "ct_town.town_fips_2020"
+        },
+        {
+          "name": "town_name",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "The town, in capitals, without the word town.",
+          "required": true,
+          "transformLogic": "ct_town.town_name"
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "transformLogic": "ct_town.county_fips_2022"
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true,
+          "transformLogic": "'CT'"
+        },
+        {
+          "name": "active_voters",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Names on the official check list, which are the active voters.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.names_on_list))"
+        },
+        {
+          "name": "ballots_cast",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "People checked as having voted.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.voted))"
+        },
+        {
+          "name": "mail_ballots_received",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Absentee ballots that the town clerk got back.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.mail_received))"
+        },
+        {
+          "name": "mail_ballots_rejected",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Absentee ballots that weren't counted.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.mail_rejected))"
+        },
+        {
+          "name": "mail_ballots_counted",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Absentee ballots that were counted.",
+          "required": true,
+          "transformLogic": "sum(whole(raw.mail_counted))"
+        },
+        {
+          "name": "early_ballots_counted",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Ballots counted from voters who voted early in person, which began in 2024.",
+          "transformLogic": "sum(whole(raw.early_counted))"
+        },
+        {
+          "name": "same_day_ballots_counted",
+          "logicalType": "integer",
+          "logicalTypeOptions": {
+            "minimum": 0
+          },
+          "physicalType": "Int64",
+          "description": "Ballots counted from voters who registered on Election Day. From 2020 on.",
+          "transformLogic": "sum(whole(raw.same_day_counted))"
+        }
+      ]
+    }
+  ]
+}

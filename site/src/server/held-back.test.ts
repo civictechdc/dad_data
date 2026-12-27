@@ -112,10 +112,10 @@ test('Ballot counts that cannot be right are left out, and the numbers next to t
 });
 
 test('A place with two errors in one year leaves out both numbers', async () => {
-  const region = await getCountyDetail('09110', 2024);
-  assert.equal(region?.registeredVoters, null);
-  assert.equal(region!.turnoutTotal, null);
-  assert.match(region!.heldBack!.note, /registered voters.*ballots cast/);
+  const county = await getCountyDetail('50001', 2008);
+  assert.equal(county?.registeredVoters, null);
+  assert.equal(county!.turnoutTotal, null);
+  assert.match(county!.heldBack!.note, /registered voters.*ballots cast/);
 });
 
 test('No county ballot count is left that is far from the same kind of election on both sides', async () => {

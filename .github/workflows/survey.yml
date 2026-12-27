@@ -16,6 +16,7 @@ on:
       - sources/midterm_votes.*
       - sources/ca_registration.json
       - sources/co_registration.json
+      - sources/ct_statement_of_vote.json
       - .github/workflows/survey.yml
       - .github/actions/docspec/action.yml
 permissions:

@@ -770,6 +770,10 @@ TRADED_POLLING = f"""{MORE_QUESTIONS}; INSERT INTO survey_numbers SELECT eavs_ro
     WHERE question = 'regist_tot';
   CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers;
   {TRADED} AND regexp_like(survey_numbers.question, '^p')"""
+# This section has only two questions, and voters alone prove the trade.
+TRADED_VOTERS = f"""INSERT INTO survey_numbers SELECT eavs_row_id, 'regist_actv', survey_year, place, by_code, round(number * 0.9) FROM as_filed WHERE question = 'regist_tot';
+  CREATE OR REPLACE TABLE as_filed AS SELECT * FROM survey_numbers;
+  {MORE_QUESTIONS}; {TRADED} AND survey_numbers.question LIKE 'regist_%'"""
 MIXED = """UPDATE survey_numbers SET number = other.number FROM as_filed other
   WHERE other.question = survey_numbers.question AND other.survey_year = 2012 AND survey_numbers.survey_year = 2012
     AND survey_numbers.question = 'scanner_num' AND other.place = survey_numbers.by_code - 1"""
@@ -784,11 +788,21 @@ def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
     # The numbers that office 10 usually has are now two rows up.
     assert slip[:5] == (2012, "AL", "turnout_tot", "name", -2)
 
-    [trade] = wrong_rows(numbers_of_a_state(TRADED), "survey_traded_rows")
-    assert sorted(row.split("|")[3] for row in trade[:2]) == ["OFFICE 04", "OFFICE 07"]
-    assert trade[2:4] == ("all", len(QUESTIONS))
+    trades = wrong_rows(numbers_of_a_state(TRADED), "survey_traded_rows")
+    assert {tuple(sorted(row.split("|")[3] for row in trade[:2])) for trade in trades} == {
+        ("OFFICE 04", "OFFICE 07")
+    }
+    assert {trade[2]: trade[3] for trade in trades} == {
+        "all": len(QUESTIONS),
+        "regist": 1,
+        "turnout": 1,
+    }
 
-    for change, section in ((TRADED_NOTICES, "confnotc"), (TRADED_POLLING, "polling")):
+    for change, section in (
+        (TRADED_NOTICES, "confnotc"),
+        (TRADED_POLLING, "polling"),
+        (TRADED_VOTERS, "regist"),
+    ):
         con = numbers_of_a_state(change)
         assert {row[2] for row in wrong_rows(con, "survey_traded_rows")} == {section}
 
@@ -978,6 +992,16 @@ def test_a_state_total_in_the_evidence_is_the_sum_of_the_filed_numbers(total, fo
             ["BIBB"],
             [],
         ),
+        # A town gave its voter list as ballots.
+        (
+            """INSERT INTO survey_numbers VALUES ('2020|CT|0901513810|CHAPLIN TOWN|1', 'turnout_tot', 1561);
+            INSERT INTO ct_statement_of_vote ("State_Abbr", "Year", county_fips_2022, town_fips_2020, ballots_cast)
+              VALUES ('CT', 2020, '09150', '0901513810', 1264)""",
+            None,
+            None,
+            ["CHAPLIN TOWN"],
+            [],
+        ),
         # The state's own file confirms the number that we marked.
         ("SELECT 1", "BIBB", None, [], ["BIBB"]),
     ],
@@ -999,9 +1023,10 @@ def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, 
         "co_registration",
         "nj_turnout_county",
         "wa_ballot_reconciliation",
+        "ct_statement_of_vote",
     ):
-        con.execute(f"""CREATE TABLE {table} ("State_Abbr" VARCHAR, "Year" BIGINT, county_fips_2022 VARCHAR, election_type VARCHAR,
-          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT)""")
+        con.execute(f"""CREATE TABLE {table} ("State_Abbr" VARCHAR, "Year" BIGINT, county_fips_2022 VARCHAR, town_fips_2020 VARCHAR, election_type VARCHAR,
+          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT, mail_ballots_counted BIGINT)""")
     con.execute(change)
     con.execute(
         "CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE $1 IS NULL OR eavs_row_id NOT LIKE '%|' || $1 || '|%'",

@@ -405,10 +405,24 @@ def read_fixed(content: bytes, read: dict) -> pa.Table:
     )
 
 
+def turned_words(page: pdfplumber.page.Page) -> list[dict]:
+    """The words of a page whose lines run upwards, placed as they are after a quarter turn."""
+    return [
+        {
+            "text": word["text"],
+            "x0": page.height - word["bottom"],
+            "x1": page.height - word["top"],
+            "top": word["x0"],
+        }
+        for word in page.extract_words(char_dir_rotated="btt")
+    ]
+
+
 def read_pdf(content: bytes, read: dict) -> pa.Table:
     """A table on one `page`, from the first to the last of two, or on `"all"`.
 
-    `columns` gives each column's left and right side, in points.
+    `columns` gives each column's left and right side, in points. `turned` is for a page whose lines
+    run upwards: turned a quarter, it reads like any other page.
 
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
@@ -417,7 +431,9 @@ def read_pdf(content: bytes, read: dict) -> pa.Table:
     with pdfplumber.open(io.BytesIO(content)) as book:
         first, last = page if isinstance(page, list) else (page, page)
         pages = book.pages if page == "all" else book.pages[first - 1 : last]
-        words = [page.extract_words() for page in pages]
+        words = [
+            turned_words(page) if read.get("turned") else page.extract_words() for page in pages
+        ]
     rows = []
     for found in words:
         top = None

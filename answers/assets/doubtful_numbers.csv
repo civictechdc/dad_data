@@ -462,3 +462,5 @@ eavs_row_id,Year,State_Abbr,FIPSCode,question,number,unusual
 2016|CO|0809300000|PARK COUNTY|1,2016,CO,0809300000,regist_tot,15339,"The county reported 15,339 registered voters. Colorado's own count of December 1, 2016 has 14,399. In seven other surveys the two were within 2% of each other."
 2016|CO|0809300000|PARK COUNTY|1,2016,CO,0809300000,regist_actv,13416,"The county reported 13,416 active voters. Colorado's own count of December 1, 2016 has 12,425."
 2020|NJ|3403900000|UNION COUNTY|1,2020,NJ,3403900000,regist_tot,342293,"The county reported 342,293 registered voters. New Jersey's own turnout report has 372,854. In 2022 and 2024 the two were within 2% of each other."
+2014|CT|0901156270|NORWICH TOWN|1,2014,CT,0901156270,regist_actv,15456,"The town reported 15,456 active voters. Connecticut's official book of the election has 19,546. In 2012 and 2016 the town had 20,245 and 18,613."
+2024|CT|0901344910|MANSFIELD TOWN|1,2024,CT,0901344910,regist_actv,9347,"The town reported 9,347 active voters, fewer than its 9,393 ballots. Connecticut's official book of the election has 14,236. In this university town 2,522 people registered on Election Day."
