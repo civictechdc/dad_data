@@ -830,6 +830,7 @@ def publish(storage: Any, folder: Path, output: Path, carried: Iterable[Path] = 
         record = folder / FINISHED
         made = json.loads(record.read_text()) if record.exists() else {}
         read = made.pop("read", {})
+        made.pop("built", None)
         if made != finished(tables):
             sys.exit(
                 "Nothing was published. These tables aren't from a finished build of this version. "

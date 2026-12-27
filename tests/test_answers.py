@@ -77,6 +77,26 @@ def test_the_checksum_of_the_survey_file_is_kept(tmp_path) -> None:
     }
 
 
+def test_files_read_separates_local_built_inputs(tmp_path) -> None:
+    built_dir = tmp_path / "out" / "data"
+    built_dir.mkdir(parents=True)
+    local_built = built_dir / "openfema_disasters.parquet"
+    local_built.write_bytes(b"built")
+    external = tmp_path / "cleaned" / "timeseries.parquet"
+    external.parent.mkdir(parents=True)
+    external.write_bytes(b"live")
+    inputs = [
+        {"name": "fema_declarations_file_0", "path": str(local_built)},
+        {"name": "timeseries_file_0", "path": str(external)},
+    ]
+    assert answers.files_read({"inputs": inputs}, built_dir=built_dir) == {
+        "timeseries.parquet": sha256(b"live").hexdigest(),
+    }
+    assert answers.files_built({"inputs": inputs}, built_dir=built_dir) == {
+        "openfema_disasters.parquet": sha256(b"built").hexdigest(),
+    }
+
+
 def test_clean_county_rejects_short_codes_without_state_prefix() -> None:
     con = duckdb.connect()
     expr = answers.clean("v", "county", pa.string())

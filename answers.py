@@ -639,14 +639,7 @@ def finished(folder: Path) -> dict:
     return {"recipe": recipe(), "tables": tables}
 
 
-def files_read(planned: dict) -> dict[str, str]:
-    """The checksum of every non-asset input Parquet file read by the build."""
-    non_asset = {name for name, source in SOURCES.items() if "asset" not in source}
-    paths: list[Path] = []
-    for table in planned["inputs"]:
-        match = re.fullmatch(r"(.+)_file_\d+", table["name"])
-        if match and match.group(1) in non_asset:
-            paths.append(Path(table["path"]))
+def _hash_input_paths(paths: list[Path]) -> dict[str, str]:
     counts = Counter(path.name for path in paths)
     return {
         (f"{path.parent.name}/{path.name}" if counts[path.name] > 1 else path.name): _file_sha256(
@@ -654,6 +647,38 @@ def files_read(planned: dict) -> dict[str, str]:
         )
         for path in paths
     }
+
+
+def _non_asset_input_paths(planned: dict) -> list[Path]:
+    non_asset = {name for name, source in SOURCES.items() if "asset" not in source}
+    paths: list[Path] = []
+    for table in planned["inputs"]:
+        match = re.fullmatch(r"(.+)_file_\d+", table["name"])
+        if match and match.group(1) in non_asset:
+            paths.append(Path(table["path"]))
+    return paths
+
+
+def files_read(planned: dict, *, built_dir: Path | None = None) -> dict[str, str]:
+    """The checksum of every non-asset input Parquet file read from outside `built_dir`."""
+    resolved_built = built_dir.resolve() if built_dir is not None else None
+    paths = [
+        path
+        for path in _non_asset_input_paths(planned)
+        if resolved_built is None or not path.resolve().is_relative_to(resolved_built)
+    ]
+    return _hash_input_paths(paths)
+
+
+def files_built(planned: dict, *, built_dir: Path) -> dict[str, str]:
+    """The checksum of every non-asset input Parquet file built locally in `built_dir`."""
+    resolved_built = built_dir.resolve()
+    paths = [
+        path
+        for path in _non_asset_input_paths(planned)
+        if path.resolve().is_relative_to(resolved_built)
+    ]
+    return _hash_input_paths(paths)
 
 
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:
@@ -760,7 +785,12 @@ def main() -> None:
         if not args.allow_missing:
             sys.exit("Correct each one, or give the reason in answers/checked_answers.csv.")
     if not args.allow_missing:
-        made = finished(folder) | {"recipe": made_by, "read": files_read(planned)}
+        built_dir = OUT / "data"
+        made = finished(folder) | {
+            "recipe": made_by,
+            "read": files_read(planned, built_dir=built_dir),
+            "built": files_built(planned, built_dir=built_dir),
+        }
         record.write_text(json.dumps(made, indent=1))
 
 
