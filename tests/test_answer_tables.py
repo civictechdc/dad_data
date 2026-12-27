@@ -589,13 +589,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
     # In 2020 all gave 0 forms from the motor vehicle office, but as many automatic ones, and 0 forms in person.
     # In 2014 all gave 0 notices, which our tables read as no answer.
-    # Half of the active voters vote. Office 12 gave its ballots as active voters in 2008. In 2018 every office did, as if voters could register at the polls.
+    # Half of the active voters vote. In 2008 office 12 gave its ballots as active voters, and office 11 its active voters as ballots. In 2018 every office did, as if voters could register at the polls.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
           'office ' || o AS "FIPSCode", 'Office ' || o AS "Jurisdiction_Name",
           CASE WHEN (o, y) = (1, 2012) THEN 50000
                WHEN (o, y) = (2, 2014) THEN 3
+               WHEN (o, y) = (11, 2008) THEN 2022
                WHEN y = 2016 AND o IN (3, 4, 5) THEN 10000
                ELSE 1000 + o END AS turnout_tot,
           CASE WHEN o IN (6, 7) AND y = 2020 THEN 0 ELSE 500 + o END AS turnout_mail,
@@ -694,6 +695,18 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "far_from_state_count",
             f"The office reported 601 {washington} 1,202 for the county.",
         ),
+        (
+            "office|11-2008|turnout_tot",
+            2022,
+            None,
+            None,
+            "active_voters_near_ballots",
+            (
+                "The office gave the same number, 2,022, for active voters and for ballots cast. "
+                "In its 2 other elections for president it was 50. "
+                "Its ballots differ more from those elections than its active voters."
+            ),
+        ),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
         lone_zero("11-2020", 2016, 2018, 2020),
         (
@@ -704,7 +717,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "active_voters_near_ballots",
             (
                 "The office gave the same number, 1,012, for active voters and for ballots cast. "
-                "In its 2 other elections for president it was 50."
+                "In its 2 other elections for president it was 50. "
+                "Its active voters differ more from those elections than its ballots."
             ),
         ),
         lone_zero("12-2010", 2008, 2012, 2010),
