@@ -15,6 +15,7 @@ import duckdb
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from helpers import (
     apply_arrow_schema,
@@ -479,9 +480,20 @@ def test_nc_k11_test_file_has_zero_em_en_dashes_and_zero_host_paths() -> None:
     assert Path.home().as_posix() not in text
 
 
-def test_rebuild_nc_aggregates_from_panel_synthetic(tmp_path: Path) -> None:
+def test_rebuild_nc_aggregates_from_panel_synthetic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verify rebuild_nc_aggregates_from_panel end-to-end on synthetic panel rows."""
     nc_mod = _load_nc_mod()
+    real_disk_usage = shutil.disk_usage
+    min_test_free = 25 * 1024**3
+
+    def _disk_usage_with_headroom(path: Path | str) -> Any:
+        usage = real_disk_usage(path)
+        return usage._replace(free=max(usage.free, min_test_free))
+
+    # Avoid failing on standard ubuntu-latest CI runners with <20 GiB free on /tmp.
+    monkeypatch.setattr(shutil, "disk_usage", _disk_usage_with_headroom)
     panel_dir = tmp_path / "panel"
     out_dir = tmp_path / "out"
     panel_dir.mkdir()
