@@ -195,7 +195,9 @@ test('All 14 highlighted datasets belong to curated themes and buildDataLibrary 
 
   // Unfiltered renders every catalog table, curated collections, DDK/Parquet/multi-file links, and critical caveats
   const allHtml = renderAt(<DataLibraryPage initialData={lib} />, '/data', '/data');
+  assert.equal((allHtml.match(/data-table-card="/g) ?? []).length, catalog.datasets.length);
   for (const ds of catalog.datasets) {
+    assert.ok(allHtml.includes(`data-table-card="${ds.alias}"`), `missing data-table-card for ${ds.alias}`);
     assert.ok(allHtml.includes(`/data/${ds.alias}`), `missing ${ds.alias}`);
     assert.ok(allHtml.includes(ds.alias), `missing alias ${ds.alias}`);
   }

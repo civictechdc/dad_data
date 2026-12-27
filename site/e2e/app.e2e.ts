@@ -243,13 +243,23 @@ test('E2E 8: Wait Times, the data library, and Search acronym lookup work end to
 
     // The data library lists every table and narrows by layer
     await page.goto(`${BASE_URL}/data`, { waitUntil: 'domcontentloaded' });
-    const tables = page.locator('main li a[href^="/data/"]');
-    await page.waitForSelector('main li a[href^="/data/"]', { timeout: 15_000 });
+    const tables = page.locator('main li[data-table-card]');
+    await page.waitForSelector('main li[data-table-card]', { timeout: 15_000 });
     const headerMatch = (await page.locator('main header').innerText()).match(/All (\d+) tables/);
     assert.ok(headerMatch, 'Data library header must show total table count');
     const totalTables = Number(headerMatch[1]);
     assert.ok(totalTables >= 90, `Expected at least 90 catalog tables, got ${totalTables}`);
     assert.equal(await tables.count(), totalTables);
+    const firstCard = tables.first();
+    assert.ok(
+      (await firstCard.locator('a[href^="/data/"]').count()) >= 1,
+      'First table card must link to its /data/<alias> detail page',
+    );
+    assert.equal(
+      await firstCard.locator('a[href^="https://ddk.spicygov.ai/dataset?catalog=eavs-clc&dataset="]').count(),
+      1,
+      'First table card must include a DDK viewer link',
+    );
 
     const readyButton = page.getByRole('button', { name: /Ready to use/i });
     const readyMatch = (await readyButton.innerText()).match(/(\d+) tables/);

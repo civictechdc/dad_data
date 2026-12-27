@@ -167,7 +167,7 @@ export function TableCards({ tables, showTopics = false }: { tables: TableSummar
         const { shown, more } = cardWarnings(t.warnings);
         const contextParts = [t.years, t.geography].filter(Boolean);
         return (
-          <li key={t.alias} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-start justify-between gap-x-6 gap-y-2">
+          <li key={t.alias} data-table-card={t.alias} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-start justify-between gap-x-6 gap-y-2">
             <div className="min-w-0 flex-1">
               <Link
                 to={`/data/${t.alias}`}
