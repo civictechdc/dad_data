@@ -193,8 +193,8 @@ export function MethodPage() {
             </li>
             {own && (
               <li>
-                <strong className="text-[var(--ink)]">We could compare only a few states with their own files.</strong>{' '}
-                {`${own.states} publish counts of voters or ballots by county or town, for some of the elections from ${own.first_year} to ${own.last_year}. Of ${n(Number(own.compared))} survey numbers without a mark that we compared with them on ${longDate(own.date)}, ${n(Number(own.fit))} are within 5%, or 10 or fewer apart. We read the other ${n(Number(own.compared) - Number(own.fit))} one by one. For some, the state's file is the wrong one, or it counts differently. For the rest, we can't tell which of the two is wrong. The comparison also proved ${n(Number(own.newly_marked))} more numbers wrong. They have a mark now. It also showed that ${n(Number(own.marks_taken_back))} of our own marks stood on numbers that are right, and we took those off. The offices may have sent the same mistake to both, and other states may do better or worse.`}
+                <strong className="text-[var(--ink)]">We could compare only some states with their own files.</strong>{' '}
+                {`${own.states} publish counts of voters or ballots by county or town, for some of the elections from ${own.first_year} to ${own.last_year}. Of ${n(Number(own.compared))} survey numbers without a mark that we compared with them on ${longDate(own.date)}, ${n(Number(own.fit))} are within 5%, or 10 or fewer apart. We read the other ${n(Number(own.compared) - Number(own.fit))} one by one. For some, the state's file is the wrong one, or it counts differently. For the rest, we can't tell which of the two is wrong. The comparison also led us to mark ${n(Number(own.newly_marked))} more numbers as inconsistent, and to take back ${n(Number(own.marks_taken_back))} of our own marks. The offices may have sent the same mistake to both, and other states may do better or worse.`}
               </li>
             )}
             <li>
