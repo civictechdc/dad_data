@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each pair of offices in one state and year whose numbers fit the other one's earlier and later surveys better than their own. That is what a list looks like where two similar names, such as Hampton and Hampton Falls, were joined the wrong way around.",
-    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. It looks at all of an office's questions together, or at a section of the survey with at least five, and only at offices at most six lines apart in the list by name or by code. Two offices that traded a few questions, or of about the same size, aren't found."
+    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. It looks at all of an office's questions together, or at a section of the survey with at least five, or at one question about voters or ballots, and only at offices at most six lines apart in the list by name or by code. Two offices that traded a few other questions, or of about the same size, aren't found."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
@@ -20,10 +20,10 @@
       "quality": [
         {
           "id": "offices_have_not_traded",
-          "description": "No two offices have numbers that fit each other's other years so much better than their own that it can't be chance, over all questions or in one section.",
+          "description": "No two offices have numbers that fit each other's other years so much better than their own that it can't be chance, over all questions, in one section, or in one question about voters or ballots.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit FROM ${object} WHERE NOT answered AND least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit FROM ${object} WHERE NOT answered AND (by_one_question OR least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END)) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         }
       ],
@@ -34,6 +34,13 @@
         {"name": "questions", "logicalType": "integer", "physicalType": "Int64", "description": "How many questions were compared.", "required": true},
         {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other office's numbers fit this one, over all the questions compared. Chance stays near 0. Over all questions, 3.5 is more than it ever gave. In one section, 5 is: pairs of offices 13 to 18 lines apart, which nobody would mix up, never reached it. For `polling` it is 4: these answers change little, and honest pairs reach 3.4 at most.", "required": true},
         {"name": "other_fit", "logicalType": "number", "physicalType": "Float64", "description": "The same for this office's numbers on the other one's row.", "required": true},
+        {
+          "name": "by_one_question",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "description": "Whether registered voters, active voters or ballots alone prove it: each office's number is four times closer to the other one's usual number than to its own, and the rest of the section fits the trade.",
+          "required": true
+        },
         {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why.", "required": true}
       ]
     }

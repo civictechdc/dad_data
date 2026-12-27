@@ -16,6 +16,7 @@
       "state_code": {"table": "states", "as": "state", "on": "state.state_fips = {code}"},
       "election_company": {"table": "election_companies", "on": "upper({name}) LIKE election_company.pattern"},
       "ct_town": {"table": "ct_towns", "on": "ct_town.county_fips_2020 = {county} AND ct_town.town_name = {name}"},
+      "ct_town_name": {"table": "ct_towns", "as": "ct_town", "on": "ct_town.town_name = {name}"},
       "court_case": {"table": "election_court_cases", "on": "court_case.docket_number = {docket}"},
       "zip": {"table": "zip_counties", "on": "zip.zip5 = {code}"}
     }
@@ -93,6 +94,9 @@
     "fec-president-2024": {"kind": "dataset", "path": "sources/fec_president_2024.json", "object": "fec_president_2024", "catalogId": "urn:dad-data:dataset:fec_president_2024", "role": "source_record", "origin": "publisher"},
     "al-turnout-by-race": {"kind": "dataset", "path": "sources/al_turnout_by_race.json", "object": "al_turnout_by_race", "catalogId": "urn:dad-data:dataset:al_turnout_by_race", "role": "source_record", "origin": "publisher"},
     "al-voters-by-race": {"kind": "dataset", "path": "sources/al_voters_by_race.json", "object": "al_voters_by_race", "catalogId": "urn:dad-data:dataset:al_voters_by_race", "role": "source_record", "origin": "publisher"},
+    "ca-registration": {"kind": "dataset", "path": "sources/ca_registration.json", "object": "ca_registration", "catalogId": "urn:dad-data:dataset:ca_registration", "role": "source_record", "origin": "publisher"},
+    "co-registration": {"kind": "dataset", "path": "sources/co_registration.json", "object": "co_registration", "catalogId": "urn:dad-data:dataset:co_registration", "role": "source_record", "origin": "publisher"},
+    "ct-statement-of-vote": {"kind": "dataset", "path": "sources/ct_statement_of_vote.json", "object": "ct_statement_of_vote", "catalogId": "urn:dad-data:dataset:ct_statement_of_vote", "role": "source_record", "origin": "publisher"},
     "la-voters-by-race": {"kind": "dataset", "path": "sources/la_voters_by_race.json", "object": "la_voters_by_race", "catalogId": "urn:dad-data:dataset:la_voters_by_race", "role": "source_record", "origin": "publisher"},
     "sc-voters-by-race": {"kind": "dataset", "path": "sources/sc_voters_by_race.json", "object": "sc_voters_by_race", "catalogId": "urn:dad-data:dataset:sc_voters_by_race", "role": "source_record", "origin": "publisher"},
     "wa-ballot-reconciliation": {"kind": "dataset", "path": "sources/wa_ballot_reconciliation.json", "object": "wa_ballot_reconciliation", "catalogId": "urn:dad-data:dataset:wa_ballot_reconciliation", "role": "source_record", "origin": "publisher"},
@@ -142,6 +146,7 @@
     "survey-filed-again": {"kind": "dataset", "path": "sources/survey_filed_again.json", "object": "survey_filed_again", "catalogId": "urn:dad-data:dataset:survey_filed_again", "role": "derived", "origin": "rule"},
     "survey-repeated-answers": {"kind": "dataset", "path": "sources/survey_repeated_answers.json", "object": "survey_repeated_answers", "catalogId": "urn:dad-data:dataset:survey_repeated_answers", "role": "derived", "origin": "rule"},
     "survey-repeated-large-numbers": {"kind": "dataset", "path": "sources/survey_repeated_large_numbers.json", "object": "survey_repeated_large_numbers", "catalogId": "urn:dad-data:dataset:survey_repeated_large_numbers", "role": "derived", "origin": "rule"},
+    "survey-state-files": {"kind": "dataset", "path": "sources/survey_state_files.json", "object": "survey_state_files", "catalogId": "urn:dad-data:dataset:survey_state_files", "role": "derived", "origin": "rule"},
     "survey-confirmed-numbers": {"kind": "dataset", "path": "sources/survey_confirmed_numbers.json", "object": "survey_confirmed_numbers", "catalogId": "urn:dad-data:dataset:survey_confirmed_numbers", "role": "derived", "origin": "rule"},
     "survey-fixed-shares": {"kind": "dataset", "path": "sources/survey_fixed_shares.json", "object": "survey_fixed_shares", "catalogId": "urn:dad-data:dataset:survey_fixed_shares", "role": "derived", "origin": "rule"},
     "survey-low-parts": {"kind": "dataset", "path": "sources/survey_low_parts.json", "object": "survey_low_parts", "catalogId": "urn:dad-data:dataset:survey_low_parts", "role": "derived", "origin": "rule"},

@@ -453,7 +453,7 @@ def test_donor_names_are_never_kept():
         read.raw_table("a", {**how, "columns": ["LastName"]}, content)
 
 
-def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
+def drawn_pdf(*pages: list[tuple[int, int, str]], place: str = "{x} {y} Td") -> bytes:
     """Each page is a list of words and where they stand."""
     kids = " ".join(f"{i} 0 R" for i in range(3, 3 + 2 * len(pages), 2))
     parts = [
@@ -461,7 +461,10 @@ def drawn_pdf(*pages: list[tuple[int, int, str]]) -> bytes:
         f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
     ]
     for words in pages:
-        drawn = " ".join(f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET" for x, y, word in words)
+        drawn = " ".join(
+            f"BT /F1 10 Tf {place.format(x=x, y=y, right=300 - y)} ({word}) Tj ET"
+            for x, y, word in words
+        )
         parts += [
             (
                 f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents {len(parts) + 2} 0 R"
@@ -488,6 +491,14 @@ def test_a_pdf_table_is_read_by_where_its_columns_are():
     assert read.raw_table("a", {**how, "page": [1, 2]}, content).to_pylist() == first + second
     numbered = read.raw_table("a", {**how, "page": [2, 2], "line": True}, content).to_pylist()
     assert numbered == [{"county": "Essex", "votes": "12", "line": "1"}]
+
+
+def test_a_pdf_page_printed_sideways_is_turned():
+    words = [(10, 200, "East"), (40, 200, "Haven"), (120, 200, "5,558"), (10, 180, "Warren")]
+    content = drawn_pdf(words, place="0 1 -1 0 {right} {x} Tm")
+    how = {"format": "pdf", "turned": True, "columns": {"town": [0, 100], "votes": [100, 200]}}
+    rows = [{"town": "East Haven", "votes": "5,558"}, {"town": "Warren", "votes": None}]
+    assert read.raw_table("a", how, content).to_pylist() == rows
 
 
 def test_a_web_page_is_read_by_its_headings():

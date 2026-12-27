@@ -1,0 +1,278 @@
+{
+  "apiVersion": "v3.2.0",
+  "kind": "DataContract",
+  "id": "urn:dad-data:contract:ca_registration",
+  "version": "1.0.0",
+  "name": "California registered voters by county, 2010 to 2024",
+  "status": "active",
+  "description": {
+    "purpose": "How many voters were registered in each California county 15 days before the general elections of 2010, 2012 and 2016 to 2024.",
+    "limitations": "Counts active voters only. The Secretary of State publishes no county file for the general election of 2014."
+  },
+  "authoritativeDefinitions": [
+    {
+      "type": "canonicalUrl",
+      "url": "https://www.sos.ca.gov/elections/voter-registration/voter-registration-statistics"
+    }
+  ],
+  "servers": [
+    {
+      "server": "2010",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/ror-pages/15day-gen-10/county.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "county",
+            "header": [
+              2
+            ],
+            "add": {
+              "year": 2010
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2012",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/ror-pages/15day-general-12/county1.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "Sheet1",
+            "header": [
+              1
+            ],
+            "names": {
+              "1": "county"
+            },
+            "add": {
+              "year": 2012
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2016",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/ror-pages/15day-gen-16/county.xls",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "By County",
+            "header": [
+              1
+            ],
+            "add": {
+              "year": 2016
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2018",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/15day-gen-2018/county.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "By County",
+            "header": [
+              1
+            ],
+            "add": {
+              "year": 2018
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2020",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/15day-gen-2020/county.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "By County",
+            "header": [
+              1
+            ],
+            "add": {
+              "year": 2020
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2022",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/15day-general-2022/county.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "By County",
+            "header": [
+              1
+            ],
+            "add": {
+              "year": 2022
+            }
+          }
+        }
+      ]
+    },
+    {
+      "server": "2024",
+      "type": "api",
+      "location": "https://elections.cdn.sos.ca.gov/ror/15day-gen-2024/county.xlsx",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "read",
+          "value": {
+            "format": "excel",
+            "sheet": "By County",
+            "header": [
+              1
+            ],
+            "add": {
+              "year": 2024
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "schema": [
+    {
+      "id": "ca_registration",
+      "name": "ca_registration",
+      "logicalType": "object",
+      "physicalType": "table",
+      "customProperties": [
+        {
+          "vendor": "ddk",
+          "property": "build",
+          "value": {
+            "join": {
+              "county": {
+                "state": "CA",
+                "name": "raw.county"
+              }
+            },
+            "where": "coalesce(raw.county, '') NOT IN ('', 'Percent', 'State Total')"
+          }
+        }
+      ],
+      "quality": [
+        {
+          "id": "every_county",
+          "description": "Each year must have all 58 counties.",
+          "type": "sql",
+          "query": "SELECT COUNT(*) FROM (SELECT \"Year\", count(DISTINCT county_fips_2022) AS counties FROM ${object} GROUP BY ALL HAVING count(DISTINCT county_fips_2022) <> 58) AS wrong_rows",
+          "mustBe": 0,
+          "customProperties": [
+            {
+              "vendor": "ddk",
+              "property": "wrongRows",
+              "value": {
+                "from": []
+              }
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "Year",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/Year.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 1,
+          "description": "The year of the count."
+        },
+        {
+          "name": "county_fips_2022",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_fips_2022.json"
+            }
+          ],
+          "required": true,
+          "primaryKey": true,
+          "primaryKeyPosition": 2
+        },
+        {
+          "name": "state_fips",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/state_fips.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "State_Abbr",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/State_Abbr.json"
+            }
+          ],
+          "required": true
+        },
+        {
+          "name": "county_name",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/county_name.json"
+            }
+          ]
+        },
+        {
+          "name": "registered_voters",
+          "authoritativeDefinitions": [
+            {
+              "type": "definition",
+              "url": "../shared/registered_voters.json"
+            }
+          ],
+          "required": true,
+          "transformLogic": "whole(coalesce(raw.registered, raw.total_registered))"
+        }
+      ]
+    }
+  ]
+}

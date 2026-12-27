@@ -1,8 +1,8 @@
-import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, reasonsFor, withRatesOfState, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
+import { COUNT_WORDS, erratumAppliesTo, heldBackForCounty, heldBackForOffice, heldBackForTown, isOnPlacePages, listOf, OWN_COUNT, reasonsFor, withRatesOfState, wrongCounts, wrongInState, type HeldBack, type HeldCount, type OfficialCounts } from './held-back.js';
 import { partialNote, showCount, showMetric, whyMissing, workersWorkedOut } from './missing.js';
 import { addUp, filedCounts, isChecked, isRateKey, kindOf, MIN_COVERAGE, MIN_FULL_COVERAGE, noMetric, OFFICE_COLUMNS, POLLING_PLACE_YEARS, RATES, readCounts, whyUnusable, type Metric, type Missing, type Office, type RateKey } from './offices.js';
 import { comparedFiles, loadMoreAnswers, otherAnswers, votesForPresident } from './compared.js';
-import { boxesOfCounty, boxesOfState, boxesOfTown, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
+import { boxesOfCounty, boxesOfState, boxesOfTown, pagesOfOffices, SITE_QUESTIONS, unansweredCounts } from './changed-numbers.js';
 import { notInSummary, tellUnusual, unusualInCounty, unusualInState, unusualInTown } from './unusual-numbers.js';
 import { moveTownsToOwnCounty, ownCode, type MovedTown } from './town-corrections.js';
 import { rulesNoLongerInForce, wasInEric } from './law-status.js';
@@ -45,6 +45,7 @@ import {
   loadErrata,
   loadEricTimeline,
   loadCheckTests,
+  loadStateFiles,
   loadOptionalParquetTable,
   loadParquetTable,
   mockStore,
@@ -592,20 +593,22 @@ function rejectWithTables(office: Office, rates: TableRates | undefined): void {
 
 /** Takes the wrong numbers off a town, and works its rates out from the rest. */
 function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
-  const held = new Set(v.heldBack?.counts);
+  const official = v.heldBack?.official;
+  v.turnoutTotal = official?.ballots ?? v.turnoutTotal;
+  v.mailRej = official?.mail_rejected ?? v.mailRej;
+  const held = wrongCounts(v.heldBack);
   for (const [key, field] of Object.entries(TOWN_RATES) as Array<[keyof typeof TOWN_RATES, (typeof TOWN_RATES)[keyof typeof TOWN_RATES]]>) {
     const [counts, { part, whole, scale }] = [townCounts(v), RATES[key]];
-    const spoiled = tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key, held);
+    // The tables may not have the state's own count yet.
+    const isOurs = RATES[key].uses.some((count) => official?.[count as keyof OfficialCounts] !== undefined);
+    const spoiled = !isOurs && tables[key === 'nonvoting_removal_rate' ? 'purge_rate' : key] === null && !whyUnusable(counts, key === 'nonvoting_removal_rate' ? 'purge_rate' : key, held);
     const usable = !spoiled && !whyUnusable(counts, key, held) && counts[whole]! >= MIN_TOWN_BASE;
     v[field] = usable ? (counts[part]! / counts[whole]!) * scale : null;
   }
   if (held.has('registered')) v.registeredVoters = null;
   if (held.has('removed')) v.removTot = null;
   if (held.has('removed_not_voting')) v.removA12e = null;
-  if (held.has('ballots')) {
-    v.turnoutTotal = v.heldBack?.official?.ballots ?? null;
-    v.votersPerPollworker = null;
-  }
+  if (held.has('ballots')) v.turnoutTotal = v.votersPerPollworker = null;
   if (held.has('mail_sent')) v.mailTrans = null;
   if (held.has('mail_returned')) v.mailRet = null;
   if (held.has('mail_rejected')) v.mailRej = null;
@@ -615,14 +618,14 @@ function finishTown(v: VcuJurisdictionRow, tables: TableRates): void {
 /** Takes the wrong numbers off a county, with every rate worked out from them. */
 function holdBackCounty(c: CountyYearRecord, offices: readonly Office[]): void {
   c.heldBack = heldBackForCounty(c.year, c.stateAbbr, c.fips, c.countyName, (kinds) => filedCounts(offices, kinds));
-  const held = new Set(c.heldBack?.counts);
+  const [held, wrong] = [new Set(c.heldBack?.counts), wrongCounts(c.heldBack)];
   if (held.has('registered')) c.registTot = null;
   if (held.has('active')) c.registActv = null;
   if (held.has('removed')) c.removTot = c.removMoved = c.removDeath = c.confNotcTot = null;
   if (held.has('removed_not_voting')) c.removA12e = null;
   for (const key of Object.keys(RATES) as RateKey[]) {
     if (!isChecked(key, c.year) || ['not_reported', 'incomplete'].includes(c.rates[key]?.missing ?? '')) continue;
-    if (RATES[key].uses.some((count) => held.has(count) && c.heldBack?.official?.[count as keyof OfficialCounts] === undefined)) c.rates[key] = noMetric('inconsistent');
+    if (RATES[key].uses.some((count) => wrong.has(count))) c.rates[key] = noMetric('inconsistent');
   }
   if (held.has('ballots')) {
     c.turnoutTot = c.heldBack?.official?.ballots ?? null;
@@ -1653,7 +1656,7 @@ function describeFiled(held: HeldBackNumbers, others: OtherYears, path: string, 
       label: capitalize(COUNT_WORDS[count]),
       filed: filed.toLocaleString('en-US'),
       others: [
-        ...(official !== undefined ? [{ label: "The state's own count", value: official.toLocaleString('en-US') }] : []),
+        ...(official !== undefined ? [{ label: OWN_COUNT, value: official.toLocaleString('en-US') }] : []),
         ...(outside[count] ?? []),
         ...near,
       ],
@@ -1771,15 +1774,8 @@ async function inconsistentIn(
 
 /** The counties and towns behind a state's inconsistent totals. */
 function markedOffices(store: CoreStore, stateAbbr: string, year: number, heldBack: HeldBack | null): InconsistentNumbers['towns'] {
-  const towns = new Map((store.vcuByStateYear.get(`${year}:${stateAbbr}`) ?? []).flatMap((t) => (store.officeOfTown.has(t) ? [[store.officeOfTown.get(t)!, t] as const] : [])));
-  const paths = new Map<string, string>();
-  for (const o of store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? []) {
-    if (!heldBack?.counts.some((count) => isOnPlacePages(count) && o.heldInState.has(count))) continue;
-    const town = towns.get(o);
-    if (town) paths.set(townPath(stateAbbr, town.canonicalGeoId), town.jurisdictionName);
-    else if (o.countyFips && store.countyYearMap.has(`${year}:${o.countyFips}`)) paths.set(countyPath(stateAbbr, o.countyFips), store.countiesByFips.get(o.countyFips)?.name ?? o.name);
-  }
-  return [...paths].map(([path, name]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
+  const marked = [...pagesOfOffices(store, stateAbbr, year)].filter(([o]) => heldBack?.counts.some((count) => isOnPlacePages(count) && o.heldInState.has(count)));
+  return [...new Map(marked.map(([, page]) => [page.path, page])).values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The towns behind a county's inconsistent totals. */
@@ -1865,8 +1861,12 @@ function filedBehind(key: string, held: HeldBackNumbers | null | undefined): str
   return listOf(RATES[key].uses.flatMap((count) => (held.filed![count] === undefined || held.official?.[count as keyof OfficialCounts] !== undefined ? [] : [`${held.filed![count]!.toLocaleString('en-US')} for ${COUNT_WORDS[count]}`])));
 }
 
+/** Whose count of ballots a state's turnout uses, where it isn't the total at the top of the page. */
+const ballotSource = ({ numerator }: Metric, surveyTotal: number | null): string =>
+  numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
+
 /** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
-function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string, held?: HeldBackNumbers | null): StateMeasureCompare {
+function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string, held?: HeldBackNumbers | null, more = ''): StateMeasureCompare {
   const spec = MEASURE_SPECS[key]!;
   return {
     key,
@@ -1883,7 +1883,7 @@ function measureLine(store: CoreStore, key: string, year: number, metric: Metric
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
           ? `We have no number from any state for ${year}.`
           : whyMissing(metric.missing ?? 'not_reported', key, year, place, metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)).sentence
-        : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place)].filter(Boolean).join(' '),
+        : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place), more].filter(Boolean).join(' '),
     wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
   };
 }
@@ -1975,11 +1975,12 @@ export async function getStateDetail(
     'reporting_score',
   ];
 
+  const totals = stateTotals(store, abbr, year);
   const unusual = await unusualInState(store, abbr, st.name, year);
   const { measures } = tellUnusual(measureKeys.map((mk) => {
     const peers = allStates.filter((s) => s.abbr !== abbr).map((s) => computeStateMetric(store, s.abbr, year, mk).value);
     const metric = computeStateMetric(store, abbr, year, mk);
-    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name);
+    return measureLine(store, mk, year, metric, classifyVsPeers(metric.value, peers, { minAbsoluteDiff: minGapFor(MEASURE_SPECS[mk]!.unit) }), 'state', st.name, null, mk === 'turnout_rate' ? ballotSource(metric, totals.turnoutTotal) : '');
   }), unusual.total);
 
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
@@ -2088,7 +2089,6 @@ export async function getStateDetail(
   }
   changeLog.sort((a, b) => b.date.localeCompare(a.date));
 
-  const totals = stateTotals(store, abbr, year);
   const heldBack = stateHeldBack(store, abbr, year);
   const stateOffices = store.officesByStateYear.get(`${year}:${abbr}`) ?? [];
   const marked = withRatesOfState(heldBack, year, abbr, st.name, wrongBehindRates(store, abbr, year, measureKeys), (kinds) => filedCounts(stateOffices, kinds), (codes) => shareOfVoters(stateOffices, (o) => codes.includes(o.code)));
@@ -3196,6 +3196,7 @@ export async function getMethodPayload() {
       columnCount: d.columns.length,
     })),
     checkTest: loadCheckTests().at(-1) ?? null,
+    stateFiles: loadStateFiles().at(-1) ?? null,
     errata: store.errataRows.map((e) => ({ ...e, evidence_summary: withBasis(plainErratum(evidenceInBrief(e.evidence_summary ?? '') || e.pipeline_handling || ''), e) })),
     ericTimeline: store.ericTimeline,
     measures: Object.values(MEASURE_SPECS),

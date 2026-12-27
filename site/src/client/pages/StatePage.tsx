@@ -142,7 +142,7 @@ export function StatePage() {
           {data.inconsistent && <InconsistentBox data={data.inconsistent} year={data.year} />}
           {data.unusualTotal && <UnusualBox data={data.unusualTotal} year={data.year} />}
           {data.unusual && <UnusualBox data={data.unusual} year={data.year} />}
-          {data.changed && <ChangedBox data={data.changed} stateAbbr={data.stateAbbr} year={data.year} />}
+          {data.changed && <ChangedBox data={data.changed} year={data.year} />}
 
           {data.governanceBanner && (
             <div

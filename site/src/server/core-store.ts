@@ -11,9 +11,9 @@ import {
   type SurveyWait,
 } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
-import { heldBackForState, unexplainedInState, type HeldBack, type HeldCount } from './held-back.js';
+import { heldBackForState, unexplainedInState, wrongCounts, type HeldBack, type HeldCount } from './held-back.js';
 import type { MailReason } from './mail-reasons.js';
-import { addUp, filedCounts, isChecked, isRateKey, kindOf, mainReason, MIN_COVERAGE, noMetric, RATES, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
+import { addUp, filedCounts, isChecked, isRateKey, kindOf, mainReason, MIN_COVERAGE, noMetric, RATES, surveyNumber, whyUnusable, type Metric, type Missing, type Office, type OfficeCounts, type RateKey } from './offices.js';
 import { HIGH_REPORTING_THRESHOLD, LOW_REPORTING_THRESHOLD, SURVEY_ITEM_YEAR } from './thresholds.js';
 import type { FindingDetail, MeasureOption, MeasureUnit, VcuJurisdictionRow } from './types.js';
 
@@ -541,7 +541,7 @@ export function getMetricFromVcu(v: VcuJurisdictionRow, key: string): Metric {
     const [rate, counts] = [key as keyof typeof TOWN_RATES, townCounts(v)];
     const [value, numerator, denominator] = [v[TOWN_RATES[rate]], counts[RATES[rate].part], counts[RATES[rate].whole]];
     if (value !== null) return { value, numerator: numerator!, denominator: denominator!, coverage: 1, missing: null };
-    const held = new Set(v.heldBack?.counts);
+    const held = wrongCounts(v.heldBack);
     const missing = whyUnusable(counts, rate, held) ?? (denominator! < MIN_TOWN_BASE ? 'too_small' : 'mismatch');
     return { ...noMetric(missing), ...(missing === 'incomplete' && !held.has(kindOf(RATES[rate].part)) && { filed: numerator! }) };
   }
@@ -799,10 +799,12 @@ function stateMetric(store: CoreStore, stateAbbr: string, year: number, key: str
     // The outside count of ballots is sometimes the survey's own total, so it can be wrong in the same way.
     // That total comes from the offices, since the answer tables leave a wrong one blank.
     const offices = store.officesByStateYear.get(`${year}:${stateAbbr}`) ?? [];
-    const surveyTotal = offices.some((o) => o.official.has('ballots')) ? null : offices.reduce((sum, o) => sum + (o.ballots ?? 0), 0);
+    const surveyTotal = offices.reduce((sum, o) => sum + (surveyNumber(o, 'ballots') ?? 0), 0);
     const outside = m1?.uf_vep_turnout_rate != null && cleanNumeric(m1.uf_total_ballots_counted) !== surveyTotal;
     if (!outside && stateHeldBack(store, stateAbbr, year)?.counts.includes('ballots')) return noMetric('inconsistent');
     if (m1?.uf_vep_turnout_rate != null) {
+      const [ours, eligible] = [cleanNumeric(m1.eavs_turnout_tot), cleanNumeric(m1.uf_vep)];
+      if (!outside && offices.some((o) => o.official.has('ballots')) && ours && eligible) return published(ours / eligible, ours, eligible);
       return published(cleanNumeric(m1.uf_vep_turnout_rate), cleanNumeric(m1.uf_total_ballots_counted), cleanNumeric(m1.uf_vep));
     }
     return published(cleanNumeric(m1?.eavs_turnout_rate_cvap), cleanNumeric(m1?.eavs_turnout_tot), cleanNumeric(m1?.eavs_cvap_est));

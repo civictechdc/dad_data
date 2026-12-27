@@ -47,6 +47,10 @@ export interface HeldBack {
   official?: OfficialCounts;
 }
 
+/** The counts of a place that no number stands in for: the wrong ones without the state's own count in their place. */
+export const wrongCounts = (heldBack: Pick<HeldBack, 'counts' | 'official'> | null | undefined): ReadonlySet<HeldCount> =>
+  new Set(heldBack?.counts.filter((count) => heldBack.official?.[count as keyof OfficialCounts] === undefined));
+
 export type FiledCounts = Partial<Record<HeldCount, number>>;
 export type OfficialCounts = Partial<Record<'ballots' | 'mail_rejected', number>>;
 
@@ -270,6 +274,9 @@ export function unexplainedInState(year: number, stateAbbr: string): ReadonlySet
     rules.some((r) => r.erratumId === id && r.offices.length + r.countyTotals.length > 0 && allCounts(r).includes(count));
   return new Set(rules.filter((r) => r.stateTotalWrong).flatMap((r) => allCounts(r).filter((count) => !traced(r.erratumId, count))));
 }
+
+/** The label of the state's own count, next to a wrong number. */
+export const OWN_COUNT = "The state's own count";
 
 const officialCount = (counts: HeldCount[]) => `We use the state's own count of ${listOf(counts.map((c) => COUNT_WORDS[c]))} instead.`;
 

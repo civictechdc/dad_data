@@ -101,6 +101,8 @@ export interface WaitTimesPayload {
 export interface MethodPayload {
   /** The newest test of the survey checks: how many planted mistakes they caught. */
   checkTest: { date?: string; planted?: string; caught?: string } | null;
+  /** How many of the survey's numbers without a mark are within 5% of the count that the state publishes itself. */
+  stateFiles: { date?: string; states?: string; first_year?: string; last_year?: string; compared?: string; fit?: string; newly_marked?: string } | null;
   catalogVersion: string;
   activeReleaseId: string;
   releaseManifestUrl: string;

@@ -60,22 +60,30 @@ WITH places AS (
   CROSS JOIN years y
   WHERE c.is_whole_state
 ), districts AS (
+  -- Sums add decimals from here on, because a sum of doubles changes its last digits with the order they are added in.
   SELECT choice, grain, weight_basis, "Year", congress, cd_geoid, count(*) AS units, count(*) FILTER (WHERE is_split) AS split_units,
-         sum(weight) AS weight, bool_or(is_small) AS is_small
+         CAST(sum(CAST(weight AS DECIMAL(28, 12))) AS DOUBLE) AS weight, bool_or(is_small) AS is_small
   FROM shares
   GROUP BY choice, grain, weight_basis, "Year", congress, cd_geoid
-), sums AS (
+), counted AS (
   -- A split county's people could all live on either side of the line, which sets the lowest and
   -- highest counts possible in each part.
-  SELECT s.choice, s."Year", s.congress, s.cd_geoid, c.metric_name, count(*) AS units, sum(s.weight) AS weight,
-         sum(s.share * c.whole) AS whole, sum(CASE WHEN s.is_split THEN 0.0 ELSE s.share * c.whole END) AS whole_unsplit,
-         sum(s.share * c.part) AS estimate,
-         sum(CASE WHEN s.is_split THEN greatest(0.0, c.part - (c.whole - s.share * c.whole)) ELSE c.part END) AS lowest,
-         sum(CASE WHEN s.is_split THEN least(c.part, s.share * c.whole) ELSE c.part END) AS highest
+  SELECT s.choice, s."Year", s.congress, s.cd_geoid, c.metric_name, s.weight,
+         CAST(s.share * c.whole AS DECIMAL(28, 12)) AS whole,
+         CAST(CASE WHEN s.is_split THEN 0.0 ELSE s.share * c.whole END AS DECIMAL(28, 12)) AS whole_unsplit,
+         CAST(s.share * c.part AS DECIMAL(28, 12)) AS estimate,
+         CAST(CASE WHEN s.is_split THEN greatest(0.0, c.part - (c.whole - s.share * c.whole)) ELSE c.part END AS DECIMAL(28, 12)) AS lowest,
+         CAST(CASE WHEN s.is_split THEN least(c.part, s.share * c.whole) ELSE c.part END AS DECIMAL(28, 12)) AS highest
   FROM shares s
   JOIN counts c ON c.unit_kind = s.unit_kind AND c."Year" = s."Year" AND c.unit = s.unit
   WHERE c.part >= 0 AND c.part <= c.whole
-  GROUP BY s.choice, s."Year", s.congress, s.cd_geoid, c.metric_name
+), sums AS (
+  SELECT choice, "Year", congress, cd_geoid, metric_name, count(*) AS units,
+         CAST(sum(CAST(weight AS DECIMAL(28, 12))) AS DOUBLE) AS weight, CAST(sum(whole) AS DOUBLE) AS whole,
+         CAST(sum(whole_unsplit) AS DOUBLE) AS whole_unsplit, CAST(sum(estimate) AS DOUBLE) AS estimate,
+         CAST(sum(lowest) AS DOUBLE) AS lowest, CAST(sum(highest) AS DOUBLE) AS highest
+  FROM counted
+  GROUP BY choice, "Year", congress, cd_geoid, metric_name
 ), covered AS (
   -- Places with no answer could have any rate from 0 to 1.
   SELECT s.*, d.* EXCEPT (choice, "Year", congress, cd_geoid, units, weight), d.units AS all_units, s.units < d.units AS has_missing,

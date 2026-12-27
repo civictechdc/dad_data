@@ -5,7 +5,7 @@
 import { cleanNumeric } from './analytics.js';
 import type { DdkCatalogState } from './catalog.js';
 import { COUNT_WORDS, listOf, type HeldCount } from './held-back.js';
-import { surveyNumber, type Count, type Office } from './offices.js';
+import { kindOf, surveyNumber, type Count, type Office } from './offices.js';
 import { loadErrata, loadOptionalParquetTable, loadSurveyFiles } from './sources.js';
 import type { ComparedFile, InconsistentNumber } from './types.js';
 
@@ -132,7 +132,10 @@ export function otherAnswers(offices: readonly Office[], more: Map<string, MoreA
     if (!isMore(answer) && KIND_OF[answer] && shown.includes(KIND_OF[answer]!)) return [];
     const numbers = offices.flatMap((o) => (isMore(answer) ? more.get(o.surveyRow)?.[answer] : surveyNumber(o, answer)) ?? []);
     const words = isMore(answer) ? MORE_ANSWERS[answer][1] : (WORDS[answer] ?? COUNT_WORDS[KIND_OF[answer]!]);
-    return numbers.length ? [`${words} ${numbers.reduce((sum, n) => sum + n, 0).toLocaleString('en-US')}`] : [];
+    const total = (list: number[]) => list.reduce((sum, n) => sum + n, 0).toLocaleString('en-US');
+    // The page's own total has the state's counts in it.
+    const ours = !isMore(answer) && offices.some((o) => o.official.has(kindOf(answer))) ? offices.flatMap((o) => o[answer] ?? []) : [];
+    return numbers.length ? [`${words} ${total(numbers)}${ours.length ? ` (${total(ours)} with the state's own counts)` : ''}`] : [];
   });
   if (!parts.length) return null;
   return `Other answers ${offices.length === 1 ? 'of the office' : 'of the same offices together'} in the same survey: ${listOf(parts)}.`;

@@ -162,9 +162,7 @@ CA_2018_BALLOTS_DO_NOT_FIT,2018,CA,row,0605500000,NAPA COUNTY,06055,size,blank,t
 CA_2018_BALLOTS_DO_NOT_FIT,2018,CA,row,0606700000,SACRAMENTO COUNTY,06067,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_prov;turnout_ev;turnout_allmail,
 CA_2018_BALLOTS_DO_NOT_FIT,2018,CA,row,0608100000,SAN MATEO COUNTY,06081,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_ev;turnout_allmail;turnout_prov,
 CT_2022_BALLOTS_DO_NOT_FIT,2022,CT,row,0900504930,BETHLEHEM TOWN,0900504930,size,blank,turnout_tot;turnout_ed;turnout_oth,
-CT_2024_TURNOUT_ANOMALY,2024,CT,row,0900322630,EAST HARTFORD TOWN,0900322630,size,blank,turnout_tot,
-CT_2024_TURNOUT_ANOMALY,2024,CT,row,0900324800,EAST WINDSOR TOWN,0900324800,size,blank,turnout_tot,
-CT_2024_TURNOUT_ANOMALY,2024,CT,row,0901588190,WOODSTOCK TOWN,0901588190,size,blank,turnout_tot,
+CT_2024_TURNOUT_ANOMALY,2024,CT,row,0901588190,WOODSTOCK TOWN,0901588190,size,set,turnout_tot,5278
 IA_2006_PRE2020_TURNOUT_PARTIAL,2006,IA,row,1900300000,ADAMS COUNTY,19003,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_uocava,
 IA_2006_PRE2020_TURNOUT_PARTIAL,2006,IA,row,1900500000,ALLAMAKEE COUNTY,19005,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_uocava,
 IA_2006_PRE2020_TURNOUT_PARTIAL,2006,IA,row,1900700000,APPANOOSE COUNTY,19007,size,blank,turnout_tot;turnout_ed;turnout_mail;turnout_ev;turnout_uocava,
@@ -354,8 +352,6 @@ WV_2006_BALLOTS_DO_NOT_FIT,2006,WV,row,5404900000,MARION COUNTY,54049,size,blank
 WV_2006_BALLOTS_DO_NOT_FIT,2006,WV,row,5410100000,WEBSTER COUNTY,54101,size,blank,turnout_tot;turnout_uocava;turnout_mail;turnout_ev,
 WY_2006_BALLOTS_DO_NOT_FIT,2006,WY,row,5603300000,SHERIDAN COUNTY,56033,size,blank,turnout_tot;turnout_ed;turnout_uocava;turnout_mail;turnout_prov;turnout_ev,
 CT_2022_BALLOTS_DO_NOT_FIT,2022,CT,county_total,,,09140,size,blank,turnout_tot;turnout_ed;turnout_oth,
-CT_2024_TURNOUT_ANOMALY,2024,CT,county_total,,,09110,size,blank,turnout_tot,
-CT_2024_TURNOUT_ANOMALY,2024,CT,county_total,,,09150,size,blank,turnout_tot,
 IL_2006_BALLOTS_DO_NOT_FIT,2006,IL,county_total,,,17031,size,blank,turnout_tot;turnout_prov;turnout_mail;turnout_ev;turnout_ed;turnout_uocava,
 IL_2006_BALLOTS_DO_NOT_FIT,2006,IL,county_total,,,17183,size,blank,turnout_tot;turnout_prov;turnout_ev;turnout_ed,
 ME_2008_BALLOTS_DO_NOT_FIT,2008,ME,county_total,,,23009,size,blank,turnout_tot;turnout_ed,
@@ -5407,6 +5403,79 @@ IL_2016_ACTIVE_DOES_NOT_FIT,2016,IL,row,1707900000,JASPER COUNTY,17079,size,blan
 TX_2016_ACTIVE_DOES_NOT_FIT,2016,TX,row,4804700000,BROOKS COUNTY,48047,size,blank,regist_actv,
 TX_2014_ACTIVE_DOES_NOT_FIT,2014,TX,row,4821700000,HILL COUNTY,48217,size,blank,regist_actv,
 TX_2018_ACTIVE_DOES_NOT_FIT,2018,TX,row,4828500000,LAVACA COUNTY,48285,size,blank,regist_actv,
+AS_2018_ACTIVE_VOTERS_ARE_BALLOTS,2018,AS,row,6000000000,AMERICAN SAMOA,60000,size,blank,regist_actv;regist_inctv,
+AS_2018_ACTIVE_VOTERS_ARE_BALLOTS,2018,AS,state_total,,,AS,size,blank,regist_actv;regist_inctv,
+IL_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,IL,row,1713500000,MONTGOMERY COUNTY,17135,size,blank,regist_actv,
+MS_2012_ACTIVE_VOTERS_ARE_BALLOTS,2012,MS,row,2800900000,BENTON COUNTY,28009,size,blank,regist_actv,
+TX_2018_ACTIVE_VOTERS_ARE_BALLOTS,2018,TX,row,4827500000,KNOX COUNTY,48275,size,blank,regist_actv;regist_inctv,
+VT_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,VT,row,5000131525,HANCOCK,5000131525,size,blank,regist_actv;regist_inctv,
+VT_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,VT,row,5000941425,LUNENBURG,5000941425,size,blank,regist_actv;regist_inctv,
+VT_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,VT,row,5001946450,MORGAN,5001946450,size,blank,regist_actv;regist_inctv,
+VT_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,VT,county_total,,,50009,size,blank,regist_actv;regist_inctv,
+VT_2008_ACTIVE_VOTERS_ARE_BALLOTS,2008,VT,county_total,,,50019,size,blank,regist_actv;regist_inctv,
+VT_2012_ACTIVE_VOTERS_ARE_BALLOTS,2012,VT,row,5001709325,BROOKFIELD,5001709325,size,blank,regist_actv;regist_inctv,
+VT_2012_ACTIVE_VOTERS_ARE_BALLOTS,2012,VT,row,5000183275,WEYBRIDGE,5000183275,size,blank,regist_actv;regist_inctv,
+VT_2012_ACTIVE_VOTERS_ARE_BALLOTS,2012,VT,county_total,,,50001,size,blank,regist_actv;regist_inctv,
+VT_2012_ACTIVE_VOTERS_ARE_BALLOTS,2012,VT,county_total,,,50017,size,blank,regist_actv;regist_inctv,
+CA_2020_SONOMA_INACTIVE_TAKEN_OFF_TWICE,2020,CA,row,0609700000,SONOMA COUNTY,06097,size,blank,regist_tot;regist_actv,
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0901513810,CHAPLIN TOWN,0901513810,size,set,turnout_tot,1264
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900914160,CHESHIRE TOWN,0900914160,size,set,turnout_tot,17498
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900714300,CHESTER TOWN,0900714300,size,set,turnout_tot,2624
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900715350,CLINTON TOWN,0900715350,size,set,turnout_tot,8629
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0901115910,COLCHESTER TOWN,0901115910,size,set,turnout_tot,9643
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900722280,EAST HADDAM TOWN,0900722280,size,set,turnout_tot,5856
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900722490,EAST HAMPTON TOWN,0900722490,size,set,turnout_tot,8311
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900322630,EAST HARTFORD TOWN,0900322630,size,set,turnout_tot,18456
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900922910,EAST HAVEN TOWN,0900922910,size,set,turnout_tot,14385
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0901123400,EAST LYME TOWN,0901123400,size,set,turnout_tot,11991
+CT_2024_BALLOTS_ARE_THE_VOTER_LIST,2024,CT,row,0900324800,EAST WINDSOR TOWN,0900324800,size,set,turnout_tot,5895
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900371390,SOUTH WINDSOR TOWN,0900371390,size,set,turnout_tot,10901
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900371390,SOUTH WINDSOR TOWN,0900371390,size,blank,turnout_ed;turnout_mail;mail_count;mail_ret;mail_rej_tot;mail_rej_late,
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900969640,SOUTHBURY TOWN,0900969640,size,set,turnout_tot,8919
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900969640,SOUTHBURY TOWN,0900969640,size,blank,turnout_ed;turnout_mail;mail_count;mail_ret;mail_rej_tot;mail_rej_late,
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900370550,SOUTHINGTON TOWN,0900370550,size,set,turnout_tot,16726
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,row,0900370550,SOUTHINGTON TOWN,0900370550,size,blank,turnout_ed;turnout_mail;mail_count;mail_ret;mail_rej_tot;mail_rej_late,
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,county_total,,,09110,size,blank,mail_count;mail_rej_late;mail_rej_tot;mail_ret;turnout_ed;turnout_mail,
+CT_2010_BALLOTS_ON_ANOTHER_TOWNS_ROW,2010,CT,county_total,,,09140,size,blank,mail_count;mail_rej_late;mail_rej_tot;mail_ret;turnout_ed;turnout_mail,
+CT_2010_SHELTON_HALF_LEFT_OUT,2010,CT,row,0900168170,SHELTON TOWN,0900168170,size,set,turnout_tot,14613
+CT_2010_SHELTON_HALF_LEFT_OUT,2010,CT,row,0900168170,SHELTON TOWN,0900168170,size,blank,turnout_ed;turnout_mail;mail_count;mail_ret;mail_rej_tot;mail_rej_late,
+CT_2010_SHARON_MAIL_TOO_HIGH,2010,CT,row,0900567960,SHARON TOWN,0900567960,size,blank,turnout_mail;mail_count;mail_ret;mail_rej_tot;mail_rej_late,
+CT_2010_SHARON_MAIL_TOO_HIGH,2010,CT,county_total,,,09160,size,blank,mail_count;mail_rej_late;mail_rej_tot;mail_ret;turnout_mail,
+CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,row,0900982870,WEST HAVEN TOWN,0900982870,size,set,turnout_tot,23123
+CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,row,0900982870,WEST HAVEN TOWN,0900982870,size,blank,turnout_ed,
+CT_2020_WEST_HAVEN_TOO_MANY_BALLOTS,2020,CT,county_total,,,09170,size,blank,turnout_ed,
+CT_2022_VOTERS_TRADED,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,size,blank,regist_tot;regist_actv;regist_inctv,
+CT_2022_VOTERS_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,regist_tot;regist_actv;regist_inctv,
+CT_2022_VOTERS_TRADED,2022,CT,county_total,,,09180,size,blank,regist_actv;regist_inctv;regist_tot,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0901586790,WINDHAM TOWN,0901586790,size,blank,sdr_tot;sdr_ed,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,sdr_tot;sdr_ed;turnout_oth,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,sdr_tot;sdr_ed;turnout_oth,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09110,size,blank,sdr_ed;sdr_tot,
+CT_2022_SAME_DAY_VOTERS_ON_ANOTHER_ROW,2022,CT,county_total,,,09180,size,blank,sdr_ed;sdr_tot,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,sdr_tot;sdr_ed;sdr_noed;regnew_polls;regtot_polls,
+CT_2024_SAME_DAY_VOTERS_TRADED,2024,CT,county_total,,,09110,size,blank,sdr_ed;sdr_noed;sdr_tot,
+CT_2024_NO_SAME_DAY_VOTERS,2024,CT,row,0901521860,EASTFORD TOWN,0901521860,size,blank,sdr_tot;sdr_ed;regnew_polls;regtot_polls,
+CT_2024_NO_SAME_DAY_VOTERS,2024,CT,row,0900958300,OXFORD TOWN,0900958300,size,blank,sdr_tot;sdr_ed;regnew_polls;regtot_polls,
+CT_2024_REJECTED_ARE_NOT_COUNTED,2024,CT,row,0900901220,ANSONIA TOWN,0900901220,size,set,mail_rej_tot,13
+CT_2024_REJECTED_ARE_NOT_COUNTED,2024,CT,row,0900344700,MANCHESTER TOWN,0900344700,size,set,mail_rej_tot,33
+CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1,
+CT_2008_WINDSOR_MACHINES_TRADED,2008,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1,
+CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1,
+CT_2020_WINDSOR_MACHINES_TRADED,2020,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1,
+CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1;bmd_count1,
+CT_2022_WINDSOR_MACHINES_TRADED,2022,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1;bmd_count1,
+CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387000,WINDSOR TOWN,0900387000,size,blank,scanner_count1;bmd_count1,
+CT_2024_WINDSOR_MACHINES_TRADED,2024,CT,row,0900387070,WINDSOR LOCKS TOWN,0900387070,size,blank,scanner_count1;bmd_count1,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;pollplace_ed_tot;pollplace_ed_eo,
+CT_2020_GRANBY_AND_GOSHEN_TRADED,2020,CT,county_total,,,09160,size,blank,precinct_tot;pollplace_ed_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;bmd_count1;pollplace_tot,
+CT_2022_GRANBY_AND_GOSHEN_TRADED,2022,CT,county_total,,,09160,size,blank,precinct_tot;pollplace_tot,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900532290,GOSHEN TOWN,0900532290,size,blank,precinct_tot;scanner_count1;bmd_count1,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,row,0900332640,GRANBY TOWN,0900332640,size,blank,precinct_tot;scanner_count1;bmd_count1,
+CT_2024_GRANBY_AND_GOSHEN_TRADED,2024,CT,county_total,,,09160,size,blank,precinct_tot,
 GA_2016_POLL_WORKERS_DO_NOT_FIT,2016,GA,row,1330500000,WAYNE COUNTY,13305,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,
 IN_2016_POLL_WORKERS_DO_NOT_FIT,2016,IN,row,1802500000,CRAWFORD COUNTY,18025,size,blank,pworker_tot,
 NM_2016_POLL_WORKERS_DO_NOT_FIT,2016,NM,row,3500900000,CURRY COUNTY,35009,size,blank,pworker_tot;pworker_under18;pworker_18to25;pworker_26to40;pworker_41to60;pworker_61to70;pworker_over70,

@@ -546,6 +546,7 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
         if name
         not in (
             "regist_tot",
+            "regist_actv",
             "turnout_tot",
             "turnout_ed",
             "turnout_mail",
@@ -588,12 +589,14 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
     # Half of the offices gave no changed forms in 2014, and none gave duplicate ones in 2010 and 2016.
     # In 2020 all gave 0 forms from the motor vehicle office, but as many automatic ones, and 0 forms in person.
     # In 2014 all gave 0 notices, which our tables read as no answer.
+    # Half of the active voters vote. In 2008 office 12 gave its ballots as active voters, and office 11 its active voters as ballots. In 2018 every office did, as if voters could register at the polls.
     con.execute(f"""
         CREATE TABLE timeseries AS
         SELECT o || '-' || y AS eavs_row_id, y AS "Year", 'AL' AS "State_Abbr",
           'office ' || o AS "FIPSCode", 'Office ' || o AS "Jurisdiction_Name",
           CASE WHEN (o, y) = (1, 2012) THEN 50000
                WHEN (o, y) = (2, 2014) THEN 3
+               WHEN (o, y) = (11, 2008) THEN 2022
                WHEN y = 2016 AND o IN (3, 4, 5) THEN 10000
                ELSE 1000 + o END AS turnout_tot,
           CASE WHEN o IN (6, 7) AND y = 2020 THEN 0 ELSE 500 + o END AS turnout_mail,
@@ -601,7 +604,8 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           CASE WHEN (o, y) IN ((8, 2018), (9, 2018)) THEN 4
                WHEN (o, y) <> (7, 2020) THEN 600 + o END AS mail_ret,
           CASE (o, y) WHEN (8, 2018) THEN 300 WHEN (9, 2020) THEN 9 WHEN (3, 2014) THEN 503 END AS mail_count,
-          1000000 AS regist_tot, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
+          1000000 AS regist_tot,
+          CASE WHEN (o, y) IN ((1, 2012), (2, 2014)) OR y = 2016 THEN NULL WHEN (o, y) = (12, 2008) OR y = 2018 THEN 1000 + o ELSE 2 * (1000 + o) END::DOUBLE AS regist_actv, CASE WHEN (o, y) = (3, 2014) THEN 500 END AS turnout_ed,
           CASE WHEN o = 10 AND y = 2020 THEN 0 WHEN y = 2012 THEN 6 * (200 + o) ELSE 200 + o END AS pollplace_ed_tot,
           CASE (o, y) WHEN (4, 2010) THEN 4 WHEN (5, 2018) THEN 400 ELSE 40 END AS precinct_tot,
           CASE WHEN o <= 5 THEN CASE WHEN y = 2012 THEN 1200 ELSE 200 END END AS prov_tot,
@@ -636,12 +640,19 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
           (NULL, '2010', 'AL', 'mail_ret', '7000', 'A total.'),
           (NULL, '2012', 'AL', 'mail_ret', '7000', 'A marked total.')
         ) AS list(eavs_row_id, "Year", "State_Abbr", question, number, unusual)""")
+    # A question that only the details hold is in no other table.
+    for column in set(answers.SOURCES["timeseries_details"]["columns"]) - {
+        *answers.SOURCES["timeseries"]["columns"]
+    }:
+        con.execute(f"ALTER TABLE timeseries DROP COLUMN {column}")
+        con.execute(f"ALTER TABLE jurisdictions DROP COLUMN {column}")
     for table in (
         "usable_numbers",
         "lone_zeros",
         "rare_zeros",
         "far_numbers",
         "odd_numbers",
+        "few_active_voters",
         "unusual_states",
     ):
         con.execute(f"CREATE TABLE {table} AS {duck_sql(table)}")
@@ -684,8 +695,32 @@ def test_an_unusual_number_is_far_from_the_offices_other_surveys() -> None:
             "far_from_state_count",
             f"The office reported 601 {washington} 1,202 for the county.",
         ),
+        (
+            "office|11-2008|turnout_tot",
+            2022,
+            None,
+            None,
+            "active_voters_near_ballots",
+            (
+                "The office gave the same number, 2,022, for active voters and for ballots cast. "
+                "In its 2 other elections for president it was 50. "
+                "Its ballots differ more from those elections than its active voters."
+            ),
+        ),
         ("office|11-2010|mail_ret", 611, None, None, "checked_one_by_one", "Read too."),
         lone_zero("11-2020", 2016, 2018, 2020),
+        (
+            "office|12-2008|regist_actv",
+            1012,
+            None,
+            None,
+            "active_voters_near_ballots",
+            (
+                "The office gave the same number, 1,012, for active voters and for ballots cast. "
+                "In its 2 other elections for president it was 50. "
+                "Its active voters differ more from those elections than its ballots."
+            ),
+        ),
         lone_zero("12-2010", 2008, 2012, 2010),
         lone_zero("12-2014", 2012, 2016, 2014),
         (
@@ -841,3 +876,52 @@ def test_a_state_says_that_one_of_its_overseas_numbers_is_left_out() -> None:
     for name in ("jurisdictions", "state_rows", "state_totals"):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS {answer_sql(name)}")
     assert con.execute(wrong).fetchall() == [(True,)]
+
+
+def test_a_district_rate_is_the_same_in_every_order_of_its_counties():
+    """A sum of doubles changes its last digits with the order they are added in, and with them the file's checksum."""
+    questions = ("mail_ret", "mail_rej_tot", "prov_tot", "prov_rej", "remov_tot")
+    columns = ", ".join(
+        f"{c} DOUBLE" for c in answers.SOURCES["timeseries"]["columns"] if c.endswith("_tot")
+    )
+    found = set()
+    for order in ("ASC", "DESC"):
+        con = duckdb.connect(config={"threads": 1})
+        con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+        add_functions(con, "unless", "steady", "code")
+        con.execute(f"""
+            CREATE TABLE counties AS SELECT 2024 AS "Year", lpad(c::VARCHAR, 5, '0') AS county_fips_2022, c / 97 AS share,
+                1000.0 + 7 * c AS eavs_regist_tot, 500.0 + 3 * c AS eavs_turnout_tot, {", ".join(f"NULL AS eavs_{q}" for q in questions)}
+              FROM range(1, 90) AS list (c) ORDER BY c {order};
+            CREATE TABLE county_totals AS FROM counties;
+            CREATE TABLE county_districts AS SELECT 119 AS congress, '0101' AS cd_geoid, 'AL' AS "State_Abbr", county_fips_2022 AS county,
+              'block_vap_2020' AS weight_basis, share, 100.0 AS weight, true AS is_split, false AS is_whole_state FROM counties;
+            CREATE TABLE precinct_county_districts AS SELECT 2024 AS "Year", *, false AS is_complete FROM county_districts LIMIT 0;
+            CREATE TABLE town_districts (congress BIGINT, "Year" BIGINT, cd_geoid VARCHAR, canonical_geo_id VARCHAR, share DOUBLE, adults DOUBLE,
+              is_split BOOLEAN, is_small BOOLEAN);
+            CREATE TABLE office_errors ("Year" BIGINT, "State_Abbr" VARCHAR, fips_10_digit VARCHAR, registration_error BOOLEAN);
+            CREATE TABLE state_rows ("Year" BIGINT, "State_Abbr" VARCHAR, {columns}, mail_ret DOUBLE, prov_rej DOUBLE)""")
+        kinds = {"number": "DOUBLE", "year": "BIGINT"}
+        names = {
+            c: kinds.get(k, "VARCHAR") for c, k in answers.SOURCES["timeseries"]["columns"].items()
+        }
+        names |= {
+            "canonical_geo_id": "VARCHAR",
+            "geo_resolution": "VARCHAR",
+            "wrong_row": "VARCHAR",
+        }
+        con.execute(
+            f"CREATE TABLE jurisdictions ({', '.join(f'{c!r} {k}' for c, k in names.items())})".replace(
+                "'", '"'
+            )
+        )
+        con.execute('INSERT INTO jurisdictions ("Year") VALUES (2024)')
+        [turnout] = con.sql(f"""
+            SELECT cd_metric_weighted_est, cd_denom_weighted_est, cd_metric_lower, cd_metric_upper, answered_people_share
+            FROM ({duck_sql("district_rates").replace("LEFT ANTI JOIN", "ANTI JOIN").replace("* EXCEPT", "* EXCLUDE")})
+            WHERE metric_name = 'turnout_rate_registered'""").fetchall()
+        found.add(turnout)
+    assert len(found) == 1
+    assert turnout[0] == pytest.approx(
+        sum((500 + 3 * c) * c for c in range(1, 90)) / sum((1000 + 7 * c) * c for c in range(1, 90))
+    )
