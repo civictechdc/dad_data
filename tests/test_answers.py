@@ -64,12 +64,135 @@ def test_each_year_of_a_correction_must_still_be_needed(tmp_path, monkeypatch) -
 def test_the_checksum_of_the_survey_file_is_kept(tmp_path) -> None:
     survey = tmp_path / "timeseries.parquet"
     survey.write_bytes(b"counts")
+    other = tmp_path / "county_cvap_5yr_2024.parquet"
+    other.write_bytes(b"cvap")
     inputs = [
         {"name": "timeseries_file_0", "path": str(survey)},
+        {"name": "county_cvap_file_0", "path": str(other)},
         {"name": "corrections_file_0", "path": "elsewhere"},
     ]
-    digest = sha256(b"counts").hexdigest()
-    assert answers.files_read({"inputs": inputs}) == {"timeseries.parquet": digest}
+    assert answers.files_read({"inputs": inputs}) == {
+        "timeseries.parquet": sha256(b"counts").hexdigest(),
+        "county_cvap_5yr_2024.parquet": sha256(b"cvap").hexdigest(),
+    }
+
+
+def test_clean_county_rejects_short_codes_without_state_prefix() -> None:
+    con = duckdb.connect()
+    expr = answers.clean("v", "county", pa.string())
+    got = con.execute(
+        f"SELECT v, {expr} FROM (VALUES ('1'), ('123'), ('1001'), ('01001'), ('5507953000'), ('00123')) t(v)"
+    ).fetchall()
+    assert got == [
+        ("1", None),
+        ("123", None),
+        ("1001", "01001"),
+        ("01001", "01001"),
+        ("5507953000", "55079"),
+        ("00123", None),
+    ]
+
+
+def test_published_cache_verifies_manifest_sha256_atomically(tmp_path, monkeypatch) -> None:
+    import httpx
+
+    payload = b"good-parquet-bytes"
+    digest = sha256(payload).hexdigest()
+    rel = Path("external/demo.parquet")
+    manifest = {
+        "logical_tables": [
+            {
+                "members": [
+                    {
+                        "url": f"{answers.FILES}/{rel.as_posix()}",
+                        "sha256": digest,
+                    }
+                ]
+            }
+        ]
+    }
+    monkeypatch.setattr(answers, "WORK", tmp_path)
+    answers.published_manifest.cache_clear()
+    answers.published_members.cache_clear()
+    answers.published_files.cache_clear()
+    monkeypatch.setattr(answers, "published_manifest", lambda: manifest)
+    cached = tmp_path / "published" / rel
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"stale-bytes")
+    seen_ua = []
+
+    def fake_stream(method, url, **kwargs):
+        seen_ua.append(kwargs.get("headers", {}).get("User-Agent"))
+        class Resp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def raise_for_status(self):
+                pass
+            def iter_bytes(self):
+                yield payload
+        return Resp()
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    out = answers.published(rel)
+    assert out == cached and out.read_bytes() == payload
+    assert seen_ua == [answers.USER_AGENT]
+    # Second call reuses verified cached bytes with zero extra network call.
+    assert answers.published(rel) == cached and len(seen_ua) == 1
+    # Corrupt manifest digest fails closed without overwriting verified cache.
+    manifest["logical_tables"][0]["members"][0]["sha256"] = "0" * 64
+    answers.published_members.cache_clear()
+    with pytest.raises(ValueError, match="sha256"):
+        answers.published(rel)
+    assert cached.read_bytes() == payload
+    answers.published_members.cache_clear()
+    answers.published_files.cache_clear()
+
+
+def test_files_read_qualifies_colliding_partition_basenames(tmp_path) -> None:
+    a = tmp_path / "precinct_crosswalk_2024" / "state=AL.parquet"
+    b = tmp_path / "precinct_block_weights_2024" / "state=AL.parquet"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    a.write_bytes(b"crosswalk-al")
+    b.write_bytes(b"weights-al")
+    inputs = [
+        {"name": "timeseries_file_0", "path": str(a)},
+        {"name": "state_rates_file_0", "path": str(b)},
+    ]
+    assert answers.files_read({"inputs": inputs}) == {
+        "precinct_crosswalk_2024/state=AL.parquet": sha256(b"crosswalk-al").hexdigest(),
+        "precinct_block_weights_2024/state=AL.parquet": sha256(b"weights-al").hexdigest(),
+    }
+
+
+def test_published_manifest_requires_sha256(monkeypatch) -> None:
+    import httpx
+
+    answers.published_manifest.cache_clear()
+    def fake_get(url, **kwargs):
+        if url.endswith("current.json"):
+            return httpx.Response(
+                200,
+                json={"release_id": "r1", "release_manifest": {"remote_key": "m.json"}},
+                request=httpx.Request("GET", url),
+            )
+        return httpx.Response(200, json={"logical_tables": []}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    try:
+        with pytest.raises(ValueError, match="omits sha256"):
+            answers.published_manifest()
+    finally:
+        answers.published_manifest.cache_clear()
+
+
+def test_recipe_includes_answers_ddk_and_limits() -> None:
+    before = answers.recipe()
+    assert len(before) == 64
+    assert (answers.ROOT / "answers.ddk.json").is_file()
+    assert (answers.HERE / "limits.json").is_file()
 
 
 def test_no_source_reads_a_file_that_a_table_writes() -> None:

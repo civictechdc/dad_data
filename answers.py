@@ -25,7 +25,7 @@ from collections import Counter
 from email.utils import parsedate_to_datetime
 import fnmatch
 from functools import cache
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from importlib import resources
 from itertools import product
 import json
@@ -34,6 +34,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from ddk.odcs_sql_counters import row_rule
 from ddk.odcs_sql_runner import evaluate_catalog_quality
@@ -47,8 +48,9 @@ ROOT = Path(__file__).resolve().parent
 HERE = ROOT / "answers"
 WORK, OUT = ROOT / "work", ROOT / "out"
 DOCSPEC = os.environ.get("DOCSPEC", "docspec")
-PUBLISHED = "https://ddk.spicygov.ai/api/catalogs/eavs-clc"
+PUBLISHED = "https://dad.spicygov.ai/ddk-catalogs/eavs-clc/current.json"
 FILES = "https://dad.spicygov.ai/data"
+USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
 
 SOURCES = json.loads((HERE / "sources.json").read_text())
 TABLES = {path.stem: path for path in (HERE / "tables").rglob("*.*")}
@@ -102,9 +104,12 @@ def clean(column: str, rule: str, kind: pa.DataType) -> str:
         return f"CASE WHEN regexp_like({code}, '^[A-Z]{{2}}$') THEN {code} END"
     if rule == "county":
         digits = f"regexp_replace(regexp_replace(trim({text}), '\\.0$', ''), '\\D', '', 'g')"
+        padded = f"lpad({digits}, 5, '0')"
         return (
-            f"CASE WHEN length({digits}) BETWEEN 1 AND 5 THEN lpad({digits}, 5, '0') "
-            f"WHEN length({digits}) = 10 THEN left({digits}, 5) END"
+            f"CASE WHEN length({digits}) BETWEEN 4 AND 5 AND left({padded}, 2) <> '00' "
+            f"THEN {padded} "
+            f"WHEN length({digits}) = 10 AND left({digits}, 2) <> '00' "
+            f"THEN left({digits}, 5) END"
         )
     if rule == "text":
         return f"nullif(trim({text}), '')"
@@ -436,20 +441,88 @@ def job(
 
 
 @cache
+def published_manifest() -> dict:
+    """Resolve `current.json` -> `release.manifest.json` from the live catalog."""
+    headers = {"User-Agent": USER_AGENT}
+    base = PUBLISHED.rsplit("/", 1)[0]
+    pointer = httpx.get(PUBLISHED, headers=headers, timeout=120, follow_redirects=True)
+    pointer.raise_for_status()
+    current = pointer.json()
+    manifest_info = current.get("release_manifest") or {}
+    remote_key = manifest_info.get("remote_key") or (
+        f"ddk-catalogs/eavs-clc/releases/{current['release_id']}/catalog/release.manifest.json"
+    )
+    origin = base.split("/ddk-catalogs/", 1)[0]
+    manifest_url = f"{origin}/{remote_key.lstrip('/')}"
+    resp = httpx.get(manifest_url, headers=headers, timeout=120, follow_redirects=True)
+    resp.raise_for_status()
+    expected_sha = manifest_info.get("sha256")
+    if not expected_sha:
+        raise ValueError(f"{PUBLISHED}: release_manifest omits sha256")
+    if sha256(resp.content).hexdigest() != expected_sha:
+        raise ValueError(f"{manifest_url}: manifest sha256 mismatch against current.json")
+    return resp.json()
+
+
+@cache
+def published_members() -> dict[Path, dict]:
+    """Map relative published Parquet paths to their manifest member metadata (url, sha256)."""
+    prefix = f"{FILES}/"
+    members: dict[Path, dict] = {}
+    for table in published_manifest().get("logical_tables", []):
+        for member in table.get("members", []):
+            url = member.get("url", "")
+            if url.startswith(prefix) and url.endswith(".parquet"):
+                members[Path(url.removeprefix(prefix))] = member
+    return members
+
+
+@cache
 def published_files() -> list[Path]:
     """The tables in today's public catalog, as paths in the published data folder."""
-    page = httpx.get(PUBLISHED, timeout=120, follow_redirects=True).raise_for_status().text
-    return sorted(map(Path, set(re.findall(rf"{re.escape(FILES)}/([^\"\\ ]+?\.parquet)", page))))
+    return sorted(published_members())
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def published(name: Path) -> Path:
-    """Today's published copy of a table, for what isn't built here yet."""
+    """Today's published copy of a table, verified against the release manifest sha256."""
+    member = published_members().get(name)
+    if member is None:
+        raise FileNotFoundError(f"{name}: not listed in release.manifest.json")
+    expected = member.get("sha256")
+    if not expected:
+        raise ValueError(f"{name}: release.manifest.json omits sha256")
+    url = member.get("url") or f"{FILES}/{name.as_posix()}"
     path = WORK / "published" / name
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(
-            httpx.get(f"{FILES}/{name.as_posix()}", timeout=300).raise_for_status().content
-        )
+    if path.is_file() and _file_sha256(path) == expected:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    tmp = Path(tmp_name)
+    digest = sha256()
+    try:
+        with httpx.stream(
+            "GET", url, headers={"User-Agent": USER_AGENT}, timeout=300, follow_redirects=True
+        ) as response:
+            response.raise_for_status()
+            with os.fdopen(fd, "wb") as out:
+                for chunk in response.iter_bytes():
+                    if chunk:
+                        digest.update(chunk)
+                        out.write(chunk)
+        actual = digest.hexdigest()
+        if actual != expected:
+            raise ValueError(
+                f"{url}: sha256 {actual} does not match release.manifest.json {expected}"
+            )
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -545,7 +618,14 @@ def recipe() -> str:
         ROOT / "shared",
         ROOT / "sources",
     )
-    files = [ROOT / "answers.py", ROOT / "read.py", ROOT / "uv.lock", HERE / "sources.json"]
+    files = [
+        ROOT / "answers.py",
+        ROOT / "answers.ddk.json",
+        HERE / "limits.json",
+        ROOT / "read.py",
+        ROOT / "uv.lock",
+        HERE / "sources.json",
+    ]
     files += [path for folder in folders for path in folder.rglob("*") if path.suffix != ".pyc"]
     digest = sha256()
     for path in sorted(path for path in files if path.is_file()):
@@ -560,10 +640,20 @@ def finished(folder: Path) -> dict:
 
 
 def files_read(planned: dict) -> dict[str, str]:
-    """The checksum of each file that has one place in the published data, such as the survey."""
-    own = {f"{name}_file_0" for name, source in SOURCES.items() if "path" in source}
-    paths = [Path(table["path"]) for table in planned["inputs"] if table["name"] in own]
-    return {path.name: sha256(path.read_bytes()).hexdigest() for path in paths}
+    """The checksum of every non-asset input Parquet file read by the build."""
+    non_asset = {name for name, source in SOURCES.items() if "asset" not in source}
+    paths: list[Path] = []
+    for table in planned["inputs"]:
+        match = re.fullmatch(r"(.+)_file_\d+", table["name"])
+        if match and match.group(1) in non_asset:
+            paths.append(Path(table["path"]))
+    counts = Counter(path.name for path in paths)
+    return {
+        (f"{path.parent.name}/{path.name}" if counts[path.name] > 1 else path.name): _file_sha256(
+            path
+        )
+        for path in paths
+    }
 
 
 def unused_reasons(con: duckdb.DuckDBPyConnection, rules: list[tuple[str, str]]) -> list[str]:

@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 import fnmatch
 import gzip
 import hashlib
@@ -17,9 +18,14 @@ from html.parser import HTMLParser
 import io
 import itertools
 import json
+import math
+import os
 from pathlib import Path
+import random
 import re
 import sys
+import tempfile
+import threading
 import time
 from typing import BinaryIO
 from xml.etree import ElementTree
@@ -27,6 +33,7 @@ import zipfile
 
 import httpx
 import pdfplumber
+from protego import Protego
 import pyarrow as pa
 import pyarrow.compute as pac
 import pyarrow.csv as pc
@@ -41,8 +48,21 @@ PRIVATE = re.compile(
 )
 CONTRACTS = Path(__file__).parent / "sources"
 PAGE = 50_000
-RETRY_WAITS = (5, 30)  # seconds
+RETRY_WAITS = (5, 30, 120)  # seconds
+RETRY_JITTER_FRACTION = 0.25  # polite jitter up to +25%
+RETRY_AFTER_CAP = 120.0  # seconds
+USER_AGENT = "civictechdc/dad_data (+https://dad.spicygov.ai)"
 GZIP = b"\x1f\x8b"
+INT64_MIN_FLOAT = -9223372036854775808.0  # -2**63 (exact in float64)
+INT64_MAX_EXCL_FLOAT = 9223372036854775808.0  # 2**63 (exact in float64; 2**63-1 rounds here)
+HTML_STUB = re.compile(
+    rb"(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<script\b|<title\b|<center\b)",
+    re.IGNORECASE,
+)
+XML_FORBIDDEN = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SITE_RULES_LOCK = threading.Lock()
+_SITE_HOST_LOCKS: dict[str, threading.Lock] = {}
+_SITE_RULES_CACHE: dict[str, Protego] = {}
 
 
 def column_name(text: object) -> str:
@@ -109,6 +129,57 @@ def socrata_query(address: str, read: dict) -> dict[str, str]:
     return query
 
 
+def refuse_html_stub(address: str, content: bytes, content_type: str, fmt: str | None) -> None:
+    """Stop when a non-HTML endpoint answers with an HTML error, login, or challenge page."""
+    if fmt == "html" or not content:
+        return
+    prefix = content[:2048].lstrip(b"\xef\xbb\xbf \t\r\n")
+    while prefix.startswith(b"<!--"):
+        end = prefix.find(b"-->", 4)
+        if end == -1:
+            break
+        prefix = prefix[end + 3 :].lstrip(b" \t\r\n")
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if HTML_STUB.match(prefix) or (
+        mime in ("text/html", "application/xhtml+xml") and fmt != "xml" and prefix.startswith(b"<")
+    ):
+        raise ValueError(f"{address}: expected {fmt or 'data'}, got an HTML response stub")
+
+
+def _expected_length(response: httpx.Response) -> int | None:
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    raw_len = response.headers.get("content-length")
+    if raw_len is None or encoding not in ("", "identity"):
+        return None
+    try:
+        expected = int(raw_len.strip())
+    except ValueError as error:
+        raise ValueError(f"{response.url}: invalid Content-Length header {raw_len!r}") from error
+    if expected < 0:
+        raise ValueError(f"{response.url}: invalid negative Content-Length header {expected}")
+    return expected
+
+
+def checked_response(response: httpx.Response, read: dict) -> httpx.Response:
+    """Reject error statuses, unexpected 206 partial bodies, truncated bodies, and HTML stubs."""
+    response.raise_for_status()
+    if response.status_code == 206:
+        raise ValueError(f"{response.url}: unexpected HTTP 206 partial content")
+    expected = _expected_length(response)
+    if expected is not None and len(response.content) != expected:
+        raise httpx.RemoteProtocolError(
+            f"{response.url}: expected {expected} bytes from Content-Length, "
+            f"got {len(response.content)}"
+        )
+    refuse_html_stub(
+        str(response.url),
+        response.content,
+        response.headers.get("content-type", ""),
+        read.get("format"),
+    )
+    return response
+
+
 def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     """Every federal award that `filters` picks, with the fields in `columns`."""
     refuse_private([column_name(name) for name in read["columns"]], address)
@@ -116,7 +187,7 @@ def usaspending_rows(client: httpx.Client, address: str, read: dict) -> list[dic
     while True:
         ask = {"filters": read["filters"], "fields": read["columns"], "limit": 100, "page": page}
         found = client.post(address, json={**ask, "sort": read["columns"][0], "order": "asc"})
-        answer = found.raise_for_status().json()
+        answer = checked_response(found, read).json()
         rows += answer["results"]
         if not answer["page_metadata"]["hasNext"]:
             return rows
@@ -132,7 +203,7 @@ def arcgis_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     rows, more = [], True
     while more:
         found = client.get(f"{address}/query", params={**ask, "resultOffset": str(len(rows))})
-        answer = found.raise_for_status().json()
+        answer = checked_response(found, read).json()
         rows += [feature["attributes"] for feature in answer["features"]]
         more = answer.get("exceededTransferLimit", False)
     return rows
@@ -146,7 +217,7 @@ def jsonapi_rows(client: httpx.Client, address: str, read: dict) -> list[dict]:
     refuse_private([column_name(name) for name in read["columns"]], address)
     rows, page = [], address
     while page:
-        answer = client.get(page).raise_for_status().json()
+        answer = checked_response(client.get(page), read).json()
         titles = {
             (found["type"], found["id"]): found["attributes"].get("title")
             or found["attributes"].get("name")
@@ -167,7 +238,7 @@ def linked_rows(client: httpx.Client, address: str, read: dict) -> bytes:
     """Every page of a JSON answer. `next` names the part that holds the next page's address."""
     rows, page = [], address
     while page:
-        answer = client.get(page).raise_for_status().json()
+        answer = checked_response(client.get(page), read).json()
         rows += answer[read["rows"]]
         page = answer[read["next"]]
     return json.dumps({read["rows"]: rows}).encode()
@@ -176,40 +247,197 @@ def linked_rows(client: httpx.Client, address: str, read: dict) -> bytes:
 PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": jsonapi_rows}
 
 
+def _clear_site_rules() -> None:
+    with _SITE_RULES_LOCK:
+        _SITE_RULES_CACHE.clear()
+        _SITE_HOST_LOCKS.clear()
+
+
+def site_rules(site: str) -> Protego:
+    """What a site's robots.txt lets programs read, with per-host locking and fail-closed errors."""
+    with _SITE_RULES_LOCK:
+        cached = _SITE_RULES_CACHE.get(site)
+        if cached is not None:
+            return cached
+        host_lock = _SITE_HOST_LOCKS.setdefault(site, threading.Lock())
+    with host_lock:
+        with _SITE_RULES_LOCK:
+            cached = _SITE_RULES_CACHE.get(site)
+            if cached is not None:
+                return cached
+        answer = httpx.get(
+            f"{site}/robots.txt",
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+            timeout=30,
+        )
+        if answer.status_code in (404, 410):
+            rules = Protego.parse("")
+        elif answer.status_code in (401, 403):
+            raise PermissionError(
+                f"{site}/robots.txt returned HTTP {answer.status_code}; refusing to assume allow-all"
+            )
+        elif answer.status_code == 429 or not answer.is_success:
+            answer.raise_for_status()
+            raise RuntimeError(f"{site}/robots.txt returned unexpected HTTP {answer.status_code}")
+        else:
+            rules = Protego.parse(answer.text)
+        with _SITE_RULES_LOCK:
+            _SITE_RULES_CACHE[site] = rules
+        return rules
+
+
+site_rules.cache_clear = _clear_site_rules  # type: ignore[attr-defined]
+
+
+def refuse_closed(address: str) -> None:
+    """A site's wish that programs stay out counts, even where its files would open."""
+    url = httpx.URL(address)
+    site = str(url.join("/")).rstrip("/")
+    if not site_rules(site).can_fetch(address, USER_AGENT):
+        raise PermissionError(
+            f"{address}: the site's robots.txt asks programs to stay out. Use another source, or"
+            " save the file in a browser and set `by_hand` and `sha256`"
+        )
+
+
+def _check_request_robots(request: httpx.Request) -> None:
+    if request.url.path != "/robots.txt":
+        refuse_closed(str(request.url))
+
+
+def _http_client() -> httpx.Client:
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
+        timeout=120,
+        event_hooks={"request": [_check_request_robots]},
+    )
+
+
 def download(address: str, read: dict) -> bytes:
     if "://" not in address:
         return Path(address).read_bytes()
-    with httpx.Client(follow_redirects=True, timeout=120) as client:
+    refuse_closed(address)
+    with _http_client() as client:
         if read["format"] in PAGED:
             return json.dumps(PAGED[read["format"]](client, address, read)).encode()
         if "form" in read:
-            return client.post(address, data=read["form"]).raise_for_status().content
+            return checked_response(client.post(address, data=read["form"]), read).content
         if "next" in read:
             return linked_rows(client, address, read)
         if read["format"] != "socrata":
-            return client.get(address).raise_for_status().content
+            return checked_response(client.get(address), read).content
         rows, query = [], socrata_query(address, read)
         while True:
             page = {**query, "$limit": str(PAGE), "$offset": str(len(rows))}
-            found = client.get(address, params=page).raise_for_status().json()
+            found = checked_response(client.get(address, params=page), read).json()
             rows += found
             if len(found) < PAGE:
                 return json.dumps(rows).encode()
 
 
-def unpacked(content: bytes, read: dict) -> BinaryIO:
+_DEFAULT_DOWNLOAD = download
+
+
+def _atomic_write_bytes(dest: Path, data: bytes) -> tuple[int, str]:
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+def _stream_download_to_file(address: str, read: dict, dest: Path) -> tuple[int, str]:
+    """Stream one GET/POST response to disk, computing size and SHA-256 in a single pass."""
+    refuse_closed(address)
+    method, kwargs = ("POST", {"data": read["form"]}) if "form" in read else ("GET", {})
+    with _http_client() as client, client.stream(method, address, **kwargs) as response:
+        response.raise_for_status()
+        if response.status_code == 206:
+            raise ValueError(f"{response.url}: unexpected HTTP 206 partial content")
+        expected = _expected_length(response)
+        digest = hashlib.sha256()
+        size = 0
+        prefix = bytearray()
+        checked_stub = False
+        content_type = response.headers.get("content-type", "")
+        fmt = read.get("format")
+        fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                for chunk in response.iter_bytes():
+                    if not chunk:
+                        continue
+                    if not checked_stub:
+                        need = 2048 - len(prefix)
+                        if need > 0:
+                            prefix.extend(chunk[:need])
+                        if len(prefix) >= 2048:
+                            refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
+                            checked_stub = True
+                    digest.update(chunk)
+                    out.write(chunk)
+                    size += len(chunk)
+            if not checked_stub and prefix:
+                refuse_html_stub(str(response.url), bytes(prefix), content_type, fmt)
+            if expected is not None and size != expected:
+                raise httpx.RemoteProtocolError(
+                    f"{response.url}: expected {expected} bytes from Content-Length, got {size}"
+                )
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return size, digest.hexdigest()
+
+
+def _hash_file(path: Path) -> tuple[int, str]:
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        return size, hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _copy_local_to_file(src: Path, dest: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")
+    tmp = Path(tmp_name)
+    try:
+        with src.open("rb") as inp, os.fdopen(fd, "wb") as out:
+            while chunk := inp.read(1 << 20):
+                digest.update(chunk)
+                out.write(chunk)
+                size += len(chunk)
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return size, digest.hexdigest()
+
+
+def unpacked(content: bytes | Path, read: dict) -> BinaryIO:
     """The file, unzipped a piece at a time. Some are too big to hold unzipped."""
-    file = io.BytesIO(content)
-    if content.startswith(GZIP):
-        file = gzip.GzipFile(fileobj=file)
+    raw = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
+    head = raw.read(len(GZIP))
+    raw.seek(0)
+    file: BinaryIO = gzip.GzipFile(fileobj=raw) if head == GZIP else raw
     return zipfile.ZipFile(file).open(read["member"]) if "member" in read else file
 
 
-def files_inside(content: bytes, read: dict) -> list[dict]:
+def files_inside(content: bytes | Path, read: dict) -> list[dict]:
     """The settings for each file to read. A `*` in `member` can name many files inside a zip."""
     if "*" not in read.get("member", ""):
         return [read]
-    names = zipfile.ZipFile(io.BytesIO(content)).namelist()
+    source = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
+    with source, zipfile.ZipFile(source) as archive:
+        names = archive.namelist()
     found = sorted(name for name in names if fnmatch.fnmatchcase(name, read["member"]))
     if not found:
         raise ValueError(f"no file inside it is named {read['member']}")
@@ -391,6 +619,7 @@ def read_ranked_votes(content: bytes, read: dict) -> pa.Table:
 
 def read_fixed(content: bytes, read: dict) -> pa.Table:
     """A file with no separators. `columns` gives each column's first and last position in a line."""
+    refuse_private_file([column_name(name) for name in read["columns"]], read)
     lines = pc.read_csv(
         unpacked(content, read),
         pc.ReadOptions(encoding=read.get("encoding", "utf8"), column_names=["line"]),
@@ -427,6 +656,7 @@ def read_pdf(content: bytes, read: dict) -> pa.Table:
     A word belongs to the column that its right side is in. Lines of text that are not part of the
     table are rows too, so the contract's `where` has to pick the rows to keep.
     """
+    refuse_private_file([column_name(name) for name in read["columns"]], read)
     page = read.get("page", 1)
     with pdfplumber.open(io.BytesIO(content)) as book:
         first, last = page if isinstance(page, list) else (page, page)
@@ -534,8 +764,43 @@ def read_json(content: bytes, read: dict) -> pa.Table:
     return records_table(found, read)
 
 
+def _refuse_xml_dtd(content: bytes) -> None:
+    """Reject DTD and ENTITY declarations across UTF-8 and UTF-16 (with or without BOM)."""
+    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        sample = content.decode("utf-16", errors="ignore").encode("utf-8", errors="ignore")
+    elif b"\x00" in content[:64]:
+        sample = content.replace(b"\x00", b"")
+    else:
+        sample = content
+    if XML_FORBIDDEN.search(sample):
+        raise ValueError("XML input contains forbidden DOCTYPE or ENTITY declaration")
+
+
+def _observed_keys(records: list) -> list[str]:
+    seen: list[str] = []
+    added: set[str] = set()
+
+    def walk(value: object, depth: int = 0) -> None:
+        if depth > 8:
+            return
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if key not in added:
+                    added.add(key)
+                    seen.append(str(key))
+                walk(inner, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+
+    for record in records:
+        walk(record)
+    return seen
+
+
 def read_xml(content: bytes, read: dict) -> pa.Table:
     """Each part of the file that has the name in `rows` is a record."""
+    _refuse_xml_dtd(content)
 
     def record(part: ElementTree.Element) -> object:
         names = [column.tag.rpartition("}")[2] for column in part]
@@ -548,6 +813,7 @@ def read_xml(content: bytes, read: dict) -> pa.Table:
 
 
 def records_table(found: list, read: dict) -> pa.Table:
+    refuse_private_file([column_name(key) for key in _observed_keys(found)], read)
     names = read.get("columns") or [*read["group"], *read.get("totals", {}), "row_count"]
     records, seen = [], set()
     for record in found:
@@ -593,34 +859,58 @@ class Sections(HTMLParser):
 
 
 class Tables(HTMLParser):
-    """The rows of each table on a web page."""
+    """The rows of each table on a web page, handling HTML5 omitted end tags and colspan."""
 
     def __init__(self) -> None:
         super().__init__()
         self.found: list[list[list[str]]] = []
-        self.open: list[list[list[str]]] = []  # a table can hold another
-        self.within = False
+        self._stack: list[dict] = []  # nested table states: {"rows", "within", "more"}
+
+    def _flush_colspan(self, state: dict) -> None:
+        if state["more"] > 0 and state["rows"]:
+            state["rows"][-1].extend([""] * state["more"])
+        state["more"] = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         if tag == "table":
-            self.open.append([])
-            self.found.append(self.open[-1])
-            self.within = False
-        elif self.open and tag == "tr":
-            self.open[-1].append([])
-        elif self.open and self.open[-1] and tag in ("td", "th"):
-            self.open[-1][-1].append("")
-            self.within = True
+            rows: list[list[str]] = []
+            self._stack.append({"rows": rows, "within": False, "more": 0})
+            self.found.append(rows)
+            return
+        if not self._stack:
+            return
+        state = self._stack[-1]
+        if tag == "tr":
+            self._flush_colspan(state)
+            state["rows"].append([])
+            state["within"] = False
+        elif tag in ("td", "th"):
+            self._flush_colspan(state)
+            if not state["rows"]:
+                state["rows"].append([])  # some pages leave out the first row's own tag
+            state["rows"][-1].append("")
+            state["within"] = True
+            raw_span = dict(attrs).get("colspan")
+            try:
+                span = int(str(raw_span).strip()) if raw_span not in (None, "") else 1
+            except ValueError:
+                span = 1
+            state["more"] = max(1, span) - 1
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "table" and self.open:
-            self.open.pop()
-        if tag in ("td", "th", "table"):
-            self.within = False
+        if not self._stack:
+            return
+        state = self._stack[-1]
+        if (tag in ("td", "th") and state["within"]) or tag == "tr":
+            self._flush_colspan(state)
+            state["within"] = False
+        elif tag == "table":
+            self._flush_colspan(state)
+            self._stack.pop()
 
     def handle_data(self, data: str) -> None:
-        if self.within:
-            self.open[-1][-1][-1] += data
+        if self._stack and self._stack[-1]["within"] and self._stack[-1]["rows"]:
+            self._stack[-1]["rows"][-1][-1] += data
 
 
 def read_html(content: bytes, read: dict) -> pa.Table:
@@ -636,7 +926,10 @@ def read_html(content: bytes, read: dict) -> pa.Table:
         tables = [rows for rows in tables if rows and rows[0][:1] == [read["table"]]]
         if len(tables) != 1:
             raise ValueError(f"{len(tables)} tables start with {read['table']!r}, not 1")
-        return rows_table(excel_header(tables[0], read), tables[0][1:])
+        header = excel_header(tables[0], read)
+        refuse_private_file([column_name(name) for name in header], read)
+        return rows_table(header, tables[0][1:])
+    refuse_private_file([column_name(name) for name in read["columns"]], read)
     sections = [[part.strip() for part in found] for found in page.found]
     row = []
     for heading in read["columns"].values():
@@ -647,12 +940,134 @@ def read_html(content: bytes, read: dict) -> pa.Table:
     return rows_table(list(read["columns"]), [row])
 
 
+def _py_text_array(array: pa.Array) -> pa.Array:
+    return pa.array([text(value) for value in array.to_pylist()], type=pa.string())
+
+
+def _patch_indices(result: pa.Array, source: pa.Array, mask: pa.Array) -> pa.Array:
+    indices = pac.indices_nonzero(pac.fill_null(mask, False))
+    count = len(indices)
+    if count == 0:
+        return result
+    if count == len(result):
+        return _py_text_array(source)
+    if count > 256:
+        values = result.to_pylist()
+        for idx, raw in zip(indices.to_pylist(), source.take(indices).to_pylist(), strict=True):
+            values[idx] = text(raw)
+        return pa.array(values, type=pa.string())
+    parts: list[pa.Array] = []
+    pos = 0
+    for idx in indices.to_pylist():
+        if idx > pos:
+            parts.append(result.slice(pos, idx - pos))
+        parts.append(pa.array([text(source[idx].as_py())], type=pa.string()))
+        pos = idx + 1
+    if pos < len(result):
+        parts.append(result.slice(pos))
+    return pa.concat_arrays(parts)
+
+
+def _float_array_to_string(array: pa.Array) -> pa.Array:
+    floats = array if pa.types.is_float64(array.type) else array.cast(pa.float64())
+    finite = pac.is_finite(floats)
+    in_i64 = pac.and_kleene(
+        pac.greater_equal(floats, INT64_MIN_FLOAT),
+        pac.less(floats, INT64_MAX_EXCL_FLOAT),
+    )
+    is_int_i64 = pac.fill_null(
+        pac.and_kleene(pac.and_kleene(finite, pac.equal(pac.floor(floats), floats)), in_i64),
+        False,
+    )
+    float_str = floats.cast(pa.string())
+    if pac.any(is_int_i64).as_py():
+        int_str = (
+            pac.if_else(is_int_i64, floats, pa.scalar(0.0, pa.float64()))
+            .cast(pa.int64())
+            .cast(pa.string())
+        )
+        result = pac.if_else(is_int_i64, int_str, float_str)
+    else:
+        result = float_str
+    abs_val = pac.abs(floats)
+    out_of_range = pac.or_kleene(
+        pac.greater_equal(abs_val, 1e10),
+        pac.and_kleene(pac.greater(abs_val, 0.0), pac.less(abs_val, 1e-4)),
+    )
+    needs_py = pac.and_kleene(pac.and_kleene(finite, pac.invert(is_int_i64)), out_of_range)
+    return _patch_indices(result, floats, needs_py)
+
+
+def _timestamp_array_to_string(array: pa.Array) -> pa.Array:
+    dtype = array.type
+    ts = array.cast(pa.timestamp("us", tz=dtype.tz)) if dtype.unit == "ms" else array
+    strings = ts.cast(pa.string())
+    if dtype.unit in ("ms", "us"):
+        strings = pac.replace_substring(strings, ".000000", "")
+    elif dtype.unit == "ns":
+        strings = pac.replace_substring_regex(strings, r"(\.\d{6})000(Z|[+-]\d{4}|)$", r"\1\2")
+        strings = pac.replace_substring_regex(strings, r"\.0{6}(Z|[+-]\d{4}|)$", r"\1")
+    if dtype.tz == "UTC":
+        strings = pac.replace_substring(strings, "Z", "+00:00")
+    elif dtype.tz is not None:
+        strings = pac.replace_substring_regex(strings, r"Z$", "+00:00")
+        strings = pac.replace_substring_regex(strings, r"([+-]\d{2})(\d{2})$", r"\1:\2")
+    return strings
+
+
+def _array_to_string(array: pa.Array) -> pa.Array:
+    if len(array) == 0:
+        return pa.array([], type=pa.string())
+    dtype = array.type
+    if pa.types.is_null(dtype):
+        return pa.nulls(len(array), type=pa.string())
+    if pa.types.is_dictionary(dtype):
+        return pac.take(_array_to_string(array.dictionary), array.indices)
+    if (
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or pa.types.is_string_view(dtype)
+    ):
+        strings = array if pa.types.is_string(dtype) else array.cast(pa.string())
+        trimmed = pac.utf8_trim_whitespace(strings)
+        return pac.if_else(pac.equal(trimmed, ""), pa.scalar(None, pa.string()), trimmed)
+    if pa.types.is_boolean(dtype) or pa.types.is_integer(dtype) or pa.types.is_date(dtype):
+        return array.cast(pa.string())
+    if pa.types.is_decimal(dtype) and dtype.scale >= 0:
+        return array.cast(pa.string())
+    if pa.types.is_floating(dtype):
+        return _float_array_to_string(array)
+    if pa.types.is_timestamp(dtype):
+        return _timestamp_array_to_string(array)
+    if pa.types.is_time32(dtype) or (pa.types.is_time64(dtype) and dtype.unit == "us"):
+        times = (
+            array.cast(pa.time64("us"))
+            if pa.types.is_time32(dtype) and dtype.unit == "ms"
+            else array
+        )
+        strings = times.cast(pa.string())
+        if pa.types.is_time64(dtype) or dtype.unit == "ms":
+            strings = pac.replace_substring_regex(strings, r"\.0{6}$", "")
+        return strings
+    return _py_text_array(array)
+
+
+def column_to_string(column: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Convert an Arrow column to plain text matching `text()` without row materialization."""
+    if column.num_chunks == 0:
+        return pa.chunked_array([], type=pa.string())
+    return pa.chunked_array([_array_to_string(chunk) for chunk in column.chunks], type=pa.string())
+
+
 def read_parquet(content: bytes, read: dict) -> pa.Table:
-    refuse_private(
-        [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], "the whole file"
+    refuse_private_file(
+        [column_name(n) for n in pq.read_schema(io.BytesIO(content)).names], read
     )
     table = pq.read_table(io.BytesIO(content), columns=read.get("columns"))
-    return rows_table(table.column_names, [list(row.values()) for row in table.to_pylist()])
+    return pa.table(
+        [column_to_string(column) for column in table.columns],
+        names=table.column_names,
+    )
 
 
 READERS = {
@@ -676,10 +1091,14 @@ READERS = {
 STREAMED = ("csv", "cast_choices", "cast_votes", "fixed")
 
 
-def rows_inside(content: bytes, read: dict) -> pa.Table:
+def rows_inside(content: bytes | Path, read: dict) -> pa.Table:
     tables = []
     for one in files_inside(content, read):
-        file = content if read["format"] in STREAMED else unpacked(content, one).read()
+        if read["format"] in STREAMED:
+            file = content
+        else:
+            with unpacked(content, one) as stream:
+                file = stream.read()
         tables.append(READERS[read["format"]](file, one))
     return pa.concat_tables(tables)
 
@@ -733,7 +1152,13 @@ def raw_table(address: str, read: dict, content: bytes) -> pa.Table:
 
 def request(address: str, read: dict) -> str:
     """What was asked of the publisher. Tables that ask the same thing share one download."""
-    asked = [address, read.get("group")] + ([read["where"]] if "where" in read else [])
+    asked = [
+        address,
+        read.get("format"),
+        read.get("rows"),
+        read.get("next"),
+        read.get("group"),
+    ] + ([read["where"]] if "where" in read else [])
     if read.get("format") in PAGED:
         asked += [read.get("filters"), read["columns"]]
     asked += [read[setting] for setting in ("form", "totals") if setting in read]
@@ -741,44 +1166,132 @@ def request(address: str, read: dict) -> str:
     return json.dumps(asked, sort_keys=True)
 
 
-def download_with_retries(address: str, read: dict) -> bytes:
-    """Try again, after a wait, when a publisher drops the connection or is too busy."""
+def retry_delay(wait: float, error: Exception) -> float:
+    """Back off at least `wait` seconds (or server `Retry-After`, capped), plus polite jitter."""
+    delay = float(wait)
+    if isinstance(error, httpx.HTTPStatusError):
+        raw_after = error.response.headers.get("retry-after")
+        if raw_after:
+            stripped = raw_after.strip()
+            parsed = 0.0
+            try:
+                parsed = float(stripped)
+            except ValueError:
+                try:
+                    when = parsedate_to_datetime(stripped)
+                    parsed = max(0.0, (when - datetime.now(UTC)).total_seconds())
+                except (TypeError, ValueError):
+                    parsed = 0.0
+            if math.isfinite(parsed) and parsed > 0:
+                delay = max(delay, min(parsed, RETRY_AFTER_CAP))
+    return delay + random.uniform(0.0, delay * RETRY_JITTER_FRACTION)
+
+
+def _download_with_retries_to_file(address: str, read: dict, dest: Path) -> tuple[int, str]:
+    use_stream = (
+        "://" in address
+        and download is _DEFAULT_DOWNLOAD
+        and read.get("format") not in PAGED
+        and "next" not in read
+        and read.get("format") != "socrata"
+    )
+
+    def attempt() -> tuple[int, str]:
+        if download is _DEFAULT_DOWNLOAD and "://" not in address:
+            return _copy_local_to_file(Path(address), dest)
+        if use_stream:
+            return _stream_download_to_file(address, read, dest)
+        return _atomic_write_bytes(dest, download(address, read))
+
     for wait in RETRY_WAITS:
         try:
-            return download(address, read)
-        except httpx.TransportError:
-            pass
+            return attempt()
+        except httpx.TransportError as error:
+            caught: Exception = error
         except httpx.HTTPStatusError as error:
             if error.response.status_code not in (429, 500, 502, 503, 504):
                 raise
-        time.sleep(wait)
+            caught = error
+        time.sleep(retry_delay(wait, caught))
+    return attempt()
+
+
+def download_with_retries(address: str, read: dict) -> bytes:
+    """Try again, after a jittered wait, when a publisher drops the connection or is too busy."""
+    for wait in RETRY_WAITS:
+        try:
+            return download(address, read)
+        except httpx.TransportError as error:
+            caught: Exception = error
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in (429, 500, 502, 503, 504):
+                raise
+            caught = error
+        time.sleep(retry_delay(wait, caught))
     return download(address, read)
+
+
+SURVEY_INPUT_TABLES = ("survey_counts", "survey_place_codes", "survey_changed_values")
+
+
+def survey_inputs_digest(survey_sha: str, root: Path | None = None) -> str:
+    """Hash a survey file's SHA-256 with all local survey rules, assets, and contracts."""
+    base = root or Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    digest.update(f"survey_sha256 {survey_sha}\n".encode())
+    files = [
+        base / "answers" / "assets" / "corrections.csv",
+        base / "answers" / "assets" / "upstream_errata.csv",
+        *sorted((base / "sources").glob("survey_*.sql")),
+        *sorted((base / "sources").glob("survey_*.json")),
+        *sorted((base / "sources").glob("survey_*.csv")),
+        *sorted((base / "sources").glob("split_cities.*")),
+    ]
+    for path in files:
+        if path.is_file():
+            rel = path.relative_to(base).as_posix()
+            digest.update(f"{rel}\n".encode() + path.read_bytes())
+    return digest.hexdigest()
 
 
 def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tuple[Path, dict]:
     """One address's file, and a record of the download. Kept until `refresh`."""
+    if read.get("by_hand"):
+        if not read.get("sha256"):
+            raise ValueError(f"{address}: a by_hand source must pin `sha256`")
+        if read.get("format") in (*PAGED, "socrata") or "next" in read:
+            raise ValueError(
+                f"{address}: by_hand is not allowed for synthesized multi-page format "
+                f"{read.get('format') or 'next'!r}"
+            )
+        if refresh:
+            raise ValueError(
+                f"{address}: cannot refresh a by_hand source; update the saved file and sha256"
+            )
     key = hashlib.sha256(request(address, read).encode()).hexdigest()[:16]
     raw, record_file = folder / key, folder / f"{key}.json"
     if refresh or "://" not in address or not record_file.exists():
         folder.mkdir(parents=True, exist_ok=True)
         if not read.get("by_hand"):
-            raw.write_bytes(download_with_retries(address, read))
+            size, digest = _download_with_retries_to_file(address, read, raw)
         elif not raw.exists():
             raise FileNotFoundError(
-                f"The publisher refuses programs. Download {address} in a browser and save it as {raw}"
+                f"The publisher asks programs to stay out. Download {address} in a browser and save it as {raw}"
             )
-        content = raw.read_bytes()
+        else:
+            size, digest = _hash_file(raw)
         record = {
             "address": address,
             "downloaded": datetime.fromtimestamp(raw.stat().st_mtime, UTC).isoformat(
                 timespec="seconds"
             ),
-            "bytes": len(content),
-            "sha256": hashlib.sha256(content).hexdigest(),
+            "bytes": size,
+            "sha256": digest,
         }
-        record_file.write_text(json.dumps(record, indent=1) + "\n")
+        _atomic_write_bytes(record_file, (json.dumps(record, indent=1) + "\n").encode())
     record = json.loads(record_file.read_text())
-    if hashlib.sha256(raw.read_bytes()).hexdigest() != record["sha256"]:
+    _, actual_digest = _hash_file(raw)
+    if actual_digest != record["sha256"]:
         raise ValueError(f"{raw} changed after it was downloaded")
     if record["sha256"] != read.get("sha256", record["sha256"]):
         raise ValueError(f"{address} is not the file that the contract's `sha256` names")
@@ -799,14 +1312,19 @@ def refuse_absent(contract: dict, files: list[tuple[dict, list[str]]]) -> None:
     every = {name for _, names in files for name in names}
     made_from = {
         column["name"]: every
-        & set(re.findall(r"[a-z_0-9]+", column.get("transformLogic", column["name"].lower())))
+        & set(
+            re.findall(
+                r"[a-z_0-9]+",
+                re.sub(r"'(?:''|[^'])*'", "", column.get("transformLogic", column["name"].lower())),
+            )
+        )
         for column in contract["schema"][0]["properties"]
     }
     for read, names in files:
         if "columns" in read:
             continue
         absent = [name for name, parts in made_from.items() if parts and parts.isdisjoint(names)]
-        if absent != read.get("absent", []):
+        if set(absent) != set(read.get("absent", [])):
             raise ValueError(
                 f"the file with {read.get('add')} has nothing for {absent or 'no column'}, "
                 f"but its `absent` names {read.get('absent', 'none')}"
@@ -859,7 +1377,12 @@ def main() -> None:
         writer, records = None, []
         for address, read in files:
             raw, record = found[request(address, read)]
-            table = raw_table(address, read, raw.read_bytes())
+            if file["table"] in SURVEY_INPUT_TABLES:
+                record = record | {
+                    "inputs_sha256": survey_inputs_digest(record["sha256"], CONTRACTS.parent)
+                }
+            content = raw if read.get("format") in STREAMED else raw.read_bytes()
+            table = raw_table(address, read, content)
             records.append(record)
             tables.setdefault(file["table"], []).append((read, table.column_names))
             writer = writer or pq.ParquetWriter(path, table.schema)
@@ -868,7 +1391,8 @@ def main() -> None:
                     f"{address}: the other files have {', '.join(writer.schema.names)}"
                 )
             writer.write_table(table)
-        writer.close()
+        if writer is not None:
+            writer.close()
         answers.append(
             {"path": str(path), "record": records[0] if len(records) == 1 else {"files": records}}
         )
