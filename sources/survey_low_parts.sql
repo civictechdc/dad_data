@@ -32,6 +32,16 @@ found AS (
   SELECT part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question, max(part.number) AS number, string_agg(DISTINCT part.total, ' and ') AS totals
   FROM low_parts part JOIN low_lists total ON total.eavs_row_id = part.eavs_row_id AND total.question = part.total AND total.list = part.list
   GROUP BY part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question
+),
+valid_year_pairs AS (
+  SELECT DISTINCT part.question, found_year."Year" AS found_year, other_year."Year" AS other_year
+  FROM (SELECT DISTINCT "Year" FROM survey_unmarked_numbers) found_year
+  JOIN (SELECT DISTINCT "Year" FROM survey_unmarked_numbers) other_year ON other_year."Year" <> found_year."Year"
+  JOIN parts part
+    ON (TRY_CAST(part.first_year AS BIGINT) IS NULL OR CAST(found_year."Year" AS BIGINT) >= TRY_CAST(part.first_year AS BIGINT))
+    AND (TRY_CAST(part.last_year AS BIGINT) IS NULL OR CAST(found_year."Year" AS BIGINT) <= TRY_CAST(part.last_year AS BIGINT))
+    AND (TRY_CAST(part.first_year AS BIGINT) IS NULL OR CAST(other_year."Year" AS BIGINT) >= TRY_CAST(part.first_year AS BIGINT))
+    AND (TRY_CAST(part.last_year AS BIGINT) IS NULL OR CAST(other_year."Year" AS BIGINT) <= TRY_CAST(part.last_year AS BIGINT))
 )
 SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals,
   count(*) AS other_surveys, min(other.number) AS lowest_other, median(other.number) AS usual_number,
@@ -45,12 +55,6 @@ SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", foun
 FROM found
 JOIN survey_unmarked_numbers other ON other."State_Abbr" = found."State_Abbr" AND other.office_code = found.office_code
   AND other.question = found.question AND other."Year" <> found."Year"
-WHERE EXISTS (
-  SELECT 1 FROM parts
-  WHERE parts.question = found.question
-    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(found."Year" AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
-    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(found."Year" AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
-    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
-    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
-)
+JOIN valid_year_pairs valid ON valid.question = found.question
+  AND valid.found_year = found."Year" AND valid.other_year = other."Year"
 GROUP BY found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals
