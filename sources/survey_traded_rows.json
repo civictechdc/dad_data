@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each pair of offices in one state and year whose numbers fit the other one's earlier and later surveys better than their own. That is what a list looks like where two similar names, such as Hampton and Hampton Falls, were joined the wrong way around.",
-    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. Looks at all questions together, at a section (`confnotc`/`confrsn` unified as `notices`, `polling` for polling places, precincts, poll workers and drop boxes together), or at one question about voters or ballots across nearby pairs (within six lines), namesake independent-city/county pairs (>= 3 items, >= 2.5x size gap), and 1:1 best-match any-distance +/-4x section outlier pairs (>= 4 items, fit >= 6.0, skipping shifted sections and staggered notice states). Two offices that traded a few other questions, or of about the same size, aren't found."
+    "limitations": "Compares a number with the same office's other years, so it needs three surveys with the question. Looks at all questions together, at a section (`confnotc`/`confrsn` unified as `notices`, `polling` for polling places, precincts, poll workers and drop boxes together), or at one question about voters or ballots across nearby pairs (within six lines) and namesake independent-city/county pairs (>= 3 items, fit >= 3.5, >= 2.5x usual registration gap, average swap residual <= 1.0 spread, skipping staggered notice states). Two offices that traded a few other questions, sit far apart without sharing a city/county name, or are of about the same size aren't found."
   },
   "authoritativeDefinitions": [{"type": "canonicalUrl", "url": "https://www.eac.gov/research-and-data/studies-and-reports"}],
   "schema": [
@@ -23,7 +23,7 @@
           "description": "No two offices have numbers that fit each other's other years so much better than their own that it can't be chance, over all questions, in one section, or in one question about voters or ballots.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit, pair_kind FROM ${object} WHERE NOT answered AND (by_one_question OR (pair_kind = 'near' AND least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END) OR (pair_kind = 'namesake' AND least(fit, other_fit) >= 3.5) OR (pair_kind = 'outlier' AND least(fit, other_fit) >= 6.0))) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, other_row_id, section, questions, fit, other_fit, pair_kind FROM ${object} WHERE NOT answered AND (by_one_question OR (pair_kind = 'near' AND least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END) OR (pair_kind = 'namesake' AND least(fit, other_fit) >= 3.5))) AS wrong_rows",
           "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]
         }
       ],
@@ -32,7 +32,7 @@
         {"name": "other_row_id", "logicalType": "string", "physicalType": "Utf8", "description": "The office whose numbers it seems to have.", "required": true, "primaryKey": true, "primaryKeyPosition": 2},
         {"name": "section", "logicalType": "string", "physicalType": "Utf8", "description": "The part of the survey, with `confnotc`/`confrsn` unified as `notices`, `polling` for polling places, precincts, poll workers and drop boxes together, or `all`.", "required": true, "primaryKey": true, "primaryKeyPosition": 3},
         {"name": "questions", "logicalType": "integer", "physicalType": "Int64", "description": "How many questions were compared.", "required": true},
-        {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other office's numbers fit this one, over all the questions compared. Chance stays near 0. Over all questions, 3.5 is more than it ever gave. In one section, 5 is for nearby pairs, 3.5 for namesake city/county pairs with >= 2.5x size gap, and 6.0 for any-distance +/-4x outlier pairs. For `polling` it is 4: these answers change little, and honest pairs reach 3.4 at most.", "required": true},
+        {"name": "fit", "logicalType": "number", "physicalType": "Float64", "description": "How much better the other office's numbers fit this one, over all the questions compared. Chance stays near 0. Over all questions, 3.5 is more than it ever gave. In one section, 5 is for nearby pairs and 3.5 for namesake city/county pairs with >= 2.5x usual registration gap. For `polling` it is 4: these answers change little, and honest pairs reach 3.4 at most.", "required": true},
         {"name": "other_fit", "logicalType": "number", "physicalType": "Float64", "description": "The same for this office's numbers on the other one's row.", "required": true},
         {
           "name": "by_one_question",
@@ -42,7 +42,7 @@
           "required": true
         },
         {"name": "answered", "logicalType": "boolean", "physicalType": "Boolean", "description": "Whether `survey_answers` says why.", "required": true},
-        {"name": "pair_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Which pair tier produced the comparison: `near` (within 6 rows), `namesake` (independent city and same-name county), or `outlier` (any-distance +/-4x section outliers).", "required": true}
+        {"name": "pair_kind", "logicalType": "string", "physicalType": "Utf8", "description": "Which pair tier produced the comparison: `near` (within 6 rows) or `namesake` (independent city and same-name county).", "required": true}
       ]
     }
   ]

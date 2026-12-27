@@ -1243,18 +1243,29 @@ def test_r19_2026_guards_and_zero_fp_real_shocks():
     assert found(state(mi_recode), "survey_traded_answers") == set()
 
 
-def test_r19_rank3_survey_traded_rows_namesake_outlier_and_staggered_guard():
+def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below old 5-item threshold!)
-    # and make Greenville (idx 12) and Marion (idx 28) 16 rows apart, plus St. Louis City/County namesake pair.
+    # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below old 5-item threshold!).
+    # Separate St. Louis City (29510) and St. Louis County (29189) by 7 rows in both name and code sort so `near_pairs`
+    # does NOT claim them, genuinely exercising the `namesake` tier; also include distant non-namesake Greenville/Marion.
     con.execute("""
         CREATE TABLE offices AS
           SELECT place,
             CASE place WHEN 1 THEN 220000 WHEN 2 THEN 700000 WHEN 12 THEN 300000 WHEN 28 THEN 20000
               ELSE round(exp(8 + place * place * 7 % 29 / 10.0)) END AS voters,
-            CASE place WHEN 1 THEN '29510' WHEN 2 THEN '29189' ELSE lpad(CAST(place * 3 + 1 AS VARCHAR), 5, '0') END AS by_code,
-            CASE place WHEN 1 THEN 'ST. LOUIS CITY' WHEN 2 THEN 'ST. LOUIS COUNTY'
+            CASE place
+              WHEN 1 THEN '29510'
+              WHEN 2 THEN '29189'
+              WHEN 3 THEN '29200' WHEN 4 THEN '29201' WHEN 5 THEN '29202' WHEN 6 THEN '29203'
+              WHEN 7 THEN '29204' WHEN 8 THEN '29205' WHEN 9 THEN '29206'
+              ELSE lpad(CAST(30000 + place * 3 AS VARCHAR), 5, '0') END AS by_code,
+            CASE place
+              WHEN 1 THEN 'ST. LOUIS CITY'
+              WHEN 2 THEN 'ST. LOUIS COUNTY'
+              WHEN 3 THEN 'ST. LOUIS CL0' WHEN 4 THEN 'ST. LOUIS CL1' WHEN 5 THEN 'ST. LOUIS CL2'
+              WHEN 6 THEN 'ST. LOUIS CL3' WHEN 7 THEN 'ST. LOUIS CL4' WHEN 8 THEN 'ST. LOUIS CL5'
+              WHEN 9 THEN 'ST. LOUIS CL6'
               WHEN 12 THEN 'GREENVILLE COUNTY' WHEN 28 THEN 'MARION COUNTY'
               WHEN 13 THEN 'HALIFAX COUNTY' WHEN 14 THEN 'HENRY COUNTY' WHEN 15 THEN 'HORRY COUNTY'
               WHEN 16 THEN 'ISLAND COUNTY' WHEN 17 THEN 'JACKSON COUNTY' WHEN 18 THEN 'JASPER COUNTY'
@@ -1284,17 +1295,48 @@ def test_r19_rank3_survey_traded_rows_namesake_outlier_and_staggered_guard():
     con.execute(f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
     rows = wrong_rows(con, "survey_traded_rows")
     pairs = {(tuple(sorted([r[0].split("|")[3], r[1].split("|")[3]])), r[2], r[6]) for r in rows}
-    assert (("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "namesake") in pairs or (
-        ("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "near"
-    ) in pairs
-    assert (("GREENVILLE COUNTY", "MARION COUNTY"), "notices", "outlier") in pairs
+    assert (("ST. LOUIS CITY", "ST. LOUIS COUNTY"), "notices", "namesake") in pairs
+    # Distant non-namesake pairs are excluded now that the speculative outlier tier is dropped.
+    assert all(p[0] != ("GREENVILLE COUNTY", "MARION COUNTY") for p in pairs)
 
-    # Staggered-notice state (> 10% swing > 5x, including from 0 in off-year): notices namesake/outlier tiers stay silent!
+    # Staggered-notice state (> 10% swing > 5x, including from 0 in off-year): namesake notices stay silent!
     con.execute("""
         UPDATE survey_numbers SET number = CASE WHEN "Year" = 2018 THEN 0 ELSE round(number * 6) END
-        WHERE "Year" IN (2018, 2020) AND question = 'confnotc_tot' AND place IN (5,6,7,8,9,10)""")
+        WHERE "Year" IN (2018, 2020) AND question = 'confnotc_tot' AND place IN (15,16,17,18,19,20)""")
     con.execute(f"CREATE OR REPLACE TABLE survey_usual_numbers AS {(HERE / 'survey_usual_numbers.sql').read_text()}")
     con.execute(f"CREATE OR REPLACE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
     con.execute(f"CREATE OR REPLACE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
     staggered = wrong_rows(con, "survey_traded_rows")
-    assert all(r[6] != "outlier" and r[6] != "namesake" for r in staggered)
+    assert all(r[6] != "namesake" for r in staggered)
+
+
+def test_r19_rank3_survey_traded_rows_outlier_volume_floor():
+    # 2024 TX Deaf Smith vs Scurry class: small-count prov_* (<= 26) with >= 4x log swing must NOT fire outlier tier.
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute("""
+        CREATE TABLE offices AS
+          SELECT place, lpad(CAST(place * 3 + 1 AS VARCHAR), 5, '0') AS by_code,
+            CASE place WHEN 1 THEN 'DEAF SMITH COUNTY' WHEN 30 THEN 'SCURRY COUNTY'
+              ELSE 'OFFICE ' || lpad(CAST(place AS VARCHAR), 2, '0') END AS office_name
+          FROM range(40) AS list (place);
+        CREATE TABLE survey_numbers AS
+          SELECT concat_ws('|', y, 'TX', by_code, office_name, '1') AS eavs_row_id,
+            q.question, y AS "Year", place, by_code,
+            CASE
+              WHEN place = 1 AND y = 2024 THEN q.small_hi
+              WHEN place = 1 THEN q.small_lo
+              WHEN place = 30 AND y = 2024 THEN q.small_lo
+              WHEN place = 30 THEN q.small_hi
+              ELSE round(q.base * (1 + (place * 7 + y) % 5 / 100.0))
+            END AS number
+          FROM offices, (VALUES (2008),(2010),(2012),(2014),(2016),(2018),(2020),(2024)) AS ys(y),
+            (VALUES ('regist_tot', 10000, 10000, 10000), ('prov_tot', 12, 26, 2), ('prov_countfull', 5, 9, 1),
+              ('prov_countpart', 2, 4, 1), ('prov_rej', 5, 13, 1)) AS q(question, base, small_hi, small_lo);
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
+        CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_usual_numbers AS """ + (HERE / "survey_usual_numbers.sql").read_text())
+    con.execute(f"CREATE TABLE survey_unmarked_numbers AS {(HERE / 'survey_unmarked_numbers.sql').read_text()}")
+    con.execute(f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}")
+    assert wrong_rows(con, "survey_traded_rows") == []
