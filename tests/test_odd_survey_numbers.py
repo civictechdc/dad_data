@@ -1413,3 +1413,155 @@ def test_r19_rank3_survey_traded_rows_outlier_volume_floor():
         f"CREATE TABLE survey_traded_rows AS {(HERE / 'survey_traded_rows.sql').read_text()}"
     )
     assert wrong_rows(con, "survey_traded_rows") == []
+
+
+def _state_with_years(years: list[int], change: str = "SELECT 1", mark: str = "SELECT 1"):
+    """Build the synthetic AL state with an explicit list of survey years."""
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
+    con.execute(f"""
+        CREATE TABLE filed AS
+          SELECT place, survey_year AS "Year", question,
+            concat_ws('|', survey_year, 'AL', lpad(CAST(place AS VARCHAR), 5, '0'), 'OFFICE ' || place, '1') AS eavs_row_id,
+            round(exp(11 + place * place * 7 % 41 / 10.0) * share / 1000 * (1 + (place * 13 + survey_year) % 17 / 240.0)) AS number
+          FROM range(40) AS list (place),
+            (SELECT unnest({years}) AS survey_year),
+            (SELECT unnest({list(SHARES)}) AS question, unnest({list(SHARES.values())}) AS share);
+        CREATE TABLE survey_numbers AS SELECT * FROM filed;
+        CREATE TABLE survey_corrections (
+          level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR, erratum_id VARCHAR DEFAULT 'AL_2024_TOTAL_DOES_NOT_FIT_ITS_PARTS',
+          "State_Abbr" VARCHAR DEFAULT 'AL', "Year" BIGINT DEFAULT 2024);
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
+        CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id, '01001' AS place_id,
+          '01' || lpad(CAST(place + 1 AS VARCHAR), 3, '0') AS county_fips_2022 FROM filed;
+        CREATE TABLE county_deaths (county_fips VARCHAR, "Year" BIGINT, deaths BIGINT);
+        CREATE TABLE county_moves (county_fips VARCHAR, "Year" BIGINT, returns_that_left BIGINT, returns_that_stayed BIGINT);
+        CREATE TABLE survey_lists AS SELECT * FROM read_csv('{HERE / "survey_lists.csv"}');
+        CREATE TABLE survey_zero_pairs AS SELECT * FROM read_csv('{HERE / "survey_zero_pairs.csv"}');
+        CREATE TABLE survey_limits AS SELECT * FROM read_csv('{HERE / "survey_limits.csv"}');
+        {change};
+        {mark};
+        CREATE TABLE survey_changed_values AS
+          SELECT eavs_row_id, question, filed.number AS filed_number, survey_numbers.number, 'other_row' AS reason
+          FROM survey_numbers JOIN filed USING (eavs_row_id, question) WHERE filed.number <> survey_numbers.number""")
+    for table in (
+        "survey_usual_numbers",
+        "survey_unmarked_numbers",
+        "survey_ways_of_voting",
+        "survey_fixed_shares",
+        "survey_sums",
+        *CHECKS,
+    ):
+        con.execute(f"CREATE TABLE {table} AS {(HERE / f'{table}.sql').read_text()}")
+    return con
+
+
+@pytest.mark.parametrize(("year", "fires"), [(2024, True), (2026, False)])
+def test_retired_2024_survey_list_items_stay_quiet_in_2026(year, fires):
+    years = [2016, 2018, 2020, 2022, 2024] if year == 2024 else [2016, 2018, 2020, 2022, 2024, 2026]
+    # 1. survey_ruled_out_zeros: confnotc_update=0 leaves room in confnotc_tot (and nonzero garbage in 2026 must not distort sums).
+    ruled_out_change = f"""
+      INSERT INTO survey_numbers SELECT place, "Year", 'confnotc_nochange', eavs_row_id, round(number * 0.2)
+        FROM filed WHERE question = 'confnotc_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'confnotc_update', eavs_row_id, round(number * 0.2)
+        FROM filed WHERE question = 'confnotc_tot';
+      UPDATE survey_numbers SET number = tot.number - round(tot.number * 0.2) - round(tot.number * 0.2)
+        FROM filed tot WHERE tot.eavs_row_id = survey_numbers.eavs_row_id AND tot.question = 'confnotc_tot'
+          AND survey_numbers.question = 'confnotc_unret';
+      UPDATE survey_numbers SET number = 0
+        WHERE place = 30 AND "Year" = {year} AND question = 'confnotc_update'"""
+    con_zeros = _state_with_years(years, ruled_out_change)
+    expected_zero = {("confnotc_update", "total_leaves_room", "confnotc_tot")} if fires else set()
+    assert {
+        row for row in found(con_zeros, "survey_ruled_out_zeros") if row[0] == "confnotc_update"
+    } == expected_zero
+
+    # 2. survey_low_parts: covers both low_parts (retired part dropped low) and low_lists (retired garbage inflated above total).
+    low_parts_change = f"""
+      INSERT INTO survey_numbers SELECT place, "Year", 'confnotc_nochange', eavs_row_id, round(number * 0.2)
+        FROM filed WHERE question = 'confnotc_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'confnotc_update', eavs_row_id, round(number * 0.2)
+        FROM filed WHERE question = 'confnotc_tot';
+      UPDATE survey_numbers SET number = tot.number - round(tot.number * 0.2) - round(tot.number * 0.2)
+        FROM filed tot WHERE tot.eavs_row_id = survey_numbers.eavs_row_id AND tot.question = 'confnotc_tot'
+          AND survey_numbers.question = 'confnotc_unret';
+      UPDATE survey_numbers SET number = round(number / 30)
+        WHERE place = 30 AND "Year" = {year} AND question IN ('confnotc_tot', 'confnotc_nochange', 'confnotc_unret');
+      UPDATE survey_numbers SET number = {"round(number / 30)" if year == 2024 else "number * 10"}
+        WHERE place = 30 AND "Year" = {year} AND question = 'confnotc_update'"""
+    low_parts_mark = (
+        f'INSERT INTO survey_corrections (level, survey_row, wrong_columns, "Year") '
+        f"VALUES ('row', '{year}|AL|00030|OFFICE 30', '^(confnotc_tot)$', {year})"
+    )
+    con_low = _state_with_years(years, low_parts_change, low_parts_mark)
+    low_hits = found(con_low, "survey_low_parts")
+    assert (("confnotc_update",) in low_hits) == fires
+    if year == 2026:
+        assert {("confnotc_nochange",), ("confnotc_unret",)} <= low_hits
+
+    # 3. survey_proven_totals: parts (other_answers), listed (twice_its_parts), and full_lists (one_full_list).
+    proven_parts_change = f"""
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = {year} AND question LIKE 'confnotc_%';
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['confnotc_tot', 'confnotc_nochange', 'confnotc_unret', 'confnotc_update']), eavs_row_id,
+        unnest([100, 60, 40, 150]) FROM filed WHERE place = 30 AND "Year" = {year} AND question = 'regist_tot'"""
+    con_parts = _state_with_years(years, proven_parts_change)
+    assert (
+        ("confnotc_tot", "other_answers")
+        in {(r[1], r[2]) for r in con_parts.sql("SELECT * FROM survey_proven_totals").fetchall()}
+    ) == fires
+
+    proven_listed_change = f"""
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = {year} AND question LIKE 'confnotc_%';
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['confnotc_tot', 'confnotc_nochange', 'confnotc_unret', 'confnotc_update']), eavs_row_id,
+        unnest([200, 40, 40, 20]) FROM filed WHERE place = 30 AND "Year" = {year} AND question = 'regist_tot'"""
+    con_listed = _state_with_years(years, proven_listed_change)
+    assert (
+        ("confnotc_tot", "twice_its_parts")
+        in {(r[1], r[2]) for r in con_listed.sql("SELECT * FROM survey_proven_totals").fetchall()}
+    ) == fires
+
+    proven_full_change = f"""
+      DELETE FROM survey_numbers WHERE place = 30 AND "Year" = {year} AND (question LIKE 'reg\\_%' ESCAPE '\\' OR question LIKE 'regtot%');
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['reg_tot', 'reg_valid', 'reg_dup', 'reg_injurischng', 'regtot_mail', 'regtot_dmv', 'regtot_automatic']), eavs_row_id,
+        unnest([600, 200, 100, 100, 500, 50, 50]) FROM filed WHERE place = 30 AND "Year" = {year} AND question = 'regist_tot'"""
+    proven_full_mark = (
+        f'INSERT INTO survey_corrections (level, survey_row, wrong_columns, erratum_id, "Year") '
+        f"VALUES ('row', '{year}|AL|00030|OFFICE 30', '^(reg_tot|regtot_mail)$', 'AL_{year}_SOURCES_DO_NOT_FIT_ALL_FORMS', {year})"
+    )
+    con_full = _state_with_years(years, proven_full_change, proven_full_mark)
+    assert (
+        ("reg_tot", "one_full_list")
+        in {(r[1], r[2]) for r in con_full.sql("SELECT * FROM survey_proven_totals").fetchall()}
+    ) == fires
+
+    # 4. survey_sums: canceling diffs on regtot_automatic fire in 2024 and stay quiet in 2026.
+    sums_change = f"""
+      DELETE FROM survey_numbers WHERE "Year" = {year} AND question IN ('reg_tot', 'regtot_mail', 'regtot_automatic');
+      INSERT INTO survey_numbers SELECT place, "Year", 'reg_tot', eavs_row_id, 1000
+        FROM filed WHERE "Year" = {year} AND place IN (10, 11) AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'regtot_mail', eavs_row_id, 950
+        FROM filed WHERE "Year" = {year} AND place IN (10, 11) AND question = 'regist_tot';
+      INSERT INTO survey_numbers SELECT place, "Year", 'regtot_automatic', eavs_row_id, CASE place WHEN 10 THEN 100 ELSE 0 END
+        FROM filed WHERE "Year" = {year} AND place IN (10, 11) AND question = 'regist_tot'"""
+    con_sums = _state_with_years(years, sums_change)
+    sums_hits = con_sums.sql(
+        f"SELECT total, parts FROM survey_sums WHERE \"Year\" = {year} AND total = 'reg_tot' AND parts = 'source' AND largest_difference >= 20 AND NOT answered"
+    ).fetchall()
+    assert bool(sums_hits) == fires
+    assert (
+        any(r[0] == year and r[3] == "reg_tot" for r in wrong_rows(con_sums, "survey_sums"))
+        == fires
+    )
+
+    # 5. survey_fixed_shares: covers both twins.first_year/last_year (regtot_automatic) and other_first_year/other_last_year (confnotc_update).
+    shares_change = f"""
+      DELETE FROM survey_numbers WHERE "Year" = {year} AND question IN ('regtot_automatic', 'regtot_mail', 'confnotc_nochange', 'confnotc_update');
+      INSERT INTO survey_numbers SELECT place, "Year", unnest(['regtot_automatic', 'regtot_mail', 'confnotc_nochange', 'confnotc_update']), eavs_row_id,
+        unnest([100 + place * 10, 100 + place * 10, 120 + place * 10, 120 + place * 10])
+        FROM filed WHERE "Year" = {year} AND place < 10 AND question = 'regist_tot'"""
+    con_shares = _state_with_years(years, shares_change)
+    share_hits = {
+        (r[0], r[1]) for r in wrong_rows(con_shares, "survey_fixed_shares") if r[3] == year
+    }
+    assert (("regtot_automatic", "regtot_mail") in share_hits) == fires
+    assert (("confnotc_nochange", "confnotc_update") in share_hits) == fires

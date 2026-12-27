@@ -17,7 +17,7 @@ WITH answers AS (
   GROUP BY eavs_row_id
 ),
 questions AS (
-  SELECT total, list AS parts, question FROM survey_lists
+  SELECT total, list AS parts, question, first_year, last_year FROM survey_lists
   WHERE adds_up AND total IN ('mail_rej_tot', 'prov_rej_tot', 'confnotc_tot', 'remov_tot', 'reg_tot', 'reg_valid', 'reg_dup', 'reg_rej', 'turnout_tot', 'trans_tot', 'retrn_tot', 'count_tot')
     AND list <> 'way of sending' AND question <> 'retrn_oth'
 ),
@@ -27,6 +27,8 @@ parts AS (
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = questions.total
   -- The sources of the forms are a second list for one total. They only confirm it further down.
   WHERE NOT (questions.total = 'reg_tot' AND questions.parts = 'source')
+    AND (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
   GROUP BY total.eavs_row_id, total.question, total.number
 ),
 sums AS (
@@ -66,6 +68,8 @@ full_lists AS (
   JOIN survey_numbers part ON part.eavs_row_id = total.eavs_row_id AND part.question = list.question
   LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = part.eavs_row_id AND unmarked.question = part.question
   WHERE marked.by_lists AND list.adds_up AND total.number >= 20
+    AND (TRY_CAST(list.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(list.first_year AS BIGINT))
+    AND (TRY_CAST(list.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(list.last_year AS BIGINT))
   GROUP BY total.eavs_row_id, total.question, list.list, total.number
 ),
 split_numbers AS (
@@ -76,6 +80,10 @@ split_numbers AS (
   JOIN survey_lists list ON list.total = number.question AND list.list = 'voter'
   JOIN survey_numbers part ON part.eavs_row_id = number.eavs_row_id AND part.question = list.question
   WHERE marked.by_zeros AND parent.list <> 'voter'
+    AND (TRY_CAST(parent.first_year AS BIGINT) IS NULL OR CAST(split_part(zero.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(parent.first_year AS BIGINT))
+    AND (TRY_CAST(parent.last_year AS BIGINT) IS NULL OR CAST(split_part(zero.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(parent.last_year AS BIGINT))
+    AND (TRY_CAST(list.first_year AS BIGINT) IS NULL OR CAST(split_part(number.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(list.first_year AS BIGINT))
+    AND (TRY_CAST(list.last_year AS BIGINT) IS NULL OR CAST(split_part(number.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(list.last_year AS BIGINT))
   GROUP BY number.eavs_row_id, number.question, parent.total, number.number HAVING sum(part.number) = number.number
 ),
 -- Numbers below 20 can fit by chance.
@@ -87,6 +95,8 @@ listed AS (
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = questions.total
   LEFT JOIN marked ON marked.eavs_row_id = part.eavs_row_id AND marked.question = part.question AND marked.by_parts
   WHERE total.number >= 20
+    AND (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
 ),
 left_over AS (
   SELECT extra.eavs_row_id, extra.question, max(CASE WHEN extra.part_number = extra.number OR twin.part IS NOT NULL THEN 1 ELSE 0 END) AS is_repeated

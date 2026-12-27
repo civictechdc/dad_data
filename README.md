@@ -195,6 +195,8 @@ Each has its own README, settings and tests.
 - `tools/wait_time_poller/` saves the live waiting times that counties post on Election Day. It is not running yet.
 - `tools/voter_panel_partner_kit/` lets a group that holds voter files count how many voters each county added and removed, without sharing anything about a voter.
 - `tools/nc_mail_arrival/` counts when North Carolina mail ballots arrived by county and race, hiding any group small enough to identify a voter.
+- `tools/survey_error_evidence/` builds a spreadsheet tracing whether wrong numbers in the federal election survey came from joining scripts, single-year files, or the offices that filed them.
+- `tools/r2_silver_intake/` turns raw files in the private election archive into checked Parquet tables, audits them for privacy and data problems, reconciles the archive manifest, and publishes verified releases.
 
 ## Known wrong survey numbers
 

@@ -44,7 +44,8 @@ found AS (
     AND count(CASE WHEN is_exact AND other_number > number + 20 THEN 1 END) >= 5
 ),
 twins AS (
-  SELECT DISTINCT one.question, other.question AS other_question
+  SELECT DISTINCT one.question, other.question AS other_question,
+    one.first_year, one.last_year, other.first_year AS other_first_year, other.last_year AS other_last_year
   FROM survey_lists one JOIN survey_lists other ON other.total = one.total AND other.list = one.list AND other.question > one.question
   WHERE one.adds_up AND other.adds_up
 ),
@@ -53,6 +54,10 @@ repeated AS (
     count(CASE WHEN one.number = other.number THEN 1 END) AS exact_offices, count(*) AS offices
   FROM twins JOIN numbers one ON one.question = twins.question
   JOIN numbers other ON other.eavs_row_id = one.eavs_row_id AND other.question = twins.other_question
+  WHERE (TRY_CAST(twins.first_year AS BIGINT) IS NULL OR CAST(one."Year" AS BIGINT) >= TRY_CAST(twins.first_year AS BIGINT))
+    AND (TRY_CAST(twins.last_year AS BIGINT) IS NULL OR CAST(one."Year" AS BIGINT) <= TRY_CAST(twins.last_year AS BIGINT))
+    AND (TRY_CAST(twins.other_first_year AS BIGINT) IS NULL OR CAST(one."Year" AS BIGINT) >= TRY_CAST(twins.other_first_year AS BIGINT))
+    AND (TRY_CAST(twins.other_last_year AS BIGINT) IS NULL OR CAST(one."Year" AS BIGINT) <= TRY_CAST(twins.other_last_year AS BIGINT))
   GROUP BY one."State_Abbr", one."Year", one.question, other.question
   HAVING count(*) >= 6 AND 2 * count(CASE WHEN one.number = other.number THEN 1 END) >= count(*) AND count(DISTINCT CASE WHEN one.number = other.number THEN one.number END) >= 5
 ),

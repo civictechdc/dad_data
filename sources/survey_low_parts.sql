@@ -2,13 +2,15 @@
 -- and is far too low as well. Both miss the same people, so the smaller number can't be shown as right next to it.
 -- Where the parts of the list add up to more than the total, the total alone can be the one that is wrong.
 WITH parts AS (
-  SELECT total, list, question FROM survey_lists WHERE adds_up
+  SELECT total, list, question, first_year, last_year FROM survey_lists WHERE adds_up
 ),
 low_parts AS (
   SELECT part.eavs_row_id, part."Year", part."State_Abbr", part.office_code, part.question, part.number, parts.total, parts.list
   FROM survey_unmarked_numbers part JOIN parts ON parts.question = part.question
   -- The usual size is measured against the state's middle office, so a year with few answers everywhere doesn't count.
   WHERE part.size - part.usual_size < -ln(2)
+    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(part."Year" AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
+    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(part."Year" AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
 ),
 low_totals AS (
   SELECT total.eavs_row_id, total.question, filed.number
@@ -22,6 +24,8 @@ low_lists AS (
   FROM low_totals total JOIN parts ON parts.total = total.question
   JOIN survey_numbers filed ON filed.eavs_row_id = total.eavs_row_id AND filed.question = parts.question
   WHERE filed.number >= 0
+    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
+    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
   GROUP BY total.eavs_row_id, total.question, parts.list, total.number HAVING sum(filed.number) <= 1.1 * total.number
 ),
 found AS (

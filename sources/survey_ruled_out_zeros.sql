@@ -5,7 +5,7 @@
 -- about as many as the office usually gives for the question with the 0, and no other part with a 0 or a blank could stand for them.
 -- `usual_share`: at the lowest share of mail ballots in any other survey of the office, its voters would have sent 20 or more.
 WITH lists AS (
-  SELECT total, list, question FROM survey_lists WHERE adds_up
+  SELECT total, list, question, first_year, last_year FROM survey_lists WHERE adds_up
 ), sums AS (
   SELECT total.eavs_row_id, total."Year", total."State_Abbr", total.office_code, lists.total, lists.list, total.number AS whole, total.number - sum(part.number) AS left_over
   FROM survey_unmarked_numbers total
@@ -13,6 +13,8 @@ WITH lists AS (
   JOIN survey_numbers part ON part.eavs_row_id = total.eavs_row_id AND part.question = lists.question
   LEFT JOIN survey_unmarked_numbers unmarked ON unmarked.eavs_row_id = part.eavs_row_id AND unmarked.question = part.question
   WHERE total.number > 0
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(total."Year" AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(total."Year" AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
   -- A part that is marked as wrong can be what the list misses.
   GROUP BY total.eavs_row_id, total."Year", total."State_Abbr", total.office_code, lists.total, lists.list, total.number HAVING count(*) = count(unmarked.question)
 ), short_lists AS (
@@ -36,6 +38,8 @@ WITH lists AS (
   JOIN survey_unmarked_numbers other ON other."State_Abbr" = short_lists."State_Abbr" AND other.office_code = short_lists.office_code AND other.question = lists.question AND other."Year" <> short_lists."Year"
   LEFT JOIN sums next_to ON next_to.eavs_row_id = other.eavs_row_id AND next_to.total = short_lists.total AND next_to.list = short_lists.list
   WHERE coalesce(own.number, 0) = 0
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(short_lists."Year" AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(short_lists."Year" AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
   GROUP BY short_lists.eavs_row_id, lists.question, short_lists."Year", short_lists."State_Abbr", short_lists.total, short_lists.list, short_lists.left_over, own.number
 ), alone AS (
   SELECT *, sum(CASE WHEN 5 * CASE WHEN answer = 0 THEN usual ELSE next_to_it END >= left_over THEN 1 ELSE 0 END) OVER (PARTITION BY eavs_row_id, total, list) AS candidates FROM missing

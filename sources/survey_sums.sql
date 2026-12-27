@@ -6,6 +6,8 @@ WITH added AS (
   JOIN survey_numbers part ON part.question = lists.question
   JOIN survey_numbers total ON total.eavs_row_id = part.eavs_row_id AND total.question = lists.total
   WHERE lists.adds_up
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(split_part(total.eavs_row_id, '|', 1) AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
   GROUP BY total.eavs_row_id, lists.total, lists.list, total.number
 ),
 compared AS (
