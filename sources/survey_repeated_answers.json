@@ -76,7 +76,7 @@
           "name": "section",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "The first part of the names of the questions, such as `mail`. `overseas` holds all questions about military and overseas ballots, `reg` all about registration forms.",
+          "description": "The first part of the names of the questions, such as `mail`. `overseas` holds all questions about military and overseas ballots, `reg` all about registration forms, and `pworker_age` the six poll-worker age brackets.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3

@@ -119,7 +119,7 @@ codes AS (
   HAVING count(DISTINCT CASE WHEN machines.number = code.code THEN machines.eavs_row_id END) >= 4
     AND 3 * count(CASE WHEN machines.number = code.code THEN 1 END) >= count(CASE WHEN machines.number <> code.code THEN 1 END)
 ),
--- Provisional compliance: states where at least four in five offices match turnout_prov to counted provisionals.
+-- Provisional compliance: states where at least four in five offices with > 20 provisional ballots/voters align Section E and Section F.
 prov_pairs AS (
   SELECT eavs_row_id, "State_Abbr", "Year",
     max(CASE WHEN question = 'turnout_prov' THEN number END) AS turnout_prov,
@@ -135,6 +135,7 @@ prov_pairs AS (
 prov_compliant AS (
   SELECT "State_Abbr", "Year"
   FROM prov_pairs
+  WHERE greatest(prov_countfull + prov_countpart, turnout_prov) > 20
   GROUP BY "State_Abbr", "Year"
   HAVING count(*) >= 5
     AND 5 * count(CASE WHEN abs((prov_countfull + prov_countpart) - turnout_prov) <= greatest(20, 0.1 * greatest(prov_countfull + prov_countpart, turnout_prov)) THEN 1 END) >= 4 * count(*)
@@ -153,7 +154,7 @@ mail_agree_pairs AS (
 mail_compliant AS (
   SELECT "State_Abbr", "Year"
   FROM mail_agree_pairs
-  WHERE greatest(turnout_mail, mail_count) >= 1
+  WHERE greatest(turnout_mail, mail_count) > 20
   GROUP BY "State_Abbr", "Year"
   HAVING count(*) >= 5
     AND 5 * count(CASE WHEN abs(turnout_mail - mail_count) <= greatest(20, 0.1 * greatest(turnout_mail, mail_count)) THEN 1 END) >= 4 * count(*)
@@ -198,9 +199,10 @@ death_ratios AS (
   WHERE died.deaths_2yr > 0
 ),
 namesake_fips AS (
+  -- Bedford City (51515) merged into Bedford County (51019) in 2013 and maps to 51019 in eavs_geo_bridge.
   SELECT * FROM (VALUES
     ('29189', '29510'), ('24005', '24510'),
-    ('51059', '51600'), ('51067', '51620'), ('51159', '51760'), ('51161', '51770'), ('51019', '51515')
+    ('51059', '51600'), ('51067', '51620'), ('51159', '51760'), ('51161', '51770')
   ) AS pairs (fips_a, fips_b)
 ),
 death_swaps AS (
@@ -219,11 +221,27 @@ death_swaps AS (
       OR EXISTS (SELECT 1 FROM namesake_fips nf WHERE (a.county_fips_2022 = nf.fips_a AND b.county_fips_2022 = nf.fips_b) OR (a.county_fips_2022 = nf.fips_b AND b.county_fips_2022 = nf.fips_a))
       OR (
         regexp_replace(a.office_name, '\s+(CITY|COUNTY|PARISH)$', '') = regexp_replace(b.office_name, '\s+(CITY|COUNTY|PARISH)$', '')
-        AND regexp_extract(a.office_name, '(CITY|COUNTY|PARISH)$', 1) IN ('CITY', 'COUNTY', 'PARISH')
-        AND regexp_extract(b.office_name, '(CITY|COUNTY|PARISH)$', 1) IN ('CITY', 'COUNTY', 'PARISH')
-        AND regexp_extract(a.office_name, '(CITY|COUNTY|PARISH)$', 1) <> regexp_extract(b.office_name, '(CITY|COUNTY|PARISH)$', 1)
+        AND CASE WHEN regexp_like(a.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(a.office_name, '^.* ', '') ELSE '' END IN ('CITY', 'COUNTY', 'PARISH')
+        AND CASE WHEN regexp_like(b.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(b.office_name, '^.* ', '') ELSE '' END IN ('CITY', 'COUNTY', 'PARISH')
+        AND CASE WHEN regexp_like(a.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(a.office_name, '^.* ', '') ELSE '' END
+          <> CASE WHEN regexp_like(b.office_name, ' (CITY|COUNTY|PARISH)$') THEN regexp_replace(b.office_name, '^.* ', '') ELSE '' END
       )
     )
+),
+mail_swaps AS (
+  SELECT a.eavs_row_id, a.mail_count, b.mail_count AS other_mail_count
+  FROM mail_swap_pairs a JOIN mail_swap_pairs b
+    ON b."Year" = a."Year" AND b."State_Abbr" = a."State_Abbr" AND b.eavs_row_id <> a.eavs_row_id
+  WHERE (abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6)
+    AND a.turnout_mail > 0 AND a.mail_count > 0 AND b.turnout_mail > 0 AND b.mail_count > 0
+    AND abs(a.diff) >= 200 AND abs(b.diff) >= 200
+    AND 4 * abs(a.diff) >= least(a.turnout_mail, a.mail_count)
+    AND 4 * abs(b.diff) >= least(b.turnout_mail, b.mail_count)
+    AND 20 * abs(a.diff + b.diff) <= greatest(abs(a.diff), abs(b.diff))
+    AND a.diff * b.diff < 0
+    AND abs(a.mail_count - b.turnout_mail) <= greatest(20, 0.1 * greatest(a.mail_count, b.turnout_mail))
+    AND abs(b.mail_count - a.turnout_mail) <= greatest(20, 0.1 * greatest(b.mail_count, a.turnout_mail))
+  QUALIFY row_number() OVER (PARTITION BY a.eavs_row_id ORDER BY abs(a.diff + b.diff), b.eavs_row_id) = 1
 ),
 readings AS (
   -- A way of voting far below usual, or mail voters far below the mail ballots counted, where about as many voters are left over.
@@ -323,19 +341,12 @@ readings AS (
     SELECT eavs_row_id, sum(number) AS number FROM numbers WHERE question IN ('mail_count', 'count_tot', 'prov_countfull') GROUP BY eavs_row_id
   ) AS others ON others.eavs_row_id = ways.eavs_row_id
   WHERE ways.election_day = ways.ballots
-    AND (ways.ballots >= 1000 OR (ways.ballots >= 100 AND others.number >= greatest(20, 0.01 * ways.ballots)))
+    AND (ways.ballots >= 1000 OR (ways.ballots >= 100 AND others.number >= 20))
   UNION ALL
   -- Cross-section reciprocal-cancellation swap proof: turnout_mail vs mail_count across near pairs (step <= 6)
-  -- in states where >= 80% of counties agree within +/-10%.
-  SELECT DISTINCT a.eavs_row_id, 'mail_swap_reciprocal', 'mail_count', a.mail_count, b.mail_count
-  FROM mail_swap_pairs a JOIN mail_swap_pairs b
-    ON b."Year" = a."Year" AND b."State_Abbr" = a."State_Abbr" AND b.eavs_row_id <> a.eavs_row_id
-  WHERE (abs(a.name_line - b.name_line) <= 6 OR abs(a.code_line - b.code_line) <= 6)
-    AND abs(a.diff) >= 200 AND abs(b.diff) >= 200
-    AND 4 * abs(a.diff) >= least(a.turnout_mail, a.mail_count)
-    AND 4 * abs(b.diff) >= least(b.turnout_mail, b.mail_count)
-    AND 20 * abs(a.diff + b.diff) <= greatest(abs(a.diff), abs(b.diff))
-    AND a.diff * b.diff < 0
+  -- in states where >= 80% of counties with > 20 mail ballots/voters agree within +/-10%.
+  SELECT eavs_row_id, 'mail_swap_reciprocal', 'mail_count', mail_count, other_mail_count
+  FROM mail_swaps
   UNION ALL
   -- Counted provisional ballots exceeding provisional voters in states where at least four in five offices align both.
   SELECT p.eavs_row_id, 'above_its_limit', 'prov_countfull', p.prov_countfull, p.turnout_prov
@@ -383,6 +394,7 @@ readings AS (
   LEFT JOIN offered ON offered."Year" = part."Year" AND offered."State_Abbr" = part."State_Abbr"
   WHERE whole.largest = whole.number
     AND whole.parts - whole.number >= greatest(20, 0.01 * whole.number)
+    AND lists.question NOT IN ('turnout_allmail', 'count_oth')
     AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR part."Year" >= TRY_CAST(lists.first_year AS BIGINT))
     AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR part."Year" <= TRY_CAST(lists.last_year AS BIGINT))
     AND NOT (part.question = 'turnout_mail' AND (coalesce(ways.all_mail, 0) > 0 OR coalesce(offered.all_mail, false)))

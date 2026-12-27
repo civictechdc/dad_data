@@ -6,17 +6,30 @@ zeros AS (
   SELECT "State_Abbr", "Year", count(*) AS numbers, count(CASE WHEN number = 0 THEN 1 END) AS zeros
   FROM numbers WHERE "Year" >= 2008 GROUP BY "State_Abbr", "Year" HAVING count(*) >= 100
 ),
--- Per-list zero tracking over additive lists (active parts have >= 1 in at least one sibling office that state-year).
+-- Per-list zero tracking over additive lists (excluding *_oth* and pre-2008).
+-- A part is considered active only when >= 3 and >= 10% of offices with total > 0 report >= 1 in that state-year,
+-- preventing stray positive cells next to -88/-77 valid skips from falsely tripping zeros_left_out.
 list_defs AS (
   SELECT total, list, question, first_year, last_year FROM survey_lists WHERE adds_up
+),
+list_state_offices AS (
+  SELECT t."State_Abbr", t."Year", d.total, d.list, count(DISTINCT t.eavs_row_id) AS pos_total_offices
+  FROM (SELECT DISTINCT total, list FROM list_defs) d
+  JOIN numbers t ON t.question = d.total
+  WHERE t."Year" >= 2008 AND t.number > 0
+  GROUP BY t."State_Abbr", t."Year", d.total, d.list
 ),
 active_parts AS (
   SELECT part."State_Abbr", part."Year", d.total, d.list, d.question
   FROM list_defs d JOIN numbers part ON part.question = d.question
-  WHERE part.number >= 1
+  JOIN numbers t ON t.eavs_row_id = part.eavs_row_id AND t.question = d.total AND t.number > 0
+  JOIN list_state_offices lso ON lso."State_Abbr" = part."State_Abbr" AND lso."Year" = part."Year" AND lso.total = d.total AND lso.list = d.list
+  WHERE part."Year" >= 2008 AND part.number >= 1
+    AND NOT regexp_like(d.question, '_oth[0-9]*$')
     AND (TRY_CAST(d.first_year AS BIGINT) IS NULL OR part."Year" >= TRY_CAST(d.first_year AS BIGINT))
     AND (TRY_CAST(d.last_year AS BIGINT) IS NULL OR part."Year" <= TRY_CAST(d.last_year AS BIGINT))
-  GROUP BY part."State_Abbr", part."Year", d.total, d.list, d.question
+  GROUP BY part."State_Abbr", part."Year", d.total, d.list, d.question, lso.pos_total_offices
+  HAVING count(DISTINCT part.eavs_row_id) >= 3 AND 10 * count(DISTINCT part.eavs_row_id) >= lso.pos_total_offices
 ),
 list_active_counts AS (
   SELECT "State_Abbr", "Year", total, list, count(*) AS active_parts_count
@@ -26,37 +39,32 @@ list_totals AS (
   SELECT t."State_Abbr", t."Year", lac.total, lac.list, t.eavs_row_id, t.number AS total_num, lac.active_parts_count
   FROM list_active_counts lac JOIN numbers t
     ON t."State_Abbr" = lac."State_Abbr" AND t."Year" = lac."Year" AND t.question = lac.total
-  WHERE t.number >= 0
+  WHERE t."Year" >= 2008 AND t.number > 0
 ),
-list_office_stats AS (
-  SELECT lt."State_Abbr", lt."Year", lt.total, lt.list, lt.eavs_row_id, lt.total_num, lt.active_parts_count,
-    count(CASE WHEN p.number = 0 THEN 1 END) AS zeros,
-    count(p.number) AS active_filled,
-    coalesce(sum(p.number), 0) AS active_sum
-  FROM list_totals lt
-  LEFT JOIN active_parts ap ON ap."State_Abbr" = lt."State_Abbr" AND ap."Year" = lt."Year" AND ap.total = lt.total AND ap.list = lt.list
-  LEFT JOIN numbers p ON p.eavs_row_id = lt.eavs_row_id AND p.question = ap.question
-  GROUP BY lt."State_Abbr", lt."Year", lt.total, lt.list, lt.eavs_row_id, lt.total_num, lt.active_parts_count
-),
-list_all_sums AS (
-  SELECT lt.eavs_row_id, lt.total, lt.list, coalesce(sum(p.number), 0) AS all_sum
-  FROM list_totals lt
-  LEFT JOIN list_defs d ON d.total = lt.total AND d.list = lt.list
-    AND (TRY_CAST(d.first_year AS BIGINT) IS NULL OR lt."Year" >= TRY_CAST(d.first_year AS BIGINT))
-    AND (TRY_CAST(d.last_year AS BIGINT) IS NULL OR lt."Year" <= TRY_CAST(d.last_year AS BIGINT))
-  LEFT JOIN numbers p ON p.eavs_row_id = lt.eavs_row_id AND p.question = d.question
-  GROUP BY lt.eavs_row_id, lt.total, lt.list
+list_part_agg AS (
+  SELECT p.eavs_row_id, d.total, d.list,
+    sum(p.number) AS all_sum,
+    count(CASE WHEN ap.question IS NOT NULL AND p.number = 0 THEN 1 END) AS zeros,
+    count(ap.question) AS active_filled
+  FROM list_defs d
+  JOIN numbers p ON p.question = d.question
+  LEFT JOIN active_parts ap
+    ON ap."State_Abbr" = p."State_Abbr" AND ap."Year" = p."Year" AND ap.total = d.total AND ap.list = d.list AND ap.question = d.question
+  WHERE p."Year" >= 2008
+    AND (TRY_CAST(d.first_year AS BIGINT) IS NULL OR p."Year" >= TRY_CAST(d.first_year AS BIGINT))
+    AND (TRY_CAST(d.last_year AS BIGINT) IS NULL OR p."Year" <= TRY_CAST(d.last_year AS BIGINT))
+  GROUP BY p.eavs_row_id, d.total, d.list
 ),
 list_zeros AS (
-  SELECT os."State_Abbr", os."Year", os.total, os.list,
+  SELECT lt."State_Abbr", lt."Year", lt.total, lt.list,
     count(*) AS offices,
-    sum(os.zeros) AS zeros,
-    sum(os.active_parts_count) AS cells,
-    CAST(sum(os.zeros) AS DOUBLE) / sum(os.active_parts_count) AS zero_rate,
-    count(CASE WHEN als.all_sum = os.total_num AND os.active_filled < os.active_parts_count THEN 1 END) AS forced_zero_offices
-  FROM list_office_stats os
-  JOIN list_all_sums als ON als.eavs_row_id = os.eavs_row_id AND als.total = os.total AND als.list = os.list
-  GROUP BY os."State_Abbr", os."Year", os.total, os.list
+    coalesce(sum(lpa.zeros), 0) AS zeros,
+    sum(lt.active_parts_count) AS cells,
+    CAST(coalesce(sum(lpa.zeros), 0) AS DOUBLE) / sum(lt.active_parts_count) AS zero_rate,
+    count(CASE WHEN coalesce(lpa.all_sum, 0) = lt.total_num AND coalesce(lpa.active_filled, 0) < lt.active_parts_count THEN 1 END) AS forced_zero_offices
+  FROM list_totals lt
+  LEFT JOIN list_part_agg lpa ON lpa.eavs_row_id = lt.eavs_row_id AND lpa.total = lt.total AND lpa.list = lt.list
+  GROUP BY lt."State_Abbr", lt."Year", lt.total, lt.list
 ),
 -- Wide per-office columns for exact statewide additive double-count detection (A - B = C within +/- 1).
 wide AS (
@@ -225,9 +233,9 @@ readings AS (
   GROUP BY one."State_Abbr", one."Year", one.zeros, one.numbers
   HAVING median(CAST(other.zeros AS DOUBLE) / other.numbers) >= 0.05 AND CAST(one.zeros AS DOUBLE) / one.numbers < median(CAST(other.zeros AS DOUBLE) / other.numbers) / 5
   UNION ALL
-  -- Per-list zeros dropped to blanks: active parts exist in sibling offices, zero-rate drops > 5x below >= 3 other cycles (>= 25% median),
-  -- and >= 10 offices (>= 50%) force blank active parts to be zero via exact sum(non-blank parts) == total.
-  SELECT 'zeros_left_out', concat(one.total, '.', one.list), one."State_Abbr", one."Year",
+  -- Per-list zeros dropped to blanks: active non-other parts exist in >= 3 and >= 10% of positive-total sibling offices,
+  -- zero-rate drops > 5x below >= 3 other cycles (>= 25% median), and >= 10 offices (>= 50%) force blank active parts to zero.
+  SELECT 'zeros_left_out', replace(concat(one.total, '_', one.list), ' ', '_'), one."State_Abbr", one."Year",
     CAST(one.zeros AS BIGINT), CAST(median(other.zero_rate) * one.cells AS BIGINT)
   FROM list_zeros one JOIN list_zeros other
     ON other."State_Abbr" = one."State_Abbr" AND other.total = one.total AND other.list = one.list AND other."Year" <> one."Year"

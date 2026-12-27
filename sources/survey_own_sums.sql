@@ -24,6 +24,8 @@ given AS (
   SELECT added."Year", added."State_Abbr", added.total, added.parts, part.question, count(CASE WHEN part.number > 0 THEN 1 END) AS offices
   FROM added JOIN questions ON questions.total = added.total AND questions.parts = added.parts
   JOIN survey_numbers part ON part.eavs_row_id = added.eavs_row_id AND part.question = questions.question
+  WHERE (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(added."Year" AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(added."Year" AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
   GROUP BY added."Year", added."State_Abbr", added.total, added.parts, part.question
 ),
 off AS (
@@ -40,6 +42,8 @@ blank AS (
   LEFT JOIN survey_numbers part ON part.eavs_row_id = off.eavs_row_id AND part.question = questions.question
   -- Changes of address are most of all forms, so without them the sum says nothing.
   WHERE part.number IS NULL AND (10 * coalesce(given.offices, 0) >= off.offices OR questions.question = 'reg_injurischng')
+    AND (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(off."Year" AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(off."Year" AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
   GROUP BY off.eavs_row_id, off.total, off.parts
 ),
 -- Where a part is already marked as wrong, the sum says nothing.
@@ -47,6 +51,8 @@ unmarked AS (
   SELECT off.eavs_row_id, off.total, off.parts, count(*) AS parts_unmarked
   FROM off JOIN questions ON questions.total = off.total AND questions.parts = off.parts
   JOIN survey_unmarked_numbers part ON part.eavs_row_id = off.eavs_row_id AND part.question = questions.question
+  WHERE (TRY_CAST(questions.first_year AS BIGINT) IS NULL OR CAST(off."Year" AS BIGINT) >= TRY_CAST(questions.first_year AS BIGINT))
+    AND (TRY_CAST(questions.last_year AS BIGINT) IS NULL OR CAST(off."Year" AS BIGINT) <= TRY_CAST(questions.last_year AS BIGINT))
   GROUP BY off.eavs_row_id, off.total, off.parts
 )
 SELECT off.eavs_row_id, off.total, off.parts, CAST(off."Year" AS BIGINT) AS "Year", off."State_Abbr", split_part(off.eavs_row_id, '|', 4) AS office_name,

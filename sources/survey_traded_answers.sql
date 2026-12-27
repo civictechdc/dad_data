@@ -36,40 +36,57 @@ pairs AS (
     exp(one.usual) AS usual_number, exp(other.usual) AS other_usual_number,
     least(one.miss, other.miss) AS own_miss, greatest(one.miss, other.miss) AS max_miss,
     greatest(abs(other.size - one.usual) / one.spread, abs(one.size - other.usual) / other.spread) AS traded_miss,
-    one.question IN ('remov_death', 'regist_tot', 'turnout_tot') OR other.question IN ('remov_death', 'regist_tot', 'turnout_tot') AS is_anchored,
     one.question = 'remov_death' AND other.question = 'remov_moved' AS is_death_moved,
-    died.deaths_2yr, cm.returns_that_left
+    died.deaths_2yr
   FROM odd one JOIN odd other ON other.eavs_row_id = one.eavs_row_id AND other.section = one.section AND other.question > one.question
   LEFT JOIN single_counties sc ON sc.eavs_row_id = one.eavs_row_id
   LEFT JOIN died ON died.county_fips = sc.county_fips_2022 AND died."Year" = one."Year"
-  LEFT JOIN county_moves cm ON cm.county_fips = sc.county_fips_2022 AND cm."Year" = one."Year"
   -- "Other" means something else each time.
   WHERE greatest(one.number, other.number) >= 20 AND NOT (regexp_like(one.question, '_oth[0-9]') AND regexp_like(other.question, '_oth[0-9]'))
 ),
+-- When county_moves exists in other cycles for this county, normalize 1-year IRS returns to the county's 2-year remov_moved scale.
+moved_move_ratios AS (
+  SELECT sc.county_fips_2022, n."Year", n.number / cm.returns_that_left AS ratio
+  FROM single_counties sc
+  JOIN numbers n ON n.eavs_row_id = sc.eavs_row_id AND n.question = 'remov_moved'
+  JOIN county_moves cm ON cm.county_fips = sc.county_fips_2022 AND cm."Year" = n."Year"
+  WHERE cm.returns_that_left > 0 AND n.number > 0
+),
+pair_move_ratios AS (
+  SELECT p.eavs_row_id, p.question, p.other_question, median(r.ratio) AS move_ratio
+  FROM pairs p
+  JOIN single_counties sc2 ON sc2.eavs_row_id = p.eavs_row_id
+  JOIN moved_move_ratios r ON r.county_fips_2022 = sc2.county_fips_2022 AND r."Year" <> p."Year"
+  WHERE p.is_death_moved
+  GROUP BY p.eavs_row_id, p.question, p.other_question
+),
 found AS (
-  SELECT pairs.*, count(*) OVER (PARTITION BY question, other_question, "State_Abbr", "Year") AS offices
-  FROM pairs WHERE traded_miss <= 1.5
+  SELECT pairs.*, pmr.move_ratio, cm.returns_that_left,
+    count(*) OVER (PARTITION BY pairs.question, pairs.other_question, pairs."State_Abbr", pairs."Year") AS offices
+  FROM pairs
+  LEFT JOIN pair_move_ratios pmr
+    ON pmr.eavs_row_id = pairs.eavs_row_id AND pmr.question = pairs.question AND pmr.other_question = pairs.other_question
+  LEFT JOIN single_counties sc2 ON sc2.eavs_row_id = pairs.eavs_row_id
+  LEFT JOIN county_moves cm ON cm.county_fips = sc2.county_fips_2022 AND cm."Year" = pairs."Year"
+  WHERE traded_miss <= 1.5
 )
 SELECT eavs_row_id, "Year", "State_Abbr", split_part(eavs_row_id, '|', 4) AS office_name, question, other_question, number, other_number,
   usual_number, other_usual_number, own_miss, traded_miss, offices,
   -- One pair proves little: questions of two different sections, which can't have traded, fit about half as often.
   -- Three offices with the same pair don't fit by chance; for a single office, either both are >= 5 spreads off,
-  -- or a demographically anchored pair has least >= 3, greatest >= 10, and (for remov_death/remov_moved) passes county_deaths/county_moves.
+  -- or remov_death/remov_moved has least >= 3, greatest >= 10, AND fail-closed county_deaths confirmation
+  -- (plus ratio-normalized county_moves direction when prior IRS cycles exist).
   offices >= 3 OR (
     traded_miss <= 0.75 AND (
       own_miss >= 5
       OR (
-        is_anchored AND own_miss >= 3 AND max_miss >= 10
-        AND (
-          NOT is_death_moved
-          OR coalesce(deaths_2yr, 0) <= 0
-          OR (
-            (number / deaths_2yr < 0.30 OR number / deaths_2yr > 1.40)
-            AND other_number / deaths_2yr BETWEEN 0.45 AND 1.15
-            AND (coalesce(returns_that_left, 0) <= 0
-              OR abs(ln(number + 0.5) - ln(returns_that_left + 0.5)) < abs(ln(other_number + 0.5) - ln(returns_that_left + 0.5)))
-          )
-        )
+        is_death_moved AND own_miss >= 3 AND max_miss >= 10
+        AND deaths_2yr > 0
+        AND (number / deaths_2yr < 0.30 OR number / deaths_2yr > 1.40)
+        AND other_number / deaths_2yr BETWEEN 0.45 AND 1.15
+        AND (coalesce(returns_that_left, 0) <= 0 OR coalesce(move_ratio, 0) <= 0
+          OR abs(ln(number + 0.5) - ln(returns_that_left * move_ratio + 0.5))
+            < abs(ln(other_number + 0.5) - ln(returns_that_left * move_ratio + 0.5)))
       )
     )
   ) AS traded,

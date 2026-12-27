@@ -71,6 +71,8 @@ swap_list_pairs AS (
 ),
 list_part_sums AS (
   SELECT p.eavs_row_id, l.total, l.list AS parts, t.number AS total_num,
+    sum(p.number) AS all_sum,
+    count(CASE WHEN u.eavs_row_id IS NULL THEN 1 END) AS marked_parts,
     sum(CASE WHEN u.eavs_row_id IS NOT NULL THEN p.number ELSE 0 END) AS unmarked_sum,
     sum(CASE WHEN u.eavs_row_id IS NOT NULL AND NOT (regexp_like(p.question, '_oth[0-9]*$') AND p.number = t.number) THEN p.number ELSE 0 END) AS clean_sum_no_tot_dup,
     count(CASE WHEN u.eavs_row_id IS NOT NULL THEN 1 END) AS unmarked_parts
@@ -88,13 +90,18 @@ cross_sum_matches AS (
   SELECT a.eavs_row_id, sp.total, sp.parts, sp.other_total, sp.needs_both,
     a.total_num, b.number AS other_num, a.unmarked_sum, a.clean_sum_no_tot_dup,
     CASE WHEN a.unmarked_sum = b.number THEN a.unmarked_sum ELSE a.clean_sum_no_tot_dup END AS matched_sum,
-    (a.unmarked_sum = b.number
-      OR (a.clean_sum_no_tot_dup = b.number AND a.clean_sum_no_tot_dup <> a.unmarked_sum))
+    a.marked_parts = 0
+      AND a.all_sum <> a.total_num
+      AND (b_own.all_sum IS NULL OR b_own.all_sum <> b.number)
+      AND (a.unmarked_sum = b.number
+        OR (a.clean_sum_no_tot_dup = b.number AND a.clean_sum_no_tot_dup <> a.unmarked_sum))
       AND a.unmarked_sum <> a.total_num AS a_hits_b
   FROM swap_list_pairs sp
   JOIN list_part_sums a ON a.total = sp.total AND a.parts = sp.parts
   JOIN survey_unmarked_numbers b ON b.eavs_row_id = a.eavs_row_id AND b.question = sp.other_total
+  LEFT JOIN list_part_sums b_own ON b_own.eavs_row_id = a.eavs_row_id AND b_own.total = sp.other_total AND b_own.parts = sp.parts
   WHERE a.total_num <> b.number AND abs(a.total_num - b.number) >= 20
+    AND 10 * abs(a.total_num - b.number) >= greatest(a.total_num, b.number)
     AND a.total_num >= 50 AND b.number >= 50
 ),
 readings AS (
