@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Ballots that each town in Maine, Massachusetts, New Hampshire, Rhode Island and Vermont gave to the federal election survey, next to the votes in the state's own results. A town can't have cast fewer ballots than votes, and only a few voters leave a race blank.",
-    "limitations": "Covers Rhode Island from 2010 to 2024, the other four states in 2022, and Maine, New Hampshire and Vermont in 2024. A difference of up to 5%, or of 10 or fewer, counts as a fit, and up to 10% for one way of voting. Two towns of about the same size with each other's numbers would fit too, except in Rhode Island from 2020 on, where we also compare each way of voting."
+    "limitations": "Covers Rhode Island from 2010 to 2024, the other four states in 2022, and Maine, New Hampshire and Vermont in 2024. Note vote-vs-ballot asymmetry: Massachusetts and Vermont in 2022 (town_votes_2022) include blank votes, whereas Maine, New Hampshire, Rhode Island, and medsl_2024_official_precinct count candidate votes only (explaining why Maine unorganized territories require manual exemptions). A difference of up to 5%, or of 10 or fewer, counts as a fit, and up to 10% for one way of voting. Two towns of about the same size with each other's numbers would fit too, except in Rhode Island from 2020 on, where we also compare each way of voting."
   },
   "authoritativeDefinitions": [
     {

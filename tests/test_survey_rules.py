@@ -313,6 +313,31 @@ def test_two_answers_that_are_the_same_or_clash_are_found(change, found):
     assert wrong == found
 
 
+def _source_table_ddl(name: str) -> str:
+    """Build exact DuckDB DDL for `sources/<name>.json`, resolving shared property definitions."""
+    duck_types = {
+        "Utf8": "VARCHAR",
+        "Int64": "BIGINT",
+        "Float64": "DOUBLE",
+        "Boolean": "BOOLEAN",
+        "string": "VARCHAR",
+        "integer": "BIGINT",
+        "number": "DOUBLE",
+        "boolean": "BOOLEAN",
+    }
+    contract = json.loads((HERE / f"{name}.json").read_text())
+    cols = []
+    for prop in contract["schema"][0]["properties"]:
+        ptype = prop.get("physicalType") or prop.get("logicalType")
+        if not ptype:
+            defs = prop.get("authoritativeDefinitions") or []
+            ref_url = defs[0]["url"].replace("../", "")
+            shared = json.loads((HERE.parent / ref_url).read_text())
+            ptype = shared.get("physicalType") or shared.get("logicalType")
+        cols.append(f'"{prop["name"]}" {duck_types[ptype]}')
+    return f"CREATE TABLE {name} ({', '.join(cols)})"
+
+
 def wrong_rows(con: duckdb.DuckDBPyConnection, table: str, number: int = 0) -> list[tuple]:
     """The rows that a contract's rule lists."""
     rule = json.loads((HERE / f"{table}.json").read_text())["schema"][0]["quality"][number]
@@ -1083,8 +1108,7 @@ def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, 
         "wa_ballot_reconciliation",
         "ct_statement_of_vote",
     ):
-        con.execute(f"""CREATE TABLE {table} ("State_Abbr" VARCHAR, "Year" BIGINT, county_fips_2022 VARCHAR, town_fips_2020 VARCHAR, election_type VARCHAR,
-          registered_voters BIGINT, active_voters BIGINT, ballots_cast BIGINT, ballots_counted_total BIGINT, mail_ballots_counted BIGINT, election_day_ballots BIGINT, early_ballots BIGINT)""")
+        con.execute(_source_table_ddl(table))
     con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
     con.execute(change)
     con.execute(
@@ -1139,7 +1163,7 @@ def test_the_states_own_files_confirm_the_survey(change, mark, answer, misfits, 
 def test_towns_have_as_many_ballots_as_votes(change, misfits, mistaken_marks):
     con = duckdb.connect()
     con.execute(
-        """
+        f"""
         CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
           ('2020|RI|4400000001|WESTERLY TOWN|1', 'turnout_tot', 1010.0), ('2020|RI|4400000002|WEST WARWICK TOWN|1', 'turnout_tot', 1313.0),
           ('2020|RI|4400000003|BRISTOL TOWN|1', 'turnout_tot', 505.0), ('2020|RI|4400000004|WARREN TOWN|1', 'turnout_tot', 404.0),
@@ -1147,7 +1171,12 @@ def test_towns_have_as_many_ballots_as_votes(change, misfits, mistaken_marks):
         CREATE TABLE ri_votes_by_town AS SELECT 2020 AS "Year", *, votes AS election_day_votes, 0 AS mail_votes, 0 AS early_votes
           FROM (VALUES ('WESTERLY', 1000), ('WEST WARWICK', 1300), ('BRISTOL', 500), ('WARREN', 400), ('EXETER', 300)) AS v (town_name, votes);
         CREATE TABLE town_votes_2022 AS SELECT 'VT' AS "State_Abbr", '5000000001' AS town_fips, 990 AS votes, 10 AS blank_votes;
-        CREATE TABLE medsl_2024_official_precinct ("State_Abbr" VARCHAR, jurisdiction_fips VARCHAR, votes BIGINT);
+        {_source_table_ddl("medsl_2024_official_precinct")};
+        INSERT INTO medsl_2024_official_precinct ("State_Abbr", jurisdiction_fips, votes) VALUES
+          ('ME', '2300100001', 1000), ('VT', '5000000002', 800);
+        INSERT INTO survey_numbers VALUES
+          ('2024|ME|2300100001|LEWISTON|1', 'turnout_tot', 1000.0),
+          ('2024|VT|5000000002|MONTPELIER|1', 'turnout_tot', 400.0);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR);
         CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers"""
     )
@@ -1157,7 +1186,7 @@ def test_towns_have_as_many_ballots_as_votes(change, misfits, mistaken_marks):
         sorted(row[0].split("|")[3] for row in wrong_rows(con, "survey_town_votes", rule))
         for rule in (0, 1)
     ]
-    assert found == [misfits, mistaken_marks]
+    assert found == [sorted([*misfits, "MONTPELIER"]), mistaken_marks]
 
 
 @pytest.mark.parametrize(
@@ -1239,3 +1268,114 @@ def test_a_state_adds_up_to_its_own_total(change, found):
     )
     rows = wrong_rows(con, "survey_state_totals", 0)
     assert [(row[0], row[1], row[5]) for row in rows] == found
+
+
+@pytest.mark.parametrize(
+    ("table", "state", "col", "should_retract"),
+    [
+        ("al_turnout_by_race", "AL", "ballots_cast", True),
+        ("ca_registration", "CA", "registered_voters", False),
+        ("co_registration", "CO", "registered_voters", False),
+        ("mn_voters_2006", "MN", "ballots_cast", False),
+        ("md_turnout_county", "MD", "ballots_cast", False),
+        ("in_turnout_county", "IN", "ballots_cast", False),
+    ],
+)
+def test_state_file_comparison_grade_gates_auto_retraction(table, state, col, should_retract):
+    con = duckdb.connect()
+    state_tables = (
+        "al_voters_by_race",
+        "al_turnout_by_race",
+        "ca_registration",
+        "co_registration",
+        "id_turnout_county",
+        "in_turnout_county",
+        "md_turnout_county",
+        "mn_voters_2006",
+        "nc_voter_statistics",
+        "ne_turnout_county",
+        "nj_turnout_county",
+        "tx_votes_county",
+        "ut_turnout_county",
+        "wa_ballot_reconciliation",
+        "ct_statement_of_vote",
+    )
+    for t in state_tables:
+        con.execute(_source_table_ddl(t))
+    question = "turnout_tot" if col == "ballots_cast" else ("regist_actv" if table == "ca_registration" else "regist_tot")
+    con.execute(
+        f'INSERT INTO {table} ("State_Abbr", "Year", county_fips_2022, {col}) VALUES (?, 2020, ?, 1000)',
+        [state, "01001"],
+    )
+    con.execute(
+        "CREATE TABLE survey_numbers AS SELECT ? AS eavs_row_id, ? AS question, 1000.0 AS number",
+        [f"2020|{state}|0100100000|TEST|1", question],
+    )
+    con.execute("CREATE TABLE survey_unmarked_numbers (eavs_row_id VARCHAR, question VARCHAR)")
+    con.execute("CREATE TABLE survey_answers (rule VARCHAR, \"State_Abbr\" VARCHAR, place_id VARCHAR, years VARCHAR)")
+    con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
+    con.execute(
+        f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}"
+    )
+    assert bool(wrong_rows(con, "survey_state_files", 1)) is should_retract
+
+
+def test_large_county_state_file_tolerance_is_capped_at_1000():
+    con = duckdb.connect()
+    state_tables = (
+        "al_voters_by_race", "al_turnout_by_race", "ca_registration", "co_registration",
+        "id_turnout_county", "in_turnout_county", "md_turnout_county", "mn_voters_2006",
+        "nc_voter_statistics", "ne_turnout_county", "nj_turnout_county", "tx_votes_county",
+        "ut_turnout_county", "wa_ballot_reconciliation", "ct_statement_of_vote",
+    )
+    for t in state_tables:
+        con.execute(_source_table_ddl(t))
+    con.execute("INSERT INTO al_turnout_by_race (\"State_Abbr\", \"Year\", county_fips_2022, ballots_cast) VALUES ('AL', 2020, '01001', 100000)")
+    con.execute("CREATE TABLE survey_numbers AS SELECT '2020|AL|0100100000|BIG|1' AS eavs_row_id, 'turnout_tot' AS question, 96000.0 AS number")
+    con.execute("CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers")
+    con.execute("CREATE TABLE survey_answers (rule VARCHAR, \"State_Abbr\" VARCHAR, place_id VARCHAR, years VARCHAR)")
+    con.execute("CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT)")
+    con.execute(f"CREATE TABLE survey_state_files AS {(HERE / 'survey_state_files.sql').read_text()}")
+    assert len(wrong_rows(con, "survey_state_files", 0)) == 1
+
+
+def test_state_totals_exempts_zero_townships_and_allows_98pct_coverage():
+    con = duckdb.connect()
+    con.execute("""
+        CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
+          ('2024|NH|3300100001|BIG|1', 'regist_tot', 100000.0),
+          ('2024|NH|3300100001|BIG|1', 'turnout_tot', 70000.0),
+          ('2024|NH|3300100002|EMPTY|1', 'regist_tot', 0.0),
+          ('2024|NH|3300100002|EMPTY|1', 'turnout_tot', 0.0),
+          ('2024|NH|3300100003|SMALL|1', 'regist_tot', 500.0),
+          ('2024|NH|3300100003|SMALL|1', 'turnout_tot', 0.0)
+        ) AS n (eavs_row_id, question, number);
+        CREATE TABLE uf_vep_turnout AS SELECT 'NH' AS "State_Abbr", 2024 AS "Year", 70300 AS total_ballots_counted;
+        CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, years VARCHAR);
+        CREATE TABLE survey_corrections (survey_row VARCHAR, official_ballots BIGINT);
+        CREATE TABLE survey_unmarked_numbers AS FROM survey_numbers WHERE number > 0;
+        CREATE TABLE survey_state_totals AS """ + (HERE / "survey_state_totals.sql").read_text())
+    row = con.execute("SELECT comparison_kind, fits, round(coverage_share, 4) FROM survey_state_totals").fetchone()
+    assert row == ("partial_98pct", True, round(100000.0 / 100500.0, 4))
+
+
+def test_check_tests_harness_is_deterministic():
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location(
+        "run_check_tests", HERE.parent / "scripts" / "run_check_tests.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    r1 = mod.evaluate_checks(seed=mod.DEFAULT_SEED)
+    r2 = mod.evaluate_checks(seed=mod.DEFAULT_SEED)
+    assert r1 == r2
+    assert r1["planted"] == 60
+    assert 0.0 <= r1["voter_weighted_recall"] <= 1.0
+    assert r1["shock_fp_rate"] == 0.0
+    sf = mod.reconcile_state_files()
+    assert sf["compared_before"] == sf["fit"] + sf["reviewed_kept"] + sf["newly_marked"]
+    assert sf["retracted_to_clean"] == 5

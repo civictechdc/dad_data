@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Registered voters, ballots cast and, in two states, some ways of voting that counties and towns gave to the federal election survey, next to the count that their state publishes itself. All our other checks compare the survey with itself. This one shows how far that can be trusted: how many numbers without a mark a second source confirms, and whether our marks are right.",
-    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington. Both counts can come from the same voter list, so a mistake in that list shows in both. States count on another day than the counties, so a difference of up to 5%, or of 10 or fewer, counts as a fit. Where they differ, the state's file can be the one that is wrong."
+    "limitations": "Only the states whose files we could read: Alabama, California, Colorado, Connecticut, Idaho, Indiana, Maryland, Minnesota, Nebraska, New Jersey, North Carolina, Texas, Utah and Washington. Each file carries a comparison_grade (`exact_canvass`, `snapshot_offset`, or `same_vrs_export`). Both counts can come from the same voter list, so a mistake in that list shows in both. States count on another day than the counties, so a difference of up to min(5%, 1,000), or of 10 or fewer, counts as a fit. Only `exact_canvass` files can trigger automatic retraction review; pre-SDR/preregistrant snapshot offsets and shared VRS exports are excluded from automatic retraction. Where they differ, the state's file can be the one that is wrong."
   },
   "authoritativeDefinitions": [
     {
@@ -54,7 +54,7 @@
       "quality": [
         {
           "id": "state_files_fit",
-          "description": "Every number without a mark is within 5% of the state's own count, or 10 or fewer apart. Where the survey is right all the same, survey_answers.csv says why.",
+          "description": "Every number without a mark is within min(5%, 1,000) of the state's own count, or 10 or fewer apart. Where the survey is right all the same, survey_answers.csv says why.",
           "type": "sql",
           "mustBe": 0,
           "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE NOT fits AND NOT marked AND NOT answered) AS wrong_rows",
@@ -70,10 +70,10 @@
         },
         {
           "id": "marked_numbers_miss_the_state_files",
-          "description": "A number that we mark is not one that the state's own count confirms. Where we use the state's own count instead, a small mistake can be marked too.",
+          "description": "A number that we mark is not one that an exact_canvass state file confirms. Snapshot-offset files (e.g. CA/CO/MN/MD) and shared VRS exports are excluded from automatic retraction. Where we use the state's own count instead, a small mistake can be marked too.",
           "type": "sql",
           "mustBe": 0,
-          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE fits AND marked AND NOT answered AND official_number IS NULL) AS wrong_rows",
+          "query": "SELECT COUNT(*) FROM (SELECT eavs_row_id, question, survey_number, state_number, state_file FROM ${object} WHERE fits AND marked AND NOT answered AND official_number IS NULL AND comparison_grade = 'exact_canvass') AS wrong_rows",
           "customProperties": [
             {
               "vendor": "ddk",
@@ -195,6 +195,16 @@
           "required": true
         },
         {
+          "name": "comparison_grade",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "Comparability grade: `exact_canvass`, `snapshot_offset` (pre-SDR/preregistrant/live-list offset), or `same_vrs_export` (shared VRS upstream error risk).",
+          "required": true,
+          "logicalTypeOptions": {
+            "pattern": "^(exact_canvass|snapshot_offset|same_vrs_export)$"
+          }
+        },
+        {
           "name": "difference",
           "logicalType": "number",
           "physicalType": "Float64",
@@ -205,7 +215,7 @@
           "name": "fits",
           "logicalType": "boolean",
           "physicalType": "Boolean",
-          "description": "Whether the two are within 5% of each other, or 10 or fewer apart.",
+          "description": "Whether the two are within min(5%, 1,000) of each other, or 10 or fewer apart.",
           "required": true
         },
         {

@@ -42,6 +42,9 @@ WITH cells AS (
            WHEN largest_part > 0 THEN 'parts_above_zero'
            WHEN question = 'regist_tot' AND greatest(regist_actv, regist_inctv, turnout_tot) > 0 THEN 'other_numbers'
            WHEN question IN ('mail_trans_tot', 'mail_ret') AND greatest(mail_ret, mail_count) > 0 THEN 'other_numbers'
+           -- Mirror jurisdictions.sql: only IN and SD use whole_state for turnout_ev; other states (e.g., NJ 2006) are nulled via ballots_unanswered.
+           WHEN question = 'turnout_ev' AND "State_Abbr" NOT IN ('IN', 'SD') THEN 'other_numbers'
+           WHEN question LIKE 'turnout_%' AND turnout_tot = 0 THEN 'other_numbers'
            WHEN answered > 5 AND (above_zero <= 1 OR question = 'confnotc_tot' AND above_zero <= 1 + 0.05 * answered) THEN 'whole_state'
            ELSE 'other_numbers'
          END AS reason,

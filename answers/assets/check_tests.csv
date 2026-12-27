@@ -1,10 +1,2 @@
-date,planted,caught
-2026-12-25,50,32
-2026-12-26,50,34
-2026-12-26,50,33
-2026-12-26,50,35
-2026-12-26,50,37
-2026-12-26,50,37
-2026-12-26,50,33
-2026-12-26,50,38
-2026-12-26,50,39
+date,seed,planted,caught,unweighted_recall,voter_weighted_recall,small_recall,medium_recall,large_recall,shock_cases,shock_false_positives,shock_fp_rate
+2026-12-27,20261227,60,37,0.6167,0.6776,0.6,0.6,0.65,60,0,0.0

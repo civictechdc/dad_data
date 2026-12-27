@@ -3,9 +3,13 @@
 -- further from the office's other elections. Where voters can register at the polls, a whole state can be like that. Then it isn't listed.
 WITH offices AS (
   SELECT active.eavs_row_id, active."Year", active."State_Abbr", active.office_code, active.place_id, active.place_name,
-         active.number AS regist_actv, ballots.number AS turnout_tot, ballots.number / active.number AS share
+         active.number AS regist_actv, ballots.number AS turnout_tot, ballots.number / active.number AS share,
+         inactive.number AS regist_inctv, sdr.number AS sdr_tot, total_reg.number AS regist_tot
   FROM usable_numbers active
   JOIN usable_numbers ballots ON ballots.eavs_row_id = active.eavs_row_id
+  LEFT JOIN usable_numbers inactive ON inactive.eavs_row_id = active.eavs_row_id AND inactive.question = 'regist_inctv'
+  LEFT JOIN usable_numbers sdr ON sdr.eavs_row_id = active.eavs_row_id AND sdr.question = 'sdr_tot'
+  LEFT JOIN usable_numbers total_reg ON total_reg.eavs_row_id = active.eavs_row_id AND total_reg.question = 'regist_tot'
   WHERE active.question = 'regist_actv' AND active.number > 0 AND ballots.question = 'turnout_tot' AND ballots.number >= 100
 ), states AS (
   SELECT "Year", "State_Abbr", median(share) AS usual_share FROM offices GROUP BY "Year", "State_Abbr"
@@ -36,3 +40,9 @@ FROM offices o
 JOIN compared c ON c.eavs_row_id = o.eavs_row_id
 JOIN states s ON s."Year" = o."Year" AND s."State_Abbr" = o."State_Abbr"
 WHERE o.share > 0.95 AND o.share > 1.1 * c.usual_share AND o.share > 1.1 * s.usual_share
+  -- Suppress SDR and inactive-reactivation states when ballots stay within active + inactive + SDR (and <= 105% of total registered), unless active is an exact copy of ballots.
+  AND NOT (
+    o.regist_actv <> o.turnout_tot
+    AND o.turnout_tot <= o.regist_actv + coalesce(o.regist_inctv, 0) + coalesce(o.sdr_tot, 0)
+    AND o.turnout_tot <= 1.05 * coalesce(o.regist_tot, o.regist_actv + coalesce(o.regist_inctv, 0))
+  )

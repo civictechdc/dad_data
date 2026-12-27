@@ -38,8 +38,10 @@ alike AS (
 found AS (
   SELECT links.*, alike.offices, alike.share_alike
   FROM alike JOIN links ON links.year = alike.year AND links.state = alike.state AND links.question = alike.question AND links.other_question = alike.other_question
-  -- Where many offices differ, two of them hold each other's number by chance.
-  WHERE alike.offices >= 8 AND alike.share_alike >= 0.55 AND (alike.share_alike >= 0.9 OR alike.offices * (1 - alike.share_alike) <= 20)
+  -- Where many offices differ, two of them hold each other's number by chance. Allow small states (3-7 offices, e.g. DE/HI/RI 2006) when mismatches are rare.
+  WHERE alike.share_alike >= 0.55
+    AND ((alike.offices >= 8 AND (alike.share_alike >= 0.9 OR alike.offices * (1 - alike.share_alike) <= 20))
+      OR (alike.offices BETWEEN 3 AND 7 AND alike.offices * (1 - alike.share_alike) <= 2))
 )
 SELECT found.eavs_row_id, CAST(found.year AS BIGINT) AS "Year", found.state AS "State_Abbr", split_part(found.eavs_row_id, '|', 4) AS office_name,
   found.question, found.number, found.other_question, found.own_other_number, split_part(found.other_eavs_row_id, '|', 4) AS other_office_name,

@@ -3,8 +3,9 @@
 WITH sized AS (
   -- Each step holds the offices with up to twice as many voters. Few have a million, so these are together.
   SELECT n.*, least(floor(log2(j.voters)), 20) AS step,
-         -- Where everyone votes by mail, nobody has to vote, or to work, at a polling place.
-         coalesce(j.turnout_ed, 0) + coalesce(j.turnout_ev, 0) < 0.1 * coalesce(j.turnout_tot, j.voters) AS is_by_mail
+         -- Where everyone votes by mail, nobody has to vote on Election Day; staffed Voter Service Centers (e.g. HI, >= 300 in-person early voters) still need places and workers.
+         coalesce(j.turnout_ed, 0) + coalesce(j.turnout_ev, 0) < 0.1 * coalesce(j.turnout_tot, j.voters) AS is_by_mail,
+         (coalesce(j.turnout_ed, 0) = 0 AND coalesce(j.turnout_ev, 0) >= 300 AND coalesce(j.turnout_ed, 0) + coalesce(j.turnout_ev, 0) < 0.1 * coalesce(j.turnout_tot, j.voters)) AS is_vsc_allmail
   FROM usable_numbers n
   JOIN jurisdictions j ON j.eavs_row_id = n.eavs_row_id
   WHERE j.voters >= 16
@@ -26,4 +27,5 @@ JOIN states ON states.question = z.question AND states."State_Abbr" = z."State_A
 WHERE z.number = 0 AND alike.answers >= 200 AND 100 * alike.zeros <= alike.answers
   -- Where most of a state gave 0, that says something about the state and not about the office.
   AND 2 * states.zeros < states.offices
-  AND NOT (z.is_by_mail AND regexp_like(z.question, '^(turnout_ed|pollplace_|pworker_)'))
+  AND NOT (z.is_by_mail AND NOT z.is_vsc_allmail AND regexp_like(z.question, '^(turnout_ed|pollplace_|pworker_)'))
+  AND NOT (z.is_vsc_allmail AND z.question = 'turnout_ed')

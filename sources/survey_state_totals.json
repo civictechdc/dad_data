@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "All ballots that a state's counties or towns gave to the federal election survey, added up, next to the number of ballots that the state counted. A typo in one large county shows here even where nobody publishes votes by county.",
-    "limitations": "Only elections where every office gave a number that we don't mark, or where we use the state's own count instead. The states' totals come from the Election Lab of the University of Florida. A difference of up to 2% counts as a fit, so small mistakes don't show, and two mistakes can cancel out."
+    "limitations": "Exempts legitimate zero-voter/zero-ballot unorganized townships (regist_tot = 0 AND turnout_tot = 0). Compares elections where unmarked+official offices cover >= 98% of known registered voters, and enforces a one-sided overcount bound (survey_ballots <= 1.02 * state_ballots) when partial reporting still exceeds the state total. The states' totals come from the Election Lab of the University of Florida. A difference of up to 2% counts as a fit, so small mistakes don't show, and two mistakes can cancel out."
   },
   "authoritativeDefinitions": [
     {
@@ -137,6 +137,22 @@
           "physicalType": "Boolean",
           "description": "Whether survey_answers.csv explains the difference.",
           "required": true
+        },
+        {
+          "name": "coverage_share",
+          "logicalType": "number",
+          "physicalType": "Float64",
+          "description": "Share of known registered voters covered by unmarked or official ballot counts (1.0 when complete; NULL when a missing office lacks voter weight)."
+        },
+        {
+          "name": "comparison_kind",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "description": "`full` (all offices covered), `partial_98pct` (>= 98% known-voter coverage), or `overcount_bound` (one-sided overcount check where partial sum > 1.02 * state_ballots).",
+          "required": true,
+          "logicalTypeOptions": {
+            "pattern": "^(full|partial_98pct|overcount_bound)$"
+          }
         }
       ]
     }
