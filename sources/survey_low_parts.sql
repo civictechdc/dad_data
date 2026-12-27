@@ -45,4 +45,12 @@ SELECT found.eavs_row_id, found.question, found."Year", found."State_Abbr", foun
 FROM found
 JOIN survey_unmarked_numbers other ON other."State_Abbr" = found."State_Abbr" AND other.office_code = found.office_code
   AND other.question = found.question AND other."Year" <> found."Year"
+WHERE EXISTS (
+  SELECT 1 FROM parts
+  WHERE parts.question = found.question
+    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(found."Year" AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
+    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(found."Year" AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
+    AND (TRY_CAST(parts.first_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) >= TRY_CAST(parts.first_year AS BIGINT))
+    AND (TRY_CAST(parts.last_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) <= TRY_CAST(parts.last_year AS BIGINT))
+)
 GROUP BY found.eavs_row_id, found.question, found."Year", found."State_Abbr", found.number, found.totals

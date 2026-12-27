@@ -40,6 +40,8 @@ WITH lists AS (
   WHERE coalesce(own.number, 0) = 0
     AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(short_lists."Year" AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
     AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(short_lists."Year" AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(other."Year" AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
   GROUP BY short_lists.eavs_row_id, lists.question, short_lists."Year", short_lists."State_Abbr", short_lists.total, short_lists.list, short_lists.left_over, own.number
 ), alone AS (
   SELECT *, sum(CASE WHEN 5 * CASE WHEN answer = 0 THEN usual ELSE next_to_it END >= left_over THEN 1 ELSE 0 END) OVER (PARTITION BY eavs_row_id, total, list) AS candidates FROM missing

@@ -982,6 +982,24 @@ def test_a_sum_in_the_evidence_leaves_no_filed_number_out(told, found):
     assert wrong_errata("sums_are_as_filed", evidence) == found
 
 
+@pytest.mark.parametrize(("year", "found"), [(2024, 1), (2026, 0)])
+def test_a_sum_in_the_evidence_skips_retired_parts_after_last_year(year, found):
+    con = duckdb.connect()
+    con.execute("CREATE MACRO regexp_like(a, b) AS regexp_matches(a, b)")
+    con.execute(f"CREATE TABLE survey_lists AS FROM read_csv('{HERE / 'survey_lists.csv'}')")
+    con.execute(f"""CREATE TABLE survey_numbers AS SELECT * FROM (VALUES
+        ('{year}|IL|1702700000|CLINTON COUNTY|1', 'regtot_mail', 900),
+        ('{year}|IL|1702700000|CLINTON COUNTY|1', 'regtot_automatic', 100)) filed (eavs_row_id, question, number)""")
+    evidence = f"Too many. Clinton County ({year}|IL|1702700000: registration forms: 900 in all, 900 by source)."
+    con.execute(
+        f"CREATE TABLE survey_errata AS SELECT 'IL_{year}' AS erratum_id, $1 AS evidence_summary",
+        [evidence],
+    )
+    rules = json.loads((HERE / "survey_errata.json").read_text())["schema"][0]["quality"]
+    [query] = [r["query"] for r in rules if r["id"] == "sums_are_as_filed"]
+    assert con.execute(query.replace("${object}", "survey_errata")).fetchall()[0][0] == found
+
+
 @pytest.mark.parametrize(
     ("told", "found"),
     [
