@@ -73,6 +73,7 @@ const COLUMN_WORDS: Record<string, string> = {
   pollplace_ed_noneo: 'Election Day polling places outside election offices',
   pollplace_ed_tot: 'Election Day polling places',
   pollplace_ev_eo: 'early voting places in election offices',
+  pollplace_ev_noneo: 'early voting places outside election offices',
   pollplace_ev_tot: 'early voting places',
   pollplace_tot: 'polling places',
   precinct_tot: 'precincts',

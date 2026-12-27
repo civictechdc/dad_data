@@ -48,6 +48,7 @@ CHECKS = (
     "survey_own_sums",
     "survey_filed_again",
     "survey_repeated_answers",
+    "survey_repeated_large_numbers",
     "survey_traded_answers",
     "survey_broken_lists",
     "survey_low_parts",
@@ -102,6 +103,7 @@ def found(con: duckdb.DuckDBPyConnection, check: str) -> set[tuple]:
         "survey_odd_states": slice(2, 4),
         "survey_filed_again": slice(0, 1),
         "survey_repeated_answers": slice(2, 4),
+        "survey_repeated_large_numbers": slice(2, 4),
         "survey_traded_answers": slice(0, 2),
         "survey_broken_lists": slice(2, 4),
         "survey_low_parts": slice(1, 2),
@@ -683,6 +685,35 @@ def test_a_zero_is_marked_where_its_total_leaves_room_for_the_usual_number(chang
 
 
 @pytest.mark.parametrize(
+    ("ballots", "fewer", "wrong"),
+    [
+        (
+            200,
+            "",
+            {
+                ("mail_ret", "usual_share", "turnout_tot"),
+                ("mail_count", "usual_share", "turnout_tot"),
+            },
+        ),
+        # At the office's usual share, fewer than 20 of 90 ballots would come by mail.
+        (90, "", set()),
+        # A survey with few voters counts too: here the office had 2 mail ballots among 50.
+        (
+            200,
+            """; UPDATE survey_numbers SET number = CASE question WHEN 'turnout_tot' THEN 50 ELSE 2 END
+            WHERE place = 30 AND "Year" = 2010 AND question IN ('turnout_tot', 'turnout_mail', 'mail_ret', 'mail_count')""",
+            set(),
+        ),
+    ],
+)
+def test_no_mail_ballots_where_the_office_always_has_many_is_no_answer(ballots, fewer, wrong):
+    mistake = f"""UPDATE survey_numbers SET number = {ballots} WHERE {OFFICE} = 'turnout_tot';
+        DELETE FROM survey_numbers WHERE {OFFICE} IN ('turnout_mail', 'mail_trans_tot');
+        UPDATE survey_numbers SET number = 0 WHERE {OFFICE} IN ('mail_ret', 'mail_count'){fewer}"""
+    assert found(state(mistake), "survey_ruled_out_zeros") == wrong
+
+
+@pytest.mark.parametrize(
     ("mistake", "total"),
     [
         # Each part alone still fits its total.
@@ -840,3 +871,20 @@ def test_a_section_is_not_from_an_earlier_survey(offices, less, wrong):
     con = state(f"{smaller}; {AGAIN} {offices}")
     rows = wrong_rows(con, "survey_repeated_answers")
     assert {row[3] for row in rows if row[2] == "mail"} == wrong
+
+
+@pytest.mark.parametrize(
+    ("offices", "questions", "wrong"),
+    [
+        ("IN (3, 6)", "'confnotc_tot', 'confnotc_unret'", {"OFFICE 3", "OFFICE 6"}),
+        # Among 40 offices, one can come back to its number by chance.
+        ("= 3", "'confnotc_tot', 'confnotc_unret'", set()),
+        # The rest of the section is from this year.
+        ("IN (3, 6)", "'confnotc_tot'", set()),
+    ],
+)
+def test_two_large_numbers_are_not_from_an_earlier_survey(offices, questions, wrong):
+    con = state(f"{AGAIN} {offices}".replace("LIKE 'mail_%'", f"IN ({questions})"))
+    assert wrong_rows(con, "survey_repeated_answers") == []
+    rows = wrong_rows(con, "survey_repeated_large_numbers")
+    assert {row[3] for row in rows if row[2] == "confnotc"} == wrong

@@ -2,12 +2,12 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:dad-data:contract:survey_ruled_out_zeros",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Survey zeros that another answer rules out",
   "status": "active",
   "description": {
-    "purpose": "Zeros where another answer of the same election office shows that there were some. The survey gives offices a code for \"no answer\", but many write 0 instead.",
-    "limitations": "Knows only the pairs of questions in `survey_zero_pairs` and the lists in `survey_lists`. A 0 that stands for no answer, but that no other answer contradicts, isn't here."
+    "purpose": "Zeros where another answer of the same election office, or its other surveys, show that there were some. The survey gives offices a code for \"no answer\", but many write 0 instead.",
+    "limitations": "Knows only the pairs of questions in `survey_zero_pairs` and the lists in `survey_lists`. For mail ballots it also knows the office's usual share of voters. Any other 0 that stands for no answer isn't here."
   },
   "authoritativeDefinitions": [
     {
@@ -99,7 +99,7 @@
           "name": "reading",
           "logicalType": "string",
           "physicalType": "Utf8",
-          "description": "What rules the 0 out: `other_answer` for a pair of questions, or `total_leaves_room` for a total that the other parts of the list don't reach.",
+          "description": "What rules the 0 out: `other_answer` for a pair of questions, `total_leaves_room` for a total that the other parts of the list don't reach, or `usual_share` for a 0 among mail ballots where the office's lowest share in its other surveys would make 20 or more.",
           "required": true,
           "primaryKey": true,
           "primaryKeyPosition": 3

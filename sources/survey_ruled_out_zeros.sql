@@ -3,6 +3,7 @@
 -- be filed under another question, so a small number doesn't rule the 0 out.
 -- `total_leaves_room`: the list of the 0 adds up to its total in the office's other surveys, also in one right before or after. In this one it misses
 -- about as many as the office usually gives for the question with the 0, and no other part with a 0 or a blank could stand for them.
+-- `usual_share`: at the lowest share of mail ballots in any other survey of the office, its voters would have sent 20 or more.
 WITH lists AS (
   SELECT total, list, question FROM survey_lists WHERE adds_up
 ), sums AS (
@@ -38,6 +39,17 @@ WITH lists AS (
   GROUP BY short_lists.eavs_row_id, lists.question, short_lists."Year", short_lists."State_Abbr", short_lists.total, short_lists.list, short_lists.left_over, own.number
 ), alone AS (
   SELECT *, sum(CASE WHEN 5 * CASE WHEN answer = 0 THEN usual ELSE next_to_it END >= left_over THEN 1 ELSE 0 END) OVER (PARTITION BY eavs_row_id, total, list) AS candidates FROM missing
+), mail_ballots AS (
+  SELECT eavs_row_id, "Year", "State_Abbr", office_code, max(CASE WHEN question = 'turnout_tot' THEN number END) AS voters,
+         max(CASE WHEN question <> 'turnout_tot' THEN number END) AS by_mail
+  FROM survey_unmarked_numbers WHERE question IN ('turnout_tot', 'mail_ret', 'mail_count', 'turnout_mail', 'turnout_allmail')
+  GROUP BY eavs_row_id, "Year", "State_Abbr", office_code
+), usual_shares AS (
+  SELECT one.eavs_row_id, one.voters, min(other.by_mail / other.voters) AS lowest
+  FROM mail_ballots one
+  JOIN mail_ballots other ON other."State_Abbr" = one."State_Abbr" AND other.office_code = one.office_code AND other."Year" <> one."Year"
+  WHERE one.by_mail = 0 AND other.voters > 0 AND other.by_mail IS NOT NULL
+  GROUP BY one.eavs_row_id, one.voters HAVING count(CASE WHEN other.voters >= 100 THEN 1 END) >= 3
 ), found AS (
   SELECT zero.eavs_row_id, zero.question, zero."Year", zero."State_Abbr", 'other_answer' AS reading, pairs.other_question, other.number AS other_number, other.number >= pairs.at_least AS is_ruled_out
   FROM survey_unmarked_numbers zero
@@ -50,6 +62,11 @@ WITH lists AS (
   -- What "other" stands for changes from survey to survey, so it has no usual number.
   FROM alone WHERE answer = 0 AND candidates = 1 AND misses_more = 0 AND NOT regexp_like(question, '_oth[0-9]*$') AND first_year < "Year" AND surveys >= 3 AND usual >= 20 AND lowest > 0 AND left_over BETWEEN 0.4 * usual AND 2.5 * usual
   GROUP BY eavs_row_id, question, "Year", "State_Abbr", total
+  UNION ALL
+  SELECT zero.eavs_row_id, zero.question, zero."Year", zero."State_Abbr", 'usual_share', 'turnout_tot', usual_shares.voters, true
+  FROM usual_shares
+  JOIN survey_unmarked_numbers zero ON zero.eavs_row_id = usual_shares.eavs_row_id AND zero.number = 0
+  WHERE zero.question IN ('mail_trans_tot', 'mail_ret', 'mail_count', 'turnout_mail') AND usual_shares.lowest * usual_shares.voters >= 20
 )
 SELECT found.*,
   EXISTS (
