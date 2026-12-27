@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import UTC, datetime
 import fnmatch
+from functools import cache
 import gzip
 import hashlib
 from html.parser import HTMLParser
@@ -27,6 +28,7 @@ import zipfile
 
 import httpx
 import pdfplumber
+from protego import Protego
 import pyarrow as pa
 import pyarrow.compute as pac
 import pyarrow.csv as pc
@@ -176,9 +178,28 @@ def linked_rows(client: httpx.Client, address: str, read: dict) -> bytes:
 PAGED = {"usaspending": usaspending_rows, "arcgis": arcgis_rows, "jsonapi": jsonapi_rows}
 
 
+@cache
+def site_rules(site: str) -> Protego:
+    """What a site's robots.txt lets programs read. A site without that file closes nothing."""
+    answer = httpx.get(f"{site}/robots.txt", follow_redirects=True, timeout=30)
+    if answer.is_server_error:
+        answer.raise_for_status()
+    return Protego.parse(answer.text if answer.is_success else "")
+
+
+def refuse_closed(address: str) -> None:
+    """A site's wish that programs stay out counts, even where its files would open."""
+    if not site_rules(str(httpx.URL(address).join("/")).rstrip("/")).can_fetch(address, "*"):
+        raise PermissionError(
+            f"{address}: the site's robots.txt asks programs to stay out. Use another source, or"
+            " save the file in a browser and set `by_hand` and `sha256`"
+        )
+
+
 def download(address: str, read: dict) -> bytes:
     if "://" not in address:
         return Path(address).read_bytes()
+    refuse_closed(address)
     with httpx.Client(follow_redirects=True, timeout=120) as client:
         if read["format"] in PAGED:
             return json.dumps(PAGED[read["format"]](client, address, read)).encode()
@@ -600,6 +621,7 @@ class Tables(HTMLParser):
         self.found: list[list[list[str]]] = []
         self.open: list[list[list[str]]] = []  # a table can hold another
         self.within = False
+        self.more = 0  # columns to the right that the open cell also covers
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         if tag == "table":
@@ -608,11 +630,16 @@ class Tables(HTMLParser):
             self.within = False
         elif self.open and tag == "tr":
             self.open[-1].append([])
-        elif self.open and self.open[-1] and tag in ("td", "th"):
+        elif self.open and tag in ("td", "th"):
+            if not self.open[-1]:
+                self.open[-1].append([])  # some pages leave out the first row's own tag
             self.open[-1][-1].append("")
             self.within = True
+            self.more = int(dict(attrs).get("colspan") or 1) - 1
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in ("td", "th") and self.within:
+            self.open[-1][-1].extend([""] * self.more)
         if tag == "table" and self.open:
             self.open.pop()
         if tag in ("td", "th", "table"):
@@ -765,7 +792,7 @@ def fetch(address: str, read: dict, folder: Path, refresh: bool = False) -> tupl
             raw.write_bytes(download_with_retries(address, read))
         elif not raw.exists():
             raise FileNotFoundError(
-                f"The publisher refuses programs. Download {address} in a browser and save it as {raw}"
+                f"The publisher asks programs to stay out. Download {address} in a browser and save it as {raw}"
             )
         content = raw.read_bytes()
         record = {
