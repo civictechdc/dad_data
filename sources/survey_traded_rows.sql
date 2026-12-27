@@ -49,13 +49,13 @@ scaled AS (
 ),
 lists AS (
   SELECT 'name' AS sorted_by, filed_year, state_code, office_number,
-    row_number() OVER (PARTITION BY filed_year, state_code ORDER BY regexp_replace(office_name, '[^A-Z0-9]', '', 'g'), office_code) AS line
+    CAST(row_number() OVER (PARTITION BY filed_year, state_code ORDER BY regexp_replace(office_name, '[^A-Z0-9]', '', 'g'), office_code) AS BIGINT) AS line
   FROM offices
   UNION ALL
-  SELECT 'code', filed_year, state_code, office_number, row_number() OVER (PARTITION BY filed_year, state_code ORDER BY office_code, office_name)
+  SELECT 'code', filed_year, state_code, office_number, CAST(row_number() OVER (PARTITION BY filed_year, state_code ORDER BY office_code, office_name) AS BIGINT)
   FROM offices
   UNION ALL
-  SELECT concat('ns:', namesake_key), filed_year, state_code, office_number, ns_line
+  SELECT concat('ns:', namesake_key), filed_year, state_code, office_number, CAST(ns_line AS BIGINT)
   FROM offices
   WHERE namesake_key <> '' AND ns_line > 0
 ),
@@ -68,53 +68,66 @@ wanted AS (
 pairs AS (
   SELECT least(wanted.office_number, lists.office_number) AS office_number,
     greatest(wanted.office_number, lists.office_number) AS other_number,
-    bool_or(wanted.sorted_by IN ('name', 'code')) AS is_near
+    bool_or(wanted.sorted_by IN ('name', 'code')) AS is_near,
+    bool_or(wanted.sorted_by NOT IN ('name', 'code')) AS is_namesake
   FROM wanted JOIN lists ON lists.sorted_by = wanted.sorted_by AND lists.filed_year = wanted.filed_year
     AND lists.state_code = wanted.state_code AND lists.line = wanted.other_line
   GROUP BY least(wanted.office_number, lists.office_number), greatest(wanted.office_number, lists.office_number)
 ),
 first AS (
-  SELECT pairs.office_number, pairs.other_number, pairs.is_near, one.question_number, one.size, one.usual_size, one.reg_usual
+  SELECT pairs.office_number, pairs.other_number, pairs.is_near, pairs.is_namesake, one.question_number, one.size, one.usual_size, one.reg_usual
   FROM pairs JOIN scaled one ON one.office_number = pairs.office_number
 ),
 gains AS (
-  SELECT one.office_number, one.other_number, one.is_near, other.section,
+  SELECT one.office_number, one.other_number, one.is_near, one.is_namesake, other.section,
     least(abs(one.size - one.usual_size), 4) - least(abs(other.size - one.usual_size), 4) AS gain,
     least(abs(other.size - other.usual_size), 4) - least(abs(one.size - other.usual_size), 4) AS other_gain,
     other.changes_little AND abs(one.size - other.size) > 1 AND abs(one.size - one.usual_size) > 4 * abs(other.size - one.usual_size)
       AND abs(other.size - other.usual_size) > 4 * abs(one.size - other.usual_size) AS proves_a_trade,
-    CASE WHEN NOT one.is_near AND one.reg_usual IS NOT NULL AND other.reg_usual IS NOT NULL
+    CASE WHEN one.is_namesake AND one.reg_usual IS NOT NULL AND other.reg_usual IS NOT NULL
       THEN abs(one.reg_usual - other.reg_usual) END AS reg_gap,
-    CASE WHEN NOT one.is_near THEN abs(other.size - one.usual_size) END AS swap_resid,
-    CASE WHEN NOT one.is_near THEN abs(one.size - other.usual_size) END AS other_swap_resid,
-    CASE WHEN NOT one.is_near AND other.is_confnotc_tot THEN abs(other.size - one.usual_size) END AS tot_swap_resid,
-    CASE WHEN NOT one.is_near AND other.is_confnotc_tot THEN abs(one.size - other.usual_size) END AS tot_other_swap_resid
+    CASE WHEN one.is_namesake THEN abs(other.size - one.usual_size) END AS swap_resid,
+    CASE WHEN one.is_namesake THEN abs(one.size - other.usual_size) END AS other_swap_resid,
+    CASE WHEN one.is_namesake AND other.is_confnotc_tot THEN abs(other.size - one.usual_size) END AS tot_swap_resid,
+    CASE WHEN one.is_namesake AND other.is_confnotc_tot THEN abs(one.size - other.usual_size) END AS tot_other_swap_resid
   FROM scaled other JOIN first one ON one.other_number = other.office_number AND one.question_number = other.question_number
   WHERE one.size <> other.size
 ),
 by_section AS (
-  SELECT office_number, other_number, is_near, section, count(*) AS questions, sum(gain) AS gain, sum(other_gain) AS other_gain,
+  SELECT office_number, other_number, is_near, is_namesake, section, count(*) AS questions, sum(gain) AS gain, sum(other_gain) AS other_gain,
     bool_or(proves_a_trade) AS by_one_question, max(reg_gap) AS reg_gap,
     sum(swap_resid) AS sum_sr, sum(other_swap_resid) AS sum_osr,
     max(tot_swap_resid) AS tot_sr, max(tot_other_swap_resid) AS tot_osr
-  FROM gains GROUP BY office_number, other_number, is_near, section
+  FROM gains GROUP BY office_number, other_number, is_near, is_namesake, section
 ),
 scored AS (
-  SELECT office_number, other_number, is_near, coalesce(section, 'all') AS section, sum(questions) AS questions,
+  SELECT office_number, other_number, is_near, is_namesake, coalesce(section, 'all') AS section, sum(questions) AS questions,
     sum(gain) / sqrt(sum(questions)) AS fit, sum(other_gain) / sqrt(sum(questions)) AS other_fit,
     bool_or(by_one_question) AND section IS NOT NULL AS by_one_question,
     sum(sum_sr) / sum(questions) AS avg_sr, sum(sum_osr) / sum(questions) AS avg_osr,
     max(tot_sr) AS tot_sr, max(tot_osr) AS tot_osr,
     max(max(reg_gap)) OVER (PARTITION BY office_number, other_number) AS pair_reg_gap
   FROM by_section
-  GROUP BY GROUPING SETS ((office_number, other_number, is_near), (office_number, other_number, is_near, section))
+  GROUP BY GROUPING SETS ((office_number, other_number, is_near, is_namesake), (office_number, other_number, is_near, is_namesake, section))
 ),
 found AS (
+  -- Real namesake city/county pairs sort 1 row apart by name (is_near = TRUE), so evaluate `namesake` whenever a pair
+  -- does not already meet `near`'s stricter thresholds rather than gating it on NOT is_near.
   SELECT office_number, other_number, section, questions, fit, other_fit, by_one_question,
-    CASE WHEN is_near THEN 'near' ELSE 'namesake' END AS pair_kind
+    CASE
+      WHEN is_near AND (section = 'all' OR questions >= 5 OR by_one_question)
+        AND (by_one_question OR least(fit, other_fit) >= CASE section WHEN 'all' THEN 3.5 WHEN 'polling' THEN 4 ELSE 5 END)
+        THEN 'near'
+      WHEN is_namesake AND (section = 'all' OR questions >= 3) AND least(fit, other_fit) >= 3.5
+        AND coalesce(pair_reg_gap, 0) >= ln(2.5)
+        AND avg_sr <= 1.0 AND avg_osr <= 1.0
+        AND (section <> 'notices' OR (coalesce(tot_sr, avg_sr) <= 1.0 AND coalesce(tot_osr, avg_osr) <= 1.0))
+        THEN 'namesake'
+      ELSE 'near'
+    END AS pair_kind
   FROM scored
   WHERE (is_near AND (section = 'all' OR questions >= 5 OR by_one_question) AND least(fit, other_fit) > 2)
-    OR (NOT is_near AND (section = 'all' OR questions >= 3) AND least(fit, other_fit) >= 3.5
+    OR (is_namesake AND (section = 'all' OR questions >= 3) AND least(fit, other_fit) >= 3.5
       AND coalesce(pair_reg_gap, 0) >= ln(2.5)
       AND avg_sr <= 1.0 AND avg_osr <= 1.0
       AND (section <> 'notices' OR (coalesce(tot_sr, avg_sr) <= 1.0 AND coalesce(tot_osr, avg_osr) <= 1.0)))

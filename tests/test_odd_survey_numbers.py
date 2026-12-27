@@ -1301,9 +1301,10 @@ def test_r19_2026_guards_and_zero_fp_real_shocks():
 def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
     con = duckdb.connect()
     con.execute("CREATE MACRO regexp_like(text, pattern) AS regexp_matches(text, pattern)")
-    # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below old 5-item threshold!).
-    # Separate St. Louis City (29510) and St. Louis County (29189) by 7 rows in both name and code sort so `near_pairs`
-    # does NOT claim them, genuinely exercising the `namesake` tier; also include distant non-namesake Greenville/Marion.
+    # Build 40 offices in 8 years with confnotc_* + confrsn_* (only 4 active columns — below near's 5-item threshold!)
+    # plus non-swapped baseline columns so `all` does not mask the `notices` finding. Keep St. Louis City (29510) and
+    # St. Louis County (29189) alphabetically adjacent (1 row apart, matching real EAVS where 78/78 namesake pairs have
+    # is_near = TRUE); also include distant non-namesake Greenville/Marion.
     con.execute(
         """
         CREATE TABLE offices AS
@@ -1313,15 +1314,10 @@ def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
             CASE place
               WHEN 1 THEN '29510'
               WHEN 2 THEN '29189'
-              WHEN 3 THEN '29200' WHEN 4 THEN '29201' WHEN 5 THEN '29202' WHEN 6 THEN '29203'
-              WHEN 7 THEN '29204' WHEN 8 THEN '29205' WHEN 9 THEN '29206'
               ELSE lpad(CAST(30000 + place * 3 AS VARCHAR), 5, '0') END AS by_code,
             CASE place
               WHEN 1 THEN 'ST. LOUIS CITY'
               WHEN 2 THEN 'ST. LOUIS COUNTY'
-              WHEN 3 THEN 'ST. LOUIS CL0' WHEN 4 THEN 'ST. LOUIS CL1' WHEN 5 THEN 'ST. LOUIS CL2'
-              WHEN 6 THEN 'ST. LOUIS CL3' WHEN 7 THEN 'ST. LOUIS CL4' WHEN 8 THEN 'ST. LOUIS CL5'
-              WHEN 9 THEN 'ST. LOUIS CL6'
               WHEN 12 THEN 'GREENVILLE COUNTY' WHEN 28 THEN 'MARION COUNTY'
               WHEN 13 THEN 'HALIFAX COUNTY' WHEN 14 THEN 'HENRY COUNTY' WHEN 15 THEN 'HORRY COUNTY'
               WHEN 16 THEN 'ISLAND COUNTY' WHEN 17 THEN 'JACKSON COUNTY' WHEN 18 THEN 'JASPER COUNTY'
@@ -1333,7 +1329,9 @@ def test_r19_rank3_survey_traded_rows_namesake_and_staggered_guard():
             q.question, y AS "Year", place, by_code,
             round(voters * q.w * (1 + (place * 13 + y) % 9 / 100.0)) AS number
           FROM offices, (VALUES (2008),(2010),(2012),(2014),(2016),(2018),(2020),(2022)) AS ys(y),
-            (VALUES ('regist_tot', 1.0), ('confnotc_tot', 0.25), ('confnotc_nochange', 0.08),
+            (VALUES ('regist_tot', 1.0), ('turnout_tot', 0.65), ('mail_trans_tot', 0.14), ('mail_ret', 0.12),
+              ('mail_count', 0.11), ('remov_tot', 0.09), ('remov_death', 0.02),
+              ('confnotc_tot', 0.25), ('confnotc_nochange', 0.08),
               ('confrsn_undeliv', 0.12), ('confrsn_moved', 0.05)) AS q(question, w);
         CREATE TABLE as_filed AS SELECT * FROM survey_numbers;
         -- Swap notices between St. Louis City (1) and St. Louis County (2) AND between Greenville (12) and Marion (28) in 2020.
