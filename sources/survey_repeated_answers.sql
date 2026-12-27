@@ -1,14 +1,44 @@
 -- Offices that answered a section of the survey with the numbers they gave in an earlier year. A few equal numbers can be chance,
 -- the more so the smaller they are. So each different one counts by its size, and what the offices of a state repeat from the same
 -- year is added up. Honest answers reach 11.5 at most.
-WITH numbers AS (
+WITH worker_ratio_spread AS (
+  SELECT w."State_Abbr", w."Year",
+    count(*) AS n_all,
+    percentile_cont(0.03) WITHIN GROUP (ORDER BY w.number / p.number) AS p03,
+    percentile_cont(0.97) WITHIN GROUP (ORDER BY w.number / p.number) AS p97
+  FROM survey_unmarked_numbers w
+  JOIN survey_unmarked_numbers p ON p.eavs_row_id = w.eavs_row_id AND p.question = 'precinct_tot'
+  WHERE w.question = 'pworker_tot' AND w.number > 0 AND p.number > 0
+  GROUP BY w."State_Abbr", w."Year"
+),
+worker_ratio_counts AS (
+  SELECT w."State_Abbr", w."Year", w.number / p.number AS each_precinct, count(*) AS offices
+  FROM survey_unmarked_numbers w
+  JOIN survey_unmarked_numbers p ON p.eavs_row_id = w.eavs_row_id AND p.question = 'precinct_tot'
+  WHERE w.question = 'pworker_tot' AND w.number > 0 AND p.number >= 3
+  GROUP BY w."State_Abbr", w."Year", w.number / p.number
+),
+worker_minimums AS (
+  SELECT "State_Abbr", "Year" FROM worker_ratio_spread WHERE n_all >= 10 AND p03 = p97
+  UNION
+  SELECT "State_Abbr", "Year" FROM worker_ratio_counts
+  GROUP BY "State_Abbr", "Year"
+  HAVING sum(offices) >= 15 AND 10 * max(offices) >= 9 * sum(offices)
+),
+numbers AS (
   SELECT eavs_row_id, "State_Abbr", "Year", office_code, question, number,
     CASE WHEN regexp_like(question, '^(trans|retrn|count|rej|fwab|fpca|uocv)_') THEN 'overseas'
-      WHEN regexp_like(question, '^reg(new|dup|rej|tot)?_') THEN 'reg' ELSE split_part(question, '_', 1) END AS section
+      WHEN regexp_like(question, '^reg(new|dup|rej|tot)?_') THEN 'reg'
+      WHEN regexp_like(question, '^pworker_(under18|18to25|26to40|41to60|61to70|over70)$') THEN 'pworker_age'
+      ELSE split_part(question, '_', 1) END AS section
   FROM survey_unmarked_numbers
   WHERE number >= 1
-    -- Polling places, precincts, their workers, drop boxes and machines often stay as they are.
-    AND NOT regexp_like(question, '^(pollplace|precinct|pworker|dropbox)|_count[12]$')
+    -- Polling places, precincts, poll-worker totals/day counts, drop boxes and machines often stay as they are.
+    -- Six-bin poll-worker age distributions change as workers age and turn over, so they stay checked under pworker_age.
+    AND NOT regexp_like(question, '^(pollplace|precinct|pworker_(tot|ed|ev)$|dropbox)|_count[12]$')
+    AND NOT (regexp_like(question, '^pworker_(under18|18to25|26to40|41to60|61to70|over70)$')
+      AND (EXISTS (SELECT 1 FROM worker_minimums wm WHERE wm."State_Abbr" = survey_unmarked_numbers."State_Abbr" AND wm."Year" = survey_unmarked_numbers."Year")
+        OR EXISTS (SELECT 1 FROM survey_fixed_shares fs WHERE fs.is_fixed AND fs."State_Abbr" = survey_unmarked_numbers."State_Abbr" AND fs."Year" = survey_unmarked_numbers."Year" AND (fs.question = survey_unmarked_numbers.question OR fs.other_question = survey_unmarked_numbers.question))))
 ),
 same AS (
   SELECT DISTINCT one.eavs_row_id, other.eavs_row_id AS other_row_id, one.section, one.number

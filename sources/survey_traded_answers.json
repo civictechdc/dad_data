@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each pair of questions where one office's two numbers are both far from its other years, and each fits the other question. In 2010 six Colorado counties gave the voters taken off the list for not voting under another reason. `survey_traded_questions` does the same for whole states.",
-    "limitations": "A single pair proves little: questions from two different sections, which can't have traded, look traded about half as often. Only two kinds are therefore held to be mistakes: the same pair in three offices of a state, and numbers at least five times as far off as usual that fit the other question closely. Leaves out zeros, numbers that a correction marks as wrong, and offices with fewer than three surveys."
+    "limitations": "A single pair proves little: questions from two different sections, which can't have traded, look traded about half as often. Only three kinds are therefore held to be mistakes: the same pair in three offices of a state, numbers at least five times as far off as usual that fit the other question closely, and single-office `remov_death`/`remov_moved` swaps (least >= 3, greatest >= 10) confirmed fail-closed against `county_deaths` (and ratio-normalized `county_moves` when prior cycles exist). Leaves out zeros, numbers that a correction marks as wrong, and offices with fewer than three surveys."
   },
   "authoritativeDefinitions": [
     {
@@ -29,7 +29,10 @@
             "sql": "survey_traded_answers.sql",
             "from": [
               "survey_unmarked_numbers",
-              "survey_answers"
+              "survey_answers",
+              "survey_place_codes",
+              "county_deaths",
+              "county_moves"
             ]
           }
         }

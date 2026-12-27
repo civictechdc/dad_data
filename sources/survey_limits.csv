@@ -25,3 +25,7 @@ rej_(late|sign|postmark|oth)_(tot|us|oc),rej_\2,,The ballots rejected for one re
 turnout_prov,prov_tot,,Someone who voted with a provisional ballot cast one.
 prov_rej,prov_rej_tot,,The survey asks for all rejected provisional ballots twice.
 prov_rej_tot,prov_rej,,The survey asks for all rejected provisional ballots twice.
+mail_cure_tot,mail_ret,,Only a mail ballot that came back can be offered a chance to fix a mistake.
+mail_cure_count,mail_cure_tot,,Only a mail ballot given a chance to fix a mistake can be counted after fixing.
+mail_cure_rej,mail_cure_tot,mail_cure_count,A mail ballot cured or still rejected after a chance to fix it was offered that chance first.
+provrsn_(notonlist|noproperid|challengedeo|challengedoth|notresprecinct|outdatedreg|mailnotsurrendered|extendedpollhours|sdr|oth[123]),prov_tot,,A provisional ballot issued for one reason is one of all provisional ballots cast.

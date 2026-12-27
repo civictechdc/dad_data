@@ -16,9 +16,13 @@ questions AS (
   -- Voters in all-mail elections can also stand under the voters by mail, and in 2016 most offices gave the
   -- third kind of voter on top of the ballots counted. Active and inactive voters have their own check.
   WHERE lists.adds_up AND lists.total <> 'regist_tot' AND lists.question NOT IN ('turnout_allmail', 'count_oth')
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(asked.survey_year AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(asked.survey_year AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
   UNION ALL
   SELECT DISTINCT asked.survey_year, lists.total, lists.list, asked.question, TRUE, FALSE
   FROM survey_lists lists JOIN asked ON asked.question = lists.total WHERE lists.adds_up AND lists.total <> 'regist_tot'
+    AND (TRY_CAST(lists.first_year AS BIGINT) IS NULL OR CAST(asked.survey_year AS BIGINT) >= TRY_CAST(lists.first_year AS BIGINT))
+    AND (TRY_CAST(lists.last_year AS BIGINT) IS NULL OR CAST(asked.survey_year AS BIGINT) <= TRY_CAST(lists.last_year AS BIGINT))
 ),
 wanted AS (
   SELECT survey_year, total, parts, question, is_total, is_common, count(CASE WHEN is_common THEN 1 END) OVER (PARTITION BY survey_year, total, parts) AS common FROM questions
@@ -50,6 +54,56 @@ ballots AS (
 young AS (
   SELECT eavs_row_id, number AS pre_registrations FROM survey_numbers WHERE question = 'reg_prereg'
 ),
+-- Cross-list exact integer source-sum match (e.g., sum(regnew_*) == reg_dup when reg_valid <> reg_dup and >= 50),
+-- without requiring 80% statewide exact-sum compliance. Overseas pairs require bidirectional matches so 0-rejected counties stay clean.
+swap_list_pairs AS (
+  SELECT * FROM (VALUES
+    ('reg_valid', 'source', 'reg_dup', FALSE), ('reg_valid', 'source', 'reg_rej', FALSE),
+    ('reg_dup', 'source', 'reg_valid', FALSE), ('reg_dup', 'source', 'reg_rej', FALSE),
+    ('reg_rej', 'source', 'reg_valid', FALSE), ('reg_rej', 'source', 'reg_dup', FALSE),
+    ('trans_tot', 'voter', 'retrn_tot', TRUE), ('trans_tot', 'voter', 'count_tot', TRUE),
+    ('retrn_tot', 'voter', 'trans_tot', TRUE), ('retrn_tot', 'voter', 'count_tot', TRUE),
+    ('count_tot', 'voter', 'trans_tot', TRUE), ('count_tot', 'voter', 'retrn_tot', TRUE),
+    ('trans_tot', 'way of sending', 'retrn_tot', TRUE), ('trans_tot', 'way of sending', 'count_tot', TRUE),
+    ('retrn_tot', 'way of sending', 'trans_tot', TRUE), ('retrn_tot', 'way of sending', 'count_tot', TRUE),
+    ('count_tot', 'way of sending', 'trans_tot', TRUE), ('count_tot', 'way of sending', 'retrn_tot', TRUE)
+  ) AS list (total, parts, other_total, needs_both)
+),
+list_part_sums AS (
+  SELECT p.eavs_row_id, l.total, l.list AS parts, t.number AS total_num,
+    sum(p.number) AS all_sum,
+    count(CASE WHEN u.eavs_row_id IS NULL THEN 1 END) AS marked_parts,
+    sum(CASE WHEN u.eavs_row_id IS NOT NULL THEN p.number ELSE 0 END) AS unmarked_sum,
+    sum(CASE WHEN u.eavs_row_id IS NOT NULL AND NOT (regexp_like(p.question, '_oth[0-9]*$') AND p.number = t.number) THEN p.number ELSE 0 END) AS clean_sum_no_tot_dup,
+    count(CASE WHEN u.eavs_row_id IS NOT NULL THEN 1 END) AS unmarked_parts
+  FROM survey_lists l
+  JOIN survey_numbers p ON p.question = l.question
+  JOIN survey_unmarked_numbers t ON t.eavs_row_id = p.eavs_row_id AND t.question = l.total
+  LEFT JOIN survey_unmarked_numbers u ON u.eavs_row_id = p.eavs_row_id AND u.question = p.question
+  WHERE l.adds_up
+    AND (TRY_CAST(l.first_year AS BIGINT) IS NULL OR t."Year" >= TRY_CAST(l.first_year AS BIGINT))
+    AND (TRY_CAST(l.last_year AS BIGINT) IS NULL OR t."Year" <= TRY_CAST(l.last_year AS BIGINT))
+  GROUP BY p.eavs_row_id, l.total, l.list, t.number
+  HAVING count(CASE WHEN u.eavs_row_id IS NOT NULL THEN 1 END) >= 1
+),
+cross_sum_matches AS (
+  SELECT a.eavs_row_id, sp.total, sp.parts, sp.other_total, sp.needs_both,
+    a.total_num, b.number AS other_num, a.unmarked_sum, a.clean_sum_no_tot_dup,
+    CASE WHEN a.unmarked_sum = b.number THEN a.unmarked_sum ELSE a.clean_sum_no_tot_dup END AS matched_sum,
+    a.marked_parts = 0
+      AND a.all_sum <> a.total_num
+      AND (b_own.all_sum IS NULL OR b_own.all_sum <> b.number)
+      AND (a.unmarked_sum = b.number
+        OR (a.clean_sum_no_tot_dup = b.number AND a.clean_sum_no_tot_dup <> a.unmarked_sum))
+      AND a.unmarked_sum <> a.total_num AS a_hits_b
+  FROM swap_list_pairs sp
+  JOIN list_part_sums a ON a.total = sp.total AND a.parts = sp.parts
+  JOIN survey_unmarked_numbers b ON b.eavs_row_id = a.eavs_row_id AND b.question = sp.other_total
+  LEFT JOIN list_part_sums b_own ON b_own.eavs_row_id = a.eavs_row_id AND b_own.total = sp.other_total AND b_own.parts = sp.parts
+  WHERE a.total_num <> b.number AND abs(a.total_num - b.number) >= 20
+    AND 10 * abs(a.total_num - b.number) >= greatest(a.total_num, b.number)
+    AND a.total_num >= 50 AND b.number >= 50
+),
 readings AS (
   SELECT added.eavs_row_id, total AS question, parts, number, CASE WHEN is_marked OR parts_added = 0 THEN parts_added ELSE unmarked_added END AS parts_added,
     CASE WHEN is_marked THEN CASE WHEN number >= 20 AND parts_added = number AND (above_zero >= 2 OR least(part_distance, total_distance + ln(1.5)) > ln(3) OR greatest(part_distance, total_distance - ln(1.5)) < -ln(3)) AND marked_above_zero = 0 THEN 'parts_of_a_wrong_total' END
@@ -58,6 +112,12 @@ readings AS (
       -- Where a part is blank, it can hold them all.
       WHEN number >= 20 AND parts_added = 0 AND given >= 2 AND unmarked > 0 AND common_given = common THEN 'zeros_for_parts' END AS reading
   FROM added LEFT JOIN young ON young.eavs_row_id = added.eavs_row_id AND added.total = 'reg_valid'
+  UNION ALL
+  SELECT m.eavs_row_id, m.total, concat(m.parts, ':', m.other_total), m.total_num, m.matched_sum, 'parts_match_other_total'
+  FROM cross_sum_matches m
+  LEFT JOIN cross_sum_matches rev
+    ON rev.eavs_row_id = m.eavs_row_id AND rev.total = m.other_total AND rev.other_total = m.total AND rev.parts = m.parts AND rev.a_hits_b
+  WHERE m.a_hits_b AND (NOT m.needs_both OR rev.eavs_row_id IS NOT NULL)
   UNION ALL
   SELECT eavs_row_id, 'count_tot', 'ballots that came back or voters', counted, greatest(returned - rejected, voters),
     CASE WHEN greatest(returned - rejected, voters) >= 20 THEN 'zero_counted' END

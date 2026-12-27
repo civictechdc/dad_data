@@ -792,9 +792,11 @@ def numbers_of_a_state(change: str) -> duckdb.DuckDBPyConnection:
         CREATE TABLE as_filed AS SELECT * FROM survey_numbers;
         {change};
         CREATE TABLE survey_place_codes AS SELECT DISTINCT eavs_row_id FROM survey_numbers;
+        CREATE TABLE survey_corrections (level VARCHAR, survey_row VARCHAR, wrong_columns VARCHAR);
         CREATE TABLE survey_answers (rule VARCHAR, "State_Abbr" VARCHAR, place_id VARCHAR, years VARCHAR)""")
     for table in (
         "survey_usual_numbers",
+        "survey_unmarked_numbers",
         "survey_slipped_rows",
         "survey_traded_rows",
         "survey_mixed_lists",
@@ -850,7 +852,7 @@ def test_numbers_on_other_rows_are_found_by_the_rule_for_that_mistake():
     }
 
     for change, section in (
-        (TRADED_NOTICES, "confnotc"),
+        (TRADED_NOTICES, "notices"),
         (TRADED_POLLING, "polling"),
         (TRADED_VOTERS, "regist"),
     ):

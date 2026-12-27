@@ -226,8 +226,28 @@ export function MethodPage({ initialData = null }: { initialData?: Awaited<Retur
                   shockCases !== null && shockFp !== null
                     ? ` On a separate 2020 pandemic mail-surge test (${n(shockCases)} offices), ${n(shockFp)} were falsely marked as mistakes${shockCtrl !== null ? ` (while catching ${n(shockCtrl)} non-2020 positive controls)` : ''}.`
                     : '';
-                return `To test them on a fixed holdout set${test.seed ? ` (seed ${test.seed})` : ''}, we put ${n(planted)} made-up mistakes into a copy of the survey. In the newest test${test.date ? ` (${longDate(test.date)})` : ''}, the checks caught ${n(caught)}${details.length ? ` (${details.join('; ')})` : ''}.${shockNote} That says how good the checks are, not how many numbers on this site are wrong. But some are, without a mark.`;
+                return `To test them on a fixed holdout set${test.seed ? ` (seed ${test.seed})` : ''}, we put ${n(planted)} made-up mistakes into a copy of the survey. In the newest test${test.date ? ` (${longDate(test.date)})` : ''}, the checks caught ${n(caught)}${details.length ? ` (${details.join('; ')})` : ''}.${shockNote} That does not mean the rest of the numbers on this site are wrong, only that quiet mistakes can go unmarked. When a number looks far off from a place’s past without proof it is wrong, we keep it and label it “${UNUSUAL}.”`;
               })()}
+            </li>
+            <li>
+              <strong className="text-[var(--ink)]">What our checks can and can’t see.</strong> We would rather miss a
+              mistake than mark a true number wrong. Because of that rule, our checks are strong on big or
+              self-contradicting mistakes and blind to quiet ones.
+              <ul className="m-0 mt-2 pl-5 space-y-1">
+                <li>
+                  <strong className="text-[var(--ink)]">What we usually catch:</strong> totals that don’t fit their parts;
+                  ballots that don’t match certified election results; deaths removed that exceed the people who died in a
+                  county; a county’s numbers sitting on a much larger or smaller neighbor’s row; and an office filing an
+                  earlier year’s counts again.
+                </li>
+                <li>
+                  <strong className="text-[var(--ink)]">What we often can’t see:</strong> small mistakes that still look
+                  plausible (such as two similar-sized counties swapping numbers, or a 1%–2% mix-up between overseas and
+                  domestic mail ballots where all totals still add up); an office that pooled primary and general elections
+                  together consistently; a real zero left blank in just a few counties; or a mistake in a single county’s
+                  sub-category when no state record exists to check it against.
+                </li>
+              </ul>
             </li>
             {own && (() => {
               const comparedBefore = finiteNumber(own.compared_before) ?? finiteNumber(own.compared);
