@@ -4,10 +4,11 @@ Self-contained raw-to-Silver intake, quality gating, blind audit, and R2 archive
 
 ## What it does
 
-- **Schema probe & quarantine oracle** (`r2_silver_intake/intake/`): Probes raw archive objects without leaking private paths or PII, detects mislabeled mirror files, enforces entity-grain PII separation (`silver/v1/` public-safe vs. `silver_private/v1/` private enclave), and normalizes CVR, ENR, GeoJSON, Excel, tabular, archive, chunked, and PDF/OCR inputs into ZSTD Parquet tables with SHA-256 receipts.
-- **DRY ODCS v3.2.0 SQL quality gate** (`r2_silver_intake/intake/silver_odcs_gate.py` + `contracts/*.odcs.json`): Evaluates canonical Silver Parquet families directly against shared ODCS v3.2.0 contracts via Data Design Kit (`ddk.odcs_sql_counters`) and DuckDB.
-- **6-gate deterministic blind audit** (`r2_silver_intake/cli/audit_silver_outputs.py`): Exhaustively streams PyArrow row groups to verify zero quarantine/PII/path leaks, cross-state CVR attribution, ENR vote-type conservation, header integrity, and stratified sampling before any R2 publish.
-- **Fail-closed atomic publisher & reconciler** (`publish_silver_release.py`, `reconcile_raw_archive.py`, `build_raw_invalid_inventory.py`): Shards oversized Parquets under the R2 single-PUT bound, verifies receipt SHA-256/MD5 checksums, uploads idempotently, runs live ETag/SHA-256 readbacks, and reconciles `manifests/raw_archive_manifest.v1.json` against live R2 with zero drift.
+- **Schema probe, quarantine oracle & 2-ring PII policy** (`r2_silver_intake/intake/`): Probes raw archive objects without leaking private paths or PII using ZIP Local File Header (LFH) prefix sniffing and `.rds`/`.rda`/`.rdata` R-binary exclusion (`schema_probe.py`, `registry.py`), detects mislabeled mirror files and quarantines opaque-UUID ENR payloads (`OPAQUE_UUID_ENR` in `oracle.py`, `registry.py`, and `audit_silver_outputs.py`), centralizes pure-PII 2-ring routing (`pii_policy.py` with `--allow-license-restricted-zero-pii` and exact dataset-key + explicit column allowlists with runtime payload checks), and normalizes CVR (Allegheny/repeated-header, Civera GraphQL, plus shared manifest/config sidecar and non-CVR election-summary/SSRS header guards `_is_cvr_manifest_or_config_member`, `_is_non_cvr_summary_member`, and `cvr_canonical.py` Rule 17 across `parse_cvr_zip`, `parse_rcv_tar_xz`, and `_parse_private_cvr_zip`), ENR (including Clarity SpreadsheetML `MergeAcross` / bounded `Index` expansion, blank-col0 subheaders, and worksheet `contest_id` identity in `archive_unpacker.py`), GeoJSON (DuckDB Spatial layered CTE `TRY(ST_MakeValid)` geometry repair plus `.kml`/`.kml.gz` and `detailxml.zip` DTD/XXE guards), Excel, tabular (SC `EV-Totals` `row_grain` conservation), archive, chunked, and PDF/OCR inputs into ZSTD Parquet tables with `silver_receipt.v2` SHA-256 receipts, excluded-input freshness parity, and atomic per-archive completion manifests.
+- **Disjoint Silver, Archive & H1 enclave runners** (`normalize_r2_silver.py`, `normalize_r2_archives.py`, `normalize_r2_chunked.py`, `normalize_r2_private_enclave.py`, `normalize_r2_json_and_rescues.py`, `promote_h1_ring0.py`): Enforces 1:1 disjoint single-owner routing (`normalize_r2_silver.py` owns `sqlite`, `.kml.gz`, `.NET` DataSet XML, Stata `.dta`, `tally_enr_json`, and structured CVR tars; `normalize_r2_archives.py` owns `zip`, `zip_gz`, `el155_tar`, `clarity_tar`, `oe_tar`, and Census VRA `Sec203` encoding-aware DuckDB streaming), normalizes empty/whitespace strings to `NULL` across chunked/enclave/streaming CSV paths, enforces `assert_r2_keys_group_closure` on selective replays across all five intake runners, promotes zero-reparse Ring-0 enclave tables via `promote_h1_ring0.py` with `--repair-reparse` and `--canonical-headers` (FL-19 / NYC-22 / CRS `ST_Transform` / subtotal stripping), and handles structured JSON, Esri ArcGIS, Tally, and VT ENR normalization alongside audited false-positive rescues.
+- **DRY ODCS v3.2.0 SQL quality gate** (`r2_silver_intake/intake/silver_odcs_gate.py` + `contracts/*.odcs.json`): Evaluates the 5 canonical Silver Parquet families (`enr`, `cvr_canonical`, `geojson`, `pdf_reports`, `derived`) directly against shared ODCS v3.2.0 contracts via Data Design Kit (`ddk.odcs_sql_runner`) and DuckDB.
+- **Gate 2 blind auditor** (`r2_silver_intake/cli/audit_silver_outputs.py`): Audits Silver Parquets in parallel via footer metadata and head-row peeks across visibility/PII isolation (including per-shard `invalid_raw_key_leak` scoping), header/banner integrity, CVR metadata & value hygiene, JSON blobs, `tabular_extreme_wide_singleton` detection, truncation cliffs, geo consistency, cluster fragmentation, expanded Rule 8 empty-string/derived null masking, default-enabled `--require-documented-provenance` enforcement, and Gate 6 `derived` disclosure control (`asserted=false`, `k >= 11` small-cell scan) before any R2 publish.
+- **Fail-closed atomic publisher, reconciler & invalid-data ledger** (`publish_silver_release.py`, `reconcile_raw_archive.py`, `build_raw_invalid_inventory.py`): Shards oversized Parquets under the R2 single-PUT bound, verifies receipt SHA-256/MD5 checksums, uploads and prunes orphans concurrently under rate-limit pacing, emits an untruncated `eavs_silver_lineage.v1` companion lineage sidecar with live `.sha256.json` hydration under `--merge-live` (replacing `[:200]` truncation), preserves per-runner `wave_meta` (including `sqlite`) under `pipeline_stats_by_runner` across `--merge-live`, supports cluster-index carry-forward (including when `--no-auto-rebuild-indexes` is set) with detached monotonic release seals (`manifests/seals/`), reconciles `manifests/raw_archive_manifest.v1.json` against live R2 with zero drift, and compiles unified provenance and raw-invalidity coverage across public, private, and pre-normalized tiers.
 - **Apple Silicon `fast-ocr` PDF normalization** (`normalize_r2_pdf_ocr.py`, `normalize_r2_archive_pdfs_ocr.py`): Runs local `fast-ocr` (with Tesseract fallback) across standalone, archive-embedded, chunked, and private-enclave PDFs with batch checkpointing (`--resume`).
 
 ## Usage
@@ -16,10 +17,21 @@ Run all commands from `tools/r2_silver_intake/`:
 
 ```sh
 uv sync
+uv run python -m r2_silver_intake.cli.probe_r2_archive --help
+uv run python -m r2_silver_intake.cli.mirror_intake_oracle --help
+uv run python -m r2_silver_intake.cli.normalize_r2_silver --help
+uv run python -m r2_silver_intake.cli.normalize_r2_json_and_rescues --help
+uv run python -m r2_silver_intake.cli.normalize_r2_archives --help
+uv run python -m r2_silver_intake.cli.normalize_r2_chunked --help
+uv run python -m r2_silver_intake.cli.normalize_r2_private_enclave --help
+uv run python -m r2_silver_intake.cli.normalize_r2_pdf_ocr --help
+uv run python -m r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr --help
+uv run python -m r2_silver_intake.cli.promote_h1_ring0 --help
 uv run python -m r2_silver_intake.intake.silver_odcs_gate --help
 uv run python -m r2_silver_intake.cli.audit_silver_outputs --help
 uv run python -m r2_silver_intake.cli.publish_silver_release --help
 uv run python -m r2_silver_intake.cli.reconcile_raw_archive --help
+uv run python -m r2_silver_intake.cli.build_raw_invalid_inventory --help
 ```
 
 ## Tests & lint

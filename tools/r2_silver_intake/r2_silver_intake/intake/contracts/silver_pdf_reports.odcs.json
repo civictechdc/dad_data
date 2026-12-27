@@ -210,7 +210,7 @@
           "id": "pdf-summary-no-control-or-replacement-chars",
           "type": "sql",
           "description": "title_preview must contain zero ASCII control characters or U+FFFD replacement characters.",
-          "query": "SELECT COUNT(*) FROM ${table} WHERE title_preview IS NOT NULL AND regexp_like(title_preview, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE title_preview IS NOT NULL AND regexp_matches(title_preview, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
           "mustBe": 0
         }
       ]
@@ -331,7 +331,7 @@
           "id": "pdf-tables-no-control-or-replacement-chars",
           "type": "sql",
           "description": "label_col must contain zero ASCII control characters or U+FFFD replacement characters.",
-          "query": "SELECT COUNT(*) FROM ${table} WHERE label_col IS NOT NULL AND regexp_like(label_col, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE label_col IS NOT NULL AND regexp_matches(label_col, '[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F\\x{FFFD}]')",
           "mustBe": 0
         }
       ]

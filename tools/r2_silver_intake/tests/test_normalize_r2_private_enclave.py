@@ -668,38 +668,49 @@ def test_dat_magic_byte_dispatch_census_pl_and_utf16_text(tmp_path: Path) -> Non
     assert_no_private_leaks(catalog, label="dat_catalog")
 
     tab_pqs = sorted((tmp_path / "silver_private" / "v1" / "tabular").glob("priv_tab_*.parquet"))
-    assert len(tab_pqs) == 5
+    assert len(tab_pqs) == 6
 
-    by_source: dict[str, pd.DataFrame] = {}
+    by_source: dict[str, list[pd.DataFrame]] = {}
+    by_member: dict[str, pd.DataFrame] = {}
     for pq_path in tab_pqs:
         rec = verify_parquet_receipt(pq_path)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "private"
         assert rec["enclave_classification"] == ENCLAVE_CLASSIFICATION
         assert rec["silver_prefix"] == PRIVATE_SILVER_PREFIX
         assert_no_private_leaks(rec, label=pq_path.name)
         df = pd.read_parquet(pq_path)
-        src_k = str(df["_source_r2_key"].iloc[0])
-        by_source[src_k] = df
+        if "_source_r2_key" in df.columns:
+            src_k = str(df["_source_r2_key"].iloc[0])
+            by_source.setdefault(src_k, []).append(df)
+        else:
+            src_k = str(rec["source_urls"][0]).split("/", 3)[-1]
+            by_source.setdefault(src_k, []).append(df)
+            by_member[str(rec["extra_meta"]["source_member"])] = df
+            cons = rec["conservation"]
+            assert cons["archive_members_total"] == 2
+            assert cons["archive_members_ingested"] == 2
+            assert cons["archive_members_skipped"] == 0
 
     # Verify pipe-delimited .dat
-    assert len(by_source[text_dat_key]) == 2
-    assert set(by_source[text_dat_key]["county"].tolist()) == {"Wayne", "Oakland"}
+    assert len(by_source[text_dat_key][0]) == 2
+    assert set(by_source[text_dat_key][0]["county"].tolist()) == {"Wayne", "Oakland"}
 
     # Verify XLSX-disguised-as-.dat read via calamine
-    assert len(by_source[xlsx_dat_key]) == 2
-    assert set(by_source[xlsx_dat_key]["county"].tolist()) == {"King", "Pierce"}
+    assert len(by_source[xlsx_dat_key][0]) == 2
+    assert set(by_source[xlsx_dat_key][0]["county"].tolist()) == {"King", "Pierce"}
 
     # Verify ZIP-disguised-as-.dat unpacked cleanly
-    assert len(by_source[zip_dat_key]) == 2
-    assert set(by_source[zip_dat_key]["county"].tolist()) == {"Fairfax", "Loudoun"}
+    assert len(by_source[zip_dat_key][0]) == 2
+    assert set(by_source[zip_dat_key][0]["county"].tolist()) == {"Fairfax", "Loudoun"}
 
-    # Verify Census PL extracted ONLY gageo2020.pl (2 rows, not exploded population segment!)
-    pl_df = by_source[pl_zip_key]
-    assert len(pl_df) == 2
-    assert "geoid" in pl_df.columns
-    assert set(pl_df["_source_member"].tolist()) == {"gageo2020.pl"}
+    # Verify Census PL streamed BOTH gageo2020.pl AND ga000012020.pl with 2/2 member conservation
+    assert set(by_member.keys()) == {"gageo2020.pl", "ga000012020.pl"}
+    assert len(by_member["gageo2020.pl"]) == 2
+    assert len(by_member["ga000012020.pl"]) == 1
 
     # Verify UTF-16 BOM + stray NUL decoded cleanly with full enclave columns preserved
-    u16_df = by_source[utf16_key]
+    u16_df = by_source[utf16_key][0]
     assert len(u16_df) == 3
     assert u16_df.loc[0, "first_name"] == "Alice"
     assert u16_df.loc[0, "voter_reg_num"] == "NC001"
@@ -1115,5 +1126,356 @@ def test_assert_no_private_leaks_and_cli_help_smoke() -> None:
         "--keep-local",
         "--max-archive-gib",
         "--limit",
+        "--r2-keys-file",
+        "--clusters",
+        "--only-stale",
     ):
         assert flag in proc.stdout
+
+
+def test_nyc_candidacy_id_to_name_lookup_zip_and_sibling(tmp_path: Path) -> None:
+    """NYC RCV CandidacyID_To_Name.xlsx resolves numeric IDs with 100% vote conservation."""
+    lookup_bytes = _build_xlsx_bytes(
+        [
+            ["CandidacyID", "DefaultBallotName"],
+            [217492, "Maya Wiley"],
+            [217493, "Eric Adams"],
+        ]
+    )
+    cvr_csv = (
+        "Cast Vote Record,Precinct,Ballot Style,DEM Mayor Choice 1 of 2,DEM Mayor Choice 2 of 2\n"
+        "1001,AD01 ED01,Style A,217492,217493\n"
+        "1002,AD01 ED01,Style A,217493,undervote\n"
+        "1003,AD01 ED01,Style A,217492,217493\n"
+    ).encode("utf-8")
+
+    # Case 1: lookup workbook bundled inside the RCV ZIP
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("2021P_CandidacyID_To_Name.xlsx", lookup_bytes)
+        zf.writestr("2021P_CVR_Export.csv", cvr_csv)
+    zip_key = "raw/tier-bc-harvests/nyc_rcv_2021/2021P_CVR_Final.zip"
+
+    # Case 2: lookup workbook shipped as a sibling file in the same R2 directory
+    sib_lu_key = "raw/tier-bc-harvests/nyc_rcv_sib/2021P_CandidacyID_To_Name.xlsx"
+    sib_cvr_key = "raw/tier-bc-harvests/nyc_rcv_sib/2021P_CVR_Export.csv"
+
+    blobs = {
+        zip_key: zbuf.getvalue(),
+        sib_lu_key: lookup_bytes,
+        sib_cvr_key: cvr_csv,
+    }
+    rows = [
+        _single_row(zip_key, blobs[zip_key], source_group="nyc_rcv_2021"),
+        _single_row(sib_lu_key, blobs[sib_lu_key], source_group="nyc_rcv_sib"),
+        _single_row(sib_cvr_key, blobs[sib_cvr_key], source_group="nyc_rcv_sib"),
+    ]
+    client = _FakeR2Client(blobs)
+    catalog = run_private_enclave_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        min_free_gib=0.1,
+        workers=1,
+        keep_local=True,
+    )
+    assert catalog["summary"]["failed_single_files"] == 0
+    cvr_pqs = sorted((tmp_path / "silver_private" / "v1" / "cvr_canonical").glob("*.parquet"))
+    assert len(cvr_pqs) == 2
+
+    for pq_path in cvr_pqs:
+        rec = verify_parquet_receipt(pq_path)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "private"
+        cdf = pd.read_parquet(pq_path)
+        sels = set(cdf["selection_name"].astype(str))
+        assert "Maya Wiley" in sels
+        assert "Eric Adams" in sels
+        assert "217492" not in sels
+        assert "217493" not in sels
+        # Total ballot marks across 3 ballots x 2 ranks = 6
+        assert int(cdf["votes"].sum()) == 6
+
+
+def test_private_only_stale_rejects_stale_parser_version_and_records_nyc_meta(
+    tmp_path: Path,
+) -> None:
+    """P0-2 & P2-1: non-tautological private --only-stale, sibling lookup w/ --r2-keys-file."""
+    from r2_silver_intake.cli._runner_common import adapter_parser_version, stamp_silver_receipt_v2
+    from r2_silver_intake.common import receipt_path_for
+
+    lookup_bytes = _build_xlsx_bytes(
+        [
+            ["CandidacyID", "DefaultBallotName"],
+            [217492, "Maya Wiley"],
+            [217493, "Eric Adams"],
+        ]
+    )
+    cvr_csv = (
+        "Cast Vote Record,Precinct,Ballot Style,DEM Mayor Choice 1 of 2,DEM Mayor Choice 2 of 2\n"
+        "1001,AD01 ED01,Style A,217492,217493\n"
+    ).encode("utf-8")
+
+    # Sibling lookup must be found even when --r2-keys-file selects ONLY the CVR file!
+    sib_lu_key = "raw/tier-bc-harvests/nyc_rcv_sel/2021P_CandidacyID_To_Name.xlsx"
+    sib_cvr_key = "raw/tier-bc-harvests/nyc_rcv_sel/2021P_CVR_Export.csv"
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("2021P_CandidacyID_To_Name.xlsx", lookup_bytes)
+        zf.writestr("2021P_CVR_Export.csv", cvr_csv)
+    zip_key = "raw/tier-bc-harvests/nyc_rcv_zip/2021P_CVR_Final.zip"
+
+    blobs = {sib_lu_key: lookup_bytes, sib_cvr_key: cvr_csv, zip_key: zbuf.getvalue()}
+    rows = [
+        _single_row(sib_lu_key, blobs[sib_lu_key], source_group="nyc_rcv_sel"),
+        _single_row(sib_cvr_key, blobs[sib_cvr_key], source_group="nyc_rcv_sel"),
+        _single_row(zip_key, blobs[zip_key], source_group="nyc_rcv_zip"),
+    ]
+    client = _FakeR2Client(blobs)
+    cat1 = run_private_enclave_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        min_free_gib=0.01,
+        workers=1,
+        keep_local=True,
+        allowed_r2_keys=frozenset({sib_cvr_key, zip_key}),
+    )
+    assert cat1["summary"]["processed_single_files"] == 2
+    cvr_pqs = sorted((tmp_path / "silver_private" / "v1" / "cvr_canonical").glob("*.parquet"))
+    assert len(cvr_pqs) == 2
+    for pq_path in cvr_pqs:
+        rec = verify_parquet_receipt(pq_path)
+        assert rec["extra_meta"]["nyc_candidacy_lookup_size"] == 2
+        assert rec["extra_meta"]["nyc_candidacy_ids_resolved"] >= 2
+        cdf = pd.read_parquet(pq_path)
+        assert "Maya Wiley" in set(cdf["selection_name"].astype(str))
+
+    # Stamp one receipt with stale parser_version -> only_stale MUST reprocess it (no echo).
+    stale_pq = cvr_pqs[0]
+    stale_rec = json.loads(receipt_path_for(stale_pq).read_text(encoding="utf-8"))
+    stamp_silver_receipt_v2(
+        stale_pq,
+        source_urls=stale_rec["source_urls"],
+        entity_grain="voter_aggregate",
+        raw_sha256=stale_rec["raw_input_sha256"],
+        visibility="private",
+        parser_version="private_cvr@0.0.1",
+        adapter_id="private_cvr",
+        silver_r2_key=stale_rec["silver_r2_key"],
+        enclave_classification=ENCLAVE_CLASSIFICATION,
+    )
+    cat2 = run_private_enclave_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        min_free_gib=0.01,
+        workers=1,
+        keep_local=True,
+        allowed_r2_keys=frozenset({sib_cvr_key, zip_key}),
+        only_stale=True,
+    )
+    assert cat2["summary"]["resumed_single_files"] == 1
+    assert cat2["summary"]["processed_single_files"] == 1
+    repaired_rec = verify_parquet_receipt(stale_pq)
+    assert repaired_rec["parser_version"] == adapter_parser_version("private_cvr")
+
+
+def test_private_small_csv_override_and_bad_rows_conservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-1: r2_key fires overrides.json on small private CSVs and preserves bad_rows stats."""
+    from r2_silver_intake.cli import _runner_common as rc_mod
+    from r2_silver_intake.intake.overrides import IntakeOverride
+
+    rk = "raw/private/voter_bad_row.csv"
+    raw_bytes = b"voter_id;county;status\n1;Adams;A\nBAD;EXTRA;COLS;HERE\n2;Baker;I\n"
+    ov = IntakeOverride(
+        match_r2_key=rk,
+        match_glob=None,
+        reason="test bad row allowance",
+        delimiter=";",
+        has_header=True,
+        header_rows=None,
+        sheet_roles={},
+        bad_rows_allowed=2,
+    )
+    monkeypatch.setattr(
+        rc_mod,
+        "resolve_override",
+        lambda key, overrides=None: ov if key == rk else None,
+    )
+    rows = [_single_row(rk, raw_bytes, source_group="priv_ov")]
+    client = _FakeR2Client({rk: raw_bytes})
+    cat = run_private_enclave_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=tmp_path,
+        min_free_gib=0.01,
+        workers=1,
+        keep_local=True,
+    )
+    assert cat["summary"]["processed_single_files"] == 1
+    tab_pqs = list((tmp_path / "silver_private" / "v1" / "tabular").glob("*.parquet"))
+    assert len(tab_pqs) == 1
+    rec = verify_parquet_receipt(tab_pqs[0])
+    assert rec["conservation"]["bad_rows"] == 1
+    assert rec["conservation"]["bad_rows_allowed"] == 2
+    assert rec["conservation"]["raw_rows"] == 3
+    assert rec["conservation"]["silver_rows"] == 2
+
+
+def test_private_pdf_accumulator_writes_v2_receipt(tmp_path: Path) -> None:
+    """P1-2: _flush_private_pdf_accumulator stamps full silver_receipt.v2 private metadata."""
+    from r2_silver_intake.cli._runner_common import adapter_parser_version
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _flush_private_pdf_accumulator
+    from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
+
+    pdf_res = PdfExtractionResult(
+        summary={
+            "source_r2_key": "raw/priv/doc.pdf",
+            "source_sha256": "e" * 64,
+            "source_group": "priv_pdf",
+            "source_trust": "official_or_primary",
+            "page_count": 1,
+            "text_char_count": 120,
+            "mean_chars_per_page": 120.0,
+            "table_rows_extracted": 1,
+            "numeric_tokens_extracted": 2,
+            "needs_ocr": False,
+            "pii_flagged": False,
+            "status": "ok",
+        },
+        table_rows=[
+            {
+                "source_r2_key": "raw/priv/doc.pdf",
+                "source_sha256": "e" * 64,
+                "source_group": "priv_pdf",
+                "page_num": 1,
+                "row_index": 0,
+                "row_text": "Adams 10 20",
+                "numeric_values_json": "[10, 20]",
+                "column_count": 3,
+                "is_total_row": False,
+            }
+        ],
+        needs_ocr=False,
+        pii_flagged=False,
+    )
+    arts = _flush_private_pdf_accumulator(
+        [pdf_res],
+        stage_dir=tmp_path,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=False,
+    )
+    assert len(arts) == 2
+    for art in arts:
+        pq_p = tmp_path / art["silver_r2_key"]
+        rec = verify_parquet_receipt(pq_p)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "private"
+        assert rec["adapter_id"] == "pdf_report"
+        assert rec["parser_version"] == adapter_parser_version("pdf_report")
+        assert rec["enclave_classification"] == ENCLAVE_CLASSIFICATION
+        assert rec["silver_r2_key"] == art["silver_r2_key"]
+        assert rec["conservation"]["silver_rows"] == 1
+
+
+def test_private_pdf_accumulator_over_200_resume_backfill_and_audit(tmp_path: Path) -> None:
+    """Private PDF accumulator keeps >200 SHAs, deduplicates URLs, and heals capped receipts."""
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.cli.normalize_r2_private_enclave import _flush_private_pdf_accumulator
+    from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
+
+    def _make_priv_pdf(idx: int) -> PdfExtractionResult:
+        arch = "raw/priv_a.zip" if idx < 202 else "raw/priv_b.zip"
+        rk = f"{arch}::doc_{idx:03d}.pdf"
+        sha = f"{idx:064x}"
+        has_tbl = idx % 25 == 0
+        return PdfExtractionResult(
+            summary={
+                "source_r2_key": rk,
+                "source_sha256": sha,
+                "source_group": "priv_pdf",
+                "source_trust": "official_or_primary",
+                "page_count": 1,
+                "text_char_count": 120,
+                "mean_chars_per_page": 120.0,
+                "table_rows_extracted": 1 if has_tbl else 0,
+                "numeric_tokens_extracted": 2 if has_tbl else 0,
+                "needs_ocr": False,
+                "pii_flagged": False,
+                "status": "ok",
+            },
+            table_rows=(
+                [
+                    {
+                        "source_r2_key": rk,
+                        "source_sha256": sha,
+                        "source_group": "priv_pdf",
+                        "page_num": 1,
+                        "row_index": 0,
+                        "row_text": f"Row {idx} 10 20",
+                        "numeric_values_json": "[10, 20]",
+                        "column_count": 3,
+                        "is_total_row": False,
+                    }
+                ]
+                if has_tbl
+                else []
+            ),
+            needs_ocr=False,
+            pii_flagged=False,
+        )
+
+    batch1 = [_make_priv_pdf(i) for i in range(205)]
+    _flush_private_pdf_accumulator(
+        batch1,
+        stage_dir=tmp_path,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=False,
+    )
+    sum_pq = tmp_path / "silver_private/v1/pdf_reports/priv_pdf_summary.parquet"
+    tbl_pq = tmp_path / "silver_private/v1/pdf_reports/priv_pdf_tables.parquet"
+    sum_rec1 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec1 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
+    assert len(sum_rec1["raw_sha256"]) == 205
+    assert len(tbl_rec1["raw_sha256"]) == 9
+    assert sum_rec1["source_urls"] == [
+        "r2://bucket/raw/priv_a.zip",
+        "r2://bucket/raw/priv_b.zip",
+    ]
+
+    # Simulate pre-fix capped 200-key receipt while Parquet bytes + sha256 remain valid.
+    capped = dict(sum_rec1)
+    capped["raw_sha256"] = dict(list(sum_rec1["raw_sha256"].items())[:200])
+    receipt_path_for(sum_pq).write_text(json.dumps(capped), encoding="utf-8")
+
+    batch2 = [_make_priv_pdf(205 + i) for i in range(5)]
+    _flush_private_pdf_accumulator(
+        batch2,
+        stage_dir=tmp_path,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=True,
+    )
+    sum_rec2 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    assert len(sum_rec2["raw_sha256"]) == 210
+    assert sum_rec2["raw_sha256"]["raw/priv_a.zip::doc_200.pdf"] == f"{200:064x}"
+    assert sum_rec2["raw_sha256"]["raw/priv_b.zip::doc_209.pdf"] == f"{209:064x}"
+
+    audit = audit_silver_directory(
+        tmp_path / "silver_private/v1",
+        visibility="private",
+        require_receipts=True,
+    )
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+    assert audit["p0_failure_count"] == 0

@@ -290,10 +290,13 @@ export function plainErratum(text: string): string {
     .replace(/\bleft out: /g, 'inconsistent: ')
     .replace(/\b(is|are) left out\b/g, '$1 marked inconsistent')
     .replace(COLUMN, (name) => COLUMN_WORDS[name]!)
-    // The survey's codes for no answer.
-    .replace(/ ?= ?-99\b(?: \(Data not available\))?/g, ': not available')
-    .replace(/ ?= ?-88\b/g, ': does not apply')
-    .replace(/\bis -99\b(?: \(Data not available\))?/g, 'is not available')
+    // The survey's codes for no answer, kept strictly separate (-88 does not apply vs -99 not available vs -77 valid skip).
+    .replace(/ ?= ?-99\b(?: \((?:Data )?not available\))?/gi, ': not available')
+    .replace(/ ?= ?-88\b(?: \((?:Not applicable|Does not apply)\))?/gi, ': does not apply')
+    .replace(/ ?= ?-77\b(?: \(Valid skip\))?/gi, ': valid skip')
+    .replace(/\bis -99\b(?: \((?:Data )?not available\))?/gi, 'is not available')
+    .replace(/\bis -88\b(?: \((?:Not applicable|Does not apply)\))?/gi, 'does not apply')
+    .replace(/\bis -77\b(?: \(Valid skip\))?/gi, 'is a valid skip')
     .replace(/ ?= ?blank\b/g, ': blank')
     .replace(/([a-zA-Z)])=(?=\d)/g, '$1: ')
     .replace(/\([^()]*\)/g, sayOnce);

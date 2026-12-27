@@ -7,7 +7,7 @@ WITH parts AS (
   WHERE left(city_fips, 2) = '55'
 ), offices AS (
   SELECT p.*, sum(p.people) OVER (PARTITION BY p.place_id) AS city_people,
-         row_number() OVER (PARTITION BY p.place_id ORDER BY p.people DESC) = 1 AS is_main
+         row_number() OVER (PARTITION BY p.place_id ORDER BY p.people DESC, p.county_fips_2022 ASC) = 1 AS is_main
   FROM parts p
   JOIN (SELECT DISTINCT place_id FROM survey_place_codes WHERE county_fips_2022 IS NULL) c ON c.place_id = p.place_id
   WHERE p.people > 0

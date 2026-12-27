@@ -92,6 +92,8 @@ test('MethodPage renders reconciled pre-marking counts, holdout metrics, Basis c
   assert.match(html, />Basis</);
   assert.match(html, /Contradiction/);
   assert.match(html, /Judgment call/);
+  assert.match(html, /kept separate from both zero/);
+  assert.match(html, /not modeled estimates/);
   assert.doesNotMatch(html, /What is wrong/);
   assert.doesNotMatch(html, /\bNaN\b/);
 });

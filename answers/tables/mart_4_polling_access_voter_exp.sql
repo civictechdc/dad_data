@@ -88,7 +88,7 @@ WITH rates AS (
 ), checked AS (
   SELECT *, -- Voters and poll workers of the same offices, which must have at least half of the county's workers.
          CASE WHEN eavs_pworker_tot >= 1 AND matched_workers >= eavs_pworker_tot / 2 THEN matched_voters / matched_workers END AS voters_per_worker,
-         rate_is_partial IS TRUE OR array_has_any(partly, make_array(
+         excluded_share > 0 OR rate_is_partial IS TRUE OR array_has_any(partly, make_array(
            'turnout_tot', 'turnout_ed', 'turnout_ev', 'turnout_mail', 'regist_actv', 'regist_tot', 'mail_ret', 'dropbox_tot',
            'mail_ret_dropbox_tot', 'pworker_tot', 'pworker_new', 'pollplace_ed_tot')) AS is_partly
   FROM joined
@@ -97,7 +97,7 @@ SELECT * EXCEPT (has_upstream_errata_flag),
        has_upstream_errata_flag OR pollworker_floor AS has_upstream_errata_flag,
        is_partly OR dropped_muni_voter_share > 0 AS is_partial_county_reporting,
        county_completeness(dropped_muni_voter_share, is_partly) AS county_rollup_completeness_tier,
-       0.0 AS excluded_errata_voter_share,
+       excluded_share AS excluded_errata_voter_share,
        pollworker_floor AS eavs_pworker_statutory_floor_flag,
        -- Hidden where the counts are known to be wrong, or where almost everyone voted by mail.
        unless(pollworker_floor OR pollworker_swap OR county_pollworker_swap OR zero_pollworkers

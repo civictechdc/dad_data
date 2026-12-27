@@ -21,7 +21,7 @@ WITH general AS (
   GROUP BY "Year", county_fips_2022
 ), filed AS (
   SELECT j."Year", j.county_fips_2022, t.turnout_tot AS ballots,
-         (j.turnout_tot <> t.turnout_tot OR regexp_like('turnout_tot', j.wrong_county)) IS TRUE AS is_wrong
+         (j.turnout_tot <> t.turnout_tot OR regexp_like('turnout_tot', j.wrong_county) OR regexp_like('turnout_tot', j.wrong_row)) IS TRUE AS is_wrong
   FROM jurisdictions j
   JOIN timeseries t ON t.eavs_row_id = j.eavs_row_id
 ), wrong_ballots AS (

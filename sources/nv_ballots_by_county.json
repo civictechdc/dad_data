@@ -35,7 +35,7 @@
       "name": "nv_ballots_by_county",
       "logicalType": "object",
       "physicalType": "table",
-      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county"}}, "where": "raw.marks IS NOT NULL", "group": true}}],
+      "customProperties": [{"vendor": "ddk", "property": "build", "value": {"join": {"county_code": {"code": "raw.county"}}, "where": "raw.marks IS NOT NULL AND whole(regexp_match(raw.contest, 'Vote For=(\\d+)')[1]) >= 1", "group": true}}],
       "quality": [
         {"id": "every_place", "description": "Nevada has 17 counties, and this is one election.", "type": "library", "metric": "rowCount", "mustBe": 17},
         {"id": "some_votes_are_lost", "description": "Between 5% and 50% of contests on a ballot have no vote that counts. Many voters skip the judges.", "type": "sql", "query": "SELECT COUNT(*) FROM (SELECT ballots_cast, residual_votes FROM ${object} WHERE residual_votes NOT BETWEEN 0.05 * ballots_cast AND 0.5 * ballots_cast) AS wrong_rows", "mustBe": 0, "customProperties": [{"vendor": "ddk", "property": "wrongRows", "value": {"from": []}}]}

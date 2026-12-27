@@ -2,13 +2,13 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:eavs-clc:odcs:silver_geojson",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Silver Canonical GeoJSON Features",
   "status": "active",
   "domain": "civic-geography",
   "dataProduct": "eavs-silver-intake",
   "description": {
-    "purpose": "Canonical Silver Parquet contract for flattened GeoJSON/GIS features enforcing non-null provenance, geometry type, and coords_valid flags plus strict WGS84 bounding-box invariants whenever coords_valid = TRUE."
+    "purpose": "Canonical Silver Parquet contract for flattened GeoJSON/GIS features enforcing non-null provenance, geometry type, and coords_valid flags, P0 rejection of coords_valid = FALSE on non-empty geometry, and strict WGS84 bounding-box invariants whenever coords_valid = TRUE."
   },
   "tags": [
     "silver",
@@ -186,6 +186,13 @@
           "type": "sql",
           "description": "Every feature with coords_valid = TRUE must satisfy valid WGS84 bounds (-180..180, -90..90) and ordered min <= max.",
           "query": "SELECT COUNT(*) FROM ${table} WHERE coords_valid = TRUE AND NOT COALESCE(lon_min >= -180 AND lon_max <= 180 AND lat_min >= -90 AND lat_max <= 90 AND lon_min <= lon_max AND lat_min <= lat_max, FALSE)",
+          "mustBe": 0
+        },
+        {
+          "id": "geojson-coords-valid-for-nonempty-geometry",
+          "type": "sql",
+          "description": "P0: every feature with a non-empty geometry_type must have coords_valid = TRUE (catches unreprojected CRS and out-of-range WGS84 coordinates).",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE COALESCE(TRIM(geometry_type), '') <> '' AND COALESCE(coords_valid, FALSE) = FALSE",
           "mustBe": 0
         }
       ]

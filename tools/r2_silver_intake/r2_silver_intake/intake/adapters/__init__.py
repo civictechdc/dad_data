@@ -3,6 +3,8 @@
 from r2_silver_intake.intake.adapters.cvr_canonical import (
     CVR_CANONICAL_ARROW_SCHEMA,
     CVR_CANONICAL_COLUMNS,
+    accumulate_dominion_json_cvr_into,
+    accumulate_nist_or_hart_xml_into,
     aggregate_cvr_zip_bytes,
     aggregate_dominion_4row_csv,
     aggregate_dominion_json_cvr,
@@ -11,6 +13,11 @@ from r2_silver_intake.intake.adapters.cvr_canonical import (
     aggregate_macomb_jsonl_cvr,
     aggregate_nist_or_hart_xml,
     assert_cvr_source_allowed,
+    finalize_dominion_json_counts,
+    finalize_nist_or_hart_xml_counts,
+    is_clearballot_sidecar_member,
+    is_dominion_manifest_or_config_key,
+    load_dominion_manifest_bundle_from_mapping,
 )
 from r2_silver_intake.intake.adapters.enr import (
     ELECTION_RESULTS_ARROW_SCHEMA,
@@ -24,6 +31,8 @@ from r2_silver_intake.intake.adapters.geojson import (
     GEOJSON_FEATURES_ARROW_SCHEMA,
     GEOJSON_FEATURES_COLUMNS,
     parse_geojson_features,
+    reproject_geojson_geometries_duckdb,
+    validate_and_repair_geojson_geometries_duckdb,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import (
     PDF_DOCUMENT_SUMMARY_ARROW_SCHEMA,
@@ -49,6 +58,8 @@ __all__ = [
     "PDF_TABLE_ROWS_ARROW_SCHEMA",
     "PDF_TABLE_ROWS_COLUMNS",
     "PdfExtractionResult",
+    "accumulate_dominion_json_cvr_into",
+    "accumulate_nist_or_hart_xml_into",
     "aggregate_cvr_zip_bytes",
     "aggregate_dominion_4row_csv",
     "aggregate_dominion_json_cvr",
@@ -58,7 +69,12 @@ __all__ = [
     "aggregate_nist_or_hart_xml",
     "assert_cvr_source_allowed",
     "extract_pdf_document",
+    "finalize_dominion_json_counts",
+    "finalize_nist_or_hart_xml_counts",
     "infer_pdf_doc_category",
+    "is_clearballot_sidecar_member",
+    "is_dominion_manifest_or_config_key",
+    "load_dominion_manifest_bundle_from_mapping",
     "parse_az_cdn_json",
     "parse_clarity_detail_xml",
     "parse_enhancedvoting_json",
@@ -66,4 +82,6 @@ __all__ = [
     "parse_layout_table_rows",
     "pdf_results_to_frames",
     "reconcile_vote_type_totals",
+    "reproject_geojson_geometries_duckdb",
+    "validate_and_repair_geojson_geometries_duckdb",
 ]

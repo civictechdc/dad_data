@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import csv
 from datetime import date
+import gzip
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -27,6 +28,129 @@ PARQUET_KWARGS: dict[str, Any] = {
 _OPT_STR_NULL_TOKENS: frozenset[str] = frozenset({"", "nan", "none", "<na>"})
 _EXACT_INT_FLOAT64_LIMIT: float = float(1 << 53)
 DEFAULT_FILE_MODE: int = 0o644
+
+
+def detect_bomless_utf16(raw: bytes, *, scan_bytes: int = 4096) -> str | None:
+    """Detect BOM-less UTF-16LE/BE text via alternating-NUL byte density.
+
+    Returns ``"utf-16-le"``, ``"utf-16-be"``, or ``None`` when ``raw`` does not exhibit
+    alternating NUL structure (``null_ratio >= 0.15`` and ``even_nulls/half > 0.7`` or
+    ``odd_nulls/half > 0.7`` over ``min(len(raw), scan_bytes)``).
+    """
+    sample = raw[:scan_bytes]
+    if len(sample) < 4:
+        return None
+    null_ratio = sample.count(b"\x00") / len(sample)
+    if null_ratio < 0.15:
+        return None
+    even_nulls = sum(1 for i in range(0, len(sample), 2) if sample[i] == 0)
+    odd_nulls = sum(1 for i in range(1, len(sample), 2) if sample[i] == 0)
+    half = max(len(sample) // 2, 1)
+    even_ratio = even_nulls / half
+    odd_ratio = odd_nulls / half
+    if even_ratio > 0.7 and odd_ratio < 0.1:
+        return "utf-16-be"
+    if odd_ratio > 0.7 and even_ratio < 0.1:
+        return "utf-16-le"
+    return None
+
+
+def decode_text_bytes(raw: bytes, *, hint_encoding: str = "") -> str:
+    """Decode raw bytes to text, honoring BOMs/BOM-less UTF-16 and failing closed on binary.
+
+    Handles:
+    - GZIP unwrap when ``raw[:2] == b"\\x1f\\x8b"``.
+    - Fail-closed magic-byte rejection for ZIP/PK00, PDF, Parquet (``PAR1``), and OLE2 XLS.
+    - UTF-16 with BOM, explicit ``hint_encoding``, or BOM-less alternating-NUL detection.
+    - UTF-8 BOM stripping, UTF-8 / cp1252 fallback, and DOS EOF (``\\x1a``) stripping.
+    - Isolated NUL stripping (<1% density on non-UTF-16; <=5% isolated field-marker NULs
+      without packed ``\\x00\\x00\\x00\\x00`` binary blocks on UTF-16 SQL Server BCP exports);
+      fail-closed otherwise and on >2% ctrl/U+FFFD.
+    """
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    if raw[:4] in (b"PK\x03\x04", b"PK00", b"%PDF", b"PAR1"):
+        raise ValueError("binary_container_not_text")
+    if raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("ole2_xls_not_text")
+    if not raw:
+        return ""
+
+    decoded_utf16 = False
+    hint_low = hint_encoding.lower().strip()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
+    elif hint_low.startswith(("utf-16", "utf_16")):
+        if "le" in hint_low:
+            enc = "utf-16-le"
+        elif "be" in hint_low:
+            enc = "utf-16-be"
+        else:
+            enc = detect_bomless_utf16(raw) or "utf-16"
+        text = raw.decode(enc, errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
+    elif raw[:3] == b"\xef\xbb\xbf":
+        text = raw.decode("utf-8-sig", errors="replace")
+    elif (bomless_enc := detect_bomless_utf16(raw)) is not None:
+        text = raw.decode(bomless_enc, errors="replace").lstrip("\ufeff")
+        decoded_utf16 = True
+    elif hint_low in ("iso-8859-1", "latin-1", "latin1"):
+        text = raw.decode("latin-1")
+    else:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", errors="replace")
+
+    # Strip trailing DOS EOF (Ctrl-Z, \x1a) markers found in legacy county CSV exports
+    # before evaluating control-byte density so short valid CSVs don't trip the >2% guard.
+    if text.endswith("\x1a"):
+        text = text.rstrip("\x1a")
+
+    # Fail closed if decoded prefix looks like binary garbage (>=1% nulls on non-UTF-16 or >2%
+    # control bytes). Legitimate SQL Server BCP UTF-16 exports (e.g. NC provisional_*.txt and
+    # polling places) encode NULL columns as isolated U+0000 field markers ("\t\x00\t", ~1.5%
+    # density): allow up to <=5% isolated NULs on UTF-16 while rejecting packed "\x00\x00\x00\x00"
+    # binary zero blocks and stripping NULs cleanly before checking control characters.
+    probe = text[:8192]
+    if probe:
+        null_count = probe.count("\x00")
+        if null_count > 0:
+            null_ratio = null_count / len(probe)
+            if "\x00\x00\x00\x00" in text:
+                raise ValueError("binary_null_bytes_in_text")
+            if decoded_utf16:
+                if null_ratio > 0.05 or (text.count("\x00") / len(text)) > 0.05:
+                    raise ValueError("binary_null_bytes_in_text")
+            elif null_ratio >= 0.01 or (text.count("\x00") / len(text)) >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+            text = text.replace("\x00", "")
+            probe = text[:8192]
+        elif "\x00" in text:
+            if "\x00\x00\x00\x00" in text:
+                raise ValueError("binary_null_bytes_in_text")
+            if decoded_utf16:
+                if (text.count("\x00") / len(text)) > 0.05:
+                    raise ValueError("binary_null_bytes_in_text")
+                text = text.replace("\x00", "")
+                probe = text[:8192]
+            elif (text.count("\x00") / len(text)) >= 0.01:
+                raise ValueError("binary_null_bytes_in_text")
+            else:
+                text = text.replace("\x00", "")
+                probe = text[:8192]
+        if probe:
+            ctrl = sum(
+                1
+                for ch in probe
+                if (ord(ch) < 32 and ch not in ("\n", "\r", "\t")) or ch == "\ufffd"
+            )
+            if (ctrl / len(probe)) > 0.02:
+                raise ValueError("binary_control_bytes_in_text")
+    if "\x1a" in text:
+        text = text.replace("\x1a", "")
+    return text
 
 
 def apply_default_file_mode(path: Path) -> None:

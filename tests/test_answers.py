@@ -106,14 +106,15 @@ def test_clean_county_rejects_short_codes_without_state_prefix() -> None:
     con = duckdb.connect()
     expr = answers.clean("v", "county", pa.string())
     got = con.execute(
-        f"SELECT v, {expr} FROM (VALUES ('1'), ('123'), ('1001'), ('01001'), ('5507953000'), ('00123')) t(v)"
+        f"SELECT v, {expr} FROM (VALUES ('1'), ('123'), ('1001'), ('01001'), ('5507900000'), ('5507953000'), ('00123')) t(v)"
     ).fetchall()
     assert got == [
         ("1", None),
         ("123", None),
         ("1001", "01001"),
         ("01001", "01001"),
-        ("5507953000", "55079"),
+        ("5507900000", "55079"),
+        ("5507953000", None),
         ("00123", None),
     ]
 
@@ -341,3 +342,45 @@ def test_a_table_that_failed_its_checks_is_not_replaced_by_an_older_one(monkeypa
     monkeypatch.setattr(answers, "published_files", lambda: [Path("county_cvap_5yr.parquet")])
     with pytest.raises(ValueError, match="failed its checks"):
         answers.find_files("county_cvap", None)
+
+
+def test_county_rule_rejects_mcd_and_zero_codes() -> None:
+    expr = answers.clean("raw_code", "county", pa.string())
+    con = duckdb.connect()
+    samples = [
+        ("1001", "01001"),
+        ("01001.0", "01001"),
+        ("0100100000", "01001"),
+        ("0900174190", None),
+        ("00000", None),
+        ("0000000000", None),
+        ("123456", None),
+        ("02000", "02000"),
+    ]
+    con.execute("CREATE TABLE codes (raw_code VARCHAR)")
+    con.executemany("INSERT INTO codes VALUES (?)", [(s,) for s, _ in samples])
+    got = [r[0] for r in con.execute(f"SELECT {expr} FROM codes").fetchall()]
+    assert got == [expected for _, expected in samples]
+
+
+def test_table_corrections_sha256_pin_matches_and_fails_closed(tmp_path, monkeypatch) -> None:
+    lines = answers.TABLE_CORRECTIONS.read_text().splitlines()
+    vrs_lines = [line for line in lines if line.startswith("voter_removal_scores,")]
+    assert len(vrs_lines) == 43
+    pinned = answers.source_sha256_pin("voter_removal_scores")
+    assert pinned
+    assert all(f",sha256:{pinned}," in line for line in vrs_lines)
+    sql = answers.corrected("voter_removal_scores")
+    assert '"reason_mix_score" IS NOT NULL' in sql
+    assert "0.024214301473998532" not in sql
+
+    bad = tmp_path / "table_corrections.csv"
+    bad.write_text(
+        "table,key,column,was,value,source,reason\n"
+        "voter_removal_scores,county_fips_2022=09110;Year=2018,reason_mix_score,sha256:deadbeef,,,\n"
+    )
+    monkeypatch.setattr(answers, "TABLE_CORRECTIONS", bad)
+    answers.corrections.cache_clear()
+    with pytest.raises(ValueError, match="hash mismatch for voter_removal_scores"):
+        answers.corrections("voter_removal_scores")
+    answers.corrections.cache_clear()

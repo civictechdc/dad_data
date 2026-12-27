@@ -344,6 +344,14 @@ export function ComparePage() {
                                 <>
                                   <span className="block font-mono-data text-[16px] font-semibold mb-1">{m.formattedValue}</span>
                                   <StatusChip status={m.status} label={m.statusLabel} />
+                                  {m.partialCoverage !== null && m.partialCoverage !== undefined && (
+                                    <span
+                                      title={m.coverageNote ?? undefined}
+                                      className="block font-mono-data text-[12px] text-[var(--orange-deep)] mt-1"
+                                    >
+                                      ~{Math.round(m.partialCoverage * 100)}% of voters
+                                    </span>
+                                  )}
                                 </>
                               )}
                             </td>

@@ -4,7 +4,7 @@
 import { expandSearchQuery } from './analytics.js';
 import { MEASURE_SPECS } from './core-store.js';
 import { townPath } from '../places.js';
-import { questionPath, topicOfQuestion } from './topics.js';
+import { LAYER_LABELS, questionPath, topicOfQuestion, type LayerKey } from './topics.js';
 import type { FindingCardSummary, QuestionOverview, SearchResponse } from './types.js';
 
 export interface SearchIndex {
@@ -166,6 +166,8 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
 
   // Choose Best Match: exact state -> exact county -> exact VCU -> election jargon/acronym -> partial county -> partial VCU -> finding -> place -> measure
   const jargonQuestion = jargon ? questions.find((q) => q.slug === jargon.questionSlug) : undefined;
+  const qAlias = query.trim().toLowerCase().replace(/_/g, '-');
+  const exactDataset = qAlias ? datasets.find((d) => d.alias.toLowerCase() === qAlias) : undefined;
   let bestMatch: SearchResponse['bestMatch'] = null;
   if (stateMatches[0]?.exact) {
     bestMatch = {
@@ -190,6 +192,14 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       subtitle: vcuMatches[0].subtitle,
       to: vcuMatches[0].to,
       badge: vcuMatches[0].badge,
+    };
+  } else if (exactDataset) {
+    bestMatch = {
+      kind: 'Data table',
+      title: exactDataset.title,
+      subtitle: exactDataset.description || `Open ${exactDataset.alias} in the data library.`,
+      to: `/data/${exactDataset.alias}`,
+      badge: LAYER_LABELS[exactDataset.layer as LayerKey]?.name ?? exactDataset.layer,
     };
   } else if (jargonQuestion) {
     bestMatch = {
@@ -238,6 +248,14 @@ export function searchIndex(index: SearchIndex, rawQuery: string): SearchRespons
       subtitle: measures[0].subtitle,
       to: measures[0].to,
       badge: measures[0].officialCode,
+    };
+  } else if (datasets[0]) {
+    bestMatch = {
+      kind: 'Data table',
+      title: datasets[0].title,
+      subtitle: datasets[0].description || `Open ${datasets[0].alias} in the data library.`,
+      to: `/data/${datasets[0].alias}`,
+      badge: LAYER_LABELS[datasets[0].layer as LayerKey]?.name ?? datasets[0].layer,
     };
   }
 

@@ -5,7 +5,7 @@ SELECT j.eavs_row_id, j."Year", j."State_Abbr", j.county_fips_2022, nullif(trim(
        t.any_error IS TRUE AS any_error,
        t.registration_error IS TRUE AS registration_error, j.regist_tot_jump_flag, j.regist_tot AS regist_tot_filed,
        j.voters, j.workers_are_minimum,
-       {each number in timeseries: unless(regexp_like('$c', j.wrong_county), j.$c) AS $c}
+       {each number in timeseries: unless(regexp_like('$c', j.wrong_county) OR regexp_like('$c', j.wrong_row), j.$c) AS $c}
 FROM jurisdictions j
 LEFT JOIN office_errors t ON t."Year" = j."Year" AND t."State_Abbr" = j."State_Abbr" AND t.fips_10_digit = j."FIPSCode"
 WHERE j.county_fips_2022 IS NOT NULL

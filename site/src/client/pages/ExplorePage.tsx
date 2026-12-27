@@ -495,13 +495,28 @@ export function ExplorePage({ initialData = null }: { initialData?: ExploreRespo
                                       Town-grouped
                                     </span>
                                   )}
+                                  {r.countyRollupCompletenessTier === 'partial_dropped_mcds_material' && (
+                                    <span className="ml-2 text-[12px] font-mono-data text-[var(--orange-deep)] bg-[var(--orange-soft)] border border-[#f5b97d] rounded px-1.5 py-0.5 whitespace-nowrap">
+                                      Missing towns
+                                    </span>
+                                  )}
                                   {r.isMultiCountyVcu && (
                                     <span className="ml-2 text-[12px] font-mono-data text-[var(--orange-deep)] bg-[var(--orange-soft)] border border-[#f5b97d] rounded px-1.5 py-0.5 whitespace-nowrap">
                                       Multi-county
                                     </span>
                                   )}
                                 </td>
-                              <td className="font-mono-data font-semibold">{r.formattedValue}</td>
+                              <td className="font-mono-data font-semibold">
+                                {r.formattedValue}
+                                {r.partialCoverage !== null && r.partialCoverage !== undefined && (
+                                  <span
+                                    title={r.coverageNote ?? undefined}
+                                    className="block text-[12px] font-normal text-[var(--orange-deep)]"
+                                  >
+                                    ~{Math.round(r.partialCoverage * 100)}% of voters
+                                  </span>
+                                )}
+                              </td>
                               {data.compareWithLabel && (
                                 <td className="font-mono-data">{r.formattedCompareValue ?? '—'}</td>
                               )}

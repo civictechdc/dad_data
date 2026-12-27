@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 import hashlib
 import json
@@ -16,11 +16,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import httpx
+
+from r2_silver_intake.intake.pii_policy import PRIVATE_RESTRICTED_LICENSE
+
 DEFAULT_ACCOUNT_ID = "174055408ff1560e60601c4d12c561c4"
 DEFAULT_RAW_BUCKET = "dad-spicygov-raw"
 DEFAULT_PUBLIC_BASE_URL = "https://dad.spicygov.ai"
 DEFAULT_CATALOG_DATASET = "eavs-clc"
 DEFAULT_USER_AGENT = "spicygov-raw-archiver/1.0 (+https://spicygov.ai)"
+MAX_SINGLE_PUT_BYTES = 280 * 1024 * 1024
 
 CONTROL_PLANE_KEYS = frozenset(
     {
@@ -265,6 +270,16 @@ def sha256_and_md5_file(path: Path, chunk_bytes: int = 1 << 20) -> tuple[str, st
     return h_sha.hexdigest(), h_md5.hexdigest(), total
 
 
+def _iter_file_chunks(path: Path, chunk_bytes: int = 1 << 20) -> Iterator[bytes]:
+    """Yield raw file bytes in bounded chunks without buffering the entire file in RAM."""
+    with path.open("rb") as fh:
+        while True:
+            block = fh.read(chunk_bytes)
+            if not block:
+                break
+            yield block
+
+
 def classify_license(rel_key: str) -> str:
     """Infer archive license_class consistently from an R2 key prefix or marker."""
     low = rel_key.lower()
@@ -275,7 +290,7 @@ def classify_license(rel_key: str) -> str:
     if any(rel_key.startswith(pref) for pref in COUNTY_PUBLIC_PREFIXES):
         return "public_domain_county"
     if any(marker in low for marker in PRIVATE_LICENSE_MARKERS):
-        return "private_browser_or_terms_restricted"
+        return PRIVATE_RESTRICTED_LICENSE
     if any(marker in low for marker in ACADEMIC_LICENSE_MARKERS):
         return "open_academic_civic"
     return "public_domain_federal"
@@ -430,6 +445,11 @@ class R2Client:
             if ra and ra.isdigit():
                 return min(max(float(ra), 2.0), 65.0)
             return min(15.0 * (attempt + 1), 60.0)
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+            ra = exc.response.headers.get("Retry-After")
+            if ra and ra.isdigit():
+                return min(max(float(ra), 2.0), 65.0)
+            return min(15.0 * (attempt + 1), 65.0)
         return float(min(2**attempt, 10))
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -662,6 +682,61 @@ class R2Client:
         assert last_exc is not None
         raise last_exc
 
+    def fetch_prefix_stream(
+        self,
+        key: str,
+        max_bytes: int,
+        *,
+        http_client: httpx.Client | None = None,
+        retries: int = 6,
+    ) -> bytes:
+        """Read at most ``max_bytes`` from a private R2 object without full-payload buffering."""
+        url = self._object_url(key)
+        base_headers = self._headers()
+        pace_fn = getattr(self, "_pace", None)
+        delay_fn = getattr(self, "_retry_delay", R2Client._retry_delay)
+        last_exc: Exception | None = None
+
+        for attempt in range(retries):
+            if callable(pace_fn):
+                pace_fn()
+            req_headers = dict(base_headers)
+            req_headers["Range"] = f"bytes=0-{max(max_bytes - 1, 0)}"
+            # R2 REST v4 returns HTTP 200 streaming the full object; Connection: close avoids
+            # keep-alive drain stalls when closing early after reading the prefix.
+            req_headers["Connection"] = "close"
+            try:
+                if http_client is not None:
+                    stream_ctx = http_client.stream("GET", url, headers=req_headers, timeout=20.0)
+                else:
+                    stream_ctx = httpx.stream("GET", url, headers=req_headers, timeout=20.0)
+                with stream_ctx as resp:
+                    if resp.status_code == 416:
+                        return b""
+                    if resp.status_code == 429 or resp.status_code >= 500:
+                        raise httpx.HTTPStatusError(
+                            f"Retryable status {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                    resp.raise_for_status()
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes(chunk_size=16_384):
+                        buf.extend(chunk)
+                        if len(buf) >= max_bytes:
+                            break
+                    return bytes(buf[:max_bytes])
+            except (httpx.HTTPError, OSError, TimeoutError) as exc:
+                last_exc = exc
+                if isinstance(exc, httpx.HTTPStatusError) and not (
+                    exc.response.status_code == 429 or exc.response.status_code >= 500
+                ):
+                    raise
+                if attempt + 1 < retries:
+                    time.sleep(delay_fn(exc, attempt))
+        assert last_exc is not None
+        raise last_exc
+
     def put_file(
         self,
         key: str,
@@ -669,10 +744,56 @@ class R2Client:
         *,
         content_type: str = "application/octet-stream",
     ) -> tuple[str, str, int]:
-        """Upload a local file to R2 and return ``(sha256, md5, size_bytes)``."""
+        """Stream a local file to R2 in 1 MiB chunks and return ``(sha256, md5, size_bytes)``."""
         sha_hex, md5_hex, size_bytes = sha256_and_md5_file(src_path)
-        self.put_bytes(key, src_path.read_bytes(), content_type=content_type)
-        return sha_hex, md5_hex, size_bytes
+        if size_bytes > MAX_SINGLE_PUT_BYTES:
+            raise ValueError(
+                f"Refusing single PUT for {key}: {size_bytes:,} bytes exceeds "
+                f"MAX_SINGLE_PUT_BYTES ({MAX_SINGLE_PUT_BYTES:,})."
+            )
+        url = self._object_url(key)
+        headers = self._headers(
+            {
+                "Content-Type": content_type,
+                "Content-Length": str(size_bytes),
+            }
+        )
+        retries = 4
+        last_exc: Exception | None = None
+        with httpx.Client(timeout=self.timeout) as http_client:
+            for attempt in range(retries):
+                self._pace()
+                try:
+                    resp = http_client.put(
+                        url,
+                        headers=headers,
+                        content=_iter_file_chunks(src_path),
+                    )
+                    if resp.status_code == 429 or resp.status_code >= 500:
+                        raise httpx.HTTPStatusError(
+                            f"Retryable status {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                    resp.raise_for_status()
+                    body_text = resp.text
+                    try:
+                        parsed = json.loads(body_text) if body_text else {}
+                    except json.JSONDecodeError:
+                        parsed = {}
+                    if isinstance(parsed, dict) and parsed.get("success") is False:
+                        raise RuntimeError(f"R2 PUT failed for {key}: {parsed}")
+                    return sha_hex, md5_hex, size_bytes
+                except (httpx.HTTPError, OSError, TimeoutError) as exc:
+                    last_exc = exc
+                    if isinstance(exc, httpx.HTTPStatusError) and not (
+                        exc.response.status_code == 429 or exc.response.status_code >= 500
+                    ):
+                        raise
+                    if attempt + 1 < retries:
+                        time.sleep(self._retry_delay(exc, attempt))
+        assert last_exc is not None
+        raise last_exc
 
     def delete_object(self, key: str) -> None:
         """Delete a single object from R2 via REST API v4."""

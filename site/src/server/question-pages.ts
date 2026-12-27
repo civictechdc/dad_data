@@ -36,6 +36,7 @@ import {
 } from './core-store.js';
 import { caseSummary } from './case-summaries.js';
 import type { RateKey } from './offices.js';
+import { loadCheckTests } from './sources.js';
 import { capitalize, countOf, countStates, fractionWords, joinWithLimit, perHundred, perHundredShort, yearSpan } from './narrative.js';
 import { QUESTION_BY_SLUG, QUESTIONS } from './questions.js';
 import type { FindingDetail, QuestionDetailResponse, QuestionOverview } from './types.js';
@@ -129,7 +130,7 @@ const CONFIGS: Record<string, PageConfig> = {
     ],
     limitations: [
       'Some places keep a machine without a paper record only for voters with disabilities. Most people there use paper.',
-      'Wait times are averages. They do not show how long the line was at one polling place at a busy hour.',
+      'Wait times are direct weighted averages from a survey of about 200 voters per state (not modeled estimates), so they do not show one busy polling place.',
     ],
     methodNote:
       'We compare what election offices told the federal survey about their machines with a separate inventory by Verified Voting.',
@@ -145,7 +146,18 @@ const CONFIGS: Record<string, PageConfig> = {
     ],
     limitations: [
       'A blank in the federal survey does not mean the number does not exist. The state may publish it somewhere else.',
-      'The score shows whether a question was answered, not whether the answer was right.',
+      'The score shows whether an applicable question was answered, not whether the answer was right. Questions coded “does not apply” are left out of the score.',
+      (() => {
+        const latest = loadCheckTests().at(-1);
+        const planted = Number(latest?.planted);
+        const caught = Number(latest?.caught);
+        if (!latest || !Number.isFinite(planted) || planted <= 0 || !Number.isFinite(caught)) {
+          return 'Our automated error checks miss some mistakes, so some survey numbers remain unmarked.';
+        }
+        const pct = Math.round((caught / planted) * 100);
+        const missed = Math.max(0, planted - caught);
+        return `In our newest test, our checks caught ${caught} of ${planted} made-up mistakes (${pct}%), missing ${missed}. Some errors in the survey still go unmarked.`;
+      })(),
     ],
     methodNote:
       'We count the survey questions that apply to an office, then the share it answered with a number. Blanks and "not available" lower the score. Questions that don\'t apply are left out.',

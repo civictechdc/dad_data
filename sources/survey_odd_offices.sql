@@ -152,10 +152,13 @@ readings AS (
   LEFT JOIN numbers write_in ON write_in.eavs_row_id = part.eavs_row_id AND write_in.question = 'fwab_count_tot' AND part.question IN ('turnout_uocava', 'count_tot', 'count_us', 'count_oc', 'rej_tot', 'rej_us', 'rej_oc')
   -- Someone whose write-in ballot arrived has voted, whether or not the ballot was counted.
   LEFT JOIN numbers arrived ON arrived.eavs_row_id = part.eavs_row_id AND arrived.question = 'fwab_rec_tot' AND part.question = 'turnout_uocava'
+  LEFT JOIN numbers sdr ON sdr.eavs_row_id = part.eavs_row_id AND sdr.question = 'sdr_tot' AND part.question = 'turnout_tot' AND allowed.question = 'regist_tot'
   LEFT JOIN numbers added ON added.eavs_row_id = part.eavs_row_id AND added.question = limits.with_question
   JOIN voters ON voters.eavs_row_id = part.eavs_row_id
   -- The tables already read 0 mail ballots sent or returned as no answer where the office counted some.
-  WHERE part.number > 0 AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (allowed.number + greatest(coalesce(write_in.number, 0), coalesce(arrived.number, 0))) + 200
+  -- North Dakota has no voter registration, and same-day registrants can raise turnout above pre-election regist_tot.
+  WHERE part.number > 0 AND NOT (part.question = 'turnout_tot' AND allowed.question = 'regist_tot' AND part."State_Abbr" = 'ND')
+    AND 10 * (part.number + coalesce(added.number, 0)) >= 11 * (allowed.number + greatest(coalesce(write_in.number, 0), coalesce(arrived.number, 0)) + coalesce(sdr.number, 0)) + 200
     AND (allowed.number > 0 OR (part."Year" >= 2008 AND (allowed.section <> 'mail' OR coalesce(greatest(voters.mail_counted, voters.mail_returned), 0) = 0)))
   GROUP BY part.eavs_row_id, part.question, part.number
   UNION ALL

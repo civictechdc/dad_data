@@ -11,7 +11,7 @@ count_tot,trans_tot,,Only a military or overseas ballot that was sent out can be
 turnout_uocava,trans_tot,,"Military and overseas voters use the ballot that was sent to them, or a write-in ballot, which the survey counts apart."
 turnout_uocava,retrn_tot,,"A military or overseas voter sent a ballot back, or used a write-in ballot, which the survey counts apart."
 fwab_count_tot,fwab_rec_tot,,Only a write-in ballot that arrived can be counted.
-turnout_tot,regist_tot,,Only a registered voter can cast a ballot.
+turnout_tot,regist_tot,,"Only a registered voter can cast a ballot, except in North Dakota (no voter registration) or where same-day registrants (sdr_tot) are not included in regist_tot."
 mail_rej_tot,mail_ret,mail_count,A mail ballot that was rejected or counted came back first.
 rej_tot,retrn_tot,count_tot,A military or overseas ballot that was rejected or counted came back first.
 retrn_(us|oc),trans_\1,,Only a ballot that was sent to military voters or to voters abroad can come back from them.

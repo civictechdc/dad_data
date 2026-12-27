@@ -36,6 +36,7 @@ from r2_silver_intake.cli import (
     load_r2_token,
     sha256_and_md5_file,
 )
+from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.probe_r2_archive import (
     load_extra_quarantine_keys,
     resolve_local_asset_path,
@@ -56,12 +57,17 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     ocr_results_to_frames,
     resolve_ocr_engine,
 )
-from r2_silver_intake.intake.oracle import KNOWN_MANUAL_REVIEW_GATES, KNOWN_MISLABELED_MIRROR_KEYS
+from r2_silver_intake.intake.oracle import (
+    RemapDirective,
+    lookup_mirror_quarantine_or_remap,
+)
 from r2_silver_intake.intake.writers import write_silver_parquet
 
 DEFAULT_MIN_FREE_DISK_GIB: float = 25.0
 PDF_OCR_TABLES_R2_KEY: str = "silver/v1/pdf_reports/pdf_ocr_tables.parquet"
 PDF_OCR_SUMMARY_R2_KEY: str = "silver/v1/pdf_reports/pdf_ocr_summary.parquet"
+_PDF_REMAP_ROUTES: frozenset[str] = frozenset({"pdf_report", "pdf_reports"})
+_HARD_REMAP_BLOCK_TOKENS: tuple[str, ...] = ("pii", "empty_or_corrupt", "probe_error")
 
 
 def _utc_now() -> str:
@@ -157,15 +163,24 @@ def select_ocr_candidates(
         seen_keys.add(rk)
         if rk in done_keys:
             continue
-        if rk in KNOWN_MISLABELED_MIRROR_KEYS:
-            pre_skipped.append({"r2_key": rk, "reason": KNOWN_MISLABELED_MIRROR_KEYS[rk][0]})
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        if q_entry is not None:
+            pre_skipped.append({"r2_key": rk, "reason": q_entry[0]})
             continue
-        if rk in KNOWN_MANUAL_REVIEW_GATES:
-            pre_skipped.append({"r2_key": rk, "reason": KNOWN_MANUAL_REVIEW_GATES[rk][0]})
+        if (
+            remap_dir is not None
+            and remap_dir.remap_route
+            and remap_dir.remap_route not in _PDF_REMAP_ROUTES
+        ):
+            pre_skipped.append(
+                {"r2_key": rk, "reason": f"remapped_non_pdf_route:{remap_dir.remap_route}"}
+            )
             continue
         if rk in blocked_extra:
-            pre_skipped.append({"r2_key": rk, "reason": blocked_extra[rk]})
-            continue
+            ext_q = str(blocked_extra[rk])
+            if remap_dir is None or any(tok in ext_q.lower() for tok in _HARD_REMAP_BLOCK_TOKENS):
+                pre_skipped.append({"r2_key": rk, "reason": ext_q})
+                continue
         candidates.append(row)
 
     if limit > 0:
@@ -321,14 +336,81 @@ def _write_staged_silver_pair(
         ):
             source_shas[rk] = sha
 
-    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)[:200]]
+    source_urls = [f"r2://{bucket}/{rk}" for rk in sorted(source_shas)]
+    fallback_derived_from: list[str] = []
     if not source_urls:
         source_urls = [f"r2://{bucket}/silver/v1/pdf_reports/pdf_document_summary.parquet"]
+        fallback_derived_from = ["silver/v1/pdf_reports/pdf_document_summary.parquet"]
+
+    remap_entries: list[dict[str, Any]] = []
+    for rk in sorted(source_shas):
+        q_entry, remap_dir = lookup_mirror_quarantine_or_remap(rk)
+        if q_entry is None and isinstance(remap_dir, RemapDirective):
+            src_key = remap_dir.remapped_from_r2_key or remap_dir.r2_key
+            reason = (remap_dir.reason or "").strip() or f"S1 override remap for {src_key}"
+            entry: dict[str, Any] = {
+                "r2_key": remap_dir.r2_key,
+                "remapped_from_r2_key": src_key,
+                "remap_reason": reason,
+            }
+            if remap_dir.remap_state:
+                entry["remap_state"] = remap_dir.remap_state
+            if remap_dir.remap_county:
+                entry["remap_county"] = remap_dir.remap_county
+            if remap_dir.remap_cycle:
+                entry["remap_cycle"] = remap_dir.remap_cycle
+            if remap_dir.remap_route:
+                entry["remap_route"] = remap_dir.remap_route
+            remap_entries.append(entry)
+
+    remap_meta: dict[str, Any] = {}
+    if len(remap_entries) == 1:
+        only = remap_entries[0]
+        remap_meta = {
+            "remapped_from_r2_key": only["remapped_from_r2_key"],
+            "remap_reason": only["remap_reason"],
+            "remapped_inputs": remap_entries,
+        }
+        for k in ("remap_state", "remap_county", "remap_cycle", "remap_route"):
+            if k in only:
+                remap_meta[k] = only[k]
+    elif len(remap_entries) > 1:
+        remap_meta = {
+            "remapped_from_r2_key": "; ".join(e["remapped_from_r2_key"] for e in remap_entries),
+            "remap_reason": "; ".join(
+                f"{e['remapped_from_r2_key']}: {e['remap_reason']}" for e in remap_entries
+            ),
+            "remapped_inputs": remap_entries,
+        }
 
     still_needs_ocr_count = int(df_summary["needs_ocr"].sum()) if not df_summary.empty else 0
     pdfs_with_tables_count = (
         int((df_summary["table_rows_extracted"] > 0).sum()) if not df_summary.empty else 0
     )
+    ocr_parser_version = adapter_parser_version("pdf_ocr")
+
+    sum_extra: dict[str, Any] = {
+        "extractor_tool": extractor_tool,
+        "dpi": int(dpi),
+        "max_pages": int(max_pages),
+        "documents_processed": len(df_summary),
+        "documents_still_needs_ocr": still_needs_ocr_count,
+        "documents_with_tables": pdfs_with_tables_count,
+        "pii_blocked_count": int(pii_blocked_count),
+        **remap_meta,
+    }
+    tbl_extra: dict[str, Any] = {
+        "extractor_tool": extractor_tool,
+        "dpi": int(dpi),
+        "max_pages": int(max_pages),
+        "table_rows_extracted": len(df_tables),
+        "documents_with_tables": pdfs_with_tables_count,
+        "pii_blocked_count": int(pii_blocked_count),
+        **remap_meta,
+    }
+    if fallback_derived_from:
+        sum_extra["derived_from"] = list(fallback_derived_from)
+        tbl_extra["derived_from"] = list(fallback_derived_from)
 
     sum_pair = write_silver_parquet(
         df_summary,
@@ -338,15 +420,11 @@ def _write_staged_silver_pair(
         source_urls=source_urls,
         entity_grain="voter_aggregate",
         raw_sha256=source_shas,
-        extra_meta={
-            "extractor_tool": extractor_tool,
-            "dpi": int(dpi),
-            "max_pages": int(max_pages),
-            "documents_processed": len(df_summary),
-            "documents_still_needs_ocr": still_needs_ocr_count,
-            "documents_with_tables": pdfs_with_tables_count,
-            "pii_blocked_count": int(pii_blocked_count),
-        },
+        visibility="public",
+        adapter_id="pdf_ocr",
+        parser_version=ocr_parser_version,
+        silver_r2_key=PDF_OCR_SUMMARY_R2_KEY,
+        extra_meta=sum_extra,
     )
     tbl_pair = write_silver_parquet(
         df_tables,
@@ -356,14 +434,11 @@ def _write_staged_silver_pair(
         source_urls=source_urls,
         entity_grain="voter_aggregate",
         raw_sha256=source_shas,
-        extra_meta={
-            "extractor_tool": extractor_tool,
-            "dpi": int(dpi),
-            "max_pages": int(max_pages),
-            "table_rows_extracted": len(df_tables),
-            "documents_with_tables": pdfs_with_tables_count,
-            "pii_blocked_count": int(pii_blocked_count),
-        },
+        visibility="public",
+        adapter_id="pdf_ocr",
+        parser_version=ocr_parser_version,
+        silver_r2_key=PDF_OCR_TABLES_R2_KEY,
+        extra_meta=tbl_extra,
     )
     return sum_pair, tbl_pair
 

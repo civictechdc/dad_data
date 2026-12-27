@@ -377,11 +377,11 @@ def test_end_to_end_chunked_geojson_duckdb_st_read_and_census_cd(tmp_path: Path)
         }
     ).encode("utf-8")
 
-    # Also build synthetic Census ca2020.cd18.zip with *geo2020.cd* + non-geo segment file!
+    # Also build synthetic Census ca2020.cd18.zip with geo2020.cd18 + segment 00001!
     cd_buf = io.BytesIO()
     with zipfile.ZipFile(cd_buf, "w") as zf:
         zf.writestr("cageo2020.cd18", "CD118|CA|040|00|00|000|00|0000001|0400000US06|06\n")
-        zf.writestr("ca000012020.cd18", "SHOULD_NOT_BE_EXTRACTED|123\n")
+        zf.writestr("ca000012020.cd18", "CD118|CA|000|00001|0000001|39538223|39538223\n")
 
     r_gj, b_gj = _split_into_part_records(
         "raw/gis/co_voting_districts_v1.geojson",
@@ -420,14 +420,22 @@ def test_end_to_end_chunked_geojson_duckdb_st_read_and_census_cd(tmp_path: Path)
     assert all("last_edited_user" not in str(p) for p in gdf["properties_json"])
     assert all("Denver 01" in p or "Boulder 02" in p for p in gdf["properties_json"])
 
-    # Verify ca2020.cd18.zip extracted ONLY cageo2020.cd18!
-    tab_pqs = list((tmp_path / "silver" / "v1" / "tabular").glob("chunk_tab_*.parquet"))
-    assert len(tab_pqs) == 1
-    verify_parquet_receipt(tab_pqs[0])
-    cdf = pd.read_parquet(tab_pqs[0])
-    assert len(cdf) == 1
-    assert str(cdf.loc[0, "stusab"]) == "CA"
-    assert "SHOULD_NOT_BE_EXTRACTED" not in cdf.to_string()
+    # Verify ca2020.cd18.zip streamed BOTH cageo2020.cd18 and ca000012020.cd18 with v2 receipts!
+    tab_pqs = sorted((tmp_path / "silver" / "v1" / "tabular").glob("chunk_tab_*.parquet"))
+    assert len(tab_pqs) == 2
+    by_seg = {}
+    for tp in tab_pqs:
+        rec = verify_parquet_receipt(tp)
+        assert rec["receipt_version"] == "silver_receipt.v2"
+        assert rec["visibility"] == "public"
+        cons = rec["conservation"]
+        assert cons["archive_members_total"] == 2
+        assert cons["archive_members_ingested"] == 2
+        assert cons["archive_members_skipped"] == 0
+        by_seg[str(rec["extra_meta"]["segment_id"])] = pd.read_parquet(tp)
+    assert set(by_seg.keys()) == {"geo2020", "seg00001"}
+    assert len(by_seg["geo2020"]) == 1
+    assert len(by_seg["seg00001"]) == 1
 
 
 def test_end_to_end_chunked_sqlite_zero_pii_aggregation(tmp_path: Path) -> None:
@@ -717,3 +725,302 @@ def test_cli_parser_accepts_required_flags() -> None:
     assert ns.keep_local is True
     assert ns.max_archive_gib == 3.0
     assert ns.resume is True
+
+
+def test_chunked_gis_sharded_census_resume_discovery(tmp_path: Path) -> None:
+    """P1-4: _find_existing_resume_artifacts discovers chunk_tab_{slug}__*.parquet for gis."""
+    from r2_silver_intake.cli._runner_common import adapter_parser_version, stamp_silver_receipt_v2
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        ChunkedArchive,
+        ChunkPart,
+        _find_existing_resume_artifacts,
+    )
+
+    arch = ChunkedArchive(
+        base_key="raw/census/tx2020.cd118.zip",
+        category="gis",
+        source_group="census_cd118",
+        source_trust="official_or_primary",
+        slug="tx2020_cd118",
+        parts=(
+            ChunkPart(
+                r2_key="raw/census/tx2020.cd118.zip.part000",
+                part_index=0,
+                stored_bytes=100,
+                sha256="a" * 64,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="gis",
+                source_group="census_cd118",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=100,
+    )
+    tab_dir = tmp_path / "silver" / "v1" / "tabular"
+    tab_dir.mkdir(parents=True)
+    for seg in ("geo", "00001"):
+        pq_p = tab_dir / f"chunk_tab_{arch.slug}__{seg}.parquet"
+        pd.DataFrame({"geoid": ["4801"], "pop": ["100"]}).to_parquet(pq_p, index=False)
+        stamp_silver_receipt_v2(
+            pq_p,
+            source_urls=[f"r2://bucket/{arch.base_key}"],
+            entity_grain="voter_aggregate",
+            raw_sha256={arch.parts[0].r2_key: "a" * 64},
+            visibility="public",
+            parser_version=adapter_parser_version("census_cd_pl_zip"),
+            adapter_id="census_cd_pl_zip",
+            silver_r2_key=f"silver/v1/tabular/{pq_p.name}",
+        )
+    found = _find_existing_resume_artifacts(arch, tmp_path)
+    assert len(found) == 2
+    assert {Path(f["silver_r2_key"]).name for f in found} == {
+        f"chunk_tab_{arch.slug}__geo.parquet",
+        f"chunk_tab_{arch.slug}__00001.parquet",
+    }
+
+
+def test_chunked_only_stale_rejects_missing_raw_sha_and_bad_rows_conservation(
+    tmp_path: Path,
+) -> None:
+    """P0-2 & P1-1: only_stale never falls back to exp_shas; bad_rows conserved into receipt."""
+    import hashlib
+    import json
+
+    from r2_silver_intake.cli._runner_common import (
+        CsvStreamResult,
+        adapter_parser_version,
+        stamp_silver_receipt_v2,
+    )
+    from r2_silver_intake.cli.normalize_r2_chunked import (
+        _expected_parser_version_for_chunked_artifact,
+        extract_other_archive,
+        run_chunked_normalization,
+    )
+    from r2_silver_intake.common import receipt_path_for
+
+    csv_bytes = b"county,votes\nAdams,10\nBaker,20\n"
+    sha = hashlib.sha256(csv_bytes).hexdigest()
+    raw_key = "raw/other/big_table.csv.part000"
+    base_key = "raw/other/big_table.csv"
+    rows = [
+        {
+            "r2_key": raw_key,
+            "sha256": sha,
+            "stored_bytes": len(csv_bytes),
+            "source_group": "other_grp",
+            "route": "tabular",
+            "license_class": "open_academic_civic",
+            "quarantine_reason": "",
+            "pii_flag": False,
+        }
+    ]
+    client = _FakeR2Client({raw_key: csv_bytes})
+    stage_dir = tmp_path / "stage"
+
+    # First run writes a fresh v2 receipt.
+    rep1 = run_chunked_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        categories=["other"],
+        min_free_gib=0.01,
+    )
+    assert rep1["summary"]["processed_archives"] == 1
+    out_pq = Path(stage_dir) / rep1["artifacts"][0]["silver_r2_key"]
+    rec_p = receipt_path_for(out_pq)
+    rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    assert rec["parser_version"] == adapter_parser_version("chunked_tabular")
+
+    # Tamper receipt to drop raw_input_sha256 -> only_stale MUST reprocess (no `or exp_shas`!).
+    stamp_silver_receipt_v2(
+        out_pq,
+        source_urls=[f"r2://bucket/{base_key}"],
+        entity_grain="voter_aggregate",
+        raw_sha256=None,
+        visibility="public",
+        parser_version=adapter_parser_version("chunked_tabular"),
+        adapter_id="chunked_tabular",
+        silver_r2_key=rep1["artifacts"][0]["silver_r2_key"],
+    )
+    rep2 = run_chunked_normalization(
+        rows,
+        client=client,  # type: ignore[arg-type]
+        stage_dir=stage_dir,
+        categories=["other"],
+        min_free_gib=0.01,
+        only_stale=True,
+    )
+    assert rep2["summary"]["resumed_archives"] == 0
+    assert rep2["summary"]["processed_archives"] == 1
+
+    # Verify conservation stats from CsvStreamResult propagate into receipt.
+    from unittest.mock import patch
+
+    def _fake_duck(_csv: Path, out: Path, **_kw: object) -> CsvStreamResult:
+        pd.DataFrame({"county": ["Adams"], "votes": ["10"]}).to_parquet(out, index=False)
+        return CsvStreamResult(
+            silver_rows=1,
+            bad_rows=2,
+            header_rows=1,
+            banner_rows=1,
+            raw_rows=3,
+            columns=("county", "votes"),
+            bad_rows_allowed=5,
+        )
+
+    raw_src = tmp_path / "src.csv"
+    raw_src.write_bytes(csv_bytes)
+    from r2_silver_intake.cli.normalize_r2_chunked import ChunkedArchive, ChunkPart
+
+    tmp_w = tmp_path / "tmp_w"
+    tmp_w.mkdir()
+    arch = ChunkedArchive(
+        base_key=base_key,
+        category="other",
+        source_group="other_grp",
+        source_trust="official_or_primary",
+        slug="other_cons_test",
+        parts=(
+            ChunkPart(
+                r2_key=raw_key,
+                part_index=0,
+                stored_bytes=len(csv_bytes),
+                sha256=sha,
+                license_class="open_academic_civic",
+                quarantine_reason="",
+                route="tabular",
+                source_group="other_grp",
+                source_trust="official_or_primary",
+                vendor_hint="",
+            ),
+        ),
+        total_bytes=len(csv_bytes),
+    )
+    assert _expected_parser_version_for_chunked_artifact(
+        f"silver/v1/tabular/chunk_other_{arch.slug}.parquet", arch
+    ) == adapter_parser_version("chunked_tabular")
+    with patch(
+        "r2_silver_intake.cli.normalize_r2_chunked._duckdb_csv_to_silver_parquet",
+        side_effect=_fake_duck,
+    ):
+        res_cons = extract_other_archive(
+            arch,
+            raw_src,
+            sha,
+            tmp_root=tmp_path / "tmp_w",
+            stage_dir=stage_dir,
+            client=None,
+            bucket="bucket",
+            upload=False,
+            keep_local=True,
+        )
+    assert res_cons["status"] == "processed"
+    cons_pq = stage_dir / res_cons["artifacts"][0]["silver_r2_key"]
+    cons_rec = json.loads(receipt_path_for(cons_pq).read_text(encoding="utf-8"))
+    assert cons_rec["conservation"]["bad_rows"] == 2
+    assert cons_rec["conservation"]["bad_rows_allowed"] == 5
+    assert cons_rec["conservation"]["banner_rows"] == 1
+
+
+def test_flush_canvass_pdf_accumulator_preserves_over_200_shas_and_merges_on_resume(
+    tmp_path: Path,
+) -> None:
+    from r2_silver_intake.cli._runner_common import merge_pdf_receipt_shas
+    from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+    from r2_silver_intake.cli.normalize_r2_chunked import _flush_canvass_pdf_accumulator
+    from r2_silver_intake.intake.adapters.pdf_tables import PdfExtractionResult
+
+    def _make_pdf_res(idx: int) -> PdfExtractionResult:
+        arch = "raw/arch1.zip" if idx < 210 else "raw/arch2.zip"
+        rk = f"{arch}::doc_{idx:03d}.pdf"
+        sha = f"{idx:064x}"
+        has_tbl = idx % 10 == 0
+        return PdfExtractionResult(
+            summary={
+                "source_r2_key": rk,
+                "source_sha256": sha,
+                "source_group": "test_grp",
+                "source_trust": "official_or_primary",
+                "doc_category": "canvass_or_reconciliation",
+                "page_count": 1,
+                "extracted_pages": 1,
+                "mean_chars_per_page": 250.0,
+                "needs_ocr": False,
+                "pii_flagged": False,
+                "detected_years_json": "[2024]",
+                "table_rows_extracted": 1 if has_tbl else 0,
+                "title_preview": f"Doc {idx}",
+                "extractor_version": "pdf_tables@1.0.0",
+                "extractor_tool": "pdftotext",
+            },
+            table_rows=(
+                [
+                    {
+                        "source_r2_key": rk,
+                        "source_sha256": sha,
+                        "source_group": "test_grp",
+                        "source_trust": "official_or_primary",
+                        "doc_category": "canvass_or_reconciliation",
+                        "page_num": 1,
+                        "row_index": 0,
+                        "label_col": "Total",
+                        "cells_json": '["Total", "10"]',
+                        "numeric_values_json": "[10]",
+                        "is_subtotal_row": True,
+                    }
+                ]
+                if has_tbl
+                else []
+            ),
+            needs_ocr=False,
+            pii_flagged=False,
+        )
+
+    stage = tmp_path / "stage"
+    batch1 = [_make_pdf_res(i) for i in range(215)]
+    _flush_canvass_pdf_accumulator(
+        batch1,
+        stage_dir=stage,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=False,
+    )
+    sum_pq = stage / "silver/v1/pdf_reports/chunk_canvass_pdf_summary.parquet"
+    tbl_pq = stage / "silver/v1/pdf_reports/chunk_canvass_pdf_tables.parquet"
+    rec1 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec1 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
+    assert len(rec1["raw_sha256"]) == 215
+    assert len(tbl_rec1["raw_sha256"]) == 22
+    assert rec1["source_urls"] == ["r2://bucket/raw/arch1.zip", "r2://bucket/raw/arch2.zip"]
+
+    # Simulate a pre-fix staged receipt capped at 200 entries; --resume must self-heal from df_sum.
+    capped = dict(rec1)
+    capped["raw_sha256"] = dict(list(rec1["raw_sha256"].items())[:200])
+    receipt_path_for(sum_pq).write_text(json.dumps(capped), encoding="utf-8")
+
+    # Resuming with additional PDFs preserves all 215 prior digests + new ones.
+    batch2 = [_make_pdf_res(215 + i) for i in range(15)]
+    _flush_canvass_pdf_accumulator(
+        batch2,
+        stage_dir=stage,
+        bucket="bucket",
+        client=None,
+        upload=False,
+        keep_local=True,
+        resume=True,
+    )
+    rec2 = json.loads(receipt_path_for(sum_pq).read_text(encoding="utf-8"))
+    tbl_rec2 = json.loads(receipt_path_for(tbl_pq).read_text(encoding="utf-8"))
+    assert len(rec2["raw_sha256"]) == 230
+    assert len(tbl_rec2["raw_sha256"]) == 23
+    assert rec2["raw_sha256"]["raw/arch1.zip::doc_000.pdf"] == f"{0:064x}"
+    assert rec2["raw_sha256"]["raw/arch2.zip::doc_229.pdf"] == f"{229:064x}"
+    assert merge_pdf_receipt_shas(sum_pq, [], set(), resume=True) == {}
+
+    audit = audit_silver_directory(stage / "silver/v1", visibility="public", require_receipts=True)
+    assert audit["verdict"] == "PASS", audit["p0_failures"]
+    assert audit["p0_failure_count"] == 0

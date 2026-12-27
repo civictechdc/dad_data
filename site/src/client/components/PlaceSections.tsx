@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { TOPICS } from '../../server/topics';
 import type { MeasureOption, StateDetailResponse, StateMeasureCompare } from '../../server/types';
 import { formatWilsonCI } from '../../server/analytics';
-import { MeasureRangeBar } from './Charts';
+import { formatPartialCoverageLabel, MeasureRangeBar } from './Charts';
 import { StatusChip } from './UiPrimitives';
 import { MeasureLink, type MeasureView } from './PlaceText';
 
@@ -108,6 +108,14 @@ export function MeasureList({
                 <MeasureLink measure={m.key} view={view}>{m.label}</MeasureLink>
               </h3>
               <StatusChip status={m.status} label={m.statusLabel} />
+              {m.partialCoverage !== null && m.partialCoverage !== undefined && (
+                <span
+                  title={m.coverageNote ?? undefined}
+                  className="inline-flex items-center font-mono-data text-[12px] font-medium px-2 py-0.5 rounded bg-[var(--paper-sunk)] text-[var(--orange-deep)] border border-[#f5b97d]"
+                >
+                  {formatPartialCoverageLabel(m.partialCoverage)}
+                </span>
+              )}
             </div>
             <p className="text-[14px] text-[var(--ink-soft)] m-0">{m.plainSentence}</p>
             {showNumbers && (
@@ -117,6 +125,11 @@ export function MeasureList({
                 {m.numerator !== null && m.denominator !== null
                   ? ` · ${m.numerator.toLocaleString('en-US')} of ${m.denominator.toLocaleString('en-US')}`
                   : ''}
+                {m.countyRollupCompletenessTier === 'partial_dropped_mcds_material'
+                  ? ' · missing whole towns'
+                  : m.countyRollupCompletenessTier === 'partial_intra_county'
+                    ? ' · all local offices included (some skipped items)'
+                    : ''}
               </p>
             )}
           </div>
@@ -126,9 +139,16 @@ export function MeasureList({
             peerP25={m.peerP25}
             peerP75={m.peerP75}
             status={m.status}
+            partialCoverage={m.partialCoverage}
+            coverageNote={m.coverageNote}
           />
           <div className="font-mono-data text-[18px] font-semibold text-[var(--ink)] md:text-right min-w-[92px]">
             {m.formattedValue}
+            {m.partialCoverage !== null && m.partialCoverage !== undefined && (
+              <div className="text-[12px] font-normal text-[var(--orange-deep)]">
+                ~{Math.round(m.partialCoverage * 100)}% covered
+              </div>
+            )}
           </div>
         </div>
           ))}

@@ -58,7 +58,7 @@ export function whyMissing(missing: Missing, key: string, year: number, place: s
     case 'not_applicable':
       return {
         label,
-        sentence: `This question does not apply to ${place} in ${year} (for example, registration or removal items where registration is not required, or drop boxes where state law does not allow them). It is kept separate from zero and from “not available”.`,
+        sentence: `This question does not apply to ${place} in ${year} (for example, Election Day items in an all-mail state without separate Election Day counts, registration or removal items where registration is not required, or drop boxes where state law does not allow them). It is kept separate from zero and from “not available”.`,
       };
     case 'not_available':
       return {

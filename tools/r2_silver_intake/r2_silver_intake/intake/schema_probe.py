@@ -18,6 +18,7 @@ import io
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 from typing import Any
 import zipfile
@@ -27,18 +28,20 @@ import pandas as pd
 
 from r2_silver_intake.common import assert_disk_headroom
 from r2_silver_intake.intake.oracle import (
-    KNOWN_MANUAL_REVIEW_GATES,
-    KNOWN_MISLABELED_MIRROR_KEYS,
     detect_pii_zip_members,
+    lookup_mirror_quarantine_or_remap,
 )
+from r2_silver_intake.intake.pii_policy import check_catalog_record_pii_gate
 from r2_silver_intake.intake.registry import (
     AdapterRoute,
     canonical_header_sig,
     default_adapter_specs,
     detect_pii_columns,
     route_probe_record,
+    should_suppress_remap_route,
 )
 from r2_silver_intake.intake.writers import write_schema_catalog
+from r2_silver_intake.io_utils import detect_bomless_utf16
 
 DEFAULT_PEEK_BYTES: int = 65_536
 MIN_INTAKE_FREE_DISK_GIB: float = 22.0
@@ -47,6 +50,39 @@ _HTML_GATE_RE = re.compile(r"<!doctype\s+html|<html\b", re.I)
 _DOMINION_4ROW_TOKENS = ("cast vote record", "tabulator", "batch", "record id", "precinct")
 _ESS_HEADER_TOKENS = ("cast vote record", "precinct", "ballot style")
 _SUBTOTAL_RE = re.compile(r"^(total|subtotal|grand\s+total)\b", re.I)
+_ARLO_SECTION_RE = re.compile(r"^\s*#{4,}")
+_NOAA_STATION_RE = re.compile(r"^US(?=.*\d)[A-Z0-9]{9}$")
+_CENSUS_GEOID_RE = re.compile(r"^(?:\d{11,15}|\d{5})$")
+_YYYYMMDD_RE = re.compile(r"^(?:18|19|20|21)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SLASH_DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{2,4}$")
+_INT_CELL_RE = re.compile(r"^[+-]?\d+$")
+_FLOAT_CELL_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+_COMMA_NUM_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
+_BOOL_CELL_RE = re.compile(r"^(?:true|false|yes|no|y|n)$", re.I)
+_CODE_CELL_RE = re.compile(r"^[A-Za-z0-9_\-\.]+$")
+_DATA_TYPES_FOR_HEADER_CHECK: frozenset[str] = frozenset(
+    {"int", "float", "comma_num", "date", "station_id"}
+)
+_CANDIDATE_DELIMITERS: tuple[str, ...] = (",", "\t", "|", ";")
+
+
+@dataclass(frozen=True)
+class CsvDialectProbe:
+    """Pure-Python CleverCSV pattern×type dialect and header discrimination result."""
+
+    delimiter: str
+    header_row_index: int
+    header_row_span: int
+    has_header: bool
+    columns: tuple[str, ...]
+    vendor_hint: str
+    pattern_score: float
+    type_score: float
+    runner_up_margin: float
+    is_ambiguous: bool
+    is_multi_section: bool
+    has_trailing_comma: bool
 
 
 @dataclass(frozen=True)
@@ -123,7 +159,38 @@ def _decompress_gzip_prefix(raw: bytes, max_out: int = DEFAULT_PEEK_BYTES) -> by
 
 
 _NON_TABULAR_TEXT_EXTS: frozenset[str] = frozenset(
-    {".qmd", ".md", ".markdown", ".log", ".py", ".yml", ".yaml", ".js", ".css", ".sh", ".sql", ".r"}
+    {
+        ".qmd",
+        ".md",
+        ".markdown",
+        ".log",
+        ".py",
+        ".yml",
+        ".yaml",
+        ".js",
+        ".css",
+        ".sh",
+        ".sql",
+        ".r",
+        ".png",
+        ".jpg",
+        ".tex",
+    }
+)
+_NON_TABULAR_BASENAMES: frozenset[str] = frozenset(
+    {
+        "license",
+        "license.txt",
+        "license.md",
+        "copying",
+        "copying.txt",
+        "notice",
+        "notice.txt",
+        "partial_movie_file_list.txt",
+        "enr_pr26.txt",
+        "readme.txt",
+        "readme.md",
+    }
 )
 _PROSE_KEY_MARKERS = ("documentation", "codebook", "_doc.txt", "readme", "write_up", "write-up")
 _SANITIZE_HOME_RE = re.compile("/" + "(?:Users|home)" + r"/[^\s\"'<>]+")
@@ -145,11 +212,116 @@ def sanitize_preview_text(text: str) -> str:
     return out
 
 
+_R_SERIALIZATION_EXTS: tuple[str, ...] = (".rds", ".rda", ".rdata")
+_R_SERIALIZATION_MAGIC: tuple[bytes, ...] = (
+    b"RDX2",
+    b"RDX3",
+    b"RDA2",
+    b"RDA3",
+    b"RDB2",
+    b"RDB3",
+    b"X\n\x00\x00",
+    b"B\n\x02\x00\x00\x00",
+    b"B\n\x03\x00\x00\x00",
+)
+_STATA_LEGACY_RELEASES: frozenset[int] = frozenset({105, 108, 110, 111, 113, 114, 115})
+_KML_TAG_RE = re.compile(rb"<(?:[A-Za-z0-9_.-]+:)?kml\b", re.IGNORECASE)
+_ZIP_LFH_SIG = b"PK\x03\x04"
+_ZIP_LFH_STRUCT = struct.Struct("<4sHHHHHIIIHH")
+
+
+def _strip_compression_exts(low_key: str) -> str:
+    s = low_key
+    for ext in (".gz", ".bz2", ".xz"):
+        if s.endswith(ext):
+            s = s[: -len(ext)]
+    return s
+
+
+def _is_r_serialization_payload(data: bytes, low_key: str) -> bool:
+    """Detect R ``.rds`` / ``.rda`` / ``.rdata`` binary serialization payloads."""
+    if _strip_compression_exts(low_key).endswith(_R_SERIALIZATION_EXTS):
+        return True
+    return any(data.startswith(sig) for sig in _R_SERIALIZATION_MAGIC)
+
+
+def _is_stata_dta_payload(data: bytes, low_key: str) -> bool:
+    """Detect Stata ``.dta`` payloads (XML ``<stata_dta>`` 117+ and legacy binary <=115)."""
+    stripped = data[:128].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<stata_dta>"):
+        return True
+    if (
+        len(data) >= 16
+        and data[0] in _STATA_LEGACY_RELEASES
+        and data[1] in (1, 2)
+        and data[2] == 1
+        and data[3] == 0
+    ):
+        return True
+    return _strip_compression_exts(low_key).endswith(".dta") and len(data) >= 4 and data[0] == 0x73
+
+
+def _extract_zip_lfh_filenames(data: bytes, *, max_names: int = 12) -> list[str]:
+    """Boundedly extract visible filenames from ZIP Local File Headers (``PK\\x03\\x04``).
+
+    Operates strictly on the already-fetched byte prefix without seeking the Central
+    Directory or performing additional network I/O.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    n = len(data)
+    pos = 0
+    steps = 0
+    while pos < n and len(names) < max_names and steps < 256:
+        steps += 1
+        idx = data.find(_ZIP_LFH_SIG, pos)
+        if idx < 0 or idx + _ZIP_LFH_STRUCT.size > n:
+            break
+        (
+            _sig,
+            _ver,
+            flags,
+            _method,
+            _mtime,
+            _mdate,
+            _crc,
+            comp_size,
+            _uncomp_size,
+            fname_len,
+            extra_len,
+        ) = _ZIP_LFH_STRUCT.unpack_from(data, idx)
+        name_start = idx + _ZIP_LFH_STRUCT.size
+        name_end = name_start + fname_len
+        if fname_len == 0 or fname_len > 512 or name_end > n:
+            pos = idx + 4
+            continue
+        raw_name = data[name_start:name_end]
+        try:
+            member = raw_name.decode("utf-8" if (flags & 0x0800) else "cp437", errors="replace")
+        except LookupError:
+            member = raw_name.decode("utf-8", errors="replace")
+        member = member.strip()
+        if member and not any(ord(ch) < 32 for ch in member) and member not in seen:
+            seen.add(member)
+            names.append(member)
+        next_pos = name_end + extra_len
+        if not (flags & 0x0008) and comp_size > 0 and next_pos + comp_size <= n:
+            next_pos += comp_size
+        pos = max(idx + 4, next_pos)
+    return names
+
+
 def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     """Detect true container/payload format from magic bytes before trusting extensions."""
     low_key = r2_key.lower()
+    if low_key.endswith((".odcs.json", ".odcs.json.gz")):
+        return "control"
     if low_key.endswith(".parquet") or data[:4] == b"PAR1":
         return "parquet"
+    if _is_r_serialization_payload(data, low_key):
+        return "binary"
+    if _is_stata_dta_payload(data, low_key):
+        return "stata_dta"
     if data[:4] == b"%PDF":
         return "pdf"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -161,6 +333,8 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if data[:3] == b"BZh":
         return "bzip2"
     if data[:16] == b"SQLite format 3\x00":
+        if low_key.endswith((".gpkg", ".gpkg.gz")) or (len(data) >= 72 and data[68:72] == b"GPKG"):
+            return "gpkg"
         return "sqlite"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return "xls"
@@ -191,18 +365,39 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if len(data) >= 262 and data[257:262] == b"ustar":
         return "tar"
 
-    # Guard against raw binary payloads (e.g., .rds, .dta, .gpkg), while permitting UTF-16 BOM text.
+    # Guard against raw binary payloads (e.g., .rds, .dta), while permitting UTF-16 text
+    # both with explicit BOM and BOM-less alternating-NUL streams (e.g., HI UTF-16LE exports).
     is_utf16_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    bomless_utf16 = None if is_utf16_bom else detect_bomless_utf16(data)
     sample_head = data[:4096]
-    if not is_utf16_bom and sample_head and (sample_head.count(b"\x00") / len(sample_head)) > 0.005:
+    if (
+        not is_utf16_bom
+        and bomless_utf16 is None
+        and sample_head
+        and (sample_head.count(b"\x00") / len(sample_head)) > 0.005
+    ):
         return "binary"
 
-    if is_utf16_bom:
+    if is_utf16_bom or bomless_utf16 is not None:
+        enc = "utf-16" if is_utf16_bom else bomless_utf16
         try:
-            decoded_head = sample_head.decode("utf-16", errors="ignore").encode("utf-8")
+            decoded_head = (
+                sample_head.decode(enc, errors="ignore")
+                .lstrip("\ufeff")
+                .replace("\x00", "")
+                .encode("utf-8")
+            )
             sample_head = decoded_head
         except UnicodeDecodeError:
             return "binary"
+
+    # Reject control-plane JSON summaries and non-tabular text docs/logs before payload sniffing.
+    raw_basename = low_key.rsplit("/", 1)[-1]
+    base_no_gz = raw_basename[:-3] if raw_basename.endswith(".gz") else raw_basename
+    if base_no_gz.startswith("harvest_summary") and base_no_gz.endswith(".json"):
+        return "control"
+    if base_no_gz in _NON_TABULAR_BASENAMES:
+        return "text_doc"
 
     # Text-based formats
     stripped = sample_head.lstrip(b"\xef\xbb\xbf \t\r\n")
@@ -213,6 +408,8 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     if stripped.startswith(b"<?xml") or (
         stripped[:1] == b"<" and not _HTML_GATE_RE.search(stripped[:256].decode("utf-8", "ignore"))
     ):
+        if _KML_TAG_RE.search(stripped[:2048]):
+            return "kml"
         return "xml"
     if _HTML_GATE_RE.search(stripped[:512].decode("utf-8", "ignore")):
         return "html"
@@ -226,11 +423,130 @@ def sniff_magic_format(data: bytes, r2_key: str = "") -> str:
     ):
         return "text_doc"
 
-    if b"," in sample_head or b"\t" in sample_head or b"|" in sample_head:
+    if b"," in sample_head or b"\t" in sample_head or b"|" in sample_head or b";" in sample_head:
         if sample_head.count(b"\t") > sample_head.count(b",") and sample_head.count(b"\t") >= 2:
             return "tsv"
         return "csv"
     return "binary"
+
+
+def _classify_cell_type(cell: str) -> str:
+    """Classify a stripped cell string into a coarse CleverCSV type token."""
+    s = cell.strip()
+    if not s:
+        return "empty"
+    if _NOAA_STATION_RE.match(s):
+        return "station_id"
+    if _YYYYMMDD_RE.match(s) or _ISO_DATE_RE.match(s) or _SLASH_DATE_RE.match(s):
+        return "date"
+    if _INT_CELL_RE.match(s):
+        return "int"
+    if _FLOAT_CELL_RE.match(s):
+        return "float"
+    if _COMMA_NUM_RE.match(s):
+        return "comma_num"
+    if _BOOL_CELL_RE.match(s):
+        return "bool"
+    if _CODE_CELL_RE.match(s):
+        return "code"
+    return "text"
+
+
+def _is_year_header_token(cell: str) -> bool:
+    s = cell.strip()
+    return len(s) == 4 and s.isdigit() and 1900 <= int(s) <= 2099
+
+
+def _parse_sample_rows(
+    lines: Sequence[str],
+    delimiter: str,
+    *,
+    max_rows: int = 30,
+) -> list[list[str]]:
+    """Parse non-empty sample lines with ``csv.reader`` handling quoted fields cleanly."""
+    rows: list[list[str]] = []
+    for ln in lines:
+        if not ln.strip():
+            continue
+        try:
+            row = next(csv.reader([ln], delimiter=delimiter))
+        except csv.Error:
+            row = []
+        if not any(c.strip() for c in row):
+            continue
+        rows.append(row)
+        if len(rows) >= max_rows:
+            break
+    return rows
+
+
+def _clevercsv_scores(rows: Sequence[Sequence[str]]) -> tuple[float, float, float]:
+    """Compute pure-Python CleverCSV pattern score ``P``, type score ``T``, and ``Q``."""
+    valid = [r for r in rows if r]
+    if not valid:
+        return (0.0, 0.0, 0.0)
+
+    has_trailing_comma = (
+        len(valid) >= 2 and len(valid[0]) >= 2 and _detect_trailing_comma(valid[0], valid[1:])
+    )
+    if has_trailing_comma:
+        hdr_len = len(valid[0])
+        eval_rows: list[Sequence[str]] = [
+            r[:-1] if (idx > 0 and len(r) == hdr_len + 1 and not r[-1].strip()) else r
+            for idx, r in enumerate(valid)
+        ]
+    else:
+        eval_rows = list(valid)
+
+    lengths = [len(r) for r in eval_rows]
+    counts = Counter(lengths)
+    modal_len, modal_freq = counts.most_common(1)[0]
+    if modal_len < 2:
+        return (0.0, 0.0, 0.0)
+
+    n_rows = len(eval_rows)
+    n_distinct = len(counts)
+    len_factor = (modal_len - 1) / float(modal_len)
+    consistency = modal_freq / float(n_rows)
+    # Gently penalize extra row-length buckets without letting a uniform trailing-comma
+    # N vs N+1 header/body pair collapse below a spurious 2-col delimiter.
+    pattern_score = consistency * len_factor / (1.0 + 0.25 * (n_distinct - 1))
+
+    # Exclude a header-like Row 0 from column-type scoring on short tables so text column
+    # names do not dilute body homogeneity below a bogus delimiter split.
+    type_rows = (
+        eval_rows[1:]
+        if (
+            len(valid) >= 2
+            and len(valid[0]) >= 2
+            and _row_looks_header(valid[0]) > 1.5
+            and not _detect_headerless_row0(valid[0], valid[1:])
+        )
+        else eval_rows
+    )
+
+    # Compute column-wise modal cell-type homogeneity across non-empty cells.
+    max_cols = max(lengths)
+    total_non_empty = 0
+    modal_matches = 0
+    for col_idx in range(max_cols):
+        type_counts: Counter[str] = Counter()
+        for r in type_rows:
+            if col_idx >= len(r):
+                continue
+            ctype = _classify_cell_type(r[col_idx])
+            if ctype == "empty":
+                continue
+            type_counts[ctype] += 1
+        if type_counts:
+            col_total = sum(type_counts.values())
+            col_modal = type_counts.most_common(1)[0][1]
+            total_non_empty += col_total
+            modal_matches += col_modal
+
+    type_score = (modal_matches / float(total_non_empty)) if total_non_empty > 0 else 0.0
+    combined = pattern_score * max(1e-10, type_score)
+    return (pattern_score, type_score, combined)
 
 
 def _row_looks_header(cells: Sequence[str]) -> float:
@@ -250,58 +566,256 @@ def _row_looks_header(cells: Sequence[str]) -> float:
     )
 
 
-def sniff_csv_header_and_dialect(
-    text: str,
-) -> tuple[str, int, int, list[str], str]:
-    """Detect delimiter, header row index, header span (1 or 4), columns, and vendor hint.
+def _detect_headerless_row0(
+    row0: Sequence[str],
+    data_rows: Sequence[Sequence[str]],
+) -> bool:
+    """Return True when ``row0`` clearly represents data rather than column names.
 
-    Returns ``(delimiter, header_row_index, header_row_span, columns, vendor_hint)``.
+    Catches:
+    - NOAA GHCN station IDs (``US[A-Z0-9]{9}``) and ``YYYYMMDD`` dates in row 0.
+    - Pure-numeric rows (all non-empty cells numeric, or >= 40% non-year numeric tokens).
+    - NYC repeated key-value prefixes (``row0[:k] == row1[:k]`` for ``k >= 3``) or repeated
+      key columns paired with aligned numeric values.
+    - Row-0 type signature matching the data body when row 0 contains data-typed tokens
+      (int/float/comma_num/date/station_id/bool, excluding standalone 4-digit year headers).
     """
-    sample_lines = [ln for ln in text.splitlines()[:25] if ln != ""]
-    if not sample_lines:
-        return (",", 0, 1, [], "")
+    r0 = [c.strip() for c in row0]
+    non_empty0 = [c for c in r0 if c]
+    if not non_empty0:
+        return True
 
-    # Score candidate delimiters strictly by modal column count consistency.
-    best_delim = ","
-    best_score = -1.0
-    for delim in (",", "\t", "|", ";"):
-        counts = []
-        for ln in sample_lines[:12]:
+    types0 = [_classify_cell_type(c) for c in r0]
+
+    # NOAA station IDs or YYYYMMDD dates in row 0 are unambiguous data tokens.
+    for val, ctype in zip(r0, types0, strict=True):
+        if ctype == "station_id":
+            return True
+        if ctype == "date" and _YYYYMMDD_RE.match(val):
+            return True
+
+    # Pure-numeric checks (guarding distinct 4-digit calendar year headers like 2018, 2020, 2024).
+    non_empty_types0 = [t for t in types0 if t != "empty"]
+    num_tokens0 = [
+        val for val, t in zip(r0, types0, strict=True) if t in ("int", "float", "comma_num")
+    ]
+    all_distinct_years = (
+        bool(num_tokens0)
+        and all(_is_year_header_token(v) for v in num_tokens0)
+        and len(set(num_tokens0)) == len(num_tokens0)
+    )
+    if num_tokens0:
+        if len(num_tokens0) == len(non_empty_types0) and not all_distinct_years:
+            return True
+        if len(r0) >= 4 and (len(num_tokens0) / len(r0)) >= 0.40 and not all_distinct_years:
+            return True
+
+    if not data_rows:
+        return False
+
+    r1 = [c.strip() for c in data_rows[0]]
+    m = min(len(r0), len(r1))
+
+    # NYC EDLevel / repeated key-value prefix: row0[:k] == row1[:k] for k >= 3 (non-empty).
+    if m >= 3:
+        prefix_match = 0
+        for i in range(m):
+            if r0[i] and r0[i] == r1[i]:
+                prefix_match += 1
+            else:
+                break
+        if prefix_match >= 3:
+            return True
+
+    # Repeated literal non-empty cells across >=3 positions alongside aligned numeric data.
+    if m >= 4:
+        types1 = [_classify_cell_type(r1[i]) for i in range(m)]
+        repeated_literals = sum(1 for i in range(m) if r0[i] and r0[i] == r1[i])
+        aligned_nums = sum(
+            1
+            for i in range(m)
+            if types0[i] in ("int", "float", "comma_num", "date") and types1[i] == types0[i]
+        )
+        if repeated_literals >= 3 and (aligned_nums >= 1 or repeated_literals >= (m * 0.5)):
+            return True
+
+    # Census 2-3 column headerless exports (e.g., HI Block Equivalency "150010201001000,2").
+    if 2 <= len(r0) <= 3 and _CENSUS_GEOID_RE.match(r0[0]) and _CENSUS_GEOID_RE.match(r1[0]):
+        return True
+
+    # Type-signature match against rows 1..k (requires >=1 non-year data-typed cell in row 0
+    # matching its actual column's modal body type).
+    has_non_year_data_cell = any(
+        t in _DATA_TYPES_FOR_HEADER_CHECK and not (t == "int" and _is_year_header_token(v))
+        for v, t in zip(r0, types0, strict=True)
+    )
+    if has_non_year_data_cell and m >= 2:
+        sample_body = data_rows[:10]
+        compared = 0
+        matched = 0
+        matched_data_cols = 0
+        for col_idx in range(len(r0)):
+            t0 = types0[col_idx]
+            if t0 == "empty":
+                continue
+            col_types = Counter(
+                _classify_cell_type(dr[col_idx])
+                for dr in sample_body
+                if col_idx < len(dr) and dr[col_idx].strip()
+            )
+            if not col_types:
+                continue
+            modal_t = col_types.most_common(1)[0][0]
+            compared += 1
+            if t0 == modal_t:
+                matched += 1
+                if t0 in _DATA_TYPES_FOR_HEADER_CHECK and not (
+                    t0 == "int" and _is_year_header_token(r0[col_idx])
+                ):
+                    matched_data_cols += 1
+        if compared >= 2 and matched_data_cols >= 1 and (matched / float(compared)) >= 0.80:
+            return True
+
+    return False
+
+
+def _detect_trailing_comma(header_row: Sequence[str], data_rows: Sequence[Sequence[str]]) -> bool:
+    """Detect uniform ``N+1`` data rows (ending in empty field) against ``N`` header fields."""
+    if len(header_row) < 2 or not data_rows:
+        return False
+    if not header_row[-1].strip():
+        return False
+    non_empty_data = [r for r in data_rows if any(c.strip() for c in r)]
+    if not non_empty_data:
+        return False
+    expected_len = len(header_row) + 1
+    matches = sum(1 for r in non_empty_data if len(r) == expected_len and r[-1].strip() == "")
+    return (matches / float(len(non_empty_data))) >= 0.80
+
+
+def probe_csv_dialect_and_header(
+    text: str,
+    *,
+    r2_key: str = "",
+    delimiter: str | None = None,
+) -> CsvDialectProbe:
+    """Probe CSV/TSV/pipe dialect, header presence, multi-section banners, and trailing commas.
+
+    Uses pure-Python CleverCSV pattern×type scoring (``Q = P * max(1e-10, T)``) plus García
+    runner-up margin (``delta = (Q1 - Q2) / Q1 < 0.05`` ambiguity flag).
+    """
+    _ = r2_key
+    sample_head = text[:65_536]
+    all_lines = [ln for ln in sample_head.splitlines() if ln.strip()]
+    if not all_lines:
+        return CsvDialectProbe(
+            delimiter=delimiter if delimiter is not None else ",",
+            header_row_index=0,
+            header_row_span=0,
+            has_header=False,
+            columns=(),
+            vendor_hint="",
+            pattern_score=0.0,
+            type_score=0.0,
+            runner_up_margin=0.0,
+            is_ambiguous=True,
+            is_multi_section=False,
+            has_trailing_comma=False,
+        )
+
+    is_multi_section = any(_ARLO_SECTION_RE.match(ln) for ln in all_lines[:40])
+    scoring_lines = (
+        [ln for ln in all_lines if not _ARLO_SECTION_RE.match(ln)]
+        if is_multi_section
+        else all_lines
+    )
+    if not scoring_lines:
+        return CsvDialectProbe(
+            delimiter=delimiter if delimiter is not None else ",",
+            header_row_index=0,
+            header_row_span=0,
+            has_header=False,
+            columns=(),
+            vendor_hint="multi_section_csv" if is_multi_section else "",
+            pattern_score=0.0,
+            type_score=0.0,
+            runner_up_margin=0.0,
+            is_ambiguous=True,
+            is_multi_section=is_multi_section,
+            has_trailing_comma=False,
+        )
+
+    candidate_delims: tuple[str, ...] = (
+        (delimiter,) if delimiter is not None else _CANDIDATE_DELIMITERS
+    )
+    scored: list[tuple[str, float, float, float, list[list[str]]]] = []
+    for delim in candidate_delims:
+        rows = _parse_sample_rows(scoring_lines, delim, max_rows=30)
+        p_score, t_score, q_score = _clevercsv_scores(rows)
+        scored.append((delim, p_score, t_score, q_score, rows))
+
+    # Deterministic tie-break prefers delimiter order (",", "\t", "|", ";").
+    scored.sort(key=lambda item: item[3], reverse=True)
+    best_delim, best_p, best_t, best_q, parsed_rows = scored[0]
+    if not parsed_rows:
+        return CsvDialectProbe(
+            delimiter=best_delim,
+            header_row_index=0,
+            header_row_span=0,
+            has_header=False,
+            columns=(),
+            vendor_hint="multi_section_csv" if is_multi_section else "",
+            pattern_score=0.0,
+            type_score=0.0,
+            runner_up_margin=0.0,
+            is_ambiguous=True,
+            is_multi_section=is_multi_section,
+            has_trailing_comma=False,
+        )
+    if delimiter is not None:
+        runner_up_margin = 1.0 if best_q > 0.0 else 0.0
+        is_ambiguous = best_q <= 0.0
+    else:
+        second_q = scored[1][3] if len(scored) > 1 else 0.0
+        runner_up_margin = ((best_q - second_q) / best_q) if best_q > 0.0 else 0.0
+        is_ambiguous = best_q <= 0.0 or runner_up_margin < 0.05
+
+    # Map parsed rows back to line indices in all_lines when multi-section banners are present.
+    # Both whitespace-only and all-empty-cell (delimiter-only, e.g. ",,,") lines are excluded
+    # consistently with read_csv_text_strict so header_row_index never desyncs.
+    header_source_rows = parsed_rows[:15]
+    if is_multi_section:
+        non_banner_indices: list[int] = []
+        filtered_line_idx = 0
+        for ln in all_lines:
+            if _ARLO_SECTION_RE.match(ln):
+                filtered_line_idx += 1
+                continue
             try:
-                counts.append(len(next(csv.reader([ln], delimiter=delim))))
+                parsed = next(csv.reader([ln], delimiter=best_delim))
             except csv.Error:
-                counts.append(0)
-        if not counts:
-            continue
-        modal_cnt, freq = Counter(counts).most_common(1)[0]
-        if modal_cnt >= 2:
-            score = freq * 2.0 + min(modal_cnt, 40) * 0.05
-            if score > best_score:
-                best_score = score
-                best_delim = delim
-
-    parsed_rows: list[list[str]] = []
-    for ln in sample_lines[:15]:
-        try:
-            parsed_rows.append(next(csv.reader([ln], delimiter=best_delim)))
-        except csv.Error:
-            parsed_rows.append([])
+                parsed = []
+            if any(c.strip() for c in parsed):
+                non_banner_indices.append(filtered_line_idx)
+                filtered_line_idx += 1
+    else:
+        non_banner_indices = list(range(len(parsed_rows)))
 
     # Detect Dominion 4-row CVR CSV export across rows 2..5 (some exports start CvrNumber on row 3
     # or row 4, e.g., NV Clark/Washoe/Mariposa CA). Guard against Clarity summary CSVs.
-    if len(parsed_rows) >= 4:
-        r1_low = " ".join(c.lower() for c in parsed_rows[1][:12])
-        r0_non_empty = sum(1 for c in parsed_rows[0] if c.strip())
+    if not is_multi_section and len(header_source_rows) >= 4:
+        r1_low = " ".join(c.lower() for c in header_source_rows[1][:12])
+        r0_non_empty = sum(1 for c in header_source_rows[0] if c.strip())
         r1_has_vote_for_eq = "vote for=" in r1_low
         r1_has_numeric = sum(
-            1 for c in parsed_rows[1][:12] if re.fullmatch(r"[\d,]+(\.\d+)?", c.strip())
+            1 for c in header_source_rows[1][:12] if re.fullmatch(r"[\d,]+(\.\d+)?", c.strip())
         )
         cvr_meta_row_idx = next(
             (
                 idx
-                for idx in range(2, min(6, len(parsed_rows)))
+                for idx in range(2, min(6, len(header_source_rows)))
                 if any(
-                    tok in " ".join(c.lower() for c in parsed_rows[idx][:12])
+                    tok in " ".join(c.lower() for c in header_source_rows[idx][:12])
                     for tok in ("cast vote record", "cvrnumber", "tabulatornum", "imprintedid")
                 )
             ),
@@ -311,31 +825,84 @@ def sniff_csv_header_and_dialect(
             cvr_meta_row_idx is not None and r0_non_empty <= 5 and r1_has_numeric <= 1
         ):
             meta_row = (
-                parsed_rows[cvr_meta_row_idx] if cvr_meta_row_idx is not None else parsed_rows[4]
+                header_source_rows[cvr_meta_row_idx]
+                if cvr_meta_row_idx is not None
+                else header_source_rows[4]
             )
             r4_cols = [c.strip() for c in meta_row if c.strip()][:8]
-            cols = [c.strip() for c in parsed_rows[1] if c.strip()][:64]
+            cols = [c.strip() for c in header_source_rows[1] if c.strip()][:64]
             if not cols:
                 cols = r4_cols
-            return (best_delim, 0, max(cvr_meta_row_idx or 4, 3), cols, "dominion_csv_4row")
+            return CsvDialectProbe(
+                delimiter=best_delim,
+                header_row_index=0,
+                header_row_span=max(cvr_meta_row_idx or 4, 3),
+                has_header=True,
+                columns=tuple(cols),
+                vendor_hint="dominion_csv_4row",
+                pattern_score=best_p,
+                type_score=best_t,
+                runner_up_margin=runner_up_margin,
+                is_ambiguous=is_ambiguous,
+                is_multi_section=False,
+                has_trailing_comma=False,
+            )
 
-    # Otherwise pick the best-scoring header row in lines 0..11.
-    best_idx = 0
+    # First check whether row 0 itself is unambiguously headerless data (RC1).
+    # Skip narrow 1-cell date/numeric banners above wider tables so they fall through
+    # to header selection instead of locking expected_width=1.
+    modal_len = Counter(len(r) for r in parsed_rows if r).most_common(1)[0][0] if parsed_rows else 0
+    if parsed_rows and not is_multi_section and (modal_len < 2 or len(parsed_rows[0]) >= modal_len):
+        row0 = parsed_rows[0]
+        body_rows = parsed_rows[1:]
+        if _detect_headerless_row0(row0, body_rows):
+            width = max((len(r) for r in parsed_rows if r), default=len(row0))
+            synth_cols = tuple(f"col_{i}" for i in range(width))
+            return CsvDialectProbe(
+                delimiter=best_delim,
+                header_row_index=0,
+                header_row_span=0,
+                has_header=False,
+                columns=synth_cols,
+                vendor_hint="",
+                pattern_score=best_p,
+                type_score=best_t,
+                runner_up_margin=runner_up_margin,
+                is_ambiguous=is_ambiguous,
+                is_multi_section=False,
+                has_trailing_comma=False,
+            )
+
+    # Otherwise pick the best-scoring header row in lines 0..11 (for multi-section, skip banners).
+    best_rel_idx = 0
     best_hdr_score = -999.0
-    for idx, row in enumerate(parsed_rows[:12]):
+    for idx, row in enumerate(header_source_rows[:12]):
         sc = _row_looks_header(row)
         # Mild preference for earlier rows on ties.
         sc -= idx * 0.02
         if sc > best_hdr_score:
             best_hdr_score = sc
-            best_idx = idx
+            best_rel_idx = idx
 
-    cols = [c.strip() for c in parsed_rows[best_idx] if c.strip()]
+    best_abs_idx = (
+        non_banner_indices[best_rel_idx] if best_rel_idx < len(non_banner_indices) else best_rel_idx
+    )
+    hdr_row = header_source_rows[best_rel_idx]
+    body_after_hdr = parsed_rows[best_rel_idx + 1 :]
+    has_trailing_comma = _detect_trailing_comma(hdr_row, body_after_hdr)
+
+    cols = [c.strip() for c in hdr_row if c.strip()]
     joined_low = " ".join(c.lower() for c in cols[:15])
     vendor = ""
-    if (
+    if is_multi_section:
+        vendor = "multi_section_csv"
+    elif (
         all(tok in joined_low for tok in ("cast vote record", "precinct"))
         and "ballot style" in joined_low
+    ) or (
+        len(cols) >= 2
+        and cols[0].lower() == "cast vote record"
+        and not any(tok in joined_low for tok in ("tabulator", "batch"))
     ):
         vendor = "ess_cvr_csv"
     elif "cast vote record" in joined_low and any(
@@ -347,7 +914,38 @@ def sniff_csv_header_and_dialect(
     elif _SUBTOTAL_RE.match(cols[0]) if cols else False:
         vendor = "subtotal_preamble"
 
-    return (best_delim, best_idx, 1, cols, vendor)
+    return CsvDialectProbe(
+        delimiter=best_delim,
+        header_row_index=best_abs_idx,
+        header_row_span=1,
+        has_header=True,
+        columns=tuple(cols),
+        vendor_hint=vendor,
+        pattern_score=best_p,
+        type_score=best_t,
+        runner_up_margin=runner_up_margin,
+        is_ambiguous=is_ambiguous,
+        is_multi_section=is_multi_section,
+        has_trailing_comma=has_trailing_comma,
+    )
+
+
+def sniff_csv_header_and_dialect(
+    text: str,
+) -> tuple[str, int, int, list[str], str]:
+    """Detect delimiter, header row index, header span (0, 1, or 4), columns, and vendor hint.
+
+    Legacy 5-tuple wrapper over :func:`probe_csv_dialect_and_header`. Returns
+    ``(delimiter, header_row_index, header_row_span, columns, vendor_hint)``.
+    """
+    probe = probe_csv_dialect_and_header(text)
+    return (
+        probe.delimiter,
+        probe.header_row_index,
+        probe.header_row_span,
+        list(probe.columns),
+        probe.vendor_hint,
+    )
 
 
 def _sniff_json(text: str) -> tuple[list[str], str]:
@@ -402,9 +1000,13 @@ def _infer_json_vendor(keys_low: str) -> str:
 def _sniff_xml(text: str) -> tuple[list[str], str]:
     m = _XML_ROOT_RE.search(text.lstrip("\ufeff \t\r\n")[:2048].replace("<?xml", "   "))
     root = m.group(1) if m else ""
-    rl = root.lower()
+    rl = root.lower().rsplit(":", 1)[-1]
     if rl == "electionresult":
         return ([root], "clarity_xml")
+    if rl == "kml":
+        return ([root], "kml")
+    if rl == "newdataset":
+        return ([root], "dotnet_dataset_xml")
     if "castvoterecord" in rl or rl in ("cvr", "batch", "hartcvr"):
         return ([root], "hart_verity_xml")
     return ([root] if root else [], "")
@@ -415,6 +1017,9 @@ def _detect_encoding_bytes(data: bytes) -> tuple[str, bool]:
         return ("utf-8-sig", True)
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return ("utf-16", True)
+    bomless_utf16 = detect_bomless_utf16(data)
+    if bomless_utf16 is not None:
+        return (bomless_utf16, False)
     try:
         data.decode("utf-8")
         return ("utf-8", False)
@@ -426,10 +1031,18 @@ def _known_quarantine_reason(
     r2_key: str,
     extra_quarantine_keys: Mapping[str, str] | None = None,
 ) -> str:
-    if r2_key in KNOWN_MISLABELED_MIRROR_KEYS:
-        return KNOWN_MISLABELED_MIRROR_KEYS[r2_key][0]
-    if r2_key in KNOWN_MANUAL_REVIEW_GATES:
-        return KNOWN_MANUAL_REVIEW_GATES[r2_key][0]
+    q_entry, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
+    if remap_dir is not None:
+        if extra_quarantine_keys and r2_key in extra_quarantine_keys:
+            ext_q = str(extra_quarantine_keys[r2_key])
+            if any(
+                tok in ext_q.lower()
+                for tok in ("pii", "ocr", "probe_error", "empty_or_corrupt", "encrypted_archive")
+            ):
+                return ext_q
+        return ""
+    if q_entry is not None:
+        return q_entry[0]
     if extra_quarantine_keys and r2_key in extra_quarantine_keys:
         return str(extra_quarantine_keys[r2_key])
     return ""
@@ -477,12 +1090,35 @@ def probe_bytes_sample(
         text = inspect_bytes.decode(encoding, errors="replace")
         delim, hdr_idx, hdr_span, cols, vendor = sniff_csv_header_and_dialect(text)
         preview = " | ".join(text.splitlines()[:2])[:240]
+    elif detected_fmt == "gpkg":
+        vendor = "geopackage"
+        preview = "geopackage"
+    elif detected_fmt == "kml":
+        encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
+        text = inspect_bytes.decode(encoding, errors="replace")
+        cols, vendor = _sniff_xml(text)
+        vendor = vendor or "kml"
+        if not cols:
+            cols = ["kml"]
+        preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
+    elif detected_fmt == "sqlite":
+        vendor = "sqlite_structured"
+        preview = "sqlite"
+    elif detected_fmt == "stata_dta":
+        vendor = "stata_dta"
+        preview = "stata_dta"
     elif detected_fmt in ("json", "geojson"):
         encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
         text = inspect_bytes.decode(encoding, errors="replace")
         cols, vendor = _sniff_json(text)
-        if not vendor and "az_cdn" in r2_key.lower():
-            vendor = "az_cdn_json"
+        low_key = r2_key.lower()
+        if not vendor:
+            if "az_cdn" in low_key:
+                vendor = "az_cdn_json"
+            elif any(tok in low_key for tok in ("ar_tally_enr/", "mo_tally_enr/")):
+                vendor = "tally_enr_json"
+            elif "vt_electionresults/" in low_key:
+                vendor = "vt_electionresults_json"
         if vendor == "geojson":
             detected_fmt = "geojson"
         preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
@@ -490,11 +1126,13 @@ def probe_bytes_sample(
         encoding, has_bom = _detect_encoding_bytes(inspect_bytes)
         text = inspect_bytes.decode(encoding, errors="replace")
         cols, vendor = _sniff_xml(text)
+        if not vendor and "fvap_evag" in r2_key.lower():
+            vendor = "fvap_evag_xml"
         preview = text.lstrip("\ufeff \t\r\n")[:240].replace("\n", " ")
     elif detected_fmt == "zip":
         low_key = r2_key.lower()
         try:
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            with zipfile.ZipFile(io.BytesIO(inspect_bytes)) as zf:
                 names = zf.namelist()
                 pii_mem = detect_pii_zip_members(names)
                 if pii_mem and not quarantine:
@@ -518,13 +1156,22 @@ def probe_bytes_sample(
                             vendor = "clarity_summary_csv"
                         break
         except zipfile.BadZipFile:
-            preview = "zip_prefix_only"
-            if "detailxml" in low_key:
+            lfh_names = _extract_zip_lfh_filenames(inspect_bytes)
+            if lfh_names:
+                pii_mem = detect_pii_zip_members(lfh_names)
+                if pii_mem and not quarantine:
+                    quarantine = f"PII_REVIEW_REQUIRED:{','.join(pii_mem[:3])}"
+                preview = f"zip_prefix_only({len(lfh_names)}+): " + ", ".join(lfh_names[:5])[:200]
+            else:
+                preview = "zip_prefix_only"
+            if "detailxml" in low_key or any(n.lower().endswith("detail.xml") for n in lfh_names):
                 vendor = "clarity_xml"
                 cols = ["ElectionResult"]
             elif "clarity" in low_key and "summary" in low_key:
                 vendor = "clarity_summary_csv"
-            elif "clarity" in low_key and ("detailtxt" in low_key or "detailxls" in low_key):
+            elif ("clarity" in low_key and ("detailtxt" in low_key or "detailxls" in low_key)) or (
+                any(n.lower().endswith(("detail.txt", "detail.xls")) for n in lfh_names)
+            ):
                 vendor = "clarity_detail_zip"
     elif detected_fmt == "pdf":
         preview = "pdf"
@@ -548,16 +1195,27 @@ def probe_bytes_sample(
 
     pii_cols = detect_pii_columns(cols, entity_grain="voter_aggregate")
     sig = canonical_header_sig(cols)
+    cols_json = json.dumps([sanitize_preview_text(c) for c in cols])
+    pii_cols_json = json.dumps(pii_cols)
+    _, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
 
     route_input: dict[str, object] = {
         "r2_key": r2_key,
+        "source_group": source_group,
         "detected_format": detected_fmt,
         "license_class": license_class,
         "quarantine_reason": quarantine,
         "vendor_hint": vendor,
         "header_row_span": hdr_span,
-        "has_pii_columns": bool(pii_cols),
+        "columns_json": cols_json,
+        "pii_columns_json": pii_cols_json,
+        "remap_active": remap_dir is not None,
+        "remap_route": (remap_dir.remap_route or "") if remap_dir is not None else "",
     }
+    if should_suppress_remap_route(route_input):
+        route_input["remap_route"] = ""
+    pii_ok, _ = check_catalog_record_pii_gate(route_input)
+    route_input["has_pii_columns"] = not pii_ok
     route = route_probe_record(route_input)
 
     return ProbeResult(
@@ -577,10 +1235,10 @@ def probe_bytes_sample(
         header_row_span=hdr_span,
         col_count=len(cols),
         header_sig=sig,
-        columns_json=json.dumps([sanitize_preview_text(c) for c in cols]),
+        columns_json=cols_json,
         vendor_hint=vendor,
         quarantine_reason=sanitize_preview_text(quarantine),
-        pii_columns_json=json.dumps(pii_cols),
+        pii_columns_json=pii_cols_json,
         route=route,
         source_trust=trust,
         sample_preview=sanitize_preview_text(preview),
@@ -646,7 +1304,7 @@ def probe_manifest_entries(
             except json.JSONDecodeError:
                 continue
             ck = (str(obj.get("r2_key") or ""), str(obj.get("sha256") or ""))
-            if ck[0] and obj.get("detected_format") != "probe_error":
+            if ck[0] and obj.get("detected_format") not in ("probe_error", "skipped"):
                 cached_by_key_sha[ck] = obj
 
     to_fetch: list[tuple[int, str, str, str, str, str, int, int]] = []
@@ -660,12 +1318,14 @@ def probe_manifest_entries(
         s_bytes = int(entry.get("bytes") or 0)
         r_bytes = int(entry.get("raw_bytes") or s_bytes)
         is_chunked = bool(entry.get("chunked_manifest"))
+        _, remap_dir = lookup_mirror_quarantine_or_remap(r2_key)
         q_reason = _known_quarantine_reason(r2_key, extra_quarantine_keys)
 
         # Cheap metadata-only skip check BEFORE fetching any bytes!
         pre_route = route_probe_record(
             {
                 "r2_key": r2_key,
+                "source_group": s_group,
                 "detected_format": "parquet" if r2_key.lower().endswith(".parquet") else "",
                 "license_class": lic,
                 "quarantine_reason": q_reason,
@@ -673,6 +1333,7 @@ def probe_manifest_entries(
                 "header_row_span": 1,
                 "has_pii_columns": False,
                 "chunked_manifest": is_chunked,
+                "remap_active": remap_dir is not None,
             },
             specs=specs,
         )
@@ -828,7 +1489,7 @@ def probe_manifest_entries(
         unmapped_clusters: Counter[tuple[str, str, str]] = Counter()
         for r in rows:
             if r["route"] == "unmapped" or not r["vendor_hint"]:
-                if r["route"] in ("tabular", "json_enr", "excel", "unmapped"):
+                if r["route"] in ("tabular", "json_enr", "json_tabular", "excel", "unmapped"):
                     unmapped_clusters[(r["route"], r["detected_format"], r["header_sig"])] += 1
         payload = {
             "total_probed": len(rows),

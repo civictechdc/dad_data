@@ -89,10 +89,10 @@ export const RATES: Record<RateKey, RateSpec> = {
 export const isChecked = (key: RateKey, year: number): boolean => RATES[key].checked?.(year) ?? true;
 export const isRateKey = (key: string): key is RateKey => key in RATES;
 
-/** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in. */
+/** Why there is no rate. Each has its own wording, so a page never says "not reported" about a number an office sent in, and never conflates "does not apply" (-88) with "not available" (-99) or zero. */
 export type Missing =
   | 'not_reported'
-  /** Statutorily or structurally inapplicable (EAVS -88, no-registration ND, or prohibited drop boxes). */
+  /** Statutorily or structurally inapplicable (EAVS -88, no-registration ND, prohibited drop boxes, or Election Day items in an all-mail state without separate counts). */
   | 'not_applicable'
   /** Reported as EAVS -99 ("not available"), kept distinct from zero and from "does not apply". */
   | 'not_available'
@@ -142,10 +142,6 @@ export interface Office extends OfficeCounts {
   countyFips: string | null;
   /** True for a row that covers the whole state, such as Alaska's one report. */
   statewide: boolean;
-  /** Counts that do not apply by statute or EAVS -88 ("does not apply"), never collapsed to zero or "no answer". */
-  notApplicable?: ReadonlySet<Count>;
-  /** Counts marked EAVS -99 ("not available"), distinct from blank or "does not apply". */
-  notAvailable?: ReadonlySet<Count>;
   /** Numbers that are wrong for this office. */
   held: ReadonlySet<HeldCount>;
   /** Of those, the numbers that are wrong for the state too. The rest only sit on another office's row. */
@@ -156,10 +152,29 @@ export interface Office extends OfficeCounts {
   replaced: OfficialCounts;
   /** Rates that the published answer tables reject for a reason that these counts alone don't show. */
   rejected: Set<RateKey>;
+  /** Counts that do not apply by statute or EAVS -88 ("does not apply"), kept distinct from -99 ("not available") and genuine 0. */
+  notApplicable?: Set<Count>;
+  /** Counts marked EAVS -99 ("not available"), kept distinct from -88 ("does not apply") and blanks. */
+  notAvailable?: Set<Count>;
   /** Where the file has a 0 that can't be an answer. The count itself is null. */
   zeros: ReadonlySet<Count>;
   /** Voters, for weighing offices against each other. */
   size: number;
+}
+
+/** Reads explicit -88 ("does not apply") and -99 ("not available") sentinel codes from a raw survey row before cleanNumeric nulls them. */
+export function readOfficeSentinels(row: Record<string, unknown>): {
+  notApplicable: Set<Count>;
+  notAvailable: Set<Count>;
+} {
+  const notApplicable = new Set<Count>();
+  const notAvailable = new Set<Count>();
+  for (const [name, column] of Object.entries(OFFICE_COLUMNS)) {
+    const kind = classifyEavsSentinel(row[column]);
+    if (kind === 'not_applicable') notApplicable.add(name as Count);
+    else if (kind === 'not_available') notAvailable.add(name as Count);
+  }
+  return { notApplicable, notAvailable };
 }
 
 /** No office has zero voters or zero ballots. */

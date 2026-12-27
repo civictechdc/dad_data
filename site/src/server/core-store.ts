@@ -128,8 +128,8 @@ export const MEASURE_SPECS: Record<string, MeasureSpec> = {
     shortLabel: 'Wait at the polls',
     unit: 'minutes',
     topicSlug: 'polling-places',
-    description: `Average wait to vote in person, from a national voter survey. Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state.`,
-    formula: `Weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state`,
+    description: `Direct weighted average wait to vote in person from a national survey of about 200 voters per state (not a modeled estimate). Where fewer than ${MIN_WAIT_ANSWERS} people in a county answered, we show the average for the whole state.`,
+    formula: `Direct weighted SPAE mean for the county (n ≥ ${MIN_WAIT_ANSWERS}), else for the state (no MRP model)`,
     eavsItems: 'SPAE question 12',
     source: 'Survey of the Performance of American Elections (MIT)',
     nounPlural: 'in-person voters',
@@ -689,6 +689,7 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
       const rep = cleanNumeric(row?.reported_of_applicable_share, { maxRate: 1 }) ?? 0;
       const na = cleanNumeric(row?.not_available_of_applicable_share, { maxRate: 1 }) ?? 0;
       const blank = cleanNumeric(row?.blank_and_anomaly_of_applicable_share, { maxRate: 1 }) ?? 0;
+      const nappl = cleanNumeric(row?.not_applicable_share, { maxRate: 1 }) ?? 0;
       return {
         stateAbbr: st.abbr,
         stateName: st.name,
@@ -696,6 +697,7 @@ export function buildStateReportingSummary(store: CoreStore, year: number) {
         reportedPct: Math.round(rep * 1000) / 10,
         notAvailablePct: Math.round(na * 1000) / 10,
         blankPct: Math.round(blank * 1000) / 10,
+        notApplicablePct: Math.round(nappl * 1000) / 10,
         tier: str(row?.completeness_tier) || 'unscored',
         jurisdictions: cleanNumeric(row?.jurisdictions) ?? 0,
       };
@@ -729,7 +731,12 @@ function whyNoWorkerRate(r: Pick<CountyYearRecord, 'pworkerStatutoryFloorFlag' |
   if (r.pworkerStatutoryFloorFlag) return 'worked_out';
   const held = r.heldBack?.counts ?? [];
   // A mistake in the voters isn't why there is no rate where nobody filed the poll workers.
-  const spoiled = held.includes('poll_workers') || (r.pollWorkersMissing !== null && VOTERS_IN_PERSON.some((count) => held.includes(count)));
+  const spoiled =
+    held.includes('poll_workers') ||
+    (r.pollWorkersMissing !== null &&
+      r.pollWorkersMissing !== 'not_applicable' &&
+      r.pollWorkersMissing !== 'not_available' &&
+      VOTERS_IN_PERSON.some((count) => held.includes(count)));
   return spoiled ? 'inconsistent' : (r.pollWorkersMissing ?? 'not_reported');
 }
 
@@ -768,7 +775,11 @@ function middleOf(places: Array<{ metric: Metric; size: number }>): Metric {
     return noMetric(mainReason(without));
   }
   const voters = (list: typeof places) => list.reduce((sum, p) => sum + p.size, 0);
-  const all = voters(places);
+  // Places where the item does not apply (-88) or has none to count do not reduce state coverage.
+  const applicable = places.filter(
+    (p) => p.metric.value !== null || (p.metric.missing !== 'not_applicable' && p.metric.missing !== 'none_to_count'),
+  );
+  const all = voters(applicable);
   const coverage = all > 0 ? voters(known) / all : 1;
   return coverage < MIN_COVERAGE ? noMetric('few_offices', coverage) : { ...one(computeQuantiles(known.map((p) => p.metric.value))!.median), coverage };
 }

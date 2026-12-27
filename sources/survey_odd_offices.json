@@ -7,7 +7,7 @@
   "status": "active",
   "description": {
     "purpose": "Each number that contradicts another number of the same office, such as 57,491 polling places for 59,353 voters, or no removed voters next to 1,424 that had died. It also lists totals that are only a little below one of their parts.",
-    "limitations": "Leaves out numbers that `survey_corrections` already marks as wrong. Where a quarter of a state's offices are near 0, it takes that for the state's way of counting."
+    "limitations": "Leaves out numbers that `survey_corrections` already marks as wrong. Where a quarter of a state's offices are near 0, it takes that for the state's way of counting. In the newest planted-error recall check (2026-12-26, answers/assets/check_tests.csv), the survey checks caught 39 of 50 (78%) planted mistakes; passing checks are necessary but not exhaustive."
   },
   "authoritativeDefinitions": [
     {

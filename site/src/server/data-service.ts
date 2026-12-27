@@ -377,6 +377,7 @@ export const PARQUET_TABLE_COLUMNS = {
     'reported_of_applicable_share',
     'not_available_of_applicable_share',
     'blank_and_anomaly_of_applicable_share',
+    'not_applicable_share',
     'completeness_tier',
   ],
   'transparency-scorecard-jurisdiction': [
@@ -548,6 +549,7 @@ export function readOffices(
     const surveyRow = `${year}|${stateAbbr}|${str(r.FIPSCode) || 'NA'}|${name}`;
     const survey = readCounts(r);
     const notApplicable = new Set<Count>(survey.notApplicable ?? []);
+    const notAvailable = new Set<Count>(survey.notAvailable ?? []);
     const law = lawPanelByStateYear?.get(`${year}:${stateAbbr}`);
     if (law?.tpm_same_day_registration === 'no_registration' || (!law && stateAbbr === 'ND')) {
       notApplicable.add('registered');
@@ -563,8 +565,6 @@ export function readOffices(
     const counts = { ...survey, ...(official.ballots && { ballots: official.ballots }), ...(official.mail_rejected !== undefined && { mailRejected: official.mail_rejected }) };
     const office: Office = {
       ...counts,
-      notApplicable,
-      notAvailable: survey.notAvailable,
       year,
       stateAbbr,
       code,
@@ -579,6 +579,8 @@ export function readOffices(
         ...(official.mail_rejected !== undefined && survey.mailRejected != null && { mail_rejected: survey.mailRejected }),
       },
       rejected: new Set(),
+      notApplicable,
+      notAvailable,
       size: counts.registered ?? counts.ballots ?? 0,
     };
     // Offices without a code of their own have their county's in `code`, so those go by name.
@@ -1275,11 +1277,56 @@ export function buildCoreStoreFromTables(inputs: CoreStoreTableInputs): CoreStor
     for (const key of Object.keys(rates) as RateKey[]) if ((office[RATES[key].whole] ?? 0) < MIN_TOWN_BASE) delete rates[key];
     rejectWithTables(office, rates);
   });
+  // Mark Election Day items as not_applicable (-88 equivalent) strictly for all-mail states
+  // where every county has lif_all_mail_voting_flag = true AND zero offices report any
+  // Election Day turnout value (so OR/WA are distinct from HI, which reports genuine 0s).
+  // Never overwrite an explicit -99 (not_available) sentinel.
+  const countiesByStateYear = new Map<string, CountyYearRecord[]>();
+  for (const c of countyYearMap.values()) push(countiesByStateYear, `${c.year}:${c.stateAbbr}`, c);
+  for (const [syKey, stateOffices] of officesByStateYear) {
+    const stateCounties = countiesByStateYear.get(syKey) ?? [];
+    if (
+      stateCounties.length > 0 &&
+      stateCounties.every((c) => c.lifAllMail === true) &&
+      stateOffices.every((o) => o.electionDay == null)
+    ) {
+      for (const o of stateOffices) {
+        if (o.electionDay == null && !o.notAvailable?.has('electionDay')) {
+          o.notApplicable ??= new Set();
+          o.notApplicable.add('electionDay');
+        }
+        if (o.pollWorkers == null && !o.notAvailable?.has('pollWorkers')) {
+          o.notApplicable ??= new Set();
+          o.notApplicable.add('pollWorkers');
+        }
+      }
+    }
+  }
   for (const [key, inCounty] of officesByCounty) {
     // A rate that the tables leave out for a county is left out for its offices. Where several towns report, each has its own row.
     if (inCounty.length === 1 || !MUNICIPALITY_EAVS_STATES.has(inCounty[0]!.stateAbbr)) for (const o of inCounty) rejectWithTables(o, tableRates.get(key));
     const rec = countyYearMap.get(key);
-    if (rec) for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
+    if (rec) {
+      for (const rate of Object.keys(RATES) as RateKey[]) rec.rates[rate] = addUp(inCounty, rate);
+      if (
+        rec.votersPerPollworker === null &&
+        inCounty.length > 0 &&
+        inCounty.every(
+          (o) =>
+            !o.notAvailable?.has('pollWorkers') &&
+            ((o.pollWorkers == null && (o.notApplicable?.has('pollWorkers') || o.notApplicable?.has('electionDay'))) ||
+              (o.electionDay == null && o.earlyVoting == null && o.notApplicable?.has('electionDay'))),
+        )
+      ) {
+        rec.pollWorkersMissing = 'not_applicable';
+      } else if (
+        rec.votersPerPollworker === null &&
+        inCounty.length > 0 &&
+        inCounty.every((o) => o.pollWorkers == null && o.notAvailable?.has('pollWorkers'))
+      ) {
+        rec.pollWorkersMissing = 'not_available';
+      }
+    }
   }
 
   const countiesByYear = new Map<number, CountyYearRecord[]>();
@@ -1907,8 +1954,21 @@ const ballotSource = ({ numerator }: Metric, surveyTotal: number | null): string
   numerator && numerator !== surveyTotal ? `This uses the UF Election Lab's count of ballots, ${numerator.toLocaleString('en-US')}${surveyTotal ? `, and not the survey's total above, ${surveyTotal.toLocaleString('en-US')}` : ''}.` : '';
 
 /** One line of a place's list of measures: the number, how it compares, and why it is missing or partial. */
-function measureLine(store: CoreStore, key: string, year: number, metric: Metric, cmp: PeerComparison, level: keyof typeof TYPICAL, place: string, held?: HeldBackNumbers | null, more = ''): StateMeasureCompare {
+function measureLine(
+  store: CoreStore,
+  key: string,
+  year: number,
+  metric: Metric,
+  cmp: PeerComparison,
+  level: keyof typeof TYPICAL,
+  place: string,
+  held?: HeldBackNumbers | null,
+  more = '',
+  countyRollupCompletenessTier?: string | null,
+): StateMeasureCompare {
   const spec = MEASURE_SPECS[key]!;
+  const partialCoverage = metric.value !== null && metric.coverage < MIN_FULL_COVERAGE ? metric.coverage : null;
+  const coverageNote = partialNote(metric, place);
   return {
     key,
     topicSlug: spec.topicSlug,
@@ -1924,8 +1984,11 @@ function measureLine(store: CoreStore, key: string, year: number, metric: Metric
         ? metric.missing === 'not_reported' && !getAvailableYearsForMeasure(store, key).includes(year)
           ? `We have no number from any state for ${year}.`
           : whyMissing(metric.missing ?? 'not_reported', key, year, place, metric.missing === 'incomplete' ? metric.filed?.toLocaleString('en-US') : filedBehind(key, held)).sentence
-        : [describeMeasure(spec, metric.value, cmp, level), partialNote(metric, place), more].filter(Boolean).join(' '),
+        : [describeMeasure(spec, metric.value, cmp, level), coverageNote, more].filter(Boolean).join(' '),
     wilsonCI: spec.unit === 'percent' ? wilsonInterval(metric.numerator, metric.denominator) : null,
+    partialCoverage,
+    coverageNote,
+    ...(countyRollupCompletenessTier !== undefined ? { countyRollupCompletenessTier } : {}),
   };
 }
 
@@ -2027,16 +2090,21 @@ export async function getStateDetail(
   // County grid for the chosen measure. Each county is compared with similar counties in every state.
   const stateErrata = store.errataByState.get(abbr) ?? [];
   const gridRows = stateCounties.map((c) => ({ c, cmp: compareWithSimilar(store, c, measureKey) }));
-  const countyGrid: CountyGridTile[] = gridRows.map(({ c, cmp }) => ({
-    fips: c.fips,
-    countyName: c.countyName,
-    ...comparedNumber(measureKey, year, getMetricFromCounty(c, measureKey), cmp),
-    registeredVoters: c.registTot,
-    reportingPct: c.reportingPct,
-    hasErrata:
-      isMaterialPartialCounty(c) ||
-      stateErrata.some((e) => erratumAppliesTo(e, { ...c, measureKey })),
-  }));
+  const countyGrid: CountyGridTile[] = gridRows.map(({ c, cmp }) => {
+    const m = getMetricFromCounty(c, measureKey);
+    return {
+      fips: c.fips,
+      countyName: c.countyName,
+      ...comparedNumber(measureKey, year, m, cmp),
+      registeredVoters: c.registTot,
+      reportingPct: c.reportingPct,
+      hasErrata:
+        isMaterialPartialCounty(c) ||
+        stateErrata.some((e) => erratumAppliesTo(e, { ...c, measureKey })),
+      partialCoverage: m.value !== null && m.coverage < MIN_FULL_COVERAGE ? m.coverage : null,
+      coverageNote: partialNote(m, c.countyName),
+    };
+  });
   const furthestCounties = gridRows
     .map((row, idx) => ({ tile: countyGrid[idx]!, distance: Math.abs(row.cmp.zScore ?? 0) }))
     .filter((x) => x.tile.status === 'higher' || x.tile.status === 'lower')
@@ -2305,7 +2373,7 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
 
   const unusual = await unusualInCounty(store, rec);
   const { measures, doubtful } = tellUnusual(measureKeys.map((mk) => {
-    const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack);
+    const line = measureLine(store, mk, rec.year, getMetricFromCounty(rec, mk), compareWithSimilar(store, rec, mk), 'county', rec.countyName, rec.heldBack, '', rec.countyRollupCompletenessTier);
     if (line.value === null && statewideEavsOnly) return { ...line, plainSentence: `${st?.name ?? rec.stateAbbr} reports this as a whole, not area by area.` };
     if (mk === 'wait_minutes' && line.value !== null) return { ...line, plainSentence: `${line.plainSentence} ${waitSource(store.waitsByFips.get(fips))}.` };
     return line;
@@ -2395,6 +2463,15 @@ export async function getCountyDetail(fipsParam: string, yearParam?: number): Pr
     const share = rec.droppedMuniVoterShare !== null ? ` (${(rec.droppedMuniVoterShare * 100).toFixed(1)}% of registered voters statewide in ${st?.name ?? rec.stateAbbr})` : '';
     unknowns.push(
       `County totals here leave out offices that the survey doesn't place in one county${share}.${listed ? ' Chart and compare lists each of them under Cities and towns.' : ''}`,
+    );
+  } else if (rec.isPartial && rec.countyRollupCompletenessTier === 'partial_intra_county') {
+    unknowns.push(
+      `All local offices inside ${rec.countyName} are included, though some skipped individual survey questions. That is different from counties missing whole towns.`,
+    );
+  }
+  if (fips === '32003') {
+    unknowns.push(
+      'Clark County’s official public 2026 ballot-record file uses the word “Confidential” in its file name. It is a public release posted by the county, not a leaked file; small counts are replaced with a star (*) to protect ballot secrecy.',
     );
   }
   if (rec.isPartial && rec.stateAbbr === 'WI' && rec.isStatisticalCountyRollup) {
@@ -2781,6 +2858,8 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         reportingPct: repPct,
         measureCoverage: mv.coverage,
         hasErrata,
+        partialCoverage: mv.value !== null && mv.coverage < MIN_FULL_COVERAGE ? mv.coverage : null,
+        coverageNote: partialNote(mv, st.name),
       });
     }
   } else if (level === 'town') {
@@ -2848,6 +2927,8 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         reportingPct: v.reportingPct ?? null,
         measureCoverage: mv.coverage,
         hasErrata,
+        partialCoverage: mv.value !== null && mv.coverage < MIN_FULL_COVERAGE ? mv.coverage : null,
+        coverageNote: partialNote(mv, v.jurisdictionName),
         isStatisticalCountyRollup: false,
         isMultiCountyVcu: v.isMultiCountyVcu,
         vcuAdminGrain: v.vcuAdminGrain,
@@ -2897,6 +2978,9 @@ function queryExploreRows(store: CoreStore, params: ExploreQueryParams) {
         reportingPct: c.reportingPct,
         measureCoverage: mv.coverage,
         hasErrata,
+        partialCoverage: mv.value !== null && mv.coverage < MIN_FULL_COVERAGE ? mv.coverage : null,
+        coverageNote: partialNote(mv, c.countyName),
+        countyRollupCompletenessTier: c.countyRollupCompletenessTier,
         isStatisticalCountyRollup: c.isStatisticalCountyRollup,
         vcuAdminGrain: c.geoReportingGrain,
       });
@@ -2991,6 +3075,7 @@ export async function getExploreData(params: ExploreQueryParams): Promise<Explor
     y: r.value as number,
     status: r.status,
     size: r.registeredVoters ?? 10_000,
+    partialCoverage: r.partialCoverage ?? null,
   }));
 
   const pageSize = Math.min(200, Math.max(10, params.pageSize ?? 50));

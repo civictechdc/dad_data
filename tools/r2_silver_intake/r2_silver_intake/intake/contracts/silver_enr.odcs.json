@@ -2,7 +2,7 @@
   "apiVersion": "v3.2.0",
   "kind": "DataContract",
   "id": "urn:eavs-clc:odcs:silver_enr",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Silver Canonical Election Night Reporting (ENR)",
   "status": "active",
   "domain": "election-administration",
@@ -244,6 +244,40 @@
           "physicalType": "Boolean",
           "required": false,
           "description": "True when the row originates from a vendor virtual precinct group."
+        },
+        {
+          "name": "jurisdiction_level",
+          "logicalType": "string",
+          "physicalType": "Utf8",
+          "required": true,
+          "logicalTypeOptions": {
+            "minLength": 1
+          },
+          "enum": [
+            {
+              "value": "statewide"
+            },
+            {
+              "value": "county"
+            },
+            {
+              "value": "local"
+            },
+            {
+              "value": "precinct"
+            },
+            {
+              "value": "unknown"
+            }
+          ],
+          "description": "Geographic reporting level (statewide, county, local, precinct, or unknown)."
+        },
+        {
+          "name": "is_summary",
+          "logicalType": "boolean",
+          "physicalType": "Boolean",
+          "required": true,
+          "description": "True only when the row represents a statewide/parent rollup overlapping subordinate jurisdiction rows."
         }
       ],
       "quality": [
@@ -255,10 +289,45 @@
           "mustBe": 0
         },
         {
+          "id": "enr-jurisdiction-level-and-summary-not-null",
+          "type": "sql",
+          "description": "jurisdiction_level and is_summary must be non-null (and jurisdiction_level non-empty) on every row.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE is_summary IS NULL OR jurisdiction_level IS NULL OR trim(jurisdiction_level) = ''",
+          "mustBe": 0
+        },
+        {
           "id": "enr-vote-type-conservation",
           "type": "sql",
           "description": "Sum of ballot-mode votes per choice must equal vendor_total_votes (matching reconcile_vote_type_totals).",
-          "query": "SELECT COUNT(*) FROM (SELECT vendor, source_r2_key, jurisdiction_name, contest_id, contest_name, choice_id, choice_name, party, SUM(votes) AS sum_votes, MIN(vendor_total_votes) AS min_vendor_total, MAX(vendor_total_votes) AS max_vendor_total FROM ${table} WHERE vendor_total_votes IS NOT NULL GROUP BY vendor, source_r2_key, jurisdiction_name, contest_id, contest_name, choice_id, choice_name, party HAVING SUM(votes) IS NULL OR SUM(votes) <> MIN(vendor_total_votes) OR MIN(vendor_total_votes) <> MAX(vendor_total_votes)) AS _enr_vote_conservation",
+          "query": "SELECT COUNT(*) FROM (SELECT vendor, source_r2_key, jurisdiction_name, jurisdiction_level, is_summary, precinct_name, contest_id, contest_name, choice_id, choice_name, party, SUM(votes) AS sum_votes, MIN(vendor_total_votes) AS min_vendor_total, MAX(vendor_total_votes) AS max_vendor_total FROM ${table} WHERE vendor_total_votes IS NOT NULL GROUP BY vendor, source_r2_key, jurisdiction_name, jurisdiction_level, is_summary, precinct_name, contest_id, contest_name, choice_id, choice_name, party HAVING SUM(votes) IS NULL OR SUM(votes) <> MIN(vendor_total_votes) OR MIN(vendor_total_votes) <> MAX(vendor_total_votes)) AS _enr_vote_conservation",
+          "mustBe": 0
+        },
+        {
+          "id": "enr-choice-id-non-empty",
+          "type": "sql",
+          "description": "Every ENR row must carry a non-null, non-empty choice_id.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE choice_id IS NULL OR trim(choice_id) = ''",
+          "mustBe": 0
+        },
+        {
+          "id": "enr-jurisdiction-level-valid",
+          "type": "sql",
+          "description": "jurisdiction_level must be one of statewide, county, local, precinct, or unknown.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE jurisdiction_level IS NULL OR jurisdiction_level NOT IN ('statewide', 'county', 'local', 'precinct', 'unknown')",
+          "mustBe": 0
+        },
+        {
+          "id": "enr-no-duplicate-grain",
+          "type": "sql",
+          "description": "No duplicate rows may exist at the canonical ENR reporting grain including vote_type.",
+          "query": "SELECT COUNT(*) FROM (SELECT vendor, source_r2_key, jurisdiction_name, jurisdiction_level, is_summary, precinct_name, contest_id, contest_name, choice_id, choice_name, party, vote_type FROM ${table} GROUP BY vendor, source_r2_key, jurisdiction_name, jurisdiction_level, is_summary, precinct_name, contest_id, contest_name, choice_id, choice_name, party, vote_type HAVING COUNT(*) > 1) AS _enr_dup_grain",
+          "mustBe": 0
+        },
+        {
+          "id": "enr-trimmed-labels",
+          "type": "sql",
+          "description": "Key ENR string labels must have no leading or trailing whitespace.",
+          "query": "SELECT COUNT(*) FROM ${table} WHERE (jurisdiction_name IS NOT NULL AND jurisdiction_name <> trim(jurisdiction_name)) OR (precinct_name IS NOT NULL AND precinct_name <> trim(precinct_name)) OR (contest_name IS NOT NULL AND contest_name <> trim(contest_name)) OR (choice_name IS NOT NULL AND choice_name <> trim(choice_name)) OR (party IS NOT NULL AND party <> trim(party)) OR (choice_id IS NOT NULL AND choice_id <> trim(choice_id)) OR (election_name IS NOT NULL AND election_name <> trim(election_name)) OR (election_date IS NOT NULL AND election_date <> trim(election_date)) OR (state_abbr IS NOT NULL AND state_abbr <> trim(state_abbr)) OR (vote_type IS NOT NULL AND vote_type <> trim(vote_type))",
           "mustBe": 0
         }
       ]

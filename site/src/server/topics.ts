@@ -38,7 +38,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'mail',
     narrower: [],
     tableTags: ['mail-voting-usps'],
-    extraTables: [],
+    extraTables: ['mail-lifecycle-funnel-7state', 'usps-rto-county-exposure-2026', 'usps-spm-county-rollup'],
     whyItMatters: [],
   },
   {
@@ -77,7 +77,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'equipment',
     narrower: [],
     tableTags: ['voting-equipment-audits'],
-    extraTables: [],
+    extraTables: ['verified-voting-dre-audit-2024-jurisdiction'],
     whyItMatters: [],
   },
   {
@@ -104,7 +104,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: null,
     narrower: [],
     tableTags: ['election-finance-vendors'],
-    extraTables: [],
+    extraTables: ['county-election-budgets-harmonized'],
     whyItMatters: [
       'Local governments pay for most of what happens on Election Day: staff, machines, buildings and printing.',
       'No national record of election spending exists. Only some states publish budgets that can be compared, so this page covers part of the country.',
@@ -149,7 +149,7 @@ export const TOPICS: TopicMeta[] = [
     leadQuestion: 'missing',
     narrower: [],
     tableTags: ['data-transparency'],
-    extraTables: [],
+    extraTables: ['verified-voting-dre-audit-2024-jurisdiction'],
     whyItMatters: [],
   },
 ];

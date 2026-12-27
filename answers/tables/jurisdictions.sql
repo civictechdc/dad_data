@@ -126,6 +126,10 @@ WITH worker_ratios AS (
 ), wrong_rows AS (
   SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
   FROM wrong WHERE level = 'row' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
+), wrong_row_sizes AS (
+  -- Intra-state row swaps (cause='rows') still sum to the right state total; size errors (cause='size') do not.
+  SELECT "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name", string_agg(names, '|') AS names
+  FROM wrong WHERE level = 'row' AND cause = 'size' GROUP BY "Year", "State_Abbr", "FIPSCode", "Jurisdiction_Name"
 ), multi_office_counties AS (
   -- Multi-office counties (e.g. IL/MO/VA independent city boards alongside a county board) require an explicit county_total line.
   SELECT "Year", county_fips_2022 AS county
@@ -135,7 +139,7 @@ WITH worker_ratios AS (
   HAVING count(*) > 1
 ), wrong_counties AS (
   -- A county that reports as one row has no line of its own for the total.
-  -- Multi-office counties require an explicit level = 'county_total' row so an innocent city board is not blanked.
+  -- Multi-office counties require an explicit level = 'county_total' row so an innocent city board or sibling (e.g. 51515 Bedford City) is not blanked.
   SELECT w."Year", w.canonical_geo_id AS county, string_agg(w.names, '|') AS names
   FROM wrong w
   LEFT JOIN multi_office_counties m ON m."Year" = w."Year" AND m.county = w.canonical_geo_id
@@ -152,11 +156,14 @@ SELECT p.* EXCEPT (no_kinds)
                   unless(ballots_unanswered AND no_kinds, turnout_ed) AS turnout_ed,
                   unless(ballots_unanswered AND no_kinds, turnout_ev) AS turnout_ev,
                   unless(ballots_unanswered AND no_kinds, turnout_allmail) AS turnout_allmail),
-       r.names AS wrong_row, c.names AS wrong_county, s.names AS wrong_state
+       r.names AS wrong_row, rs.names AS wrong_row_size, c.names AS wrong_county, s.names AS wrong_state
 FROM weighed p
 LEFT JOIN wrong_rows r
   ON r."Year" IS NOT DISTINCT FROM p."Year" AND r."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND r."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND r."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
+LEFT JOIN wrong_row_sizes rs
+  ON rs."Year" IS NOT DISTINCT FROM p."Year" AND rs."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
+ AND rs."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND rs."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"
 LEFT JOIN official o
   ON o."Year" IS NOT DISTINCT FROM p."Year" AND o."State_Abbr" IS NOT DISTINCT FROM p."State_Abbr"
  AND o."FIPSCode" IS NOT DISTINCT FROM p."FIPSCode" AND o."Jurisdiction_Name" IS NOT DISTINCT FROM p."Jurisdiction_Name"

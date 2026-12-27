@@ -204,7 +204,7 @@ export function WaitTimesPage() {
             "This page doesn't show each polling place's posted times yet. It lists the counties that post them.",
             "Posted times are the county's own estimate, often from poll workers. We don't measure lines ourselves.",
             "Most counties don't post times. If yours isn't listed, it doesn't mean there were no lines.",
-            `The ${past.year} averages come from a survey of 200 voters in each state, so they can be off by several minutes.`,
+            `The ${past.year} averages are direct weighted survey averages from about 200 voters in each state (each bracket counts as 0, 5, 20, 45 or 75 minutes), not statistical-model estimates, so they can be off by several minutes. The file keeps “mrp” in its code name only so existing links keep working.`,
             `Where fewer than ${past.minAnswers} voters in a county answered, we show the average for the whole state. If fewer answered in the state too, we show none.`,
           ]}
         />

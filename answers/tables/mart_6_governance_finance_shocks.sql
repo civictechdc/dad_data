@@ -12,10 +12,10 @@ WITH joined AS (
   LEFT JOIN election_budgets b ON b."Year" = c."Year" AND b.county_fips_2022 = c.county_fips_2022
 )
 SELECT c.* EXCEPT (is_headline_comparable),
-       array_has_any(partly, make_array('turnout_tot', 'regist_tot', 'mail_ret', 'mail_rej_tot')) OR dropped_muni_voter_share > 0 AS is_partial_county_reporting,
-       county_completeness(dropped_muni_voter_share, array_has_any(partly, make_array('turnout_tot', 'regist_tot', 'mail_ret', 'mail_rej_tot')))
+       excluded_share > 0 OR array_has_any(partly, make_array('turnout_tot', 'regist_tot', 'mail_ret', 'mail_rej_tot')) OR dropped_muni_voter_share > 0 AS is_partial_county_reporting,
+       county_completeness(dropped_muni_voter_share, excluded_share > 0 OR array_has_any(partly, make_array('turnout_tot', 'regist_tot', 'mail_ret', 'mail_rej_tot')))
          AS county_rollup_completeness_tier,
-       0.0 AS excluded_errata_voter_share,
+       excluded_share AS excluded_errata_voter_share,
        is_headline_comparable AND (election_spend_total_usd < 500 OR spend_per_voter < 0.25) IS NOT TRUE AS is_headline_comparable,
        CASE WHEN is_headline_comparable AND (election_spend_total_usd < 500 OR spend_per_voter < 0.25 OR dropped_muni_voter_share > 0.05) IS NOT TRUE
             THEN spend_per_voter END AS election_spend_per_reg_voter_usd,

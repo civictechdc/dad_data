@@ -12,14 +12,19 @@ import subprocess
 import sys
 import tempfile
 from typing import Any
+import zipfile
 import zlib
 
 import pandas as pd
 import pytest
 
 from r2_silver_intake.cli import assert_no_private_leaks
+from r2_silver_intake.cli._runner_common import adapter_parser_version
 from r2_silver_intake.cli.audit_silver_outputs import audit_silver_directory
+from r2_silver_intake.cli.normalize_r2_archive_pdfs_ocr import run_archive_pdfs_ocr
 from r2_silver_intake.cli.normalize_r2_pdf_ocr import (
+    PDF_OCR_SUMMARY_R2_KEY,
+    PDF_OCR_TABLES_R2_KEY,
     build_parser,
     load_pdf_summary_frames,
     main,
@@ -43,6 +48,12 @@ from r2_silver_intake.intake.adapters.pdf_ocr import (
     resolve_ocr_engine,
 )
 from r2_silver_intake.intake.adapters.pdf_tables import extract_pdf_document
+from r2_silver_intake.intake.oracle import (
+    KNOWN_DUPLICATE_MIRROR_KEYS,
+    KNOWN_MANUAL_REVIEW_GATES,
+    KNOWN_MISLABELED_MIRROR_KEYS,
+    lookup_mirror_quarantine_or_remap,
+)
 
 _LOCAL_FAST_OCR_BIN: str | None = resolve_fast_ocr_binary()
 
@@ -752,8 +763,22 @@ def test_normalize_r2_pdf_ocr_multi_summary_resume_and_audit(tmp_path: Path) -> 
     assert set(out_tbl["source_r2_key"].tolist()) == {"raw/co/audit_b.pdf", "raw/co/canvass_a.pdf"}
     assert list(stage_dir.glob("pdf_ocr_raw_*")) == []
 
-    # Passes full Silver blind audit with 0 P0 failures!
-    audit_receipt = audit_silver_directory(stage_dir / "silver" / "v1", sample_size=10, seed=42)
+    # Verify documented provenance fields on both staged OCR receipts.
+    for fname, expected_key in (
+        ("pdf_ocr_summary.parquet.sha256.json", PDF_OCR_SUMMARY_R2_KEY),
+        ("pdf_ocr_tables.parquet.sha256.json", PDF_OCR_TABLES_R2_KEY),
+    ):
+        rec = json.loads((out_dir / fname).read_text(encoding="utf-8"))
+        assert rec["adapter_id"] == "pdf_ocr"
+        assert rec["parser_version"] == adapter_parser_version("pdf_ocr")
+        assert rec["silver_r2_key"] == expected_key
+        assert rec["source_urls"]
+        assert rec["raw_sha256"]
+
+    # Passes full Silver blind audit with 0 P0 failures (including documented provenance gate)!
+    audit_receipt = audit_silver_directory(
+        stage_dir / "silver" / "v1", sample_size=10, seed=42, require_receipts=True
+    )
     assert audit_receipt["verdict"] == "PASS"
     assert audit_receipt["p0_failure_count"] == 0
 
@@ -838,3 +863,218 @@ def test_normalize_r2_pdf_ocr_cli_main_repeatable_summary_and_flags(tmp_path: Pa
         assert os.path.basename(_LOCAL_FAST_OCR_BIN) not in json.dumps(cat_doc).replace(
             "fast-ocr", ""
         )
+
+
+def test_normalize_r2_archive_pdfs_ocr_provenance_public_private_and_empty_runs(
+    tmp_path: Path,
+) -> None:
+    """archive_pdf_ocr passes audit_silver_directory(require_documented_provenance=True)."""
+    scan_pdf = _make_image_only_pdf(
+        [
+            [
+                "2024 Official Precinct Canvass",
+                "Precinct                Ballots        Votes",
+                "Precinct One            1,100          1,095",
+                "County Total            1,100          1,095",
+            ]
+        ],
+        tmp_path / "member_canvass.pdf",
+    )
+    zip_path = tmp_path / "canvass_bundle.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.write(scan_pdf, arcname="reports/member_canvass.pdf")
+    zip_bytes = zip_path.read_bytes()
+
+    parent_key = "raw/co/canvass_bundle.zip"
+    member_key = f"{parent_key}::reports/member_canvass.pdf"
+    fake_client = _FakeR2Client({parent_key: zip_bytes})
+    summary_df = pd.DataFrame(
+        [_make_summary_row(member_key, sha256="a" * 64)],
+        columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS),
+    )
+    empty_df = pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
+    engine = "fast-ocr" if _LOCAL_FAST_OCR_BIN is not None else "tesseract"
+
+    for private_enclave in (False, True):
+        vis = "private" if private_enclave else "public"
+        prefix = "silver_private/v1" if private_enclave else "silver/v1"
+
+        # 1. Populated archive run
+        root_pop = tmp_path / f"pop_{vis}"
+        out_pop = root_pop / prefix / "pdf_reports"
+        cat_pop = run_archive_pdfs_ocr(
+            summary_df,
+            out_dir=out_pop,
+            summary_filename="arch_pdf_ocr_summary.parquet",
+            tables_filename="arch_pdf_ocr_tables.parquet",
+            client=fake_client,  # type: ignore[arg-type]
+            engine=engine,
+            fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
+            fast_ocr_backend="apple-vision",
+            min_free_gib=0.01,
+            private_enclave=private_enclave,
+        )
+        assert cat_pop["summary"]["total_silver_documents"] == 1
+        for fname in (
+            "arch_pdf_ocr_summary.parquet.sha256.json",
+            "arch_pdf_ocr_tables.parquet.sha256.json",
+        ):
+            rec = json.loads((out_pop / fname).read_text(encoding="utf-8"))
+            assert rec["adapter_id"] == "archive_pdf_ocr"
+            assert rec["parser_version"] == adapter_parser_version("archive_pdf_ocr")
+            assert rec["visibility"] == vis
+            assert rec["silver_r2_key"] == f"{prefix}/pdf_reports/{fname[:-12]}"
+
+        audit_pop = audit_silver_directory(
+            root_pop / prefix,
+            visibility=vis,
+            require_receipts=True,
+            require_documented_provenance=True,
+        )
+        assert audit_pop["p0_failure_count"] == 0, (vis, audit_pop["p0_failures"])
+        assert audit_pop["verdict"] == "PASS"
+
+        # 2. Empty run (total_parents == 0) must still emit valid fallback lineage!
+        root_empty = tmp_path / f"empty_{vis}"
+        out_empty = root_empty / prefix / "pdf_reports"
+        cat_empty = run_archive_pdfs_ocr(
+            empty_df,
+            out_dir=out_empty,
+            summary_filename="arch_pdf_ocr_summary.parquet",
+            tables_filename="arch_pdf_ocr_tables.parquet",
+            client=fake_client,  # type: ignore[arg-type]
+            engine=engine,
+            fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
+            fast_ocr_backend="apple-vision",
+            min_free_gib=0.01,
+            private_enclave=private_enclave,
+        )
+        assert cat_empty["summary"]["total_silver_documents"] == 0
+        for fname in (
+            "arch_pdf_ocr_summary.parquet.sha256.json",
+            "arch_pdf_ocr_tables.parquet.sha256.json",
+        ):
+            rec = json.loads((out_empty / fname).read_text(encoding="utf-8"))
+            assert rec["adapter_id"] == "archive_pdf_ocr"
+            assert rec["parser_version"] == adapter_parser_version("archive_pdf_ocr")
+            assert rec["visibility"] == vis
+            assert rec["silver_r2_key"] == f"{prefix}/pdf_reports/{fname[:-12]}"
+            assert rec["extra_meta"]["derived_from"] == [
+                f"{prefix}/pdf_reports/pdf_document_summary.parquet"
+            ]
+
+        audit_empty = audit_silver_directory(
+            root_empty / prefix,
+            visibility=vis,
+            require_receipts=True,
+            require_documented_provenance=True,
+        )
+        assert audit_empty["p0_failure_count"] == 0, (vis, audit_empty["p0_failures"])
+        assert audit_empty["verdict"] == "PASS"
+
+
+def test_normalize_r2_pdf_ocr_s1_remap_and_empty_derived_from_provenance(
+    tmp_path: Path,
+) -> None:
+    """pdf_ocr admits S1 pdf_report remaps, blocks gates/dups/mislabels, & uses derived_from."""
+    fl_remap_pdf = (
+        "raw/fetched-tier-bc/tier14_greedy_wave5/aud_MO/"
+        "57de30_MST-2026-Post-Election-Audit-Report.pdf"
+    )
+    in_remap_pdf = "raw/fetched-tier-bc/tier4_serp_in/cvr/in_carroll_2022_cvr.pdf"
+    unremapped_mislabel = next(
+        k
+        for k in KNOWN_MISLABELED_MIRROR_KEYS
+        if lookup_mirror_quarantine_or_remap(k)[0] is not None
+    )
+    dup_key = next(iter(KNOWN_DUPLICATE_MIRROR_KEYS))
+    manual_gate = next(iter(KNOWN_MANUAL_REVIEW_GATES))
+
+    rows_df = pd.DataFrame(
+        [
+            _make_summary_row(fl_remap_pdf, sha256="1" * 64),
+            _make_summary_row(in_remap_pdf, sha256="2" * 64),
+            _make_summary_row(unremapped_mislabel, sha256="3" * 64),
+            _make_summary_row(dup_key, sha256="4" * 64),
+            _make_summary_row(manual_gate, sha256="5" * 64),
+        ],
+        columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS),
+    )
+    cands, pre_skipped = select_ocr_candidates(
+        rows_df,
+        extra_quarantine={fl_remap_pdf: "MISLABELED_STATE"},
+    )
+    assert [c["source_r2_key"] for c in cands] == sorted([fl_remap_pdf, in_remap_pdf])
+    assert {s["r2_key"] for s in pre_skipped} == {unremapped_mislabel, dup_key, manual_gate}
+
+    # 1. Empty run records derived_from (NOT source_r2_keys) and passes Gate-2 audit!
+    stage_empty = tmp_path / "stage_empty_pdf_ocr"
+    empty_df = pd.DataFrame(columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS))
+    engine = "fast-ocr" if _LOCAL_FAST_OCR_BIN is not None else "tesseract"
+    cat_empty = run_pdf_ocr_batch(
+        empty_df,
+        client=_FakeR2Client({}),  # type: ignore[arg-type]
+        stage_dir=stage_empty,
+        engine=engine,
+        fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
+        fast_ocr_backend="apple-vision",
+        min_free_gib=0.01,
+        keep_local=True,
+    )
+    assert cat_empty["summary"]["total_silver_documents"] == 0
+    out_empty = stage_empty / "silver" / "v1" / "pdf_reports"
+    for fname in ("pdf_ocr_summary.parquet.sha256.json", "pdf_ocr_tables.parquet.sha256.json"):
+        rec = json.loads((out_empty / fname).read_text(encoding="utf-8"))
+        assert rec["extra_meta"]["derived_from"] == [
+            "silver/v1/pdf_reports/pdf_document_summary.parquet"
+        ]
+        assert "source_r2_keys" not in rec["extra_meta"]
+
+    audit_empty = audit_silver_directory(
+        stage_empty / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit_empty["p0_failure_count"] == 0, audit_empty["p0_failures"]
+    assert audit_empty["verdict"] == "PASS"
+
+    # 2. End-to-end S1-remapped PDF run stamps remap lineage & passes Gate-2 audit!
+    scan_pdf = _make_image_only_pdf(
+        [
+            [
+                "Clay County 2026 Post-Election Audit",
+                "Precinct                  Audited        Verified",
+                "Precinct 101              1,500          1,500",
+                "County Total              1,500          1,500",
+            ]
+        ],
+        tmp_path / "clay_fl_audit.pdf",
+    )
+    stage_remap = tmp_path / "stage_remap_pdf_ocr"
+    cat_remap = run_pdf_ocr_batch(
+        pd.DataFrame(
+            [_make_summary_row(fl_remap_pdf, sha256="1" * 64)],
+            columns=list(PDF_DOCUMENT_SUMMARY_COLUMNS),
+        ),
+        client=_FakeR2Client({fl_remap_pdf: scan_pdf.read_bytes()}),  # type: ignore[arg-type]
+        stage_dir=stage_remap,
+        engine=engine,
+        fast_ocr_bin=_LOCAL_FAST_OCR_BIN,
+        fast_ocr_backend="apple-vision",
+        min_free_gib=0.01,
+        keep_local=True,
+    )
+    assert cat_remap["summary"]["processed_files"] == 1
+    out_remap = stage_remap / "silver" / "v1" / "pdf_reports"
+    sum_rec = json.loads((out_remap / "pdf_ocr_summary.parquet.sha256.json").read_text("utf-8"))
+    assert sum_rec["extra_meta"]["remapped_from_r2_key"] == fl_remap_pdf
+    assert sum_rec["extra_meta"]["remap_state"] == "FL"
+    assert sum_rec["extra_meta"]["remap_reason"]
+
+    audit_remap = audit_silver_directory(
+        stage_remap / "silver" / "v1",
+        require_receipts=True,
+        require_documented_provenance=True,
+    )
+    assert audit_remap["p0_failure_count"] == 0, audit_remap["p0_failures"]
+    assert audit_remap["verdict"] == "PASS"
